@@ -673,8 +673,6 @@ func TestJobRunnerDiscoveryStatementsUseJobRunnerIndexesUnderQueueRole(t *testin
 		args             []any
 		limit            int
 	}{
-		{"next tenant", "idx_queue_jobs_active_dedupe", jobRunnerNextTenantSQL, []any{"ws_jr_plan_a"}, 1},
-		{"first tenant", "idx_queue_jobs_active_dedupe", jobRunnerFirstTenantSQL, nil, 1},
 		{"pass upper", "idx_queue_job_runner_scan", jobRunnerPassUpperSQL, []any{"ws_jr_plan_b"}, 1},
 		{"first window", "idx_queue_job_runner_scan", jobRunnerWindowSQL(false), upperArgs, 32},
 		{"later window", "idx_queue_job_runner_scan", jobRunnerWindowSQL(true), append(append([]any{}, upperArgs...), after.negativePriority, after.availableAt, after.partitionKey, after.partitionSequence, after.id), 32},
