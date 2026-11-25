@@ -62,9 +62,57 @@ jobs:
             ~/go/bin
           key: ${{ steps.go-cache-key.outputs.key }}
 
+  runtime-cargo:
+    name: Build the Runtime cargo cache
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    cache-mode: write
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - name: Compute the Runtime cargo cache key
+        id: runtime-cargo-key
+        shell: bash
+        run: ./scripts/runtime-cargo-cache-key.sh
+      - name: Look up the entry for this revision
+        id: lookup
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/bin/protoc-gen-prost
+            ~/.cargo/bin/protoc-gen-tonic
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            services/agent-runtime/target
+          key: ${{ steps.runtime-cargo-key.outputs.key }}
+          lookup-only: true
+      - name: Build what the Runtime checks compile
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: ./scripts/build-runtime-cargo-cache.sh
+      - name: Save the entry
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/bin/protoc-gen-prost
+            ~/.cargo/bin/protoc-gen-tonic
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            services/agent-runtime/target
+          key: ${{ steps.runtime-cargo-key.outputs.key }}
+
   report-red:
     name: Report a Red Scheduled Run
-    needs: [build]
+    needs: [build, runtime-cargo]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5

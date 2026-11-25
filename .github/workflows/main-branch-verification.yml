@@ -71,6 +71,7 @@ jobs:
             producer: repository
             needs_bun: 'false'
             needs_buf: 'false'
+            needs_rust: 'false'
             needs_helm: 'false'
             needs_lint: 'false'
           - name: Go Static Analysis
@@ -78,6 +79,7 @@ jobs:
             producer: go-static
             needs_bun: 'false'
             needs_buf: 'false'
+            needs_rust: 'false'
             needs_helm: 'false'
             needs_lint: 'true'
           - name: Agent Runtime
@@ -85,6 +87,7 @@ jobs:
             producer: runtime
             needs_bun: 'true'
             needs_buf: 'false'
+            needs_rust: 'true'
             needs_helm: 'false'
             needs_lint: 'false'
           - name: Provider Gateway
@@ -92,6 +95,7 @@ jobs:
             producer: gateway
             needs_bun: 'true'
             needs_buf: 'false'
+            needs_rust: 'false'
             needs_helm: 'false'
             needs_lint: 'false'
           - name: Protocol
@@ -99,6 +103,7 @@ jobs:
             producer: protocol
             needs_bun: 'true'
             needs_buf: 'true'
+            needs_rust: 'false'
             needs_helm: 'false'
             needs_lint: 'false'
           - name: Deployment Definitions
@@ -106,6 +111,7 @@ jobs:
             producer: deployment
             needs_bun: 'true'
             needs_buf: 'false'
+            needs_rust: 'false'
             needs_helm: 'true'
             needs_lint: 'false'
           - name: Sandbox Image
@@ -113,6 +119,7 @@ jobs:
             producer: sandbox-image
             needs_bun: 'false'
             needs_buf: 'false'
+            needs_rust: 'false'
             needs_helm: 'false'
             needs_lint: 'false'
           - name: Dependency Security
@@ -120,6 +127,7 @@ jobs:
             producer: security
             needs_bun: 'true'
             needs_buf: 'false'
+            needs_rust: 'true'
             needs_helm: 'false'
             needs_lint: 'false'
     steps:
@@ -136,6 +144,7 @@ jobs:
           artifact-prefix: main-evidence
           needs-bun: ${{ matrix.needs_bun }}
           needs-buf: ${{ matrix.needs_buf }}
+          needs-rust: ${{ matrix.needs_rust }}
           needs-helm: ${{ matrix.needs_helm }}
           needs-lint: ${{ matrix.needs_lint }}
           dependency-audit: never

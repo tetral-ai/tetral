@@ -24,7 +24,11 @@ inputs:
     required: false
     default: 'false'
   needs-buf:
-    description: Install the protocol generator
+    description: Install the protocol generator and the Rust protocol plugins, with the Runtime's toolchain and the Runtime cargo cache read-only
+    required: false
+    default: 'false'
+  needs-rust:
+    description: Install the Runtime's pinned Rust toolchain, cargo-nextest and cargo-deny, and restore the Runtime cargo cache read-only
     required: false
     default: 'false'
   needs-helm:
@@ -130,6 +134,39 @@ runs:
         done
         echo "bytes=$restored" >> "$GITHUB_OUTPUT"
 
+    - name: Compute the Runtime cargo cache key
+      id: runtime-cargo-key
+      if: inputs.needs-rust == 'true' || inputs.needs-buf == 'true'
+      shell: bash
+      run: ./scripts/runtime-cargo-cache-key.sh
+
+    - name: Restore the Runtime cargo cache
+      id: runtime-cargo
+      if: inputs.needs-rust == 'true' || inputs.needs-buf == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/.cargo/bin/protoc-gen-prost
+          ~/.cargo/bin/protoc-gen-tonic
+          ~/.cargo/.crates.toml
+          ~/.cargo/.crates2.json
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          services/agent-runtime/target
+        key: ${{ steps.runtime-cargo-key.outputs.key }}
+        restore-keys: |
+          ${{ steps.runtime-cargo-key.outputs.platform-prefix }}
+
+    - name: Install the Runtime's Rust tools
+      if: inputs.needs-rust == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        (cd services/agent-runtime && rustup toolchain install && rustc -vV && cargo -V)
+        ./scripts/install-cargo-nextest.sh
+        ./scripts/install-cargo-deny.sh
+
     - name: Set up Bun
       if: inputs.needs-bun == 'true'
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -145,7 +182,9 @@ runs:
     - name: Install buf
       if: inputs.needs-buf == 'true'
       shell: bash
-      run: go install github.com/bufbuild/buf/cmd/buf@v1.70.0
+      run: |
+        go install github.com/bufbuild/buf/cmd/buf@v1.70.0
+        ./scripts/install-rust-proto-plugins.sh
 
     - name: Install golangci-lint
       if: inputs.needs-lint == 'true'

@@ -101,6 +101,7 @@ jobs:
           producer: scheduled-advisories
           artifact-prefix: scheduled-evidence
           needs-bun: 'true'
+          needs-rust: 'true'
           dependency-audit: always
 
   coverage:
@@ -131,6 +132,8 @@ jobs:
           version: v4.2.0
       - name: Install buf
         run: go install github.com/bufbuild/buf/cmd/buf@v1.70.0
+      - name: Install the Rust protocol generators
+        run: ./scripts/install-rust-proto-plugins.sh
       - name: Prepare Go integration host
         run: |
           set -euo pipefail

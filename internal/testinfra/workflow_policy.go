@@ -134,6 +134,9 @@ func verifyPullRequestWorkflow(root string, inventory PRProducerInventory) error
 	if !sameStrings(evidence.goShards, inventory.GoShards) {
 		return fmt.Errorf("go Race producers do not match the PR inventory's Go shards")
 	}
+	if !evidence.groupInputEquals("runtime", "needs-rust", "true") || !evidence.groupInputEquals("security", "needs-rust", "true") {
+		return fmt.Errorf("runtime and dependency security verification do not install the Runtime's Rust tools")
+	}
 	return nil
 }
 
@@ -301,7 +304,7 @@ func verifyMainBranchWorkflow(root string, inventory PRProducerInventory) error 
 		return err
 	}
 	type matrixEntry struct {
-		producer, bun, buf, helm, lint string
+		producer, bun, buf, rust, helm, lint string
 	}
 	orFalse := func(value string) string {
 		if value == "" {
@@ -318,7 +321,7 @@ func verifyMainBranchWorkflow(root string, inventory PRProducerInventory) error 
 		for _, step := range evidenceSteps(pullRequestJobs.Content[index+1]) {
 			inputs := stepInputs(step)
 			wantGroups[inputs["group"]] = matrixEntry{producer: inputs["producer"], bun: orFalse(inputs["needs-bun"]),
-				buf: orFalse(inputs["needs-buf"]), helm: orFalse(inputs["needs-helm"]), lint: orFalse(inputs["needs-lint"])}
+				buf: orFalse(inputs["needs-buf"]), rust: orFalse(inputs["needs-rust"]), helm: orFalse(inputs["needs-helm"]), lint: orFalse(inputs["needs-lint"])}
 		}
 	}
 	include := mappingValue(mappingValue(mappingValue(verification, "strategy"), "matrix"), "include")
@@ -327,7 +330,7 @@ func verifyMainBranchWorkflow(root string, inventory PRProducerInventory) error 
 		group := scalar(mappingValue(entry, "group"))
 		got := matrixEntry{
 			producer: scalar(mappingValue(entry, "producer")),
-			bun:      scalar(mappingValue(entry, "needs_bun")), buf: scalar(mappingValue(entry, "needs_buf")),
+			bun:      scalar(mappingValue(entry, "needs_bun")), buf: scalar(mappingValue(entry, "needs_buf")), rust: scalar(mappingValue(entry, "needs_rust")),
 			helm: scalar(mappingValue(entry, "needs_helm")), lint: scalar(mappingValue(entry, "needs_lint")),
 		}
 		if group == "" || got.producer == "" || gotGroups[group].producer != "" {
@@ -347,6 +350,7 @@ func verifyMainBranchWorkflow(root string, inventory PRProducerInventory) error 
 		!jobEvidenceInputEquals(verification, "producer", "${{ matrix.producer }}") ||
 		!jobEvidenceInputEquals(verification, "needs-bun", "${{ matrix.needs_bun }}") ||
 		!jobEvidenceInputEquals(verification, "needs-buf", "${{ matrix.needs_buf }}") ||
+		!jobEvidenceInputEquals(verification, "needs-rust", "${{ matrix.needs_rust }}") ||
 		!jobEvidenceInputEquals(verification, "needs-helm", "${{ matrix.needs_helm }}") ||
 		!jobEvidenceInputEquals(verification, "needs-lint", "${{ matrix.needs_lint }}") ||
 		!jobEvidenceInputEquals(verification, "dependency-audit", string(DependencyAuditNever)) {
@@ -667,7 +671,10 @@ func VerifyGoBuildCacheWorkflows(root string) error {
 	if err := VerifyCLIBuildCacheWorkflows(root); err != nil {
 		return err
 	}
-	writers = append(writers, goBuildCacheWriter{file: "cli-build-cache.yml", job: "build"})
+	if err := verifyRuntimeCargoCacheWorkflows(root, consumerSteps); err != nil {
+		return err
+	}
+	writers = append(writers, goBuildCacheWriter{file: "cli-build-cache.yml", job: "build"}, goBuildCacheWriter{file: "go-build-cache.yml", job: runtimeCargoCacheJobID})
 	return verifyActionsCacheWriters(root, writers)
 }
 

@@ -64,7 +64,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.engine == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 24
+    timeout-minutes: 28
     steps:
       - name: Check out the exact test revision
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
@@ -81,26 +81,28 @@ jobs:
           time-limit-minutes: 2
       - name: Verify dependencies and redaction boundaries
         if: ${{ !cancelled() }}
-        timeout-minutes: 7
+        timeout-minutes: 8
         uses: ./.github/actions/run-test-evidence
         with:
           group: security
           producer: security
           artifact-prefix: pr-evidence
           needs-bun: 'true'
+          needs-rust: 'true'
           dependency-audit: changed
-          time-limit-minutes: 4
+          time-limit-minutes: 5
           go-cache: none
       - name: Verify the Runtime service
         if: ${{ !cancelled() }}
-        timeout-minutes: 9
+        timeout-minutes: 12
         uses: ./.github/actions/run-test-evidence
         with:
           group: runtime
           producer: runtime
           artifact-prefix: pr-evidence
           needs-bun: 'true'
-          time-limit-minutes: 6
+          needs-rust: 'true'
+          time-limit-minutes: 9
           go-cache: none
 
   # Its own job: the image build's limit does not fit beside other steps under

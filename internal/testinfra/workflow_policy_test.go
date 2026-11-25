@@ -117,10 +117,13 @@ func TestVerificationWorkflowPolicy(t *testing.T) {
 		{"main Go shard count is not go_shards'", main, set("4", evidence("go-race", "go", "with", "shard-count")...), "main Go Race does not own the", 0},
 		{"pull request deployment without Bun", pullRequest, set("false", evidence("deployment-protocol", "deployment", "with", "needs-bun")...), "deployment verification does not install Bun", 0},
 		{"main deployment without Bun", main, set("false", "jobs", "verification", "strategy", "matrix", "include", "group=deployment", "needs_bun"), `main verification group "deployment"`, 0},
+		{"pull request Runtime without Rust", pullRequest, remove(evidence(firstJob, "runtime", "with", "needs-rust")...), "do not install the Runtime's Rust tools", 0},
+		{"pull request security without Rust", pullRequest, set("false", evidence(firstJob, "security", "with", "needs-rust")...), "do not install the Runtime's Rust tools", 0},
+		{"main Runtime without Rust", main, set("false", "jobs", "verification", "strategy", "matrix", "include", "group=runtime", "needs_rust"), `main verification group "runtime"`, 0},
 		{"security step without the changed-graph audit", pullRequest, set("never", evidence(firstJob, "security", "with", "dependency-audit")...), "does not audit changed dependency graphs", 0},
 		{"later evidence step skipped after an earlier group fails", pullRequest, remove(evidence(firstJob, "security", "if")...), "must run with if: ${{ !cancelled() }}", 0},
 		{"shared job's evidence step without its run limit", pullRequest, remove(evidence(firstJob, "runtime", "with", "time-limit-minutes")...), "must set time-limit-minutes and a timeout-minutes at least 3 minutes above it", 0},
-		{"shared job's evidence step with a timeout at its run limit", pullRequest, set("6", evidence(firstJob, "runtime", "timeout-minutes")...), "must set time-limit-minutes and a timeout-minutes at least 3 minutes above it", 0},
+		{"shared job's evidence step with a timeout at its run limit", pullRequest, set("9", evidence(firstJob, "runtime", "timeout-minutes")...), "must set time-limit-minutes and a timeout-minutes at least 3 minutes above it", 0},
 		{"Go Race limit without room for the integration watchdog", pullRequest, set("42", "jobs", "go-race", "timeout-minutes"), "go Race timeout-minutes must be at least the integration slice's 35-minute watchdog plus 8 minutes", 0},
 		{"shared job limit below its steps' limits", pullRequest, set("20", "jobs", "deployment-protocol", "timeout-minutes"), `job "deployment-protocol" timeout-minutes must be at least its evidence steps'`, 0},
 		{"group removed from its job", pullRequest, remove(evidence(firstJob, "runtime")...), "workflow producers do not match the PR producer inventory", 0},
@@ -361,6 +364,13 @@ func TestGoBuildCacheWorkflowPolicy(t *testing.T) {
 		{name: "another job with write access", edit: setIn(scheduled, "write-only", "jobs", "coverage", "cache-mode"), want: `job "coverage" has write-capable cache access`},
 		{name: "another job saves", edit: cacheStep("actions/cache/save"), want: "saves to the Actions cache"},
 		{name: "a job uses the saving cache action", edit: cacheStep("actions/cache"), want: "saves in a post step"},
+		{name: "Runtime cargo writer paths differ", edit: setIn(producer, "~/.cargo/registry/index\n", "jobs", "runtime-cargo", "steps", save, "with", "path"), want: "runtime cargo cache writer paths differ"},
+		{name: "Runtime cargo writer saves after a hit", edit: removeIn(producer, "jobs", "runtime-cargo", "steps", save, "if"), want: "runtime cargo cache writer does not save under its own key on a miss"},
+		{name: "Runtime cargo writer off main", edit: removeIn(producer, "jobs", "runtime-cargo", "if"), want: "runtime cargo cache writer is not limited to main"},
+		{name: "Runtime cargo writer downloads before deciding", edit: removeIn(producer, "jobs", "runtime-cargo", "steps", "id=lookup", "with", "lookup-only"), want: "runtime cargo cache writer does not look up exactly its own key"},
+		{name: "Runtime cargo writer runs another step", edit: appendIn(producer, "{name: Run the tests, run: cargo test}", "jobs", "runtime-cargo", "steps"), want: "runtime cargo cache writer must run exactly"},
+		{name: "Runtime cargo restore without needs-rust", edit: setIn(action, "inputs.needs-bun == 'true'", "runs", "steps", "id=runtime-cargo", "if"), want: "without its needs-rust and needs-buf inputs"},
+		{name: "Runtime cargo restore falls back to any entry", edit: setIn(action, "runtime-cargo-\n", "runs", "steps", "id=runtime-cargo", "with", "restore-keys"), want: "to its platform prefix"},
 	}
 	if err := VerifyGoBuildCacheWorkflows(testRepositoryRoot(t)); err != nil {
 		t.Fatalf("repository Go build cache workflows rejected: %v", err)
