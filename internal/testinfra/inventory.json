@@ -668,8 +668,8 @@
       "owner": "services/agent-runtime",
       "kind": "bun-runtime",
       "profiles": ["fast", "affected", "full"],
-      "dependencies": [],
-      "paths": ["services/agent-runtime/**", "services/gateway/packages/protocol/**", "internal/ts-observability/**", "proto/**"]
+      "dependencies": ["docker"],
+      "paths": ["services/agent-runtime/**", "services/gateway/packages/protocol/**", "internal/ts-observability/**", "internal/rs-observability/**", "scripts/run-runtime-image-smoke.sh", "proto/**"]
     },
     {
       "id": "gateway",
@@ -685,7 +685,7 @@
       "kind": "protocol",
       "profiles": ["affected", "full"],
       "dependencies": ["bun-workspaces"],
-      "paths": ["proto/**", "services/*/proto/**", "buf.gen.yaml", "buf.yaml"]
+      "paths": ["proto/**", "services/*/proto/**", "buf.gen.yaml", "buf.yaml", "services/*/buf.gen.yaml", "scripts/install-rust-proto-plugins.sh"]
     },
     {
       "id": "deployment",
@@ -709,7 +709,7 @@
       "kind": "dependency-security",
       "profiles": ["full"],
       "dependencies": [],
-      "paths": ["go.mod", "go.sum", "**/package.json", "**/bun.lock", "integration/static/**", "integration/envoy-gateway-secret-helper/**", "scripts/check-envoy-secret-helper.py"]
+      "paths": ["go.mod", "go.sum", "**/package.json", "**/bun.lock", "integration/static/**", "integration/envoy-gateway-secret-helper/**", "scripts/check-envoy-secret-helper.py", "services/agent-runtime/Cargo.lock", "services/agent-runtime/Cargo.toml", "services/agent-runtime/crates/*/Cargo.toml", "internal/rs-observability/Cargo.toml", "services/agent-runtime/deny.toml", "scripts/install-cargo-deny.sh"]
     }
   ],
   "other_product_paths": ["cli/**"],

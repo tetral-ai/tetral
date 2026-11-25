@@ -345,6 +345,8 @@ type commandSpec struct {
 	ExpectedRunnables []string
 	ExpectedFiles     []string
 	ExpectedPackages  []string
+	ReportSource      string
+	ExpectedTestList  string
 }
 
 const descendantRegistryEnv = "TETRAL_TEST_DESCENDANT_REGISTRY"
@@ -424,6 +426,10 @@ func commandsForSelection(plan Plan, selection Selection, root, outputDir string
 				commandSpec{Arguments: []string{"bun", "run", "build"}, WorkingDir: dir},
 			)
 		}
+		commands = append(commands, runtimeRustCommands(outputDir)...)
+		if plan.Profile != ProfileFast {
+			commands = append(commands, commandSpec{Arguments: []string{"./scripts/run-runtime-image-smoke.sh"}})
+		}
 		return commands, nil
 	case "gateway":
 		dir := "services/gateway"
@@ -475,6 +481,7 @@ func commandsForSelection(plan Plan, selection Selection, root, outputDir string
 			commands = append(commands,
 				commandSpec{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: "services/gateway"},
 				commandSpec{Arguments: []string{"./scripts/run-bun-audit.sh", "services/agent-runtime", "services/gateway"}},
+				commandSpec{Arguments: []string{"cargo", "deny", "--locked", "check"}, WorkingDir: runtimeWorkspace},
 			)
 		}
 		if helperVulnerabilityAuditNeeded(plan, dependencyAuditMode) {
@@ -529,14 +536,44 @@ func runDependencyAudit(plan Plan, mode DependencyAuditMode) bool {
 		"internal/testinfra/cmd/tetral-test/main.go":      true,
 		"internal/testinfra/runner.go":                    true,
 		"scripts/run-bun-audit.sh":                        true,
+		"scripts/install-cargo-deny.sh":                   true,
+		runtimeWorkspace + "/deny.toml":                   true,
+		runtimeWorkspace + "/Cargo.lock":                  true,
 	}
 	for _, path := range plan.Revision.ChangedPaths {
 		base := filepath.Base(path)
-		if base == "package.json" || base == "bun.lock" || auditOwnerPaths[path] {
+		if base == "package.json" || base == "bun.lock" || auditOwnerPaths[path] || runtimeWorkspaceManifest(path) {
 			return true
 		}
 	}
 	return false
+}
+
+const runtimeWorkspace = "services/agent-runtime"
+
+func runtimeWorkspaceManifest(path string) bool {
+	if filepath.Base(path) != "Cargo.toml" {
+		return false
+	}
+	return strings.HasPrefix(path, runtimeWorkspace+"/") || path == "internal/rs-observability/Cargo.toml"
+}
+
+const (
+	runtimeTestListArtifact   = "runtime-rust-tests.json"
+	runtimeTestReportArtifact = "runtime-rust-junit.xml"
+)
+
+func runtimeRustCommands(outputDir string) []commandSpec {
+	return []commandSpec{
+		{Arguments: []string{"cargo", "fmt", "--check"}, WorkingDir: runtimeWorkspace},
+		{Arguments: []string{"cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"}, WorkingDir: runtimeWorkspace},
+		{Arguments: []string{"cargo", "nextest", "list", "--locked", "--message-format", "json"}, WorkingDir: runtimeWorkspace, Artifact: runtimeTestListArtifact, Kind: "stdout"},
+		{
+			Arguments: []string{"cargo", "nextest", "run", "--locked", "--profile", "ci"}, WorkingDir: runtimeWorkspace,
+			Artifact: runtimeTestReportArtifact, Kind: "nextest-junit", ReportSource: runtimeWorkspace + "/target/nextest/ci/junit.xml",
+			ExpectedTestList: filepath.Join(outputDir, runtimeTestListArtifact),
+		},
+	}
 }
 
 func runStep(ctx context.Context, root, group string, spec commandSpec, dependencies *dependencyManager, outputDir string) (StepResult, error) {
@@ -593,8 +630,33 @@ func runStep(ctx context.Context, root, group string, spec commandSpec, dependen
 	command.Env = environment
 	command.Stdout = output
 	command.Stderr = output
+	var stdoutArtifact *os.File
+	if spec.Kind == "stdout" {
+		//nolint:gosec
+		if stdoutArtifact, err = os.Create(artifactPath); err != nil {
+			_ = file.Close()
+			return step, err
+		}
+		command.Stdout = stdoutArtifact
+	}
+	if spec.ReportSource != "" {
+		if err := os.Remove(filepath.Join(root, spec.ReportSource)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			_ = file.Close()
+			return step, err
+		}
+	}
 	started := time.Now()
 	processErr := startManagedCommand(ctx, command)
+	if stdoutArtifact != nil {
+		if closeErr := stdoutArtifact.Close(); closeErr != nil {
+			processErr = errors.Join(processErr, invalidReport("close %s: %v", spec.Artifact, closeErr))
+		}
+	}
+	if spec.ReportSource != "" {
+		if copyErr := copyReport(filepath.Join(root, spec.ReportSource), artifactPath); copyErr != nil {
+			processErr = errors.Join(processErr, invalidReport("collect %s: %v", spec.ReportSource, copyErr))
+		}
+	}
 	step.Elapsed = time.Since(started)
 	step.StartedAt = started.UTC()
 	step.FinishedAt = step.StartedAt.Add(step.Elapsed)
@@ -609,6 +671,8 @@ func runStep(ctx context.Context, root, group string, spec commandSpec, dependen
 			firstFailure, reportErr = inspectGoJSON(artifactPath, spec.RejectSkip, spec.ExpectedPackages, spec.ExpectedRunnables)
 		case "junit":
 			firstFailure, reportErr = inspectJUnit(artifactPath, spec.RejectSkip, spec.ExpectedFiles)
+		case "nextest-junit":
+			firstFailure, reportErr = inspectNextestJUnit(artifactPath, spec.ExpectedTestList)
 		}
 	}
 	step.FirstFailure = firstFailure
@@ -920,6 +984,86 @@ func inspectJUnit(path string, rejectSkip bool, expectedFiles []string) (string,
 		if !seenFiles[filepath.ToSlash(expected)] {
 			return expected, invalidReport("Bun JUnit report omitted selected file %s", expected)
 		}
+	}
+	return "", nil
+}
+
+func copyReport(source, destination string) error {
+	//nolint:gosec
+	body, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	//nolint:gosec
+	return os.WriteFile(destination, body, 0o600)
+}
+
+type nextestTestList struct {
+	Suites map[string]struct {
+		TestCases map[string]struct {
+			Ignored bool `json:"ignored"`
+		} `json:"testcases"`
+	} `json:"rust-suites"`
+}
+
+func inspectNextestJUnit(reportPath, listPath string) (string, error) {
+	//nolint:gosec
+	listBody, err := os.ReadFile(listPath)
+	if err != nil {
+		return "", invalidReport("read the Rust test list: %v", err)
+	}
+	var list nextestTestList
+	if err := json.Unmarshal(listBody, &list); err != nil || list.Suites == nil {
+		return "", invalidReport("the Rust test list is malformed")
+	}
+	//nolint:gosec
+	reportBody, err := os.ReadFile(reportPath)
+	if err != nil {
+		return "", invalidReport("read the Rust JUnit report: %v", err)
+	}
+	var report junitSuites
+	if err := xml.Unmarshal(reportBody, &report); err != nil || report.XMLName.Local != "testsuites" {
+		return "", invalidReport("the Rust JUnit report is malformed")
+	}
+	ran := map[string]map[string]bool{}
+	for _, suite := range report.Suites {
+		for _, test := range suite.TestCases {
+			name := suite.Name + " " + test.Name
+			if test.Failure != nil || test.Error != nil {
+				return name, fmt.Errorf("rust test failure")
+			}
+			if test.Skipped != nil {
+				return name, fmt.Errorf("unexpected Rust test skip")
+			}
+			if ran[suite.Name] == nil {
+				ran[suite.Name] = map[string]bool{}
+			}
+			ran[suite.Name][test.Name] = true
+		}
+	}
+	binaries := make([]string, 0, len(list.Suites))
+	for binary := range list.Suites {
+		binaries = append(binaries, binary)
+	}
+	sort.Strings(binaries)
+	expected := 0
+	for _, binary := range binaries {
+		tests := make([]string, 0, len(list.Suites[binary].TestCases))
+		for test, entry := range list.Suites[binary].TestCases {
+			if !entry.Ignored {
+				tests = append(tests, test)
+			}
+		}
+		sort.Strings(tests)
+		for _, test := range tests {
+			expected++
+			if !ran[binary][test] {
+				return binary + " " + test, invalidReport("the Rust JUnit report omitted test %s of binary %s", test, binary)
+			}
+		}
+	}
+	if expected == 0 {
+		return "", invalidReport("the Rust test list holds no test")
 	}
 	return "", nil
 }

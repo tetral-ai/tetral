@@ -31,6 +31,7 @@ test-full: test-runner
 lint:
 	go vet ./...
 	golangci-lint run ./...
+	cd services/agent-runtime && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
 
 # vulncheck is the full symbol-level vulnerability gate. It needs roughly
 # 24 GiB of free memory (the sandbox service's kubernetes/AWS import closure

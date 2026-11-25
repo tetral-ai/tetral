@@ -848,3 +848,79 @@ func TestFailedRunKeepsTheLogsOfContainersItsEndedTestsLeft(t *testing.T) {
 		t.Fatalf("the orphan remained after its log was kept: %v, %v", exists, err)
 	}
 }
+
+func TestRuntimeRustStepAcceptsOnlyAReportOfEveryListedTest(t *testing.T) {
+	list := `{"rust-suites":{"tetral-runtime-testkit::clock":{"testcases":{"paused":{"ignored":false},"real":{"ignored":false},"slow":{"ignored":true}}},"tetral-runtime-kernel":{"testcases":{"spawn":{"ignored":false}}}}}`
+	clock := `<testsuite name="tetral-runtime-testkit::clock" tests="2"><testcase name="paused"/><testcase name="real"/></testsuite>`
+	kernel := `<testsuite name="tetral-runtime-kernel" tests="1"><testcase name="spawn"/></testsuite>`
+	for _, tc := range []struct {
+		name, suites string
+		wantStatus   string
+		wantFailure  string
+	}{
+		{name: "a report of every listed test passes", suites: clock + kernel, wantStatus: "pass"},
+		{name: "a report lacking one test binary fails", suites: clock, wantStatus: "apparatus-failed", wantFailure: "tetral-runtime-kernel spawn"},
+		{name: "a report lacking one test of a binary fails", suites: `<testsuite name="tetral-runtime-testkit::clock" tests="1"><testcase name="paused"/></testsuite>` + kernel, wantStatus: "apparatus-failed", wantFailure: "tetral-runtime-testkit::clock real"},
+		{name: "a failing test fails", suites: clock + `<testsuite name="tetral-runtime-kernel" tests="1"><testcase name="spawn"><failure message="boom"/></testcase></testsuite>`, wantStatus: "fail", wantFailure: "tetral-runtime-kernel spawn"},
+		{name: "a skipped test fails", suites: clock + `<testsuite name="tetral-runtime-kernel" tests="1"><testcase name="spawn"><skipped/></testcase></testsuite>`, wantStatus: "fail", wantFailure: "tetral-runtime-kernel spawn"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, output := t.TempDir(), t.TempDir()
+			listPath := filepath.Join(output, runtimeTestListArtifact)
+			writeReport(t, listPath, list)
+			source := filepath.Join(root, runtimeWorkspace, "target", "nextest", "ci", "junit.xml")
+			if err := os.MkdirAll(filepath.Join(root, runtimeWorkspace), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			report := `<?xml version="1.0"?><testsuites name="nextest-run">` + tc.suites + `</testsuites>`
+			spec := commandSpec{
+				Arguments:        []string{"sh", "-c", `mkdir -p "$(dirname "$1")" && printf '%s' "$2" > "$1"`, "sh", source, report},
+				WorkingDir:       runtimeWorkspace,
+				Artifact:         runtimeTestReportArtifact,
+				Kind:             "nextest-junit",
+				ReportSource:     runtimeWorkspace + "/target/nextest/ci/junit.xml",
+				ExpectedTestList: listPath,
+			}
+			step, err := runStep(t.Context(), root, "runtime", spec, &dependencyManager{environment: os.Environ()}, output)
+			if step.Status != tc.wantStatus || (tc.wantStatus == "pass") != (err == nil) || step.FirstFailure != tc.wantFailure {
+				t.Fatalf("step = %s, first failure %q, error %v; want %s, first failure %q", step.Status, step.FirstFailure, err, tc.wantStatus, tc.wantFailure)
+			}
+			if _, err := os.Stat(filepath.Join(output, runtimeTestReportArtifact)); err != nil {
+				t.Fatalf("the Rust JUnit report was not kept as evidence: %v", err)
+			}
+		})
+	}
+}
+
+func TestDependencyAuditChecksTheRuntimeCratesWhenTheirLockOrPolicyChanges(t *testing.T) {
+	for _, tc := range []struct {
+		path      string
+		wantCheck bool
+	}{
+		{path: "services/agent-runtime/Cargo.lock", wantCheck: true},
+		{path: "services/agent-runtime/Cargo.toml", wantCheck: true},
+		{path: "services/agent-runtime/crates/pod/Cargo.toml", wantCheck: true},
+		{path: "internal/rs-observability/Cargo.toml", wantCheck: true},
+		{path: "services/agent-runtime/deny.toml", wantCheck: true},
+		{path: "scripts/install-cargo-deny.sh", wantCheck: true},
+		{path: "services/bridge/runtime_delivery.go"},
+		{path: "services/agent-runtime/crates/pod/src/main.rs"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			plan := Plan{Revision: Revision{ChangedPaths: []string{tc.path}}}
+			commands, err := commandsForSelection(plan, Selection{Group: "security"}, t.TempDir(), t.TempDir(), DependencyAuditChanged)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checks := 0
+			for _, command := range commands {
+				if slices.Equal(command.Arguments, []string{"cargo", "deny", "--locked", "check"}) && command.WorkingDir == runtimeWorkspace {
+					checks++
+				}
+			}
+			if want := map[bool]int{true: 1, false: 0}[tc.wantCheck]; checks != want {
+				t.Fatalf("cargo deny checks = %d; want %d", checks, want)
+			}
+		})
+	}
+}
