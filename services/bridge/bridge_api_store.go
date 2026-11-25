@@ -79,10 +79,8 @@ const (
 	mcpClaimInFlightCode   = "mcp_claim_in_flight"
 	mcpClaimNotOwnedCode   = "mcp_claim_not_owned"
 
-	transientAttachmentMaxBytes     = 10 * 1024 * 1024
-	providerCommandMetadataMaxBytes = 4 * 1024
-	internalToolRepairIDMaxBytes    = 128
-	maxResourceHelperRecoveries     = 1
+	transientAttachmentMaxBytes  = 10 * 1024 * 1024
+	internalToolRepairIDMaxBytes = 128
 
 	// maxRescheduleBackoff clamps the reschedule backoff and deadline a pod
 	// reports for a retryable request-end. There is no queue job on this

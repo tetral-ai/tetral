@@ -157,36 +157,6 @@
         "workspace.id": "string"
       }
     },
-    "bridge.output_capture.file_skipped": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "event.kind": "string",
-        "operation": "string",
-        "output.path": "string",
-        "output.size_bytes": "integer",
-        "output.skip.reason": "string",
-        "session.id": "string",
-        "workspace.id": "string"
-      }
-    },
-    "bridge.output_capture.scan_record": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "event.kind": "string",
-        "operation": "string",
-        "output.parent_path": "string",
-        "output.scan.count": "integer",
-        "output.scan.reason": "string",
-        "session.id": "string",
-        "workspace.id": "string"
-      }
-    },
     "bridge.transient_attachment.gc_completed": {
       "level": "INFO",
       "log_type": "app",
