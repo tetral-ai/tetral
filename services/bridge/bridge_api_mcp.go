@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
-	"github.com/tetral-ai/tetral/internal/mcpmanifest"
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 
@@ -22,54 +21,6 @@ import (
 )
 
 // This file owns the Bridge mcp protocol-family boundary.
-
-func (s *PostgreSQLBridgeAPIStore) McpManifestChanged(ctx context.Context, request *bridgev1.McpManifestChangedRequest) (*bridgev1.McpManifestChangedResponse, error) {
-	if s == nil || s.Client == nil {
-		return nil, status.Error(codes.FailedPrecondition, "bridge API store is unavailable")
-	}
-	if err := validateMCPManifestChangedRequest(request); err != nil {
-		return nil, err
-	}
-	workspaceID := request.GetWorkspaceId()
-	sessionID := request.GetSessionId()
-	mcpServerName := request.GetMcpServerName()
-	manifestETag := request.GetManifestEtag()
-	if response, ok, err := s.replayedMCPManifestChanged(ctx, workspaceID, sessionID, mcpServerName, manifestETag); err != nil || ok {
-		return response, err
-	}
-	if s.MCPManifestLister == nil {
-		return nil, mcpmanifest.ListerUnavailableError()
-	}
-	manifest, err := s.MCPManifestLister.ListMCPTools(ctx, mcpmanifest.ListRequest{
-		WorkspaceID:   workspaceID,
-		SessionID:     sessionID,
-		MCPServerName: mcpServerName,
-		ManifestETag:  manifestETag,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if manifest.ManifestETag != manifestETag {
-		return nil, status.Error(codes.FailedPrecondition, "mcp manifest etag changed during delivery")
-	}
-	var acceptance mcpmanifest.Acceptance
-	err = s.Client.WithWorkspaceTx(ctx, workspaceID, "agentruntimebridge.mcp_manifest_changed", func(tx *dbconnect.Tx) error {
-		var err error
-		acceptance, err = mcpmanifest.CaptureAcceptanceTx(ctx, tx, workspaceID, sessionID, mcpServerName, manifestETag, manifest.Tools, s.now())
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	mcpmanifest.LogTransitionCommitted(s.Logger, ServiceNameBridgeAPI, workspaceID, sessionID, mcpServerName, acceptance, false)
-	if !acceptance.Duplicate {
-		mcpmanifest.LogOmissions(s.Logger, ServiceNameBridgeAPI, workspaceID, sessionID, mcpServerName, acceptance.BuiltinFamily, acceptance.Omissions)
-	}
-	if acceptance.Duplicate {
-		return &bridgev1.McpManifestChangedResponse{Outcome: &bridgev1.McpManifestChangedResponse_Duplicate{Duplicate: &bridgev1.McpManifestDuplicate{}}}, nil
-	}
-	return &bridgev1.McpManifestChangedResponse{Outcome: &bridgev1.McpManifestChangedResponse_Committed{Committed: &bridgev1.McpManifestCommitted{}}}, nil
-}
 
 func (s *PostgreSQLBridgeAPIStore) ClaimMcpToolResult(ctx context.Context, request *bridgev1.ClaimMcpToolResultRequest) (*bridgev1.ClaimMcpToolResultResponse, error) {
 	if err := validateMCPClaimTarget(request.GetScope(), request.GetToolUseEventId(), request.GetClaimId()); err != nil {
@@ -731,60 +682,6 @@ func staleMCPRelinquishResponse() *bridgev1.RelinquishMcpToolResultResponse {
 
 func mcpRuntimeToolName(mcpServerName string, toolName string) string {
 	return mcpServerName + "/" + toolName
-}
-
-func (s *PostgreSQLBridgeAPIStore) replayedMCPManifestChanged(ctx context.Context, workspaceID string, sessionID string, mcpServerName string, manifestETag string) (*bridgev1.McpManifestChangedResponse, bool, error) {
-	var response *bridgev1.McpManifestChangedResponse
-	var restored mcpmanifest.Acceptance
-	err := s.Client.WithWorkspaceTx(ctx, workspaceID, "agentruntimebridge.mcp_manifest_changed_replay", func(tx *dbconnect.Tx) error {
-		if err := mcpmanifest.AcquireAcceptanceLockTx(ctx, tx, workspaceID, sessionID, mcpServerName); err != nil {
-			return err
-		}
-		if _, err := runtimecontrol.LockMainThreadIDTx(ctx, tx, workspaceID, sessionID); err != nil {
-			return err
-		}
-		row, found, err := mcpmanifest.LoadRowForUpdateTx(ctx, tx, workspaceID, sessionID, mcpServerName)
-		if err != nil {
-			return err
-		}
-		if !found || !row.ManifestETag.Valid || row.ManifestETag.String != manifestETag {
-			return nil
-		}
-		if row.Readiness == mcpmanifest.ReadinessUnready {
-			if !row.ToolsJSON.Valid {
-				return nil
-			}
-			toolset, err := mcpmanifest.ToolsetConfigTx(ctx, tx, workspaceID, sessionID, mcpServerName)
-			if err != nil {
-				return err
-			}
-			acceptance, err := mcpmanifest.CommitReadyTx(ctx, tx, workspaceID, sessionID, mcpServerName, manifestETag, row.ToolsJSON.String, row.Generation+1, toolset, s.now())
-			if err != nil {
-				return err
-			}
-			acceptance.PreviousGeneration = row.Generation
-			acceptance.Readiness = mcpmanifest.ReadinessReady
-			acceptance.QueueCustody = "created"
-			acceptance.Transitioned = true
-			restored = acceptance
-			response = &bridgev1.McpManifestChangedResponse{Outcome: &bridgev1.McpManifestChangedResponse_Committed{Committed: &bridgev1.McpManifestCommitted{}}}
-			return nil
-		}
-		response = &bridgev1.McpManifestChangedResponse{Outcome: &bridgev1.McpManifestChangedResponse_Duplicate{Duplicate: &bridgev1.McpManifestDuplicate{}}}
-		return nil
-	})
-	if err != nil {
-		return nil, false, err
-	}
-	mcpmanifest.LogTransitionCommitted(s.Logger, ServiceNameBridgeAPI, workspaceID, sessionID, mcpServerName, restored, false)
-	return response, response != nil, nil
-}
-
-func validateMCPManifestChangedRequest(request *bridgev1.McpManifestChangedRequest) error {
-	if request.GetWorkspaceId() == "" || request.GetSessionId() == "" || request.GetMcpServerName() == "" || request.GetManifestEtag() == "" {
-		return status.Error(codes.InvalidArgument, "invalid mcp manifest change request")
-	}
-	return nil
 }
 
 func validateMCPCommitPayload(request *bridgev1.CommitMcpToolResultRequest) error {

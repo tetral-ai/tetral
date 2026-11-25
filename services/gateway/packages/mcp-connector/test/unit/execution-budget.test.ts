@@ -25,20 +25,20 @@ for(const row of [{name:'four seconds remain',total:170000,listedAt:166000,callT
   override async listTools(params?:Parameters<DiscoverySDKClient['listTools']>[0],options?:RequestOptions){const result=await super.listTools(params,options);clock=row.listedAt;return result;}
   override async callTool(params:Parameters<DiscoverySDKClient['callTool']>[0],schema?:Parameters<DiscoverySDKClient['callTool']>[1],options?:RequestOptions){requestedTimeout=options?.timeout;return super.callTool(params,schema,options);}
  }
- const client=new McpSDKClient({monotonicNow:()=>clock,serverResolver:{async resolve(){return registeredServer('github','work-github');}},credentialResolver:{async resolve(){clock+=2000;return {ok:true,mode:'bearer',token:'fixture',tokenHash:'fixture',vaultId:'v',credentialId:'c'};},async refresh(){throw new Error('Unexpected refresh');}},onToolsListChanged:async()=>undefined,createClient:()=>new ObservedSDKClient({name:'budget-sdk',version:'1'}, {}),createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input))});
+ const client=new McpSDKClient({monotonicNow:()=>clock,serverResolver:{async resolve(){return registeredServer('github','work-github');}},credentialResolver:{async resolve(){clock+=2000;return {ok:true,mode:'bearer',token:'fixture',tokenHash:'fixture',vaultId:'v',credentialId:'c'};},async refresh(){throw new Error('Unexpected refresh');}},createClient:()=>new ObservedSDKClient({name:'budget-sdk',version:'1'}, {}),createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input))});
  try{const operation=client.callTool(identity,{timeoutMs:row.total});if(row.callTimeout===undefined){await expect(operation).rejects.toMatchObject({code:'mcp_timeout'});expect(peer.counts.call).toBe(0);}else{await operation;expect(requestedTimeout).toBe(row.callTimeout);expect(peer.counts.call).toBe(1);}
   expect(peer.trace()).toEqual([sent('initialize'),sent('tools/list'),...(row.callTimeout===undefined?[]:[sent('tools/call')])]);}finally{await client.closeAll();await peer.close();}
 },10_000);
 
 test('authentication refresh crossing the original deadline cannot rebuild or dispatch a second call',async()=>{
  let clock=0,refreshes=0;const peer=peerFor('github');peer.notificationsEnabled=false;peer.faults.set('tools/call',[401]);
- const client=new McpSDKClient({monotonicNow:()=>clock,serverResolver:{async resolve(){return registeredServer('github','work-github');}},credentialResolver:{async resolve(){return {ok:true,mode:'bearer',token:'A',tokenHash:'A',vaultId:'v',credentialId:'c'};},async refresh(){refreshes++;clock=170001;return {ok:true,mode:'bearer',token:'B',tokenHash:'B',vaultId:'v',credentialId:'c'};}},onToolsListChanged:async()=>undefined,createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input))});
+ const client=new McpSDKClient({monotonicNow:()=>clock,serverResolver:{async resolve(){return registeredServer('github','work-github');}},credentialResolver:{async resolve(){return {ok:true,mode:'bearer',token:'A',tokenHash:'A',vaultId:'v',credentialId:'c'};},async refresh(){refreshes++;clock=170001;return {ok:true,mode:'bearer',token:'B',tokenHash:'B',vaultId:'v',credentialId:'c'};}},createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input))});
  try{await expect(client.callTool(identity)).rejects.toMatchObject({code:'mcp_timeout'});expect([refreshes,peer.counts.initialize,peer.counts.list,peer.counts.call]).toEqual([1,1,1,1]);expect(peer.trace()).toEqual([sent('initialize'),sent('tools/list'),sent('tools/call')]);}finally{await client.closeAll();await peer.close();}
 },10_000);
 
 test('real HTTP held tool response is cancelled when the execution budget expires',async()=>{
  const peer=peerFor('github');peer.notificationsEnabled=false;const held=peer.hold('tools/call');
- const client=new McpSDKClient({executionTimeoutMs:1000,serverResolver:{async resolve(){return registeredServer('github','work-github');}},credentialResolver:{async resolve(){return {ok:true,mode:'bearer',token:'fixture',tokenHash:'fixture',vaultId:'v',credentialId:'c'};},async refresh(){throw new Error('Unexpected refresh');}},onToolsListChanged:async()=>undefined,createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input))});
+ const client=new McpSDKClient({executionTimeoutMs:1000,serverResolver:{async resolve(){return registeredServer('github','work-github');}},credentialResolver:{async resolve(){return {ok:true,mode:'bearer',token:'fixture',tokenHash:'fixture',vaultId:'v',credentialId:'c'};},async refresh(){throw new Error('Unexpected refresh');}},createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input))});
  const operation=client.callTool(identity);void operation.catch(()=>undefined);
  try{await held.entered;await expect(operation).rejects.toMatchObject({code:'mcp_timeout'});await until(()=>peer.counts.cancelledCalls===1);expect(peer.counts).toMatchObject({initialize:1,list:1,call:1,effects:1});expect(client.connectionCount()).toBe(0);expect(peer.trace()).toEqual([sent('initialize'),sent('tools/list'),sent('tools/call')]);}finally{held.release();await client.closeAll();await peer.close();}
 },10_000);
@@ -47,7 +47,7 @@ function timeoutClient(peer: McpHTTPProtocolFixture, options: Partial<McpSDKClie
  return new McpSDKClient({
   serverResolver:{async resolve(){return registeredServer('github','work-github');}},
   credentialResolver:{async resolve(){return {ok:true,mode:'bearer',token:'fixture',tokenHash:'fixture',vaultId:'v',credentialId:'c'};},async refresh(){throw new Error('Unexpected refresh');}},
-  onToolsListChanged:async()=>undefined,
+  
   createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input)),
   ...options,
  });

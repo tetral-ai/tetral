@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -19,7 +18,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/mcpmanifest"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -134,156 +132,6 @@ func TestPostgreSQLMCPUncertaintySettlesWithoutResultAlias(t *testing.T) {
 	if durableResults != 1 {
 		t.Fatalf("durable MCP uncertainty results = %d; want one", durableResults)
 	}
-}
-
-func TestPostgreSQLBridgeAPIStoreMcpManifestCommitAndAckLossReplayKeepOneQueueGeneration(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_mcp_manifest", "thr_bridge_mcp_manifest")
-	sessionfixture.SeedBridgeAPIAgentConfig(t, admin, "default", "sesn_bridge_mcp_manifest", `{"name":"agent","model":"anthropic/claude-opus-4-8","tools":[{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],"skills":[],"metadata":{}}`)
-	if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET installed_tools_json = '{"tools":[{"type":"tetral_agent_toolset","family":"claude"},{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}' WHERE workspace_id = 'default' AND id = 'sesn_bridge_mcp_manifest'`); err != nil {
-		t.Fatalf("seed durable MCP config: %v", err)
-	}
-	lister := &recordingMCPManifestLister{
-		results: []mcpmanifest.ListResult{
-			{
-				ManifestETag: "etag_1",
-				Tools: []mcpmanifest.Tool{
-					{Name: "github_search", Description: "Search GitHub", InputSchemaJSON: `{"type":"object","properties":{"query":{"type":"string"}}}`},
-				},
-			},
-			{
-				ManifestETag: "etag_2",
-				Tools: []mcpmanifest.Tool{
-					{Name: "github_search", Description: "Search GitHub", InputSchemaJSON: `{"type":"object"}`},
-				},
-			},
-		},
-	}
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	store.MCPManifestLister = lister
-
-	request := &bridgev1.McpManifestChangedRequest{
-		WorkspaceId:   "default",
-		SessionId:     "sesn_bridge_mcp_manifest",
-		McpServerName: "github",
-		ManifestEtag:  "etag_1",
-	}
-	response, err := store.McpManifestChanged(context.Background(), request)
-	if err != nil {
-		t.Fatalf("McpManifestChanged: %v", err)
-	}
-	if response.GetCommitted() == nil {
-		t.Fatalf("McpManifestChanged = %#v; want committed", response)
-	}
-	sessionfixture.AssertRuntimeMCPManifestQueueJob(t, admin, "default", "sesn_bridge_mcp_manifest", "github", 1)
-
-	// The caller may lose the committed ACK after dispatch. Replaying the exact
-	// desired identity must recover durable evidence without another list,
-	// generation, or Queue producer.
-	replay, err := store.McpManifestChanged(context.Background(), request)
-	if err != nil {
-		t.Fatalf("McpManifestChanged replay: %v", err)
-	}
-	if replay.GetDuplicate() == nil || len(lister.requests) != 1 {
-		t.Fatalf("McpManifestChanged replay=%#v lister calls=%d; want duplicate without re-list", replay, len(lister.requests))
-	}
-
-	changed := proto.Clone(request).(*bridgev1.McpManifestChangedRequest)
-	changed.ManifestEtag = "etag_2"
-	if _, err := store.McpManifestChanged(context.Background(), changed); err != nil {
-		t.Fatalf("McpManifestChanged changed etag: %v", err)
-	}
-	sessionfixture.AssertRuntimeMCPManifestQueueJob(t, admin, "default", "sesn_bridge_mcp_manifest", "github", 2)
-	if len(lister.requests) != 2 {
-		t.Fatalf("lister calls = %d; want 2 after changed etag", len(lister.requests))
-	}
-}
-
-func TestPostgreSQLBridgeAPIStoreMcpManifestChangedUsesSessionRuntimeAgentConfig(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_mcp_runtime_agent", "thr_bridge_mcp_runtime_agent")
-	sessionfixture.SeedBridgeAPIAgentConfig(t, admin, "default", "sesn_bridge_mcp_runtime_agent", `{"name":"agent","model":"anthropic/claude-opus-4-8","tools":[{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":true,"permission_policy":{"type":"always_allow"}}}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],"skills":[],"metadata":{}}`)
-	if _, err := admin.ExecContext(context.Background(),
-		`UPDATE sessions
-		    SET installed_tools_json = '{"tools":[{"type":"tetral_agent_toolset","family":"claude"},{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}'
-		  WHERE workspace_id = 'default'
-		    AND id = 'sesn_bridge_mcp_runtime_agent'`,
-	); err != nil {
-		t.Fatalf("seed session runtime agent config: %v", err)
-	}
-	lister := &recordingMCPManifestLister{results: []mcpmanifest.ListResult{{
-		ManifestETag: "etag_runtime_agent",
-		Tools: []mcpmanifest.Tool{
-			{Name: "github_search", Description: "Search GitHub", InputSchemaJSON: `{"type":"object"}`},
-			{Name: "Read", Description: "MCP Read", InputSchemaJSON: `{"type":"object"}`},
-			{Name: "exec_command", Description: "MCP exec", InputSchemaJSON: `{"type":"object"}`},
-			{Name: "memory", Description: "MCP memory", InputSchemaJSON: `{"type":"object"}`},
-		},
-	}}}
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	store.MCPManifestLister = lister
-
-	if _, err := store.McpManifestChanged(context.Background(), &bridgev1.McpManifestChangedRequest{
-		WorkspaceId:   "default",
-		SessionId:     "sesn_bridge_mcp_runtime_agent",
-		McpServerName: "github",
-		ManifestEtag:  "etag_runtime_agent",
-	}); err != nil {
-		t.Fatalf("McpManifestChanged: %v", err)
-	}
-
-	sessionfixture.AssertRuntimeMCPManifestQueueJob(t, admin, "default", "sesn_bridge_mcp_runtime_agent", "github", 1)
-	var toolsJSON string
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT tools_json FROM session_mcp_manifests
-		  WHERE workspace_id = 'default' AND session_id = 'sesn_bridge_mcp_runtime_agent' AND mcp_server_name = 'github'`,
-	).Scan(&toolsJSON); err != nil {
-		t.Fatalf("read family-filtered durable MCP manifest: %v", err)
-	}
-	if strings.Contains(toolsJSON, `"name":"Read"`) || !strings.Contains(toolsJSON, `"name":"memory"`) || !strings.Contains(toolsJSON, `"name":"exec_command"`) {
-		t.Fatalf("Claude durable MCP manifest = %s; want only Claude collision omitted and platform/GPT names retained", toolsJSON)
-	}
-}
-
-func TestFilterMCPManifestCollisionsUsesOnlyPinnedFamilyTools(t *testing.T) {
-	tools := []mcpmanifest.Tool{{Name: "Read"}, {Name: "exec_command"}, {Name: "memory"}, {Name: "github_search"}}
-	for _, test := range []struct {
-		family string
-		want   []string
-	}{
-		{family: "claude", want: []string{"exec_command", "memory", "github_search"}},
-		{family: "gpt", want: []string{"Read", "memory", "github_search"}},
-	} {
-		filtered, _ := mcpmanifest.FilterCollisions(test.family, tools)
-		got := make([]string, 0, len(filtered))
-		for _, tool := range filtered {
-			got = append(got, tool.Name)
-		}
-		if !reflect.DeepEqual(got, test.want) {
-			t.Fatalf("mcpmanifest.FilterCollisions(%s) = %v; want %v", test.family, got, test.want)
-		}
-	}
-}
-
-func TestPostgreSQLBridgeAPIStoreMcpManifestChangedRejectsMismatchedEtag(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_mcp_manifest_mismatch", "thr_bridge_mcp_manifest_mismatch")
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	store.MCPManifestLister = &recordingMCPManifestLister{results: []mcpmanifest.ListResult{{
-		ManifestETag: "etag_other",
-		Tools:        []mcpmanifest.Tool{{Name: "github_search", Description: "Search GitHub", InputSchemaJSON: `{"type":"object"}`}},
-	}}}
-
-	_, err := store.McpManifestChanged(context.Background(), &bridgev1.McpManifestChangedRequest{
-		WorkspaceId:   "default",
-		SessionId:     "sesn_bridge_mcp_manifest_mismatch",
-		McpServerName: "github",
-		ManifestEtag:  "etag_expected",
-	})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("McpManifestChanged mismatch err = %v; want FailedPrecondition", err)
-	}
-	assertNoRuntimeMCPManifestQueueJob(t, admin, "default", "sesn_bridge_mcp_manifest_mismatch", "github")
 }
 
 func TestPostgreSQLBridgeAPIStoreMCPToolResultDurableReplay(t *testing.T) {

@@ -50,7 +50,7 @@ type McpIdentity = {
   readonly mcpServerName: string;
 };
 
-type ToolsListChangedFailure = "refresh_failed" | "notify_failed";
+type ToolsListChangedFailure = "refresh_failed";
 
 /**
  * Describes the MCP SDK client operations used by the connection manager and
@@ -71,17 +71,13 @@ export interface SDKClientLike {
 }
 
 /**
- * Supplies the credential, manifest-change, logging, metrics, factory, timeout,
+ * Supplies the credential, logging, metrics, factory, timeout,
  * and timer collaborators used by {@link McpSDKClient}. The factory and timer
  * overrides expose the same lifecycle boundaries to focused tests.
  */
 export interface McpSDKClientOptions {
   readonly credentialResolver: McpCredentialResolver;
   readonly serverResolver: McpServerResolver;
-  readonly onConnectionReady?: ((identity: McpIdentity, tools: readonly McpClientTool[], options: { readonly signal?: AbortSignal; readonly timeoutMs?: number }) => Promise<void>) | undefined;
-  readonly onToolsListChanged: (input: McpIdentity) => Promise<void>;
-  /** The cause of a failed onToolsListChanged: the connector's own errors keep their text. */
-  readonly toolsListChangedFailureCause?: ((error: unknown) => FailureCause) | undefined;
   readonly logger?: Pick<McpConnectorLogger, "error"> & Partial<Pick<McpConnectorLogger, "info">> | undefined;
   readonly createClient?: ((identity: McpIdentity) => SDKClientLike) | undefined;
   readonly createTransport?: ((input: { readonly url: URL; readonly token?: string | undefined; readonly requestHeaders?: Readonly<Record<string, string>> | undefined }) => unknown) | undefined;
@@ -198,9 +194,6 @@ export class McpSDKClient implements McpClient {
             let result: unknown;
             if (listing && ready.tools !== undefined) result = ready.tools;
             else {
-              if (!listing && ready.tools !== undefined && this.options.onConnectionReady !== undefined) {
-                await this.phase(input, "manifest_preparation", () => this.ownOperation(this.options.onConnectionReady!(input, projectTools(ready.tools!), {signal, timeoutMs: this.remaining(deadline)})));
-              }
               signal.throwIfAborted();
               result = await this.phase(input, listing ? "discovery" : "tool_call", () => operation(ready.entry, signal, Math.min(this.#callTimeoutMs, this.remaining(deadline))));
             }
@@ -477,9 +470,7 @@ export class McpSDKClient implements McpClient {
       {
         listChanged: {
           tools: {
-            // Tetral owns the one re-list per protocol notification. Disabling
-            // SDK refresh and debounce preserves notification cardinality while
-            // Bridge remains the sole durable manifest lifecycle owner.
+            // Disabling SDK refresh and debounce preserves notification cardinality.
             autoRefresh: false,
             debounceMs: 0,
             onChanged: (error) => {
@@ -495,27 +486,7 @@ export class McpSDKClient implements McpClient {
                 } catch {
                   /* diagnostic isolation */
                 }
-                return;
               }
-              if (this.#lifetime.signal.aborted) return;
-              void this.ownOperation(
-                Promise.resolve().then(() =>
-                  this.options.onToolsListChanged(identity),
-                ),
-              ).catch((error: unknown) => {
-                try {
-                  this.options.logger?.error(
-                    mcpToolsListChangedFailureLogRecord(
-                      identity,
-                      "notify_failed",
-                      this.options.toolsListChangedFailureCause?.(error) ??
-                        mcpFailureCause(error, (own) => own instanceof McpDiscoveryError),
-                    ),
-                  );
-                } catch {
-                  /* diagnostic isolation */
-                }
-              });
             },
           },
         },
@@ -693,12 +664,11 @@ export function streamableHTTPTransportOptions(input: { readonly token?: string 
   };
 }
 
-/** Builds a bounded structured error record for tool-list refresh or callback failure. */
+/** Builds a bounded structured error record for tool-list refresh failure. */
 export function mcpToolsListChangedFailureLogRecord(identity: McpIdentity, failure: ToolsListChangedFailure, cause: FailureCause): McpLogRecord {
-  const suffix = failure === "refresh_failed" ? "refresh_failed" : "notify_failed";
   return {
-    event: `mcp_tools_list_changed_${suffix}`,
-    "event.kind": `mcp_tools_list_changed_${suffix}`,
+    event: `mcp_tools_list_changed_${failure}`,
+    "event.kind": `mcp_tools_list_changed_${failure}`,
     operation: "mcp_manifest_refresh",
     component: "mcp-connector",
     "workspace.id": identity.workspaceId,

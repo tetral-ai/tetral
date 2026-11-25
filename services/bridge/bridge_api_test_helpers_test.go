@@ -1,7 +1,6 @@
 package agentruntimebridge
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -11,13 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/mcpmanifest"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -800,47 +797,6 @@ func (s *countingGetBlobStore) DeletePrefix(ctx context.Context, prefix string) 
 	return s.inner.DeletePrefix(ctx, prefix)
 }
 
-type recordingMCPManifestLister struct {
-	requests []mcpmanifest.ListRequest
-	results  []mcpmanifest.ListResult
-	err      error
-}
-
-func (l *recordingMCPManifestLister) ListMCPTools(_ context.Context, request mcpmanifest.ListRequest) (mcpmanifest.ListResult, error) {
-	l.requests = append(l.requests, request)
-	if l.err != nil {
-		return mcpmanifest.ListResult{}, l.err
-	}
-	if len(l.results) == 0 {
-		return mcpmanifest.ListResult{}, nil
-	}
-	result := l.results[0]
-	l.results = l.results[1:]
-	return result, nil
-}
-
-func assertNoRuntimeMCPManifestQueueJob(t *testing.T, db *sql.DB, workspaceID string, sessionID string, mcpServerName string) {
-	t.Helper()
-	var count int
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT count(*)
-		   FROM queue_jobs
-		  WHERE workspace_id = $1
-		    AND kind = $2
-		    AND payload_json::jsonb ->> 'session_id' = $3
-		    AND payload_json::jsonb ->> 'mcp_server_name' = $4`,
-		workspaceID,
-		queue.KindRuntimeConfigUpdate,
-		sessionID,
-		mcpServerName,
-	).Scan(&count); err != nil {
-		t.Fatalf("count runtime MCP manifest queue job: %v", err)
-	}
-	if count != 0 {
-		t.Fatalf("runtime MCP manifest queue jobs = %d; want 0", count)
-	}
-}
-
 func assertMemoryResultStatus(t *testing.T, raw string, want string) {
 	t.Helper()
 	var payload struct {
@@ -1003,23 +959,6 @@ func countMemoryVersions(t *testing.T, db *sql.DB, storeID string) int {
 		t.Fatalf("count memory versions: %v", err)
 	}
 	return count
-}
-
-type lockedBuffer struct {
-	mu     sync.Mutex
-	buffer bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(data []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.Write(data)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.String()
 }
 
 func mustLeaseBridgeQueueJob(t *testing.T, store *queue.PostgreSQLQueueStore, request queue.LeaseRequest) *queue.Job {

@@ -30,7 +30,6 @@ function fixture(pages: (params: ListToolsRequest["params"]) => ListToolsResult 
   const written = createJsonLogger({ write: (line) => { logs.push(JSON.parse(line) as Record<string, unknown>); } });
   const client = new McpSDKClient({serverResolver: fixtureServerResolver,
     credentialResolver: { resolve: async () => credential, refresh: async () => credential },
-    onToolsListChanged: async () => {},
     logger: { error: (record) => written.error(record) },
     ...options,
     createTransport: () => {

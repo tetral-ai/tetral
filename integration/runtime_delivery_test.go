@@ -17,12 +17,6 @@ type recordingRuntimeCommandSender struct {
 	requests []proto.Message
 }
 
-type staticRuntimeCommandTokenSource struct{}
-
-func (staticRuntimeCommandTokenSource) Token(context.Context) (string, error) {
-	return "test-token", nil
-}
-
 func (s *recordingRuntimeCommandSender) record(target jobrunner.RuntimePodTarget, request proto.Message) (jobrunner.RuntimeDeliveryResult, error) {
 	s.targets = append(s.targets, target)
 	s.requests = append(s.requests, request)

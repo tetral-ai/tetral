@@ -3431,7 +3431,6 @@ type ApplyRuntimeConfigRequest struct {
 	// Types that are valid to be assigned to Config:
 	//
 	//	*ApplyRuntimeConfigRequest_SessionConfig
-	//	*ApplyRuntimeConfigRequest_McpManifest
 	Config           isApplyRuntimeConfigRequest_Config `protobuf_oneof:"config"`
 	RuntimeProcessId string                             `protobuf:"bytes,8,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
 	unknownFields    protoimpl.UnknownFields
@@ -3519,15 +3518,6 @@ func (x *ApplyRuntimeConfigRequest) GetSessionConfig() *RuntimeSessionConfig {
 	return nil
 }
 
-func (x *ApplyRuntimeConfigRequest) GetMcpManifest() *RuntimeMcpManifestConfig {
-	if x != nil {
-		if x, ok := x.Config.(*ApplyRuntimeConfigRequest_McpManifest); ok {
-			return x.McpManifest
-		}
-	}
-	return nil
-}
-
 func (x *ApplyRuntimeConfigRequest) GetRuntimeProcessId() string {
 	if x != nil {
 		return x.RuntimeProcessId
@@ -3543,13 +3533,7 @@ type ApplyRuntimeConfigRequest_SessionConfig struct {
 	SessionConfig *RuntimeSessionConfig `protobuf:"bytes,6,opt,name=session_config,json=sessionConfig,proto3,oneof"`
 }
 
-type ApplyRuntimeConfigRequest_McpManifest struct {
-	McpManifest *RuntimeMcpManifestConfig `protobuf:"bytes,7,opt,name=mcp_manifest,json=mcpManifest,proto3,oneof"`
-}
-
 func (*ApplyRuntimeConfigRequest_SessionConfig) isApplyRuntimeConfigRequest_Config() {}
-
-func (*ApplyRuntimeConfigRequest_McpManifest) isApplyRuntimeConfigRequest_Config() {}
 
 type RuntimeSessionConfig struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -3603,66 +3587,6 @@ func (x *RuntimeSessionConfig) GetContentJson() string {
 	return ""
 }
 
-type RuntimeMcpManifestConfig struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	McpServerName string                 `protobuf:"bytes,1,opt,name=mcp_server_name,json=mcpServerName,proto3" json:"mcp_server_name,omitempty"`
-	Generation    int64                  `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
-	ContentJson   string                 `protobuf:"bytes,3,opt,name=content_json,json=contentJson,proto3" json:"content_json,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RuntimeMcpManifestConfig) Reset() {
-	*x = RuntimeMcpManifestConfig{}
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[41]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RuntimeMcpManifestConfig) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RuntimeMcpManifestConfig) ProtoMessage() {}
-
-func (x *RuntimeMcpManifestConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[41]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RuntimeMcpManifestConfig.ProtoReflect.Descriptor instead.
-func (*RuntimeMcpManifestConfig) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{41}
-}
-
-func (x *RuntimeMcpManifestConfig) GetMcpServerName() string {
-	if x != nil {
-		return x.McpServerName
-	}
-	return ""
-}
-
-func (x *RuntimeMcpManifestConfig) GetGeneration() int64 {
-	if x != nil {
-		return x.Generation
-	}
-	return 0
-}
-
-func (x *RuntimeMcpManifestConfig) GetContentJson() string {
-	if x != nil {
-		return x.ContentJson
-	}
-	return ""
-}
-
 type ApplyRuntimeConfigResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Outcome:
@@ -3678,7 +3602,7 @@ type ApplyRuntimeConfigResponse struct {
 
 func (x *ApplyRuntimeConfigResponse) Reset() {
 	*x = ApplyRuntimeConfigResponse{}
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[42]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3690,7 +3614,7 @@ func (x *ApplyRuntimeConfigResponse) String() string {
 func (*ApplyRuntimeConfigResponse) ProtoMessage() {}
 
 func (x *ApplyRuntimeConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[42]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3703,7 +3627,7 @@ func (x *ApplyRuntimeConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyRuntimeConfigResponse.ProtoReflect.Descriptor instead.
 func (*ApplyRuntimeConfigResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{42}
+	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ApplyRuntimeConfigResponse) GetOutcome() isApplyRuntimeConfigResponse_Outcome {
@@ -3785,7 +3709,7 @@ type ApplyRuntimeConfigApplied struct {
 
 func (x *ApplyRuntimeConfigApplied) Reset() {
 	*x = ApplyRuntimeConfigApplied{}
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[43]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3797,7 +3721,7 @@ func (x *ApplyRuntimeConfigApplied) String() string {
 func (*ApplyRuntimeConfigApplied) ProtoMessage() {}
 
 func (x *ApplyRuntimeConfigApplied) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[43]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3810,7 +3734,7 @@ func (x *ApplyRuntimeConfigApplied) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyRuntimeConfigApplied.ProtoReflect.Descriptor instead.
 func (*ApplyRuntimeConfigApplied) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{43}
+	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{42}
 }
 
 type ApplyRuntimeConfigDuplicate struct {
@@ -3821,7 +3745,7 @@ type ApplyRuntimeConfigDuplicate struct {
 
 func (x *ApplyRuntimeConfigDuplicate) Reset() {
 	*x = ApplyRuntimeConfigDuplicate{}
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[44]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3833,7 +3757,7 @@ func (x *ApplyRuntimeConfigDuplicate) String() string {
 func (*ApplyRuntimeConfigDuplicate) ProtoMessage() {}
 
 func (x *ApplyRuntimeConfigDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[44]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3846,7 +3770,7 @@ func (x *ApplyRuntimeConfigDuplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyRuntimeConfigDuplicate.ProtoReflect.Descriptor instead.
 func (*ApplyRuntimeConfigDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{44}
+	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{43}
 }
 
 type ApplyRuntimeConfigNoResidency struct {
@@ -3857,7 +3781,7 @@ type ApplyRuntimeConfigNoResidency struct {
 
 func (x *ApplyRuntimeConfigNoResidency) Reset() {
 	*x = ApplyRuntimeConfigNoResidency{}
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[45]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3869,7 +3793,7 @@ func (x *ApplyRuntimeConfigNoResidency) String() string {
 func (*ApplyRuntimeConfigNoResidency) ProtoMessage() {}
 
 func (x *ApplyRuntimeConfigNoResidency) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[45]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3882,7 +3806,7 @@ func (x *ApplyRuntimeConfigNoResidency) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyRuntimeConfigNoResidency.ProtoReflect.Descriptor instead.
 func (*ApplyRuntimeConfigNoResidency) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{45}
+	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{44}
 }
 
 type ApplyRuntimeConfigRejected struct {
@@ -3895,7 +3819,7 @@ type ApplyRuntimeConfigRejected struct {
 
 func (x *ApplyRuntimeConfigRejected) Reset() {
 	*x = ApplyRuntimeConfigRejected{}
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[46]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3907,7 +3831,7 @@ func (x *ApplyRuntimeConfigRejected) String() string {
 func (*ApplyRuntimeConfigRejected) ProtoMessage() {}
 
 func (x *ApplyRuntimeConfigRejected) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[46]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3920,7 +3844,7 @@ func (x *ApplyRuntimeConfigRejected) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyRuntimeConfigRejected.ProtoReflect.Descriptor instead.
 func (*ApplyRuntimeConfigRejected) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{46}
+	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ApplyRuntimeConfigRejected) GetReason() ApplyRuntimeConfigFailure {
@@ -3953,7 +3877,7 @@ type CleanupSessionRequest struct {
 
 func (x *CleanupSessionRequest) Reset() {
 	*x = CleanupSessionRequest{}
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[47]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3965,7 +3889,7 @@ func (x *CleanupSessionRequest) String() string {
 func (*CleanupSessionRequest) ProtoMessage() {}
 
 func (x *CleanupSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[47]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3978,7 +3902,7 @@ func (x *CleanupSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CleanupSessionRequest.ProtoReflect.Descriptor instead.
 func (*CleanupSessionRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{47}
+	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *CleanupSessionRequest) GetWorkspaceId() string {
@@ -4051,7 +3975,7 @@ type CleanupSessionResponse struct {
 
 func (x *CleanupSessionResponse) Reset() {
 	*x = CleanupSessionResponse{}
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[48]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4063,7 +3987,7 @@ func (x *CleanupSessionResponse) String() string {
 func (*CleanupSessionResponse) ProtoMessage() {}
 
 func (x *CleanupSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[48]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4076,7 +4000,7 @@ func (x *CleanupSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CleanupSessionResponse.ProtoReflect.Descriptor instead.
 func (*CleanupSessionResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{48}
+	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *CleanupSessionResponse) GetOutcome() isCleanupSessionResponse_Outcome {
@@ -4143,7 +4067,7 @@ type CleanupSessionCompleted struct {
 
 func (x *CleanupSessionCompleted) Reset() {
 	*x = CleanupSessionCompleted{}
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[49]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4155,7 +4079,7 @@ func (x *CleanupSessionCompleted) String() string {
 func (*CleanupSessionCompleted) ProtoMessage() {}
 
 func (x *CleanupSessionCompleted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[49]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4168,7 +4092,7 @@ func (x *CleanupSessionCompleted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CleanupSessionCompleted.ProtoReflect.Descriptor instead.
 func (*CleanupSessionCompleted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{49}
+	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{48}
 }
 
 type CleanupSessionDuplicate struct {
@@ -4179,7 +4103,7 @@ type CleanupSessionDuplicate struct {
 
 func (x *CleanupSessionDuplicate) Reset() {
 	*x = CleanupSessionDuplicate{}
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[50]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4191,7 +4115,7 @@ func (x *CleanupSessionDuplicate) String() string {
 func (*CleanupSessionDuplicate) ProtoMessage() {}
 
 func (x *CleanupSessionDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[50]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4204,7 +4128,7 @@ func (x *CleanupSessionDuplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CleanupSessionDuplicate.ProtoReflect.Descriptor instead.
 func (*CleanupSessionDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{50}
+	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{49}
 }
 
 type CleanupSessionRejected struct {
@@ -4217,7 +4141,7 @@ type CleanupSessionRejected struct {
 
 func (x *CleanupSessionRejected) Reset() {
 	*x = CleanupSessionRejected{}
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[51]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4229,7 +4153,7 @@ func (x *CleanupSessionRejected) String() string {
 func (*CleanupSessionRejected) ProtoMessage() {}
 
 func (x *CleanupSessionRejected) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[51]
+	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4242,7 +4166,7 @@ func (x *CleanupSessionRejected) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CleanupSessionRejected.ProtoReflect.Descriptor instead.
 func (*CleanupSessionRejected) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{51}
+	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *CleanupSessionRejected) GetReason() CleanupSessionFailure {
@@ -4460,7 +4384,7 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x1cResolveToolConfirmationStale\"\x90\x01\n" +
 	"\x1fResolveToolConfirmationRejected\x12O\n" +
 	"\x06reason\x18\x01 \x01(\x0e27.tetral.agent_runtime.v1.ResolveToolConfirmationFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xb9\x03\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xf5\x02\n" +
 	"\x19ApplyRuntimeConfigRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4469,21 +4393,14 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"binding_id\x18\x03 \x01(\tR\tbindingId\x12-\n" +
 	"\x12binding_generation\x18\x04 \x01(\x03R\x11bindingGeneration\x12$\n" +
 	"\x0etarget_pod_uid\x18\x05 \x01(\tR\ftargetPodUid\x12V\n" +
-	"\x0esession_config\x18\x06 \x01(\v2-.tetral.agent_runtime.v1.RuntimeSessionConfigH\x00R\rsessionConfig\x12V\n" +
-	"\fmcp_manifest\x18\a \x01(\v21.tetral.agent_runtime.v1.RuntimeMcpManifestConfigH\x00R\vmcpManifest\x12,\n" +
+	"\x0esession_config\x18\x06 \x01(\v2-.tetral.agent_runtime.v1.RuntimeSessionConfigH\x00R\rsessionConfig\x12,\n" +
 	"\x12runtime_process_id\x18\b \x01(\tR\x10runtimeProcessIdB\b\n" +
-	"\x06config\"Y\n" +
+	"\x06configJ\x04\b\a\x10\bR\fmcp_manifest\"Y\n" +
 	"\x14RuntimeSessionConfig\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x01 \x01(\x03R\n" +
 	"generation\x12!\n" +
-	"\fcontent_json\x18\x02 \x01(\tR\vcontentJson\"\x85\x01\n" +
-	"\x18RuntimeMcpManifestConfig\x12&\n" +
-	"\x0fmcp_server_name\x18\x01 \x01(\tR\rmcpServerName\x12\x1e\n" +
-	"\n" +
-	"generation\x18\x02 \x01(\x03R\n" +
-	"generation\x12!\n" +
-	"\fcontent_json\x18\x03 \x01(\tR\vcontentJson\"\xfd\x02\n" +
+	"\fcontent_json\x18\x02 \x01(\tR\vcontentJson\"\xfd\x02\n" +
 	"\x1aApplyRuntimeConfigResponse\x12N\n" +
 	"\aapplied\x18\x01 \x01(\v22.tetral.agent_runtime.v1.ApplyRuntimeConfigAppliedH\x00R\aapplied\x12T\n" +
 	"\tduplicate\x18\x02 \x01(\v24.tetral.agent_runtime.v1.ApplyRuntimeConfigDuplicateH\x00R\tduplicate\x12[\n" +
@@ -4629,7 +4546,7 @@ func file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP() []byte {
 }
 
 var file_tetral_agent_runtime_v1_agent_runtime_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
+var file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_tetral_agent_runtime_v1_agent_runtime_proto_goTypes = []any{
 	(RecoverThreadFailure)(0),                // 0: tetral.agent_runtime.v1.RecoverThreadFailure
 	(AcceptInputRejectionReason)(0),          // 1: tetral.agent_runtime.v1.AcceptInputRejectionReason
@@ -4685,17 +4602,16 @@ var file_tetral_agent_runtime_v1_agent_runtime_proto_goTypes = []any{
 	(*ResolveToolConfirmationRejected)(nil),  // 51: tetral.agent_runtime.v1.ResolveToolConfirmationRejected
 	(*ApplyRuntimeConfigRequest)(nil),        // 52: tetral.agent_runtime.v1.ApplyRuntimeConfigRequest
 	(*RuntimeSessionConfig)(nil),             // 53: tetral.agent_runtime.v1.RuntimeSessionConfig
-	(*RuntimeMcpManifestConfig)(nil),         // 54: tetral.agent_runtime.v1.RuntimeMcpManifestConfig
-	(*ApplyRuntimeConfigResponse)(nil),       // 55: tetral.agent_runtime.v1.ApplyRuntimeConfigResponse
-	(*ApplyRuntimeConfigApplied)(nil),        // 56: tetral.agent_runtime.v1.ApplyRuntimeConfigApplied
-	(*ApplyRuntimeConfigDuplicate)(nil),      // 57: tetral.agent_runtime.v1.ApplyRuntimeConfigDuplicate
-	(*ApplyRuntimeConfigNoResidency)(nil),    // 58: tetral.agent_runtime.v1.ApplyRuntimeConfigNoResidency
-	(*ApplyRuntimeConfigRejected)(nil),       // 59: tetral.agent_runtime.v1.ApplyRuntimeConfigRejected
-	(*CleanupSessionRequest)(nil),            // 60: tetral.agent_runtime.v1.CleanupSessionRequest
-	(*CleanupSessionResponse)(nil),           // 61: tetral.agent_runtime.v1.CleanupSessionResponse
-	(*CleanupSessionCompleted)(nil),          // 62: tetral.agent_runtime.v1.CleanupSessionCompleted
-	(*CleanupSessionDuplicate)(nil),          // 63: tetral.agent_runtime.v1.CleanupSessionDuplicate
-	(*CleanupSessionRejected)(nil),           // 64: tetral.agent_runtime.v1.CleanupSessionRejected
+	(*ApplyRuntimeConfigResponse)(nil),       // 54: tetral.agent_runtime.v1.ApplyRuntimeConfigResponse
+	(*ApplyRuntimeConfigApplied)(nil),        // 55: tetral.agent_runtime.v1.ApplyRuntimeConfigApplied
+	(*ApplyRuntimeConfigDuplicate)(nil),      // 56: tetral.agent_runtime.v1.ApplyRuntimeConfigDuplicate
+	(*ApplyRuntimeConfigNoResidency)(nil),    // 57: tetral.agent_runtime.v1.ApplyRuntimeConfigNoResidency
+	(*ApplyRuntimeConfigRejected)(nil),       // 58: tetral.agent_runtime.v1.ApplyRuntimeConfigRejected
+	(*CleanupSessionRequest)(nil),            // 59: tetral.agent_runtime.v1.CleanupSessionRequest
+	(*CleanupSessionResponse)(nil),           // 60: tetral.agent_runtime.v1.CleanupSessionResponse
+	(*CleanupSessionCompleted)(nil),          // 61: tetral.agent_runtime.v1.CleanupSessionCompleted
+	(*CleanupSessionDuplicate)(nil),          // 62: tetral.agent_runtime.v1.CleanupSessionDuplicate
+	(*CleanupSessionRejected)(nil),           // 63: tetral.agent_runtime.v1.CleanupSessionRejected
 }
 var file_tetral_agent_runtime_v1_agent_runtime_proto_depIdxs = []int32{
 	14, // 0: tetral.agent_runtime.v1.RecoverThreadRequest.recovery_lease_ref:type_name -> tetral.agent_runtime.v1.RecoveryLeaseRef
@@ -4734,40 +4650,39 @@ var file_tetral_agent_runtime_v1_agent_runtime_proto_depIdxs = []int32{
 	51, // 33: tetral.agent_runtime.v1.ResolveToolConfirmationResponse.rejected:type_name -> tetral.agent_runtime.v1.ResolveToolConfirmationRejected
 	9,  // 34: tetral.agent_runtime.v1.ResolveToolConfirmationRejected.reason:type_name -> tetral.agent_runtime.v1.ResolveToolConfirmationFailure
 	53, // 35: tetral.agent_runtime.v1.ApplyRuntimeConfigRequest.session_config:type_name -> tetral.agent_runtime.v1.RuntimeSessionConfig
-	54, // 36: tetral.agent_runtime.v1.ApplyRuntimeConfigRequest.mcp_manifest:type_name -> tetral.agent_runtime.v1.RuntimeMcpManifestConfig
-	56, // 37: tetral.agent_runtime.v1.ApplyRuntimeConfigResponse.applied:type_name -> tetral.agent_runtime.v1.ApplyRuntimeConfigApplied
-	57, // 38: tetral.agent_runtime.v1.ApplyRuntimeConfigResponse.duplicate:type_name -> tetral.agent_runtime.v1.ApplyRuntimeConfigDuplicate
-	58, // 39: tetral.agent_runtime.v1.ApplyRuntimeConfigResponse.no_residency:type_name -> tetral.agent_runtime.v1.ApplyRuntimeConfigNoResidency
-	59, // 40: tetral.agent_runtime.v1.ApplyRuntimeConfigResponse.rejected:type_name -> tetral.agent_runtime.v1.ApplyRuntimeConfigRejected
-	10, // 41: tetral.agent_runtime.v1.ApplyRuntimeConfigRejected.reason:type_name -> tetral.agent_runtime.v1.ApplyRuntimeConfigFailure
-	11, // 42: tetral.agent_runtime.v1.CleanupSessionRequest.reason:type_name -> tetral.agent_runtime.v1.CleanupSessionReason
-	62, // 43: tetral.agent_runtime.v1.CleanupSessionResponse.completed:type_name -> tetral.agent_runtime.v1.CleanupSessionCompleted
-	63, // 44: tetral.agent_runtime.v1.CleanupSessionResponse.duplicate:type_name -> tetral.agent_runtime.v1.CleanupSessionDuplicate
-	64, // 45: tetral.agent_runtime.v1.CleanupSessionResponse.rejected:type_name -> tetral.agent_runtime.v1.CleanupSessionRejected
-	12, // 46: tetral.agent_runtime.v1.CleanupSessionRejected.reason:type_name -> tetral.agent_runtime.v1.CleanupSessionFailure
-	13, // 47: tetral.agent_runtime.v1.AgentRuntimePodService.RecoverThread:input_type -> tetral.agent_runtime.v1.RecoverThreadRequest
-	19, // 48: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptInput:input_type -> tetral.agent_runtime.v1.AcceptInputRequest
-	25, // 49: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptAgentMail:input_type -> tetral.agent_runtime.v1.AcceptAgentMailRequest
-	30, // 50: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptTaskNotification:input_type -> tetral.agent_runtime.v1.AcceptTaskNotificationRequest
-	35, // 51: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptNonStartingInput:input_type -> tetral.agent_runtime.v1.AcceptNonStartingInputRequest
-	40, // 52: tetral.agent_runtime.v1.AgentRuntimePodService.Interrupt:input_type -> tetral.agent_runtime.v1.InterruptRequest
-	46, // 53: tetral.agent_runtime.v1.AgentRuntimePodService.ResolveToolConfirmation:input_type -> tetral.agent_runtime.v1.ResolveToolConfirmationRequest
-	52, // 54: tetral.agent_runtime.v1.AgentRuntimePodService.ApplyRuntimeConfig:input_type -> tetral.agent_runtime.v1.ApplyRuntimeConfigRequest
-	60, // 55: tetral.agent_runtime.v1.AgentRuntimePodService.CleanupSession:input_type -> tetral.agent_runtime.v1.CleanupSessionRequest
-	15, // 56: tetral.agent_runtime.v1.AgentRuntimePodService.RecoverThread:output_type -> tetral.agent_runtime.v1.RecoverThreadResponse
-	21, // 57: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptInput:output_type -> tetral.agent_runtime.v1.AcceptInputResponse
-	26, // 58: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptAgentMail:output_type -> tetral.agent_runtime.v1.AcceptAgentMailResponse
-	31, // 59: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptTaskNotification:output_type -> tetral.agent_runtime.v1.AcceptTaskNotificationResponse
-	36, // 60: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptNonStartingInput:output_type -> tetral.agent_runtime.v1.AcceptNonStartingInputResponse
-	42, // 61: tetral.agent_runtime.v1.AgentRuntimePodService.Interrupt:output_type -> tetral.agent_runtime.v1.InterruptResponse
-	47, // 62: tetral.agent_runtime.v1.AgentRuntimePodService.ResolveToolConfirmation:output_type -> tetral.agent_runtime.v1.ResolveToolConfirmationResponse
-	55, // 63: tetral.agent_runtime.v1.AgentRuntimePodService.ApplyRuntimeConfig:output_type -> tetral.agent_runtime.v1.ApplyRuntimeConfigResponse
-	61, // 64: tetral.agent_runtime.v1.AgentRuntimePodService.CleanupSession:output_type -> tetral.agent_runtime.v1.CleanupSessionResponse
-	56, // [56:65] is the sub-list for method output_type
-	47, // [47:56] is the sub-list for method input_type
-	47, // [47:47] is the sub-list for extension type_name
-	47, // [47:47] is the sub-list for extension extendee
-	0,  // [0:47] is the sub-list for field type_name
+	55, // 36: tetral.agent_runtime.v1.ApplyRuntimeConfigResponse.applied:type_name -> tetral.agent_runtime.v1.ApplyRuntimeConfigApplied
+	56, // 37: tetral.agent_runtime.v1.ApplyRuntimeConfigResponse.duplicate:type_name -> tetral.agent_runtime.v1.ApplyRuntimeConfigDuplicate
+	57, // 38: tetral.agent_runtime.v1.ApplyRuntimeConfigResponse.no_residency:type_name -> tetral.agent_runtime.v1.ApplyRuntimeConfigNoResidency
+	58, // 39: tetral.agent_runtime.v1.ApplyRuntimeConfigResponse.rejected:type_name -> tetral.agent_runtime.v1.ApplyRuntimeConfigRejected
+	10, // 40: tetral.agent_runtime.v1.ApplyRuntimeConfigRejected.reason:type_name -> tetral.agent_runtime.v1.ApplyRuntimeConfigFailure
+	11, // 41: tetral.agent_runtime.v1.CleanupSessionRequest.reason:type_name -> tetral.agent_runtime.v1.CleanupSessionReason
+	61, // 42: tetral.agent_runtime.v1.CleanupSessionResponse.completed:type_name -> tetral.agent_runtime.v1.CleanupSessionCompleted
+	62, // 43: tetral.agent_runtime.v1.CleanupSessionResponse.duplicate:type_name -> tetral.agent_runtime.v1.CleanupSessionDuplicate
+	63, // 44: tetral.agent_runtime.v1.CleanupSessionResponse.rejected:type_name -> tetral.agent_runtime.v1.CleanupSessionRejected
+	12, // 45: tetral.agent_runtime.v1.CleanupSessionRejected.reason:type_name -> tetral.agent_runtime.v1.CleanupSessionFailure
+	13, // 46: tetral.agent_runtime.v1.AgentRuntimePodService.RecoverThread:input_type -> tetral.agent_runtime.v1.RecoverThreadRequest
+	19, // 47: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptInput:input_type -> tetral.agent_runtime.v1.AcceptInputRequest
+	25, // 48: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptAgentMail:input_type -> tetral.agent_runtime.v1.AcceptAgentMailRequest
+	30, // 49: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptTaskNotification:input_type -> tetral.agent_runtime.v1.AcceptTaskNotificationRequest
+	35, // 50: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptNonStartingInput:input_type -> tetral.agent_runtime.v1.AcceptNonStartingInputRequest
+	40, // 51: tetral.agent_runtime.v1.AgentRuntimePodService.Interrupt:input_type -> tetral.agent_runtime.v1.InterruptRequest
+	46, // 52: tetral.agent_runtime.v1.AgentRuntimePodService.ResolveToolConfirmation:input_type -> tetral.agent_runtime.v1.ResolveToolConfirmationRequest
+	52, // 53: tetral.agent_runtime.v1.AgentRuntimePodService.ApplyRuntimeConfig:input_type -> tetral.agent_runtime.v1.ApplyRuntimeConfigRequest
+	59, // 54: tetral.agent_runtime.v1.AgentRuntimePodService.CleanupSession:input_type -> tetral.agent_runtime.v1.CleanupSessionRequest
+	15, // 55: tetral.agent_runtime.v1.AgentRuntimePodService.RecoverThread:output_type -> tetral.agent_runtime.v1.RecoverThreadResponse
+	21, // 56: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptInput:output_type -> tetral.agent_runtime.v1.AcceptInputResponse
+	26, // 57: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptAgentMail:output_type -> tetral.agent_runtime.v1.AcceptAgentMailResponse
+	31, // 58: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptTaskNotification:output_type -> tetral.agent_runtime.v1.AcceptTaskNotificationResponse
+	36, // 59: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptNonStartingInput:output_type -> tetral.agent_runtime.v1.AcceptNonStartingInputResponse
+	42, // 60: tetral.agent_runtime.v1.AgentRuntimePodService.Interrupt:output_type -> tetral.agent_runtime.v1.InterruptResponse
+	47, // 61: tetral.agent_runtime.v1.AgentRuntimePodService.ResolveToolConfirmation:output_type -> tetral.agent_runtime.v1.ResolveToolConfirmationResponse
+	54, // 62: tetral.agent_runtime.v1.AgentRuntimePodService.ApplyRuntimeConfig:output_type -> tetral.agent_runtime.v1.ApplyRuntimeConfigResponse
+	60, // 63: tetral.agent_runtime.v1.AgentRuntimePodService.CleanupSession:output_type -> tetral.agent_runtime.v1.CleanupSessionResponse
+	55, // [55:64] is the sub-list for method output_type
+	46, // [46:55] is the sub-list for method input_type
+	46, // [46:46] is the sub-list for extension type_name
+	46, // [46:46] is the sub-list for extension extendee
+	0,  // [0:46] is the sub-list for field type_name
 }
 
 func init() { file_tetral_agent_runtime_v1_agent_runtime_proto_init() }
@@ -4818,15 +4733,14 @@ func file_tetral_agent_runtime_v1_agent_runtime_proto_init() {
 	}
 	file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[39].OneofWrappers = []any{
 		(*ApplyRuntimeConfigRequest_SessionConfig)(nil),
-		(*ApplyRuntimeConfigRequest_McpManifest)(nil),
 	}
-	file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[42].OneofWrappers = []any{
+	file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[41].OneofWrappers = []any{
 		(*ApplyRuntimeConfigResponse_Applied)(nil),
 		(*ApplyRuntimeConfigResponse_Duplicate)(nil),
 		(*ApplyRuntimeConfigResponse_NoResidency)(nil),
 		(*ApplyRuntimeConfigResponse_Rejected)(nil),
 	}
-	file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[48].OneofWrappers = []any{
+	file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[47].OneofWrappers = []any{
 		(*CleanupSessionResponse_Completed)(nil),
 		(*CleanupSessionResponse_Duplicate)(nil),
 		(*CleanupSessionResponse_Rejected)(nil),
@@ -4837,7 +4751,7 @@ func file_tetral_agent_runtime_v1_agent_runtime_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc), len(file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc)),
 			NumEnums:      13,
-			NumMessages:   52,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

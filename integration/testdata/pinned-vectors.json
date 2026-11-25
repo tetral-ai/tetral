@@ -6,13 +6,5 @@
   {
     "path": "services/agent-runtime/testdata/bridge-context/attachment-only-input.json",
     "test": "TestPostgreSQLJobRunnerDeliversProducerQueuedMessageInput"
-  },
-  {
-    "path": "services/agent-runtime/testdata/mcp-manifest-commands/ready-generation-installs-tool.json",
-    "test": "TestMCPInputRecoveryInstallsTheReadyGenerationBeforeTheInput"
-  },
-  {
-    "path": "services/agent-runtime/testdata/mcp-manifest-commands/unready-generation-removes-tool.json",
-    "test": "TestMCPManifestOverCapGenerationReachesTheRuntimeAsACommand"
   }
 ]

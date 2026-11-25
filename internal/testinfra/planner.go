@@ -421,7 +421,7 @@ func separatedServiceContractChange(paths []string) bool {
 	for _, path := range paths {
 		for _, owner := range []string{
 			"services/event-stream", "internal/eventstream", "internal/eventwire",
-			"internal/runtimeconfig", "internal/mcpmanifest", "internal/runtimecontrol",
+			"internal/runtimeconfig", "internal/runtimecontrol",
 			"internal/schemaidentity",
 			"internal/internalgrpc", "internal/transportsecurity", "internal/dbconnect", "internal/blob", "internal/ts-dbconnect",
 			"services/queue", "internal/kubernetes",

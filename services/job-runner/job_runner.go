@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/mcpmanifest"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 
 	"github.com/tetral-ai/tetral/internal/queue"
@@ -123,8 +122,6 @@ type RuntimeJob struct {
 	SessionThreadID       string
 	RuntimeInputID        string
 	ConfigGeneration      string
-	MCPServerName         string
-	MCPManifestGeneration string
 	CleanupJobID          string
 	DeleteCleanupID       string
 	EventIDs              []string
@@ -316,7 +313,7 @@ func (r *JobRunner) processRuntimeJob(ctx context.Context, queueJob *queuev1.Que
 				return nil
 			}
 		}
-		if job.Kind == queue.KindRuntimeConfigUpdate && !isMCPManifestRuntimeJob(job) {
+		if job.Kind == queue.KindRuntimeConfigUpdate {
 			r.logRuntimeJobAttempt(ctx, job, preparationKind, "deferred")
 			return r.deferRuntimeConfig(ctx, job)
 		}
@@ -523,13 +520,7 @@ func (r *JobRunner) deadLetterInvalidRuntimeJob(ctx context.Context, job Runtime
 }
 
 func shouldDeferRuntimeConfigResult(job RuntimeJob, result RuntimeDeliveryResult) bool {
-	if job.Kind != queue.KindRuntimeConfigUpdate || result.Status != RuntimeDeliveryRejected {
-		return false
-	}
-	if !isMCPManifestRuntimeJob(job) {
-		return true
-	}
-	return result.ErrorKind == "control_busy" || !result.Retryable
+	return job.Kind == queue.KindRuntimeConfigUpdate && result.Status == RuntimeDeliveryRejected
 }
 
 func (r *JobRunner) deferRuntimeConfig(ctx context.Context, job RuntimeJob) error {
@@ -606,11 +597,11 @@ func runtimeDeliveryRequiresFinalization(job RuntimeJob, result RuntimeDeliveryR
 	if job.Kind == queue.KindRuntimeRecovery {
 		return !result.Retryable || runtimeJobFinalAttempt(job)
 	}
-	return isMCPManifestRuntimeJob(job) && runtimeJobFinalAttempt(job)
+	return false
 }
 
 func runtimeJobFinalAttempt(job RuntimeJob) bool {
-	return (job.Kind == queue.KindRuntimeInput || job.Kind == queue.KindRuntimeRecovery || isMCPManifestRuntimeJob(job)) &&
+	return (job.Kind == queue.KindRuntimeInput || job.Kind == queue.KindRuntimeRecovery) &&
 		job.MaxAttempts > 0 &&
 		job.AttemptCount >= job.MaxAttempts
 }
@@ -622,10 +613,6 @@ func cleanupSessionFinalAttempt(job RuntimeJob) bool {
 func runtimeJobAgentMailFinalizationOnly(job RuntimeJob) bool {
 	return job.Kind == queue.KindRuntimeInput && job.InputKind == "agent_mail" &&
 		job.MaxAttempts > 0 && job.AttemptCount > job.MaxAttempts
-}
-
-func isMCPManifestRuntimeJob(job RuntimeJob) bool {
-	return job.Kind == queue.KindRuntimeConfigUpdate && job.MCPServerName != "" && job.MCPManifestGeneration != ""
 }
 
 func startJobRunnerHeartbeat(ctx context.Context, client QueueClient, job RuntimeJob, cfg JobRunnerConfig) (context.Context, func() error, error) {
@@ -821,11 +808,9 @@ func decodeRuntimeInputJob(queueJob *queuev1.QueueJob) (RuntimeJob, error) {
 
 func decodeRuntimeConfigUpdateJob(queueJob *queuev1.QueueJob) (RuntimeJob, error) {
 	var payload struct {
-		WorkspaceID        string          `json:"workspace_id"`
-		SessionID          string          `json:"session_id"`
-		ConfigGeneration   json.RawMessage `json:"config_generation"`
-		MCPServerName      string          `json:"mcp_server_name"`
-		ManifestGeneration int64           `json:"manifest_generation"`
+		WorkspaceID      string          `json:"workspace_id"`
+		SessionID        string          `json:"session_id"`
+		ConfigGeneration json.RawMessage `json:"config_generation"`
 	}
 	if err := json.Unmarshal([]byte(queueJob.GetPayloadJson()), &payload); err != nil {
 		return RuntimeJob{}, err
@@ -836,42 +821,25 @@ func decodeRuntimeConfigUpdateJob(queueJob *queuev1.QueueJob) (RuntimeJob, error
 	if queueJob.GetId() == "" || queueJob.GetLeaseToken() == "" || payload.SessionID == "" {
 		return RuntimeJob{}, errors.New("runtime config update payload has missing identity fields")
 	}
-	var mcpServerName string
-	var manifestGeneration string
-	var configGeneration string
-	var runtimeInputID string
-	if payload.MCPServerName != "" || payload.ManifestGeneration != 0 {
-		if payload.MCPServerName == "" || payload.ManifestGeneration <= 0 || len(payload.ConfigGeneration) > 0 {
-			return RuntimeJob{}, errors.New("runtime config update payload has missing identity fields")
-		}
-		mcpServerName = payload.MCPServerName
-		manifestGeneration = strconv.FormatInt(payload.ManifestGeneration, 10)
-		runtimeInputID = mcpmanifest.InputID(payload.SessionID, mcpServerName, payload.ManifestGeneration)
-	} else {
-		var hasConfigGeneration bool
-		var err error
-		configGeneration, hasConfigGeneration, err = runtimeConfigGenerationString(payload.ConfigGeneration)
-		if err != nil {
-			return RuntimeJob{}, err
-		}
-		if !hasConfigGeneration {
-			return RuntimeJob{}, errors.New("runtime config update payload has missing identity fields")
-		}
-		runtimeInputID = runtimeConfigUpdateInputID(payload.SessionID, configGeneration)
+	configGeneration, hasConfigGeneration, err := runtimeConfigGenerationString(payload.ConfigGeneration)
+	if err != nil {
+		return RuntimeJob{}, err
 	}
+	if !hasConfigGeneration {
+		return RuntimeJob{}, errors.New("runtime config update payload has missing identity fields")
+	}
+	runtimeInputID := runtimeConfigUpdateInputID(payload.SessionID, configGeneration)
 	return RuntimeJob{
-		JobID:                 queueJob.GetId(),
-		LeaseToken:            queueJob.GetLeaseToken(),
-		Kind:                  queue.KindRuntimeConfigUpdate,
-		WorkspaceID:           payload.WorkspaceID,
-		SessionID:             payload.SessionID,
-		RuntimeInputID:        runtimeInputID,
-		ConfigGeneration:      configGeneration,
-		MCPServerName:         mcpServerName,
-		MCPManifestGeneration: manifestGeneration,
-		PayloadJSON:           queueJob.GetPayloadJson(),
-		AttemptCount:          queueJob.GetAttemptCount(),
-		MaxAttempts:           queueJob.GetMaxAttempts(),
+		JobID:            queueJob.GetId(),
+		LeaseToken:       queueJob.GetLeaseToken(),
+		Kind:             queue.KindRuntimeConfigUpdate,
+		WorkspaceID:      payload.WorkspaceID,
+		SessionID:        payload.SessionID,
+		RuntimeInputID:   runtimeInputID,
+		ConfigGeneration: configGeneration,
+		PayloadJSON:      queueJob.GetPayloadJson(),
+		AttemptCount:     queueJob.GetAttemptCount(),
+		MaxAttempts:      queueJob.GetMaxAttempts(),
 	}, nil
 }
 

@@ -14,7 +14,6 @@ for (const adapter of MCP_ADAPTERS) test(`${adapter.id} configured identity rout
   const client = new McpSDKClient({
     serverResolver: {async resolve(input) { return registeredServer(adapter.id, input.mcpServerName); }},
     credentialResolver: {async resolve() {return {ok: true, mode: 'bearer', token: 'fixture-secret', tokenHash: createHash('sha256').update('fixture-secret').digest('hex'), vaultId: 'v', credentialId: 'c'};}, async refresh() {throw new Error('Unexpected refresh');}},
-    onToolsListChanged: async () => undefined,
     createTransport: input => {expect(input.url.href).toBe(adapter.endpoint); return new StreamableHTTPClientTransport(peer.url, streamableHTTPTransportOptions(input));},
   });
   try {

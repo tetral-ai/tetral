@@ -3,7 +3,6 @@ package integration
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -32,24 +31,6 @@ func fixtureRuntimeTargetResolver(observer *sql.DB) jobrunner.KubernetesRuntimeT
 
 func fixtureRuntimeDeliveryStore(client *dbconnect.Client, observer *sql.DB, port int) *jobrunner.PostgreSQLRuntimeDeliveryStore {
 	return jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, port, fixtureRuntimeTargetResolver(observer))
-}
-
-// Invoke the owning command preparation and observe its returned wire.
-func prepareFixtureConfigPayload(ctx context.Context, client *dbconnect.Client, observer *sql.DB, job jobrunner.RuntimeJob) (string, error) {
-	plan, err := fixtureRuntimeDeliveryStore(client, observer, 9090).PrepareRuntimeCommand(ctx, job)
-	if err != nil {
-		return "", err
-	}
-	if plan.RuntimeConfig == nil {
-		return "", errors.New("configuration command absent")
-	}
-	if plan.RuntimeConfig.GetSessionConfig() != nil {
-		return plan.RuntimeConfig.GetSessionConfig().GetContentJson(), nil
-	}
-	if plan.RuntimeConfig.GetMcpManifest() != nil {
-		return plan.RuntimeConfig.GetMcpManifest().GetContentJson(), nil
-	}
-	return "", errors.New("configuration wire absent")
 }
 
 // RuntimeScope here is fixture input assembled from the attempt returned by the

@@ -302,7 +302,6 @@ func finalArchitectureAllowsGRPCOrProtobuf(directory, importPath string) bool {
 		"services",
 		"internal/gen",
 		"internal/internalgrpc",
-		"internal/mcpmanifest",
 		"internal/runtimecontrol",
 		"internal/transportsecurity",
 		"integration/transporttest",

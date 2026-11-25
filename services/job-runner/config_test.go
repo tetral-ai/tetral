@@ -32,13 +32,11 @@ func TestJobRunnerConfigRejectsNilEnvironment(t *testing.T) {
 
 func validJobRunnerConfigEnv() configTestEnv {
 	return configTestEnv{ //nolint:gosec // Test env values are fixture paths/DSNs, not secrets.
-		EnvQueueGRPCAddress:                 "queue:9090",
-		EnvDatabaseURL:                      "postgres://bridge@example.invalid/tetral",
-		EnvKubernetesNamespace:              "tetral-agent-runtime",
-		EnvAgentRuntimeLabelSelector:        "app.kubernetes.io/name=agent-runtime",
-		EnvRuntimePodServiceTokenPath:       "/var/run/secrets/tetral-internal-grpc/agent-runtime/token",
-		EnvJobRunnerMCPConnectorGRPCAddress: "gateway.tetral-system.svc.cluster.local:9091",
-		EnvJobRunnerGatewayTokenPath:        "/var/run/secrets/tetral-internal-grpc/gateway/token",
+		EnvQueueGRPCAddress:           "queue:9090",
+		EnvDatabaseURL:                "postgres://bridge@example.invalid/tetral",
+		EnvKubernetesNamespace:        "tetral-agent-runtime",
+		EnvAgentRuntimeLabelSelector:  "app.kubernetes.io/name=agent-runtime",
+		EnvRuntimePodServiceTokenPath: "/var/run/secrets/tetral-internal-grpc/agent-runtime/token",
 	}
 }
 
@@ -49,8 +47,6 @@ func TestJobRunnerConfigRequiresDeliveryDependencies(t *testing.T) {
 		EnvKubernetesNamespace,
 		EnvAgentRuntimeLabelSelector,
 		EnvRuntimePodServiceTokenPath,
-		EnvJobRunnerMCPConnectorGRPCAddress,
-		EnvJobRunnerGatewayTokenPath,
 	} {
 		t.Run(missing, func(t *testing.T) {
 			env := validJobRunnerConfigEnv()
@@ -60,13 +56,8 @@ func TestJobRunnerConfigRequiresDeliveryDependencies(t *testing.T) {
 			}
 		})
 	}
-	cfg, err := JobRunnerConfigFromEnv(validJobRunnerConfigEnv())
-	if err != nil {
+	if _, err := JobRunnerConfigFromEnv(validJobRunnerConfigEnv()); err != nil {
 		t.Fatalf("JobRunnerConfigFromEnv: %v", err)
-	}
-	if cfg.MCPConnectorGRPCAddress != "gateway.tetral-system.svc.cluster.local:9091" ||
-		cfg.GatewayTokenPath != "/var/run/secrets/tetral-internal-grpc/gateway/token" {
-		t.Fatalf("JobRunnerConfigFromEnv MCP route = %q / %q; want env projection", cfg.MCPConnectorGRPCAddress, cfg.GatewayTokenPath)
 	}
 }
 

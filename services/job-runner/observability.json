@@ -1,41 +1,6 @@
 {
   "service": "job-runner",
   "events": {
-    "bridge.mcp_manifest.tool_omitted": {
-      "level": "WARN",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "event.kind": "string",
-        "mcp.omission.reason": "string",
-        "mcp.server.name": "string",
-        "mcp.tool.family": "string",
-        "mcp.tool.name": "string",
-        "operation": "string",
-        "session.id": "string",
-        "workspace.id": "string"
-      }
-    },
-    "bridge.mcp_manifest.transition_committed": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "event.kind": "string",
-        "mcp.manifest.diagnostic": "string",
-        "mcp.manifest.generation": "integer",
-        "mcp.manifest.previous_generation": "integer",
-        "mcp.manifest.readiness": "string",
-        "mcp.server.name": "string",
-        "operation": "string",
-        "queue.custody": "string",
-        "runtime.input.continued": "boolean",
-        "session.id": "string",
-        "workspace.id": "string"
-      }
-    },
     "job_runner.acquisition_failed": {
       "level": "WARN",
       "log_type": "app",
@@ -213,55 +178,6 @@
         "recovery.resource": "string"
       }
     },
-    "mcp_input_discovery_exhausted": {
-      "level": "ERROR",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "mcp.failure.kind": "string",
-        "mcp.server.name": "string",
-        "runtime_input.id": "string",
-        "session.id": "string",
-        "workspace.id": "string"
-      },
-      "errors": {
-        "operation_failed": {
-          "class": "operation_failed",
-          "message_safe": "operation failed",
-          "cause": true
-        }
-      }
-    },
-    "mcp_input_discovery_failed": {
-      "level": "ERROR",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "attempt": "integer",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "mcp.failure.kind": "string",
-        "mcp.server.name": "string",
-        "runtime_input.id": "string",
-        "session.id": "string",
-        "workspace.id": "string"
-      },
-      "errors": {
-        "operation_failed": {
-          "class": "operation_failed",
-          "message_safe": "operation failed",
-          "cause": true
-        }
-      }
-    },
     "queue.notification_listener.disconnected": {
       "level": "WARN",
       "log_type": "app",
@@ -422,21 +338,6 @@
           "cause": true
         },
         "invalid_runtime_response": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "invalid_session_agent_config": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "mcp_manifest_discovery_failed": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "mcp_manifest_discovery_unavailable": {
           "class": "runtime_placement",
           "message_safe": "operation failed",
           "cause": true
@@ -637,11 +538,6 @@
           "cause": true
         },
         "runtime_recovery_authority_lost": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_session_unavailable": {
           "class": "runtime_placement",
           "message_safe": "operation failed",
           "cause": true
@@ -916,11 +812,6 @@
       },
       "errors": {
         "blob_store_close_failed": {
-          "class": "resource_shutdown",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "mcp_manifest_channel_close_failed": {
           "class": "resource_shutdown",
           "message_safe": "operation failed",
           "cause": true

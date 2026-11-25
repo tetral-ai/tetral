@@ -22,7 +22,7 @@ import (
 // process; a receipt replay by a retired process is answered before the
 // fence, and the retirement tests hold those replays.
 var runtimeProcessCallerInventory = map[string]string{
-	"RegisterRuntimeProcess": "registry", "ReportRuntimeProcess": "registry", "ReleaseRuntimeBinding": "handoff", "McpManifestChanged": "service",
+	"RegisterRuntimeProcess": "registry", "ReportRuntimeProcess": "registry", "ReleaseRuntimeBinding": "handoff",
 	"LoadContext": "current", "RefreshRuntimeBindingToken": "current", "CommitInputs": "mutation", "CommitTaskNotificationResult": "mutation", "WriteEvent": "mutation", "SettleToolResult": "mutation", "WriteRequestEnd": "mutation", "FinishIdle": "mutation", "CreateSubagentThread": "mutation", "EnsureApprovalReviewerTrunk": "mutation", "EnsureApprovalReviewerSidecar": "mutation", "AdmitApprovalReviewInput": "mutation", "ResolveChildThread": "read", "ListChildThreads": "read", "DeliverInterAgentMail": "mutation", "ReadAgentMail": "read", "AdmitChildInterrupt": "mutation", "AwaitChildInterrupt": "read", "CloseChildControl": "mutation", "CloseApprovalReviewer": "mutation", "MarkChildThreadActive": "mutation", "AdmitToolCall": "mutation", "AdmitToolControl": "mutation", "CancelToolCall": "mutation", "AwaitToolCall": "receipt-read", "AuthorizeWebToolExecution": "current", "RunMemory": "mutation", "ResolveTransientAttachment": "read", "ResolveAttachment": "read", "ResolveFileAttachmentMetadata": "read", "ReadFileAttachmentChunk": "read", "ClaimMcpToolResult": "mutation", "CommitMcpToolResult": "mutation", "RelinquishMcpToolResult": "mutation", "CommitInternalToolRepair": "mutation", "CommitRuntimeTermination": "mutation",
 }
 

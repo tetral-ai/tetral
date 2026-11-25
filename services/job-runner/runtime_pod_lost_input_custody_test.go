@@ -333,7 +333,7 @@ func TestPostgreSQLRuntimeDeliveryAcknowledgesReclaimedJobAlreadyAcceptedByLiveB
 	if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET installed_tools_json =
 		'{"tools":[{"type":"tetral_agent_toolset","family":"claude"},{"type":"mcp_toolset","mcp_server_name":"github"}],"mcp_servers":[{"type":"url","name":"github","url":"https://example.test/mcp"}]}'
 		WHERE workspace_id='default' AND id=$1`, sessionID); err != nil {
-		t.Fatalf("seed unready manifest configuration: %v", err)
+		t.Fatalf("seed MCP toolset configuration: %v", err)
 	}
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_reclaimed_live_binding", 1, "user.message", `{"content":[{"type":"text","text":"accepted"}]}`)
@@ -359,11 +359,9 @@ func TestPostgreSQLRuntimeDeliveryAcknowledgesReclaimedJobAlreadyAcceptedByLiveB
 		t.Fatalf("lease reclaimed Queue job = %#v, %v; want one", leased, err)
 	}
 
-	lister := &recordingMCPManifestLister{err: errors.New("manifest readiness must not be consulted")}
 	resolver := &recordingRuntimeTargetResolver{err: errors.New("target availability must not be consulted")}
 	store := NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), 9090, resolver)
 	store.Clock = func() time.Time { return now.Add(2 * time.Second) }
-	store.MCPManifestLister = lister
 	sender := &recordingRuntimeCommandSender{}
 	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), RuntimeJob{
 		JobID: jobID, LeaseToken: leased[0].LeaseToken, Kind: queue.KindRuntimeInput,
@@ -377,8 +375,8 @@ func TestPostgreSQLRuntimeDeliveryAcknowledgesReclaimedJobAlreadyAcceptedByLiveB
 	if result.Status != RuntimeDeliveryAccepted || !result.QueueLeaseSettled || len(sender.requests) != 0 {
 		t.Fatalf("reclaimed delivery = %#v sender requests %d; want accepted settled without Runtime RPC", result, len(sender.requests))
 	}
-	if len(lister.requests) != 0 || len(resolver.jobs) != 0 {
-		t.Fatalf("accepted replay consulted readiness/target resolution: lister=%d resolver=%d", len(lister.requests), len(resolver.jobs))
+	if len(resolver.jobs) != 0 {
+		t.Fatalf("accepted replay consulted target resolution: resolver=%d", len(resolver.jobs))
 	}
 	var queueStatus, inboxStatus string
 	if err := admin.QueryRowContext(context.Background(), `SELECT job.status, inbox.status

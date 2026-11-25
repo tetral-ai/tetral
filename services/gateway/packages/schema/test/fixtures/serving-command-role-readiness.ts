@@ -16,7 +16,6 @@ Object.assign(process.env, {
 	TETRAL_SERVICE_VERSION: "fixture",
 	TETRAL_INTERNAL_GRPC_AUDIENCE: "tetral-internal-grpc",
 	TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS: "tetral/runtime",
-	TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS: "tetral/bridge",
 	TETRAL_BRIDGE_API_GRPC_ADDR: "bridge:9090",
 	TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH: "/bridge-token",
 	TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "x".repeat(32),
@@ -39,7 +38,6 @@ try {
 	await runMcpConnectorCommand({
 		sqlFactory,
 		client: { connectionCount: () => 0, listTools: async () => [], callTool: async () => ({ content: [] }) },
-		manifestChangeNotifier: { notify: async () => ({ ok: true, duplicate: false }) },
 		reviewerMaterialValidator: async () => undefined,
 		serverFactory: () => ({ server: undefined as never, bind: async () => 9091, shutdown: async () => undefined }),
 		httpServerFactory: () => ({ url: new URL("http://127.0.0.1:8081"), stop: async () => undefined }),

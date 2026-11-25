@@ -32,10 +32,6 @@ interface McpConnectorConfig {
     readonly namespace: string;
     readonly serviceAccount: string;
   };
-  readonly allowedDiscoveryCallers: readonly {
-    readonly namespace: string;
-    readonly serviceAccount: string;
-  }[];
   readonly bridgeApiGrpcAddress: string;
   readonly bridgeTokenPath: string;
   readonly runtimeBindingTokenHMACKey: string;
@@ -57,7 +53,6 @@ interface McpConnectorConfig {
 
 /** Checked against the Runtime-owned descriptor projection by boundary tests. */
 export const McpBridgePolicyDefaults = Object.freeze({
-  mcpManifestChanged: 5000,
   claimMcpToolResult: 10000,
   commitMcpToolResult: 10000,
   relinquishMcpToolResult: 10000,
@@ -77,7 +72,6 @@ export type McpClientPolicies = Readonly<
   Record<keyof typeof McpClientPolicyDefaults, number>
 >;
 const lifecyclePolicyKeys = {
-  mcpManifestChanged: "TETRAL_BRIDGE_MCP_MANIFEST_CHANGED_TIMEOUT_MS",
   claimMcpToolResult: "TETRAL_BRIDGE_CLAIM_MCP_TOOL_RESULT_TIMEOUT_MS",
   commitMcpToolResult: "TETRAL_BRIDGE_COMMIT_MCP_TOOL_RESULT_TIMEOUT_MS",
   relinquishMcpToolResult:
@@ -117,7 +111,6 @@ function parseLifecyclePolicies(
       parsed.executionTimeoutMs! + parsed.commitMcpToolResult! > MCP_CLAIM_LEASE_SECONDS * 1000) return undefined;
   return {
     bridgePolicies: {
-      mcpManifestChanged: parsed.mcpManifestChanged!,
       claimMcpToolResult: parsed.claimMcpToolResult!,
       commitMcpToolResult: parsed.commitMcpToolResult!,
       relinquishMcpToolResult: parsed.relinquishMcpToolResult!,
@@ -146,7 +139,6 @@ const ConfigKeys = [
   ...workloadResourceEnvKeys,
   "TETRAL_INTERNAL_GRPC_AUDIENCE",
   "TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS",
-  "TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS",
   "TETRAL_BRIDGE_API_GRPC_ADDR",
   "TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH",
   "TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY",
@@ -185,7 +177,6 @@ export function loadMcpConnectorConfigFromEnv(env: Record<string, string | undef
 
 function loadMcpConnectorConfig(env: Record<string, string | undefined>): McpConnectorConfigResult {
   const allowedRuntimePod = parseSingleServiceAccount(env.TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS ?? "");
-  const allowedDiscoveryCallers = parseDiscoveryServiceAccounts(env.TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS ?? "");
   const diagnosticResult = parseDiagnosticConfigResult(env);
   if (!diagnosticResult.ok) return { ok: false, error: { kind: "config_error", message: diagnosticResult.problem } };
   const diagnostics = diagnosticResult.config;
@@ -225,7 +216,6 @@ function loadMcpConnectorConfig(env: Record<string, string | undefined>): McpCon
     !nonEmpty(env.TETRAL_SERVICE_VERSION) ||
     env.TETRAL_INTERNAL_GRPC_AUDIENCE !== "tetral-internal-grpc" ||
     allowedRuntimePod === undefined ||
-    allowedDiscoveryCallers === undefined ||
     databasePool === undefined ||
     policies === undefined ||
     resource === undefined ||
@@ -249,7 +239,6 @@ function loadMcpConnectorConfig(env: Record<string, string | undefined>): McpCon
       grpcBindAddress: env.TETRAL_MCP_CONNECTOR_GRPC_ADDR,
       httpBindAddress: env.TETRAL_MCP_CONNECTOR_HTTP_ADDR,
       allowedRuntimePod,
-      allowedDiscoveryCallers,
       bridgeApiGrpcAddress: env.TETRAL_BRIDGE_API_GRPC_ADDR,
       bridgeTokenPath: env.TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH,
       runtimeBindingTokenHMACKey: env.TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY,
@@ -292,18 +281,6 @@ function parseSingleServiceAccount(value: string): { readonly namespace: string;
     return undefined;
   }
   return { namespace, serviceAccount };
-}
-
-// The compatibility environment key names Bridge, but discovery also belongs to Job Runner.
-// No discovery identity is admitted to Runtime-only tool execution.
-function parseDiscoveryServiceAccounts(value: string): readonly { readonly namespace: string; readonly serviceAccount: string }[] | undefined {
-  if (value.length > 4096) return undefined;
-  const values = value.split(",");
-  if (values.length > 16) return undefined;
-  if (new Set(values).size !== values.length) return undefined;
-  const accounts = values.map(parseSingleServiceAccount);
-  if (accounts.some((account) => account === undefined)) return undefined;
-  return accounts as readonly { readonly namespace: string; readonly serviceAccount: string }[];
 }
 
 function validNamespace(value: string): boolean { return value.length <= 63 && /^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$/.test(value); }

@@ -18,10 +18,6 @@ const EnvBridgeAPIGRPCAddress = "TETRAL_BRIDGE_API_GRPC_ADDR"
 
 const EnvRuntimeBindingTokenHMACKey = "TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY" //nolint:gosec // G101: env-var name, not a credential value
 
-const EnvBridgeMCPConnectorGRPCAddr = "TETRAL_BRIDGE_MCP_CONNECTOR_GRPC_ADDR"
-
-const EnvBridgeGatewayTokenPath = "TETRAL_BRIDGE_GATEWAY_TOKEN_PATH" //nolint:gosec // Env-var name, not a token value.
-
 const EnvProviderRescheduleBudget = "TETRAL_PROVIDER_RESCHEDULE_BUDGET"
 
 const EnvCompactionRescheduleBudget = "TETRAL_COMPACTION_RESCHEDULE_BUDGET"
@@ -47,8 +43,6 @@ type Env interface {
 type BridgeAPIConfig struct {
 	ProcessPolicy              runtimecontrol.ProcessPolicy
 	LifecyclePolicy            BridgeLifecyclePolicy
-	MCPConnectorGRPCAddress    string
-	GatewayTokenPath           string
 	ProviderRescheduleBudget   int64
 	CompactionRescheduleBudget int64
 	AttachmentLifetime         time.Duration
@@ -59,17 +53,9 @@ func BridgeAPIConfigFromEnv(env Env) (BridgeAPIConfig, error) {
 		return BridgeAPIConfig{}, workload.NewConfigError("environment is required")
 	}
 	cfg := BridgeAPIConfig{
-		MCPConnectorGRPCAddress:    strings.TrimSpace(env.Getenv(EnvBridgeMCPConnectorGRPCAddr)),
-		GatewayTokenPath:           strings.TrimSpace(env.Getenv(EnvBridgeGatewayTokenPath)),
 		ProviderRescheduleBudget:   defaultProviderRescheduleBudget,
 		CompactionRescheduleBudget: defaultCompactionRescheduleBudget,
 		AttachmentLifetime:         DefaultAttachmentLifetime,
-	}
-	if cfg.MCPConnectorGRPCAddress == "" {
-		return BridgeAPIConfig{}, workload.NewConfigError(EnvBridgeMCPConnectorGRPCAddr + " is required")
-	}
-	if cfg.GatewayTokenPath == "" {
-		return BridgeAPIConfig{}, workload.NewConfigError(EnvBridgeGatewayTokenPath + " is required")
 	}
 	poolConfig, poolErr := dbconnect.PoolConfigFromEnv(env.Getenv)
 	if poolErr != nil {

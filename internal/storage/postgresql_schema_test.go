@@ -572,7 +572,6 @@ func TestDraftDurableRuntimeTablesExist(t *testing.T) {
 			"input_kind", "rejection_reason_code", "event_ids_json", "sequence_from", "sequence_to", "status",
 			"binding_id", "binding_generation", "target_pod_uid", "created_at",
 			"updated_at", "committed_at",
-			"mcp_discovery_attempts", "mcp_discovery_deadline_at", "mcp_discovery_diagnostic",
 		},
 		"session_runtime_status": {
 			"workspace_id", "session_id", "status", "status_event_id", "idle_since",
@@ -1296,50 +1295,6 @@ func TestSessionRuntimeBindingsSchemaShapeAndRLS(t *testing.T) {
 	}
 }
 
-func assertSessionMCPManifestsSchemaShapeAndRLS(t *testing.T, db *sql.DB, schema string) {
-	t.Helper()
-	columns := readColumnNames(t, db, schema, "session_mcp_manifests")
-	wantColumns := []string{
-		"workspace_id",
-		"session_id",
-		"mcp_server_name",
-		"tools_json",
-		"manifest_etag",
-		"manifest_generation",
-		"readiness",
-		"diagnostic",
-		"created_at",
-		"updated_at",
-	}
-	if !equalStringSlices(columns, wantColumns) {
-		t.Fatalf("session_mcp_manifests columns = %v; want %v", columns, wantColumns)
-	}
-	assertTableRLSForced(t, db, schema, "session_mcp_manifests")
-	assertPrimaryKeyColumns(t, db, schema, "session_mcp_manifests", []string{"workspace_id", "session_id", "mcp_server_name"})
-	assertForeignKeyCascade(t, db, schema, "session_mcp_manifests", "sessions")
-	if definition := readCheckConstraintDefinition(t, db, schema, "session_mcp_manifests", "session_mcp_manifests_tools_json_shape"); !strings.Contains(definition, "octet_length(tools_json) <= 262144") || !strings.Contains(definition, "jsonb_typeof((tools_json)::jsonb) = 'array'") {
-		t.Fatalf("session_mcp_manifests_tools_json_shape = %q; want JSON array and 256 KiB byte bound", definition)
-	}
-	if definition := readCheckConstraintDefinition(t, db, schema, "session_mcp_manifests", "session_mcp_manifests_generation_shape"); !strings.Contains(definition, "manifest_generation > 0") {
-		t.Fatalf("session_mcp_manifests_generation_shape = %q; want positive generation", definition)
-	}
-	if definition := readCheckConstraintDefinition(t, db, schema, "session_mcp_manifests", "session_mcp_manifests_readiness_shape"); !strings.Contains(definition, "readiness = 'ready'") || !strings.Contains(definition, "readiness = 'unready'") || !strings.Contains(definition, "diagnostic IS NULL") || !strings.Contains(definition, "diagnostic IS NOT NULL") {
-		t.Fatalf("session_mcp_manifests_readiness_shape = %q; want ready/unready diagnostic invariant", definition)
-	}
-	for _, column := range []string{"tools_json", "manifest_etag", "diagnostic"} {
-		var nullable string
-		if err := db.QueryRow(`SELECT is_nullable FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'session_mcp_manifests' AND column_name = $2`, schema, column).Scan(&nullable); err != nil {
-			t.Fatalf("read session_mcp_manifests.%s nullability: %v", column, err)
-		}
-		if nullable != "YES" {
-			t.Fatalf("session_mcp_manifests.%s nullable = %q, want YES", column, nullable)
-		}
-	}
-	if columns := readIndexColumns(t, db, schema, "idx_session_mcp_manifests_session_generation"); !equalStringSlices(columns, []string{"workspace_id", "session_id", "manifest_generation"}) {
-		t.Fatalf("idx_session_mcp_manifests_session_generation columns = %v; want workspace/session/generation", columns)
-	}
-}
-
 func TestSessionEventIdempotencySchemaShapeAndRLS(t *testing.T) {
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	columns := readColumnNames(t, db, schema, "session_event_idempotency_keys")
@@ -2020,7 +1975,6 @@ func expectedVersionOneControlPlaneTables() []string {
 		"session_file_resources",
 		"session_github_repository_resources",
 		"session_machine_messages",
-		"session_mcp_manifests",
 		"session_memory_store_resources",
 		"session_message_parts",
 		"session_messages",

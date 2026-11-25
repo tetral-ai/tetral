@@ -812,11 +812,6 @@
         },
         "type": "counter"
       },
-      "mcpconnector_manifest_refreshes_total": {
-        "audience": "operators",
-        "labels": {},
-        "type": "counter"
-      },
       "mcpconnector_refresh_attempts_total": {
         "audience": "operators",
         "labels": {

@@ -37,7 +37,6 @@ func TestMigrateSchemaCreatesAndStampsBaselineAtomically(t *testing.T) {
 	}
 	assertTableExists(t, db, "sessions", true)
 	assertTableExists(t, db, "session_turn_retries", true)
-	assertTableExists(t, db, "session_mcp_manifests", true)
 }
 
 func TestMigrateSchemaCreatesQueuePartitionSequenceSchema(t *testing.T) {
@@ -61,19 +60,6 @@ func TestMigrateSchemaCreatesQueuePartitionSequenceSchema(t *testing.T) {
 	if version != 1 || checksum != storage.PostgreSQLSchemaVersionOneChecksum {
 		t.Fatalf("schema migration stamp = version %d checksum %q; want baseline checksum", version, checksum)
 	}
-}
-
-func TestMigrateSchemaCreatesSessionMCPManifestsShapeAndRLS(t *testing.T) {
-	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
-	ctx := context.Background()
-	if err := storage.MigrateSchema(ctx, db); err != nil {
-		t.Fatalf("MigrateSchema: %v", err)
-	}
-	var schema string
-	if err := db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatalf("current_schema: %v", err)
-	}
-	assertSessionMCPManifestsSchemaShapeAndRLS(t, db, schema)
 }
 
 func TestMigrateSchemaOwnsAttachmentAuthorityInboxIndex(t *testing.T) {

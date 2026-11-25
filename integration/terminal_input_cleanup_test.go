@@ -2,7 +2,6 @@ package integration
 
 import (
 	"database/sql"
-	"errors"
 	"testing"
 	"time"
 
@@ -18,7 +17,7 @@ import (
 )
 
 func TestTerminalInputSettlementRestoresIdleCleanup(t *testing.T) {
-	for _, outcome := range []string{"discovery failure", "context load failure", "delivery exhausted", "idle interrupt", "delivery failure after consumed mail", "message then interrupt", "accepted message then interrupt", "fresh Session delivery exhausted"} {
+	for _, outcome := range []string{"context load failure", "delivery exhausted", "idle interrupt", "delivery failure after consumed mail", "message then interrupt", "accepted message then interrupt", "fresh Session delivery exhausted"} {
 		t.Run(outcome, func(t *testing.T) {
 			f := newInputRedeliveryFixture(t, "sesn_terminal_cleanup")
 			var binding runtimecontrol.Binding
@@ -76,28 +75,17 @@ func TestTerminalInputSettlementRestoresIdleCleanup(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if outcome == "discovery failure" {
-					f.exec(`UPDATE sessions SET installed_tools_json=$2 WHERE workspace_id='default' AND id=$1`, f.sessionID,
-						`{"tools":[{"type":"tetral_agent_toolset","family":"claude"},{"type":"mcp_toolset","mcp_server_name":"configured"}],"mcp_servers":[{"type":"url","name":"configured","url":"https://example.test/mcp"}]}`)
-					f.store.MCPManifestLister = &recordingMCPManifestLister{err: errors.New("discovery unavailable")}
-					_, err = f.store.PrepareRuntimeCommand(f.ctx, job)
-					var preparation runtimecontrol.PreparationError
-					if !errors.As(err, &preparation) || preparation.Retryable {
-						t.Fatalf("discovery result = %v; want terminal failure", err)
-					}
-				} else {
-					if _, err := f.store.PrepareRuntimeCommand(f.ctx, job); err != nil {
-						t.Fatal(err)
-					}
-					result := retryableExhaustionResultForBinding(binding.BindingID, 1, binding.PodUID)
-					if outcome == "context load failure" {
-						result.Retryable = false
-						result.ErrorKind = "context_load_failed"
-					}
-					finalized, err := f.store.FinalizeRuntimeDelivery(f.ctx, job, result)
-					if err != nil || finalized.Retryable {
-						t.Fatalf("terminal delivery = %v/%v", finalized, err)
-					}
+				if _, err := f.store.PrepareRuntimeCommand(f.ctx, job); err != nil {
+					t.Fatal(err)
+				}
+				result := retryableExhaustionResultForBinding(binding.BindingID, 1, binding.PodUID)
+				if outcome == "context load failure" {
+					result.Retryable = false
+					result.ErrorKind = "context_load_failed"
+				}
+				finalized, err := f.store.FinalizeRuntimeDelivery(f.ctx, job, result)
+				if err != nil || finalized.Retryable {
+					t.Fatalf("terminal delivery = %v/%v", finalized, err)
 				}
 				// Manual finalization stops before Job Runner's Queue transition.
 				settled, err := f.queue.DeadLetter(f.ctx, queue.DeadLetterRequest{WorkspaceID: workspace.DefaultID, JobID: job.JobID, LeaseToken: job.LeaseToken, ErrorKind: "runtime_delivery_exhausted", ErrorMessage: "terminal fixture delivery"})

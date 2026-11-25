@@ -3,7 +3,6 @@ package integration
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"testing"
 	"time"
 
@@ -11,7 +10,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -384,25 +382,6 @@ func (d *postgresFinalizingDeliverer) ReplaceMalformedRuntimeInputCustody(ctx co
 
 func (d *postgresFinalizingDeliverer) FinalizeMalformedRuntimeInputCustody(ctx context.Context, lease jobrunner.MalformedRuntimeInputLease) (jobrunner.MalformedRuntimeInputCustodyResult, error) {
 	return d.store.FinalizeMalformedRuntimeInputCustody(ctx, lease)
-}
-
-func enqueueExhaustionJob(t *testing.T, store *queue.PostgreSQLQueueStore, job jobrunner.RuntimeJob, now time.Time) *queue.Job {
-	t.Helper()
-	payload := fmt.Sprintf(`{"workspace_id":"default","session_id":%q,"session_thread_id":%q,"runtime_input_id":%q,"event_ids":[%q],"sequence_from":1,"sequence_to":1,"input_kind":"messages"}`, job.SessionID, job.SessionThreadID, job.RuntimeInputID, job.EventIDs[0])
-	queued, err := store.Enqueue(context.Background(), queue.EnqueueRequest{
-		WorkspaceID:    workspace.DefaultID,
-		Kind:           queue.KindRuntimeInput,
-		PartitionKey:   queue.FormatSessionPartitionKey(workspace.DefaultID, job.SessionID),
-		DedupeKey:      queue.FormatRuntimeInputDedupeKey(workspace.DefaultID, job.SessionID, job.RuntimeInputID),
-		PayloadVersion: 1,
-		PayloadJSON:    []byte(payload),
-		MaxAttempts:    1,
-		Now:            now,
-	})
-	if err != nil {
-		t.Fatalf("enqueue exhaustion job: %v", err)
-	}
-	return queued
 }
 
 func queueJobProto(job *queue.Job) *queuev1.QueueJob {

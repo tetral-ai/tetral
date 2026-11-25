@@ -91,8 +91,7 @@ func isProviderAttachmentMethod(method string) bool {
 
 func isMcpConnectorBridgeMethod(method string) bool {
 	switch method {
-	case bridgev1.AgentRuntimeBridgeService_McpManifestChanged_FullMethodName,
-		bridgev1.AgentRuntimeBridgeService_ClaimMcpToolResult_FullMethodName,
+	case bridgev1.AgentRuntimeBridgeService_ClaimMcpToolResult_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_CommitMcpToolResult_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_RelinquishMcpToolResult_FullMethodName:
 		return true

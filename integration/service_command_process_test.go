@@ -316,8 +316,6 @@ func serviceCommands(t *testing.T) []serviceCommand {
 				env := map[string]string{
 					"TETRAL_BRIDGE_API_HTTP_ADDR":              addresses[0],
 					"TETRAL_BRIDGE_API_GRPC_ADDR":              addresses[1],
-					"TETRAL_BRIDGE_MCP_CONNECTOR_GRPC_ADDR":    "127.0.0.1:9",
-					"TETRAL_BRIDGE_GATEWAY_TOKEN_PATH":         token,
 					"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY":    strings.Repeat("x", 32),
 					"TETRAL_INTERNAL_GRPC_AUDIENCE":            "tetral-internal-grpc",
 					"TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS": "tetral-agent-runtime/agent-runtime",
@@ -377,14 +375,12 @@ func serviceCommands(t *testing.T) []serviceCommand {
 		{name: "job-runner", pkg: "./services/job-runner/cmd/job-runner", workload: "job_runner", pod: true,
 			env: func(_ *testing.T, addresses []string) map[string]string {
 				env := map[string]string{
-					"TETRAL_BRIDGE_JOB_RUNNER_HTTP_ADDR":               addresses[0],
-					"TETRAL_QUEUE_GRPC_ADDR":                           "127.0.0.1:9",
-					"TETRAL_KUBERNETES_NAMESPACE":                      "tetral-agent-runtime",
-					"TETRAL_AGENT_RUNTIME_LABEL_SELECTOR":              "app=runtime",
-					"TETRAL_BRIDGE_RUNTIME_POD_TOKEN_PATH":             "/runtime-token",
-					"TETRAL_BRIDGE_JOB_RUNNER_MCP_CONNECTOR_GRPC_ADDR": "127.0.0.1:9",
-					"TETRAL_BRIDGE_JOB_RUNNER_GATEWAY_TOKEN_PATH":      "/gateway-token",
-					"KUBERNETES_SERVICE_HOST":                          "",
+					"TETRAL_BRIDGE_JOB_RUNNER_HTTP_ADDR":   addresses[0],
+					"TETRAL_QUEUE_GRPC_ADDR":               "127.0.0.1:9",
+					"TETRAL_KUBERNETES_NAMESPACE":          "tetral-agent-runtime",
+					"TETRAL_AGENT_RUNTIME_LABEL_SELECTOR":  "app=runtime",
+					"TETRAL_BRIDGE_RUNTIME_POD_TOKEN_PATH": "/runtime-token",
+					"KUBERNETES_SERVICE_HOST":              "",
 				}
 				maps.Copy(env, commandBlobEnvironment())
 				return env
@@ -415,7 +411,6 @@ func serviceCommands(t *testing.T) []serviceCommand {
 				env := gatewayCommandEnvironment(t)
 				env["TETRAL_MCP_CONNECTOR_HTTP_ADDR"], env["TETRAL_MCP_CONNECTOR_GRPC_ADDR"] = addresses[0], addresses[1]
 				env["TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH"] = env["KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH"]
-				env["TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS"] = "tetral/bridge"
 				return env
 			}},
 	}

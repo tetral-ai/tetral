@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/mcpmanifest"
-
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 
 	"github.com/tetral-ai/tetral/internal/storage"
@@ -129,7 +127,6 @@ type PostgreSQLBridgeAPIStore struct {
 	// after it is stored; DefaultAttachmentLifetime when zero.
 	AttachmentLifetime         time.Duration
 	FileBlobStore              blob.BlobStore
-	MCPManifestLister          mcpmanifest.Lister
 	RuntimeBindingTokenHMACKey []byte
 	RuntimeBindingTokenTTL     time.Duration
 	ProviderRescheduleBudget   int64
@@ -174,7 +171,6 @@ type ServingStoreDependencies struct {
 	Config          BridgeAPIConfig
 	BindingTokenKey []byte
 	Blobs           blob.BlobStore
-	MCPManifests    mcpmanifest.Lister
 }
 
 // NewServingStore builds the store the Bridge command serves.
@@ -189,7 +185,6 @@ func NewServingStore(dependencies ServingStoreDependencies) *PostgreSQLBridgeAPI
 	store.AttachmentBlobStore = dependencies.Blobs
 	store.AttachmentLifetime = dependencies.Config.AttachmentLifetime
 	store.FileBlobStore = dependencies.Blobs
-	store.MCPManifestLister = dependencies.MCPManifests
 	return store
 }
 

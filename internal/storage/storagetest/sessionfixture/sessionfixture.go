@@ -10,7 +10,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -682,50 +681,4 @@ func BridgeTransientAttachmentStatus(t *testing.T, db *sql.DB, attachmentRef str
 		t.Fatalf("read transient attachment %s status: %v", attachmentRef, err)
 	}
 	return statusValue
-}
-
-// AssertRuntimeMCPManifestQueueJob requires the pending version 2 Runtime
-// configuration update Queue job for the MCP server manifest generation, in the
-// Session partition, with a payload of identifying references only.
-func AssertRuntimeMCPManifestQueueJob(t *testing.T, db *sql.DB, workspaceID string, sessionID string, mcpServerName string, manifestGeneration int64) {
-	t.Helper()
-	var payload string
-	var partitionKey string
-	var statusValue string
-	var payloadVersion int
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT payload_json, partition_key, status, payload_version
-		   FROM queue_jobs
-		  WHERE workspace_id = $1
-		    AND kind = $2
-		    AND payload_json::jsonb ->> 'session_id' = $3
-		    AND payload_json::jsonb ->> 'mcp_server_name' = $4
-		    AND (payload_json::jsonb ->> 'manifest_generation')::bigint = $5`,
-		workspaceID,
-		queue.KindRuntimeConfigUpdate,
-		sessionID,
-		mcpServerName,
-		manifestGeneration,
-	).Scan(&payload, &partitionKey, &statusValue, &payloadVersion); err != nil {
-		t.Fatalf("read runtime MCP manifest queue job: %v", err)
-	}
-	if want := queue.FormatSessionPartitionKey(workspace.ID(workspaceID), sessionID); partitionKey != want {
-		t.Fatalf("runtime MCP manifest queue partition = %q; want %q", partitionKey, want)
-	}
-	if statusValue != "pending" || payloadVersion != 2 {
-		t.Fatalf("runtime MCP manifest queue status/version = %q/%d; want pending/2", statusValue, payloadVersion)
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(payload), &parsed); err != nil {
-		t.Fatalf("parse runtime MCP manifest payload: %v", err)
-	}
-	want := map[string]any{
-		"workspace_id":        workspaceID,
-		"session_id":          sessionID,
-		"mcp_server_name":     mcpServerName,
-		"manifest_generation": float64(manifestGeneration),
-	}
-	if !reflect.DeepEqual(parsed, want) {
-		t.Fatalf("runtime MCP manifest payload = %#v; want refs only %#v", parsed, want)
-	}
 }

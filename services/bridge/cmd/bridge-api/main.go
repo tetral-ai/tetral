@@ -13,7 +13,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
 	grpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
-	"github.com/tetral-ai/tetral/internal/mcpmanifest"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	"github.com/tetral-ai/tetral/internal/transportsecurity"
 	"github.com/tetral-ai/tetral/internal/workload"
@@ -106,23 +105,13 @@ func run(ctx context.Context, env envReader) error {
 			workload.WriteFailure(ctx, logger, "shutdown.resource_close_failed", "blob_store_close_failed", workload.CauseOf(closeErr), "operation", "close_blob_store")
 		}
 	}()
-	manifestLister := mcpmanifest.NewConnectorLister(bridgeConfig.MCPConnectorGRPCAddress, grpcauth.FileTokenSource{
-		Path: bridgeConfig.GatewayTokenPath,
-	})
 	store := agentruntimebridge.NewServingStore(agentruntimebridge.ServingStoreDependencies{
 		Database:        database.Client,
 		Logger:          logger,
 		Config:          bridgeConfig,
 		BindingTokenKey: tokenKey,
 		Blobs:           blobStore,
-		MCPManifests:    manifestLister,
 	})
-	defer func() {
-		workload.BeginProcessShutdown(ctx)
-		if closeErr := manifestLister.Close(); closeErr != nil {
-			workload.WriteFailure(ctx, logger, "shutdown.resource_close_failed", "mcp_manifest_channel_close_failed", workload.CauseOf(closeErr), "operation", "close_mcp_manifest_channel")
-		}
-	}()
 	coldStart.Advance(ctx)
 	// One process-local LISTEN connection feeds AwaitToolCall waiters
 	// their wake hints; initial readiness and reconnect trigger catch-up reads.

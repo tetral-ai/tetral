@@ -39,7 +39,6 @@ service AgentRuntimeBridgeService {
   rpc ResolveAttachment(ResolveAttachmentRequest) returns (ResolveAttachmentResponse);
   rpc ResolveFileAttachmentMetadata(ResolveFileAttachmentMetadataRequest) returns (ResolveFileAttachmentMetadataResponse);
   rpc ReadFileAttachmentChunk(ReadFileAttachmentChunkRequest) returns (ReadFileAttachmentChunkResponse);
-  rpc McpManifestChanged(McpManifestChangedRequest) returns (McpManifestChangedResponse);
   rpc ClaimMcpToolResult(ClaimMcpToolResultRequest) returns (ClaimMcpToolResultResponse);
   rpc CommitMcpToolResult(CommitMcpToolResultRequest) returns (CommitMcpToolResultResponse);
   rpc RelinquishMcpToolResult(RelinquishMcpToolResultRequest) returns (RelinquishMcpToolResultResponse);
@@ -295,23 +294,6 @@ enum TaskNotificationRejectionReason {
   TASK_NOTIFICATION_REJECTION_REASON_DURABLE_RESULT_INVALID = 1;
   TASK_NOTIFICATION_REJECTION_REASON_TARGET_INVALID = 2;
 }
-
-message McpManifestChangedRequest {
-  string workspace_id = 1;
-  string session_id = 2;
-  string mcp_server_name = 3;
-  string manifest_etag = 4;
-}
-
-message McpManifestChangedResponse {
-  oneof outcome {
-    McpManifestCommitted committed = 1;
-    McpManifestDuplicate duplicate = 2;
-  }
-}
-
-message McpManifestCommitted {}
-message McpManifestDuplicate {}
 
 message ClaimMcpToolResultRequest {
   RuntimeScope scope = 1;

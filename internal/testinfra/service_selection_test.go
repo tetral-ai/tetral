@@ -38,7 +38,6 @@ func TestSeparatedServiceAffectedSelectionIncludesBothOwnersAndConsumers(t *test
 		"integration/replica_public_faults_test.go",
 		"integration/replica_web_connector_test.go",
 		"services/gateway/packages/provider-gateway/test/fixtures/replica-attachments.ts",
-		"internal/mcpmanifest/manifest.go",
 		"internal/runtimecontrol/control.go",
 		"internal/internalgrpc/auth/config.go",
 		"services/bridge/api.go",
@@ -219,7 +218,7 @@ func serviceSelectionFixture(t *testing.T) string {
 	writeTestFile(t, root, "go.mod", "module github.com/tetral-ai/tetral\n\ngo 1.25\n")
 	for _, owner := range []string{
 		"services/bridge", "services/job-runner", "integration",
-		"internal/runtimeconfig", "internal/mcpmanifest", "internal/runtimecontrol",
+		"internal/runtimeconfig", "internal/runtimecontrol",
 	} {
 		directory := filepath.Join(root, owner)
 		if err := os.MkdirAll(directory, 0o755); err != nil {

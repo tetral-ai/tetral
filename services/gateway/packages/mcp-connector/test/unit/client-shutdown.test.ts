@@ -149,7 +149,6 @@ function credentialClient(sql: McpCredentialSQL) {
       "00".repeat(32),
     ),
     credentialTimeoutMs: 10,
-    onToolsListChanged: async () => undefined,
   });
 }
 

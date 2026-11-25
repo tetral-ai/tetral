@@ -35,7 +35,6 @@ export interface McpCallerAuthInput {
   readonly method: string;
   readonly tokenReviewClient: McpTokenReviewClient;
   readonly allowedRuntimePod: Pick<ServiceAccountIdentity, "namespace" | "name">;
-  readonly allowedDiscoveryCallers: readonly Pick<ServiceAccountIdentity, "namespace" | "name">[];
 }
 
 /** Abstracts Kubernetes TokenReview for fail-closed caller authentication. */
@@ -133,9 +132,6 @@ function allowedCallersForMethod(input: McpCallerAuthInput): readonly Pick<Servi
   }
   if (input.method === "/tetral.provider_gateway.v1.McpConnectorService/RunMcpTool") {
     return [input.allowedRuntimePod];
-  }
-  if (input.method === "/tetral.provider_gateway.v1.McpConnectorService/ListMcpTools") {
-    return input.allowedDiscoveryCallers;
   }
   return [];
 }

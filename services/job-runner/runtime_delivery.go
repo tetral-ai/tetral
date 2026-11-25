@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/mcpmanifest"
 	"github.com/tetral-ai/tetral/internal/workload"
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
@@ -133,11 +132,6 @@ type RuntimeRecoveryCommandSender interface {
 	RecoverThread(context.Context, RuntimePodTarget, *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error)
 }
 
-// initialMCPManifestListTimeout is the per-call deadline for initial manifest
-// capture outside queued user messages; a queued user message uses
-// min(this, mcpInputDiscoveryBudget) as its whole-discovery deadline.
-const initialMCPManifestListTimeout = 180 * time.Second
-
 type RuntimeCommandPlan struct {
 	placement             *runtimePlacementChoice
 	StaleAccepted         bool
@@ -155,7 +149,6 @@ type RuntimeCommandPlan struct {
 	Interrupt             *agentruntimev1.InterruptRequest
 	ToolConfirmation      *agentruntimev1.ResolveToolConfirmationRequest
 	RuntimeConfig         *agentruntimev1.ApplyRuntimeConfigRequest
-	MCPBeforeInput        []*agentruntimev1.ApplyRuntimeConfigRequest
 	CleanupSession        *agentruntimev1.CleanupSessionRequest
 	RecoverThread         *agentruntimev1.RecoverThreadRequest
 	TaskNotification      *RuntimeTaskNotificationPlan
@@ -182,13 +175,6 @@ func (p RuntimeCommandPlan) hasCommand() bool {
 }
 
 func (p RuntimeCommandPlan) send(ctx context.Context, sender RuntimeCommandSender) (RuntimeDeliveryResult, error) {
-	for _, config := range p.MCPBeforeInput {
-		response, err := sender.ApplyRuntimeConfig(ctx, p.Target, config)
-		result := runtimeResultFromRuntimeConfig(response)
-		if err != nil || (result.Status != RuntimeDeliveryAccepted && result.Status != RuntimeDeliveryDuplicate) {
-			return result, err
-		}
-	}
 	switch {
 	case p.RecoverThread != nil:
 		recoverySender, ok := sender.(RuntimeRecoveryCommandSender)
@@ -778,7 +764,6 @@ type PostgreSQLRuntimeDeliveryStore struct {
 	PlacementMetrics    *RuntimePlacementMetrics
 	RuntimeGRPCPort     int
 	TargetResolver      RuntimeTargetResolver
-	MCPManifestLister   mcpmanifest.Lister
 	AttachmentBlobStore blob.BlobStore
 	Clock               func() time.Time
 }
@@ -799,7 +784,7 @@ func NewPostgreSQLRuntimeDeliveryStore(client *dbconnect.Client, runtimeGRPCPort
 }
 
 // NewJobRunnerRuntimeDeliveryStore assembles the complete production delivery
-// store, including the MCP manifest path needed before a session's first run.
+// store.
 func NewJobRunnerRuntimeDeliveryStore(
 	client *dbconnect.Client,
 	logger *slog.Logger,
@@ -810,9 +795,6 @@ func NewJobRunnerRuntimeDeliveryStore(
 	store := NewPostgreSQLRuntimeDeliveryStore(client, cfg.AgentRuntimeGRPCPort, KubernetesRuntimeTargetResolver{Snapshot: bindingSnapshot, PlacementPolicy: cfg.PlacementPolicy, ProcessPolicy: cfg.ProcessPolicy, PlacementMetrics: metrics})
 	store.Logger = logger
 	store.PlacementMetrics = metrics
-	store.MCPManifestLister = mcpmanifest.NewConnectorLister(cfg.MCPConnectorGRPCAddress, internalgrpcauth.FileTokenSource{
-		Path: cfg.GatewayTokenPath,
-	})
 	return store
 }
 
@@ -859,9 +841,9 @@ func (s *PostgreSQLRuntimeDeliveryStore) PrepareRuntimeCommand(ctx context.Conte
 	return plan, err
 }
 
-// Preparation can legitimately repair one lost binding and capture one initial
-// MCP manifest before retrying the same durable job. Bound those state-driven
-// re-entries explicitly so a broken repair or capture cannot recurse forever.
+// Preparation can legitimately repair one lost binding before retrying the
+// same durable job. Bound those state-driven re-entries explicitly so a broken
+// repair cannot recurse forever.
 func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Context, job RuntimeJob, reentries int) (RuntimeCommandPlan, error) {
 	if s == nil || s.Client == nil {
 		return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
@@ -878,7 +860,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 		now = s.Clock().UTC()
 	}
 	var plan RuntimeCommandPlan
-	var initialMCPManifestToolsets []mcpmanifest.ToolsetConfig
 	err := s.Client.WithWorkspaceTx(ctx, job.WorkspaceID, "jobrunner.prepare_runtime_command", func(tx *dbconnect.Tx) error {
 		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, job.WorkspaceID, job.SessionID); err != nil {
 			return err
@@ -980,11 +961,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 		if job.Kind == queue.KindRuntimeInput && job.InputKind == "task_notification" {
 			taskPlan, taskCommandPlan, err := s.prepareTaskNotificationCommandTx(ctx, tx, job, port, now)
 			if err != nil {
-				var initialMCP runtimeInitialMCPManifestRequiredError
-				if errors.As(err, &initialMCP) {
-					initialMCPManifestToolsets = initialMCP.toolsets
-					return nil
-				}
 				return err
 			}
 			plan = taskCommandPlan
@@ -1008,15 +984,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 				if settled {
 					plan = RuntimeCommandPlan{StaleAccepted: true, QueueLeaseSettled: true}
 					return nil
-				}
-			}
-			if job.InputKind == "messages" {
-				if err := requireUserInputMCPReadyTx(ctx, tx, job); err != nil {
-					return err
-				}
-			} else if job.InputKind != "interrupt_control" {
-				if err := requireInitialMCPManifestReadyTx(ctx, tx, job.WorkspaceID, job.SessionID); err != nil {
-					return err
 				}
 			}
 		}
@@ -1044,16 +1011,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 			return err
 		}
 		plan, err = runtimeCommandPlanForPayload(job, sessionThreadID, runtimeInputID, payloadJSON, binding, port)
-		if err != nil {
-			return err
-		}
-		if job.Kind == queue.KindRuntimeInput && job.InputKind == "messages" {
-			plan.MCPBeforeInput, err = mcpDiscoveryInstallationTx(ctx, tx, job, binding, port)
-			if err != nil {
-				return err
-			}
-		}
-		return nil
+		return err
 	})
 	if err != nil {
 		var confirmation runtimePodConfirmationRequired
@@ -1084,7 +1042,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 		}
 	}
 	if err != nil {
-		var initialMCP runtimeInitialMCPManifestRequiredError
 		var lostBinding runtimeBindingLostError
 		if errors.As(err, &lostBinding) {
 			if reentries >= maxRuntimePreparationReentries {
@@ -1094,20 +1051,8 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 				return RuntimeCommandPlan{}, err
 			}
 			return s.prepareRuntimeCommand(ctx, job, reentries+1)
-		} else if errors.As(err, &initialMCP) {
-			initialMCPManifestToolsets = initialMCP.toolsets
-		} else {
-			return RuntimeCommandPlan{}, err
 		}
-	}
-	if len(initialMCPManifestToolsets) > 0 {
-		if reentries >= maxRuntimePreparationReentries {
-			return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_invariant", Message: "runtime preparation did not converge after manifest capture", Retryable: false}
-		}
-		if err := s.captureInitialMCPManifests(ctx, job, initialMCPManifestToolsets, now); err != nil {
-			return RuntimeCommandPlan{}, err
-		}
-		return s.prepareRuntimeCommand(ctx, job, reentries+1)
+		return RuntimeCommandPlan{}, err
 	}
 	return plan, nil
 }
@@ -1510,9 +1455,6 @@ func boundedRuntimeRejectionReason(result RuntimeDeliveryResult) (string, bool) 
 func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Context, job RuntimeJob, result RuntimeDeliveryResult) (RuntimeDeliveryResult, error) {
 	if s == nil || s.Client == nil {
 		return RuntimeDeliveryResult{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
-	}
-	if isMCPManifestRuntimeJob(job) {
-		return s.finalizeMCPManifestDelivery(ctx, job, result)
 	}
 	if job.Kind == queue.KindRuntimeRecovery {
 		return s.finalizeRuntimeRecoveryDelivery(ctx, job, result)
@@ -1962,55 +1904,6 @@ func finalizeInterruptDeliveryTerminalTx(
 		ErrorKind: "runtime_delivery_exhausted", ErrorMessage: "runtime delivery attempts are exhausted",
 		QueueLeaseSettled: true,
 	}, nil
-}
-
-func (s *PostgreSQLRuntimeDeliveryStore) finalizeMCPManifestDelivery(ctx context.Context, job RuntimeJob, result RuntimeDeliveryResult) (RuntimeDeliveryResult, error) {
-	if job.WorkspaceID == "" || job.SessionID == "" || job.RuntimeInputID == "" || result.Status != RuntimeDeliveryRejected || !runtimeJobFinalAttempt(job) {
-		return RuntimeDeliveryResult{}, runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "MCP manifest delivery finalization identity is incomplete", Retryable: false}
-	}
-	jobGeneration, err := strconv.ParseInt(job.MCPManifestGeneration, 10, 64)
-	if err != nil || jobGeneration <= 0 {
-		return RuntimeDeliveryResult{}, runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "MCP manifest generation is invalid", Retryable: false}
-	}
-	now := storage.Now()
-	if s.Clock != nil {
-		now = s.Clock().UTC()
-	}
-	var acceptance mcpmanifest.Acceptance
-	err = s.Client.WithWorkspaceTx(ctx, job.WorkspaceID, "jobrunner.finalize_mcp_manifest_delivery", func(tx *dbconnect.Tx) error {
-		if err := mcpmanifest.AcquireAcceptanceLockTx(ctx, tx, job.WorkspaceID, job.SessionID, job.MCPServerName); err != nil {
-			return err
-		}
-		current, found, err := mcpmanifest.LoadRowForUpdateTx(ctx, tx, job.WorkspaceID, job.SessionID, job.MCPServerName)
-		if err != nil {
-			return err
-		}
-		if !found || current.Generation != jobGeneration {
-			return nil
-		}
-		transitioned := current.Readiness != mcpmanifest.ReadinessUnready || !current.Diagnostic.Valid || current.Diagnostic.String != mcpmanifest.DiagnosticDeliveryExhausted
-		toolset, err := mcpmanifest.ToolsetConfigTx(ctx, tx, job.WorkspaceID, job.SessionID, job.MCPServerName)
-		if err != nil {
-			return err
-		}
-		generation, err := mcpmanifest.TransitionDeliveryExhaustedTx(
-			ctx, tx, job.WorkspaceID, job.SessionID, job.MCPServerName, current, toolset, now,
-		)
-		acceptance = mcpmanifest.Acceptance{
-			PreviousGeneration: current.Generation,
-			Generation:         generation,
-			Readiness:          mcpmanifest.ReadinessUnready,
-			Diagnostic:         mcpmanifest.DiagnosticDeliveryExhausted,
-			QueueCustody:       "retained",
-			Transitioned:       transitioned,
-		}
-		return err
-	})
-	if err != nil {
-		return RuntimeDeliveryResult{}, err
-	}
-	mcpmanifest.LogTransitionCommitted(s.Logger, ServiceNameJobRunner, job.WorkspaceID, job.SessionID, job.MCPServerName, acceptance, false)
-	return runtimeDeliveryExhaustedResult(), nil
 }
 
 func (s *PostgreSQLRuntimeDeliveryStore) ReplayRuntimeDeliveryFinalization(ctx context.Context, job RuntimeJob) (RuntimeDeliveryResult, bool, error) {
@@ -2804,93 +2697,6 @@ func runtimeDeliveryExhaustedResult() RuntimeDeliveryResult {
 	}
 }
 
-type runtimeInitialMCPManifestRequiredError struct {
-	toolsets []mcpmanifest.ToolsetConfig
-}
-
-func (e runtimeInitialMCPManifestRequiredError) Error() string {
-	return "initial MCP manifest delivery is required"
-}
-
-func requireInitialMCPManifestReadyTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string) error {
-	toolsets, err := mcpmanifest.InitialToolsetsTx(ctx, tx, workspaceID, sessionID)
-	if err != nil || len(toolsets) == 0 {
-		return err
-	}
-	return runtimeInitialMCPManifestRequiredError{toolsets: toolsets}
-}
-
-func (s *PostgreSQLRuntimeDeliveryStore) captureInitialMCPManifests(ctx context.Context, job RuntimeJob, toolsets []mcpmanifest.ToolsetConfig, now time.Time) error {
-	return s.captureInitialMCPManifestsWithListTimeout(ctx, job, toolsets, now, initialMCPManifestListTimeout)
-}
-
-func (s *PostgreSQLRuntimeDeliveryStore) captureInitialMCPManifestsWithListTimeout(
-	ctx context.Context,
-	job RuntimeJob,
-	toolsets []mcpmanifest.ToolsetConfig,
-	now time.Time,
-	listTimeout time.Duration,
-) error {
-	if job.InputKind == "messages" {
-		return s.discoverUserInputMCP(ctx, job, toolsets, listTimeout)
-	}
-	if s.MCPManifestLister == nil {
-		return runtimecontrol.PreparationError{Kind: "mcp_manifest_discovery_unavailable", Message: "mcp manifest lister is unavailable", Retryable: true}
-	}
-	for _, toolset := range toolsets {
-		listCtx, cancelList := context.WithTimeout(ctx, listTimeout)
-		manifest, err := s.MCPManifestLister.ListMCPTools(listCtx, mcpmanifest.ListRequest{
-			WorkspaceID:   job.WorkspaceID,
-			SessionID:     job.SessionID,
-			MCPServerName: toolset.MCPServerName,
-		})
-		cancelList()
-		if err != nil {
-			var discoveryFailure mcpmanifest.DiscoveryError
-			if !errors.As(err, &discoveryFailure) {
-				return err
-			}
-			acceptance, commitErr := s.captureInitialMCPManifestFailure(ctx, job, toolset, discoveryFailure.Diagnostic, now)
-			if commitErr != nil {
-				return commitErr
-			}
-			mcpmanifest.LogTransitionCommitted(s.Logger, ServiceNameJobRunner, job.WorkspaceID, job.SessionID, toolset.MCPServerName, acceptance, true)
-			continue
-		}
-		var acceptance mcpmanifest.Acceptance
-		if err := s.Client.WithWorkspaceTx(ctx, job.WorkspaceID, "jobrunner.enqueue_initial_mcp_manifest", func(tx *dbconnect.Tx) error {
-			var err error
-			acceptance, err = mcpmanifest.CaptureInitialAcceptanceTx(
-				ctx, tx, job.WorkspaceID, job.SessionID, toolset, manifest, now,
-			)
-			return err
-		}); err != nil {
-			return err
-		}
-		mcpmanifest.LogTransitionCommitted(s.Logger, ServiceNameJobRunner, job.WorkspaceID, job.SessionID, toolset.MCPServerName, acceptance, true)
-		if !acceptance.Duplicate {
-			mcpmanifest.LogOmissions(s.Logger, ServiceNameJobRunner, job.WorkspaceID, job.SessionID, toolset.MCPServerName, acceptance.BuiltinFamily, acceptance.Omissions)
-		}
-	}
-	return nil
-}
-
-func (s *PostgreSQLRuntimeDeliveryStore) captureInitialMCPManifestFailure(
-	ctx context.Context,
-	job RuntimeJob,
-	toolset mcpmanifest.ToolsetConfig,
-	diagnostic string,
-	now time.Time,
-) (mcpmanifest.Acceptance, error) {
-	var acceptance mcpmanifest.Acceptance
-	err := s.Client.WithWorkspaceTx(ctx, job.WorkspaceID, "jobrunner.capture_initial_mcp_manifest_failure", func(tx *dbconnect.Tx) error {
-		var err error
-		acceptance, err = mcpmanifest.CaptureInitialUnreadyTx(ctx, tx, job.WorkspaceID, job.SessionID, toolset, diagnostic, now)
-		return err
-	})
-	return acceptance, err
-}
-
 func runtimeTaskNotificationPayloadJSON(plan *RuntimeTaskNotificationPlan, terminalStatus string, resultJSON string) (string, error) {
 	if plan == nil || plan.TaskID == "" || plan.SourceToolUseEventID == "" {
 		return "", runtimecontrol.PreparationError{Kind: "task_notification_result_invalid", Message: "task notification source identity is incomplete", Retryable: false}
@@ -2911,9 +2717,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) resolveRuntimeTarget(ctx context.Contex
 
 func runtimeCommandPayloadForJobTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, string, error) {
 	if job.Kind == queue.KindRuntimeConfigUpdate {
-		if job.MCPServerName != "" {
-			return runtimeMCPManifestCommandPayloadTx(ctx, tx, job)
-		}
 		return runtimeSessionConfigCommandPayloadTx(ctx, tx, job)
 	}
 	if job.Kind != queue.KindRuntimeInput {
@@ -2955,11 +2758,7 @@ func runtimeCommandPlanForPayload(job RuntimeJob, sessionThreadID, runtimeInputI
 			return RuntimeCommandPlan{}, err
 		}
 		request := &agentruntimev1.ApplyRuntimeConfigRequest{WorkspaceId: workspaceID, SessionId: sessionID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: podUID}
-		if job.MCPServerName != "" {
-			request.Config = &agentruntimev1.ApplyRuntimeConfigRequest_McpManifest{McpManifest: &agentruntimev1.RuntimeMcpManifestConfig{McpServerName: job.MCPServerName, Generation: configGeneration, ContentJson: contentJSON}}
-		} else {
-			request.Config = &agentruntimev1.ApplyRuntimeConfigRequest_SessionConfig{SessionConfig: &agentruntimev1.RuntimeSessionConfig{Generation: configGeneration, ContentJson: contentJSON}}
-		}
+		request.Config = &agentruntimev1.ApplyRuntimeConfigRequest_SessionConfig{SessionConfig: &agentruntimev1.RuntimeSessionConfig{Generation: configGeneration, ContentJson: contentJSON}}
 		plan.RuntimeConfig = request
 		return plan, nil
 	case queue.KindRuntimeInput:
@@ -3231,23 +3030,6 @@ func effectiveRuntimeInputJobTx(ctx context.Context, tx *dbconnect.Tx, job Runti
 	job.InputKind = "rejection"
 	job.RejectionReasonCode = rejectionReason.String
 	return job, nil
-}
-
-func runtimeMCPManifestCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, string, error) {
-	// Queue intents carry references only. The manifest row is the complete
-	// delivery source; tool policy reaches the pod through its own carrier.
-	row, found, err := mcpmanifest.LoadRowForUpdateTx(ctx, tx, job.WorkspaceID, job.SessionID, job.MCPServerName)
-	if err != nil {
-		return "", "", err
-	}
-	if !found {
-		return "", "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "MCP manifest durable row is missing", Retryable: false}
-	}
-	payloadJSON, err := mcpmanifest.CommandPayload(job.WorkspaceID, job.SessionID, job.MCPServerName, row)
-	if err != nil {
-		return "", "", err
-	}
-	return payloadJSON, mcpmanifest.InputID(job.SessionID, job.MCPServerName, row.Generation), nil
 }
 
 func runtimeSessionConfigCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, string, error) {
@@ -3557,9 +3339,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareTaskNotificationCommandTx(ctx co
 			return nil, RuntimeCommandPlan{}, err
 		}
 		return nil, RuntimeCommandPlan{SettledAccepted: true, QueueLeaseSettled: settled}, nil
-	}
-	if err := requireInitialMCPManifestReadyTx(ctx, tx, job.WorkspaceID, job.SessionID); err != nil {
-		return nil, RuntimeCommandPlan{}, err
 	}
 	binding, err := s.resolveRuntimeTarget(ctx, tx, job)
 	if err != nil {
@@ -4249,10 +4028,6 @@ func (*runtimeCommandPayloadTooLargeError) Error() string {
 }
 
 func runtimeDeliveryResultFromPrepareError(err error) RuntimeDeliveryResult {
-	var authorityLost mcpDiscoveryAuthorityLostError
-	if errors.As(err, &authorityLost) {
-		return RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}
-	}
 	if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
 		return RuntimeDeliveryResult{Status: RuntimeDeliveryBarrierStale}
 	}

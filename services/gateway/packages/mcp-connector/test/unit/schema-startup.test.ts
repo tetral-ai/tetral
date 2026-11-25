@@ -70,9 +70,6 @@ describe("mcp-connector schema startup", () => {
         listTools: async () => [],
         callTool: async () => ({ content: [] }),
       },
-      manifestChangeNotifier: {
-        notify: async () => ({ ok: true, duplicate: false }),
-      },
       logger: {
         info: (record) => {
           events.push(`log:${record.event}`);
@@ -159,7 +156,6 @@ function validEnv(): Record<string, string> {
     TETRAL_SERVICE_VERSION: "unit",
     TETRAL_INTERNAL_GRPC_AUDIENCE: "tetral-internal-grpc",
     TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS: "tetral/runtime",
-    TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS: "tetral/bridge",
     TETRAL_BRIDGE_API_GRPC_ADDR: "bridge:9090",
     TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH: "/bridge-token",
     TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "x".repeat(32),

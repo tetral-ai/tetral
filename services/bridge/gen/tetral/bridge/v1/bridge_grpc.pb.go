@@ -53,7 +53,6 @@ const (
 	AgentRuntimeBridgeService_ResolveAttachment_FullMethodName             = "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveAttachment"
 	AgentRuntimeBridgeService_ResolveFileAttachmentMetadata_FullMethodName = "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveFileAttachmentMetadata"
 	AgentRuntimeBridgeService_ReadFileAttachmentChunk_FullMethodName       = "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadFileAttachmentChunk"
-	AgentRuntimeBridgeService_McpManifestChanged_FullMethodName            = "/tetral.bridge.v1.AgentRuntimeBridgeService/McpManifestChanged"
 	AgentRuntimeBridgeService_ClaimMcpToolResult_FullMethodName            = "/tetral.bridge.v1.AgentRuntimeBridgeService/ClaimMcpToolResult"
 	AgentRuntimeBridgeService_CommitMcpToolResult_FullMethodName           = "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitMcpToolResult"
 	AgentRuntimeBridgeService_RelinquishMcpToolResult_FullMethodName       = "/tetral.bridge.v1.AgentRuntimeBridgeService/RelinquishMcpToolResult"
@@ -99,7 +98,6 @@ type AgentRuntimeBridgeServiceClient interface {
 	ResolveAttachment(ctx context.Context, in *ResolveAttachmentRequest, opts ...grpc.CallOption) (*ResolveAttachmentResponse, error)
 	ResolveFileAttachmentMetadata(ctx context.Context, in *ResolveFileAttachmentMetadataRequest, opts ...grpc.CallOption) (*ResolveFileAttachmentMetadataResponse, error)
 	ReadFileAttachmentChunk(ctx context.Context, in *ReadFileAttachmentChunkRequest, opts ...grpc.CallOption) (*ReadFileAttachmentChunkResponse, error)
-	McpManifestChanged(ctx context.Context, in *McpManifestChangedRequest, opts ...grpc.CallOption) (*McpManifestChangedResponse, error)
 	ClaimMcpToolResult(ctx context.Context, in *ClaimMcpToolResultRequest, opts ...grpc.CallOption) (*ClaimMcpToolResultResponse, error)
 	CommitMcpToolResult(ctx context.Context, in *CommitMcpToolResultRequest, opts ...grpc.CallOption) (*CommitMcpToolResultResponse, error)
 	RelinquishMcpToolResult(ctx context.Context, in *RelinquishMcpToolResultRequest, opts ...grpc.CallOption) (*RelinquishMcpToolResultResponse, error)
@@ -455,16 +453,6 @@ func (c *agentRuntimeBridgeServiceClient) ReadFileAttachmentChunk(ctx context.Co
 	return out, nil
 }
 
-func (c *agentRuntimeBridgeServiceClient) McpManifestChanged(ctx context.Context, in *McpManifestChangedRequest, opts ...grpc.CallOption) (*McpManifestChangedResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(McpManifestChangedResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_McpManifestChanged_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *agentRuntimeBridgeServiceClient) ClaimMcpToolResult(ctx context.Context, in *ClaimMcpToolResultRequest, opts ...grpc.CallOption) (*ClaimMcpToolResultResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ClaimMcpToolResultResponse)
@@ -553,7 +541,6 @@ type AgentRuntimeBridgeServiceServer interface {
 	ResolveAttachment(context.Context, *ResolveAttachmentRequest) (*ResolveAttachmentResponse, error)
 	ResolveFileAttachmentMetadata(context.Context, *ResolveFileAttachmentMetadataRequest) (*ResolveFileAttachmentMetadataResponse, error)
 	ReadFileAttachmentChunk(context.Context, *ReadFileAttachmentChunkRequest) (*ReadFileAttachmentChunkResponse, error)
-	McpManifestChanged(context.Context, *McpManifestChangedRequest) (*McpManifestChangedResponse, error)
 	ClaimMcpToolResult(context.Context, *ClaimMcpToolResultRequest) (*ClaimMcpToolResultResponse, error)
 	CommitMcpToolResult(context.Context, *CommitMcpToolResultRequest) (*CommitMcpToolResultResponse, error)
 	RelinquishMcpToolResult(context.Context, *RelinquishMcpToolResultRequest) (*RelinquishMcpToolResultResponse, error)
@@ -670,9 +657,6 @@ func (UnimplementedAgentRuntimeBridgeServiceServer) ResolveFileAttachmentMetadat
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) ReadFileAttachmentChunk(context.Context, *ReadFileAttachmentChunkRequest) (*ReadFileAttachmentChunkResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReadFileAttachmentChunk not implemented")
-}
-func (UnimplementedAgentRuntimeBridgeServiceServer) McpManifestChanged(context.Context, *McpManifestChangedRequest) (*McpManifestChangedResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method McpManifestChanged not implemented")
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) ClaimMcpToolResult(context.Context, *ClaimMcpToolResultRequest) (*ClaimMcpToolResultResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ClaimMcpToolResult not implemented")
@@ -1323,24 +1307,6 @@ func _AgentRuntimeBridgeService_ReadFileAttachmentChunk_Handler(srv interface{},
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimeBridgeService_McpManifestChanged_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(McpManifestChangedRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentRuntimeBridgeServiceServer).McpManifestChanged(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentRuntimeBridgeService_McpManifestChanged_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimeBridgeServiceServer).McpManifestChanged(ctx, req.(*McpManifestChangedRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _AgentRuntimeBridgeService_ClaimMcpToolResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ClaimMcpToolResultRequest)
 	if err := dec(in); err != nil {
@@ -1573,10 +1539,6 @@ var AgentRuntimeBridgeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReadFileAttachmentChunk",
 			Handler:    _AgentRuntimeBridgeService_ReadFileAttachmentChunk_Handler,
-		},
-		{
-			MethodName: "McpManifestChanged",
-			Handler:    _AgentRuntimeBridgeService_McpManifestChanged_Handler,
 		},
 		{
 			MethodName: "ClaimMcpToolResult",

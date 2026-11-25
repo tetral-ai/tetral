@@ -23,13 +23,11 @@ import (
 
 func validJobRunnerSchemaEnv() jobRunnerEnvMap {
 	return jobRunnerEnvMap{
-		jobrunner.EnvQueueGRPCAddress:                 "queue:9090",
-		jobrunner.EnvDatabaseURL:                      "postgres://runtime@postgres/tetral",
-		jobrunner.EnvKubernetesNamespace:              "tetral-system",
-		jobrunner.EnvAgentRuntimeLabelSelector:        "app=runtime",
-		jobrunner.EnvRuntimePodServiceTokenPath:       "/runtime-token",
-		jobrunner.EnvJobRunnerMCPConnectorGRPCAddress: "gateway:9091",
-		jobrunner.EnvJobRunnerGatewayTokenPath:        "/gateway-token",
+		jobrunner.EnvQueueGRPCAddress:           "queue:9090",
+		jobrunner.EnvDatabaseURL:                "postgres://runtime@postgres/tetral",
+		jobrunner.EnvKubernetesNamespace:        "tetral-system",
+		jobrunner.EnvAgentRuntimeLabelSelector:  "app=runtime",
+		jobrunner.EnvRuntimePodServiceTokenPath: "/runtime-token",
 	}
 }
 

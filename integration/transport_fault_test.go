@@ -82,13 +82,6 @@ func serveTransportMCPExternal(t *testing.T) *transportMCPExternal {
 func seedTransportMCP(t *testing.T, runtimeDB, admin *sql.DB) (*bridge.PostgreSQLBridgeAPIStore, *bridgev1.RuntimeScope, string) {
 	t.Helper()
 	seedMCPFamilySession(t, admin, "sesn_transport_mcp", "thr_transport_mcp", "claude")
-	// Restore the configured catalog alongside the seeded pending declaration.
-	// The cold Core must resolve the original MCP tool through normal policy.
-	if _, err := admin.Exec(`INSERT INTO session_mcp_manifests
-		(workspace_id, session_id, mcp_server_name, tools_json, manifest_etag, manifest_generation, created_at, updated_at)
-		VALUES ('default', 'sesn_transport_mcp', 'github', '[{"name":"create_issue","description":"create issue","input_schema":{"type":"object"}}]', 'etag_transport_mcp', 1, now(), now())`); err != nil {
-		t.Fatal(err)
-	}
 	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_transport_mcp", "bind_transport_mcp", 1, "pod_transport")
 	store := bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	store.RuntimeBindingTokenHMACKey = []byte("replica-handoff-shared-token-signing-key")

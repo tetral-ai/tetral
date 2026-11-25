@@ -10,8 +10,6 @@ import type {
   ClaimMcpToolResultResponse,
   CommitMcpToolResultRequest,
   CommitMcpToolResultResponse,
-  McpManifestChangedRequest,
-  McpManifestChangedResponse,
   RelinquishMcpToolResultRequest,
   RelinquishMcpToolResultResponse,
 } from "@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js";
@@ -21,16 +19,13 @@ import {
   RunMcpToolStatus,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import {
-  BridgeAPIManifestChangeNotifier,
   BridgeAPIMcpToolResultIdempotencyStore,
   BridgeMcpCommitGrpcMessageBytes,
   MCP_CLAIM_RPC_TIMEOUT_MS,
   MCP_COMMIT_RPC_TIMEOUT_MS,
-  MCP_MANIFEST_CHANGE_RPC_TIMEOUT_MS,
   bridgeMcpCommitGrpcChannelOptions,
 } from "../../src/bridge-client.js";
 import type {
-  BridgeManifestChangedClient,
   BridgeMcpToolResultClient,
 } from "../../src/bridge-client.js";
 import {
@@ -47,7 +42,6 @@ import type { McpConnectorServiceShell } from "../../src/service.js";
 import {
   McpGrpcKeepaliveTimeMs,
   McpGrpcKeepaliveTimeoutMs,
-  mcpGrpcClientKeepaliveOptions,
   mcpGrpcServerKeepaliveOptions,
 } from "../../src/transport.js";
 
@@ -58,7 +52,7 @@ const executor = {
   inputJson: '{"title":"Hello"}',
 };
 
-describe("BridgeAPIManifestChangeNotifier", () => {
+describe("Bridge gRPC channels", () => {
   test("admits the bounded MCP inline-media commit on both gRPC directions", () => {
     expect(BridgeMcpCommitGrpcMessageBytes).toBe(10 * 1024 * 1024 + 256 * 1024);
     expect(bridgeMcpCommitGrpcChannelOptions()).toEqual({
@@ -74,108 +68,15 @@ describe("BridgeAPIManifestChangeNotifier", () => {
   // built objects show the keepalive each one runs with.
   test("the connector's listener and both Bridge channels run with their keepalive", async () => {
     const { server } = createMcpConnectorGrpcServer({} as McpConnectorServiceShell);
-    const notifier = new BridgeAPIManifestChangeNotifier({ address: "127.0.0.1:1", tokenPath: "/unused" });
     const store = new BridgeAPIMcpToolResultIdempotencyStore({ address: "127.0.0.1:1", tokenPath: "/unused" });
     const channelOptions = (owner: object) =>
       (owner as { client: Client }).client.getChannel() as unknown as { internalChannel: { options: ChannelOptions } };
     try {
       expect((server as unknown as { options: ServerOptions }).options).toMatchObject(mcpGrpcServerKeepaliveOptions());
-      expect(channelOptions(notifier).internalChannel.options).toMatchObject(mcpGrpcClientKeepaliveOptions());
       expect(channelOptions(store).internalChannel.options).toMatchObject(bridgeMcpCommitGrpcChannelOptions());
     } finally {
       server.forceShutdown();
-      await Promise.all([notifier.close(), store.close()]);
-    }
-  });
-
-  test("sends manifest notifications with outbound metadata and maps the closed result", async () => {
-    const client = new RecordingManifestClient({ committed: {} });
-    const notifier = manifestNotifier(client, async () => {
-      const metadata = new Metadata();
-      metadata.set("authorization", "bearer projected-token");
-      return metadata;
-    });
-
-    await expect(notifier.notify(manifestRequest())).resolves.toEqual({ ok: true, duplicate: false });
-    expect(client.calls).toEqual([{
-      request: manifestRequest(),
-      authorization: ["bearer projected-token"],
-    }]);
-
-    await expect(manifestNotifier(new RecordingManifestClient({ duplicate: {} })).notify(manifestRequest()))
-      .resolves.toEqual({ ok: true, duplicate: true });
-  });
-
-  test("classifies token and transport failures", async () => {
-    const tokenFailure = manifestNotifier(
-      new RecordingManifestClient({ committed: {} }),
-      async () => { throw new Error("unavailable"); },
-    );
-    await expect(tokenFailure.notify(manifestRequest())).resolves.toMatchObject({
-      ok: false,
-      retryable: true,
-      code: "bridge_token_unavailable",
-    });
-
-    for (const testCase of [
-      { code: undefined, retryable: true, resultCode: "bridge_unavailable" },
-      { code: status.UNAVAILABLE, retryable: true, resultCode: "unavailable" },
-      { code: status.DEADLINE_EXCEEDED, retryable: true, resultCode: "deadline_exceeded" },
-      { code: status.INVALID_ARGUMENT, retryable: false, resultCode: "invalid_argument" },
-    ] as const) {
-      await expect(manifestNotifier(new FailingManifestClient(testCase.code)).notify(manifestRequest()))
-        .resolves.toMatchObject({
-          ok: false,
-          retryable: testCase.retryable,
-          code: testCase.resultCode,
-        });
-    }
-  });
-
-  test("bounds a hung manifest RPC and classifies its deadline for retry", async () => {
-    const server = new Server();
-    server.addService(AgentRuntimeBridgeServiceService, {
-      mcpManifestChanged: () => undefined,
-    } as unknown as AgentRuntimeBridgeServiceServer);
-    const port = await bindLocalServer(server);
-    try {
-      const notifier = new BridgeAPIManifestChangeNotifier({
-        address: `127.0.0.1:${port}`,
-        tokenPath: "/token",
-        metadataFactory: async () => new Metadata(),
-        timeoutMs: 20,
-      });
-      await expect(notifier.notify(manifestRequest())).resolves.toMatchObject({
-        ok: false,
-        retryable: true,
-        code: "deadline_exceeded",
-      });
-      expect(MCP_MANIFEST_CHANGE_RPC_TIMEOUT_MS).toBe(5_000);
-    } finally {
-      server.forceShutdown();
-    }
-  });
-
-  test("does not infer durable manifest settlement from ResourceExhausted details", async () => {
-    await expect(manifestNotifier(new FailingManifestClient(
-      status.RESOURCE_EXHAUSTED,
-      "mcp manifest tools exceed the accepted byte limit",
-    )).notify(manifestRequest())).resolves.toMatchObject({
-      ok: false,
-      retryable: false,
-      code: "resource_exhausted",
-    });
-  });
-
-  test("rejects zero-arm and multi-arm manifest results", async () => {
-    for (const response of [{}, { committed: {}, duplicate: {} }]) {
-      await expect(manifestNotifier(new RecordingManifestClient(response)).notify(manifestRequest()))
-        .resolves.toEqual({
-          ok: false,
-          retryable: false,
-          code: "bridge_manifest_change_rejected",
-          message: "mcp manifest change notification rejected",
-        });
+      await Promise.all([store.close()]);
     }
   });
 });
@@ -488,37 +389,6 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
 
 type Scripted<T> = { readonly response: T } | { readonly error: ServiceError };
 
-class RecordingManifestClient implements BridgeManifestChangedClient {
-  readonly calls: Array<{ readonly request: McpManifestChangedRequest; readonly authorization: unknown }> = [];
-
-  constructor(private readonly response: McpManifestChangedResponse) {}
-
-  mcpManifestChanged(
-    request: McpManifestChangedRequest,
-    metadata: Metadata,
-    _options: CallOptions,
-    callback: (error: ServiceError | null, response: McpManifestChangedResponse) => void,
-  ): unknown {
-    this.calls.push({ request, authorization: metadata.get("authorization") });
-    callback(null, this.response);
-    return undefined;
-  }
-}
-
-class FailingManifestClient implements BridgeManifestChangedClient {
-  constructor(private readonly code: number | undefined, private readonly details?: string) {}
-
-  mcpManifestChanged(
-    _request: McpManifestChangedRequest,
-    _metadata: Metadata,
-    _options: CallOptions,
-    callback: (error: ServiceError | null, response: McpManifestChangedResponse) => void,
-  ): unknown {
-    callback(serviceError(this.code, this.details), {});
-    return undefined;
-  }
-}
-
 class ScriptedMcpClient implements BridgeMcpToolResultClient {
   readonly claimRequests: ClaimMcpToolResultRequest[] = [];
   readonly claimOptions: CallOptions[] = [];
@@ -582,18 +452,6 @@ class ScriptedMcpClient implements BridgeMcpToolResultClient {
   }
 }
 
-function manifestNotifier(
-  client: BridgeManifestChangedClient,
-  metadataFactory: () => Promise<Metadata> = async () => new Metadata(),
-): BridgeAPIManifestChangeNotifier {
-  return new BridgeAPIManifestChangeNotifier({
-    address: "unused",
-    tokenPath: "/token",
-    client,
-    metadataFactory,
-  });
-}
-
 function durableStore(
   client: BridgeMcpToolResultClient,
   sleep: (delayMs: number) => Promise<void> = async () => undefined,
@@ -605,15 +463,6 @@ function durableStore(
     metadataFactory: async () => new Metadata(),
     sleep,
   });
-}
-
-function manifestRequest(): McpManifestChangedRequest {
-  return {
-    workspaceId: "wksp_1",
-    sessionId: "sesn_1",
-    mcpServerName: "github",
-    manifestEtag: "etag_1",
-  };
 }
 
 function mcpContext(): McpIdempotencyContext {
@@ -717,8 +566,8 @@ function storedTerminalFailureJSON(): string {
   });
 }
 
-function serviceError(code: number | undefined, details?: string): ServiceError {
-  return Object.assign(new Error("bridge unavailable"), { code, details }) as ServiceError;
+function serviceError(code: number | undefined): ServiceError {
+  return Object.assign(new Error("bridge unavailable"), { code }) as ServiceError;
 }
 
 async function bindLocalServer(server: Server): Promise<number> {

@@ -83,7 +83,6 @@ test("an ordinary MCP HTTP 400 never consumes the authentication refresh budget"
 	const client = new McpSDKClient({
 		serverResolver: fixtureServerResolver,
 		credentialResolver,
-		onToolsListChanged: async () => undefined,
 		createTransport: () => new StreamableHTTPClientTransport(endpoint),
 		idleTimeoutMs: 60_000,
 		callTimeoutMs: 2_000,

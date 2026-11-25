@@ -121,13 +121,6 @@ func TestNormalizeEnqueueRequestAcceptsOnlyRefsOnlyRuntimeConfigPayloads(t *test
 			DedupeKey:    FormatRuntimeConfigUpdateDedupeKey(ws, sessionID, "7"),
 			PayloadJSON:  []byte(`{"workspace_id":"ws_config_refs","session_id":"sesn_config_refs","config_generation":7}`),
 		},
-		{
-			WorkspaceID:  ws,
-			Kind:         KindRuntimeConfigUpdate,
-			PartitionKey: FormatSessionPartitionKey(ws, sessionID),
-			DedupeKey:    FormatRuntimeMCPManifestUpdateDedupeKey(ws, sessionID, "github", "3"),
-			PayloadJSON:  []byte(`{"workspace_id":"ws_config_refs","session_id":"sesn_config_refs","mcp_server_name":"github","manifest_generation":3}`),
-		},
 	}
 	for _, request := range requests {
 		if _, err := NormalizeEnqueueRequest(request); err != nil {

@@ -8,7 +8,7 @@ import (
 
 // An input to a Session whose user computer's instance never reported a
 // local MCP tool list starts its run: the placement's plan accepts the input
-// in the same attempt, with no MCP configuration before it.
+// in the same attempt.
 func TestAnInputStartsItsRunWithNoToolListReported(t *testing.T) {
 	f := newMachineMessageFixture(t, "sesn_no_tool_list")
 	f.exec(`INSERT INTO instances (workspace_id,id,kind,name,registration_state) VALUES ('default','inst_no_tool_list','user','laptop','active')`)
@@ -24,8 +24,8 @@ func TestAnInputStartsItsRunWithNoToolListReported(t *testing.T) {
 	}
 	seedRuntimeInboxBirthForJob(t, f.admin, input)
 	plan, err := f.store.PrepareRuntimeCommand(f.ctx, input)
-	if err != nil || plan.AcceptInput == nil || plan.AcceptInput.GetRuntimeInputId() != input.RuntimeInputID || len(plan.MCPBeforeInput) != 0 {
-		t.Fatalf("plan = %+v, %v; want the input accepted in the placement's attempt with no MCP configuration before it", plan, err)
+	if err != nil || plan.AcceptInput == nil || plan.AcceptInput.GetRuntimeInputId() != input.RuntimeInputID {
+		t.Fatalf("plan = %+v, %v; want the input accepted in the placement's attempt", plan, err)
 	}
 	var lists int
 	if err := f.admin.QueryRowContext(f.ctx, `SELECT count(*) FROM instance_mcp_tool_lists`).Scan(&lists); err != nil || lists != 0 {

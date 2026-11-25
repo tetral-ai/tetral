@@ -45,10 +45,6 @@ describe("MCP connector config", () => {
         namespace: "tetral-agent-runtime",
         serviceAccount: "agent-runtime",
       });
-      expect(config.config.allowedDiscoveryCallers).toEqual([
- {namespace:"tetral-system",serviceAccount:"bridge"},
- {namespace:"tetral-system",serviceAccount:"job-runner"},
- ]);
       expect(config.config.bridgeApiGrpcAddress).toBe("bridge.tetral-system.svc.cluster.local:9090");
       expect(config.config.bridgeTokenPath).toBe("/var/run/secrets/tetral-internal-grpc/bridge/token");
       expect(config.config.runtimeBindingTokenHMACKey).toBe("gateway-runtime-binding-token-test-key-32");
@@ -110,15 +106,6 @@ describe("MCP connector config", () => {
     }
   });
 
-  test("discovery preserves explicit namespace overrides and rejects malformed or duplicate lists", () => {
-    const configured = loadMcpConnectorConfigFromEnv({...validEnv(),TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS:"custom-system/bridge,custom-system/job-runner"});
-    expect(configured.ok).toBe(true);
-    if(configured.ok) expect(configured.config.allowedDiscoveryCallers).toEqual([{namespace:"custom-system",serviceAccount:"bridge"},{namespace:"custom-system",serviceAccount:"job-runner"}]);
-    for(const value of ["","*","tetral-system/*","tetral-system/bridge,","tetral-system/bridge,tetral-system/bridge","wrong namespace/bridge","tetral-system/ bridge",",tetral-system/bridge"]){
-      expect(loadMcpConnectorConfigFromEnv({...validEnv(),TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS:value}).ok).toBe(false);
-    }
-  });
-
   test("requires database URL and vault key for production credential resolution", () => {
     expect(loadMcpConnectorConfigFromEnv({
       ...validEnv(),
@@ -145,7 +132,6 @@ function validEnv(): Record<string, string> {
     TETRAL_SERVICE_VERSION: "test",
     TETRAL_INTERNAL_GRPC_AUDIENCE: "tetral-internal-grpc",
     TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS: "tetral-agent-runtime/agent-runtime",
-    TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS: "tetral-system/bridge,tetral-system/job-runner",
     TETRAL_BRIDGE_API_GRPC_ADDR: "bridge.tetral-system.svc.cluster.local:9090",
     TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH: "/var/run/secrets/tetral-internal-grpc/bridge/token",
     TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "gateway-runtime-binding-token-test-key-32",

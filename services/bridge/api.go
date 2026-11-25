@@ -47,7 +47,6 @@ type BridgeAPIStore interface {
 	ResolveAttachment(context.Context, *bridgev1.ResolveAttachmentRequest) (*bridgev1.ResolveAttachmentResponse, error)
 	ResolveFileAttachmentMetadata(context.Context, *bridgev1.ResolveFileAttachmentMetadataRequest) (*bridgev1.ResolveFileAttachmentMetadataResponse, error)
 	ReadFileAttachmentChunk(context.Context, *bridgev1.ReadFileAttachmentChunkRequest) (*bridgev1.ReadFileAttachmentChunkResponse, error)
-	McpManifestChanged(context.Context, *bridgev1.McpManifestChangedRequest) (*bridgev1.McpManifestChangedResponse, error)
 	ClaimMcpToolResult(context.Context, *bridgev1.ClaimMcpToolResultRequest) (*bridgev1.ClaimMcpToolResultResponse, error)
 	CommitMcpToolResult(context.Context, *bridgev1.CommitMcpToolResultRequest) (*bridgev1.CommitMcpToolResultResponse, error)
 	RelinquishMcpToolResult(context.Context, *bridgev1.RelinquishMcpToolResultRequest) (*bridgev1.RelinquishMcpToolResultResponse, error)
@@ -362,14 +361,6 @@ func (s BridgeAPIServer) ResolveAttachment(ctx context.Context, request *bridgev
 		return nil, err
 	}
 	return store.ResolveAttachment(ctx, request)
-}
-
-func (s BridgeAPIServer) McpManifestChanged(ctx context.Context, request *bridgev1.McpManifestChangedRequest) (*bridgev1.McpManifestChangedResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.McpManifestChanged(ctx, request)
 }
 
 func (s BridgeAPIServer) ClaimMcpToolResult(ctx context.Context, request *bridgev1.ClaimMcpToolResultRequest) (*bridgev1.ClaimMcpToolResultResponse, error) {

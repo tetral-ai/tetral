@@ -128,8 +128,6 @@
 //	session_runtime_inbox                                 api input admission; Bridge settlement; Job Runner delivery/repair;
 //	                                                        task notifications                            Bridge lifecycle and exact pod-loss custody
 //	session_resources / session_github_repository_resources api Session admission (+ token rotation)                 git-proxy allowlist, public Resources API
-//	session_mcp_manifests                                  Bridge (connector refresh acceptance); Job Runner (initial       Bridge LoadContext, Job Runner manifest
-//	                                                        discovery capture, delivery exhaustion)                          patch delivery
 //	session_background_tasks                               computer-hub (a machine call's running and terminal reports);   Runtime task notifications, cleanup
 //	                                                        Bridge (conversation commit)
 //	request_usage_details                                  Bridge (WriteRequestEnd); Job Runner (synthetic terminal End)     session usage projection, audit/billing
@@ -199,7 +197,7 @@
 // services/queue, services/cleanup, services/event-stream, services/git-proxy,
 // services/gateway, services/auth and services/computer-hub; the shared writers
 // in internal/runtimecontrol, internal/sessioneventwrite, internal/sessionevent,
-// internal/mcpmanifest, internal/session, internal/auth, internal/instance,
+// internal/session, internal/auth, internal/instance,
 // internal/computer and internal/hubflow; and the enforced grants in
 // database/roles.json.
 package storage

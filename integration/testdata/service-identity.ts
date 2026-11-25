@@ -40,12 +40,12 @@ let providerCredentialReads = 0, providerPoolSelections = 0;
 let providerClient: any, mcpClient: any;
 const provider = createProviderGatewayApp({ config: { deploymentEnvironment: "test", diagnostics, serviceVersion: "test", grpcBindAddress: "127.0.0.1:0", httpBindAddress: "127.0.0.1:0", allowedRuntimePod: { namespace: "tetral-agent-runtime", serviceAccount: "agent-runtime" }, runtimeBindingTokenHMACKey: key, databaseUrl: process.env.TETRAL_TEST_DATABASE_URL!, databasePool: { max: 10, idleTimeout: 30, maxLifetime: 1800, connectionTimeout: 30, statementTimeoutMs: 30000 }, vaultKeyHex: "0".repeat(64), bridgeApiGrpcAddress: "127.0.0.1:1", bridgeTokenPath: reviewOptions.reviewerTokenPath, kubernetesApiServerUrl: reviewOptions.apiServerUrl, kubernetesApiCaCertPath: reviewOptions.apiServerCaCertPath, tokenReviewReviewerTokenPath: reviewOptions.reviewerTokenPath, maxConcurrentTurns: 100, drainTimeoutMs: 30000,cancelJoinTimeoutMs:1000 }, logger, tokenReviewClient: new GatewayReview(reviewOptions), credentialResolver: new ProviderCredentialResolver({ masterKeyHex: "0".repeat(64), store: { loadActiveSessionProviderAuth: async () => { providerCredentialReads++; return []; } }, platformPool: { select: async () => { providerPoolSelections++; return { ok: false, error: { code: "platform_keys_exhausted", message: "Controlled provider pool is empty.", retryable: true, fatal: false, statusCode: 503, retryAfterMs: 100 } }; } } }) });
 let discoveryEffects = 0, toolEffects = 0;
-const mcpConfig = loadMcpConnectorConfigFromEnv({ TETRAL_MCP_CONNECTOR_GRPC_ADDR: "127.0.0.1:0", TETRAL_MCP_CONNECTOR_HTTP_ADDR: "127.0.0.1:0", TETRAL_DEPLOYMENT_ENVIRONMENT: "test", TETRAL_SERVICE_VERSION: "test", TETRAL_INTERNAL_GRPC_AUDIENCE: "tetral-internal-grpc", TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS: "tetral-agent-runtime/agent-runtime", TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS: "tetral-system/bridge,tetral-system/job-runner", TETRAL_BRIDGE_API_GRPC_ADDR: "127.0.0.1:1", TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH: reviewOptions.reviewerTokenPath, TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: key, TETRAL_DATABASE_URL: process.env.TETRAL_TEST_DATABASE_URL!, ENGINE_VAULT_KEY: "0".repeat(64), KUBERNETES_API_SERVER_URL: reviewOptions.apiServerUrl, KUBERNETES_API_CA_CERT_PATH: reviewOptions.apiServerCaCertPath, KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH: reviewOptions.reviewerTokenPath });
+const mcpConfig = loadMcpConnectorConfigFromEnv({ TETRAL_MCP_CONNECTOR_GRPC_ADDR: "127.0.0.1:0", TETRAL_MCP_CONNECTOR_HTTP_ADDR: "127.0.0.1:0", TETRAL_DEPLOYMENT_ENVIRONMENT: "test", TETRAL_SERVICE_VERSION: "test", TETRAL_INTERNAL_GRPC_AUDIENCE: "tetral-internal-grpc", TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS: "tetral-agent-runtime/agent-runtime", TETRAL_BRIDGE_API_GRPC_ADDR: "127.0.0.1:1", TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH: reviewOptions.reviewerTokenPath, TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: key, TETRAL_DATABASE_URL: process.env.TETRAL_TEST_DATABASE_URL!, ENGINE_VAULT_KEY: "0".repeat(64), KUBERNETES_API_SERVER_URL: reviewOptions.apiServerUrl, KUBERNETES_API_CA_CERT_PATH: reviewOptions.apiServerCaCertPath, KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH: reviewOptions.reviewerTokenPath });
 assert.equal(mcpConfig.ok, true);
 if (!mcpConfig.ok)
     throw new Error("MCP fixture configuration failed");
 const mcpReview = new McpReview(reviewOptions);
-const mcpService = new McpConnectorServiceShell({ logger, ready: () => true, runtimeBindingTokenVerifier: createRuntimeBindingTokenVerifier({ hmacKey: key }), authenticator: { authenticate: async ({ metadata, method }) => authenticateMcpCaller({ metadata, method, tokenReviewClient: mcpReview, allowedRuntimePod: { namespace: mcpConfig.config.allowedRuntimePod.namespace, name: mcpConfig.config.allowedRuntimePod.serviceAccount }, allowedDiscoveryCallers: mcpConfig.config.allowedDiscoveryCallers.map(c => ({ namespace: c.namespace, name: c.serviceAccount })) }) }, client: { listTools: async () => { discoveryEffects++; return [{ name: "identity_probe", description: "identity probe", inputSchema: { type: "object" } }]; }, callTool: async () => { toolEffects++; return { content: [{ type: "text", text: "identity tool completed" }], isError: false }; } }, idempotencyStore: new InMemoryMcpIdempotencyStore({ mcpServerName: "github", toolName: "identity_probe", inputJson: "{}" }) });
+const mcpService = new McpConnectorServiceShell({ logger, ready: () => true, runtimeBindingTokenVerifier: createRuntimeBindingTokenVerifier({ hmacKey: key }), authenticator: { authenticate: async ({ metadata, method }) => authenticateMcpCaller({ metadata, method, tokenReviewClient: mcpReview, allowedRuntimePod: { namespace: mcpConfig.config.allowedRuntimePod.namespace, name: mcpConfig.config.allowedRuntimePod.serviceAccount } }) }, client: { listTools: async () => { discoveryEffects++; return [{ name: "identity_probe", description: "identity probe", inputSchema: { type: "object" } }]; }, callTool: async () => { toolEffects++; return { content: [{ type: "text", text: "identity tool completed" }], isError: false }; } }, idempotencyStore: new InMemoryMcpIdempotencyStore({ mcpServerName: "github", toolName: "identity_probe", inputJson: "{}" }) });
 const mcp = createMcpConnectorGrpcServer(mcpService);
 try {
     const ps = await provider.start();
@@ -68,13 +68,6 @@ try {
     await expectCode("provider", "streamProviderRequest", "runtime", () => stream({ ...providerRequest, runtimeProcessId: "retired-process" }, "runtime"), status.PERMISSION_DENIED, () => providerCredentialReads + providerPoolSelections);
     await expectCode("provider", "streamProviderRequest", "runtime", () => stream({ ...providerRequest, requestId: "" }, "runtime"), status.INVALID_ARGUMENT, () => providerCredentialReads + providerPoolSelections);
     const list = { workspaceId: base.workspaceId, sessionId: base.sessionId, mcpServerName: "github" };
-    for (const token of ["bridge", "runner"]) {
-        const before = discoveryEffects;
-        const result = await unary(mcpClient, "listMcpTools", list, token);
-        assert.equal(result.tools[0]?.name, "identity_probe");
-        assert.equal(discoveryEffects, before + 1);
-        rows.push({ receiver: "mcp", method: "listMcpTools", token, business: "manifest returned", effects: discoveryEffects });
-    }
     for (const token of ["runtime", "provider", "mcp", "oldgateway", "wrongns", "expired", "wrongaud"]) {
         await expectCode("mcp", "listMcpTools", token, () => unary(mcpClient, "listMcpTools", list, token), token === "expired" || token === "wrongaud" ? status.UNAUTHENTICATED : status.PERMISSION_DENIED, () => discoveryEffects);
     }
@@ -88,7 +81,6 @@ try {
     }
     await expectCode("mcp", "runMcpTool", "runtime", () => unary(mcpClient, "runMcpTool", { ...tool, runtimeBindingToken: binding(base, uid, 1) }, "runtime"), status.PERMISSION_DENIED, () => toolEffects);
     await expectCode("mcp", "runMcpTool", "runtime", () => unary(mcpClient, "runMcpTool", { ...tool, runtimeProcessId: "retired-process" }, "runtime"), status.PERMISSION_DENIED, () => toolEffects);
-    await expectCode("mcp", "listMcpTools", "runner", () => unary(mcpClient, "listMcpTools", { ...list, sessionId: "" }, "runner"), status.INVALID_ARGUMENT, () => discoveryEffects);
 }
 finally {
     providerClient?.close();
@@ -107,4 +99,4 @@ finally {
     }
 }
 // The proof includes only fixed role labels/outcomes and counters, never credentials or binding tokens.
-console.log(JSON.stringify({ rows, discoveryEffects, toolEffects, providerCredentialReads, providerPoolSelections, cleanup: "all receivers stopped" }));
+console.log(JSON.stringify({ rows, toolEffects, providerCredentialReads, providerPoolSelections, cleanup: "all receivers stopped" }));

@@ -214,17 +214,9 @@ func TestPostgreSQLSeparatedOwnersResourceLifecycle(t *testing.T) {
 					}
 				}
 			}
-			f.bridge.MCPManifestLister = &separatedManifestGate{result: mcpManifestResult("etag_diagnostic", "github_search")}
-			manifest, err := f.bridge.McpManifestChanged(f.ctx, &bridgev1.McpManifestChangedRequest{WorkspaceId: "default", SessionId: f.sessionID, McpServerName: "github", ManifestEtag: "etag_diagnostic"})
-			if err != nil || manifest.GetCommitted() == nil {
-				t.Fatalf("diagnostic invariant manifest=%v/%v", manifest, err)
-			}
 			sender := separatedSender()
 			worker := f.worker(sender)
 			worker.Logger = owners[0].Logger
-			if err := acquireAndJoinJobRunner(f.ctx, worker); err != nil {
-				t.Fatalf("deliver manifest Queue head: %v", err)
-			}
 			job, lease := f.input(t)
 			if err := runIssuedLeaseThroughRunner(f.ctx, worker, cleanupQueueJobProto(lease), worker.Config); err != nil {
 				t.Fatal(err)
@@ -251,10 +243,9 @@ func TestPostgreSQLSeparatedOwnersResourceLifecycle(t *testing.T) {
 			if err != nil || replay.GetDuplicate().GetEventId() != receipt.GetCommitted().GetEventId() {
 				t.Fatalf("sink fault replay=%v/%v", replay, err)
 			}
-			if len(sender.requests) != 2 || f.count(t, `SELECT count(*) FROM session_runtime_inbox WHERE runtime_input_id=$1 AND status='committed'`, job.RuntimeInputID) != 1 || f.count(t, `SELECT count(*) FROM queue_jobs WHERE id=$1 AND status='acknowledged'`, job.JobID) != 1 || f.count(t, `SELECT count(*) FROM session_events WHERE session_id=$1 AND runtime_write_id='rwrite_sink_receipt'`, f.sessionID) != 1 {
-				t.Fatal("diagnostic sink changed business receipt or manifest+input send counts")
+			if len(sender.requests) != 1 || f.count(t, `SELECT count(*) FROM session_runtime_inbox WHERE runtime_input_id=$1 AND status='committed'`, job.RuntimeInputID) != 1 || f.count(t, `SELECT count(*) FROM queue_jobs WHERE id=$1 AND status='acknowledged'`, job.JobID) != 1 || f.count(t, `SELECT count(*) FROM session_events WHERE session_id=$1 AND runtime_write_id='rwrite_sink_receipt'`, f.sessionID) != 1 {
+				t.Fatal("diagnostic sink changed business receipt or input send counts")
 			}
-			assertQueuedMCPManifestGenerations(t, f.admin, f.sessionID, []int64{1})
 			for i, owner := range owners {
 				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 				started := time.Now()
@@ -277,7 +268,7 @@ func TestPostgreSQLSeparatedOwnersResourceLifecycle(t *testing.T) {
 				joinCtx, joinCancel := context.WithTimeout(context.Background(), 10*time.Second)
 				owner.Close(joinCtx)
 				joinCancel()
-				t.Logf("sink=%s owner=%d durable event receipt=%s input=committed Queue=acknowledged manifest_generation=1 manifest_jobs=1 total_sends=2 replay_extra_sends=0 bounded_close stats=%+v", sink, i, receipt.GetCommitted().GetEventId(), stats)
+				t.Logf("sink=%s owner=%d durable event receipt=%s input=committed Queue=acknowledged total_sends=1 replay_extra_sends=0 bounded_close stats=%+v", sink, i, receipt.GetCommitted().GetEventId(), stats)
 			}
 		})
 	}

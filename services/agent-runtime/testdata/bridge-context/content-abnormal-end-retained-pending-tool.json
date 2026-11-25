@@ -132,7 +132,6 @@
     "providerRescheduleBudget": 3,
     "compactionRescheduleBudget": 2
   },
-  "mcpManifests": [],
   "pendingToolUses": [
     {
       "toolUseEventId": "evt_0000000000000003",

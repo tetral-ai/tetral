@@ -81,7 +81,7 @@ func TestBridgeCommandForcedJoinPreservesListenerAndPool(t *testing.T) {
 	for key, value := range map[string]string{blob.EnvEndpoint: "https://blob.example.invalid", blob.EnvRegion: "us-east-1", blob.EnvBucket: "drain-test", blob.EnvAccessKey: "test-access", blob.EnvSecretKey: "test-secret", blob.EnvAllowInsecure: "false", blob.EnvLocalTestMode: "false"} {
 		t.Setenv(key, value)
 	}
-	env := bridgeEnvMap{bridge.EnvDatabaseURL: "postgres://fixture", bridge.EnvBridgeMCPConnectorGRPCAddr: "127.0.0.1:1", bridge.EnvBridgeGatewayTokenPath: "unused", bridge.EnvRuntimeBindingTokenHMACKey: strings.Repeat("x", 32), bridge.EnvBridgeAPIHTTPAddress: "127.0.0.1:0", bridge.EnvBridgeAPIGRPCAddress: "127.0.0.1:0", "TETRAL_INTERNAL_GRPC_AUDIENCE": grpcauth.Audience, "TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS": "tetral-agent-runtime/agent-runtime", "TETRAL_DRAIN_TIMEOUT_MS": "40", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "30", "TETRAL_BRIDGE_ADMISSION_TIMEOUT_MS": "10", "TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS": "20"}
+	env := bridgeEnvMap{bridge.EnvDatabaseURL: "postgres://fixture", bridge.EnvRuntimeBindingTokenHMACKey: strings.Repeat("x", 32), bridge.EnvBridgeAPIHTTPAddress: "127.0.0.1:0", bridge.EnvBridgeAPIGRPCAddress: "127.0.0.1:0", "TETRAL_INTERNAL_GRPC_AUDIENCE": grpcauth.Audience, "TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS": "tetral-agent-runtime/agent-runtime", "TETRAL_DRAIN_TIMEOUT_MS": "40", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "30", "TETRAL_BRIDGE_ADMISSION_TIMEOUT_MS": "10", "TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS": "20"}
 	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	releaseHandler := func() { once.Do(func() { close(release) }) }

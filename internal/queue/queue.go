@@ -30,11 +30,6 @@ const (
 	KindCleanupSession       = "cleanup_session"
 	KindSessionDeleteCleanup = "session_delete_cleanup"
 
-	// MaxMcpManifestBytes is owned by shared mcpmanifest acceptance (Bridge
-	// connector-change and Job Runner initial discovery). Queue jobs
-	// carry only the manifest row identity; delivery rebuilds read the bounded
-	// content from that durable row.
-	MaxMcpManifestBytes = 256 * 1024
 	// Runtime-input segmentation owns this bound: 512 fixed-format event ids
 	// stay around 12 KiB before the JSON envelope.
 	MaxRuntimeInputEventRefsPerJob = 512
@@ -915,10 +910,6 @@ func FormatRuntimeConfigUpdateDedupeKey(workspaceID workspace.ID, sessionID stri
 	return formatQueueDedupeKey(KindRuntimeConfigUpdate, workspaceID, sessionID, configGeneration)
 }
 
-func FormatRuntimeMCPManifestUpdateDedupeKey(workspaceID workspace.ID, sessionID string, mcpServerName string, manifestGeneration string) string {
-	return formatQueueDedupeKey(KindRuntimeConfigUpdate, workspaceID, sessionID, "mcp_manifest:"+mcpServerName+":"+manifestGeneration)
-}
-
 func FormatCleanupSessionDedupeKey(workspaceID workspace.ID, sessionID string, cleanupJobID string) string {
 	return formatQueueDedupeKey(KindCleanupSession, workspaceID, sessionID, cleanupJobID)
 }
@@ -1019,32 +1010,18 @@ func validateCanonicalQueueShape(request EnqueueRequest) error {
 		}
 		return requireCanonicalKeys(request, FormatSessionPartitionKey(request.WorkspaceID, sessionID), FormatRuntimeInputDedupeKey(request.WorkspaceID, sessionID, runtimeInputID))
 	case KindRuntimeConfigUpdate:
-		if _, ok := rawPayload["config_generation"]; ok {
-			if err := validatePayloadKeys(rawPayload, "workspace_id", "session_id", "config_generation"); err != nil {
-				return err
-			}
-			sessionID, err := requiredPayloadToken(payload, "session_id")
-			if err != nil {
-				return err
-			}
-			configGeneration, err := requiredPayloadInt64(payload, "config_generation")
-			if err != nil || configGeneration <= 0 {
-				return &ValidationError{Message: "payload_json missing config_generation"}
-			}
-			return requireCanonicalKeys(request, FormatSessionPartitionKey(request.WorkspaceID, sessionID), FormatRuntimeConfigUpdateDedupeKey(request.WorkspaceID, sessionID, strconv.FormatInt(configGeneration, 10)))
-		}
-		if err := validatePayloadKeys(rawPayload, "workspace_id", "session_id", "mcp_server_name", "manifest_generation"); err != nil {
+		if err := validatePayloadKeys(rawPayload, "workspace_id", "session_id", "config_generation"); err != nil {
 			return err
 		}
 		sessionID, err := requiredPayloadToken(payload, "session_id")
 		if err != nil {
 			return err
 		}
-		mcpServerName, manifestGeneration, err := mcpManifestPayloadIdentity(rawPayload)
-		if err != nil {
-			return err
+		configGeneration, err := requiredPayloadInt64(payload, "config_generation")
+		if err != nil || configGeneration <= 0 {
+			return &ValidationError{Message: "payload_json missing config_generation"}
 		}
-		return requireCanonicalKeys(request, FormatSessionPartitionKey(request.WorkspaceID, sessionID), FormatRuntimeMCPManifestUpdateDedupeKey(request.WorkspaceID, sessionID, mcpServerName, manifestGeneration))
+		return requireCanonicalKeys(request, FormatSessionPartitionKey(request.WorkspaceID, sessionID), FormatRuntimeConfigUpdateDedupeKey(request.WorkspaceID, sessionID, strconv.FormatInt(configGeneration, 10)))
 	case KindCleanupSession:
 		if err := validatePayloadKeys(rawPayload, "workspace_id", "session_id", "cleanup_job_id"); err != nil {
 			return err
@@ -1146,19 +1123,6 @@ func requiredPayloadToken(payload map[string]string, key string) (string, error)
 		return "", &ValidationError{Message: "payload_json missing " + key}
 	}
 	return value, nil
-}
-
-func mcpManifestPayloadIdentity(raw map[string]json.RawMessage) (string, string, error) {
-	tokens := payloadTokens(raw)
-	mcpServerName, err := requiredPayloadToken(tokens, "mcp_server_name")
-	if err != nil {
-		return "", "", &ValidationError{Message: "payload_json missing mcp_server_name"}
-	}
-	manifestGeneration, err := requiredPayloadInt64(tokens, "manifest_generation")
-	if err != nil || manifestGeneration <= 0 {
-		return "", "", &ValidationError{Message: "payload_json missing manifest_generation"}
-	}
-	return mcpServerName, strconv.FormatInt(manifestGeneration, 10), nil
 }
 
 func requiredPayloadInt64(payload map[string]string, key string) (int64, error) {

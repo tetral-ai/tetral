@@ -579,25 +579,6 @@
       "level": "ERROR",
       "log_type": "app"
     },
-    "runtime_mcp_manifest_update": {
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "event.kind": "string",
-        "mcp.manifest.current_generation": "integer",
-        "mcp.manifest.disposition": "string",
-        "mcp.manifest.received_generation": "integer",
-        "mcp.manifest.source": "string",
-        "mcp.server.name": "string",
-        "mcp.tool_catalog.eligible": "boolean",
-        "message": "string",
-        "operation": "string",
-        "session.id": "string",
-        "workspace.id": "string"
-      },
-      "level": "INFO",
-      "log_type": "app"
-    },
     "runtime_operation_completed": {
       "audience": "benchmarks",
       "fields": {

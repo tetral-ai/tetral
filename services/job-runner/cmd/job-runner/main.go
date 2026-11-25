@@ -186,14 +186,6 @@ func run(ctx context.Context, env jobrunner.Env) error {
 		Sender:          commandClient,
 		RepairSignal:    repairSignal,
 	})
-	if closer, ok := deliveryStore.MCPManifestLister.(interface{ Close() error }); ok {
-		defer func() {
-			workload.BeginProcessShutdown(ctx)
-			if closeErr := closer.Close(); closeErr != nil {
-				workload.WriteFailure(ctx, logger, "shutdown.resource_close_failed", "mcp_manifest_channel_close_failed", workload.CauseOf(closeErr), "operation", "close_mcp_manifest_channel")
-			}
-		}()
-	}
 	acquisitionCtx, closeAcquisition := context.WithCancel(ctx)
 	defer closeAcquisition()
 	var loopWorkers sync.WaitGroup

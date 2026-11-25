@@ -15,7 +15,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
-	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workload"
@@ -943,38 +942,6 @@ func TestJobRunnerDefersSDKConfigRejectionWithoutConsumingAttemptBudget(t *testi
 	}
 }
 
-func TestJobRunnerDefersBusyMCPManifestWithoutConsumingAttemptBudget(t *testing.T) {
-	queueClient := &recordingQueueClient{leased: []*queuev1.QueueJob{{
-		Id:             "qjob_manifest_busy",
-		WorkspaceId:    "ws_bridge",
-		Kind:           "runtime_config_update",
-		LeaseToken:     "lease_manifest_busy",
-		AttemptCount:   5,
-		MaxAttempts:    5,
-		PayloadVersion: 2,
-		PayloadJson:    `{"workspace_id":"ws_bridge","session_id":"sesn_1","mcp_server_name":"github","manifest_generation":7}`,
-	}}}
-	deliverer := &recordingDeliverer{
-		result: RuntimeDeliveryResult{
-			Status:       RuntimeDeliveryRejected,
-			Retryable:    true,
-			ErrorKind:    "control_busy",
-			ErrorMessage: "runtime config installation is busy",
-		},
-	}
-	runner := &JobRunner{Queue: queueClient, Deliverer: deliverer}
-
-	if err := acquireAndJoin(context.Background(), runner); err != nil {
-		t.Fatalf("acquire and join: %v", err)
-	}
-	if !reflect.DeepEqual(queueClient.transitions, []string{"defer:qjob_manifest_busy"}) {
-		t.Fatalf("queue transitions = %v; want busy MCP defer", queueClient.transitions)
-	}
-	if len(deliverer.finalizations) != 0 {
-		t.Fatalf("busy MCP finalizations = %#v; want none", deliverer.finalizations)
-	}
-}
-
 func TestJobRunnerSeparatesSDKAndMCPConfigDeliveryBudgets(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -991,28 +958,6 @@ func TestJobRunnerSeparatesSDKAndMCPConfigDeliveryBudgets(t *testing.T) {
 			},
 			deliverer:  &recordingDeliverer{err: errors.New("runtime unavailable")},
 			transition: "defer:qjob_sdk_transport",
-		},
-		{
-			name: "MCP transport failure retries",
-			job: &queuev1.QueueJob{
-				Id: "qjob_mcp_transport", WorkspaceId: "ws_bridge", Kind: "runtime_config_update",
-				LeaseToken: "lease_mcp_transport", AttemptCount: 1, MaxAttempts: 5, PayloadVersion: 2,
-				PayloadJson: `{"workspace_id":"ws_bridge","session_id":"sesn_1","mcp_server_name":"github","manifest_generation":7}`,
-			},
-			deliverer:  &recordingDeliverer{err: errors.New("runtime unavailable")},
-			transition: "retry:qjob_mcp_transport:runtime_transport_error",
-		},
-		{
-			name: "MCP terminal runtime rejection defers",
-			job: &queuev1.QueueJob{
-				Id: "qjob_mcp_invariant", WorkspaceId: "ws_bridge", Kind: "runtime_config_update",
-				LeaseToken: "lease_mcp_invariant", AttemptCount: 1, MaxAttempts: 5, PayloadVersion: 2,
-				PayloadJson: `{"workspace_id":"ws_bridge","session_id":"sesn_1","mcp_server_name":"github","manifest_generation":7}`,
-			},
-			deliverer: &recordingDeliverer{result: RuntimeDeliveryResult{
-				Status: RuntimeDeliveryRejected, Retryable: false, ErrorKind: "runtime_control_not_accepted",
-			}},
-			transition: "defer:qjob_mcp_invariant",
 		},
 	}
 
@@ -1051,111 +996,6 @@ func TestJobRunnerDeadLettersStringRuntimeConfigGeneration(t *testing.T) {
 	}
 	if !reflect.DeepEqual(queueClient.transitions, []string{"dead:qjob_config_string:invalid_runtime_job_payload"}) {
 		t.Fatalf("queue transitions = %v; want dead-letter for invalid config payload", queueClient.transitions)
-	}
-}
-
-func TestJobRunnerDeadLettersInvalidRuntimeConfigFinalizationUnderItsLease(t *testing.T) {
-	queueClient := &recordingQueueClient{leased: []*queuev1.QueueJob{{ //nolint:gosec // Test lease token fixture, not a secret.
-		Id:             "qjob_manifest_invalid_finalization",
-		WorkspaceId:    "ws_bridge",
-		Kind:           queue.KindRuntimeConfigUpdate,
-		LeaseToken:     "lease_manifest_invalid_finalization",
-		AttemptCount:   1,
-		MaxAttempts:    1,
-		PayloadVersion: 2,
-		PayloadJson:    `{"workspace_id":"ws_bridge","session_id":"sesn_1","mcp_server_name":"github","manifest_generation":7}`,
-	}}}
-	deliverer := &recordingDeliverer{
-		result: RuntimeDeliveryResult{
-			Status:       RuntimeDeliveryRejected,
-			Retryable:    true,
-			ErrorKind:    "runtime_transport_error",
-			ErrorMessage: "runtime command delivery failed",
-		},
-		finalizeErr: runtimecontrol.PreparationError{
-			Kind:      "invalid_runtime_job_payload",
-			Message:   "runtime config finalization identity is invalid",
-			Retryable: false,
-		},
-	}
-	runner := &JobRunner{Queue: queueClient, Deliverer: deliverer}
-
-	if err := acquireAndJoin(context.Background(), runner); err != nil {
-		t.Fatalf("acquire and join: %v", err)
-	}
-	if !reflect.DeepEqual(queueClient.transitions, []string{"dead:qjob_manifest_invalid_finalization:invalid_runtime_job_payload"}) {
-		t.Fatalf("queue transitions = %v; want fenced dead-letter", queueClient.transitions)
-	}
-}
-
-func TestRuntimeConfigUpdateDecodesReferenceOnlyMCPManifestIntent(t *testing.T) {
-	job := &queuev1.QueueJob{ //nolint:gosec // Test lease token fixture, not a secret.
-		Id:             "qjob_manifest_refs",
-		WorkspaceId:    "ws_bridge",
-		Kind:           "runtime_config_update",
-		LeaseToken:     "lease_manifest_refs",
-		PayloadVersion: 2,
-		PayloadJson:    `{"workspace_id":"ws_bridge","session_id":"sesn_1","mcp_server_name":"github","manifest_generation":7}`,
-		AttemptCount:   3,
-		MaxAttempts:    5,
-	}
-
-	decoded, err := DecodeRuntimeJob(job)
-	if err != nil {
-		t.Fatalf("DecodeRuntimeJob refs-only MCP manifest: %v", err)
-	}
-	if decoded.Kind != "runtime_config_update" ||
-		decoded.RuntimeInputID != "runtime_config_update:mcp_manifest:sesn_1:github:7" ||
-		decoded.ConfigGeneration != "" ||
-		decoded.MCPServerName != "github" ||
-		decoded.MCPManifestGeneration != "7" ||
-		decoded.AttemptCount != 3 || decoded.MaxAttempts != 5 {
-		t.Fatalf("decoded refs-only MCP manifest job = %#v", decoded)
-	}
-}
-
-func TestRuntimeConfigUpdateRejectsMaterializedMCPManifestQueuePayload(t *testing.T) {
-	job := &queuev1.QueueJob{ //nolint:gosec // Test lease token fixture, not a secret.
-		Id:           "qjob_manifest",
-		WorkspaceId:  "ws_bridge",
-		Kind:         "runtime_config_update",
-		LeaseToken:   "lease_manifest",
-		PayloadJson:  `{"workspace_id":"ws_bridge","session_id":"sesn_1","config_generation":"legacy-ignored","mcp_manifest":{"mcp_server_name":"github","manifest_etag":"etag_1","manifest_generation":1,"tools":[{"name":"github_search","description":"Search GitHub","input_schema":{"type":"object"}}]}}`,
-		AttemptCount: 3,
-		MaxAttempts:  5,
-	}
-
-	if _, err := DecodeRuntimeJob(job); err == nil {
-		t.Fatal("DecodeRuntimeJob materialized MCP payload succeeded; want refs-only queue shape")
-	}
-}
-
-func TestJobRunnerFinalManifestAttemptFinalizesBeforeQueueDeadLetter(t *testing.T) {
-	steps := []string{}
-	job := &queuev1.QueueJob{ //nolint:gosec // Test lease token fixture, not a secret.
-		Id: "qjob_manifest_final", WorkspaceId: "ws_bridge", Kind: "runtime_config_update", LeaseToken: "lease_manifest_final",
-		AttemptCount: 5, MaxAttempts: 5, PayloadVersion: 2,
-		PayloadJson: `{"workspace_id":"ws_bridge","session_id":"sesn_1","mcp_server_name":"github","manifest_generation":1}`,
-	}
-	queueClient := &recordingQueueClient{leased: []*queuev1.QueueJob{job}, steps: &steps}
-	deliverer := &recordingDeliverer{
-		result:         RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: true, ErrorKind: "runtime_busy"},
-		finalizeResult: RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, ErrorKind: "runtime_delivery_exhausted"},
-		steps:          &steps,
-	}
-	runner := &JobRunner{Queue: queueClient, Deliverer: deliverer}
-	if err := acquireAndJoin(context.Background(), runner); err != nil {
-		t.Fatalf("acquire and join: %v", err)
-	}
-	if len(deliverer.finalizations) != 1 {
-		t.Fatalf("manifest finalizations = %#v; want one", deliverer.finalizations)
-	}
-	got := deliverer.finalizations[0].job
-	if got.AttemptCount != 5 || got.MaxAttempts != 5 || got.MCPServerName != "github" || got.MCPManifestGeneration != "1" {
-		t.Fatalf("finalized manifest job = %#v", got)
-	}
-	if !reflect.DeepEqual(steps, []string{"deliver:qjob_manifest_final", "finalize:qjob_manifest_final", "defer:qjob_manifest_final"}) {
-		t.Fatalf("steps = %v; want manifest finalization before same-job defer", steps)
 	}
 }
 

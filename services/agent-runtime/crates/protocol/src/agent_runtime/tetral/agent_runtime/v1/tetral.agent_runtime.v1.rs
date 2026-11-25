@@ -434,7 +434,7 @@ pub struct ApplyRuntimeConfigRequest {
     pub target_pod_uid: ::prost::alloc::string::String,
     #[prost(string, tag="8")]
     pub runtime_process_id: ::prost::alloc::string::String,
-    #[prost(oneof="apply_runtime_config_request::Config", tags="6, 7")]
+    #[prost(oneof="apply_runtime_config_request::Config", tags="6")]
     pub config: ::core::option::Option<apply_runtime_config_request::Config>,
 }
 /// Nested message and enum types in `ApplyRuntimeConfigRequest`.
@@ -443,8 +443,6 @@ pub mod apply_runtime_config_request {
     pub enum Config {
         #[prost(message, tag="6")]
         SessionConfig(super::RuntimeSessionConfig),
-        #[prost(message, tag="7")]
-        McpManifest(super::RuntimeMcpManifestConfig),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -452,15 +450,6 @@ pub struct RuntimeSessionConfig {
     #[prost(int64, tag="1")]
     pub generation: i64,
     #[prost(string, tag="2")]
-    pub content_json: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RuntimeMcpManifestConfig {
-    #[prost(string, tag="1")]
-    pub mcp_server_name: ::prost::alloc::string::String,
-    #[prost(int64, tag="2")]
-    pub generation: i64,
-    #[prost(string, tag="3")]
     pub content_json: ::prost::alloc::string::String,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

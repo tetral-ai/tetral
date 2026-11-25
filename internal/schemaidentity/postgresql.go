@@ -3,7 +3,7 @@
 package schemaidentity
 
 const (
-	PostgreSQLSchemaVersionOneChecksum = "e1acd7670735f556d17d572f57fb08bc9f184d6433f80ee67097fbbba5f097db"
+	PostgreSQLSchemaVersionOneChecksum = "e35130fbfea746c44de1c848d128d68d2721241805fcb2da619684491112e05b"
 )
 
 // Identity binds a schema version to the checksum of its ordered migration DDL.

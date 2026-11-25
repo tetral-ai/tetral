@@ -61,7 +61,7 @@ func TestSeparatedServiceDependencyDirection(t *testing.T) {
 			t.Fatalf("inspect production imports under %s: %v", directory, err)
 		}
 	}
-	for _, owner := range []string{"services/bridge", "services/job-runner", "internal/runtimeconfig", "internal/mcpmanifest", "internal/runtimecontrol"} {
+	for _, owner := range []string{"services/bridge", "services/job-runner", "internal/runtimeconfig", "internal/runtimecontrol"} {
 		if _, exists := graph[serviceModule+owner]; !exists {
 			t.Errorf("required separated owner %s has no production Go package", owner)
 		}
@@ -106,11 +106,11 @@ func TestSeparatedServiceDependencyDirectionRejectsForbiddenGraphs(t *testing.T)
 		{"runner to bridge subpackage", map[string][]string{"services/job-runner/cmd/job-runner": {"services/bridge/store"}}, true},
 		{"indirect service dependency", map[string][]string{"services/bridge": {"internal/adapter"}, "internal/adapter": {"services/job-runner"}}, true},
 		{"shared upward dependency", map[string][]string{"internal/runtimeconfig": {"services/bridge"}}, true},
-		{"shared indirect upward dependency", map[string][]string{"internal/mcpmanifest": {"internal/adapter"}, "internal/adapter": {"services/job-runner"}}, true},
+		{"shared indirect upward dependency", map[string][]string{"internal/runtimeconfig": {"internal/adapter"}, "internal/adapter": {"services/job-runner"}}, true},
 		{"shared to other service", map[string][]string{"internal/runtimecontrol": {"services/queue"}}, true},
-		{"generated protocol boundary", map[string][]string{"services/job-runner": {"services/bridge/gen/tetral/bridge/v1"}, "internal/mcpmanifest": {"services/gateway/gen/tetral/gateway/v1"}}, false},
+		{"generated protocol boundary", map[string][]string{"services/job-runner": {"services/bridge/gen/tetral/bridge/v1"}, "internal/runtimeconfig": {"services/gateway/gen/tetral/gateway/v1"}}, false},
 		{"protocol cannot hide business dependency", map[string][]string{"services/job-runner": {"services/bridge/gen/tetral/bridge/v1"}, "services/bridge/gen/tetral/bridge/v1": {"services/bridge"}}, true},
-		{"protocol cannot hide shared upward dependency", map[string][]string{"internal/mcpmanifest": {"services/gateway/gen/tetral/gateway/v1"}, "services/gateway/gen/tetral/gateway/v1": {"services/gateway"}}, true},
+		{"protocol cannot hide shared upward dependency", map[string][]string{"internal/runtimeconfig": {"services/gateway/gen/tetral/gateway/v1"}, "services/gateway/gen/tetral/gateway/v1": {"services/gateway"}}, true},
 		{"lower level shared rules", map[string][]string{"services/bridge": {"internal/runtimecontrol"}, "services/job-runner": {"internal/runtimecontrol"}, "internal/runtimecontrol": {"internal/storage"}}, false},
 		{"service to another service", map[string][]string{"services/api": {"services/event-stream"}}, true},
 		{"own packages", map[string][]string{"services/bridge": {"services/bridge/store"}, "services/bridge/cmd/bridge-api": {"services/bridge"}}, false},

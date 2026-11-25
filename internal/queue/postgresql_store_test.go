@@ -1295,78 +1295,6 @@ func TestPostgreSQLStoreDelayedRuntimeConfigBlocksOnlyLaterOrdinaryInput(t *test
 	}
 }
 
-func TestPostgreSQLStoreLeaseRuntimeConfigBeforeRetryingRuntimeInput(t *testing.T) {
-	runtime, _ := storagetest.NewPostgreSQLDBWithAdmin(t)
-	store := NewPostgreSQLStoreWithRetryPolicy(dbconnect.NewClientForTesting(runtime), RetryPolicy{
-		BaseDelay: time.Second,
-		MaxDelay:  time.Minute,
-		RandomInt64: func(bound int64) int64 {
-			return bound - 1
-		},
-	})
-	ctx := context.Background()
-	ws := workspace.ID("ws_queue_config_retry")
-	sessionID := "sesn_config_retry"
-	now := time.Date(2026, 7, 1, 12, 40, 0, 0, time.UTC)
-	partition := FormatSessionPartitionKey(ws, sessionID)
-	message := mustEnqueue(t, store, EnqueueRequest{
-		ID:           "qjob_mretry_input",
-		WorkspaceID:  ws,
-		Kind:         KindRuntimeInput,
-		PartitionKey: partition,
-		DedupeKey:    FormatRuntimeInputDedupeKey(ws, sessionID, "input_message"),
-		PayloadJSON:  runtimeInputPayload(t, ws, sessionID, "thrd_manifest_retry", "input_message", "messages", 1, 1),
-		Now:          now,
-	})
-	leasedMessage := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID:   ws,
-		Kinds:         []string{KindRuntimeInput, KindRuntimeConfigUpdate},
-		LeaseOwner:    "bridge",
-		MaxJobs:       1,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(time.Second),
-	})
-	if leasedMessage.ID != message.ID {
-		t.Fatalf("first lease = %s; want message %s", leasedMessage.ID, message.ID)
-	}
-	manifest := mustEnqueue(t, store, EnqueueRequest{
-		ID:             "qjob_mretry_config",
-		WorkspaceID:    ws,
-		Kind:           KindRuntimeConfigUpdate,
-		PartitionKey:   partition,
-		DedupeKey:      FormatRuntimeMCPManifestUpdateDedupeKey(ws, sessionID, "github", "1"),
-		PayloadVersion: 2,
-		PayloadJSON: queuePayload(t, map[string]any{
-			"workspace_id":        string(ws),
-			"session_id":          sessionID,
-			"mcp_server_name":     "github",
-			"manifest_generation": 1,
-		}),
-		Now: now.Add(2 * time.Second),
-	})
-	if ok, err := store.Retry(ctx, RetryRequest{
-		WorkspaceID:  ws,
-		JobID:        leasedMessage.ID,
-		LeaseToken:   leasedMessage.LeaseToken,
-		ErrorKind:    "runtime_transport_unavailable",
-		ErrorMessage: "runtime input delivery will retry after configuration work",
-		Now:          now.Add(2 * time.Second),
-	}); err != nil || !ok {
-		t.Fatalf("Retry message after manifest enqueue = (%v,%v); want true,nil", ok, err)
-	}
-	next := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID:   ws,
-		Kinds:         []string{KindRuntimeInput, KindRuntimeConfigUpdate},
-		LeaseOwner:    "bridge",
-		MaxJobs:       1,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(2500 * time.Millisecond),
-	})
-	if next.ID != manifest.ID {
-		t.Fatalf("next lease = %s; want manifest config %s before retried message", next.ID, manifest.ID)
-	}
-}
-
 func TestPostgreSQLStoreLeaseCandidateWindowKeepsInterruptException(t *testing.T) {
 	store, _ := newPostgreSQLQueueStore(t)
 	ws := workspace.ID("ws_queue_starve")
@@ -1946,66 +1874,6 @@ func TestPostgreSQLStoreRejectsNonCanonicalQueueShape(t *testing.T) {
 	}
 }
 
-func TestPostgreSQLStoreAcceptsRuntimeMCPManifestUpdateCanonicalShape(t *testing.T) {
-	store, _ := newPostgreSQLQueueStore(t)
-	ws := workspace.ID("ws_queue_mcp_manifest")
-	sessionID := "sesn_manifest"
-	now := time.Date(2026, 7, 1, 13, 48, 0, 0, time.UTC)
-	payload := queuePayload(t, map[string]any{
-		"workspace_id":        string(ws),
-		"session_id":          sessionID,
-		"mcp_server_name":     "github",
-		"manifest_generation": 1,
-	})
-
-	job := mustEnqueue(t, store, EnqueueRequest{
-		ID:             "qjob_mcp_manifest",
-		WorkspaceID:    ws,
-		Kind:           KindRuntimeConfigUpdate,
-		PartitionKey:   FormatSessionPartitionKey(ws, sessionID),
-		DedupeKey:      FormatRuntimeMCPManifestUpdateDedupeKey(ws, sessionID, "github", "1"),
-		PayloadVersion: 2,
-		PayloadJSON:    payload,
-		Now:            now,
-	})
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID:   ws,
-		Kinds:         []string{KindRuntimeConfigUpdate},
-		LeaseOwner:    "bridge",
-		MaxJobs:       1,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(time.Second),
-	})
-	if leased.ID != job.ID {
-		t.Fatalf("leased MCP manifest job = %s; want %s", leased.ID, job.ID)
-	}
-	_, err := store.Enqueue(context.Background(), EnqueueRequest{
-		ID:           "qjob_mcp_bad_dedupe",
-		WorkspaceID:  ws,
-		Kind:         KindRuntimeConfigUpdate,
-		PartitionKey: FormatSessionPartitionKey(ws, sessionID),
-		DedupeKey:    FormatRuntimeConfigUpdateDedupeKey(ws, sessionID, "7"),
-		PayloadJSON:  payload,
-		Now:          now.Add(2 * time.Second),
-	})
-	if !IsValidationError(err) {
-		t.Fatalf("MCP manifest bad dedupe err = %v; want validation error", err)
-	}
-
-	_, err = store.Enqueue(context.Background(), EnqueueRequest{
-		ID:           "qjob_config_approve",
-		WorkspaceID:  ws,
-		Kind:         KindRuntimeConfigUpdate,
-		PartitionKey: FormatSessionPartitionKey(ws, sessionID),
-		DedupeKey:    FormatRuntimeConfigUpdateDedupeKey(ws, sessionID, "8"),
-		PayloadJSON:  []byte(`{"workspace_id":"ws_queue_mcp_manifest","session_id":"sesn_manifest","config_generation":8,"approval_mode":"full_access"}`),
-		Now:          now.Add(3 * time.Second),
-	})
-	if !IsValidationError(err) {
-		t.Fatalf("runtime config content-bearing payload err = %v; want refs-only validation error", err)
-	}
-}
-
 func TestPostgreSQLStoreAcceptsTaskNotificationRuntimeInputWithoutPublicEventFence(t *testing.T) {
 	store, _ := newPostgreSQLQueueStore(t)
 	ws := workspace.ID("ws_queue_task_notification")
@@ -2182,20 +2050,6 @@ func TestPostgreSQLStoreDeferCanonicalRuntimeConfigUsesScopedCounter(t *testing.
 			payload: func(ws workspace.ID, sessionID string) []byte {
 				return queuePayload(t, map[string]any{
 					"workspace_id": string(ws), "session_id": sessionID, "config_generation": 7,
-				})
-			},
-		},
-		{
-			name:      "mcp manifest generation",
-			jobID:     "qjob_dfr_mcp",
-			sessionID: "sesn_defer_mcp_config",
-			dedupeKey: func(ws workspace.ID, sessionID string) string {
-				return FormatRuntimeMCPManifestUpdateDedupeKey(ws, sessionID, "github", "3")
-			},
-			payload: func(ws workspace.ID, sessionID string) []byte {
-				return queuePayload(t, map[string]any{
-					"workspace_id": string(ws), "session_id": sessionID,
-					"mcp_server_name": "github", "manifest_generation": 3,
 				})
 			},
 		},

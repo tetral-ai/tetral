@@ -9,8 +9,6 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	"github.com/tetral-ai/tetral/internal/mcpmanifest"
-
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 
 	"github.com/tetral-ai/tetral/internal/runtimeconfig"
@@ -186,7 +184,6 @@ type bridgeLoadContextPayload struct {
 	ThreadContextPrefix   *bridgeLoadContextThreadPrefix       `json:"threadContextPrefix"`
 	Thread                bridgeLoadContextThread              `json:"thread"`
 	RuntimeConfig         bridgeLoadContextRuntimeConfig       `json:"runtimeConfig"`
-	MCPManifests          []bridgeLoadContextMCPManifest       `json:"mcpManifests"`
 	PendingToolUses       []bridgeLoadContextPendingTool       `json:"pendingToolUses"`
 	PendingAttachments    []bridgeLoadContextPendingAttachment `json:"pendingAttachments"`
 	PendingAgentMail      []bridgeLoadContextAgentMail         `json:"pendingAgentMail"`
@@ -255,21 +252,6 @@ type bridgeLoadContextFileAttachment struct {
 	FileID        string `json:"fileId"`
 }
 
-type bridgeLoadContextMCPManifest struct {
-	MCPServerName      string                     `json:"mcpServerName"`
-	ManifestETag       string                     `json:"manifestETag,omitempty"`
-	ManifestGeneration int64                      `json:"manifestGeneration"`
-	Readiness          string                     `json:"readiness"`
-	Diagnostic         *string                    `json:"diagnostic"`
-	Tools              []bridgeLoadContextMCPTool `json:"tools"`
-}
-
-type bridgeLoadContextMCPTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"inputSchema"`
-}
-
 type bridgeLoadContextRuntimeConfig struct {
 	ConfigGeneration           int64                       `json:"configGeneration"`
 	ApprovalMode               string                      `json:"approvalMode"`
@@ -322,10 +304,6 @@ func loadThreadContextJSONTx(
 	}
 	runtimeConfig.ProviderRescheduleBudget = providerRescheduleBudget
 	runtimeConfig.CompactionRescheduleBudget = compactionRescheduleBudget
-	mcpManifests, err := loadSessionMCPManifestsTx(ctx, tx, scope)
-	if err != nil {
-		return "", err
-	}
 	pendingToolUses, err := loadThreadPendingToolUsesTx(ctx, tx, scope)
 	if err != nil {
 		return "", err
@@ -519,7 +497,6 @@ func loadThreadContextJSONTx(
 		ThreadContextPrefix:   threadContextPrefix,
 		Thread:                thread,
 		RuntimeConfig:         runtimeConfig,
-		MCPManifests:          mcpManifests,
 		PendingToolUses:       pendingToolUses,
 		PendingAttachments:    pendingAttachments,
 		PendingAgentMail:      pendingAgentMail,
@@ -862,59 +839,6 @@ func loadThreadPendingAttachmentsTx(
 		return nil, err
 	}
 	return pending, nil
-}
-
-func loadSessionMCPManifestsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) ([]bridgeLoadContextMCPManifest, error) {
-	rows, err := tx.Query(ctx,
-		`SELECT mcp_server_name, tools_json, manifest_etag, manifest_generation, readiness, diagnostic
-		   FROM session_mcp_manifests
-		  WHERE workspace_id = $1 AND session_id = $2
-		  ORDER BY mcp_server_name ASC`, scope.GetWorkspaceId(), scope.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	manifests := make([]bridgeLoadContextMCPManifest, 0)
-	for rows.Next() {
-		var manifest bridgeLoadContextMCPManifest
-		var toolsJSON sql.NullString
-		var manifestETag sql.NullString
-		var diagnostic sql.NullString
-		if err := rows.Scan(&manifest.MCPServerName, &toolsJSON, &manifestETag, &manifest.ManifestGeneration, &manifest.Readiness, &diagnostic); err != nil {
-			return nil, err
-		}
-		manifest.Tools = make([]bridgeLoadContextMCPTool, 0)
-		if diagnostic.Valid {
-			manifest.Diagnostic = &diagnostic.String
-		}
-		if manifest.Readiness == mcpmanifest.ReadinessUnready {
-			manifests = append(manifests, manifest)
-			continue
-		}
-		if manifest.Readiness != mcpmanifest.ReadinessReady || !toolsJSON.Valid || !manifestETag.Valid {
-			return nil, status.Error(codes.FailedPrecondition, "stored mcp manifest readiness is malformed")
-		}
-		manifest.ManifestETag = manifestETag.String
-		var storedTools []struct {
-			Name        string          `json:"name"`
-			Description string          `json:"description"`
-			InputSchema json.RawMessage `json:"input_schema"`
-		}
-		if err := json.Unmarshal([]byte(toolsJSON.String), &storedTools); err != nil {
-			return nil, status.Error(codes.FailedPrecondition, "stored mcp manifest is malformed")
-		}
-		manifest.Tools = make([]bridgeLoadContextMCPTool, 0, len(storedTools))
-		for _, tool := range storedTools {
-			if tool.Name == "" || len(tool.InputSchema) == 0 || !json.Valid(tool.InputSchema) {
-				return nil, status.Error(codes.FailedPrecondition, "stored mcp manifest is malformed")
-			}
-			manifest.Tools = append(manifest.Tools, bridgeLoadContextMCPTool{
-				Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema,
-			})
-		}
-		manifests = append(manifests, manifest)
-	}
-	return manifests, rows.Err()
 }
 
 func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (bridgeLoadContextRuntimeConfig, error) {

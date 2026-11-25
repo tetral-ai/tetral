@@ -14,8 +14,6 @@ const RuntimeUsername = "system:serviceaccount:tetral-agent-runtime:agent-runtim
 const BridgeUsername = "system:serviceaccount:tetral-system:bridge";
 const RuntimePodUid = "pod_uid_mcp_connector";
 const AllowedRuntimePod = { namespace: "tetral-agent-runtime", name: "agent-runtime" };
-const AllowedJobRunner = { namespace: "tetral-system", name: "job-runner" };
-const AllowedBridge = { namespace: "tetral-system", name: "bridge" };
 
 describe("MCP connector TokenReview caller authentication", () => {
   test("accepts the configured Runtime Pod only for RunMcpTool", async () => {
@@ -26,39 +24,15 @@ describe("MCP connector TokenReview caller authentication", () => {
       method: RunMcpToolMethod,
       tokenReviewClient,
       allowedRuntimePod: AllowedRuntimePod,
-      allowedDiscoveryCallers: [AllowedBridge, AllowedJobRunner],
     });
 
     expect(result).toEqual({ ok: true, serviceAccount: { ...AllowedRuntimePod, podUid: RuntimePodUid } });
     expect(tokenReviewClient.calls).toEqual([{ token: "projected-token", audiences: [Audience] }]);
   });
 
-  test("accepts the configured Bridge only for ListMcpTools", async () => {
-    const result = await authenticateMcpCaller({
-      metadata: metadata("Bearer projected-token"),
-      method: ListMcpToolsMethod,
-      tokenReviewClient: new RecordingTokenReviewClient({
-        authenticated: true,
-        audiences: [Audience],
-        username: BridgeUsername,
-        podUid: RuntimePodUid,
-      }),
-      allowedRuntimePod: AllowedRuntimePod,
-      allowedDiscoveryCallers: [AllowedBridge, AllowedJobRunner],
-    });
-
-    expect(result).toEqual({ ok: true, serviceAccount: { ...AllowedBridge, podUid: RuntimePodUid } });
-  });
-
-  test("Job Runner discovery does not grant tool execution",async()=>{
-    for(const method of [ListMcpToolsMethod,RunMcpToolMethod]){
-      const result=await authenticateMcpCaller({metadata:metadata("Bearer projected-token"),method,tokenReviewClient:new RecordingTokenReviewClient({authenticated:true,audiences:[Audience],username:"system:serviceaccount:tetral-system:job-runner",podUid:RuntimePodUid}),allowedRuntimePod:AllowedRuntimePod,allowedDiscoveryCallers:[AllowedBridge,AllowedJobRunner]});
-      expect(result).toEqual(method===ListMcpToolsMethod?{ok:true,serviceAccount:{...AllowedJobRunner,podUid:RuntimePodUid}}:{ok:false,code:"PermissionDenied",message:"permission denied"});
-    }
-  });
   test("a TokenReview that could not be made answers unauthenticated and gives its error to the record",async()=>{
     const failure=new Error("token review answered HTTP 503");
-    const result=await authenticateMcpCaller({metadata:metadata("Bearer projected-token"),method:RunMcpToolMethod,tokenReviewClient:{async createTokenReview(){throw failure;}},allowedRuntimePod:AllowedRuntimePod,allowedDiscoveryCallers:[AllowedBridge,AllowedJobRunner]});
+    const result=await authenticateMcpCaller({metadata:metadata("Bearer projected-token"),method:RunMcpToolMethod,tokenReviewClient:{async createTokenReview(){throw failure;}},allowedRuntimePod:AllowedRuntimePod});
     expect(result).toEqual({ok:false,code:"Unauthenticated",message:"unauthenticated",cause:failure});
   });
   test("TokenReview expiration, audience and pod binding fail closed",async()=>{
@@ -67,7 +41,7 @@ describe("MCP connector TokenReview caller authentication", () => {
       {authenticated:true,audiences:["api"],username:RuntimeUsername,podUid:RuntimePodUid},
       {authenticated:true,audiences:[Audience],username:RuntimeUsername,podUid:""},
     ]){
-      expect(await authenticateMcpCaller({metadata:metadata("Bearer projected-token"),method:RunMcpToolMethod,tokenReviewClient:new RecordingTokenReviewClient(review),allowedRuntimePod:AllowedRuntimePod,allowedDiscoveryCallers:[AllowedBridge,AllowedJobRunner]})).toEqual({ok:false,code:"Unauthenticated",message:"unauthenticated"});
+      expect(await authenticateMcpCaller({metadata:metadata("Bearer projected-token"),method:RunMcpToolMethod,tokenReviewClient:new RecordingTokenReviewClient(review),allowedRuntimePod:AllowedRuntimePod})).toEqual({ok:false,code:"Unauthenticated",message:"unauthenticated"});
     }
   });
   test("rejects malformed bearer metadata before authorization", async () => {
@@ -77,7 +51,6 @@ describe("MCP connector TokenReview caller authentication", () => {
         method: RunMcpToolMethod,
         tokenReviewClient: new RecordingTokenReviewClient(),
         allowedRuntimePod: AllowedRuntimePod,
-        allowedDiscoveryCallers: [AllowedBridge, AllowedJobRunner],
       });
       expect(result).toEqual({ ok: false, code: "Unauthenticated", message: "unauthenticated" });
     }
@@ -103,7 +76,6 @@ describe("MCP connector TokenReview caller authentication", () => {
           podUid: RuntimePodUid,
         }),
         allowedRuntimePod: AllowedRuntimePod,
-        allowedDiscoveryCallers: [AllowedBridge, AllowedJobRunner],
       });
       expect(result).toEqual({ ok: false, code: "PermissionDenied", message: "permission denied" });
     }

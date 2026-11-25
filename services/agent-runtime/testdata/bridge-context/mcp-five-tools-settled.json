@@ -293,7 +293,6 @@
     "providerRescheduleBudget": 3,
     "compactionRescheduleBudget": 2
   },
-  "mcpManifests": [],
   "pendingToolUses": [],
   "pendingAttachments": [],
   "pendingAgentMail": []

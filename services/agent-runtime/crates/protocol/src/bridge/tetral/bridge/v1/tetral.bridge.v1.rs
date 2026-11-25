@@ -330,38 +330,6 @@ pub struct CommitTaskNotificationResultRejected {
     pub reason: i32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct McpManifestChangedRequest {
-    #[prost(string, tag="1")]
-    pub workspace_id: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub session_id: ::prost::alloc::string::String,
-    #[prost(string, tag="3")]
-    pub mcp_server_name: ::prost::alloc::string::String,
-    #[prost(string, tag="4")]
-    pub manifest_etag: ::prost::alloc::string::String,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct McpManifestChangedResponse {
-    #[prost(oneof="mcp_manifest_changed_response::Outcome", tags="1, 2")]
-    pub outcome: ::core::option::Option<mcp_manifest_changed_response::Outcome>,
-}
-/// Nested message and enum types in `McpManifestChangedResponse`.
-pub mod mcp_manifest_changed_response {
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(message, tag="1")]
-        Committed(super::McpManifestCommitted),
-        #[prost(message, tag="2")]
-        Duplicate(super::McpManifestDuplicate),
-    }
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct McpManifestCommitted {
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct McpManifestDuplicate {
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClaimMcpToolResultRequest {
     #[prost(message, optional, tag="1")]
     pub scope: ::core::option::Option<RuntimeScope>,

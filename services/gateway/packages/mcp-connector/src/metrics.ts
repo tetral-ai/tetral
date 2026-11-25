@@ -7,7 +7,7 @@ import { mcpConnectorDeclarations } from "./logger.js";
  * Prometheus text rendering. It guards monotonic event counts, deterministic
  * label ordering, and escaped label values while retaining no request bodies,
  * credentials, or result content. The service
- * shell records terminal calls and manifest activity, the MCP client reports
+ * shell records terminal calls, the MCP client reports
  * credential refresh outcomes through process wiring, and the operations
  * listener publishes the rendered snapshot.
  */
@@ -40,7 +40,6 @@ export class McpConnectorMetricsRegistry {
   readonly operations = new OperationMetricsRegistry("mcp-connector", ["RunMcpTool", "ListMcpTools", "shutdown_drain", "shutdown_cancel_join"], mcpConnectorDeclarations);
   readonly #runToolBuckets = new Map<string, RunToolBucket>();
   #sessionsActive = 0;
-  #manifestRefreshes = 0;
   #refreshAttempts: Record<McpConnectorRefreshAttemptOutcome, number> = {
     success: 0,
     failed: 0,
@@ -64,11 +63,6 @@ export class McpConnectorMetricsRegistry {
   /** Truncates and clamps a finite active-session count; callers supply finite observations. */
   setSessionsActive(count: number): void {
     this.#sessionsActive = Math.max(0, Math.trunc(count));
-  }
-
-  /** Records one initial or notification-driven MCP manifest listing. */
-  recordManifestRefresh(): void {
-    this.#manifestRefreshes += 1;
   }
 
   /** Records the outcome of one attempted MCP credential refresh. */
@@ -98,9 +92,6 @@ export class McpConnectorMetricsRegistry {
       "# HELP mcpconnector_sessions_active Active MCP connector SDK sessions.",
       "# TYPE mcpconnector_sessions_active gauge",
       `mcpconnector_sessions_active ${this.#sessionsActive}`,
-      "# HELP mcpconnector_manifest_refreshes_total MCP manifest refreshes from initial list and tools/list_changed.",
-      "# TYPE mcpconnector_manifest_refreshes_total counter",
-      `mcpconnector_manifest_refreshes_total ${this.#manifestRefreshes}`,
       "# HELP mcpconnector_refresh_attempts_total MCP OAuth refresh attempts by outcome.",
       "# TYPE mcpconnector_refresh_attempts_total counter",
       `mcpconnector_refresh_attempts_total{outcome="success"} ${this.#refreshAttempts.success}`,

@@ -17,7 +17,6 @@ export function commandEnv(): Record<string, string> {
     TETRAL_SERVICE_VERSION: "unit",
     TETRAL_INTERNAL_GRPC_AUDIENCE: "tetral-internal-grpc",
     TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS: "tetral/runtime",
-    TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS: "tetral/bridge",
     TETRAL_BRIDGE_API_GRPC_ADDR: "bridge:9090",
     TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH: "/bridge-token",
     TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "x".repeat(32),
@@ -39,7 +38,6 @@ export function commandFixture(mode: string, event: (name: string) => void = () 
   sql.close = async () => close("database");
   const client = new McpSDKClient({serverResolver: fixtureServerResolver,
     credentialResolver: { resolve: async () => { throw new Error("unused resolve"); }, refresh: async () => { throw new Error("unused refresh"); } },
-    onToolsListChanged: async () => undefined,
   });
   const originalClose = client.closeAll.bind(client);
   client.closeAll = async () => { await originalClose(); await close("mcp_clients"); };
@@ -48,7 +46,6 @@ export function commandFixture(mode: string, event: (name: string) => void = () 
     sql, client,
     schemaVerifier: async () => { event("dependency.build"); if (mode === "dependency") throw failure; },
     reviewerMaterialValidator: async () => { if (mode === "reviewer") throw failure; },
-    manifestChangeNotifier: { notify: async () => ({ ok: true, duplicate: false }) },
     serverFactory: () => ({ server: undefined as never, bind: async () => { event("listener.start"); if (mode === "listener") throw failure; return 1; }, shutdown: async () => close("grpc") }),
     httpServerFactory: (_address, state) => { ready = state.ready; if (mode === "http_bind") throw failure; return { url: new URL("http://127.0.0.1:1"), stop: async () => { event("http.ready:" + ready?.().ready); await close("http"); } }; },
     waitForever: async () => {

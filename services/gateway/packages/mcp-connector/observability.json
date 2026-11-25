@@ -164,21 +164,6 @@
       "level": "INFO",
       "log_type": "app"
     },
-    "mcp_manifest_changed_notified": {
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "event.kind": "string",
-        "mcp.manifest_etag": "string",
-        "mcp.notification_duplicate": "boolean",
-        "mcp.server.name": "string",
-        "operation": "string",
-        "session.id": "string",
-        "workspace.id": "string"
-      },
-      "level": "INFO",
-      "log_type": "app"
-    },
     "mcp_manifest_discovery_failed": {
       "audience": "operators",
       "errors": {
@@ -236,133 +221,6 @@
         "mcp.tool_count": "integer",
         "operation": "string",
         "session.id": "string",
-        "workspace.id": "string"
-      },
-      "level": "INFO",
-      "log_type": "app"
-    },
-    "mcp_manifest_notify_exhausted": {
-      "audience": "operators",
-      "errors": {
-        "aborted": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "already_exists": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "bridge_token_unavailable": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "bridge_unavailable": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "data_loss": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "deadline_exceeded": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "failed_precondition": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "internal": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "invalid_argument": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "not_found": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "out_of_range": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "permission_denied": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "resource_exhausted": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "unauthenticated": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "unavailable": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "unimplemented": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        },
-        "unknown": {
-          "class": "mcp_manifest_notify_failed",
-          "message_safe": "mcp manifest Bridge notification retries exhausted",
-          "cause": true
-        }
-      },
-      "fields": {
-        "component": "string",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "mcp.manifest_etag": "string",
-        "mcp.notification_attempts": "integer",
-        "mcp.server.name": "string",
-        "operation": "string",
-        "session.id": "string",
-        "workspace.id": "string"
-      },
-      "level": "ERROR",
-      "log_type": "app"
-    },
-    "mcp_manifest_preparation_completed": {
-      "audience": "operators",
-      "fields": {
-        "attempt": "integer",
-        "component": "string",
-        "duration.ms": "number",
-        "event.kind": "string",
-        "mcp.server.name": "string",
-        "mcp.tool_use_event_id": "string",
-        "operation": "string",
-        "outcome": "string",
-        "phase": "string",
-        "request.id": "string",
-        "session.id": "string",
-        "timeout.elapsed_ms": "number",
-        "timeout.remaining_ms": "number",
         "workspace.id": "string"
       },
       "level": "INFO",
@@ -485,30 +343,6 @@
         "workspace.id": "string"
       },
       "level": "INFO",
-      "log_type": "app"
-    },
-    "mcp_tools_list_changed_notify_failed": {
-      "audience": "operators",
-      "errors": {
-        "mcp_connection_failed": {
-          "class": "mcp_connection_failed",
-          "message_safe": "mcp tools/list_changed notify failed",
-          "cause": true
-        }
-      },
-      "fields": {
-        "component": "string",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "mcp.server.name": "string",
-        "operation": "string",
-        "session.id": "string",
-        "workspace.id": "string"
-      },
-      "level": "ERROR",
       "log_type": "app"
     },
     "mcp_tools_list_changed_refresh_failed": {
@@ -771,11 +605,6 @@
         ],
         "tool": "MCP tool name from the Bridge-returned executor payload (any name an installed MCP server exposes, up to the shared ID byte bound); empty string when the call settled before an executor was resolved"
       },
-      "type": "counter"
-    },
-    "mcpconnector_manifest_refreshes_total": {
-      "audience": "operators",
-      "labels": {},
       "type": "counter"
     },
     "mcpconnector_refresh_attempts_total": {

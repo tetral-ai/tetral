@@ -29,10 +29,6 @@ const EnvJobRunnerHeartbeatIntervalMS = "TETRAL_BRIDGE_JOB_RUNNER_HEARTBEAT_INTE
 
 const EnvJobRunnerMaxJobs = "TETRAL_BRIDGE_JOB_RUNNER_MAX_JOBS"
 
-const EnvJobRunnerMCPConnectorGRPCAddress = "TETRAL_BRIDGE_JOB_RUNNER_MCP_CONNECTOR_GRPC_ADDR"
-
-const EnvJobRunnerGatewayTokenPath = "TETRAL_BRIDGE_JOB_RUNNER_GATEWAY_TOKEN_PATH" //nolint:gosec // Env-var name, not a token value.
-
 const EnvDatabaseURL = "TETRAL_DATABASE_URL"
 
 const EnvKubernetesNamespace = "TETRAL_KUBERNETES_NAMESPACE"
@@ -77,8 +73,6 @@ type JobRunnerConfig struct {
 	AgentRuntimeLabelSelector string
 	AgentRuntimeGRPCPort      int
 	RuntimePodTokenPath       string
-	MCPConnectorGRPCAddress   string
-	GatewayTokenPath          string
 }
 
 func JobRunnerConfigFromEnv(env Env) (JobRunnerConfig, error) {
@@ -109,10 +103,8 @@ func JobRunnerConfigFromEnv(env Env) (JobRunnerConfig, error) {
 		AgentRuntimeLabelSelector: strings.TrimSpace(
 			env.Getenv(EnvAgentRuntimeLabelSelector),
 		),
-		AgentRuntimeGRPCPort:    defaultAgentRuntimeGRPCPort,
-		RuntimePodTokenPath:     strings.TrimSpace(env.Getenv(EnvRuntimePodServiceTokenPath)),
-		MCPConnectorGRPCAddress: strings.TrimSpace(env.Getenv(EnvJobRunnerMCPConnectorGRPCAddress)),
-		GatewayTokenPath:        strings.TrimSpace(env.Getenv(EnvJobRunnerGatewayTokenPath)),
+		AgentRuntimeGRPCPort: defaultAgentRuntimeGRPCPort,
+		RuntimePodTokenPath:  strings.TrimSpace(env.Getenv(EnvRuntimePodServiceTokenPath)),
 	}
 	if cfg.QueueGRPCAddress == "" {
 		return JobRunnerConfig{}, workload.NewConfigError(EnvQueueGRPCAddress + " is required")
@@ -128,12 +120,6 @@ func JobRunnerConfigFromEnv(env Env) (JobRunnerConfig, error) {
 	}
 	if cfg.RuntimePodTokenPath == "" {
 		return JobRunnerConfig{}, workload.NewConfigError(EnvRuntimePodServiceTokenPath + " is required")
-	}
-	if cfg.MCPConnectorGRPCAddress == "" {
-		return JobRunnerConfig{}, workload.NewConfigError(EnvJobRunnerMCPConnectorGRPCAddress + " is required")
-	}
-	if cfg.GatewayTokenPath == "" {
-		return JobRunnerConfig{}, workload.NewConfigError(EnvJobRunnerGatewayTokenPath + " is required")
 	}
 	poolConfig, poolErr := dbconnect.PoolConfigFromEnv(env.Getenv)
 	if poolErr != nil {

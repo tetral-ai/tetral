@@ -574,18 +574,6 @@ const (
 					AND binding_generation IS NOT NULL AND binding_generation > 0
 					AND target_pod_uid IS NOT NULL AND target_pod_uid <> '')
 			))
-		),
-		mcp_discovery_attempts INTEGER NOT NULL DEFAULT 0,
-		mcp_discovery_deadline_at TIMESTAMPTZ,
-		mcp_discovery_diagnostic TEXT,
-		CONSTRAINT session_runtime_inbox_mcp_discovery_budget_shape CHECK (
-			(mcp_discovery_attempts = 0 AND mcp_discovery_deadline_at IS NULL)
-			OR (mcp_discovery_attempts > 0 AND mcp_discovery_deadline_at IS NOT NULL)
-		),
-		CONSTRAINT session_runtime_inbox_mcp_discovery_diagnostic_shape CHECK (
-			mcp_discovery_diagnostic IS NULL OR mcp_discovery_diagnostic IN (
-				'credential_unavailable', 'discovery_unavailable', 'manifest_invalid', 'internal'
-			)
 		)
 	)`
 
@@ -685,47 +673,6 @@ const (
 		FOREIGN KEY (workspace_id, session_id, computer_id) REFERENCES computers(workspace_id, session_id, id) ON DELETE CASCADE
 	)`
 
-	createPostgreSQLSessionMCPManifestsTable = `CREATE TABLE IF NOT EXISTS session_mcp_manifests (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		mcp_server_name TEXT NOT NULL,
-		tools_json TEXT,
-		manifest_etag TEXT,
-		manifest_generation BIGINT NOT NULL,
-		readiness TEXT NOT NULL DEFAULT 'ready',
-		diagnostic TEXT,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		PRIMARY KEY (workspace_id, session_id, mcp_server_name),
-		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_mcp_manifests_identity_shape CHECK (
-			mcp_server_name <> '' AND (manifest_etag IS NULL OR manifest_etag <> '')
-		),
-		CONSTRAINT session_mcp_manifests_tools_json_shape CHECK (
-			tools_json IS NULL OR (
-				octet_length(tools_json) <= 262144
-				AND jsonb_typeof(tools_json::jsonb) = 'array'
-			)
-		),
-		CONSTRAINT session_mcp_manifests_generation_shape CHECK (manifest_generation > 0),
-		CONSTRAINT session_mcp_manifests_readiness_shape CHECK (
-			(
-				readiness = 'ready'
-				AND diagnostic IS NULL
-				AND tools_json IS NOT NULL
-				AND manifest_etag IS NOT NULL
-			) OR (
-				readiness = 'unready'
-				AND diagnostic IS NOT NULL
-				AND diagnostic <> ''
-				AND (
-					(tools_json IS NULL AND manifest_etag IS NULL)
-					OR (tools_json IS NOT NULL AND manifest_etag IS NOT NULL)
-				)
-			)
-		)
-	)`
-
 	createPostgreSQLSessionRuntimeStatusTable = `CREATE TABLE IF NOT EXISTS session_runtime_status (
 		workspace_id TEXT NOT NULL,
 		session_id TEXT NOT NULL,
@@ -801,7 +748,6 @@ const (
 			'cancel_command',
 			'run_memory',
 			'create_transient_attachment',
-			'mcp_manifest_changed',
 			'commit_mcp_tool_result',
 			'relinquish_mcp_tool_result',
 			'commit_internal_tool_repair',
@@ -1546,7 +1492,6 @@ END $$`
 	createPostgreSQLSessionEventsAgentMailDeliveryIndex     = `CREATE INDEX IF NOT EXISTS idx_session_events_agent_mail_delivery ON session_events(workspace_id, session_id, agent_mail_delivery_id) WHERE agent_mail_delivery_id IS NOT NULL`
 	createPostgreSQLPendingToolUsesStatusIndex              = `CREATE INDEX IF NOT EXISTS idx_session_pending_tool_uses_status ON session_pending_tool_uses(workspace_id, session_id, session_thread_id, status)`
 	createPostgreSQLBackgroundTasksStatusIndex              = `CREATE INDEX IF NOT EXISTS idx_session_background_tasks_status ON session_background_tasks(workspace_id, session_id, status, updated_at)`
-	createPostgreSQLSessionMCPManifestsGenerationIndex      = `CREATE INDEX IF NOT EXISTS idx_session_mcp_manifests_session_generation ON session_mcp_manifests(workspace_id, session_id, manifest_generation)`
 	createPostgreSQLBridgeOperationsRuntimeWriteIndex       = `CREATE INDEX IF NOT EXISTS idx_session_bridge_operations_runtime_write ON session_bridge_operations(workspace_id, session_id, runtime_write_id) WHERE runtime_write_id IS NOT NULL`
 	createPostgreSQLRuntimeToolResultsKindIndex             = `CREATE INDEX IF NOT EXISTS idx_session_runtime_tool_results_kind ON session_runtime_tool_results(workspace_id, session_id, tool_kind, updated_at)`
 	createPostgreSQLRequestUsageDetailsThreadIndex          = `CREATE INDEX IF NOT EXISTS idx_request_usage_details_thread ON request_usage_details(workspace_id, session_id, session_thread_id, created_at)`
@@ -1715,7 +1660,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_session_runtime_bindings", createPostgreSQLSessionRuntimeBindingsTable},
 		{"create_session_runtime_handoffs", createPostgreSQLSessionRuntimeHandoffsTable},
 		{"create_session_runtime_handoff_threads", createPostgreSQLSessionRuntimeHandoffThreadsTable},
-		{"create_session_mcp_manifests", createPostgreSQLSessionMCPManifestsTable},
 		{"create_session_runtime_status", createPostgreSQLSessionRuntimeStatusTable},
 		{"create_session_bridge_operations", createPostgreSQLSessionBridgeOperationsTable},
 		{"create_session_runtime_tool_results", createPostgreSQLSessionRuntimeToolResultsTable},
@@ -1782,7 +1726,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_events_agent_mail_delivery", createPostgreSQLSessionEventsAgentMailDeliveryIndex},
 		{"index_session_pending_tool_uses_status", createPostgreSQLPendingToolUsesStatusIndex},
 		{"index_session_background_tasks_status", createPostgreSQLBackgroundTasksStatusIndex},
-		{"index_session_mcp_manifests_generation", createPostgreSQLSessionMCPManifestsGenerationIndex},
 		{"index_session_runtime_status_cleanup_global_due", createPostgreSQLRuntimeStatusCleanupGlobalDueIndex},
 		{"index_session_bridge_operations_runtime_write", createPostgreSQLBridgeOperationsRuntimeWriteIndex},
 		{"index_session_runtime_tool_results_kind", createPostgreSQLRuntimeToolResultsKindIndex},

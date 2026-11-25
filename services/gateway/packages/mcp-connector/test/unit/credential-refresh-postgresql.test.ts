@@ -135,7 +135,7 @@ test("concurrent SDK calls share one durable OAuth rotation and terminal failure
 
 function mcpClient(resolver: SQLMcpCredentialResolver, observeToken: (token: string) => void): McpSDKClient {
   return new McpSDKClient({serverResolver: fixtureServerResolver,
-    credentialResolver: resolver, onToolsListChanged: async () => undefined,
+    credentialResolver: resolver,
     createTransport: ({ token }) => {
       observeToken(token ?? "");
       return new SuccessfulSDKTransport();

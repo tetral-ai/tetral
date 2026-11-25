@@ -91,7 +91,6 @@ const sdk = new McpSDKClient({serverResolver: fixtureServerResolver,
     }),
     refresh: async () => ({ ok: false, error: "refresh_unavailable" }),
   },
-  onToolsListChanged: async () => undefined,
   createTransport: () =>
     new StreamableHTTPClientTransport(new URL(input.externalURL)),
   callTimeoutMs: 2000,

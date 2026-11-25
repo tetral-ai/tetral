@@ -5,13 +5,10 @@
  * execution. It authenticates internal callers, verifies Runtime bindings for
  * tool calls, enforces readiness and installed Server admission, coordinates durable
  * claim and commit, and gives every tool call one terminal settlement record.
- * It reports each successfully re-listed manifest to Bridge and retries bounded
- * manifest-change notifications without turning exhaustion into a readiness transition.
  *
- * The gRPC server and MCP list-change callback call this module. It delegates
- * MCP I/O to `McpClient`, durable result ownership to `McpIdempotencyStore`,
- * binding checks to `RuntimeBindingTokenVerifier`, and changed-manifest
- * delivery to `McpManifestChangeNotifier`.
+ * The gRPC server calls this module. It delegates MCP I/O to `McpClient`,
+ * durable result ownership to `McpIdempotencyStore`, and binding checks to
+ * `RuntimeBindingTokenVerifier`.
  */
 import type { McpExecutionObservation } from "./logger.js";
 import { mcpPhaseCompletedLogRecord } from "./logger.js";
@@ -119,33 +116,8 @@ export interface McpConnectorLogger {
   readonly error: (record: McpLogRecord) => void;
 }
 
-/**
- * Notifies Bridge that a platform-filtered manifest identity changed.
- *
- * The result distinguishes a durable acknowledgement from retryable and
- * terminal notification failures so the service retries only the failures it
- * owns.
- */
-export interface McpManifestChangeNotifier {
-  notify(input: {
-    readonly workspaceId: string;
-    readonly sessionId: string;
-    readonly mcpServerName: string;
-    readonly manifestEtag: string;
-  }): Promise<{ readonly ok: true; readonly duplicate: boolean } | { readonly ok: false; readonly retryable: boolean; readonly code: string; readonly message: string; readonly error?: unknown }>;
-}
-
-/**
- * Defines the waits after failed manifest notifications; together with the
- * initial call these delays produce four total attempts.
- */
-export const MCP_MANIFEST_NOTIFY_RETRY_DELAYS_MS = [1_000, 4_000, 16_000] as const;
-
-/** Private trailing metadata used only by Bridge initial discovery. */
+/** Private trailing metadata that classifies a failed `ListMcpTools` discovery. */
 export const MCP_FAILURE_KIND_METADATA_KEY = "tetral-mcp-failure-kind";
-
-/** Waits between retryable manifest notifications and honors caller cancellation. */
-export type McpManifestNotifySleep = (delayMs: number, signal?: AbortSignal) => Promise<void>;
 
 /** Represents the structured scalar fields accepted by the connector logger. */
 export type McpLogRecord = TetralLogRecord;
@@ -178,7 +150,7 @@ type ResolvedMcpToolRequest = RunMcpToolRequest & {
 };
 
 /**
- * Collects the admission, execution, durability, notification, observability,
+ * Collects the admission, execution, durability, observability,
  * and readiness dependencies required by the MCP service shell.
  */
 export interface McpConnectorServiceOptions {
@@ -188,8 +160,6 @@ export interface McpConnectorServiceOptions {
   readonly ready: () => boolean;
   readonly client: McpClient;
   readonly idempotencyStore: McpIdempotencyStore;
-  readonly manifestChangeNotifier?: McpManifestChangeNotifier | undefined;
-  readonly manifestNotifySleep?: McpManifestNotifySleep | undefined;
   readonly metrics?: McpConnectorMetricsRegistry | undefined;
   readonly activeSessionCount?: (() => number) | undefined;
   readonly executionTimeoutMs?: number | undefined;
@@ -200,12 +170,11 @@ export interface McpConnectorServiceOptions {
 /**
  * Orchestrates MCP discovery and execution for the gRPC server.
  *
- * The shell admits requests before calling MCP, reports each successfully
- * re-listed manifest to Bridge, coordinates Bridge-backed tool result claims
- * and commits, and centralizes terminal metrics and logs. Bridge owns durable
- * manifest identity and readiness decisions. MCP connection and authentication
- * retries remain owned by `McpClient`; durable tool-result replay and
- * post-effect commit remain owned by `McpIdempotencyStore`.
+ * The shell admits requests before calling MCP, coordinates Bridge-backed
+ * tool result claims and commits, and centralizes terminal metrics and logs.
+ * MCP connection and authentication retries remain owned by `McpClient`;
+ * durable tool-result replay and post-effect commit remain owned by
+ * `McpIdempotencyStore`.
  */
 export class McpConnectorServiceShell {
   private stopping = false;
@@ -267,23 +236,6 @@ export class McpConnectorServiceShell {
         }
       },
       options?.signal,
-    );
-  }
-  handleToolsListChangedNotification(
-    input: {
-      readonly workspaceId: string;
-      readonly sessionId: string;
-      readonly mcpServerName: string;
-    },
-    signal?: AbortSignal,
-  ): Promise<{
-    readonly status: "notified" | "exhausted";
-    readonly manifestEtag: string;
-    readonly duplicate?: boolean | undefined;
-  }> {
-    return this.track(
-      (owned) => this.handleToolsListChangedNotificationCore(input, owned),
-      signal,
     );
   }
   runMcpTool(
@@ -349,9 +301,8 @@ export class McpConnectorServiceShell {
   }
 
   /**
-   * Lists one configured server's enabled tools for Bridge, removes platform tool
-   * collisions, and validates the candidate response. Listing is capture only;
-   * it cannot advance the identity acknowledged by durable Bridge state.
+   * Lists one configured server's enabled tools, removes platform tool
+   * collisions, and validates the candidate response. Listing is capture only.
    * Family-specific collision filtering remains downstream of this service.
    */
   private async listMcpToolsCore(
@@ -384,7 +335,7 @@ export class McpConnectorServiceShell {
       throw error;
     }
     // The connector does not own the session's pinned builtin family, so those
-    // names pass through for Bridge to filter. Platform tool names are
+    // names pass through for the caller to filter. Platform tool names are
     // family-independent and can be omitted here.
     const { tools, omittedTools } = filterManifestTools(listed, PlatformBuiltinToolNames);
     const response: ListMcpToolsResponse = {
@@ -398,7 +349,6 @@ export class McpConnectorServiceShell {
       logInitialDiscoveryFailure(this.options.logger, request, failure, causeOf("the listed tools do not form a valid manifest"));
       throw initialDiscoveryStatusError(failure);
     }
-    this.#metrics.recordManifestRefresh();
     for (const omitted of omittedTools) {
       safeConnectorLog(this.options.logger, "warn", {
         event: "mcp_manifest_tool_omitted",
@@ -429,111 +379,6 @@ export class McpConnectorServiceShell {
       "mcp.tool_count": response.tools.length,
     });
     return response;
-  }
-
-  /**
-   * Re-lists tools after every MCP list-change notification and reports each
-   * successfully listed platform-filtered manifest to Bridge. Bridge alone
-   * decides whether the durable identity is current or requires progression.
-   *
-   * Retryable notification failures follow the fixed four-attempt schedule.
-   * Exhaustion emits an error record and does not change service readiness.
-   */
-  /** Reports execution-created readiness after the ready connection is published. */
-  handleConnectionReady(input: { readonly workspaceId: string; readonly sessionId: string; readonly mcpServerName: string }, tools: readonly McpClientTool[], options?: { readonly signal?: AbortSignal; readonly timeoutMs?: number }): Promise<unknown> {
-    return this.track(signal => this.handleToolsListChangedNotificationCore(input, signal, tools), options?.signal);
-  }
-
-  private async handleToolsListChangedNotificationCore(
-    input: {
-      readonly workspaceId: string;
-      readonly sessionId: string;
-      readonly mcpServerName: string;
-    },
-    signal?: AbortSignal,
-    completeTools?: readonly McpClientTool[],
-  ): Promise<{
-    readonly status: "notified" | "exhausted";
-    readonly manifestEtag: string;
-    readonly duplicate?: boolean | undefined;
-  }> {
-    this.ensureReady();
-    const validation = validateListMcpToolsRequest(input);
-    if (!validation.ok) {
-      throw new GrpcStatusError(status.INVALID_ARGUMENT, "invalid internal request");
-    }
-    const listed = completeTools ?? await this.options.client.listTools(
-      {
-        workspaceId: input.workspaceId,
-        sessionId: input.sessionId,
-        mcpServerName: input.mcpServerName,
-      },
-      signal === undefined ? undefined : {signal},
-    );
-    this.#metrics.recordManifestRefresh();
-    const { tools } = filterManifestTools(listed, PlatformBuiltinToolNames);
-    const nextManifestEtag = manifestEtag(tools);
-    if (this.options.manifestChangeNotifier === undefined) {
-      throw new GrpcStatusError(status.FAILED_PRECONDITION, "mcp manifest notifier is unavailable");
-    }
-    let lastFailure:
-      | { readonly code: string; readonly message: string; readonly error?: unknown }
-      | undefined;
-    for (
-      let attempt = 0;
-      attempt <= MCP_MANIFEST_NOTIFY_RETRY_DELAYS_MS.length;
-      attempt += 1
-    ) {
-      if (attempt > 0 && signal?.aborted === true)
-        throw new GrpcStatusError(
-          status.CANCELLED,
-          "mcp manifest notification cancelled",
-        );
-      const notified = await this.options.manifestChangeNotifier.notify({
-        workspaceId: input.workspaceId,
-        sessionId: input.sessionId,
-        mcpServerName: input.mcpServerName,
-        manifestEtag: nextManifestEtag,
-      });
-      if (notified.ok) {
-        safeConnectorLog(this.options.logger, "info", {
-          event: "mcp_manifest_changed_notified",
-          "event.kind": "mcp_manifest_changed_notified",
-          operation: "mcp_manifest_changed",
-          component: "mcp-connector",
-          "workspace.id": input.workspaceId,
-          "session.id": input.sessionId,
-          "mcp.server.name": input.mcpServerName,
-          "mcp.manifest_etag": nextManifestEtag,
-          "mcp.notification_duplicate": notified.duplicate,
-        });
-        return { status: "notified", manifestEtag: nextManifestEtag, duplicate: notified.duplicate };
-      }
-      if (!notified.retryable) {
-        throw new GrpcStatusError(status.FAILED_PRECONDITION, notified.message, undefined, { cause: notified.error });
-      }
-      lastFailure = notified;
-      const delayMs = MCP_MANIFEST_NOTIFY_RETRY_DELAYS_MS[attempt];
-      if (delayMs !== undefined) {
-        await (this.options.manifestNotifySleep ?? abortableManifestNotifySleep)(delayMs, signal);
-      }
-    }
-    safeConnectorLog(this.options.logger, "error", {
-      event: "mcp_manifest_notify_exhausted",
-      "event.kind": "mcp_manifest_notify_exhausted",
-      operation: "mcp_manifest_changed",
-      component: "mcp-connector",
-      "workspace.id": input.workspaceId,
-      "session.id": input.sessionId,
-      "mcp.server.name": input.mcpServerName,
-      "mcp.manifest_etag": nextManifestEtag,
-      "mcp.notification_attempts": MCP_MANIFEST_NOTIFY_RETRY_DELAYS_MS.length + 1,
-      ...semanticErrorFields({
-        errorCode: lastFailure?.code ?? "bridge_unavailable",
-        cause: causeOf(lastFailure?.error ?? lastFailure?.message ?? "the Bridge acknowledged no manifest change notification"),
-      }),
-    });
-    return { status: "exhausted", manifestEtag: nextManifestEtag };
   }
 
   /**
@@ -836,27 +681,8 @@ export class McpConnectorServiceShell {
   }
 }
 
-function abortableManifestNotifySleep(delayMs: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted === true) {
-    return Promise.reject(new GrpcStatusError(status.CANCELLED, "mcp manifest notification cancelled"));
-  }
-  return new Promise((resolve, reject) => {
-    const finish = (): void => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    };
-    const timer = setTimeout(finish, delayMs);
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      reject(new GrpcStatusError(status.CANCELLED, "mcp manifest notification cancelled"));
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 // Connector telemetry observes a completed owner decision; sink failure may
-// never rewrite discovery, notification, or Tool settlement semantics.
+// never rewrite discovery or Tool settlement semantics.
 function safeConnectorLog(logger: McpConnectorLogger, level: "info" | "warn" | "error", record: McpLogRecord): void {
   try {
     if (level === "warn") {

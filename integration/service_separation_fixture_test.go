@@ -15,7 +15,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
-	"github.com/tetral-ai/tetral/internal/mcpmanifest"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -136,32 +135,6 @@ func separatedEqual(t *testing.T, got, want any) {
 		expected, _ := json.Marshal(want)
 		t.Fatalf("wire/state = %s; want literal %s", actual, expected)
 	}
-}
-
-type separatedManifestGate struct {
-	mu      sync.Mutex
-	result  mcpmanifest.ListResult
-	err     error
-	entered chan mcpmanifest.ListRequest
-	release chan struct{}
-}
-
-func (l *separatedManifestGate) ListMCPTools(ctx context.Context, request mcpmanifest.ListRequest) (mcpmanifest.ListResult, error) {
-	if l.entered != nil {
-		select {
-		case l.entered <- request:
-		case <-ctx.Done():
-			return mcpmanifest.ListResult{}, ctx.Err()
-		}
-		select {
-		case <-l.release:
-		case <-ctx.Done():
-			return mcpmanifest.ListResult{}, ctx.Err()
-		}
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.result, l.err
 }
 
 // The receiver records production wire commands; it makes no claim about the

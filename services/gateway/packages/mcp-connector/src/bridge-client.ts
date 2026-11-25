@@ -1,17 +1,16 @@
 /**
  * @packageDocumentation
  *
- * Adapts MCP connector durability and manifest notifications to authenticated Agent Runtime
- * Bridge gRPC calls. Connector composition constructs these adapters, and the service uses them
- * to announce a changed manifest and to claim or commit a tool result around the external MCP
- * side effect. The module guards the inline-media transport ceiling, accepts only explicit Bridge
- * acknowledgements, keeps pending media out of stored responses, and reads committed refs-only
- * results back from Bridge's direct durable facts.
+ * Adapts MCP connector durability to authenticated Agent Runtime Bridge gRPC calls. Connector
+ * composition constructs these adapters, and the service uses them to claim or commit a tool
+ * result around the external MCP side effect. The module guards the inline-media transport
+ * ceiling, accepts only explicit Bridge acknowledgements, keeps pending media out of stored
+ * responses, and reads committed refs-only results back from Bridge's direct durable facts.
  */
 import { mcpPhaseCompletedLogRecord } from "./logger.js";
 import type { McpConnectorLogger } from "./service.js";
 import { credentials, status } from "@grpc/grpc-js";
-import { grpcStatusCodeName, traceparentClientInterceptor } from "@tetral/ts-observability";
+import { traceparentClientInterceptor } from "@tetral/ts-observability";
 import type {
   ClientUnaryCall,
   CallOptions,
@@ -31,8 +30,6 @@ import type {
   ClaimMcpToolResultResponse,
   CommitMcpToolResultRequest,
   CommitMcpToolResultResponse,
-  McpManifestChangedRequest,
-  McpManifestChangedResponse,
   RelinquishMcpToolResultRequest,
   RelinquishMcpToolResultResponse,
 } from "@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js";
@@ -49,9 +46,6 @@ import { mcpGrpcClientKeepaliveOptions } from "./transport.js";
 import { MCP_CLAIM_RPC_TIMEOUT_MS, MCP_COMMIT_RPC_TIMEOUT_MS } from "./phase-budgets.js";
 
 export { MCP_CLAIM_RPC_TIMEOUT_MS, MCP_COMMIT_RPC_TIMEOUT_MS } from "./phase-budgets.js";
-
-/** Bounds one Bridge manifest-change notification so retry scheduling cannot stall. */
-export const MCP_MANIFEST_CHANGE_RPC_TIMEOUT_MS = 5_000;
 
 const MCP_COMMIT_RETRY_BACKOFF_MS = [100, 300, 1_000] as const;
 
@@ -79,26 +73,6 @@ export function bridgeMcpCommitGrpcChannelOptions(): ChannelOptions {
   };
 }
 
-/** Configures the authenticated Bridge client used to announce a changed MCP manifest. */
-export interface BridgeAPIManifestChangeNotifierOptions {
-  readonly address: string;
-  readonly tokenPath: string;
-  readonly metadataFactory?: (config: ServiceAccountTokenConfig) => Promise<Metadata>;
-  readonly client?: BridgeManifestChangedClient;
-  readonly timeoutMs?: number | undefined;
-  readonly now?: (() => number) | undefined;
-}
-
-/** Describes the generated Bridge manifest-notification call used by the notifier adapter. */
-export interface BridgeManifestChangedClient {
-  mcpManifestChanged(
-    request: McpManifestChangedRequest,
-    metadata: Metadata,
-    options: CallOptions,
-    callback: (error: ServiceError | null, response: McpManifestChangedResponse) => void,
-  ): unknown;
-}
-
 /** Describes the generated Bridge claim and commit calls used by the idempotency adapter. */
 export interface BridgeMcpToolResultClient {
   claimMcpToolResult(
@@ -121,15 +95,6 @@ export interface BridgeMcpToolResultClient {
   ): unknown;
 }
 
-/** Reports a durable manifest acknowledgement or a bounded retry classification. */
-export type BridgeAPIManifestChangeResult =
-  | { readonly ok: true; readonly duplicate: boolean }
-  | { readonly ok: false; readonly retryable: boolean; readonly code: string; readonly message: string; readonly error?: unknown };
-
-type McpManifestChangeResult =
-  | { readonly type: "committed" }
-  | { readonly type: "duplicate" };
-
 type McpToolClaimResult =
   | { readonly type: "acquired"; readonly executor: { readonly mcpServerName: string; readonly toolName: string; readonly inputJson: string } }
   | { readonly type: "already_completed"; readonly resultJson: string }
@@ -150,79 +115,6 @@ class BridgeMcpResultContractError extends Error {
   constructor(operation: string) {
     super(`${operation} returned an invalid result variant`);
     this.name = "BridgeMcpResultContractError";
-  }
-}
-
-/**
- * Sends one authenticated manifest-change notification to Bridge.
- *
- * The connector service owns retry scheduling; this adapter performs one attempt, recognizes
- * committed and duplicate acknowledgements, and marks only token, transport, unavailable, and
- * deadline failures as retryable.
- */
-export class BridgeAPIManifestChangeNotifier {
-  private readonly client: BridgeManifestChangedClient;
-  private readonly metadataFactory: (config: ServiceAccountTokenConfig) => Promise<Metadata>;
-  private readonly timeoutMs: number;
-  private readonly now: () => number;
-
-  constructor(private readonly options: BridgeAPIManifestChangeNotifierOptions) {
-    this.client = options.client ?? new AgentRuntimeBridgeServiceClient(options.address, credentials.createInsecure(), { ...mcpGrpcClientKeepaliveOptions(), interceptors: [traceparentClientInterceptor] });
-    this.metadataFactory = options.metadataFactory ?? buildOutboundBearerMetadata;
-    this.timeoutMs = options.timeoutMs ?? MCP_MANIFEST_CHANGE_RPC_TIMEOUT_MS;
-    this.now = options.now ?? Date.now;
-  }
-
-  beginDrain(deadline: Date): void {
-    drainBridgeCalls(this.client, deadline);
-  }
-  close(): Promise<void> {
-    return closeBridgeCalls(this.client);
-  }
-  async notify(
-    input: McpManifestChangedRequest,
-  ): Promise<BridgeAPIManifestChangeResult> {
-    let metadata: Metadata;
-    try {
-      metadata = await this.metadataFactory({ tokenPath: this.options.tokenPath });
-    } catch (error) {
-      return {
-        ok: false,
-        retryable: true,
-        code: "bridge_token_unavailable",
-        message: "mcp manifest change notification failed",
-        error,
-      };
-    }
-    let response: McpManifestChangedResponse;
-    try {
-      response = await mcpManifestChanged(this.client, input, metadata, {
-        deadline: new Date(this.now() + this.timeoutMs),
-      });
-    } catch (error) {
-      const serviceError = error as Partial<ServiceError>;
-      return {
-        ok: false,
-        retryable: serviceError.code === undefined || serviceError.code === status.UNAVAILABLE || serviceError.code === status.DEADLINE_EXCEEDED,
-        code: serviceError.code === undefined ? "bridge_unavailable" : grpcStatusCodeName(serviceError.code),
-        message: "mcp manifest change notification failed",
-        error,
-      };
-    }
-    try {
-      const result = parseMcpManifestChangeResult(response);
-      return { ok: true, duplicate: result.type === "duplicate" };
-    } catch (error) {
-      if (!(error instanceof BridgeMcpResultContractError)) {
-        throw error;
-      }
-    }
-    return {
-      ok: false,
-      retryable: false,
-      code: "bridge_manifest_change_rejected",
-      message: "mcp manifest change notification rejected",
-    };
   }
 }
 
@@ -661,21 +553,6 @@ function closeBridgeCalls(client: object): Promise<void> {
   return owner.closed;
 }
 
-function mcpManifestChanged(
-  client: BridgeManifestChangedClient,
-  request: McpManifestChangedRequest,
-  metadata: Metadata,
-  options: CallOptions,
-): Promise<McpManifestChangedResponse> {
-  return trackedBridgeCall<McpManifestChangedResponse>(
-    client,
-    "mcpManifestChanged",
-    request,
-    metadata,
-    options,
-  );
-}
-
 function claimMcpToolResult(
   client: BridgeMcpToolResultClient,
   request: ClaimMcpToolResultRequest,
@@ -749,14 +626,6 @@ function relinquishMcpToolResultRequest(key: IdempotencyKey, context: McpIdempot
 
 function localMcpClaimKey(key: IdempotencyKey, context: McpIdempotencyContext): string {
   return `${context.workspaceId}\u0000${context.sessionId}\u0000${context.sessionThreadId}\u0000${key.toolUseEventId}\u0000${context.claimId}`;
-}
-
-function parseMcpManifestChangeResult(response: McpManifestChangedResponse): McpManifestChangeResult {
-  const variantCount = Number(response.committed !== undefined) + Number(response.duplicate !== undefined);
-  if (variantCount !== 1) {
-    throw new BridgeMcpResultContractError("McpManifestChanged");
-  }
-  return response.committed !== undefined ? { type: "committed" } : { type: "duplicate" };
 }
 
 function parseMcpToolClaimResult(response: ClaimMcpToolResultResponse): McpToolClaimResult {

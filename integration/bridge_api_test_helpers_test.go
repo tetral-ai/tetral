@@ -16,7 +16,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/mcpmanifest"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
@@ -621,25 +620,6 @@ func (r *recordingRuntimeTargetResolver) ResolveRuntimeTarget(_ context.Context,
 		return runtimecontrol.Binding{}, r.err
 	}
 	return r.binding, nil
-}
-
-type recordingMCPManifestLister struct {
-	requests []mcpmanifest.ListRequest
-	results  []mcpmanifest.ListResult
-	err      error
-}
-
-func (l *recordingMCPManifestLister) ListMCPTools(_ context.Context, request mcpmanifest.ListRequest) (mcpmanifest.ListResult, error) {
-	l.requests = append(l.requests, request)
-	if l.err != nil {
-		return mcpmanifest.ListResult{}, l.err
-	}
-	if len(l.results) == 0 {
-		return mcpmanifest.ListResult{}, nil
-	}
-	result := l.results[0]
-	l.results = l.results[1:]
-	return result, nil
 }
 
 func bridgeString(value string) *string { return &value }

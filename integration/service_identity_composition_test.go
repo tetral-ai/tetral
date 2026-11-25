@@ -161,10 +161,6 @@ func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 			_, err := client.ResolveTransientAttachment(ctx, &bridgev1.ResolveTransientAttachmentRequest{})
 			return err
 		}},
-		{"MCP manifest", "mcp", func(ctx context.Context) error {
-			_, err := client.McpManifestChanged(ctx, &bridgev1.McpManifestChangedRequest{})
-			return err
-		}},
 	} {
 		t.Run(edge.name, func(t *testing.T) {
 			before := bridgeEntries.Load()
@@ -200,10 +196,6 @@ func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 	}{
 		{"mcp", func(ctx context.Context) error {
 			_, err := client.ResolveTransientAttachment(ctx, &bridgev1.ResolveTransientAttachmentRequest{})
-			return err
-		}},
-		{"provider", func(ctx context.Context) error {
-			_, err := client.McpManifestChanged(ctx, &bridgev1.McpManifestChangedRequest{})
 			return err
 		}},
 	} {
@@ -277,14 +269,14 @@ func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 	}
 	var proof struct {
 		Rows                                            []json.RawMessage
-		DiscoveryEffects, ToolEffects                   int
+		ToolEffects                                     int
 		ProviderCredentialReads, ProviderPoolSelections int
 		Cleanup                                         string
 	}
 	if err := json.Unmarshal(output, &proof); err != nil {
 		t.Fatalf("Bun identity proof decode: %v\n%s", err, output)
 	}
-	if len(proof.Rows) < 30 || proof.DiscoveryEffects != 2 || proof.ToolEffects != 1 || proof.ProviderCredentialReads != 1 || proof.ProviderPoolSelections != 1 || proof.Cleanup != "all receivers stopped" || reviews.Load() < 40 {
+	if len(proof.Rows) < 30 || proof.ToolEffects != 1 || proof.ProviderCredentialReads != 1 || proof.ProviderPoolSelections != 1 || proof.Cleanup != "all receivers stopped" || reviews.Load() < 40 {
 		t.Fatalf("incomplete receiver proof: %s reviews=%d", output, reviews.Load())
 	}
 	goProof, err := json.Marshal(goOutcomes)

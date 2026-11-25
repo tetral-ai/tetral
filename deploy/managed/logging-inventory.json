@@ -332,8 +332,7 @@
         "mcp.failure.kind",
         "durable_write.disposition",
         "timeout.remaining_ms",
-        "mcp.tool_count",
-        "mcp.notification_attempts"
+        "mcp.tool_count"
       ],
       "emission_policy": "Discovery/reconnect/readiness/phase failure and durable claim/commit classifications. Fixed manifest/credential identities and generation facts only; no credential value/tool arguments/result content.",
       "proofs": [
@@ -1044,25 +1043,6 @@
             "workspace.id": "string"
           },
           "level": "ERROR",
-          "log_type": "app"
-        },
-        "runtime_mcp_manifest_update": {
-          "audience": "operators",
-          "fields": {
-            "component": "string",
-            "event.kind": "string",
-            "mcp.manifest.current_generation": "integer",
-            "mcp.manifest.disposition": "string",
-            "mcp.manifest.received_generation": "integer",
-            "mcp.manifest.source": "string",
-            "mcp.server.name": "string",
-            "mcp.tool_catalog.eligible": "boolean",
-            "message": "string",
-            "operation": "string",
-            "session.id": "string",
-            "workspace.id": "string"
-          },
-          "level": "INFO",
           "log_type": "app"
         },
         "runtime_operation_completed": {
@@ -3101,41 +3081,6 @@
             }
           }
         },
-        "bridge.mcp_manifest.tool_omitted": {
-          "level": "WARN",
-          "log_type": "app",
-          "audience": "operators",
-          "fields": {
-            "component": "string",
-            "event.kind": "string",
-            "mcp.omission.reason": "string",
-            "mcp.server.name": "string",
-            "mcp.tool.family": "string",
-            "mcp.tool.name": "string",
-            "operation": "string",
-            "session.id": "string",
-            "workspace.id": "string"
-          }
-        },
-        "bridge.mcp_manifest.transition_committed": {
-          "level": "INFO",
-          "log_type": "app",
-          "audience": "operators",
-          "fields": {
-            "component": "string",
-            "event.kind": "string",
-            "mcp.manifest.diagnostic": "string",
-            "mcp.manifest.generation": "integer",
-            "mcp.manifest.previous_generation": "integer",
-            "mcp.manifest.readiness": "string",
-            "mcp.server.name": "string",
-            "operation": "string",
-            "queue.custody": "string",
-            "runtime.input.continued": "boolean",
-            "session.id": "string",
-            "workspace.id": "string"
-          }
-        },
         "bridge.mcp_result_consumed": {
           "level": "INFO",
           "log_type": "app",
@@ -3573,11 +3518,6 @@
           },
           "errors": {
             "blob_store_close_failed": {
-              "class": "resource_shutdown",
-              "message_safe": "operation failed",
-              "cause": true
-            },
-            "mcp_manifest_channel_close_failed": {
               "class": "resource_shutdown",
               "message_safe": "operation failed",
               "cause": true
@@ -5369,41 +5309,6 @@
     "job-runner": {
       "source": "services/job-runner/observability.json",
       "events": {
-        "bridge.mcp_manifest.tool_omitted": {
-          "level": "WARN",
-          "log_type": "app",
-          "audience": "operators",
-          "fields": {
-            "component": "string",
-            "event.kind": "string",
-            "mcp.omission.reason": "string",
-            "mcp.server.name": "string",
-            "mcp.tool.family": "string",
-            "mcp.tool.name": "string",
-            "operation": "string",
-            "session.id": "string",
-            "workspace.id": "string"
-          }
-        },
-        "bridge.mcp_manifest.transition_committed": {
-          "level": "INFO",
-          "log_type": "app",
-          "audience": "operators",
-          "fields": {
-            "component": "string",
-            "event.kind": "string",
-            "mcp.manifest.diagnostic": "string",
-            "mcp.manifest.generation": "integer",
-            "mcp.manifest.previous_generation": "integer",
-            "mcp.manifest.readiness": "string",
-            "mcp.server.name": "string",
-            "operation": "string",
-            "queue.custody": "string",
-            "runtime.input.continued": "boolean",
-            "session.id": "string",
-            "workspace.id": "string"
-          }
-        },
         "job_runner.acquisition_failed": {
           "level": "WARN",
           "log_type": "app",
@@ -5581,55 +5486,6 @@
             "recovery.resource": "string"
           }
         },
-        "mcp_input_discovery_exhausted": {
-          "level": "ERROR",
-          "log_type": "app",
-          "audience": "operators",
-          "fields": {
-            "error.class": "string",
-            "error.code": "string",
-            "error.message": "string",
-            "error.message_safe": "string",
-            "event.kind": "string",
-            "mcp.failure.kind": "string",
-            "mcp.server.name": "string",
-            "runtime_input.id": "string",
-            "session.id": "string",
-            "workspace.id": "string"
-          },
-          "errors": {
-            "operation_failed": {
-              "class": "operation_failed",
-              "message_safe": "operation failed",
-              "cause": true
-            }
-          }
-        },
-        "mcp_input_discovery_failed": {
-          "level": "ERROR",
-          "log_type": "app",
-          "audience": "operators",
-          "fields": {
-            "attempt": "integer",
-            "error.class": "string",
-            "error.code": "string",
-            "error.message": "string",
-            "error.message_safe": "string",
-            "event.kind": "string",
-            "mcp.failure.kind": "string",
-            "mcp.server.name": "string",
-            "runtime_input.id": "string",
-            "session.id": "string",
-            "workspace.id": "string"
-          },
-          "errors": {
-            "operation_failed": {
-              "class": "operation_failed",
-              "message_safe": "operation failed",
-              "cause": true
-            }
-          }
-        },
         "queue.notification_listener.disconnected": {
           "level": "WARN",
           "log_type": "app",
@@ -5790,21 +5646,6 @@
               "cause": true
             },
             "invalid_runtime_response": {
-              "class": "runtime_placement",
-              "message_safe": "operation failed",
-              "cause": true
-            },
-            "invalid_session_agent_config": {
-              "class": "runtime_placement",
-              "message_safe": "operation failed",
-              "cause": true
-            },
-            "mcp_manifest_discovery_failed": {
-              "class": "runtime_placement",
-              "message_safe": "operation failed",
-              "cause": true
-            },
-            "mcp_manifest_discovery_unavailable": {
               "class": "runtime_placement",
               "message_safe": "operation failed",
               "cause": true
@@ -6005,11 +5846,6 @@
               "cause": true
             },
             "runtime_recovery_authority_lost": {
-              "class": "runtime_placement",
-              "message_safe": "operation failed",
-              "cause": true
-            },
-            "runtime_session_unavailable": {
               "class": "runtime_placement",
               "message_safe": "operation failed",
               "cause": true
@@ -6288,11 +6124,6 @@
               "message_safe": "operation failed",
               "cause": true
             },
-            "mcp_manifest_channel_close_failed": {
-              "class": "resource_shutdown",
-              "message_safe": "operation failed",
-              "cause": true
-            },
             "runtime_command_channels_close_failed": {
               "class": "resource_shutdown",
               "message_safe": "operation failed",
@@ -6474,21 +6305,6 @@
           "level": "INFO",
           "log_type": "app"
         },
-        "mcp_manifest_changed_notified": {
-          "audience": "operators",
-          "fields": {
-            "component": "string",
-            "event.kind": "string",
-            "mcp.manifest_etag": "string",
-            "mcp.notification_duplicate": "boolean",
-            "mcp.server.name": "string",
-            "operation": "string",
-            "session.id": "string",
-            "workspace.id": "string"
-          },
-          "level": "INFO",
-          "log_type": "app"
-        },
         "mcp_manifest_discovery_failed": {
           "audience": "operators",
           "errors": {
@@ -6546,133 +6362,6 @@
             "mcp.tool_count": "integer",
             "operation": "string",
             "session.id": "string",
-            "workspace.id": "string"
-          },
-          "level": "INFO",
-          "log_type": "app"
-        },
-        "mcp_manifest_notify_exhausted": {
-          "audience": "operators",
-          "errors": {
-            "aborted": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "already_exists": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "bridge_token_unavailable": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "bridge_unavailable": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "data_loss": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "deadline_exceeded": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "failed_precondition": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "internal": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "invalid_argument": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "not_found": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "out_of_range": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "permission_denied": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "resource_exhausted": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "unauthenticated": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "unavailable": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "unimplemented": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            },
-            "unknown": {
-              "class": "mcp_manifest_notify_failed",
-              "message_safe": "mcp manifest Bridge notification retries exhausted",
-              "cause": true
-            }
-          },
-          "fields": {
-            "component": "string",
-            "error.class": "string",
-            "error.code": "string",
-            "error.message": "string",
-            "error.message_safe": "string",
-            "event.kind": "string",
-            "mcp.manifest_etag": "string",
-            "mcp.notification_attempts": "integer",
-            "mcp.server.name": "string",
-            "operation": "string",
-            "session.id": "string",
-            "workspace.id": "string"
-          },
-          "level": "ERROR",
-          "log_type": "app"
-        },
-        "mcp_manifest_preparation_completed": {
-          "audience": "operators",
-          "fields": {
-            "attempt": "integer",
-            "component": "string",
-            "duration.ms": "number",
-            "event.kind": "string",
-            "mcp.server.name": "string",
-            "mcp.tool_use_event_id": "string",
-            "operation": "string",
-            "outcome": "string",
-            "phase": "string",
-            "request.id": "string",
-            "session.id": "string",
-            "timeout.elapsed_ms": "number",
-            "timeout.remaining_ms": "number",
             "workspace.id": "string"
           },
           "level": "INFO",
@@ -6795,30 +6484,6 @@
             "workspace.id": "string"
           },
           "level": "INFO",
-          "log_type": "app"
-        },
-        "mcp_tools_list_changed_notify_failed": {
-          "audience": "operators",
-          "errors": {
-            "mcp_connection_failed": {
-              "class": "mcp_connection_failed",
-              "message_safe": "mcp tools/list_changed notify failed",
-              "cause": true
-            }
-          },
-          "fields": {
-            "component": "string",
-            "error.class": "string",
-            "error.code": "string",
-            "error.message": "string",
-            "error.message_safe": "string",
-            "event.kind": "string",
-            "mcp.server.name": "string",
-            "operation": "string",
-            "session.id": "string",
-            "workspace.id": "string"
-          },
-          "level": "ERROR",
           "log_type": "app"
         },
         "mcp_tools_list_changed_refresh_failed": {

@@ -140,41 +140,6 @@
         }
       }
     },
-    "bridge.mcp_manifest.tool_omitted": {
-      "level": "WARN",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "event.kind": "string",
-        "mcp.omission.reason": "string",
-        "mcp.server.name": "string",
-        "mcp.tool.family": "string",
-        "mcp.tool.name": "string",
-        "operation": "string",
-        "session.id": "string",
-        "workspace.id": "string"
-      }
-    },
-    "bridge.mcp_manifest.transition_committed": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "event.kind": "string",
-        "mcp.manifest.diagnostic": "string",
-        "mcp.manifest.generation": "integer",
-        "mcp.manifest.previous_generation": "integer",
-        "mcp.manifest.readiness": "string",
-        "mcp.server.name": "string",
-        "operation": "string",
-        "queue.custody": "string",
-        "runtime.input.continued": "boolean",
-        "session.id": "string",
-        "workspace.id": "string"
-      }
-    },
     "bridge.mcp_result_consumed": {
       "level": "INFO",
       "log_type": "app",
@@ -612,11 +577,6 @@
       },
       "errors": {
         "blob_store_close_failed": {
-          "class": "resource_shutdown",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "mcp_manifest_channel_close_failed": {
           "class": "resource_shutdown",
           "message_safe": "operation failed",
           "cause": true

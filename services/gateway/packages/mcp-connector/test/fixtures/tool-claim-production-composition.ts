@@ -425,7 +425,6 @@ function oauthMcpClient(
 ): McpSDKClient {
 	return new McpSDKClient({serverResolver: fixtureServerResolver,
 		credentialResolver: resolver,
-		onToolsListChanged: async () => undefined,
 		createTransport: ({ token }) => {
 			observeToken(token ?? "");
 			return new OAuthCompositionTransport();

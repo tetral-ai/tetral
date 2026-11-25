@@ -18,7 +18,7 @@ import type { Telemetry } from "@tetral/ts-observability";
  */
 
 import { authenticateMcpCaller, KubernetesTokenReviewClient, validateKubernetesTokenReviewReviewerMaterial } from "./auth.js";
-import { BridgeAPIManifestChangeNotifier, BridgeAPIMcpToolResultIdempotencyStore } from "./bridge-client.js";
+import { BridgeAPIMcpToolResultIdempotencyStore } from "./bridge-client.js";
 import { McpSDKClient } from "./client.js";
 import { loadMcpConnectorConfigFromProcessEnv } from "./config.js";
 import { SQLMcpServerResolver } from "./server-resolver.js";
@@ -27,10 +27,10 @@ import { createMcpConnectorHttpServer } from "./http-server.js";
 import { createJsonLogger, logWorkloadStarted, mcpConnectorDeclarations, recordMcpOAuthRefreshCompleted, startupFailureLogRecord } from "./logger.js";
 import { McpConnectorMetricsRegistry } from "./metrics.js";
 import { createMcpConnectorGrpcServer } from "./server.js";
-import { McpConnectorServiceShell, connectorCause } from "./service.js";
+import { McpConnectorServiceShell } from "./service.js";
 import { createRuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
 import { verifyPostgreSQLReadiness } from "../../schema/src/verify.js";
-import type { McpClient, McpManifestChangeNotifier } from "./service.js";
+import type { McpClient } from "./service.js";
 import type { SchemaSQL } from "../../schema/src/verify.js";
 import type { McpConnectorHttpServer } from "./http-server.js";
 import type { ProcessFailurePhase } from "@tetral/ts-observability";
@@ -52,7 +52,6 @@ export async function runMcpConnectorCommand(options: {
   readonly httpBindAddress?: string | undefined;
   readonly waitForever?: () => Promise<never>;
   readonly client?: McpClient | undefined;
-  readonly manifestChangeNotifier?: McpManifestChangeNotifier | undefined;
   readonly sql?: (SchemaSQL & { readonly close?: (options?: { readonly timeout?: number }) => Promise<void> }) | undefined;
   readonly sqlFactory?: ((options: Bun.SQL.PostgresOrMySQLOptions) => SchemaSQL & { readonly close?: (options?: { readonly timeout?: number }) => Promise<void> }) | undefined;
   readonly schemaVerifier?: ((sql: SchemaSQL) => Promise<void>) | undefined;
@@ -241,11 +240,6 @@ export async function runMcpConnectorCommand(options: {
             ),
         ),
         logger,
-        onConnectionReady: async (input, tools, options) => { await service.handleConnectionReady(input, tools, options); },
-        onToolsListChanged: async (input) => {
-          await service.handleToolsListChangedNotification(input);
-        },
-        toolsListChangedFailureCause: connectorCause,
       });
     if (client instanceof McpSDKClient)
       closes.push({
@@ -266,23 +260,9 @@ export async function runMcpConnectorCommand(options: {
       commitTimeoutMs: config.config.bridgePolicies.commitMcpToolResult,
       relinquishTimeoutMs: config.config.bridgePolicies.relinquishMcpToolResult,
     });
-    const manifestChangeNotifier =
-      options.manifestChangeNotifier ??
-      new BridgeAPIManifestChangeNotifier({
-        address: config.config.bridgeApiGrpcAddress,
-        tokenPath: config.config.bridgeTokenPath,
-        timeoutMs: config.config.bridgePolicies.mcpManifestChanged,
-      });
     closes.push({
       phase: "grpc",
-      close: async () => {
-        await Promise.all([
-          idempotencyStore.close(),
-          ...(manifestChangeNotifier instanceof BridgeAPIManifestChangeNotifier
-            ? [manifestChangeNotifier.close()]
-            : []),
-        ]);
-      },
+      close: () => idempotencyStore.close(),
     });
     service = new McpConnectorServiceShell({
       ready: () => ready,
@@ -295,7 +275,6 @@ export async function runMcpConnectorCommand(options: {
       idempotencyStore,
       executionTimeoutMs: config.config.clientPolicies.executionTimeoutMs,
       activeSessionCount: () => typeof client.connectionCount === "function" ? client.connectionCount() : 0,
-      manifestChangeNotifier,
       authenticator: {
         authenticate: async ({ metadata, method }) =>
           await authenticateMcpCaller({
@@ -306,9 +285,6 @@ export async function runMcpConnectorCommand(options: {
               namespace: config.config.allowedRuntimePod.namespace,
               name: config.config.allowedRuntimePod.serviceAccount,
             },
-            allowedDiscoveryCallers: config.config.allowedDiscoveryCallers.map((caller) => ({
-              namespace: caller.namespace, name: caller.serviceAccount,
-            })),
           }),
       },
     });
@@ -339,8 +315,6 @@ export async function runMcpConnectorCommand(options: {
         const deadline =
           shutdownDeadline ?? new Date(Date.now() + drainTimeoutMs);
         idempotencyStore.beginDrain(deadline);
-        if (manifestChangeNotifier instanceof BridgeAPIManifestChangeNotifier)
-          manifestChangeNotifier.beginDrain(deadline);
         return service.shutdown(deadline, drainDeadline);
       },
     });

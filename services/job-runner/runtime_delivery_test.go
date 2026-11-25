@@ -2,7 +2,6 @@ package jobrunner
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +14,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/mcpmanifest"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
@@ -84,43 +82,6 @@ func TestRuntimeConfigRebuildsPreserveDataBytesWithinCommandFuses(t *testing.T) 
 		t.Fatalf("rebuilt config command does not carry the agent's system prompt as written: %.200s", policyPayload)
 	}
 	assertRuntimeCommandDataPayloadFits(t, policyPayload)
-
-	const toolsPrefix = `[{"name":"search","description":"`
-	const toolsSuffix = `","input_schema":{"type":"object"}}]`
-	toolsJSON := toolsPrefix + strings.Repeat("&", queue.MaxMcpManifestBytes-len(toolsPrefix)-len(toolsSuffix)) + toolsSuffix
-	manifestPayload, err := mcpmanifest.CommandPayload("default", "sesn_manifest_fuse", "github", mcpmanifest.Row{
-		ToolsJSON:    sql.NullString{String: toolsJSON, Valid: true},
-		ManifestETag: sql.NullString{String: "etag_manifest_fuse", Valid: true},
-		Generation:   1,
-		Readiness:    mcpmanifest.ReadinessReady,
-	})
-	if err != nil {
-		t.Fatalf("marshal rebuilt manifest: %v", err)
-	}
-	assertRuntimeCommandDataPayloadFits(t, manifestPayload)
-}
-
-func TestRuntimeMCPManifestCommandCarriesNoToolPolicyKeys(t *testing.T) {
-	payload, err := mcpmanifest.CommandPayload("default", "sesn_manifest_policy", "github", mcpmanifest.Row{
-		ToolsJSON:    sql.NullString{String: `[{"name":"github_search","description":"Search GitHub","input_schema":{"type":"object"}}]`, Valid: true},
-		ManifestETag: sql.NullString{String: "etag_manifest_policy", Valid: true},
-		Generation:   3,
-		Readiness:    mcpmanifest.ReadinessReady,
-	})
-	if err != nil {
-		t.Fatalf("build MCP manifest command: %v", err)
-	}
-	var envelope struct {
-		Manifest map[string]json.RawMessage `json:"mcp_manifest"`
-	}
-	if err := json.Unmarshal([]byte(payload), &envelope); err != nil {
-		t.Fatalf("decode MCP manifest command: %v", err)
-	}
-	for _, forbidden := range []string{"default_config", "configs"} {
-		if _, exists := envelope.Manifest[forbidden]; exists {
-			t.Fatalf("MCP manifest command carries policy key %q: %s", forbidden, payload)
-		}
-	}
 }
 
 func assertRuntimeCommandDataPayloadFits(t *testing.T, payload string) {

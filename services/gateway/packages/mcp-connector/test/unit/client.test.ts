@@ -25,7 +25,7 @@ type RecordingSDKTool = Awaited<ReturnType<SDKClientLike["listTools"]>>["tools"]
 describe("McpSDKClient", () => {
   test("cached SDK factory receives routing scope without execution observer or input retention", async () => {
     const sdk=new RecordingSDKClient();let created:unknown;
-    const client=new McpSDKClient({serverResolver:fixtureServerResolver,credentialResolver:new RotatingCredentialResolver(["token-a"]),onToolsListChanged:async()=>undefined,createClient:identity=>{created=identity;return sdk;},createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
+    const client=new McpSDKClient({serverResolver:fixtureServerResolver,credentialResolver:new RotatingCredentialResolver(["token-a"]),createClient:identity=>{created=identity;return sdk;},createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
     await client.callTool({...validIdentity(),sessionThreadId:"thrd_1",toolName:"create_issue",input:{body:"INPUT_RETENTION_SENTINEL"}},{executionObservation:()=>({claimId:"claim_1",toolUseEventId:"tool_1",elapsedMs:1,remainingMs:10})});
     expect(created).toEqual(validIdentity());expect(Object.keys(created as object).sort()).toEqual(["mcpServerName","sessionId","workspaceId"]);expect(Object.isFrozen(created)).toBe(true);await client.closeAll();
   });
@@ -34,7 +34,7 @@ describe("McpSDKClient", () => {
     const sdk = new RecordingSDKClient();
     const initialize = deferred<void>();
     sdk.connectGate = initialize.promise;
-    const client = new McpSDKClient({serverResolver: fixtureServerResolver,credentialResolver:new RotatingCredentialResolver(["token-a"]),onToolsListChanged:async()=>undefined,createClient:()=>sdk,createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
+    const client = new McpSDKClient({serverResolver: fixtureServerResolver,credentialResolver:new RotatingCredentialResolver(["token-a"]),createClient:()=>sdk,createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
     const listing = client.listTools(validIdentity());
     void listing.catch(()=>undefined);
     while (sdk.connects === 0) await Promise.resolve();
@@ -56,7 +56,7 @@ describe("McpSDKClient", () => {
     const sdk = new RecordingSDKClient();
     const call = deferred<void>();
     sdk.callToolGate = call.promise;
-    const client = new McpSDKClient({serverResolver: fixtureServerResolver,credentialResolver:new RotatingCredentialResolver(["token-a"]),onToolsListChanged:async()=>undefined,createClient:()=>sdk,createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
+    const client = new McpSDKClient({serverResolver: fixtureServerResolver,credentialResolver:new RotatingCredentialResolver(["token-a"]),createClient:()=>sdk,createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
     const result = client.callTool({...validIdentity(),sessionThreadId:"thrd_1",toolName:"create_issue",input:{}});
     void result.catch(()=>undefined);
     while (sdk.callToolOptions.length === 0) await Promise.resolve();
@@ -103,7 +103,7 @@ describe("McpSDKClient", () => {
   });
 
   test("tools/list_changed failure logs carry shared correlation fields", () => {
-    for (const failure of ["refresh_failed", "notify_failed"] as const) {
+    for (const failure of ["refresh_failed"] as const) {
       const expected = {
         event: `mcp_tools_list_changed_${failure}`,
         "event.kind": `mcp_tools_list_changed_${failure}`,
@@ -156,7 +156,6 @@ describe("McpSDKClient", () => {
       sdk.callToolError = tc.error;
       const client = new McpSDKClient({serverResolver: fixtureServerResolver,
         credentialResolver: new RotatingCredentialResolver(["token-a"]),
-        onToolsListChanged: async () => undefined,
         createClient: () => sdk,
         createTransport: (input) => input,
         setTimer: fakeSetTimer,
@@ -234,7 +233,6 @@ describe("McpSDKClient", () => {
     const clients: RecordingSDKClient[] = [];
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: new RotatingCredentialResolver(["token-a"]),
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         sdk.callToolGate = callGate.promise;
@@ -296,7 +294,6 @@ describe("McpSDKClient", () => {
     const clients: RecordingSDKClient[] = [];
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: credentials,
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         clients.push(sdk);
@@ -323,7 +320,6 @@ describe("McpSDKClient", () => {
     const transports: Array<{ readonly url: URL; readonly token?: string | undefined; readonly requestHeaders?: Readonly<Record<string, string>> | undefined }> = [];
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: credentials,
-      onToolsListChanged: async () => undefined,
       createClient: () => new RecordingSDKClient(),
       createTransport: (input) => {
         transports.push(input);
@@ -347,7 +343,6 @@ describe("McpSDKClient", () => {
     const clients: RecordingSDKClient[] = [];
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: new RotatingCredentialResolver(["token-a"]),
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         sdk.tools = [
@@ -375,7 +370,6 @@ describe("McpSDKClient", () => {
     const clients: RecordingSDKClient[] = [];
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: credentials,
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         clients.push(sdk);
@@ -400,7 +394,6 @@ describe("McpSDKClient", () => {
     const clients: RecordingSDKClient[] = [];
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: new RotatingCredentialResolver(["token-a"]),
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         sdk.connectGate = connectGate.promise;
@@ -427,7 +420,6 @@ describe("McpSDKClient", () => {
     const clients: RecordingSDKClient[] = [];
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: new RotatingCredentialResolver(["token-a"]),
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         if (clients.length === 0) {
@@ -453,7 +445,6 @@ describe("McpSDKClient", () => {
         resolve: async () => ({ ok: false, error: "credential_required" }),
         refresh: async () => ({ ok: false, error: "credential_required" }),
       },
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         throw new Error("network should not be reached");
       },
@@ -490,7 +481,6 @@ describe("McpSDKClient", () => {
           return { ok: false as const, error: "refresh_unavailable" as const, cause: new Error("credential write unavailable") };
         },
       },
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         sdk.callToolError = new StreamableHTTPError(401, "HTTP 401");
@@ -523,7 +513,6 @@ describe("McpSDKClient", () => {
     } as unknown as McpCredentialResolver;
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: resolver,
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         throw new Error("network should not be reached");
       },
@@ -546,7 +535,6 @@ describe("McpSDKClient", () => {
     const clients: RecordingSDKClient[] = [];
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: credentials,
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         if (clients.length === 0) {
@@ -584,7 +572,6 @@ describe("McpSDKClient", () => {
     let clientCount = 0;
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: credentials,
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         if (clientCount === 0) {
@@ -625,7 +612,6 @@ describe("McpSDKClient", () => {
         },
         refresh: async () => ({ ok: false as const, error: "refresh_failed" as const }),
       },
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         clients.push(sdk);
@@ -651,7 +637,6 @@ describe("McpSDKClient", () => {
         resolve: async () => ({ ok: true, mode: "bearer", token: "token-b", tokenHash: "token-b", vaultId: "vlt_1", credentialId: "cred_1", refreshTriggered: true }),
         refresh: async () => ({ ok: false, error: "refresh_failed" }),
       },
-      onToolsListChanged: async () => undefined,
       createClient: () => new RecordingSDKClient(),
       createTransport: (input) => input,
       setTimer: fakeSetTimer,
@@ -674,7 +659,6 @@ describe("McpSDKClient", () => {
         resolve: async () => ({ ok: true, mode: "bearer", token: "already-rotated", tokenHash: "already-rotated", vaultId: "vlt_1", credentialId: "cred_1" }),
         refresh: async () => ({ ok: false, error: "refresh_failed" }),
       },
-      onToolsListChanged: async () => undefined,
       createClient: () => new RecordingSDKClient(),
       createTransport: (input) => input,
       setTimer: fakeSetTimer,
@@ -697,7 +681,6 @@ describe("McpSDKClient", () => {
         resolve: async () => ({ ok: false, error: "refresh_failed" }),
         refresh: async () => ({ ok: false, error: "refresh_failed" }),
       },
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         throw new Error("network should not be reached");
       },
@@ -720,7 +703,6 @@ describe("McpSDKClient", () => {
     const credentials = new RotatingCredentialResolver(["token-a"], ["token-b"]);
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: credentials,
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         if (credentials.refreshes === 0) {
@@ -748,7 +730,6 @@ describe("McpSDKClient", () => {
     const credentials = new RotatingCredentialResolver(["token-a"], ["token-b"]);
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: credentials,
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         sdk.callToolError = new StreamableHTTPError(401, "HTTP 401");
@@ -774,7 +755,6 @@ describe("McpSDKClient", () => {
         resolve: async () => ({ ok: true, mode: "bearer", token: "token-a", tokenHash: "token-a", vaultId: "vlt_1", credentialId: "cred_1" }),
         refresh: async () => ({ ok: false, error: "refresh_failed" }),
       },
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         sdk.callToolError = new StreamableHTTPError(401, "HTTP 401");
@@ -798,7 +778,6 @@ describe("McpSDKClient", () => {
     const clients: RecordingSDKClient[] = [];
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: new RotatingCredentialResolver(["token-a"]),
-      onToolsListChanged: async () => undefined,
       createClient: () => {
         const sdk = new RecordingSDKClient();
         clients.push(sdk);
@@ -829,7 +808,6 @@ describe("McpSDKClient", () => {
     sdk.callToolError = Object.assign(new Error("request timed out"), { code: ErrorCode.RequestTimeout });
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: new RotatingCredentialResolver(["token-a"]),
-      onToolsListChanged: async () => undefined,
       createClient: () => sdk,
       createTransport: (input) => input,
       callTimeoutMs: 1234,
@@ -853,7 +831,6 @@ describe("McpSDKClient", () => {
         resolve: async () => await new Promise<never>(() => undefined),
         refresh: async () => ({ ok: false, error: "refresh_failed" }),
       },
-      onToolsListChanged: async () => undefined,
       createClient: () => sdk,
       createTransport: (input) => input,
       credentialTimeoutMs: 1,
@@ -874,7 +851,6 @@ describe("McpSDKClient", () => {
     sdk.connectGate = new Promise<void>(() => undefined);
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: new RotatingCredentialResolver(["token-a"]),
-      onToolsListChanged: async () => undefined,
       createClient: () => sdk,
       createTransport: (input) => input,
       connectTimeoutMs: 1,
@@ -899,7 +875,6 @@ describe("McpSDKClient", () => {
     const credentials = new RotatingCredentialResolver(["token-a"], ["token-b"]);
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: credentials,
-      onToolsListChanged: async () => undefined,
       createClient: () => sdk,
       createTransport: (input) => input,
       setTimer: fakeSetTimer,
@@ -979,7 +954,7 @@ function controlledTimer() {
 
 test("composite identity separates every Session/Workspace/Server/Vault/credential/token dimension",async()=>{
  const clients:RecordingSDKClient[]=[];let material={ok:true as const,mode:"bearer" as const,token:"shared-token",tokenHash:"shared-token-hash",vaultId:"v1",credentialId:"c1"};
- const client=new McpSDKClient({serverResolver:fixtureServerResolver,credentialResolver:{async resolve(){return material;},async refresh(){throw new Error("Unexpected refresh");}},onToolsListChanged:async()=>undefined,createClient:()=>{const sdk=new RecordingSDKClient();clients.push(sdk);return sdk;},createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
+ const client=new McpSDKClient({serverResolver:fixtureServerResolver,credentialResolver:{async resolve(){return material;},async refresh(){throw new Error("Unexpected refresh");}},createClient:()=>{const sdk=new RecordingSDKClient();clients.push(sdk);return sdk;},createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
  try{
   await client.listTools(validIdentity());await client.callTool({...validIdentity(),sessionThreadId:"t",toolName:"create_issue",input:{}});expect(clients).toHaveLength(1);expect(clients[0]!.listToolsOptions).toHaveLength(1);
   for(const identity of [{...validIdentity(),workspaceId:"w2"},{...validIdentity(),sessionId:"s2"},{...validIdentity(),mcpServerName:"slack"}])await client.listTools(identity);
@@ -989,27 +964,27 @@ test("composite identity separates every Session/Workspace/Server/Vault/credenti
 });
 
 test("cache key framing cannot collide when identity fields contain delimiter characters",async()=>{
- let initialized=0;const client=new McpSDKClient({serverResolver:fixtureServerResolver,credentialResolver:new RotatingCredentialResolver(["A"]),onToolsListChanged:async()=>undefined,createClient:()=>{initialized++;return new RecordingSDKClient();},createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
+ let initialized=0;const client=new McpSDKClient({serverResolver:fixtureServerResolver,credentialResolver:new RotatingCredentialResolver(["A"]),createClient:()=>{initialized++;return new RecordingSDKClient();},createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
  try{await client.listTools({...validIdentity(),workspaceId:"w\0s",sessionId:"t"});await client.listTools({...validIdentity(),workspaceId:"w",sessionId:"s\0t"});expect(initialized).toBe(2);expect(client.connectionCount()).toBe(2);}finally{await client.closeAll();}
 });
 
 test("virtual 29-minute reuse resets idle expiry; old 30-minute callback cannot evict and expiry 30 minutes after success closes",async()=>{
  let clock=0,sequence=0;const active=new Map<number,{callback:()=>void;due:number}>();const sdk=new RecordingSDKClient();
- const client=new McpSDKClient({serverResolver:fixtureServerResolver,credentialResolver:new RotatingCredentialResolver(["A"]),onToolsListChanged:async()=>undefined,createClient:()=>sdk,createTransport:input=>input,setTimer:(callback,ms)=>{expect(ms).toBe(1800000);const id=++sequence;active.set(id,{callback,due:clock+ms});return id as unknown as ReturnType<typeof setTimeout>;},clearTimer:timer=>{active.delete(timer as unknown as number);}});
+ const client=new McpSDKClient({serverResolver:fixtureServerResolver,credentialResolver:new RotatingCredentialResolver(["A"]),createClient:()=>sdk,createTransport:input=>input,setTimer:(callback,ms)=>{expect(ms).toBe(1800000);const id=++sequence;active.set(id,{callback,due:clock+ms});return id as unknown as ReturnType<typeof setTimeout>;},clearTimer:timer=>{active.delete(timer as unknown as number);}});
  const advance=async(ms:number)=>{clock=ms;for(const [id,timer]of [...active])if(timer.due<=clock){active.delete(id);timer.callback();}await flushMicrotasks(10);};
  try{await client.callTool({...validIdentity(),sessionThreadId:"t",toolName:"create_issue",input:{}});await advance(29*60000);await client.callTool({...validIdentity(),sessionThreadId:"t",toolName:"create_issue",input:{}});await advance(30*60000);expect(client.connectionCount()).toBe(1);expect(sdk.closeCount).toBe(0);await advance(59*60000-1);expect(sdk.closeCount).toBe(0);await advance(59*60000);expect(client.connectionCount()).toBe(0);expect(sdk.closeCount).toBe(1);expect(active.size).toBe(0);}finally{await client.closeAll();}
 });
 
 test("caller cancelled during endpoint retirement never becomes a new pending owner",async()=>{
  let adapter="github";const clients:RecordingSDKClient[]=[];const connect=deferred<void>(),close=deferred<void>(),closing=deferred<void>();
- const client=new McpSDKClient({serverResolver:{async resolve(input){return registeredServer(adapter,input.mcpServerName);}},credentialResolver:new RotatingCredentialResolver(["A"]),onToolsListChanged:async()=>undefined,createClient:()=>{const sdk=new RecordingSDKClient();if(clients.length===0){sdk.connectGate=connect.promise;sdk.close=async()=>{sdk.closeCount++;closing.resolve();await close.promise;};}clients.push(sdk);return sdk;},createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
+ const client=new McpSDKClient({serverResolver:{async resolve(input){return registeredServer(adapter,input.mcpServerName);}},credentialResolver:new RotatingCredentialResolver(["A"]),createClient:()=>{const sdk=new RecordingSDKClient();if(clients.length===0){sdk.connectGate=connect.promise;sdk.close=async()=>{sdk.closeCount++;closing.resolve();await close.promise;};}clients.push(sdk);return sdk;},createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
  const first=client.listTools(validIdentity());void first.catch(()=>undefined);while(clients[0]?.connects!==1)await Promise.resolve();adapter="slack";const cancelled=new AbortController();const second=client.listTools(validIdentity(),{signal:cancelled.signal});void second.catch(()=>undefined);
  await closing.promise;cancelled.abort(new Error("cancelled during retirement"));await expect(second).rejects.toThrow("cancelled during retirement");connect.resolve();close.resolve();await first.catch(()=>undefined);await Promise.resolve();await Promise.resolve();expect(clients).toHaveLength(1);expect(client.pendingWaiterCount()).toBe(0);await client.listTools(validIdentity());expect(clients).toHaveLength(2);await client.closeAll();
 });
 
 test("retargeted installed Server retires the same composite key and binds credential/transport endpoint together",async()=>{
  let adapter="github";const clients:RecordingSDKClient[]=[];const selected:string[]=[];const transports:string[]=[];
- const client=new McpSDKClient({serverResolver:{async resolve(input){return registeredServer(adapter,input.mcpServerName);}},credentialResolver:{async resolve(input){selected.push(input.resolvedServer.endpoint);return {ok:true,mode:"bearer",token:"A",tokenHash:"A",vaultId:"v",credentialId:"c"};},async refresh(){throw new Error("Unexpected refresh");}},onToolsListChanged:async()=>undefined,createClient:()=>{const sdk=new RecordingSDKClient();clients.push(sdk);return sdk;},createTransport:input=>{transports.push(input.url.href);return input;},setTimer:fakeSetTimer,clearTimer:()=>undefined});
+ const client=new McpSDKClient({serverResolver:{async resolve(input){return registeredServer(adapter,input.mcpServerName);}},credentialResolver:{async resolve(input){selected.push(input.resolvedServer.endpoint);return {ok:true,mode:"bearer",token:"A",tokenHash:"A",vaultId:"v",credentialId:"c"};},async refresh(){throw new Error("Unexpected refresh");}},createClient:()=>{const sdk=new RecordingSDKClient();clients.push(sdk);return sdk;},createTransport:input=>{transports.push(input.url.href);return input;},setTimer:fakeSetTimer,clearTimer:()=>undefined});
  try{await client.listTools({...validIdentity(),mcpServerName:"configured-server"});adapter="slack";await client.listTools({...validIdentity(),mcpServerName:"configured-server"});expect(selected).toEqual(["https://api.githubcopilot.com/mcp/","https://mcp.slack.com/mcp"]);expect(transports).toEqual(selected);expect(clients).toHaveLength(2);expect(clients[0]!.closeCount).toBe(1);expect(client.connectionCount()).toBe(1);}finally{await client.closeAll();}
 });
 

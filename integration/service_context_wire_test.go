@@ -39,21 +39,6 @@ type bridgeLoadContextIdle struct {
 	StopReason string `json:"stopReason"`
 }
 
-type bridgeLoadContextMCPManifest struct {
-	MCPServerName      string                     `json:"mcpServerName"`
-	ManifestETag       string                     `json:"manifestETag,omitempty"`
-	ManifestGeneration int64                      `json:"manifestGeneration"`
-	Readiness          string                     `json:"readiness"`
-	Diagnostic         *string                    `json:"diagnostic"`
-	Tools              []bridgeLoadContextMCPTool `json:"tools"`
-}
-
-type bridgeLoadContextMCPTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"inputSchema"`
-}
-
 type bridgeLoadContextPayload struct {
 	Messages              []bridgeRuntimeContextEntry          `json:"messages"`
 	CurrentRequestMessage *bridgeRuntimeCurrentRequestMessage  `json:"currentRequestMessage"`
@@ -61,7 +46,6 @@ type bridgeLoadContextPayload struct {
 	ThreadContextPrefix   *bridgeLoadContextThreadPrefix       `json:"threadContextPrefix"`
 	Thread                bridgeLoadContextThread              `json:"thread"`
 	RuntimeConfig         bridgeLoadContextRuntimeConfig       `json:"runtimeConfig"`
-	MCPManifests          []bridgeLoadContextMCPManifest       `json:"mcpManifests"`
 	PendingToolUses       []bridgeLoadContextPendingTool       `json:"pendingToolUses"`
 	PendingAttachments    []bridgeLoadContextPendingAttachment `json:"pendingAttachments"`
 	PendingAgentMail      []bridgeLoadContextAgentMail         `json:"pendingAgentMail"`
