@@ -707,12 +707,8 @@ func (s *Service) UpdateResource(ctx context.Context, ws workspace.ID, sessionID
 		if storedSession.Status == StatusTerminated {
 			return &ConflictError{Message: "session is terminated", InvalidRequest: true}
 		}
-		current, err := tx.GetResource(ctx, sessionID, resourceID)
-		if err != nil {
+		if _, err := tx.GetResource(ctx, sessionID, resourceID); err != nil {
 			return err
-		}
-		if current.Type != ResourceTypeGitHubRepository {
-			return &ValidationError{Message: "only github_repository authorization_token can be updated"}
 		}
 		if s.encryptor == nil {
 			return fmt.Errorf("session resource encryptor is required")
