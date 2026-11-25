@@ -23,7 +23,7 @@ as the request scope. Every query is keyed on that `workspace_id`, and
 workspace never reads another's rows.
 
 This service owns no durable tables. It reads five tables, writes nothing, and
-never calls Runtime Pod, Bridge, Gateway, or Sandbox Service. PostgreSQL is its authoritative dependency. Optional Core NATS subscriptions
+never calls Runtime Pod, Bridge, or Gateway. PostgreSQL is its authoritative dependency. Optional Core NATS subscriptions
 carry best-effort Session previews; no NATS payload is persisted. It does not admit events, consume queue jobs, execute
 tools, or drive Runtime — event admission (`POST /events`) and the runtime
 writers that stamp `processed_at` and append change rows all live outside this

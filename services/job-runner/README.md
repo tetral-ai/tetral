@@ -55,8 +55,7 @@ records carry `service.name` `job-runner`, the acquisition and delivery-attempt 
 use the `job_runner.` prefix, and transaction labels use `jobrunner.*`. Runtime
 and MCP outbound calls use projected internal gRPC audience credentials.
 Kubernetes visibility uses its separate Kubernetes API audience credential.
-Runner receives Blob credentials for Session cleanup and no Sandbox provider
-credentials.
+Runner receives Blob credentials for Session cleanup.
 
 ## Acquisition
 
@@ -269,8 +268,7 @@ lost residency row and preserves the accepted retry facts, and an interrupted-th
 lost scope, which settles quietly as `end_turn` with no error because the
 user's own processed `user.interrupt` (the thread's highest-sequence committed
 input) is the durable proof the stop was requested; the retry budget resets;
-only then is the stale Runtime binding released. Sandbox lifecycle is
-independent of Runtime Pod loss. Provider text is never reconstructed
+only then is the stale Runtime binding released. Provider text is never reconstructed
 — only ledgers are repaired.
 
 For each closed request whose Thread is not interrupt-owned, repair then
@@ -293,9 +291,9 @@ admitted reasoning counters are unchanged.
 ### Cleanup order (hot Runtime state only)
 
 1. Runtime Pod accepts `CleanupSession` and clears its hot state (or is proven gone), proving no active run can still resolve a wait;
-2. durable `approval` waits and their recoverable Sandbox execution records remain for a later confirmation; other `pending` external waits and unowned Sandbox executions expire by terminal projection;
+2. durable `approval` waits remain for a later confirmation;
 3. the binding's delivering inputs go back to Queue with their jobs and its accepted ones stay as they are, because the Runtime accepts the cleanup only while it holds no accepted input; when the pod is proven gone, its inputs go back as pod-loss repair hands them back; then the Runtime binding and `session_runtime_status` finalize after those settlements are durable;
-4. durable `session_threads`, `session_events`, `session_messages`, Sandbox bindings, and provider resources are never deleted by TTL cleanup.
+4. durable `session_threads`, `session_events` and `session_messages` are never deleted by TTL cleanup.
 
 **The tree fence.** The cleanup alarm is a hint and may be stale (armed while
 children still run); the **claim** carries the proof. Inside the claim
@@ -311,21 +309,12 @@ finalize would strand `cleanup_job_id` set on a past-due row forever. The
 pod-side eviction refusal (`session_busy` while any run slot is active or any
 thread's accepted-input queue is non-empty) remains the final authority.
 
-**Delete exception.** The Session-delete transaction is the producer of the
-durable `sandbox_release` operation. The `session_delete_cleanup` branch clears
-hot Runtime custody, joins that release operation idempotently, and waits for
-Sandbox Service and Sandbox Queue custody to close, then deletes the Session's
-image store attachments (`imagestore.DeleteSession`: every row, and the bytes no
-other Session's row and no upload entry names; a failure retries the job with
-`attachment_cleanup_failed`), and then the private Sandbox rows. Job Runner
-never performs the provider call. The serving
-`job_runner` role can lock and schedule cleanup of output-capture operations and
-retire their private operation/blob rows after release and Queue custody close.
-It cannot create captures. Staged captures first retain one durable Sandbox
-cleanup job; adopted or cleaned receipts can retire without another provider
-call. The installed-role regression in
-[runtime_output_capture_role_test.go](runtime_output_capture_role_test.go) checks
-these phases, missing-grant rollback and workspace isolation.
+**Delete exception.** The `session_delete_cleanup` branch clears hot Runtime
+custody, then deletes the Session's image store attachments
+(`imagestore.DeleteSession`: every row, and the bytes no other Session's row and
+no upload entry names; a failure retries the job with
+`attachment_cleanup_failed`), and then the Session's `session_background_tasks`
+rows.
 
 ## Delivery and custody
 

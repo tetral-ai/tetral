@@ -16,22 +16,23 @@ Scaling agents for everyone
 
 Tetral is an open-source platform for scaling AI agents. The agent loop runs
 as a first-class cloud runtime on your own Kubernetes — sessions are durable
-resources that sleep when idle, wake on input, and keep going through sandbox
-and pod restarts — behind an Anthropic-compatible API. Cost follows active
+resources that sleep when idle, wake on input, and keep going through
+runtime-pod restarts — behind an Anthropic-compatible API. Cost follows active
 compute.
 
 Tetral scales agents with:
 
 - **A cloud-native runtime**: the agent loop is scheduled by Kubernetes;
-  sessions sleep and wake; settlement is durable and replay-safe; sandbox
-  loss and runtime-pod loss are recovered conditions, handled by design.
-- **Disposable sandboxes**: every session gets its own sandbox as an
-  execution surface — created on demand, stopped when idle, archived and
-  cleaned up on schedule.
+  sessions sleep and wake; settlement is durable and replay-safe;
+  runtime-pod loss is a recovered condition, handled by design.
+- **Computers as the execution surface**: a session's tools run on its
+  computers — machines running the Tetral CLI, requested from your own
+  Controller or connected directly — while the agent loop stays in the cloud
+  runtime.
 - **One database**: sessions, full event history, queues, memory,
   credentials — everything durable lives in PostgreSQL. One system to
   operate and back up, and the complete audit trail is a SQL query.
-- **Single-version releases**: one git tag, four images, and one Helm chart
+- **Single-version releases**: one git tag, three images, and one Helm chart
   carry the same platform version.
 
 Tetral is compatible and complete:
@@ -44,13 +45,11 @@ Tetral is compatible and complete:
 - **Bring your own model**: request lowering, stream raising, and the model
   catalog live in one gateway package — adding a model or provider is a
   catalog-and-lowering change.
-- **A full agent toolbelt**: per-session sandboxes, file resources, skills,
+- **A full agent toolbelt**: per-session computers, file resources, skills,
   memory, MCP connectors, web search and fetch, and credential-injecting
-  Git — sandboxes never hold repository credentials.
+  Git — computers never hold repository credentials.
 - **Storage you choose**: one S3-compatible configuration surface across
   Cloudflare R2, AWS S3, MinIO, and B2.
-- **Sandboxes you choose**: sandbox providers sit behind a narrow driver
-  seam (Daytona today).
 
 ## Getting Started
 
@@ -70,8 +69,6 @@ version. Prerequisites:
   separate administrative connection used only by the one-shot database
   preparation and Auth policy import commands.
 - An S3-compatible bucket reached over verified HTTPS.
-- A credential for a Daytona Tier 3 or higher account for the current Sandbox
-  provider implementation.
 - [cert-manager](deploy/cert-manager/README.md) only for the hardened
   profile's native-certificate automation.
 

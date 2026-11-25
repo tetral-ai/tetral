@@ -16,11 +16,7 @@ discovers sessions, across all workspaces, that have sat idle past their
 cleanup deadline, and enqueues one `cleanup_session` queue job per due
 session. It **produces** cleanup work and never **executes** it —
 releasing hot Runtime Pod state belongs to Job Runner (`services/job-runner`,
-`runtime_session_cleanup.go`). TTL cleanup does not stop, archive, or delete a
-Sandbox. Provider-native auto-stop, auto-archive, and auto-delete continue on
-their own lifecycle; a later Sandbox tool inspects and normalizes the provider
-resource before execution. Session deletion owns the durable Sandbox release
-request. Every process is a fresh CronJob invocation; the only state carried
+`runtime_session_cleanup.go`). Every process is a fresh CronJob invocation; the only state carried
 between ticks is the durable scheduling cursor row described below.
 Discovery and retention are the only cross-workspace work and each goes
 through a Cleanup-only database function; every claim, enqueue and
@@ -59,9 +55,7 @@ terminal Session is the exception: the shared termination owner
 (`runtimecontrol.SettleRuntimeTerminationTx`, used by Bridge and Job Runner)
 closes its residency row to `idle`, clears every cleanup marker, and retains
 the binding identity only for closeout replay. Any already-issued cleanup job
-then converges through the stale-job path and cannot target the Runtime. Sandbox
-auto-stop/auto-archive/auto-delete timing and the 30-day retention floor in
-`services/sandbox/config.go` are independent of this TTL.
+then converges through the stale-job path and cannot target the Runtime.
 
 ### Scheduling cursor and election
 
@@ -320,8 +314,8 @@ taken under its runtime arbitration lock and re-guarded against the same
 predicate before enqueue (`markCleanupEnqueuedTx` returns `false` → no job);
 the queue job is deduped by the minted `cleanup_job_id`; marker and job commit
 together; every cursor write carries the owned generation; every attempted key
-is checkpointed. It never calls Runtime Pod, Bridge, Sandbox Service, or the
-sandbox provider, and never touches durable history (`session_threads`,
+is checkpointed. It never calls Runtime Pod or Bridge, and never touches
+durable history (`session_threads`,
 `session_events`, `session_messages`).
 Conformance: `TestSchedulingPhaseClaimsDueSessionsAcrossWorkspaces`,
 `TestSchedulingClaimStampsDatabaseTimeAfterSessionArbitration`,
@@ -458,9 +452,8 @@ target Runtime Pod, and the role-blind tree fence at **both** claim and
 finalize; a stale job (new input, changed binding, tombstoned session) is
 ACKed with no side effects; finalize nulls `binding_id` **and**
 `cleanup_after` together so the due predicate stops matching. A replacement
-executor must keep the finalize-time busy reschedule (never a bare ACK). This
-executor does not change Sandbox provider state; Session deletion uses its
-separate cleanup kind and durable Sandbox release operation.
+executor must keep the finalize-time busy reschedule (never a bare ACK).
+Session deletion uses its separate cleanup kind.
 Conformance (`integration/runtime_session_cleanup_test.go`):
 `TestPostgreSQLRuntimeDeliveryStoreCleanupSessionReschedulesWhileChildRuns`,
 `...ReschedulesWhenChildStartsBeforeFinalize`,

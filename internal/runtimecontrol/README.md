@@ -78,12 +78,10 @@ a turn end cancels it, a running report the Runtime never committed gets its
 task's one `tool.cancel`, and the call is consumed by that result, so a later
 preparation or report neither sends the command nor delivers it again. A
 background command whose result the Runtime committed is not an orphan of the
-termination and keeps running. The same inbox writer, `TaskNotificationInboxTx`, serves Sandbox
-background commands. Settling a call issues its
+termination and keeps running. Settling a call issues its
 refs-only wake notice in the settling transaction through
 [`resultnotify`](resultnotify), a leaf package that imports only the database
-client, so the Sandbox writers that `runtimecontrol` itself imports can issue
-the same notice.
+client, so every settling writer can import it.
 
 Tool closeout writes and reads the scalar Tool relation of `session_events`.
 The termination and shared terminal result writers set `tool_use_event_id` to

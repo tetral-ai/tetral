@@ -8,7 +8,7 @@ request, writes durable rows, and returns — it executes nothing. Every request
 arrives already authenticated: the edge called `auth`, stripped the raw
 API key or Bearer token, and injected a signed internal principal; this service verifies that
 principal and takes workspace authority from it alone. When admitted work needs
-Sandbox lifecycle work, an environment build or cleanup, the service writes a
+Runtime delivery or cleanup, the service writes a
 Queue job in the same transaction as the business rows. Computer preparation
 instead writes a connection instruction and notifies the connection owner;
 Drive commits publish their durable sequence through a database notification. The HTTP layer lives in
@@ -45,10 +45,9 @@ deployment validation.
 
 ### Boot requirements
 
-Booting requires `TETRAL_DATABASE_URL`, `ENGINE_VAULT_KEY`,
-`TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64`, and
-`TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF`; the rest are optional or test-only
-as noted.
+Booting requires `TETRAL_DATABASE_URL`, `ENGINE_VAULT_KEY` and
+`TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64`; the rest are optional or
+test-only as noted.
 
 | Variable | Purpose |
 |----------|---------|
@@ -59,7 +58,6 @@ as noted.
 | `ENGINE_DATA_DIR` | Optional; defaults to `/var/tetral`. Local filesystem state root — control-plane records never live here, so moving it migrates no SQL data. |
 | `ENGINE_VAULT_KEY` | 32-byte hex AES key encrypting vault credential secrets at rest; never carries request authentication. |
 | `TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64` | Base64-encoded Ed25519 public key used to verify the signed internal principal injected by the auth service. |
-| `TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF` | Prebuilt provider artifact reference used for environments with no custom packages. |
 | `TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE` | Optional; defaults to `500000000`. The per-minute amount of each Workspace's drive upload budget, shared with the computer-hub through `drive_upload_budgets` (`internal/drive`); startup refuses a value below `65536`, the least a request counts. Helm `drives.uploadBudgetBytesPerMinute`. |
 | `ENGINE_PORT` | Optional legacy fallback. Read only when `TETRAL_API_HTTP_ADDR` is unset, and then only for the port half — the listener becomes `:$ENGINE_PORT`. Setting `TETRAL_API_HTTP_ADDR` makes it inert. |
 
@@ -339,7 +337,7 @@ authenticated workspace, and is live; (4) `credential.auth.type` is
 the provider key; (6) `credential.vault_id` is in the session's immutable
 `vault_ids`. If `providers` names a credential and the session has no bound
 `vault_ids`, the request is rejected. These gates block cross-workspace and
-mismatched-provider credential use; credential material never enters the sandbox.
+mismatched-provider credential use; credential material never reaches a Session's computers.
 
 The public `model` field takes the `provider/model` form (a shorthand string or
 `{ id, speed? }`); providerless IDs are rejected at admission. The engine is the
@@ -481,9 +479,9 @@ metadata lives in Postgres. Types are `file`, `github_repository`, and
 
 | Route | Behavior |
 | --- | --- |
-| `POST /resources` | Add a `file` resource (a `github_repository` → `400`; repositories come with their computer) referencing an already-uploaded file plus optional `mount_path`. The session must be `idle`. The transaction increments the resource revision; when a current Sandbox handle exists it also enqueues materialization, otherwise the first approved Sandbox tool materializes the latest revision during lazy activation. Non-idle or archiving sessions return `409`. |
+| `POST /resources` | Add a `file` resource (a `github_repository` → `400`; repositories come with their computer) referencing an already-uploaded file plus optional `mount_path`. The session must be `idle`. Non-idle or archiving sessions return `409`. |
 | `POST /resources/{id}` | `github_repository` token rotation only — write-only `{authorization_token}`, encrypted at rest, returned redacted; admitted in any run state. A `file` or `memory_store` resource carries no mutable field → `400`. |
-| `DELETE /resources/{id}` | Tombstone/detach for `file` and `memory_store` resources (a `github_repository` → `400`). The session must be `idle`. A resource with no materialized Sandbox handle detaches immediately; otherwise the row becomes deletion-pending and the same transaction advances the resource revision and enqueues materialization. Non-idle or archiving sessions return `409`. |
+| `DELETE /resources/{id}` | Tombstone/detach for `file` and `memory_store` resources (a `github_repository` → `400`). The session must be `idle`. The resource detaches immediately. Non-idle or archiving sessions return `409`. |
 
 `memory_store` resources are attached explicitly by ID at session create — never
 silently defaulted and never added through `POST /resources`. A declared `file`
@@ -502,7 +500,7 @@ leading/trailing name whitespace, all email whitespace, and leading/trailing
 `,`, `:`, `;`, double quotes, single quotes, or backslashes that Git would trim.
 Email requires exactly one `@` with nonempty parts on both sides. Unicode names,
 internal punctuation, and periods are preserved; values are never silently
-sanitized. Invalid values fail before any Session or Sandbox exists. The
+sanitized. Invalid values fail before any Session exists. The
 identity is persisted with the resource, returned unredacted from Session and
 resource reads, and cannot be changed afterward. It grants no
 repository access — `authorization_token` remains the sole clone/push
@@ -590,8 +588,8 @@ shared workspace Skill registry lock in the same transaction that saves the
 Session, so Session creations do not wait for each other but never interleave
 with a Skill upload or deletion.
 The concrete references persist in `sessions.resolved_skills_json` (`[]` without
-skills). Session and Thread responses, Sandbox materialization, and Bridge
-Runtime configuration all use these saved references. Agent configuration keeps
+skills). Session and Thread responses and Bridge Runtime configuration use
+these saved references. Agent configuration keeps
 `latest` for future Sessions. Uploading a version or deleting a version or its
 parent never changes an existing Session's package content.
 
@@ -604,11 +602,8 @@ Sessions.
 
 ### Memory store durable domain (`internal/memory`)
 
-PostgreSQL is the source of truth for Memory Stores. The store is projected
-**read-only** into the sandbox at `/mnt/memory`; that projection is disposable —
-repaired by re-materialization, never trusted. Sandbox Service refreshes the
-projection and executes the model-facing memory tool; Bridge records its
-refs-only request and consumes the durable result. This service
+PostgreSQL is the source of truth for Memory Stores. Bridge executes the
+model-facing memory tool (`RunMemory`) against these rows. This service
 owns the durable rows: `memory_stores`, `memories` (current head per path, no
 content), and `memory_versions` (immutable content, reached from
 `memories.current_version_id`).
@@ -737,13 +732,10 @@ the close fence rejects admission without persisting an event or Queue job.
 - **Contract.** Work leaves this service only as durable facts. The recurring
   pattern is one PostgreSQL transaction containing both the business rows and the
   `queue_jobs` rows: an admitted `user.message` writes its events and the
-  `runtime_input` job together; environment admission enqueues
-  `environment_build`; Session delete writes the tombstone,
-  cleanup identity, and Sandbox release request atomically.
-- **Invariant.** Runtime input never depends on Sandbox readiness. Session create
-  records the Environment and resource declarations but does not allocate or
-  inspect a provider resource. Lazy activation begins only after an approved
-  Sandbox Tool Use has durable custody.
+  `runtime_input` job together; Session delete writes the tombstone and
+  cleanup identity atomically.
+- **Invariant.** Session create records the computers and resource
+  declarations in the same transaction as the Session.
   The production path is
   `internal/httpapi.SessionHandler -> internal/session.Service ->
   internal/session.PostgreSQLSessionStore -> internal/dbconnect.Client`; the HTTP
@@ -793,33 +785,21 @@ the close fence rejects admission without persisting an event or Queue job.
   `config` is omitted on create, the API creates a Cloud environment with
   `networking.type = unrestricted` and empty `packages` (the canonical default).
 - **Packages.** `config.packages` carries per-manager arrays over a closed
-  manager set — `apt`, `cargo`, `gem`, `go`, `npm`, `pip`. `packages` is the
-  sole artifact input: a packages change yields a new `artifact_input_hash` and
-  enqueues an `environment_build` job for the provider artifact. A session stores
-  its selected Environment generation; the first approved Sandbox tool waits for
-  that generation's ready provider artifact while lazily activating its Sandbox.
-  That first tool may therefore include provider inspection and activation
-  latency, or return a typed tool failure when the artifact or provider resource
-  cannot be made usable. Provider build progress is observed asynchronously
-  without consuming failure retries. Sandbox persists a warning threshold
-  (default 10 minutes) and hard build-wait deadline (default 30 minutes), then
-  settles waiting calls with a distinct Engine timeout if necessary. Restart
-  does not reset those times; old failed artifacts are not automatically
-  recovered. See the Sandbox service's Environment builds contract.
-- **Networking.** Networking accepts exactly the Daytona-backed shape —
-  `unrestricted`, `blocked`, or `cidr_allow_list` with a comma-separated CIDR
-  `network_allow_list`. Domain-name allow-lists are rejected; the backend never
-  resolves domains into CIDRs on the caller's behalf. The selected policy is
-  applied when a Sandbox is created for an Environment generation. Updating an
-  Environment affects the next Sandbox created from that generation; it does
-  not mutate a running Sandbox.
-- **Operator prerequisite.** The current Daytona-backed deployment requires a
-  Daytona Tier 3 or higher account.
-- **Invariant.** Durable rows using retired networking shapes are a rollout
-  blocker — a blocking preflight fails closed before serving until an operator
-  remediates each row.
+  manager set — `apt`, `cargo`, `gem`, `go`, `npm`, `pip`. Admission stores
+  them with the Environment; Engine never builds or verifies a machine image
+  from them.
+- **Networking.** Networking accepts `unrestricted`, `blocked`, or
+  `cidr_allow_list` with a comma-separated CIDR `network_allow_list`.
+  Domain-name allow-lists are rejected; the backend never resolves domains into
+  CIDRs on the caller's behalf. A computer copies its Environment's
+  `networking` when it is added to a Session; updating the Environment later
+  does not change that computer.
+- **Session references.** A Session's Environment is the one its first cloud
+  computer names. Deleting an Environment that any computer row names,
+  attached or detached, answers `400 invalid_request_error` with
+  `environment has session references` and keeps the row.
 - **Conformance.** `internal/environment/input_test.go`,
-  `internal/environment/networking_preflight.go` and its tests.
+  `internal/httpapi/environment_delete_reference_integration_test.go`.
 
 ### Event boundary (owner: event-stream)
 
@@ -834,10 +814,9 @@ the close fence rejects admission without persisting an event or Queue job.
 
 ### Outbound boundary
 
-- This service never calls Runtime Pod, Bridge, Gateway, or the Sandbox Service —
-  it holds no gRPC clients to any of them. The queue and the database are its
-  only outbound facts. It returns after durable admission, never after execution;
-  Sandbox lifecycle work and Environment builds are asynchronous by design.
+- This service never calls Runtime Pod, Bridge or Gateway — it holds no gRPC
+  clients to any of them. The queue and the database are its only outbound
+  facts. It returns after durable admission, never after execution.
 
 ## Testing guide
 
@@ -857,7 +836,7 @@ the close fence rejects admission without persisting an event or Queue job.
 | `internal/httpapi/drive_skill_handler_test.go` | Skills published from a drive: archive rules, entries and republishing |
 | `internal/httpapi/session_computer_integration_test.go` | a Session's computers: the entry checks, additions only to an idle Session, the computers at creation, fixed repositories, one `session.prepare` for an online user computer and the `session.prepare` size limit |
 | `internal/httpapi/session_event_handler_test.go`, `internal/sessionevent/service_test.go`, `internal/sessionevent/idempotency_retention_test.go` | batch-atomic event admission, per-type rejection and file-source ladder, targeted interrupt custody, idempotency-key replay/conflict, no receipt access without a key, the exact 24-hour expiry at the post-lock database admission time, rollback of a replacement, and replacement versus Cleanup pruning in either order |
-| `services/api/production_wiring_static_test.go`, `.../startup_config_error_test.go`, `.../startup_config_surface_test.go` | the production construction releases a deleted Session's Sandbox without provider work, and the process fails closed on invalid startup config |
+| `services/api/startup_config_error_test.go`, `.../startup_config_surface_test.go` | the process fails closed on invalid startup config |
 | `services/api/tetralapi_test.go`, `.../startup_test.go` | end-to-end service bootstrap |
 
 If a PR changes the admission fence, a route family's public surface, the

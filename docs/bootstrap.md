@@ -11,7 +11,7 @@ predecessor installation or erase unexpected state.
 
 ## 1. Choose the workspace ID
 
-Choose a short lowercase identifier using `[a-z0-9-]`, at most 20 characters:
+Choose a short lowercase identifier using `[a-z0-9-]`:
 
 ```bash
 export TETRAL_WORKSPACE_ID=acme
@@ -19,9 +19,7 @@ export TETRAL_WORKSPACE_NAME="Acme"
 ```
 
 `tetral-bootstrap` rejects empty IDs, IDs longer than 128 bytes, `/`, and all
-whitespace. It warns above 20 characters because longer IDs consume the
-63-character sandbox snapshot-name budget and can reduce the artifact hash
-space.
+whitespace.
 
 ## 2. Generate the local secret material
 
@@ -68,7 +66,7 @@ Istiod, Envoy Gateway and optional cert-manager namespaces belong to their
 separate prerequisite installation guides. Verify existing namespace ownership
 rather than silently adopting it.
 
-Create the following 16 Secrets in `tetral-system` before installation. Secret
+Create the following 13 Secrets in `tetral-system` before installation. Secret
 names may be changed through Helm values, but their keys are fixed by the
 workloads.
 
@@ -84,9 +82,6 @@ workloads.
 | `gateway-web-keypool` | `TETRAL_WEB_API_KEYS` |
 | `queue-database` | `url` |
 | `runtime-binding-token` | `hmac-key` |
-| `sandbox-blob` | `TETRAL_BLOB_ACCESS_KEY`, `TETRAL_BLOB_SECRET_KEY` |
-| `sandbox-daytona` | `DAYTONA_API_KEY` |
-| `sandbox-r2-parent` | `TETRAL_R2_PARENT_API_TOKEN`, `TETRAL_R2_PARENT_ACCESS_KEY` |
 | `tetral-blob` | `endpoint`, `region`, `bucket`, `access-key`, `secret-key` |
 | `tetral-database` | `bridge-url`, `cleanup-url`, `computer-hub-url`, `git-proxy-url`, `job-runner-url`, `mcp-connector-url`, `provider-gateway-url`, `TETRAL_POSTGRES_DSN` |
 | `tetral-event-stream-database` | `url` |
@@ -102,37 +97,6 @@ from `database/roles.json`; a workload receives only its own key. Every
 PostgreSQL and object-store consumer also mounts the `tetral-store-trust`
 ConfigMap with the public `database-ca.crt` and `object-store-ca.crt`; Helm
 selects it with `transport.storeTrustConfigMap`. Create it beside the Secrets.
-
-### `sandbox-r2-parent` takes two different kinds of credential
-
-This Secret is the one place where two credential types meet, and supplying
-the wrong one for `TETRAL_R2_PARENT_API_TOKEN` fails only later, when a
-session first asks for an execution environment.
-
-`TETRAL_R2_PARENT_ACCESS_KEY` is the **access key id** of an R2 API token
-(the S3-compatible kind, created under R2 → Manage API Tokens). It is the
-same id the platform uses to read and write the bucket, and only the id is
-needed here — not its secret.
-
-`TETRAL_R2_PARENT_API_TOKEN` is a **Cloudflare account API token**, created
-under My Profile → API Tokens → Create Token → Custom token (no template
-covers R2). It needs exactly one permission — Account → Workers R2 Storage →
-Edit — scoped to the account that owns the bucket. An R2 API token does not
-work here and Cloudflare rejects it as invalid.
-
-The sandbox service presents the account token together with the parent
-access key id to Cloudflare's temporary-credentials API, which returns a
-short-lived, **object-read-only** credential scoped to one bucket. Each
-execution environment receives its own; nothing long-lived and nothing
-writable ever reaches a sandbox. Edit permission is required to mint a
-credential; it does not widen what the minted credential can do.
-
-Verify the token before installing:
-
-```
-curl -s -H "Authorization: Bearer $TOKEN" \
-  https://api.cloudflare.com/client/v4/user/tokens/verify
-```
 
 Six Secrets have no checked-in example template:
 `computer-hub-page-token`, `gateway-web-blob`, `gateway-web-keypool`,
@@ -360,80 +324,7 @@ open sequence, including idempotent repetition and failure preservation.
 See the [Helm chart instructions](../deploy/helm/tetral/README.md) for the
 remaining cluster prerequisites and install command.
 
-## 7. Register the sandbox snapshot with Daytona
-
-Tool execution runs inside Daytona-managed sandboxes. The sandbox service
-hands Daytona the environment's artifact reference verbatim as the snapshot
-name (`internal/sandbox/driver/provider.go`). The release chart renders the
-stable, numbered lookup name from `image.registry`, `/sandbox:`, and the
-released platform version. A snapshot named
-`ghcr.io/tetral-ai/sandbox:<platform version>` must exist in the Daytona
-organization that owns `sandbox-daytona/DAYTONA_API_KEY` before the first
-tool runs. This lookup name is distinct from the immutable sandbox image
-digest from which Daytona builds the snapshot.
-
-Nothing earlier verifies this. An environment with no custom packages never
-touches Daytona at admission: it is marked ready with the configured default
-reference as-is (`internal/environment/postgresql_store.go`,
-`createEnvironmentArtifactAdmission`). A missing snapshot therefore fails
-neither installation, bootstrap, session creation, nor environment
-readiness — it surfaces only when the first tool call cannot create its
-sandbox. On a fresh install where sessions answer but every command
-execution fails, check this step first.
-
-Environments *with* custom packages are different and need no manual
-snapshot: the platform derives a deterministic snapshot per package set and
-creates it in Daytona automatically, building `FROM` the sandbox image — for
-those, Daytona must be able to pull the image itself (see the registry note
-below).
-
-Register the snapshot in the Daytona dashboard (Snapshots → Create), or
-through the API. Set the snapshot name to the stable numbered lookup name and
-set the image to the exact sandbox digest recorded by the selected release.
-Set **4 vCPU, 8 GiB memory, and 10 GiB disk** (Large-equivalent); Sandboxes
-inherit their snapshot's resources. Use the Tetral image, which contains the
-required helper, rather than Daytona's stock `daytona-large` snapshot. Custom
-package snapshots use the same fixed resources in the artifact builder.
-See [Daytona snapshot resources](https://www.daytona.io/docs/en/snapshots/).
-The 10 GiB allocation does not guarantee that an arbitrary repository workload fits.
-
-This allocation counts against the organization's regional resource quotas
-and reduces the number of Sandboxes that can run concurrently. For example,
-with 10 vCPU / 20 GiB RAM / 30 GiB disk available, 4/8/10 allows at most two
-running Sandboxes; other resource use can lower that further. Confirm the
-actual regional limits and available headroom in the
-[Daytona dashboard](https://app.daytona.io/dashboard/limits) before rollout;
-Session admission itself does not allocate a Sandbox.
-
-```bash
-SNAPSHOT_NAME="ghcr.io/tetral-ai/sandbox:<platform version>"
-SOURCE_IMAGE="ghcr.io/tetral-ai/sandbox@sha256:<sandbox-image-digest>"
-curl -sS -X POST https://app.daytona.io/api/snapshots \
-  -H "Authorization: Bearer ${DAYTONA_API_KEY}" \
-  -H "Content-Type: application/json" \
-  -d "{\"name\": \"${SNAPSHOT_NAME}\", \"imageName\": \"${SOURCE_IMAGE}\", \"cpu\": 4, \"memory\": 8, \"disk\": 10}"
-```
-
-Then poll `GET https://app.daytona.io/api/snapshots` until the entry whose
-`name` equals `SNAPSHOT_NAME` reports `state: "active"`; creation takes up to
-a few minutes. A snapshot that reaches an error state, or never appears,
-means Daytona could not pull the image — if the image is not publicly
-pullable, register the registry credential with Daytona first (one-time per
-organization, in the dashboard or via `POST /api/docker-registry`).
-
-Every platform version needs its own numbered snapshot name. Register that
-name from the matching release digest before the sandbox service rolls to the
-new version.
-
-Changing the default reference does not rewrite artifacts already stored for
-existing Environments or resize existing Sandboxes. In particular, a new
-Session using an old Environment can still inherit its old snapshot's size.
-Create a new Environment to adopt the new defaults; changing only networking
-can reuse the old package snapshot. Existing-instance migration is separate.
-In-flight builds can still adopt their already-created snapshots, preserving
-the allocation that was chosen before the upgrade.
-
-## 8. Add a model provider key
+## 7. Add a model provider key
 
 After Auth is healthy, add the first model credential with
 [`services/gateway/scripts/platform-key.ts`](../services/gateway/scripts/platform-key.ts).

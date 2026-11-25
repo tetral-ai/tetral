@@ -10,21 +10,9 @@ short transactions around that commit: after commit, `WriteEvent`,
 `CommitInternalToolRepair`, `FinishIdle`, `CommitTaskNotificationResult`,
 `MarkChildThreadActive` and child close re-read the current binding in a
 read-only transaction and report a superseded scope as stale, and an interrupt
-`CommitInputs` reads its request event for its log in another;
-`WriteRequestEnd` reads its request start in a read-only transaction before
-writing; and `FinishIdle` creates or joins its output-capture generation in
-its own transaction, then polls that capture every 100 ms in short
-transactions that lock the row and extend its retention. Sandbox execution crosses two distinct boundaries:
-`AcceptSandboxExecution` atomically records the execution and its refs-only
-Queue job, while `AwaitSandboxExecution` only reads that durable execution
-until Sandbox Service stores a terminal result. Acceptance validates the exact
-durable Tool Use event and its immutable Tool Call in the shared assistant
-projection; approval input comes from the event rather than the bounded message
-preview. Sandbox Service stores the terminal refs-only result and its internal
-digest together. `AwaitSandboxExecution` returns only the executor result;
-`SettleToolResult` selects the stored row by durable Tool Use and Bridge reads
-and validates its own digest before consuming staged custody. Bridge never performs
-the provider call while a Runtime RPC is open. Only the MCP `Claim`/`Commit` pair
+`CommitInputs` reads its request event for its log in another,
+and `WriteRequestEnd` reads its request start in a read-only transaction before
+writing. Only the MCP `Claim`/`Commit` pair
 uses a connector-side leased reservation before its refs-only result commit.
 The Runtime Pod
 holds hot state only and mutates it after the Bridge ACK; nothing the pod
@@ -37,8 +25,7 @@ RPCs and owns its database pool, execution-result listener and attachment GC.
 [Job Runner](../job-runner/README.md) independently consumes runtime-facing Queue
 jobs and owns binding declaration, delivery, loss repair and Session cleanup.
 Each process has its own credentials and shutdown lifecycle. Bridge
-owns no provider lowering, no model calls, no sandbox lifecycle, and no
-public HTTP; it never deletes durable history.
+owns no provider lowering, no model calls, and no public HTTP; it never deletes durable history.
 
 ## States & lifecycle
 
@@ -69,30 +56,24 @@ and sink failures. A stalled diagnostic sink cannot own a business receipt or
 block transaction producers. See [workload diagnostics](../../internal/workload/README.md).
 
 
-Tool results have their own channel. Every production write that transitions
-a call to `terminal_unconsumed` — Sandbox Service settlement, Session-deletion
-waiter settlement and `runtimecontrol.SettleToolCallTx` — emits a refs-only
+Tool results have their own channel. The production write that transitions
+a call to `terminal_unconsumed`, `runtimecontrol.SettleToolCallTx`, emits a refs-only
 `tetral_tool_execution_result` notification
 (`internal/runtimecontrol/resultnotify`) in the same transaction, so
 commit publishes the result and its hint together and rollback publishes
 neither. The `bridge-api` process owns one reconnecting `LISTEN` connection
-for that channel and routes each hint to the local `AwaitSandboxExecution`
-and `AwaitToolCall` waiters whose workspace-qualified durable identity it names; LISTEN readiness
+for that channel and routes each hint to the local `AwaitToolCall` waiters whose workspace-qualified durable identity it names; LISTEN readiness
 and every reconnect broadcast a catch-up wake to all local waiters. A waiter
 registers and takes its wake snapshot before its first verification read, so a
 commit landing during the read or between the read and blocking forces an
 immediate re-read instead of a missed wake. A hint is never a result: every
 wake leads through the durable verification read. There is no periodic result
-query within a wait. The configured result-wait deadline (30 seconds by default, clipped by an earlier
-caller deadline) ends the RPC. Runtime rejoins the same accepted execution
-after its existing 300 ms retry delay; the new wait begins with a durable read.
-A result missed during a listener outage is therefore observed on reconnect
-catch-up or rejoin. Detecting a half-open listener connection depends on TCP
-keepalive and network settings; reconnect has no fixed detection bound.
-If the listener remains unavailable, discovery can take the remaining RPC
-deadline plus retry and database latency; there is no one-second
-delivery guarantee. A healthy idle 30-second wait performs one result
-verification transaction plus the separate entry scope-validation transaction.
+query within a wait, and `AwaitToolCall` sets no deadline of its own: when its
+RPC breaks, the Runtime calls again, on any Bridge pod, and the new wait begins
+with a durable read. A result missed during a listener outage is therefore
+observed on reconnect catch-up or on that new call. Detecting a half-open
+listener connection depends on TCP keepalive and network settings; reconnect
+has no fixed detection bound, and there is no fixed delivery guarantee.
 Connection failures are logged before retry; an unexpected listener error return
 is logged as `bridge.execution_result_listener.stopped`. Normal shutdown is quiet.
 
@@ -138,20 +119,15 @@ binding and process facts. Receipt replay may use the proof even after the
 process retired; every new mutation first checks on that same proof that the
 process is current, unretired and not starting, without repeating binding or
 process SQL. The proof is passed down the RPC's own transaction closure only.
-The Sandbox-serving entrypoints (`CommitTaskNotificationResult`, background
-command acceptance and cancellation, FinishIdle output-capture adoption,
-`AcceptSandboxExecution` and `RunMemory`) still lock the binding and process a
-second time before new work; `CommitRuntimeTermination`, whose terminal
+`CommitTaskNotificationResult` and `RunMemory` still lock the binding and
+process a second time before new work; `CommitRuntimeTermination`, whose terminal
 receipt replays without a binding, locks them once through the standalone
 current-process check. The lock order is Session, binding, process `FOR SHARE`
 for mutations; Pod, process rows `FOR UPDATE`, liveness for lifecycle reports;
 liveness alone for unchanged reports. Ordinary receipt replay may bypass
 process-current after retirement only while its authenticated workspace,
 Session, Thread and exact binding remain unchanged. It returns the stored identity/result without touching timestamps,
-claims or projections. Background operation and memory projection waiters bind
-the exact scope proof to the sensitive receipt SELECT itself, so a binding cut
-between an earlier validation and a later poll cannot disclose stored results.
-Independently accepted Sandbox/Queue work retains its own custody.
+claims or projections.
 Context, attachment and first-effect authorization reads
 still require current process custody. Once the binding is superseded, ordinary
 receipt replay rejects. Named terminal/frozen-child receipts and cooperative
@@ -188,10 +164,6 @@ report budgets share the Runtime contract:
 | `TETRAL_CANCEL_JOIN_TIMEOUT_MS` | 5000 |
 | `TETRAL_BRIDGE_ADMISSION_TIMEOUT_MS` | 3000 |
 | `TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS` | 5000 |
-| `TETRAL_BRIDGE_SANDBOX_RESULT_WAIT_TIMEOUT_MS` | 30000 |
-| `TETRAL_BRIDGE_BACKGROUND_RESULT_WAIT_TIMEOUT_MS` | 30000 |
-| `TETRAL_BRIDGE_MEMORY_PROJECTION_WAIT_TIMEOUT_MS` | 30000 |
-| `TETRAL_BRIDGE_OUTPUT_CAPTURE_WAIT_TIMEOUT_MS` | 30000 |
 
 `TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS` (whole seconds, default 3600, the
 chart's `imageStore.lifetimeSeconds`) is how long an image store attachment
@@ -207,8 +179,7 @@ in-process store whose lifecycle policy has a non-positive phase or violates
 these phase limits rejects the RPCs that use it with `FailedPrecondition` rather
 than substituting defaults.
 Admission commits and waits have separate budgets: a successful admission never
-keeps a transaction open while waiting for Sandbox, memory projection, background
-command or output capture. Caller deadlines clip the owning phase; cancellation
+keeps a transaction open while waiting for a tool call's result. Caller deadlines clip the owning phase; cancellation
 remains distinguishable from deadline expiry. Wait expiry preserves durable
 accepted work for exact rejoin. No proxy or application retry guesses a new
 operation identity.
@@ -266,11 +237,11 @@ separate 32 MiB transport fuse and existing per-attachment semantic limits.
 | Group | RPCs | Settles |
 | --- | --- | --- |
 | Context | `LoadContext` | Cold-start one thread from current durable facts: ordered Messages, Request/Tool Events, direct internal-repair Message/Event references, unresolved pending tool waits, per-server MCP manifests, and pending media. Runtime reconstructs its checkpoint from these direct identities; Bridge does not project Message mutation history. |
-| Input | `CommitInputs`, `CommitTaskNotificationResult` | User / inter-agent / internal-reviewer inputs stamp and project in one transaction. Tool confirmation settles the named pending-tool state. Interrupt intent makes Bridge census every unfinished durable Tool Use, write and consume one honest terminal conversation result per target, cancel the target's accepted messages and rejections before its fence, which the Runtime drops at that interrupt, and stamp their source events processed with one feed revision in the same transaction so that no hand-back delivers them again, and return only minimal hot-state projections; background-task settlement remains independently Sandbox-owned and never creates a second public Tool Result. |
+| Input | `CommitInputs`, `CommitTaskNotificationResult` | User / inter-agent / internal-reviewer inputs stamp and project in one transaction. Tool confirmation settles the named pending-tool state. Interrupt intent makes Bridge census every unfinished durable Tool Use, write and consume one honest terminal conversation result per target, cancel the target's accepted messages and rejections before its fence, which the Runtime drops at that interrupt, and stamp their source events processed with one feed revision in the same transaction so that no hand-back delivers them again, and return only minimal hot-state projections; background-task settlement stays with the computer's tool reports and never creates a second public Tool Result. |
 | Events | `WriteEvent`, `CommitInternalToolRepair` | One non-result semantic event plus its projection in one transaction; a public Tool Use may carry the anchored prefix of completed reasoning parts. An invalid-tool repair atomically appends its private reasoning prefix and Tool Call/Result pair, with one rehydratable result Event. An absent or empty prefix preserves the ordinary repair declaration identity. |
-| Settlement | `SettleToolResult`, `WriteRequestEnd`, `FinishIdle`, `CommitRuntimeTermination` | `SettleToolResult` derives one public result Event and terminal Tool projection from the named durable Tool Use; its closed result is only committed, duplicate, or stale. Request End writes usage and cumulative projection in one transaction. An ordinary successful end may append only its final not-yet-durable Assistant members before sealing the existing model-request projection; retryable failure seals only content already durable and carries the reschedule leg. An interrupt during an open provider request joins its separately owned `CommitInputs` envelope. The reschedule leg increments the durable per-thread retry budget and writes rescheduled status only when the ceiling admits — at most one terminal end per model request, a losing close yields. `FinishIdle` ensures or joins Sandbox-owned output capture, polls it every 100 ms in short transactions without holding one across the wait, then atomically adopts its staged Blob references with idle status. `CommitRuntimeTermination` validates the open durable turn and stores only deterministic terminal declarations. A child failure remains local and, when the child is a sub-agent, commits its completion mail; a Main failure atomically closes every non-terminal sibling request and Tool obligation, cancels remaining Session input custody, closes the live residency row to `idle` without arming ordinary TTL cleanup, and terminates the Session while retaining the binding identity only for closeout replay, without mailing the terminal Main Thread. |
+| Settlement | `SettleToolResult`, `WriteRequestEnd`, `FinishIdle`, `CommitRuntimeTermination` | `SettleToolResult` derives one public result Event and terminal Tool projection from the named durable Tool Use; its closed result is only committed, duplicate, or stale. Request End writes usage and cumulative projection in one transaction. An ordinary successful end may append only its final not-yet-durable Assistant members before sealing the existing model-request projection; retryable failure seals only content already durable and carries the reschedule leg. An interrupt during an open provider request joins its separately owned `CommitInputs` envelope. The reschedule leg increments the durable per-thread retry budget and writes rescheduled status only when the ceiling admits — at most one terminal end per model request, a losing close yields. `FinishIdle` writes the thread's idle event, a sub-agent's completion mail and the idle status in one transaction. `CommitRuntimeTermination` validates the open durable turn and stores only deterministic terminal declarations. A child failure remains local and, when the child is a sub-agent, commits its completion mail; a Main failure atomically closes every non-terminal sibling request and Tool obligation, cancels remaining Session input custody, closes the live residency row to `idle` without arming ordinary TTL cleanup, and terminates the Session while retaining the binding identity only for closeout replay, without mailing the terminal Main Thread. |
 | Children | `CreateSubagentThread`, `EnsureApprovalReviewerTrunk`, `EnsureApprovalReviewerSidecar`, `AdmitApprovalReviewInput`, `ResolveChildThread`, `ListChildThreads`, `DeliverInterAgentMail`, `ReadAgentMail`, `AdmitChildInterrupt`, `AwaitChildInterrupt`, `CloseChildControl`, `CloseApprovalReviewer`, `MarkChildThreadActive` | Bridge-owned child identity and exact snapshot of Runtime-selected parent Message references; accepted reviewer Inbox custody; durable sender-time mail delivery plus target-owned text reads; durable subtree interrupt admission and completion; operation-specific child control and reviewer lifecycle marks |
-| Tools | `AcceptSandboxExecution`, `AwaitSandboxExecution`, `ReadCommandResult`, `SendCommandInput`, `CancelCommand`, `RunMemory` | Atomic Sandbox execution handoff and independent terminal-result read; background-command follow-ups whose operation kind, task, and executor input are selected from the durable Tool declaration; durable memory writes with content-match conflict checks |
+| Tools | `RunMemory` | Durable memory writes with content-match conflict checks |
 | Machine tools | `AdmitToolCall`, `AdmitToolControl`, `CancelToolCall`, `AwaitToolCall` | Admission of a call for a Session computer with its tool result row, task and dispatch record in one transaction, routed to the computer's connection, request or preparation; `write_stdin` on its task's recorded route; the turn-end cancel of a waiting call; the wait for a call's settlement, with no deadline of its own |
 | Attachment resolution (Gateway, read-only, scope-validated) | `ResolveTransientAttachment`, `ResolveAttachment`, `ResolveFileAttachmentMetadata`, `ReadFileAttachmentChunk` | Stored attachment bytes for provider-request lowering; an image store attachment's bytes while it is live and belongs to the scope's Session, one `unavailable` outcome otherwise; batch file-backed metadata preflight with zero blob reads; bounded offset-addressed file-backed chunk reads (≤ 8 MiB, idempotent by construction) |
 | MCP | `McpManifestChanged`, `ClaimMcpToolResult`, `CommitMcpToolResult`, `RelinquishMcpToolResult` | Manifest capture-before-deliver and runtime redelivery; leased pre-execution reservation, refs-only durable result commit, and exact-claim deterministic relinquish |
@@ -290,13 +261,6 @@ as a retryable stale-binding error.
 | `end_turn` | Runtime `FinishIdle` | Clean turn end |
 | `requires_action` | Runtime `FinishIdle` | Blocking approval / external wait; carries the blocking public event ids |
 | `retries_exhausted` | Runtime `FinishIdle`, or pod-loss repair | The reschedule budget is spent or a reschedule was Bridge-denied; the turn is dead but the session stays resumable |
-
-Output capture runs before the idle write through durable Sandbox-owned work.
-No Sandbox means an empty capture; per-entry skips and scan/normalization
-failures stage a best-effort result. Provider, Blob, lock, quota, index, or
-persistence failure fails `FinishIdle`, whose retry rejoins or advances the
-durable capture generation. The final transaction adopts staged Blob custody,
-updates the file index, rearms completion mail, and records idle together.
 
 ### Closeout failure dispositions
 
@@ -402,10 +366,9 @@ changes provider-context eligibility while retaining the original audit events.
   provider-visible outcome, while Bridge resolves the immutable Tool Call from
   its direct Tool Event/execution facts and appends a separate terminal Tool
   Result paired by call id. The Tool Call is never rewritten. Bridge derives the
-  public result Event, Tool family, and any accepted Sandbox result digest from
-  those direct facts. Web usage is part of the bounded outcome and increments
-  `sessions.usage` exactly once. Neither digest nor settlement payload is
-  returned to Runtime.
+  public result Event and Tool family from those direct facts. Web usage is
+  part of the bounded outcome and increments `sessions.usage` exactly once.
+  The settlement payload is not returned to Runtime.
 - **Tool relation.** Every Tool event writer stores its relation in scalar
   `session_events` columns derived, together with the payload and projection,
   from the one validated fact it is writing. A Tool Use or MCP Tool Use row
@@ -451,7 +414,7 @@ changes provider-context eligibility while retaining the original audit events.
   rolled-back writer leaves a legal gap. `CommitInputs` marks committed inputs
   processed through `sessioneventwrite.RecordProcessedRevisionTx`, which keeps
   the insert position and records revision 2 at a newly reserved position; only
-  such a later revision moves `latest_stream_position`. The Sandbox task
+  such a later revision moves `latest_stream_position`. The task
   notification remains the one event without a feed change.
 - **Lifecycle.** `WriteEvent` is idempotency-keyed by `runtime_write_id`; the attached
   reasoning set folds into the request hash. `agent.message` and `agent.thinking`
@@ -479,9 +442,8 @@ changes provider-context eligibility while retaining the original audit events.
   byte/part budgets roll back the enclosing transaction when validation fails.
 - **Conformance.** `bridge_api_events_test.go`; `tool_relation_test.go` drives
   every Bridge Tool event writer, the relation and agent mail constraints,
-  Tool Use storability, call-ID identity across compaction, text-only
-  compaction and the Sandbox entrypoints' shared result checks under the real
-  Bridge role.
+  Tool Use storability, call-ID identity across compaction and text-only
+  compaction under the real Bridge role.
   `feed_position_test.go` pauses a writer holding the Session fence and proves
   a concurrent production write on another Thread commits at a later position,
   a rolled-back reservation leaves a gap, and other Sessions proceed.
@@ -511,9 +473,8 @@ changes provider-context eligibility while retaining the original audit events.
   status only when the ceiling admits. Private `LoadContext` direct facts pair
   that accepted attempt with the effective deadline from the request-end receipt
   and identify the request's Assistant message sequence; Runtime consumes those
-  identities before constructing provider-visible entries. `FinishIdle` adopts a Sandbox-staged
-  output-capture generation into `session_output_captures` and the file tables,
-  then writes the thread's idle event in the same transaction.
+  identities before constructing provider-visible entries. `FinishIdle` writes
+  the thread's idle event in one transaction.
   Each transaction that changes a thread's status — `WriteEvent` of a
   running event, `FinishIdle`, the reschedule leg of `WriteRequestEnd` and a
   child's close, for every role — ends by calling
@@ -563,11 +524,10 @@ changes provider-context eligibility while retaining the original audit events.
   postmortem closeout.
 - **Invariants a replacement must preserve.** The request-end transaction is
   the sole provider/model-usage writer (web `server_tool_use` counters arrive
-  on `SettleToolResult`, not here); output capture scan failures are best-effort while
-  staged-custody and persistence failures prevent idle; cumulative usage never double-counts; current-thread live closeout is
+  on `SettleToolResult`, not here); cumulative usage never double-counts; current-thread live closeout is
   atomic, and postmortem writers remain disjoint from live loop authorship.
 - **Conformance.** `bridge_api_settlement_test.go`, Runtime termination tests,
-  Sandbox output-capture runner/store tests, and `closeout_sentinel_test.go`.
+  and `closeout_sentinel_test.go`.
 
 ### Incremental Assistant members and stable reasoning
 
@@ -638,42 +598,18 @@ changes provider-context eligibility while retaining the original audit events.
   Context-load and Pod-loss tests distinguish ordinary failed/rescheduled
   preservation from incomplete Pod-loss repair exclusion.
 
-### Sandbox handoff and output adoption
+### Tool result wait
 
-- **Contract.** Bridge records refs-only Sandbox execution, command, memory,
-  and output-capture work. It never imports a provider SDK or calls a helper.
-  Sandbox Service resolves the provider adapter and persists normalized
-  outcomes for Bridge to consume.
-- **Result wait.** `AwaitSandboxExecution` blocks on wake hints from the
-  `tetral_tool_execution_result` channel (see States & lifecycle), with
-  reconnect catch-up and deadline/rejoin recovery instead of periodic queries.
-  `AwaitToolCall` waits the same way for a machine-bound call or
-  `write_stdin`, but sets no deadline: it returns the settlement record of a
+- **Result wait.** `AwaitToolCall` blocks on wake hints from the
+  `tetral_tool_execution_result` channel (see States & lifecycle) for a
+  machine-bound call or `write_stdin`, with reconnect catch-up instead of
+  periodic queries, and sets no deadline: it returns the settlement record of a
   `terminal_unconsumed` row and `FailedPrecondition` for a `consumed` one,
   and when its RPC breaks the Runtime calls again, on any Bridge pod.
   The stored row — its identity match, terminal state,
-  and result JSON validity — remains the only acceptance authority. The
-  background-command result wait and the memory-projection wait are separate
-  poll-based paths and deliberately unchanged.
-- **Lifecycle.** `FinishIdle` creates or joins a capture generation and polls
-  it every 100 ms in short transactions that extend its retention; no
-  transaction stays open across the wait. Sandbox Service stages deterministic Blob children
-  before the parent result. Bridge's final transaction either adopts that
-  exact generation with the file index and idle event or rolls back without
-  losing staged custody. Expired, unadopted generations are cleaned by
-  Sandbox-owned cleanup jobs.
-- **Invariants a replacement must preserve.** One open generation exists per
-  FinishIdle write id; failed generations remain immutable; Blob custody moves
-  only in the final adoption transaction; a stale Runtime scope cannot adopt
-  or write a second idle event.
-- **Conformance.** `bridge_api_settlement_test.go`,
-  `execution_result_notification_test.go` (the 30-second idle check is skipped
-  with `go test -short` and runs in full in CI; wake-path acceptance includes
-  a real Queue/runner/terminal-writer-to-Bridge notification round trip with
-  a gated provider double, plus local same-execution waiter cancellation and
-  cross-instance fan-out), and
-  `services/sandbox/output_capture_runner_test.go` plus
-  `services/sandbox/output_capture_store_test.go`.
+  and result JSON validity — remains the only acceptance authority.
+- **Conformance.** `execution_result_notification_test.go` (listener
+  readiness and reconnect catch-up wake every current local waiter).
 
 ### Machine-bound tool calls
 
@@ -746,9 +682,6 @@ changes provider-context eligibility while retaining the original audit events.
   be split from commit by a crash. Persisted results carry text, metadata, and
   `attachment_ref` capabilities only, never raw or base64 media. Supersession
   keys on `manifest_generation` monotonicity, never on etag inequality.
-  Attachment GC preserves uploading and staged media while the source Sandbox
-  execution remains unconsumed, so expiry cannot race ahead of Tool Result
-  adoption.
 - **Conformance.** `bridge_api_mcp_test.go`, `mcp_manifest_continuity_test.go`,
   `mcp_collision_split_test.go`, `mcp_connector_production_composition_test.go`,
   plus the cross-owner compositions under `integration/` and initial discovery
@@ -765,29 +698,13 @@ changes provider-context eligibility while retaining the original audit events.
   `integration/mcp_runtime_manifest_delivery_test.go` consumes the resulting
   Queue carrier through Job Runner and the real Runtime command listener.
 
-### Resource roots snapshot and credential-expiry readiness gate
-
-- **Contract.** Bridge records the approved Sandbox execution and its Queue job
-  in one transaction. It does not inspect provider state, mint credentials,
-  mount resources, build helper payloads, or reset lifecycle state.
-- **Lifecycle.** Sandbox Service resolves the current binding, performs fresh
-  provider inspection, and converges activation and materialization before it
-  authorizes command submission. The materialization result carries the
-  resource roots and credential expiry used by the provider adapter.
-- **Invariants a replacement must preserve.** Bridge remains a durable clerk:
-  it validates declaration identity, writes refs-only business facts, and
-  publishes Queue work. Provider and helper behavior stays behind the Sandbox
-  Service adapter registry.
-- **Conformance.** Sandbox lifecycle/execution store suites and Runtime Pod
-  tool-runner tests.
-
 ## What it owns
 
 The platform's widest writer surface, every row keyed by `workspace_id` and
 idempotent: runtime-side `session_events` and the `session_messages`
 projection with its Assistant `session_message_parts`; `session_pending_tool_uses`; `session_background_tasks`;
 `session_runtime_inbox` (Runtime commits and interrupt receipts); request usage detail rows
-and the `sessions.usage` projection; `session_output_captures`;
+and the `sessions.usage` projection;
 `session_transient_attachments` and the file-attachment consumption records;
 the collection of expired `session_attachments` rows, past-due
 `session_attachment_uploads` entries and their blobs;
@@ -798,16 +715,12 @@ change through `runtimecontrol.RefreshSessionStatusTx`)
 and the runtime-side writes on `session_threads` (child lifecycle; public
 archive admission stays with api). Through its RPCs it also writes the
 memory tables (`RunMemory`), the event change-log rows that ride every public
-event write, refs-only Sandbox execution requests plus their Queue rows, and,
-for machine-bound tool calls through `internal/runtimecontrol` and
+event write, and, for machine-bound tool calls through `internal/runtimecontrol` and
 `internal/computer`, `session_tool_dispatches`, the computer's request and
 preparations, and the tool instructions in `connection_instructions`.
-It never inspects provider state or mutates Sandbox lifecycle.
 
 Boundaries it does not cross: no hot loop state (no run slots, fibers, or
-provider streams); no provider lowering, credentials, or model calls; no
-Sandbox provider execution (create/start/release belong to Sandbox Service — the
-Bridge carries no Sandbox-provider configuration); no public HTTP termination; and cleanup
+provider streams); no provider lowering, credentials, or model calls; no public HTTP termination; and cleanup
 never deletes durable history.
 
 ## Testing guide
@@ -832,9 +745,9 @@ handoff, Bridge recovery and worker drain compose the actual owning services.
 | `bridge_api_context_test.go` | `LoadContext` cold-start assembly, in-band manifests, pending-media reconstruction |
 | `bridge_api_inputs_test.go` | `CommitInputs` / `CommitTaskNotificationResult` stamping, projection, interrupt-snapshot control state, the accepted inputs an interrupt cancels |
 | `bridge_api_events_test.go` | `WriteEvent` atomicity, whitelisted projection, anchored-reasoning and usage-attachment folding, replay conflict |
-| `bridge_api_settlement_test.go` | `WriteRequestEnd` / `FinishIdle` / `CommitRuntimeTermination`, single-terminal-end serialization, reschedule ceiling, best-effort capture gate |
+| `bridge_api_settlement_test.go` | `WriteRequestEnd` / `FinishIdle` / `CommitRuntimeTermination`, single-terminal-end serialization, reschedule ceiling |
 | `bridge_api_children_test.go` | Child create/resolve/mark lifecycle and thread-context-prefix checkpoint |
-| Sandbox execution store/runner suites and Runtime Pod tool-runner tests | Sandbox acceptance/result-wait separation, exact replay identity, result custody, and durable memory behavior |
+| `bridge_api_tools_test.go` | `RunMemory` durable memory writes, quotas, conflict checks and replay; internal tool repair |
 | `bridge_api_tasks_test.go` | Background-task creation, follow-up projection, and idempotent result commit |
 | `bridge_api_mcp_test.go`, `mcp_manifest_continuity_test.go`, `mcp_collision_split_test.go` | MCP claim/commit idempotency, reservation fencing, capture-before-deliver, generation-ordered supersession, collision split |
 | `bridge_api_attachments_test.go`, `bridge_api_file_attachments_test.go`, `attachment_transport_test.go`, `scoped_transport_capacity_test.go` | Read-only Gateway resolvers, scope validation, offset-addressed file chunk reads, helper-transport capacity scoping |
@@ -846,8 +759,7 @@ handoff, Bridge recovery and worker drain compose the actual owning services.
 | `integration/service_command_process_test.go` (`bridge-api`) | The built command refuses a bad environment, holds its execution-result listener while it serves, and exits 0 on SIGTERM |
 
 If a PR changes an RPC's idempotency identity, the binding fence, the shared durable control
-rules, the closeout dispositions,
-or the output-capture seam in this folder, it updates the matching section
+rules, or the closeout dispositions in this folder, it updates the matching section
 here.
 
 Shared durable rules live in `internal/runtimecontrol`, installed configuration

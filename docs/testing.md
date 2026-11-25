@@ -77,7 +77,7 @@ v4.2.0: `https://get.helm.sh/helm-v4.2.0-<os>-<arch>.tar.gz` (for example
 
 `make vulncheck` is the complete symbol-level dependency vulnerability scan.
 It is CI's check: `.github/workflows/engine-vulncheck.yml` runs the scan split
-by package tree, the sandbox service's closure scanned by module, on pull
+by package tree, one tree per process, on pull
 requests that change `go.mod`, `go.sum` or the other paths it lists, and once
 a day.
 It is not one of the commands to run before pushing; run it locally only to
@@ -449,7 +449,6 @@ The readable CI topology is:
   | Go Static Analysis | `go-static` | 6.5 min |
   | Provider Gateway | `gateway` | 5 min |
   | Repository, Security and Runtime | `repository`, `security`, `runtime` | 4 min |
-  | Sandbox Image | `sandbox-image` | 2.5 min |
   | Deployment and Protocol | `deployment`, `protocol` | 9 min |
   | Merge Gate | reconciles the results | under 1 min |
 
@@ -747,7 +746,7 @@ signal.
 
 Pull request jobs have read-only repository permission, do not receive external
 service credentials, and never execute PR code through `pull_request_target`.
-External Provider, Daytona, MCP, publication, and deployment rehearsals remain
+External Provider, MCP, publication, and deployment rehearsals remain
 operator-owned release activities.
 Their step-level report and protected publication handoff are described in
 [Rehearsal evidence and release](rehearsal-release.md).

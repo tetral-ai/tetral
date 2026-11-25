@@ -27,7 +27,6 @@ is restated here.
 | `services/auth` | API-key and federated bearer authentication; current workspace authority; signed principals; token exchange and `/v1/api_keys`. |
 | `services/api` | Public REST control plane (sessions and their computers, drives, agents, environments, vaults, memory, files, skills). |
 | `services/queue` | Durable job queue: lease, transition, wake. |
-| `services/sandbox` | Provider-backed Sandbox lifecycle, tool execution, and resource projection. |
 | `services/bridge` | Runtime RPC APIs, context loading, declaration and result settlement, attachment reads. |
 | `services/job-runner` | Queue consumption, Runtime placement/delivery, binding-loss recovery and Session cleanup. |
 | `services/agent-runtime` | Hot in-pod Runtime (agent loop, tools): the Rust workspace (`Cargo.toml`, `crates/`) whose binary its image ships, and the files other services read beside it. |

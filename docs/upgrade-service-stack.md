@@ -105,14 +105,14 @@ internal services remain outside that check.
 
 | | Previous | Final |
 |---|---|---|
-| Role declaration keys for `tetral-db-prepare` | `api`, `auth`, `queue`, `bridge`, `cleanup`, `gateway`, `git_proxy`, `sandbox`, `event_stream`, plus `migration` | `api`, `auth`, `queue`, `bridge`, `cleanup`, `provider_gateway`, `mcp_connector`, `git_proxy`, `sandbox`, `event_stream`, `job_runner`, plus `migration` |
+| Role declaration keys for `tetral-db-prepare` | `api`, `auth`, `queue`, `bridge`, `cleanup`, `gateway`, `git_proxy`, `sandbox`, `event_stream`, plus `migration` | `api`, `auth`, `queue`, `bridge`, `cleanup`, `provider_gateway`, `mcp_connector`, `git_proxy`, `event_stream`, `job_runner`, plus `migration` |
 | `tetral-database` Secret keys | `bridge-url`, `cleanup-url`, `gateway-url`, `git-proxy-url`, `TETRAL_POSTGRES_DSN` | `bridge-url`, `cleanup-url`, `git-proxy-url`, `job-runner-url`, `mcp-connector-url`, `provider-gateway-url`, `TETRAL_POSTGRES_DSN` |
 | Job Runner database identity | a container in the Bridge Pod using `bridge-url` and the `bridge` role | its own Deployment using `job-runner-url` and the `job_runner` role |
 | Provider Gateway and MCP Connector | one combined `gateway` workload using `gateway-url` and the `gateway` role | separate workloads using `provider-gateway-url` with `provider_gateway`, and `mcp-connector-url` with `mcp_connector` |
 
 The declaration must contain exactly the workload keys in
 [`database/roles.json`](../database/roles.json) plus `migration`; a declaration
-that still names `gateway` or omits a new key is rejected before any schema or
+that still names `gateway` or `sandbox`, or omits a new key, is rejected before any schema or
 role change. `tetral-db-prepare` installs every table grant, sequence grant and
 function grant from that file, so no grant is applied by hand. The final grants
 differ from the previous ones in these operator-visible ways:
@@ -135,6 +135,7 @@ differ from the previous ones in these operator-visible ways:
   `runtime_processes` and `runtime_process_liveness`), which Job Runner may only
   read; Bridge and Job Runner may only insert and read the new Assistant part
   rows; Event Stream may only read the new feed retention table.
+- There is no `sandbox` role (see [Sandbox Service](#sandbox-service)).
 
 PostgreSQL role names are cluster-wide. Preparation creates each declared role
 or, when the name already exists and carries the marker of the same workload
@@ -156,7 +157,7 @@ unchanged (1800 seconds). Pre-release builds of this stack read
 `TETRAL_QUEUE_DRAIN_TIMEOUT_MS` for Queue and `TETRAL_SERVICE_DRAIN_TIMEOUT_MS`
 for Web Connector, Provider Gateway and MCP Connector.
 
-The seven workloads in the table below now read one drain key,
+The six workloads in the table below now read one drain key,
 `TETRAL_DRAIN_TIMEOUT_MS`. API, Auth and Event Stream keep their fixed
 10-second drain windows, and Git Proxy keeps its own seconds key. The
 cancellation-join keys stay distinct: the Go workloads in the table read
@@ -168,7 +169,6 @@ milliseconds, and an invalid value is a startup error.
 |---|---|---|---|---|
 | [Bridge](../services/bridge/README.md#lifecycle-settings) | 40000, positive; must exceed the admission and release attempt timeouts (3000 and 5000 by default) | `TETRAL_CANCEL_JOIN_TIMEOUT_MS`, 5000 | drain + join ≤ 50000 | `lifecycle.bridgeDrainMs`, `lifecycle.cancelJoinMs` |
 | [Job Runner](../services/job-runner/README.md#process-lifecycle) | 30000, positive | `TETRAL_CANCEL_JOIN_TIMEOUT_MS`, 5000 | drain + join ≤ 35000 | `lifecycle.runnerDrainMs`, `lifecycle.cancelJoinMs` |
-| [Sandbox](../services/sandbox/README.md#process-shutdown) | 30000, positive | `TETRAL_CANCEL_JOIN_TIMEOUT_MS`, 5000 | drain + join ≤ 50000 | `lifecycle.sandboxDrainMs`, `lifecycle.cancelJoinMs` |
 | [Queue](../services/queue/README.md#startup-configuration) | 10000, 1–25000 | `TETRAL_CANCEL_JOIN_TIMEOUT_MS`, 5000 | drain + join ≤ 25000 | `lifecycle.queueDrainMs`, `lifecycle.cancelJoinMs` |
 | [Web Connector](../services/web-connector/README.md#process-diagnostics) | 10000, 1–20000 | `TETRAL_CANCEL_JOIN_TIMEOUT_MS`, 5000 (1–25000) | drain + join ≤ 25000 | `lifecycle.webDrainMs`, `lifecycle.cancelJoinMs` |
 | [Provider Gateway](../services/gateway/README.md#process-lifecycle) | 30000, positive | `TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS`, 5000 | drain + join + 5000 < 60000 | `lifecycle.providerDrainMs`, `lifecycle.providerJoinMs` |
@@ -207,7 +207,7 @@ windows.
 
 | | Previous | Final |
 |---|---|---|
-| Internal routing | none | Istiod 1.31.1, installed separately, is required in every profile, even with one replica. Runtime, Job Runner, Bridge, Sandbox, Provider Gateway and MCP Connector always run the routing sidecar; the hardened profile adds Queue and Web Connector. |
+| Internal routing | none | Istiod 1.31.1, installed separately, is required in every profile, even with one replica. Runtime, Job Runner, Bridge, Provider Gateway and MCP Connector always run the routing sidecar; the hardened profile adds Queue and Web Connector. |
 | Istio images | none | the unmodified upstream `istio/proxyv2` and `istio/pilot` 1.31.1 images, pinned by digest in [`deploy/dependencies.lock.json`](../deploy/dependencies.lock.json); no custom or patched Istio image is used |
 | `routing.*` values | none | `routing.revision` must be `1-31-1`, and any other value fails rendering; `routing.trustDomain` must equal the mesh trust domain used to render Istiod. Pre-release `routing.enabled` and `routing.version` are not values; routing is not optional. |
 | Public edge | ingress-nginx Ingresses `tetral-public-api`, `tetral-event-stream` and `git-proxy`, with `edge.tlsSecretName` | Envoy Gateway resources rendered when `edge.enabled=true`, with `edge.gatewayClassName`, `edge.apiHost`, `edge.apiTLSSecretName`, `edge.gitTLSSecretName` and the native trust references; `edge.tlsSecretName` is not read |
@@ -215,7 +215,7 @@ windows.
 | Job Runner | a `job-runner` container in the Bridge Pod, sized by `resources.bridgeJobRunner`, with the `bridge-visibility` Role and RoleBinding | its own Deployment sized by `resources.jobRunner` and `replicas.jobRunner`, with the `job-runner-visibility` Role and RoleBinding |
 | `cilium.enabled` default | `true` | `false`: six ordinary NetworkPolicies carry the API-server path, so set `network.apiServerPeers` and `network.apiServerPort` to the endpoint NetworkPolicy evaluates after Service translation, typically the control-plane endpoint addresses and their port rather than the `kubernetes` ClusterIP. A mismatch surfaces as stalled work, not as a failed install. Set `cilium.enabled=true` explicitly to keep the six API-server Cilium policies. |
 | `network.publicIngressPeers` | the default selector admitted the ingress-nginx controller namespace labelled `tetral.ai/network-role=public-ingress` on port 8080 | it must select the Envoy Gateway data plane, which it admits on business HTTP 8080 and on Auth's Check port 9095. Under the default selector, label `envoy-gateway-system` and remove the label from the ingress-nginx namespace; otherwise replace the value with a peer that describes the Envoy Gateway data plane. |
-| New values | — | `network.apiServerPort`, `observability.log*`, `queue`, `jobRunner`, `replicas`, `autoscaling`, `routing`, `transport`, `preview`, `eventStream`, `rollout`, `lifecycle`, `nativeCertificates`, `authIssuerNetwork`; from `v0.1.0-alpha.2`, also `sandbox.environmentBuildWarnAfter` and `sandbox.environmentBuildTimeout` |
+| New values | — | `network.apiServerPort`, `observability.log*`, `queue`, `jobRunner`, `replicas`, `autoscaling`, `routing`, `transport`, `preview`, `eventStream`, `rollout`, `lifecycle`, `nativeCertificates`, `authIssuerNetwork` |
 
 The chart has no values schema, so a key it no longer reads is ignored without
 an error. Remove `edge.tlsSecretName`, `resources.bridgeJobRunner`, and the
@@ -234,14 +234,14 @@ workloads only, not database state.
 
 ## Retired objects
 
-This release retires fourteen objects of the previous installation. The
+This release retires nineteen objects of the previous installation. The
 `retirements` list in
 [`deploy/managed/previous-resource-dispositions.json`](../deploy/managed/previous-resource-dispositions.json)
 is authoritative:
 
 | Scope | Retired objects |
 |---|---|
-| `tetral-system` | Deployment, HorizontalPodAutoscaler, Service, ServiceAccount and NetworkPolicy `gateway`; ConfigMap `gateway-config`; CiliumNetworkPolicy `gateway-apiserver-egress`; Ingresses `tetral-public-api`, `tetral-event-stream` and `git-proxy` |
+| `tetral-system` | Deployment, HorizontalPodAutoscaler, Service, ServiceAccount and NetworkPolicy `gateway`; ConfigMap `gateway-config`; CiliumNetworkPolicy `gateway-apiserver-egress`; Ingresses `tetral-public-api`, `tetral-event-stream` and `git-proxy`; Deployment, Service, ServiceAccount and NetworkPolicy `sandbox`; ConfigMap `sandbox-config` |
 | `tetral-agent-runtime` | Role and RoleBinding `bridge-visibility` |
 | cluster | ClusterRole and ClusterRoleBinding `gateway-tokenreview` |
 
@@ -260,6 +260,42 @@ retired object fails that check even when the new workloads and public edge
 are healthy.
 
 Rollback: the previous release's chart or manifests recreate these objects.
+
+## Sandbox Service
+
+Previously, the `sandbox` Deployment ran tool commands in Daytona sandboxes,
+built Environment package snapshots, and projected memory stores and output
+files. It used the `sandbox` database role, the Secrets `sandbox-blob`,
+`sandbox-daytona` and `sandbox-r2-parent`, and the release image `sandbox`;
+API read a default Environment artifact reference from its ConfigMap.
+
+The final release has no Sandbox service; a Session's tools run on its
+computers. A release publishes three images: `tetral`, `gateway` and
+`agent-runtime`. The new database has no `sandbox` role and none of the tables
+`session_sandbox_bindings`, `sandbox_lifecycle_operations`,
+`session_output_captures`, `sandbox_output_capture_operations`,
+`sandbox_output_capture_blobs`, `session_resource_prefix_gc`,
+`environment_artifacts` and `session_git_tickets`, nor the columns
+`sessions.environment_id` and `sessions.sandbox_resource_revision`. A Session's
+Environment is the one its first cloud computer names. An Environment stores
+its packages and networking without any image build, and deleting an
+Environment that any computer names answers `400` with "environment has
+session references". Git Proxy accepts only the computer git tickets that
+computer-hub issues for a cloud computer's Session preparation.
+
+Operator action: leave `sandbox` out of the `tetral-db-prepare` declaration.
+Remove the API's default Environment artifact reference variable from raw
+manifests, and remove the Helm values `sandbox.*`, `daytona.*`,
+`secrets.sandboxBlob`, `secrets.sandboxDaytona`, `secrets.sandboxR2Parent`,
+`image.digests.sandbox`, `resources.sandbox`, `replicas.sandbox`,
+`lifecycle.sandboxDrainMs`, `blob.region`, `blob.bucket` and
+`blob.r2AccountID` from override files. The
+new installation reads none of the three `sandbox-*` Secrets and no Daytona
+snapshot.
+
+Rollback: the previous release needs the `sandbox` role, the three `sandbox-*`
+Secrets, its `sandbox` image and its Daytona snapshot; keep them while the
+previous release remains a rollback target.
 
 ## Git credentials
 
@@ -361,8 +397,8 @@ Automatic deletion:
 | Dead-lettered Runner Queue jobs | 7 days after dead-lettering | Queue maintenance, each tick |
 
 The Runner kinds are `runtime_input`, `runtime_recovery`,
-`runtime_config_update`, `cleanup_session` and `session_delete_cleanup`;
-Sandbox and Environment Queue rows keep their existing retention. A Runner job
+`runtime_config_update`, `cleanup_session` and `session_delete_cleanup`, the
+only kinds Queue admits. A Runner job
 whose terminal timestamp is missing is kept and counted, never dated by another
 column. Rows are removed after, not exactly at, their age. Session events and
 messages are never deleted, Session deletion remains a tombstone, and no phase
@@ -408,7 +444,7 @@ planning and alerting do not assume more.
 | Queue discovery latency | When T workspaces hold only blocked or not-yet-due Runner work, newly ready work elsewhere is reached within about ⌈T ÷ 16⌉ lease calls: about T ÷ 160 seconds while the Queue process keeps leasing (100 ms hint), and up to about T ÷ 16 seconds once it is idle (1000 ms hint). |
 | Notified work behind a retained pass | A job admitted after its workspace's current discovery pass began is outside that pass. If the notified lease call finishes that pass, it returns no job and a hint of up to 1000 ms; the next call starts a fresh pass and leases the job. Such a job can wait about one hint. |
 | Repair latency | Pod-loss repair reads at most 1,024 bindings per run, so a lost Pod's bindings are reached within about ⌈bindings ÷ 1,024⌉ runs at the 30-second cadence. |
-| Retention throughput | Cleanup deletes at most 2,560 idempotency receipts and 2,560 change rows per Cron minute. Queue deletes at most 256 Runner rows per terminal state per maintenance tick (every 30 s by default); a tick whose reclaim or Sandbox sweep fails ends before this phase. Sustained creation above that accumulates a backlog, which the budget-exhausted counters report. |
+| Retention throughput | Cleanup deletes at most 2,560 idempotency receipts and 2,560 change rows per Cron minute. Queue deletes at most 256 Runner rows per terminal state per maintenance tick (every 30 s by default); a tick whose reclaim fails ends before this phase. Sustained creation above that accumulates a backlog, which the budget-exhausted counters report. |
 | Runtime context | Context reads return each part exactly as admitted: settlement and Pod-loss repair no longer round numbers through float64, drop signed zero or re-spell exponents, and U+0000 no longer fails settlement. Selection, order and validation timing are unchanged; only the surrounding message envelope's key order, whitespace and equivalent string escapes may differ from before. Declaration and replay hashes stay byte-sensitive. |
 | Tool call identity | A Tool call ID's uniqueness within a Thread comes only from the unique index; reuse is `AlreadyExists`, including after compaction. Message content that PostgreSQL JSONB cannot store no longer fails later Tool Use declarations. Exact replay is still checked first. Missing or non-contiguous parts and invalid current context still fail when context is read. |
 | Assistant parts | Parts are append-only; the work of an append or settlement is proportional to the new data. |

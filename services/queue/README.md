@@ -15,12 +15,12 @@ is everything *after*
 admission — a gRPC transition API (`services/queue/proto/tetral/queue/v1`,
 `QueueService`) that consumers drive, one per-process Job Runner scheduler that
 chooses which workspace's Runner work to lease next, and one background
-goroutine that rescues leases their owners abandoned and bounds Sandbox
-notification and Job Runner terminal-row retention. The store reads and writes
+goroutine that rescues leases their owners abandoned and bounds Job Runner
+terminal-row retention. The store reads and writes
 only `queue_jobs` and
 `queue_partition_counters`; it never touches the business tables (`session_events`,
-`session_sandbox_bindings`, `sandbox_lifecycle_operations`, and the rest), never calls Runtime Pod,
-Bridge, Sandbox Service, or any provider, and never infers that referenced work
+`session_runtime_inbox`, and the rest), never calls Runtime Pod,
+Bridge, or any provider, and never infers that referenced work
 completed — a consumer's `Ack` is the only signal that it did. Queue also owns
 `queue_partition_counters`, whose locked rows allocate causal admission order.
 Each row's own
@@ -37,7 +37,7 @@ key; no consumer takes its serving workspace from configuration.
 a `payload_version` (positive integer; the payload-schema-version guard, rejected
 at admission when negative, while an unset or zero value defaults to 1), lease bookkeeping (`leased_by`, `lease_token`,
 `leased_at`, `leased_until`, and the private `lease_previous_attempt_count`
-described under [Direct Job Runner leasing](#direct-job-runner-leasing)), `attempt_count` / `max_attempts`, the config/build observation
+described under [Direct Job Runner leasing](#direct-job-runner-leasing)), `attempt_count` / `max_attempts`, the config observation
 `defer_count`, a `priority`, an `available_at` with its `ready_at`, and a `status`. Runtime-facing
 rows also carry structured scheduling authority: `causal_session_id` preserves
 Session causal order, `delivery_scope` is `thread` or `session`,
@@ -66,8 +66,8 @@ order. Caller timestamps and random job ids never establish causal order.
 | `pending` | admitted, awaiting a lease; `Retry`/`Defer` re-admit with a backoff-delayed `available_at`; reclaim and `ReleaseUnstartedJob` re-admit at `available_at = now` | `Enqueue` (insert), `Retry` (budget left), `Defer`, `ReclaimExpiredLeases`, `ReleaseUnstartedJob` | `leased`, `cancelled`, `dead_lettered` |
 | `leased` | one consumer holds the row under a `lease_token` for the lease window | `Lease`, `LeaseJobRunnerJobs` | `pending`, `acknowledged`, `dead_lettered` |
 | `acknowledged` | terminal; the leased work committed | `Ack` | (none) |
-| `cancelled` | terminal; pending work was fenced out — reached only straight from `pending`, never from `leased` | `Cancel` (`runtime_input` rows), `CancelTx` (one exact Sandbox notification identity) | (none) |
-| `dead_lettered` | terminal; attempts exhausted or an explicit dead-letter | `Retry` (exhausted), `DeadLetter`, `DeadLetterExhaustedTx` after Sandbox business settlement | (none) |
+| `cancelled` | terminal; pending work was fenced out — reached only straight from `pending`, never from `leased` | `Cancel` (`runtime_input` rows), `CancelTx` (one exact pending identity) | (none) |
+| `dead_lettered` | terminal; attempts exhausted or an explicit dead-letter | `Retry` (exhausted), `DeadLetter` | (none) |
 
 ### Transitions
 
@@ -78,13 +78,13 @@ changes nothing.
 
 | Call | Fencing | Kinds | Effect |
 |---|---|---|---|
-| `Lease` | mints a fresh `lease_token` | any requested kind | workspace-scoped and generic (Sandbox kinds and environment build/fanout in production); discovers a bounded candidate set without row locks, locks distinct Session arbitration owners in canonical order, then locks and revalidates each exact Queue row against the shared lease eligibility; partition rows remain mutually exclusive, Thread rows conflict only with the same Thread or Session-exclusive work, and Session rows conflict with every Thread in that Session; increments `attempt_count`; projects an "unset" `max_attempts = 0` to the effective default in the response |
+| `Lease` | mints a fresh `lease_token` | any requested kind | workspace-scoped and generic; no production consumer leases through it; discovers a bounded candidate set without row locks, locks distinct Session arbitration owners in canonical order, then locks and revalidates each exact Queue row against the shared lease eligibility; partition rows remain mutually exclusive, Thread rows conflict only with the same Thread or Session-exclusive work, and Session rows conflict with every Thread in that Session; increments `attempt_count`; projects an "unset" `max_attempts = 0` to the effective default in the response |
 | `LeaseJobRunnerJobs` | mints a fresh `lease_token` per job | the five Job Runner kinds only | Queue chooses the workspaces (see [Direct Job Runner leasing](#direct-job-runner-leasing)); the request carries only `max_jobs`, `lease_owner` and `lease_duration_ms` (5000–300000); same eligibility, attempt increment and clamps as `Lease`; records the previous attempt count privately; returns `retry_after_ms` |
 | `ReleaseUnstartedJob` | lease-token | the five Job Runner kinds, direct leases only | returns an observed but undispatched direct lease to `pending` at database time with its saved attempt count restored exactly; stale, duplicate or expired tokens report `updated = false`; a live token without direct-lease provenance is `FailedPrecondition` |
 | `Heartbeat` | lease-token | any | pushes an unexpired `leased_until` forward and returns the database-written expiry; an expired lease cannot be revived |
 | `Ack` | lease-token | any | → `acknowledged`; legal only after the consumer reconciled durable state and delivered/resolved the command |
 | `Retry` | lease-token | any | carries an error kind/message only, no delay authority. If `attempt_count` reached the effective `max_attempts`, dead-letters instead. Otherwise → `pending` with capped exponential backoff + full jitter |
-| `Defer` | lease-token | canonical `runtime_config_update` and `environment_build` | validates the stored refs-only payload, returns the same row to `pending`, refunds one `attempt_count`, increments `defer_count`, and clears custody without changing partition sequence. Config uses capped backoff from `defer_count`; Environment builds use a fixed 30-second delay, including at the ordinary attempt limit |
+| `Defer` | lease-token | canonical `runtime_config_update` | validates the stored refs-only payload, returns the same row to `pending`, refunds one `attempt_count`, increments `defer_count`, and clears custody without changing partition sequence, with capped backoff from `defer_count` |
 | `DeadLetter` | lease-token | any | → `dead_lettered` straight, carrying the error, for terminal invariant failures |
 | `Cancel` | partition-scoped, **not** lease-fenced | `runtime_input` `input_kind = messages` only | requires `workspace_id`, `session_id`, `session_thread_id`, and a positive `interrupt_fence_sequence`; marks `cancelled` every `pending` matching row in that thread whose `sequence_to` is below the fence; touches no `leased`/terminal row and deletes no `session_events` |
 | `ReclaimExpiredLeases` | exempt (matches `workspace_id`/`id`/`status = 'leased'` without the stale token) | any | background loop only; clears lease bookkeeping on rows `leased` with `leased_until <= PostgreSQL clock time` and returns them to `pending` at a database-written `available_at` with a `lease_expired` error stamp |
@@ -99,9 +99,9 @@ clocks control only local scheduling.
 Runner asks for at most its free capacity; Queue discovers, rotates and leases.
 Workspace is returned task scope, never a Runner scheduling input. The method
 admits exactly `runtime_input`, `runtime_recovery`, `runtime_config_update`,
-`cleanup_session` and `session_delete_cleanup`; every other kind, including
-environment build/fanout, stays on workspace-scoped `Lease`, which keeps its
-generic contract and is not restricted by kind.
+`cleanup_session` and `session_delete_cleanup`, the five kinds Queue admits;
+workspace-scoped `Lease` keeps its generic contract and is not restricted by
+kind.
 
 **Discovery.** Two partial indexes over pending rows of those five kinds serve
 it: `idx_queue_job_runner_scan` on `(workspace_id, negative_priority,
@@ -186,32 +186,24 @@ their committed jobs, joins them and the worker, and clears pass state before
 the database pool closes. Restart resets preference and progress, never jobs
 or leases.
 
-Four in-process Queue boundaries support Sandbox business transactions without
-moving business state into Queue. `CancelTx` cancels only the exact pending row
-named by job id plus expected kind, partition, and dedupe key; a mismatch is an
+Two in-process Queue boundaries support business transactions without moving
+business state into Queue. `CancelTx` cancels only the exact pending row named
+by job id plus expected kind, partition, and dedupe key; a mismatch is an
 integrity error and a leased row is unchanged. A row already removed by bounded
 terminal retention is equivalent to an already closed transport row and is a
-benign no-op. `ListPendingAtOrOverBudget`
-performs a nonlocking, cross-workspace census of reclaimed Sandbox jobs whose
-explicit attempt budget is spent. The Sandbox owner then settles its business
-row before calling `DeadLetterExhaustedTx`, which rechecks pending status and the
-observed attempt count in that same transaction. None of these are Queue RPCs.
-`AssertActiveLeaseTx` is the final lock in a live Sandbox business transaction;
-it verifies the source job, token, leased status, and unexpired database time so
-loss of Queue authority rolls back the entire business write before settlement.
+benign no-op. `AssertActiveLeaseTx` locks the source job after the caller's
+business locks and verifies its token, leased status, and unexpired database
+time, so loss of Queue authority rolls back the entire business write. Neither
+is a Queue RPC.
 
 Backoff is `delay = rand(0, min(cap, base * 2^(count-1)))`, where `count` is
 `attempt_count` for Retry, and `defer_count` for
-config Defer. Environment build Defer instead uses a fixed 30-second delay to
-bound polling frequency independently of failures. Sandbox owns the durable
-build deadline and terminal settlement; Queue does not infer provider failure
-from observation count. The full-jitter distribution is fixed, not a knob. Lease expiry alone never
+config Defer. The full-jitter distribution is fixed, not a knob. Lease expiry alone never
 dead-letters: the prior owner may have committed business success and only lost
 the acknowledgement, so the next lease holder revalidates the durable row under
 its own token and stale-acks when the work is already done. Attempt exhaustion
-through `Retry` and an explicit `DeadLetter` are the leased-job routes to
-`dead_lettered`; a Sandbox business transaction may also use
-`DeadLetterExhaustedTx` after reclaim exposes an exhausted pending row.
+through `Retry` and an explicit `DeadLetter` are the routes to
+`dead_lettered`.
 
 ### Invariants
 
@@ -231,23 +223,17 @@ durable invariants; the transition writers uphold them under concurrency.
 
 One background goroutine owned by `Run` (`runStalledLeaseMaintenance`) runs
 `ReclaimExpiredLeases` across all workspaces on a fixed interval, taking a bounded
-batch per scan. This is what unsticks a `runtime_input`,
-`cleanup_session`, `session_delete_cleanup`, or Sandbox job stranded by a crashed
-consumer. After a successful reclaim pass, the same tick deletes at most 100
-Sandbox-owned terminal notifications whose matching terminal timestamp is at
-least 24 hours old, then in a separate transaction deletes at most 100 partition
-counters that have no job of any status. Both cross-workspace sweeps use the
-transaction-local `tetral.queue_maintenance` RLS policy; a terminal row missing
-its required status timestamp is reported as an integrity error and retained
-without preventing eligible peers in the same bounded pass from being deleted
-or the subsequent empty-partition-counter sweep from running. A reclaim failure
-or a non-integrity Sandbox sweep failure still ends the tick there.
+batch per scan. This is what unsticks a job stranded by a crashed
+consumer. After a successful reclaim pass, the same tick deletes, in a separate
+transaction, at most 100 partition counters that have no job of any status.
+That cross-workspace sweep uses the transaction-local
+`tetral.queue_maintenance` RLS policy. A reclaim failure ends the tick there.
 
 The tick's last phase is Job Runner terminal retention, under its own 2 s
 deadline. It applies only to the five Job Runner kinds — `runtime_input`,
 `runtime_recovery`, `runtime_config_update`, `cleanup_session`,
-`session_delete_cleanup` — and never touches Sandbox or Environment kinds,
-nonterminal rows or partition counters. It visits `acknowledged`, `cancelled`
+`session_delete_cleanup` — and never touches nonterminal rows or partition
+counters. It visits `acknowledged`, `cancelled`
 and `dead_lettered` in that order, one transaction each through the Queue-only
 `SECURITY DEFINER` `public.tetral_prune_job_runner_jobs(text, timestamptz, integer)`,
 deleting at most 256 rows per state per tick in terminal-timestamp order over
@@ -351,8 +337,7 @@ The shared [gRPC request histogram](../../internal/workload/README.md#metrics)
 records every registered RPC, and the [shutdown phases](../../internal/workload/README.md#shutdown-phases)
 record the actual Queue drain/join boundaries. The service account
 mounts no Kubernetes API token; the network policy restricts egress to PostgreSQL
-and DNS, and ingress on both ports to `api`, `job-runner`, and
-`sandbox`.
+and DNS, and ingress on both ports to `api` and `job-runner`.
 
 Each successful lease logs `duration.ms` for the database Lease call and
 `queue.ready_wait.ms`, the job's `leased_at` minus its `ready_at`; retry
@@ -371,7 +356,7 @@ credentials are never included, and polling remains the reconnect fallback.
 readiness callback after the initial LISTEN and every reconnect, and passes
 raw payloads to the caller, while `RunNotificationListener` layers the Queue
 wakeup protocol (channel, consumer-class filter, `WakeSignal` broadcast) on
-top. Other PostgreSQL notification protocols — currently the Sandbox
+top. Other PostgreSQL notification protocols — currently the tool
 execution-result hints consumed by Bridge — reuse `RunListener` and the safe
 disconnect classification with their own channel and payload handling; Queue
 payload semantics are unchanged. `WakeSignal.Wait` retains its timer for Queue
@@ -382,8 +367,8 @@ only for a hint or context completion, as used by Bridge execution-result waits.
 
 ### Seam 1 — Job kind registry
 
-Seventeen kinds share the table. The queue stores `kind` as an opaque label and
-never performs Sandbox business behavior; admission shape, partition identity,
+Five kinds share the table. The queue stores `kind` as an opaque label and
+never performs business behavior; admission shape, partition identity,
 and a few transport transitions are kind-specific.
 
 | Kind | Partition family | Leased by |
@@ -393,18 +378,6 @@ and a few transport transitions are kind-specific.
 | `runtime_config_update` | Session causal partition; Session-exclusive delivery | Job Runner |
 | `cleanup_session` | Session causal partition; Session-exclusive delivery | Job Runner |
 | `session_delete_cleanup` | Session causal partition; Session-exclusive delivery | Job Runner |
-| `environment_build` | `environment:<workspace_id>:<environment_id>` | Sandbox Service |
-| `environment_ready_fanout` | `environment:…` | Sandbox Service |
-| `sandbox_tool_execute` | `sandbox-execution:<workspace>:<session>:<thread>:<tool-use-event>` | dedicated Sandbox execution runner |
-| `sandbox_activate` | `sandbox-lifecycle:<workspace>:<logical-sandbox>` | Sandbox Service |
-| `sandbox_materialize` | `sandbox-lifecycle:…` | Sandbox Service |
-| `sandbox_release` | `sandbox-lifecycle:…` | Sandbox Service |
-| `sandbox_tool_cancel` | `sandbox-cancel:<workspace>:<session>:<thread>:<tool-use-event>` | Sandbox Service |
-| `sandbox_output_capture` | `sandbox-capture:<workspace>:<session>:<finish-idle-write>` | Sandbox Service |
-| `sandbox_output_capture_cleanup` | `sandbox-capture:…` | Sandbox Service |
-| `sandbox_memory_projection` | `sandbox-memory:<workspace>:<memory-store>` | Sandbox Service |
-| `sandbox_background_command` | `sandbox-background:<workspace>:<session>:<task>` | Sandbox Service |
-| `sandbox_background_reconcile` | `sandbox-background:…` | Sandbox Service |
 
 **Interface contract.** Kinds and their canonical shapes live in
 `internal/queue/queue.go`: `isKnownKind` is the closed registry;
@@ -416,7 +389,7 @@ non-whitelisted field, or whose partition/dedupe keys differ from the computed
 forms. A single kind may carry more than one canonical payload sub-shape: the
 `runtime_mcp_manifest_update` shape (with its own `Format…DedupeKey` helper and
 `validateCanonicalQueueShape` branch) is a variant of `runtime_config_update`,
-not an additional kind — `isKnownKind` still admits only the seventeen above.
+not an additional kind — `isKnownKind` still admits only the five above.
 `runtime_recovery` likewise has two canonical sub-shapes, and
 `DecodeRuntimeRecoveryPayload` accepts exactly one source: event-origin
 `{session_id, session_thread_id, source_event_id}` deduplicated by
@@ -435,16 +408,14 @@ produces no second public user event.
 
 **Lifecycle.** A kind is admitted only through `EnqueueTx` or `EnqueueBatchTx`
 inside the producer's transaction; from there it flows through the shared status machine above. The Job
-Runner receives its five kinds through `LeaseJobRunnerJobs`; Sandbox consumers
-lease the kinds they serve by name in `Lease.kinds`, where an unknown kind is a
-validation error.
+Runner receives its five kinds through `LeaseJobRunnerJobs`; a `Lease` call
+names its kinds in `Lease.kinds`, where an unknown kind is a validation error.
 
 **Kind-specific behaviors a replacement must preserve.**
 - `Defer` accepts refs-only SDK config-generation and MCP
-  manifest-generation `runtime_config_update` rows, plus canonical
-  `environment_build` rows. It validates the locked stored payload, retains
-  causal position, and refunds only the current lease attempt. Artifact
-  observation/restart policy belongs to Sandbox; unrelated kinds remain rejected.
+  manifest-generation `runtime_config_update` rows. It validates the locked
+  stored payload, retains causal position, and refunds only the current lease
+  attempt; other kinds are rejected.
 - `Cancel` touches **only** `runtime_input` `input_kind = messages` rows.
 - Same-Thread interrupt precedence applies **only** among `runtime_input`
   candidates: an `interrupt_control` may overtake earlier pending ordinary
@@ -464,13 +435,6 @@ clean version-one `queue_jobs` definition). A kind is
 incomplete until all four agree; a kind admitted in code but absent from the
 CHECK is rejected by the database on insert.
 
-Every Sandbox payload carries durable references only and must set an explicit
-positive `max_attempts`; Sandbox consumers never inherit the Queue Service's
-deployment default. Lifecycle mutation kinds share one logical-Sandbox
-partition, while independently runnable Tool Uses each receive their own
-execution partition. Transport retry preserves the same dedupe identity and is
-distinct from a new business execution-attempt generation.
-
 **Conformance tests.** `TestPostgreSQLStoreRejectsNonCanonicalQueueShape`,
 `TestPostgreSQLStoreAcceptsRuntimeMCPManifestUpdateCanonicalShape`,
 `TestPostgreSQLStoreAcceptsTaskNotificationRuntimeInputWithoutPublicEventFence`,
@@ -481,8 +445,7 @@ distinct from a new business execution-attempt generation.
 
 ### Seam 2 — Lease semantics a consumer must preserve
 
-A consumer is any process that leases and settles jobs (Job Runner,
-Sandbox Service). The lease contract is what lets a crashed or slow consumer be
+A consumer is any process that leases and settles jobs (Job Runner). The lease contract is what lets a crashed or slow consumer be
 replaced without losing or double-committing work.
 
 **Interface contract.** `Lease(workspace_id, kinds, lease_owner, max_jobs,
@@ -541,12 +504,12 @@ the next holder re-leases under a new token.
 | Suite (file) | Proves |
 |---|---|
 | `internal/queue/queue_test.go` | admission validation: per-kind canonical shape, references-only payload bounds, event-reference limits, lease batch-capacity arithmetic |
-| `internal/queue/postgresql_store_test.go` | the store's durable behavior against PostgreSQL: the producer's trace context written at enqueue and returned by both lease methods with one wait sample per lease, Thread/Session lease compatibility, same-Thread interrupt precedence, partition exclusion, ack/retry/defer/dead-letter fencing, both cancellation boundaries, over-budget conditional dead-lettering, Sandbox terminal retention and empty-counter cleanup, backoff full-jitter, unset-`max_attempts` projection, cross-workspace maintenance, metrics summary |
+| `internal/queue/postgresql_store_test.go` | the store's durable behavior against PostgreSQL: the producer's trace context written at enqueue and returned by both lease methods with one wait sample per lease, Thread/Session lease compatibility, same-Thread interrupt precedence, partition exclusion, ack/retry/defer/dead-letter fencing, both cancellation boundaries, empty-counter cleanup, backoff full-jitter, unset-`max_attempts` projection, cross-workspace maintenance, metrics summary |
 | `internal/queue/job_runner_lease_test.go` | direct Job Runner leasing under the real Queue role: future-tenant yield and window resumption, examined-prefix advancement under the transaction budget, per-call visited tenants with interleaved calls, per-process alternation and replica custody, committed tokens after a later lease or discovery failure, a local timeout never failing the call (a candidate over its statement or lock limit skipped unchanged and counted; a tenant-seek or pass-start statement over its limit ending the call with its committed jobs, the timed-out statement reported and the 100 ms hint even in an idle process), the eligibility matrix against `Lease`, discovery query plans on the Runner indexes, idle-aware retry hints, busy-tenant skipping, bounded pass cleanup, quiesce, exact release refunds, post-lock expiry, and provenance cleared by every transition; the scheduling traces run with widened time limits, so database speed cannot change them |
 | `services/queue/server_test.go` | the gRPC surface over the generated client: lease + fenced transitions, maximum legal batch within the message fuse for both lease methods, the field census matching lease arithmetic, validation → `InvalidArgument`, release `FailedPrecondition` and draining-scheduler `Unavailable` mapping, the discovery-timeout warning's fixed fields |
 | `services/queue/config_test.go` | `ConfigFromEnv` pins the retry policy and rejects invalid values |
-| `services/queue/maintenance_test.go` | each maintenance tick runs reclaim, bounded Sandbox terminal retention, bounded empty-counter cleanup, then Job Runner terminal retention under its own 2 s deadline at the tick time; the budget counter grows by one per pass with any exhausted state; integrity counts and failures are logged with fixed fields |
-| `internal/queue/job_runner_retention_test.go` | with the installed Queue role: each Runner kind and terminal state expires exactly at its age and survives a microsecond younger, Sandbox and Environment kinds, nonterminal rows and partition counters are untouched, `NULL` terminal timestamps are retained and counted, 256 rows per state per pass with exactly 256 eligible rows not exhausted and 257 exhausted once, the cutoff capped at the database clock minus each state's age, a state error leaves later states running, argument validation, other-workload execution, spoofed flags, search-path shadowing and a non-owner definer are denied, and each state's partial index serves its locked page and its `LIMIT 1` probe |
+| `services/queue/maintenance_test.go` | each maintenance tick runs reclaim, bounded empty-counter cleanup, then Job Runner terminal retention under its own 2 s deadline at the tick time; the budget counter grows by one per pass with any exhausted state; integrity counts and failures are logged with fixed fields |
+| `internal/queue/job_runner_retention_test.go` | with the installed Queue role: each Runner kind and terminal state expires exactly at its age and survives a microsecond younger, nonterminal rows and partition counters are untouched, `NULL` terminal timestamps are retained and counted, 256 rows per state per pass with exactly 256 eligible rows not exhausted and 257 exhausted once, the cutoff capped at the database clock minus each state's age, a state error leaves later states running, argument validation, other-workload execution, spoofed flags, search-path shadowing and a non-owner definer are denied, and each state's partial index serves its locked page and its `LIMIT 1` probe |
 | `services/queue/run_test.go` | the per-kind job queue gauges; admitted RPC, maintenance, and HTTP users join under graceful completion and forced cancellation; no later maintenance cycle starts after drain admission closes; the Job Runner scheduler starts once and quiesces before `Run` returns |
 | `integration/replica_queue_test.go` | three independent Queue receivers share lease authority; lost committed Lease/Ack responses, real expiry/reclaim, stale-token rejection on every transition, and Workspace/Session barriers |
 | `integration/replica_queue_maintenance_test.go` | a real reclaim UPDATE is held before commit; normal completion commits the whole batch, forced cancellation rolls it all back, the pool stays alive until join, and a replacement maintenance owner reclaims remaining work |

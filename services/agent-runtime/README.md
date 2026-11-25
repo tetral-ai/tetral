@@ -9,8 +9,7 @@ Bridge RPCs for persistence, the Provider Gateway service's provider rail (the s
 provider request) and its tool rails (`RunMcpTool` on the MCP Connector
 service, `RunWeb` on the Web Connector service), its own gRPC command server
 for Job Runner commands, and the Kubernetes TokenReview call that
-authenticates them. It holds no SQL connection, no sandbox provider key, and no
-provider API key; its only mounted credentials are the Kubernetes
+authenticates them. It holds no SQL connection and no provider API key; its only mounted credentials are the Kubernetes
 service-account tokens used for internal gRPC authentication. Because nothing
 here is the source of truth, anything lost with the pod is either rebuilt from
 durable state on the next cold load or settled by Job Runner repair.
@@ -101,7 +100,7 @@ state are awaited, never detached background work.
 | `CommitInputs` | apply the caller-held accepted-input context drafts at the Bridge-assigned sequences after the committed result (including idempotent replay) |
 | `WriteEvent` | apply the closed event result and its optional Assistant context append; open or resolve pending waits |
 | `WriteRequestEnd` | validate current custody, append any trailing reasoning, and acknowledge the durable request outcome; committed Assistant content stays addressable for pending tools. An interrupt during an open provider request also applies the identity-matched input commit returned by the same transaction before acknowledging the interrupt; only then update `lastRequestUsage` and close the request turn |
-| `FinishIdle` | enter local idle (after output capture / status) |
+| `FinishIdle` | enter local idle (after status) |
 | `CommitRuntimeTermination` | under the current durable-turn identity, persist loop-authored current-thread cancellations and any abnormal child completion envelope; apply the closed termination result before removing pending tools or releasing the turn |
 
 An active interrupt also closes any still-open recovered Request before its
@@ -181,9 +180,7 @@ Gateway owns all provider lowering and credential injection.
   with its description, immutable version, and projected `/skills/<directory>/SKILL.md`
   path, and the model reads those projected files with ordinary tools; skill
   bodies are never inlined. Cold context derives the resolved skill index from
-  the Session's immutable Agent version and durable skill-version rows; Sandbox
-  materialization uses the same resolver, so prompt paths and mounted packages
-  describe the same pinned versions.
+  the Session's immutable Agent version and durable skill-version rows.
 - Lifecycle: a provider request begins at the `span.model_request_start` ACK; before
   that ACK no request end is owed. After it, every terminal success, provider
   error, cancellation, or repairable failure closes with `WriteRequestEnd`.
@@ -191,7 +188,7 @@ Gateway owns all provider lowering and credential injection.
 Invariants a replacement must preserve:
 
 - `ProviderRequest.tools[]` carries definitions only — no route kind, RPC names,
-  formatter identity, permission policy, sandbox binding, or credentials.
+  formatter identity, permission policy, or credentials.
 - Runtime removes an unresolved Tool Call from inherited child-prefix context
   before provider projection while retaining safe text and reasoning siblings.
   A local in-progress request may retain its pending Tool Call; a terminal Tool
@@ -251,23 +248,10 @@ config. Materialization, gating, scheduling, and dispatch are separate stages.
 
 | Route kind | Operation | Target |
 | --- | --- | --- |
-| `sandbox` | `AcceptSandboxExecution` / `AwaitSandboxExecution`; `CommandIO` | Bridge durable acceptance/result read; Sandbox Service executes provider work |
 | `gateway` | `RunWeb` | independent Web Connector Service (`web-connector`) |
 | `gateway` | `RunMcpTool` | independent MCP Connector Service (`mcp-connector`) |
 | `bridge` | `RunMemory` | Bridge |
 | `subagent` | `spawn_agent` … `list_agents` | in-process child thread |
-
-Sandbox dispatch accepts one exact durable Tool Use before waiting for its
-result. A cold Runtime rejoins that accepted execution after refreshing its
-binding token; a transient refresh failure does not invent a Tool Result or
-consume durable custody. Bridge reads and verifies the terminal Sandbox result
-digest from its own durable execution row when Runtime settles the Tool target;
-the digest never crosses the Runtime boundary.
-Sandbox activation exhaustion is normalized at this shared rejoin boundary for
-command, file, media, and command-I/O routes: the private lifecycle settlement
-becomes one non-retryable Runtime error whose public Tool Result contains only
-`The requested operation could not be completed.`, with no Sandbox concept,
-route status, partial result, attempt metadata, or provider diagnosis.
 
 `RunWeb` reaches the web-connector through `TETRAL_WEB_CONNECTOR_GRPC_ADDR`,
 which boot config requires and gives no default: a Runtime Pod whose Deployment
@@ -303,14 +287,6 @@ Invariants a replacement must preserve:
 - A call to a disabled or unknown tool produces no public events: it settles
   through the event-less internal repair, committed via Bridge before the next
   request may start.
-- Runtime holds no cross-invocation lock for file operations: the sandbox helper
-  takes no file locks and assumes upstream exclusivity is already granted through
-  `conflictKey` (the one named exception is the detached-task reservation lock
-  `.task-limit.lock`, a kernel `flock` guarding the task-cap critical section, a
-  detached-task-cap concern owned by sandbox, not file-operation defense);
-  whole-file temp+rename bounds the symlink-aliasing gap, and cancellation reaches the
-  sandbox through command teardown (foreground) or Bridge `CancelCommand`
-  (background task), never a bare fiber interrupt.
 
 ### Sub-agent host
 
@@ -374,7 +350,7 @@ non-empty current binding id and a non-zero binding generation, and authenticate
 through TokenReview to the closed RPC set; a mismatch is a retryable rejection,
 never a processed command. The Runtime Pod does not accept or echo Pod
 namespace, name, or IP as command payload. The pod queries no
-database, calls no sandbox provider, terminates no public HTTP, and holds no
+database, terminates no public HTTP, and holds no
 secret material.
 
 ### Process registration and shutdown
@@ -474,16 +450,12 @@ three-second timer against configured transport deadlines. Metadata preparation
 precedes the generated RPC attempt; an earlier Core observation cannot discard a
 healthy result or abandon the raw operation.
 
-FinishIdle owns a durable capture/closeout operation rather than an ordinary
-short write. A joined retryable wait expiry rejoins the identical declaration,
-serially, with 100/300 ms backoffs capped at 300 ms. It does not exhaust the
-ordinary three-failure budget. Other retryable failures retain their separate
-three attempts and 100/300 ms backoffs; stale and deterministic rejection stop
-immediately. The settlement phase deadline, set when shutdown begins, is the
-only outer bound: it cancels and joins the actual unary call and stops rejoin.
-Outside drain no caller deadline applies, and wait expiries rejoin the same
-capture until success, stale or deterministic rejection, or three ordinary
-failures. The independent three-second failed-run memo observer never supplies
+FinishIdle owns a durable closeout operation rather than an ordinary
+short write. Retryable failures retain three attempts and 100/300 ms backoffs;
+stale and deterministic rejection stop immediately. The settlement phase
+deadline, set when shutdown begins, is the only outer bound: it cancels and
+joins the actual unary call and stops retry. Outside drain no caller deadline
+applies. The independent three-second failed-run memo observer never supplies
 these operation controls; it may expire while the same raw FinishIdle remains
 owned, and later observation rejoins that memo. Ordinary Core interruption also
 retains non-abandonable closeout ownership until the actual callback joins.
@@ -503,12 +475,12 @@ all-thread checkpoints, reviewer Read continuation and expiry, and authenticated
 old-owner fences. Fault controls distinguish precommit rejection, committed lost
 responses, selected process death, same-Pod container restart, and simultaneous
 legal input/recovery binding owners. The same-Pod restart kills and joins the old
-container after its original Read has reached the independent Sandbox owner. A
+container after its original Read has reached its external executor. A
 fresh boot under the unchanged ready Pod causes production loss repair, Queue
 recovery and rebinding; the new Core rejoins that same external execution and
 consumes its exact result before dispatching the successor provider request.
-The final census retains one original user input, one external dispatch and one
-adopted output capture keyed to the original turn, with no further user trigger.
+The final census retains one original user input and one external dispatch
+keyed to the original turn, with no further user trigger.
 A child must have actual spawn lineage before
 its normal completion; its original mail can remain accepted after Runner admission
 and is handed back through the same durable input identity. Queue ordering retains

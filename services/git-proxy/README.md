@@ -2,9 +2,9 @@
 
 ## Responsibilities
 
-Streaming git smart-HTTP relay between sandboxes and `github.com`, served
+Streaming git smart-HTTP relay between cloud computers and `github.com`, served
 through the shared public edge's separate Git host listener, which makes no API
-credential check. Sandboxes hold no git credentials;
+credential check. Cloud computers hold no git credentials;
 this service is the single site that injects the per-repository access token on
 the upstream leg of each request. It owns no durable tables, holds no
 cross-request state beyond the per-ticket in-flight counter
@@ -34,9 +34,10 @@ shutdown joins requests/work before closing the database and trust observer.
 
 ### Request pipeline
 
-Sandbox git CLIs reach the proxy through a global git config written during
-resource materialization: an `insteadOf` URL rewrite pointing `github.com` here, plus an
-`extraHeader` carrying the session ticket. Each request passes four stages. A
+A cloud computer's git CLI reaches the proxy through the repository
+configuration its machine writes during Session preparation: an `insteadOf` URL
+rewrite pointing `github.com` here, plus an `extraHeader` carrying the
+computer's git ticket. Each request passes four stages. A
 failure in any of the first three — path gate, ticket check, authorization —
 short-circuits with **zero upstream requests**; the zero-upstream guarantee is
 scoped to these pre-relay stages. The relay stage necessarily contacts
@@ -49,8 +50,8 @@ dial.
 | Stage | Decides | Failure outcome |
 | --- | --- | --- |
 | Path gate (`routes.go`) | one of the four smart-HTTP shapes; `<owner>`/`<repo>` match `[A-Za-z0-9][A-Za-z0-9._-]*` | any other path/method/host → `404`, no upstream |
-| Ticket check (`ticket.go`) | `X-Tetral-Git-Ticket` decodes as a 43-char base64url value and its `SHA-256` matches a `computer_git_tickets` or `session_git_tickets` row (constant-time compare) | missing/malformed/unknown/expired → `401`; over `MaxConnsPerTicket` → `429` |
-| Authorization (`credential.go`, `policy.go`) | lookup of the repository among the ticket's computer's repositories (a computer ticket) or the Session's (a Session ticket), and token decrypt | see credential arms below |
+| Ticket check (`ticket.go`) | `X-Tetral-Git-Ticket` decodes as a 43-char base64url value and its `SHA-256` matches a `live` `computer_git_tickets` row (constant-time compare) | missing/malformed/unknown/revoked → `401`; over `MaxConnsPerTicket` → `429` |
+| Authorization (`credential.go`, `policy.go`) | lookup of the repository among the ticket's computer's repositories, and token decrypt | see credential arms below |
 | Relay (`relay.go`) | bidirectional unbuffered stream to `github.com` | body over cap → `413`; idle stall → cut |
 
 Public URL shape (the ticket never travels in the URL):
@@ -76,34 +77,20 @@ including a ticket placed in the URL, is `404` and is never validated.
 
 ### Ticket states
 
-A computer ticket is issued by computer-hub to a cloud computer's machine on
-each `POST /v1/client/git-ticket` fetch; each fetch revokes the computer's
-previous ticket in the same transaction, so a computer has at most one `live`
-ticket. The proxy accepts a `live` computer ticket, refuses a `revoked` one with
-`401`, and injects only the token of a repository of that computer
-(`session_github_repository_resources` rows with its `computer_id`).
+The proxy accepts only computer tickets. A computer ticket is issued by
+computer-hub to a cloud computer's machine on each `POST /v1/client/git-ticket`
+fetch that the machine makes while preparing a Session; each fetch revokes the
+computer's previous ticket in the same transaction, so a computer has at most
+one `live` ticket. Only `SHA-256` hashes are stored, never raw tickets.
 
-Session tickets are minted by Sandbox Service at the session's first GitHub
-materialization and rotated by each rematerialization, which rewrites the Sandbox git
-config wholesale. Only `SHA-256` hashes are stored, never raw tickets.
-
-| Session ticket row state | Accepted? |
+| Computer ticket row state | Accepted? |
 | --- | --- |
 | `live` | yes |
-| `rotated`, within grace (`now - rotated_at <= TICKET_ROTATION_GRACE_SECONDS`) | yes |
-| `rotated`, past grace | no → `401` |
+| `revoked` | no → `401` |
 | missing / unknown / malformed | no → `401` |
 
-The rotation grace defaults equal to the drain grace
-(`DefaultTicketRotationGraceSeconds = DefaultDrainGraceSeconds`, wired from
-`TETRAL_GIT_PROXY_DRAIN_GRACE_SECONDS`) so a single git operation whose
-sequential requests (`GET /info/refs` then `POST git-*-pack`) straddle a
-rematerialization completes instead of failing mid-way. Rotation is
-crash-hardened by pending-activation ordering: rematerialization inserts the new
-ticket as a `pending` row and keeps the prior ticket `live`; only after the
-sandbox git-config install succeeds does one DB transaction flip the new row
-`pending -> live` and the old row `live -> rotated`. The installed token stays
-`live` until its replacement is proven installed.
+An accepted ticket injects only the token of a repository of that computer
+(`session_github_repository_resources` rows with its `computer_id`).
 
 ### Relay bounds (named constants; config may override, names may not)
 
@@ -124,7 +111,7 @@ Only a fixed request-header allowlist goes upstream (`Content-Type`, `Accept`,
 any client-sent `Authorization` are stripped. Upstream 3xx `Location` headers
 pointing at `github.com` (renamed/transferred repositories) are rewritten back
 through the proxy's public base URL so redirect-following stays inside the
-relay; the follow-up re-carries the ticket because the sandbox
+relay; the follow-up re-carries the ticket because the computer's
 `extraHeader` matches the same-host redirect target. The upstream leg is HTTPS
 to `github.com` (`githubScheme = "https"` in `relay.go`) verified strictly
 against a public-CA chain: `transport.go` sets no `TLSClientConfig`, so the Go
@@ -144,10 +131,10 @@ exits. New connections after SIGTERM are refused. The process deadline equals
 `DRAIN_GRACE_SECONDS`, and the Deployment's `terminationGracePeriodSeconds` is
 `DRAIN_GRACE_SECONDS` plus a five-second signal margin (1805 seconds), so a
 rolling deploy never truncates a clone/push that fits the window and the bounded
-shutdown diagnostic and database close run before the kubelet kills the process. Sandboxes must be able to
-reach the proxy host for git to work at all: a sandbox environment configured
-with a `cidr_allow_list` must include the proxy's published CIDR, or git is
-unavailable in that sandbox — documented behavior, not a defect.
+shutdown diagnostic and database close run before the kubelet kills the process. Cloud computers must be able to
+reach the proxy host for git to work at all: a computer whose Environment
+networking is a `cidr_allow_list` must include the proxy's published CIDR, or git is
+unavailable on that computer — documented behavior, not a defect.
 
 Operationally, the main HTTP port also serves `/health` and `/ready`;
 `/metrics` is `404` there and served on a separate metrics port. The access log
@@ -177,8 +164,7 @@ This service is the one place a per-repository GitHub token becomes an upstream
 
 **Interface contract.** A resolver answers one question per request —
 "for this `(workspace_id, session_id, computer_id, owner, repo)`, what credential decision?"
-— with `computer_id` set for computer tickets and empty for Session tickets,
-by returning a `RepositoryTokenResolution{Mounted, Token}` or an error:
+— by returning a `RepositoryTokenResolution{Mounted, Token}` or an error:
 
 ```go
 type RepositoryTokenResolver interface {
@@ -206,8 +192,8 @@ cache, no refresh of any kind. The resolver joins
 inside a workspace-scoped read-only transaction
 (`WithWorkspaceReadOnlyTx`), so a row authorizes a token only while its
 resource is active (not detached, not deletion-pending) and its session not
-tombstoned. Computer-ticket lookup additionally matches `computer_id`, so
-repositories attached to another computer cannot provide its token. Rows are matched on a case-folded comparison key
+tombstoned. The lookup also matches `computer_id`, so repositories attached to
+another computer cannot provide its token. Rows are matched on a case-folded comparison key
 (`githubrepo.ComparisonKey`: trim a case-sensitive `.git` suffix, then
 lowercase owner/repo) while the client's casing is relayed upstream verbatim.
 The stored token is decrypted with the platform master key
@@ -217,9 +203,9 @@ The stored token is decrypted with the platform master key
 **Invariants a replacement must preserve.**
 
 - The resource token is **write-only** and **never platform-refreshed**. It
-  never enters the sandbox, a log line, or a URL to GitHub. Rotation is
+  never enters a computer, a log line, or a URL to GitHub. Rotation is
   user-driven through the Resources API and takes effect on the next request
-  because the row is re-read every time — no proxy or sandbox state to update.
+  because the row is re-read every time — no proxy or computer state to update.
 - Fail closed, never downgrade: a mounted repository with a missing or
   undecryptable token yields `424`, never an anonymous relay.
 - Ambiguous identity fails closed to `502`; per-repository identity is never
@@ -252,7 +238,7 @@ detector on. What proves what:
 | --- | --- |
 | four accepted shapes; everything else `404` before upstream | `TestParseGitRequestWhitelist`, `TestParseGitRequestRejectsNonWhitelistedEndpoints`, `TestProxyRejectsInvalidRoutesBeforeUpstream`, `TestProxyRejectsMalformedQueryBeforeUpstream` |
 | ticket accepted only from `X-Tetral-Git-Ticket`; a URL-borne ticket is `404` with no validation or upstream call | `TestParseGitRequestRejectsURLBorneTicket`, `TestProxyAcceptsTicketOnlyFromHeader` |
-| ticket live/rotated-grace accept, hash-mismatch reject | `TestTicketValidatorLiveAndRotatedGrace`, `TestTicketValidatorRejectsHashMismatch`, `TestProxyRejectsBadTicketsBeforeUpstream`, `TestProxyAllowsTwoRequestOperationAcrossTicketRotationGrace` |
+| live ticket accept, unknown and hash-mismatch reject | `TestTicketValidatorLiveAndRotatedGrace`, `TestTicketValidatorRejectsHashMismatch`, `TestProxyRejectsBadTicketsBeforeUpstream` |
 | credential arms (inject / anonymous / `424`) | `git-credential-vectors.json` via `TestGitCredentialVectorFileIsExercisedCompletely`, `TestProxyInjectsAuthorizationOnlyForAllowlistedRepositories` |
 | per-request re-read observes rotation without cache; excludes detached/deleting rows | `TestPostgreSQLRepositoryTokenResolverObservesRotationWithoutCache`, `TestPostgreSQLRepositoryTokenResolverExcludesDetachedAndDeletingRows` |
 | ambiguous / case-variant identity fails closed, casing relayed verbatim | `TestProxyFailsClosedOnCaseVariantLegacyRepositoryCollision`, `TestProxyMatchesMixedCaseRepositoryAndRelaysClientCasingVerbatim`, `TestProxyDoesNotTrimUppercaseGITSuffixFromRepositoryIdentity` |
