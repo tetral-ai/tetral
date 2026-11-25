@@ -14,7 +14,7 @@ RPC acceptance, receipts and durable context reads.
 
 `cmd/job-runner` owns its database pool, Queue client, Kubernetes visibility
 watches, Queue wake listener, acquisition coordinator, Pod-loss repair owner
-and outbound Runtime/MCP clients. Startup validates configuration, schema and
+and outbound Runtime clients. Startup validates configuration, schema and
 runtime role before opening listeners or business clients. Shutdown closes
 acquisition first and cancels the repair owner.
 Already running jobs keep their Queue heartbeats and settlement clients through
@@ -53,7 +53,7 @@ ownership moves: boot keys use `TETRAL_BRIDGE_JOB_RUNNER_*` names and the
 default Queue lease owner is `bridge-job-runner`. Diagnostics name the owner:
 records carry `service.name` `job-runner`, the acquisition and delivery-attempt events
 use the `job_runner.` prefix, and transaction labels use `jobrunner.*`. Runtime
-and MCP outbound calls use projected internal gRPC audience credentials.
+outbound calls use projected internal gRPC audience credentials.
 Kubernetes visibility uses its separate Kubernetes API audience credential.
 Runner receives Blob credentials for Session cleanup.
 
@@ -350,15 +350,7 @@ rows.
   transfer that identity only while attempts remain. At exhaustion, the exact
   live Queue lease owner replays a receipt or terminalizes the target Thread;
   only main-Thread exhaustion terminalizes the Session. Neither path sends the
-  interrupt to a replacement Runtime. For inputs other than queued user
-  messages, initial MCP manifest capture gives each list call a fixed
-  180-second deadline; a queued user message instead spends its per-input
-  discovery budget (see [Manifest discovery](#manifest-discovery)), where each
-  list call receives only the remainder of one shared 120-second deadline.
-  Either bound limits one Job Runner worker slot per stalled call. Expiry ends
-  the Runner wait and reaches the connector as the gRPC deadline;
-  connector-side cancellation follows the
-  [Gateway discovery contract](../gateway/README.md#discovery-and-manifest-delivery).
+  interrupt to a replacement Runtime.
 - **Inputs that never start a run.** A `machine_message` input (a change to one
   of the Session's computers, written by `internal/computer.WriteMachineMessageTx`)
   and a `drive_sync` input (a machine's drive sync report, written by
@@ -447,7 +439,7 @@ rows.
 Standard routing uses native PodIP:19090; hardened routing uses PodIP:19443
 with the fixed Runtime Service DNS and exact Runtime URI SAN from mounted trust.
 `TETRAL_TRANSPORT_PROFILE` selects `standard-routed` or `hardened`; the configured
-port must match. Captured Queue/MCP business traffic retains its mesh transport.
+port must match. Captured Queue business traffic retains its mesh transport.
 Mandatory proxy readiness precedes admission when
 `TETRAL_ROUTING_PROXY_REQUIRED=true`.
 
@@ -464,47 +456,6 @@ be configured with `TETRAL_RUNTIME_<METHOD_IN_SNAKE_CASE>_TIMEOUT_MS`; Helm sets
 shorter where applicable. The interrupt plan and native client consume
 that same typed policy rather than separate fixed limits.
 
-## Manifest discovery
-
-Initial and restoration discovery is Runner-owned; hot change acceptance is
-Bridge-owned. Both use `internal/mcpmanifest` canonicalization and acceptance
-inside their caller-owned transaction. External connector I/O occurs outside
-that transaction. The connector endpoint is the independent `mcp-connector`
-workload; no provider gateway business package is imported.
-
-- **Discovery lifecycle.** For a configured server without a usable complete
-  manifest, one queued user input owns at most 3 whole-discovery attempts and a shared
-  120-second deadline. Job Runner reserves attempts in `session_runtime_inbox`
-  before external I/O; process restart and Queue lease replay cannot replenish
-  them. Once delivery may have reached Runtime, existing custody reconciliation
-  applies instead of retroactively failing that input for discovery. The fresh canonical schema includes these counters, deadline and safe diagnostic
-  fields. Connector authentication
-  refresh consumes the same wall-clock budget. Validation and the final 256 KiB
-  canonical cap are part of discovery acceptance. All discovery errors, including
-  internal/protocol failures, consume this finite budget.
-  After exhaustion, one transaction records unready state, marks the input
-  processed/dead-lettered, and emits one safe `session.error` to the application.
-  Operator logs identify the input, server, attempt and failure class. This input
-  never reaches Runtime/model execution. An otherwise inactive main thread
-  emits a thread-scoped idle; other running threads and control operations
-  remain intact. The error's `retry_status: exhausted` describes the input discovery budget,
-  including credential failures; it is distinct from a connector operation's
-  terminal status. While a configured directory remains unavailable, each new
-  user message can exhaust its own budget and be rejected before model execution.
-  The thread idle event may therefore have no preceding running event for that input;
-  an already idle Session emits no new aggregate idle event and restores its
-  missing cleanup timer through the shared terminal-settlement helper.
-  These facts report settlement, not proof that a model request ran. See the
-  [public event lifecycle](../event-stream/README.md#discovery-failure-before-model-execution).
-  The Session is not terminated. A distinct later user input may retry and restore
-  `unready -> ready` with a higher generation; a matching etag does not prevent
-  recovery. Inputs that performed discovery apply the accepted manifest through
-  Runtime config control before `AcceptInput`. A cold Pod's `no_residency` result
-  defers installation to its existing `LoadContext` path. Busy/rejected config
-  application does not send the input; Queue delivery retry reuses the durable
-  manifest and discovery budget. The independent config carrier remains durable.
-  Existing usable manifests are reused on cold restoration. Stop/interrupt does
-  not wait for discovery. Discovery retry never retries a tool's external write.
 ## Visibility
 
 ### Kubernetes pod visibility (engine-root `internal/kubernetes`)
@@ -542,7 +493,7 @@ custody DTOs; Queue lease identity remains Runner-owned. Helpers receive the
 caller's transaction so context mutations and exact Queue ACK/NACK remain
 atomic. Shared packages never import Bridge or Runner business code.
 
-When input admission clears an idle cleanup timer but discovery or delivery
+When input admission clears an idle cleanup timer but delivery
 ends before a run starts, terminal settlement calls
 `runtimecontrol.EnsureIdleCleanupScheduledTx`. It restores the missing deadline
 while retaining an existing aggregate idle event and cleanup ownership. If the
@@ -560,7 +511,7 @@ open model/tool work. Aggregate Session activity alone does not make a finished
 main turn eligible for another error or idle event.
 
 Every settlement that puts a thread idle or running again (pod-loss repair, a
-failed delivery, recovery activation, an MCP discovery input) ends by calling
+failed delivery, recovery activation) ends by calling
 `runtimecontrol.RefreshSessionStatusTx`, the one writer of the Session's change
 between `running` and `idle`; Job Runner itself writes only the binding and
 cleanup columns of `session_runtime_status`.

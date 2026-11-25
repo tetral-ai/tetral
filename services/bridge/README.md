@@ -236,7 +236,7 @@ separate 32 MiB transport fuse and existing per-attachment semantic limits.
 
 | Group | RPCs | Settles |
 | --- | --- | --- |
-| Context | `LoadContext` | Cold-start one thread from current durable facts: ordered Messages, Request/Tool Events, direct internal-repair Message/Event references, unresolved pending tool waits, per-server MCP manifests, and pending media. Runtime reconstructs its checkpoint from these direct identities; Bridge does not project Message mutation history. |
+| Context | `LoadContext` | Cold-start one thread from current durable facts: ordered Messages, Request/Tool Events, direct internal-repair Message/Event references, unresolved pending tool waits, and pending media. Runtime reconstructs its checkpoint from these direct identities; Bridge does not project Message mutation history. |
 | Input | `CommitInputs`, `CommitTaskNotificationResult` | User / inter-agent / internal-reviewer inputs stamp and project in one transaction. Tool confirmation settles the named pending-tool state. Interrupt intent makes Bridge census every unfinished durable Tool Use, write and consume one honest terminal conversation result per target, cancel the target's accepted messages and rejections before its fence, which the Runtime drops at that interrupt, and stamp their source events processed with one feed revision in the same transaction so that no hand-back delivers them again, and return only minimal hot-state projections; background-task settlement stays with the computer's tool reports and never creates a second public Tool Result. |
 | Events | `WriteEvent`, `CommitInternalToolRepair` | One non-result semantic event plus its projection in one transaction; a public Tool Use may carry the anchored prefix of completed reasoning parts. An invalid-tool repair atomically appends its private reasoning prefix and Tool Call/Result pair, with one rehydratable result Event. An absent or empty prefix preserves the ordinary repair declaration identity. |
 | Settlement | `SettleToolResult`, `WriteRequestEnd`, `FinishIdle`, `CommitRuntimeTermination` | `SettleToolResult` derives one public result Event and terminal Tool projection from the named durable Tool Use; its closed result is only committed, duplicate, or stale. Request End writes usage and cumulative projection in one transaction. An ordinary successful end may append only its final not-yet-durable Assistant members before sealing the existing model-request projection; retryable failure seals only content already durable and carries the reschedule leg. An interrupt during an open provider request joins its separately owned `CommitInputs` envelope. The reschedule leg increments the durable per-thread retry budget and writes rescheduled status only when the ceiling admits — at most one terminal end per model request, a losing close yields. `FinishIdle` writes the thread's idle event, a sub-agent's completion mail and the idle status in one transaction. `CommitRuntimeTermination` validates the open durable turn and stores only deterministic terminal declarations. A child failure remains local and, when the child is a sub-agent, commits its completion mail; a Main failure atomically closes every non-terminal sibling request and Tool obligation, cancels remaining Session input custody, closes the live residency row to `idle` without arming ordinary TTL cleanup, and terminates the Session while retaining the binding identity only for closeout replay, without mailing the terminal Main Thread. |
@@ -244,7 +244,7 @@ separate 32 MiB transport fuse and existing per-attachment semantic limits.
 | Tools | `RunMemory` | Durable memory writes with content-match conflict checks |
 | Machine tools | `AdmitToolCall`, `AdmitToolControl`, `CancelToolCall`, `AwaitToolCall` | Admission of a call for a Session computer with its tool result row, task and dispatch record in one transaction, routed to the computer's connection, request or preparation; `write_stdin` on its task's recorded route; the turn-end cancel of a waiting call; the wait for a call's settlement, with no deadline of its own |
 | Attachment resolution (Gateway, read-only, scope-validated) | `ResolveTransientAttachment`, `ResolveAttachment`, `ResolveFileAttachmentMetadata`, `ReadFileAttachmentChunk` | Stored attachment bytes for provider-request lowering; an image store attachment's bytes while it is live and belongs to the scope's Session, one `unavailable` outcome otherwise; batch file-backed metadata preflight with zero blob reads; bounded offset-addressed file-backed chunk reads (≤ 8 MiB, idempotent by construction) |
-| MCP | `McpManifestChanged`, `ClaimMcpToolResult`, `CommitMcpToolResult`, `RelinquishMcpToolResult` | Manifest capture-before-deliver and runtime redelivery; leased pre-execution reservation, refs-only durable result commit, and exact-claim deterministic relinquish |
+| MCP | `ClaimMcpToolResult`, `CommitMcpToolResult`, `RelinquishMcpToolResult` | Leased pre-execution reservation, refs-only durable result commit, and exact-claim deterministic relinquish |
 | Binding | `RefreshRuntimeBindingToken` | Re-mints a thread's gateway token from live binding state under the locking binding fence, so a superseded pod never gets a fresh token |
 
 Callers are checked twice before any durable mutation: workload identity
@@ -654,20 +654,14 @@ changes provider-context eligibility while retaining the original audit events.
 
 ### MCP durable claim/commit idempotency
 
-- **Contract.** MCP tool calls (`bridge_api_mcp.go`, `internal/mcpmanifest/client.go`)
+- **Contract.** MCP tool calls (`bridge_api_mcp.go`)
   are Bridge-backed because the mcp-connector owns no writable Tool Result store. `Claim
   McpToolResult` replays a stored result on hash match, fences concurrent
   execution with a leased reservation, or admits execution; `CommitMcpTool
   Result` stores the refs-only result and creates its transient-attachment rows
   from the commit's bounded inline-media leg in one transaction. `RelinquishMcpToolResult`
   deletes only the named in-flight claim and records the operation for lost-ACK
-  replay; it returns stale without changing stored results or a different active claim. Manifests are
-  captured before delivery through two connector clients: `McpManifestChanged`
-  handles hot changes from a running pod, while the Job Runner lists and
-  captures a missing or unready manifest before executing a user message. Both write the
-  bounded, generation-ordered `session_mcp_manifests` row and enqueue
-  redelivery over `runtime_config_update`.
-- **Discovery ownership.** [Job Runner](../job-runner/README.md#manifest-discovery) reserves initial discovery attempts and drives delivery. Bridge handles hot manifest changes. Both call `internal/mcpmanifest` acceptance helpers under their own transaction; external connector listing runs before the acceptance transaction.
+  replay; it returns stale without changing stored results or a different active claim.
 - **Lifecycle.** Each Connector execution attempt creates a `claimId`.
   Same-claim replay renews its lease; a different unexpired claim returns
   in-flight; expiry admits a new `claimId` takeover. Commit and relinquish both
@@ -680,23 +674,18 @@ changes provider-context eligibility while retaining the original audit events.
 - **Invariants a replacement must preserve.** The mcp-connector never writes the
   attachment store — Bridge is the sole writer, and attachment creation cannot
   be split from commit by a crash. Persisted results carry text, metadata, and
-  `attachment_ref` capabilities only, never raw or base64 media. Supersession
-  keys on `manifest_generation` monotonicity, never on etag inequality.
-- **Conformance.** `bridge_api_mcp_test.go`, `mcp_manifest_continuity_test.go`,
-  `mcp_collision_split_test.go`, `mcp_connector_production_composition_test.go`,
-  plus the cross-owner compositions under `integration/` and initial discovery
-  suites owned by [Job Runner](../job-runner/README.md). The actual SDK HTTP compositions in
+  `attachment_ref` capabilities only, never raw or base64 media.
+- **Conformance.** `bridge_api_mcp_test.go`, `mcp_connector_production_composition_test.go`,
+  plus the cross-owner compositions under `integration/`. The actual SDK HTTP compositions in
   `mcp_server_resolution_test.go`, `mcp_output_validation_test.go`,
   `mcp_oauth_refresh_test.go`, `mcp_oauth_concurrency_test.go`,
-  `mcp_adapter_execution_test.go`, `mcp_client_recovery_test.go`,
-  `mcp_manifest_notifications_test.go` and `mcp_execution_budget_test.go`
+  `mcp_adapter_execution_test.go`, `mcp_client_recovery_test.go`
+  and `mcp_execution_budget_test.go`
   run against private PostgreSQL clones with installed Bridge and Gateway
-  roles. They distinguish discovery and verification requests, prove encrypted
+  roles. They prove encrypted
   credential scope and rotation, and compare original Runtime outcomes with
   durable receipts and replay. Held external responses prove cancellation of
   transport work; an already accepted external effect remains counted.
-  `integration/mcp_runtime_manifest_delivery_test.go` consumes the resulting
-  Queue carrier through Job Runner and the real Runtime command listener.
 
 ## What it owns
 
@@ -708,7 +697,7 @@ and the `sessions.usage` projection;
 `session_transient_attachments` and the file-attachment consumption records;
 the collection of expired `session_attachments` rows, past-due
 `session_attachment_uploads` entries and their blobs;
-`session_mcp_manifests`; `session_turn_retries`;
+`session_turn_retries`;
 `session_runtime_tool_results` (including the `tool_kind = mcp`
 claim/stage/consume lifecycle); `session_runtime_status` (the binding columns, and the Session's running/idle
 change through `runtimecontrol.RefreshSessionStatusTx`)
@@ -742,14 +731,14 @@ handoff, Bridge recovery and worker drain compose the actual owning services.
 | Suite | Proves |
 | --- | --- |
 | `authz_test.go` | Workload-identity check and the binding fence reject before any durable mutation |
-| `bridge_api_context_test.go` | `LoadContext` cold-start assembly, in-band manifests, pending-media reconstruction |
+| `bridge_api_context_test.go` | `LoadContext` cold-start assembly, pending-media reconstruction |
 | `bridge_api_inputs_test.go` | `CommitInputs` / `CommitTaskNotificationResult` stamping, projection, interrupt-snapshot control state, the accepted inputs an interrupt cancels |
 | `bridge_api_events_test.go` | `WriteEvent` atomicity, whitelisted projection, anchored-reasoning and usage-attachment folding, replay conflict |
 | `bridge_api_settlement_test.go` | `WriteRequestEnd` / `FinishIdle` / `CommitRuntimeTermination`, single-terminal-end serialization, reschedule ceiling |
 | `bridge_api_children_test.go` | Child create/resolve/mark lifecycle and thread-context-prefix checkpoint |
 | `bridge_api_tools_test.go` | `RunMemory` durable memory writes, quotas, conflict checks and replay; internal tool repair |
 | `bridge_api_tasks_test.go` | Background-task creation, follow-up projection, and idempotent result commit |
-| `bridge_api_mcp_test.go`, `mcp_manifest_continuity_test.go`, `mcp_collision_split_test.go` | MCP claim/commit idempotency, reservation fencing, capture-before-deliver, generation-ordered supersession, collision split |
+| `bridge_api_mcp_test.go` | MCP claim/commit idempotency, reservation fencing |
 | `bridge_api_attachments_test.go`, `bridge_api_file_attachments_test.go`, `attachment_transport_test.go`, `scoped_transport_capacity_test.go` | Read-only Gateway resolvers, scope validation, offset-addressed file chunk reads, helper-transport capacity scoping |
 | `bridge_api_image_store_test.go` | Image store attachments, against MinIO as the bridge role: live until the lifetime ends, unavailable to another Session, collected with their bytes by one pass, shared bytes kept until the last row expires |
 | `session_status_test.go` | The Session's running and idle over all its threads: one `session.status_running` and one `session.status_idle` per change, a running child keeping the Session running, the main thread's stop reason and every waiting call of `requires_action` in the Session idle |
@@ -762,9 +751,8 @@ If a PR changes an RPC's idempotency identity, the binding fence, the shared dur
 rules, or the closeout dispositions in this folder, it updates the matching section
 here.
 
-Shared durable rules live in `internal/runtimecontrol`, installed configuration
-interpretation and attached-memory reads in `internal/runtimeconfig`, and
-manifest canonicalization and acceptance in `internal/mcpmanifest`. These
+Shared durable rules live in `internal/runtimecontrol`, and installed configuration
+interpretation and attached-memory reads in `internal/runtimeconfig`. These
 packages receive explicit data or the caller's existing transaction; they do
 not read process environment, open a database pool, own a Queue consumer or
 call a service business package. The process registry behind

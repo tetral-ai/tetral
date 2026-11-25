@@ -142,8 +142,8 @@ make test-runner && .test-results/bin/tetral-test --profile full --groups go
 
 The runner tears down dependencies before a profile returns.
 
-Bridge, Job Runner and their shared Runtime configuration, MCP manifest and
-durable-control packages form one verification boundary. Affected selection
+Bridge, Job Runner and their shared Runtime configuration and durable-control
+packages form one verification boundary. Affected selection
 includes both Go owners, cross-service integration tests and Runtime/Gateway
 consumers; Go imports alone cannot describe their RPC and Bun test dependencies.
 Content lifecycle changes include Gateway assembly and transport, Bridge

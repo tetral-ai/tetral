@@ -386,11 +386,8 @@ and a few transport transitions are kind-specific.
 `partition_key` and `dedupe_key` forms. `EnqueueTx` rejects any job whose payload
 is not a JSON object, whose `workspace_id` mismatches the row, that carries a
 non-whitelisted field, or whose partition/dedupe keys differ from the computed
-forms. A single kind may carry more than one canonical payload sub-shape: the
-`runtime_mcp_manifest_update` shape (with its own `Format…DedupeKey` helper and
-`validateCanonicalQueueShape` branch) is a variant of `runtime_config_update`,
-not an additional kind — `isKnownKind` still admits only the five above.
-`runtime_recovery` likewise has two canonical sub-shapes, and
+forms. A single kind may carry more than one canonical payload sub-shape:
+`runtime_recovery` has two, and
 `DecodeRuntimeRecoveryPayload` accepts exactly one source: event-origin
 `{session_id, session_thread_id, source_event_id}` deduplicated by
 `FormatRuntimeRecoveryDedupeKey` (workspace, Session and source event), and
@@ -412,8 +409,8 @@ Runner receives its five kinds through `LeaseJobRunnerJobs`; a `Lease` call
 names its kinds in `Lease.kinds`, where an unknown kind is a validation error.
 
 **Kind-specific behaviors a replacement must preserve.**
-- `Defer` accepts refs-only SDK config-generation and MCP
-  manifest-generation `runtime_config_update` rows. It validates the locked
+- `Defer` accepts refs-only SDK config-generation `runtime_config_update`
+  rows. It validates the locked
   stored payload, retains causal position, and refunds only the current lease
   attempt; other kinds are rejected.
 - `Cancel` touches **only** `runtime_input` `input_kind = messages` rows.
@@ -436,7 +433,6 @@ incomplete until all four agree; a kind admitted in code but absent from the
 CHECK is rejected by the database on insert.
 
 **Conformance tests.** `TestPostgreSQLStoreRejectsNonCanonicalQueueShape`,
-`TestPostgreSQLStoreAcceptsRuntimeMCPManifestUpdateCanonicalShape`,
 `TestPostgreSQLStoreAcceptsTaskNotificationRuntimeInputWithoutPublicEventFence`,
 `TestNormalizeEnqueueRequestRejectsRuntimeInputBeyondEventReferenceLimit`,
 `TestNormalizeEnqueueRequestAcceptsOnlyBareAgentMailPokes`,
@@ -492,7 +488,6 @@ the next holder re-leases under a new token.
 `TestQueueServiceValidationErrorsMapToInvalidArgument` (`services/queue`);
 `TestPostgreSQLStoreLeasePriorityPartitionBarrierAndAckFence`,
 `TestPostgreSQLStoreLeaseHonorsCrossKindSessionBarrier`,
-`TestPostgreSQLStoreLeaseRuntimeConfigBeforeRetryingRuntimeInput`,
 `TestPostgreSQLStoreLeaseCandidateWindowKeepsInterruptException`,
 `TestPostgreSQLStoreCancelInterruptFenceOnlyCancelsPendingOlderSameThreadMessages`,
 `TestPostgreSQLStoreRetryDeadLetterAndReclaimExpiredLeases`,

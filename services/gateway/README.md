@@ -266,14 +266,14 @@ credential preparation, every attachment metadata/chunk RPC, provider headers,
 and response consumption. Each downstream call receives the remaining absolute
 budget and real cancellation. Shutdown joins actual unary callbacks before
 closing their channel. MCP similarly retains pending credential transactions,
-SDK connects, notifications, and calls after their public timeout or cache
+SDK connects and calls after their public timeout or cache
 eviction until they actually join; each SDK client closes once. A reusable MCP
 client close that exceeds its deadline reports the original timeout only after
 those joins, so command cleanup cannot advance to SQL closure early. The
 executable enforces its shared absolute deadline if work cannot join.
 
-MCP's typed Bridge policies mirror the Runtime descriptor: manifest notification
-five seconds and claim/commit/relinquish ten seconds. SDK defaults remain
+MCP's typed Bridge policies mirror the Runtime descriptor:
+claim/commit/relinquish ten seconds. SDK defaults remain
 credential 15 seconds, connect ten seconds, call and discovery 120 seconds, and
 idle eviction 1,800 seconds. `TETRAL_BRIDGE_<METHOD>_TIMEOUT_MS` and
 `TETRAL_MCP_{CREDENTIAL,CONNECT,CALL,DISCOVERY,EXECUTION}_TIMEOUT_MS` configure these actual
@@ -589,8 +589,8 @@ sessions to registered GitHub and Slack server adapters, discovers each server's
 tools, resolves the per-call MCP credential from the session's vault, executes
 the tool, maps the result through a closed content formatter, and classifies
 failures into a bounded taxonomy. It contains no provider-lowering code and never
-talks to a model provider. It owns no writable store: replay records, transient
-attachments, and durable manifests are all Bridge-owned, and the connector is
+talks to a model provider. It owns no writable store: replay records and transient
+attachments are Bridge-owned, and the connector is
 read-only on the attachment store — the single durable write it performs is the
 single-flight OAuth refresh write-back to one `credentials` row (workspace +
 vault + credential scoped). Its files sit under `packages/mcp-connector/src`; the
@@ -628,8 +628,7 @@ the same `RunMcpTool` pipeline as any other MCP tool.
 
 `McpConnectorServiceShell` drives one tool call as an ordered pipeline, with a
 Bridge-backed durable reservation bracketing the external side effect. The
-`RunMcpTool` caller is the Runtime pod; `ListMcpTools` is called by Bridge
-(connector-change discovery) and Job Runner (initial discovery). All caller
+`RunMcpTool` caller is the Runtime pod; `ListMcpTools` admits no caller. All caller
 identities are TokenReview-authenticated (`KubernetesTokenReviewClient`,
 `packages/mcp-connector/src/auth.ts`); `RunMcpTool` additionally verifies the
 per-thread runtime binding token.
@@ -714,7 +713,7 @@ Concurrent openings coalesce. Each waiter owns its cancellation/deadline; one
 leaving preserves initialization for others, while all leaving aborts it. Failed
 initialization never publishes a ready client. Idle expiry closes and evicts.
 Only the SDK retains output schema metadata; full definitions remain local to
-initialization, explicit discovery or manifest reporting. Warm calls do not list.
+initialization or explicit discovery. Warm calls do not list.
 A native SDK request timeout retires the transport when that execution is its
 sole owner, even if the total execution timer has not fired. Warm discovery and
 other concurrent operations retain ownership of their shared ready client.
@@ -758,7 +757,7 @@ carries `MCP_CLAIM_RPC_TIMEOUT_MS` (below the lease) so a delayed acknowledgemen
 becomes `DEADLINE_EXCEEDED` rather than acting on a superseded reservation; and
 Commit fences on the reservation owner, so at most one result is ever persisted.
 A monotonic 170-second preparation/execution budget starts before Claim dispatch
-and covers credentials, connect, discovery, synchronous manifest preparation,
+and covers credentials, connect, discovery,
 call and formatting. Every phase/retry is clipped by its phase ceiling and the
 remaining shared budget; shorter caller deadlines are preserved. Expiry stops
 new external dispatch and cancels owned work. The first Commit attempt retains a
@@ -773,35 +772,14 @@ early abandonment while the reconstructed server deadline still has time.
 Transport cancellation carries no client reason; settlement retains the original
 claim and does not authorize another external invocation.
 
-#### Discovery and manifest delivery
+#### Discovery
 
-The connector alone can reach the server, so it **produces** the manifest; Bridge
-**accepts and enqueues** it, and Job Runner **delivers** it (Bridge and Job Runner
-can reach the MCP Connector; the connector cannot reach Runtime). `ListMcpTools` returns each tool's `{name, description, input_schema}`
+`ListMcpTools` returns each tool's `{name, description, input_schema}`
 verbatim, plus a `manifest_etag` (content hash via `manifestEtag`) and
 `omitted_tools` (platform-tool name collisions the connector filtered via
-`filterManifestTools`, `reason = builtin_name_collision`). Bridge captures the
-manifest to a durable `session_mcp_manifests` row before enqueuing delivery, assigns a
-monotonic `manifest_generation`, and enforces the 256 KiB per-server manifest
-bound at acceptance. Supersession keys on generation monotonicity, never on etag
-inequality — a flapping A→B→A etag must not clobber newer state — and the etag is
-identity-only, so the family-filtered delivered subset need not re-hash. At
-execution-created readiness, the Connector client reports its complete
-operation-local list after publication; every `tools/list_changed` notification triggers a re-list, and each
-successful re-list is reported to Bridge even when its etag matches an earlier
-notification. Bridge verification can re-list the published client without initializer recursion. The initial upstream list precedes notification retry and is
-non-mutating on failure. The connector retries a within-cap notification with 4
-total attempts (`MCP_MANIFEST_NOTIFY_RETRY_DELAYS_MS`, 1 s / 4 s / 16 s). Notify
-exhaustion is a structured connector log only, never a readiness flip; the next
-notification re-triggers. Bridge alone decides whether the durable manifest is
-current, requires a readiness restore, or advances generation. Bridge treats a
-durably committed over-cap transition
-as terminal and returns it without connector retry. The durable row carries a
-`(readiness, diagnostic)` pair orthogonal to content: an over-cap manifest is
-written `unready` and contributes no tools while its last-accepted content is
-preserved; notification refresh failure leaves the row and Queue unchanged. Restore is
-readiness-aware, so a re-notify matching the stored etag while `unready` is a
-restore (not a duplicate no-op).
+`filterManifestTools`, `reason = builtin_name_collision`). The Connector
+client's `tools/list_changed` callback starts no listing; a failed SDK refresh
+is logged as `mcp_tools_list_changed_refresh_failed`.
 
 The connector invokes inherited SDK `listTools()` once per complete discovery.
 `DiscoverySDKClient` overrides the public `request()` method for `tools/list`
@@ -817,10 +795,10 @@ including an empty string, until the field is absent. Repeated cursors, more
 than 100 pages or 1024 tools, and raw definitions exceeding 1 MiB fail discovery.
 UTF-8 JSON bytes are counted while accumulating tools, including SDK-only
 metadata. This limits retained definitions; it is not a hard limit on the HTTP
-body being parsed. Bridge separately limits its canonical projection to 256 KiB.
+body being parsed.
 The shared 120-second discovery deadline includes credential resolution,
-connection, all pages and bounded authentication refresh. A caller's (Bridge or
-Job Runner) gRPC deadline can shorten it; cancellation stops further page requests without closing the
+connection, all pages and bounded authentication refresh. A caller's gRPC
+deadline can shorten it; cancellation stops further page requests without closing the
 shared client or canceling unrelated calls. Authentication restart begins again
 without a cursor, within the same deadline.
 
@@ -831,14 +809,8 @@ unregistered-endpoint rejection or rejected request is not logged as a paginatio
 violation. Discovery timeouts name tool discovery, including SDK timeout paths;
 tool-call timeouts continue to name the tool call. During discovery, terminal or
 exhausted connection failures map to the `server_unavailable` trailer, including
-unavailable credential refresh. These end one connector operation; Bridge owns
-the separate input-level retry budget.
-Bridge owns whole-discovery retries for an input and the final decision to
-execute or fail that input; the connector never presents a partial directory as
-successful. SDK metadata update and Bridge's later database acceptance are
-separate commits, not a distributed transaction. A transport failure during a
-refresh preserves the previously accepted durable manifest; existing invalid
-or over-cap acceptance remains fail-closed. No discovery retry is added to
+unavailable credential refresh. These end one connector operation; the
+connector never presents a partial directory as successful. No discovery retry is added to
 `tools/call` or Actions workflow writes.
 
 Tool selection is independent of call authorization. The three Actions read
@@ -934,7 +906,7 @@ it preserves the stated invariants and passes the named suites.
   cross-call protocol state. Ops plane is a bare Bun HTTP server on a separate
   port (`http-server.ts`).
 - **Invariants.** `RunMcpTool` is caller-authenticated as the Runtime pod plus a
-  binding-token check; `ListMcpTools` is caller-authenticated as Bridge or Job Runner for discovery only; identity
+  binding-token check; `ListMcpTools` admits no caller; identity
   failures are gRPC status errors, never tool results. Exactly one terminal
   `run_mcp_tool` record per call, carrying the configured `mcp.server.name`,
   `mcp.tool.name`, `status`, `mcp.credential.refresh_triggered`,
@@ -947,7 +919,7 @@ it preserves the stated invariants and passes the named suites.
   `http-server.test.ts`.
 
 The shared logger emits fixed owner phase records for server/credential resolution,
-refresh, connect, complete readiness, manifest preparation, call, Claim and first
+refresh, connect, complete readiness, call, Claim and first
 Commit. Execution records carry the original claim and Tool Use, phase attempt,
 monotonic elapsed and remaining shared budget. A shared opening reports each
 participating execution. Lost ACK convergence emits a separate `receipt_recovery`
@@ -1000,21 +972,19 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
   `test/testdata/mcp-credential-vectors.json` vector set (each vector exercised by
   the credential suite).
 
-#### Bridge idempotency and manifest RPCs
+#### Bridge idempotency RPCs
 
-- **Contract.** `BridgeAPIMcpToolResultIdempotencyStore` (Claim/Commit) and
-  `BridgeAPIManifestChangeNotifier` (`McpManifestChanged`), both in
+- **Contract.** `BridgeAPIMcpToolResultIdempotencyStore` (Claim/Commit) in
   `bridge-client.ts`. Commit channel message size is
   `BridgeMcpCommitGrpcMessageBytes` (10 MiB + 256 KiB) to admit the inline-media
   leg.
 - **Lifecycle.** Claim reserves create-only under `MCP_CLAIM_LEASE_SECONDS`;
-  Commit persists refs-only and creates transient rows in one transaction;
-  `McpManifestChanged` retries to a durable ACK on the 4-attempt schedule.
+  Commit persists refs-only and creates transient rows in one transaction.
 - **Invariants.** Owner-fenced Commit persists at most one result per
   `tool_use_event_id`; an active remote claim returns `in_flight`, stale Runtime
   custody returns `stale`, and an expired lease admits a new `claimId` without
-  letting the older local attempt suppress it; notify exhaustion never flips
-  readiness; the connector performs no attachment-store write.
+  letting the older local attempt suppress it; the connector performs no
+  attachment-store write.
 - **Conformance.** `bridge-client.test.ts`, plus the reservation/lease paths in
   `service.test.ts`.
 
@@ -1034,20 +1004,20 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
 
 | Suite | Proves |
 | --- | --- |
-| `service.test.ts` | End-to-end `RunMcpTool`/`ListMcpTools`: caller auth and binding rejected before side effects, post-drain admission rejected with one `rejected` operation sample and no client work, claim/commit reservation flow, terminal-record uniqueness, manifest production and notify retries |
-| `auth.test.ts` | TokenReview admission of the Runtime tool execution and Bridge/Job Runner discovery identities; wrong methods and every other caller rejected |
+| `service.test.ts` | End-to-end `RunMcpTool`/`ListMcpTools`: caller auth and binding rejected before side effects, post-drain admission rejected with one `rejected` operation sample and no client work, claim/commit reservation flow, terminal-record uniqueness, manifest production |
+| `auth.test.ts` | TokenReview admission of the Runtime tool execution identity; wrong methods and every other caller rejected |
 | `bounds.test.ts` | Request/response envelope validation |
 | `catalog.test.ts` | Registered adapters, exact endpoint normalization and rejection of unregistered endpoints |
 | `client.test.ts` | Connection cache keying, idle close, reconnect backoff, auth-retry, terminal-exhaustion settlement and cache eviction |
 | `credential.test.ts`, `credential-postgresql.test.ts` | The full match/fail-closed enumeration, single-flight refresh, rotation write-back, and the `mcp-credential-vectors.json` set |
-| `bridge-client.test.ts` | Claim/Commit idempotency, owner fence, commit message-size admission, and `McpManifestChanged` retry classification |
+| `bridge-client.test.ts` | Claim/Commit idempotency, owner fence, and commit message-size admission |
 | `formatter.test.ts` | Closed content mapping goldens, attachment bounds, omission lines, `structuredContent` guard |
 | `http-server.test.ts` | Ops-route responses and readiness-first shutdown |
 | `schema-startup.test.ts`, `static-boundaries.test.ts` | Migration-registry verification and the no-`lowering`/no-`provider-gateway` import guard |
 | `config.test.ts`, `logger.test.ts` | Env config parsing (including allowed service accounts) and the leak-free structured log envelope |
 
 If a PR changes the adapter registry, the installed Server resolver, the credential match or refresh path, the connection
-policy, the idempotency or manifest RPCs, the formatter table, or the error
+policy, the idempotency RPCs, the formatter table, or the error
 taxonomy in this package, it updates the matching section here and the named
 conformance suites.
 
@@ -1211,15 +1181,10 @@ attachment resolution in this folder, it updates the matching section here.
 
 ## Workload identity configuration
 
-`TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS` retains its existing name
-and accepts an explicit comma-separated list of `namespace/serviceaccount`
-identities, bounded to 16 entries and 4096 bytes. The deployed discovery callers are `tetral-system/bridge` and
-`tetral-system/job-runner`. Empty, duplicate, malformed and wildcard entries
-fail startup; namespace overrides remain supported. Discovery admission never
-grants `RunMcpTool`: that method admits only the configured Runtime identity
+`ListMcpTools` admits no caller. `RunMcpTool` admits only the configured Runtime identity
 and verifies its signed Session binding and reviewed Pod UID. Provider model
 execution likewise admits only Runtime. Provider Gateway has only the Bridge
-attachment methods; MCP has only the Bridge manifest and result methods.
+attachment methods; MCP has only the Bridge result methods.
 Configuration changes require a process restart.
 
 Provider Gateway and MCP Connector always run beside the mandatory routing
