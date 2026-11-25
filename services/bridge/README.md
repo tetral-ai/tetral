@@ -119,7 +119,7 @@ binding and process facts. Receipt replay may use the proof even after the
 process retired; every new mutation first checks on that same proof that the
 process is current, unretired and not starting, without repeating binding or
 process SQL. The proof is passed down the RPC's own transaction closure only.
-`CommitTaskNotificationResult` and `RunMemory` still lock the binding and
+`CommitTaskNotificationResult` still locks the binding and
 process a second time before new work; `CommitRuntimeTermination`, whose terminal
 receipt replays without a binding, locks them once through the standalone
 current-process check. The lock order is Session, binding, process `FOR SHARE`
@@ -241,9 +241,8 @@ separate 32 MiB transport fuse and existing per-attachment semantic limits.
 | Events | `WriteEvent`, `CommitInternalToolRepair` | One non-result semantic event plus its projection in one transaction; a public Tool Use may carry the anchored prefix of completed reasoning parts. An invalid-tool repair atomically appends its private reasoning prefix and Tool Call/Result pair, with one rehydratable result Event. An absent or empty prefix preserves the ordinary repair declaration identity. |
 | Settlement | `SettleToolResult`, `WriteRequestEnd`, `FinishIdle`, `CommitRuntimeTermination` | `SettleToolResult` derives one public result Event and terminal Tool projection from the named durable Tool Use; its closed result is only committed, duplicate, or stale. Request End writes usage and cumulative projection in one transaction. An ordinary successful end may append only its final not-yet-durable Assistant members before sealing the existing model-request projection; retryable failure seals only content already durable and carries the reschedule leg. An interrupt during an open provider request joins its separately owned `CommitInputs` envelope. The reschedule leg increments the durable per-thread retry budget and writes rescheduled status only when the ceiling admits — at most one terminal end per model request, a losing close yields. `FinishIdle` writes the thread's idle event, a sub-agent's completion mail and the idle status in one transaction. `CommitRuntimeTermination` validates the open durable turn and stores only deterministic terminal declarations. A child failure remains local and, when the child is a sub-agent, commits its completion mail; a Main failure atomically closes every non-terminal sibling request and Tool obligation, cancels remaining Session input custody, closes the live residency row to `idle` without arming ordinary TTL cleanup, and terminates the Session while retaining the binding identity only for closeout replay, without mailing the terminal Main Thread. |
 | Children | `CreateSubagentThread`, `EnsureApprovalReviewerTrunk`, `EnsureApprovalReviewerSidecar`, `AdmitApprovalReviewInput`, `ResolveChildThread`, `ListChildThreads`, `DeliverInterAgentMail`, `ReadAgentMail`, `AdmitChildInterrupt`, `AwaitChildInterrupt`, `CloseChildControl`, `CloseApprovalReviewer`, `MarkChildThreadActive` | Bridge-owned child identity and exact snapshot of Runtime-selected parent Message references; accepted reviewer Inbox custody; durable sender-time mail delivery plus target-owned text reads; durable subtree interrupt admission and completion; operation-specific child control and reviewer lifecycle marks |
-| Tools | `RunMemory` | Durable memory writes with content-match conflict checks |
 | Machine tools | `AdmitToolCall`, `AdmitToolControl`, `CancelToolCall`, `AwaitToolCall` | Admission of a call for a Session computer with its tool result row, task and dispatch record in one transaction, routed to the computer's connection, request or preparation; `write_stdin` on its task's recorded route; the turn-end cancel of a waiting call; the wait for a call's settlement, with no deadline of its own |
-| Attachment resolution (Gateway, read-only, scope-validated) | `ResolveTransientAttachment`, `ResolveAttachment`, `ResolveFileAttachmentMetadata`, `ReadFileAttachmentChunk` | Stored attachment bytes for provider-request lowering; an image store attachment's bytes while it is live and belongs to the scope's Session, one `unavailable` outcome otherwise; batch file-backed metadata preflight with zero blob reads; bounded offset-addressed file-backed chunk reads (≤ 8 MiB, idempotent by construction) |
+| Attachment resolution (Gateway, read-only, scope-validated) | `ResolveTransientAttachment`, `ResolveAttachment` | Stored attachment bytes for provider-request lowering; an image store attachment's bytes while it is live and belongs to the scope's Session, one `unavailable` outcome otherwise |
 | MCP | `ClaimMcpToolResult`, `CommitMcpToolResult`, `RelinquishMcpToolResult` | Leased pre-execution reservation, refs-only durable result commit, and exact-claim deterministic relinquish |
 | Binding | `RefreshRuntimeBindingToken` | Re-mints a thread's gateway token from live binding state under the locking binding fence, so a superseded pod never gets a fresh token |
 
@@ -580,13 +579,6 @@ changes provider-context eligibility while retaining the original audit events.
   in pod memory are discarded. Pod loss remains stricter: an abandoned open
   draft is excluded unless reconciliation completes the exact Tool Call/Result
   repair pair.
-- **File attachment boundary.** A provider Request Start privately declares
-  the exact file-backed `(source Event, file)` ride. Bridge writes those
-  consumption rows atomically with the Start Event only when exactly one
-  committed messages-Inbox owns the source Event. The source/file pair is
-  consumable by only one Request Start, so a lost ACK replays one receipt and a
-  later error, reschedule, or pod loss cannot make that file ride appear pending
-  again. Request End retains only transient attachment settlement.
 - **Conformance.** `bridge_api_events_test.go` drives PostgreSQL `WriteEvent`
   and `WriteRequestEnd` to prove ordered durable members, deterministic replay,
   Thread-scoped Tool Call identity, target-only Tool settlement, and exact/one-over
@@ -694,7 +686,7 @@ idempotent: runtime-side `session_events` and the `session_messages`
 projection with its Assistant `session_message_parts`; `session_pending_tool_uses`; `session_background_tasks`;
 `session_runtime_inbox` (Runtime commits and interrupt receipts); request usage detail rows
 and the `sessions.usage` projection;
-`session_transient_attachments` and the file-attachment consumption records;
+`session_transient_attachments`;
 the collection of expired `session_attachments` rows, past-due
 `session_attachment_uploads` entries and their blobs;
 `session_turn_retries`;
@@ -703,7 +695,7 @@ claim/stage/consume lifecycle); `session_runtime_status` (the binding columns, a
 change through `runtimecontrol.RefreshSessionStatusTx`)
 and the runtime-side writes on `session_threads` (child lifecycle; public
 archive admission stays with api). Through its RPCs it also writes the
-memory tables (`RunMemory`), the event change-log rows that ride every public
+event change-log rows that ride every public
 event write, and, for machine-bound tool calls through `internal/runtimecontrol` and
 `internal/computer`, `session_tool_dispatches`, the computer's request and
 preparations, and the tool instructions in `connection_instructions`.
@@ -736,10 +728,10 @@ handoff, Bridge recovery and worker drain compose the actual owning services.
 | `bridge_api_events_test.go` | `WriteEvent` atomicity, whitelisted projection, anchored-reasoning and usage-attachment folding, replay conflict |
 | `bridge_api_settlement_test.go` | `WriteRequestEnd` / `FinishIdle` / `CommitRuntimeTermination`, single-terminal-end serialization, reschedule ceiling |
 | `bridge_api_children_test.go` | Child create/resolve/mark lifecycle and thread-context-prefix checkpoint |
-| `bridge_api_tools_test.go` | `RunMemory` durable memory writes, quotas, conflict checks and replay; internal tool repair |
+| `bridge_api_tools_test.go` | Internal tool repair |
 | `bridge_api_tasks_test.go` | Background-task creation, follow-up projection, and idempotent result commit |
 | `bridge_api_mcp_test.go` | MCP claim/commit idempotency, reservation fencing |
-| `bridge_api_attachments_test.go`, `bridge_api_file_attachments_test.go`, `attachment_transport_test.go`, `scoped_transport_capacity_test.go` | Read-only Gateway resolvers, scope validation, offset-addressed file chunk reads, helper-transport capacity scoping |
+| `bridge_api_attachments_test.go`, `attachment_transport_test.go`, `scoped_transport_capacity_test.go` | Read-only Gateway resolvers, scope validation, helper-transport capacity scoping |
 | `bridge_api_image_store_test.go` | Image store attachments, against MinIO as the bridge role: live until the lifetime ends, unavailable to another Session, collected with their bytes by one pass, shared bytes kept until the last row expires |
 | `session_status_test.go` | The Session's running and idle over all its threads: one `session.status_running` and one `session.status_idle` per change, a running child keeping the Session running, the main thread's stop reason and every waiting call of `requires_action` in the Session idle |
 | `closeout_sentinel_test.go` | `scope_superseded` stale mapping and precise `closeout_unrepairable` status typing |
@@ -752,7 +744,7 @@ rules, or the closeout dispositions in this folder, it updates the matching sect
 here.
 
 Shared durable rules live in `internal/runtimecontrol`, and installed configuration
-interpretation and attached-memory reads in `internal/runtimeconfig`. These
+interpretation in `internal/runtimeconfig`. These
 packages receive explicit data or the caller's existing transaction; they do
 not read process environment, open a database pool, own a Queue consumer or
 call a service business package. The process registry behind
@@ -761,11 +753,6 @@ receives the Bridge client and owns its own short registry transactions,
 because promotion must never run inside a Session transaction. Bridge remains the Runtime RPC owner and
 Job Runner remains the reconciliation owner. Mixed owner tests live in
 `integration/` and call each owner's actual production entry points.
-
-Skill references in Runtime configuration and the Skill index come from the
-Session's saved concrete versions. Loading context preserves those versions and
-retained package metadata after a Skill or version is soft-deleted; Agent
-`latest` is resolved only when a new Session is created.
 
 Image-store attachment GC logs INFO `bridge.attachment.gc_completed` with
 `attachment.deleted` and `attachment.failed` for every successful pass, including

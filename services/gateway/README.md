@@ -262,7 +262,7 @@ process termination, with no fabricated successful cleanup. Silent or throwing
 diagnostic sinks cannot extend the deadline.
 
 Provider request timeout starts at ingress and covers authentication,
-credential preparation, every attachment metadata/chunk RPC, provider headers,
+credential preparation, every attachment resolve RPC, provider headers,
 and response consumption. Each downstream call receives the remaining absolute
 budget and real cancellation. Shutdown joins actual unary callbacks before
 closing their channel. MCP similarly retains pending credential transactions,
@@ -521,18 +521,13 @@ it preserves the stated invariants and passes the named suites.
 - **Contract.** `BridgeAPIAttachmentResolver`
   (`packages/provider-gateway/src/attachments.ts`) resolves each
   `ProviderRequestAttachment` before lowering: transient refs (tool-produced
-  media) through Bridge with the full scope quadruple validated server-side;
-  user-supplied file-backed pairs through Bridge (the resolve owner) in two
-  phases (a zero-byte metadata preflight, then bounded offset-addressed chunk
-  reads) with the byte envelope gated on the summed metadata.
-- **Lifecycle.** Read-only resolution per turn; the gateway holds no Files
-  credentials and GCs nothing.
-- **Invariants.** At most 32 references per request, both origins counted
-  together. A dead or over-envelope reference is dropped per-ref and reported on
-  the pre-stream `attachment-rejections` event (the provider call proceeds with
-  the valid subset); a resolver infrastructure outage stays whole-request
-  retryable; a stored blob that disagrees with its durable record is a fatal
-  integrity error, never a silent drop.
+  media) through Bridge with the full scope quadruple validated server-side.
+- **Lifecycle.** Read-only resolution per turn; the gateway GCs nothing.
+- **Invariants.** At most 32 references per request. A dead reference is dropped
+  per-ref and reported on the pre-stream `attachment-rejections` event (the
+  provider call proceeds with the valid subset); a resolver infrastructure
+  outage stays whole-request retryable; a resolved attachment that disagrees
+  with its request reference is a fatal integrity error, never a silent drop.
 - **Conformance.** `packages/provider-gateway/test/unit/attachments.test.ts`.
 
 ### Startup schema verification
@@ -565,7 +560,7 @@ it preserves the stated invariants and passes the named suites.
 | `service.test.ts`, `grpc-server.test.ts` | End-to-end streaming turn, drain backpressure, cancellation, header/inter-chunk and semantic-progress timeouts, admission cap and its refusal episode, and the Bun/grpc-js tripwire (many private records → complete frames + trailers + clean status) |
 | `provider-stream-observations.test.ts` | Stage durations on independent clocks, model speed and tokens once per stream, no record per fragment, provider `429`/`503`/`529` refusal counts |
 | `http-server.test.ts` | Ops-route responses and readiness-first graceful shutdown |
-| `attachments.test.ts` | Transient and file-backed resolution, per-ref rejection reporting, and the integrity-mismatch fatal path |
+| `attachments.test.ts` | Transient resolution, per-ref rejection reporting, and the integrity-mismatch fatal path |
 | `schema-startup.test.ts`, `ai-sdk-pins.test.ts` | Migration-registry verification, and the exact AI SDK versions the workspace and the package both declare |
 | `preview-protocol.test.ts`, `preview-publisher.test.ts`, `preview-metrics.test.ts` | Strict cross-language preview fixture, UTF-8/scalar boundaries, charged bounded batches/queues, uncertain flush/reconnect/shutdown, request eligibility and safe local instruments |
 

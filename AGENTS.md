@@ -25,7 +25,7 @@ is restated here.
 | Service | Role |
 |---------|------|
 | `services/auth` | API-key and federated bearer authentication; current workspace authority; signed principals; token exchange and `/v1/api_keys`. |
-| `services/api` | Public REST control plane (sessions and their computers, drives, agents, environments, vaults, memory, files, skills). |
+| `services/api` | Public REST control plane (sessions and their computers, drives, agents, environments, vaults). |
 | `services/queue` | Durable job queue: lease, transition, wake. |
 | `services/bridge` | Runtime RPC APIs, context loading, declaration and result settlement, attachment reads. |
 | `services/job-runner` | Queue consumption, Runtime placement/delivery, binding-loss recovery and Session cleanup. |

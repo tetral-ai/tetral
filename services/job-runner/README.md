@@ -486,7 +486,7 @@ that same typed policy rather than separate fixed limits.
 ## Shared durable boundaries
 
 `internal/runtimeconfig` interprets the Session-pinned agent version's system
-configuration, installed tool families/policy and attached memory resources.
+configuration and installed tool families/policy.
 `internal/runtimecontrol` owns reusable locks, fences, receipts and atomic
 settlement projections. Runner projects its owned RuntimeJob into explicit
 custody DTOs; Queue lease identity remains Runner-owned. Helpers receive the

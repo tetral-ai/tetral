@@ -13,8 +13,8 @@ Queue job in the same transaction as the business rows. Computer preparation
 instead writes a connection instruction and notifies the connection owner;
 Drive commits publish their durable sequence through a database notification. The HTTP layer lives in
 `internal/httpapi`; each public surface has a domain package behind it
-(`internal/session`, `internal/computer`, `internal/drive`, `internal/environment`, `internal/vault`,
-`internal/memory`, `internal/files`, `internal/skill`), secrets are encrypted by
+(`internal/session`, `internal/computer`, `internal/drive`, `internal/environment`, `internal/vault`),
+secrets are encrypted by
 `internal/encryption`, and the process is assembled in
 `services/api` (`wiring.go`, `routes.go`, `bootstrap.go`). Those
 `internal/…` domain packages are shared packages at the repository root, not
@@ -112,9 +112,6 @@ unauthenticated.
 | Agents | Live create/list/get (optionally at a specific version via a query parameter)/update/archive/version list. A version is read through the get route's version selector |
 | Environments | Live create/list/get/update/archive/delete |
 | Vaults + Credentials | Live create/list/get/update/archive/delete |
-| Memory Stores | Live create/list/get/update/archive/delete, memory rows, and versions |
-| Files | All five `/v1/files` routes live when a BlobStore is configured; without one, every `/v1/files` route returns 501 — not only uploads |
-| Skills | All nine `/v1/skills` routes live when a BlobStore is configured; without one, every `/v1/skills` route returns 501 — not only uploads |
 | Drives | All `/v1/drives` routes of the developer drive API live when a BlobStore is configured; without one they are not registered |
 | Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog |
 | API keys | Owned by the `auth` service |
@@ -258,22 +255,6 @@ for an API key, `user_actor` or `service_account_actor` for a direct token.
 - The upload budget's pressure point exports
   `drive_upload_budget_rejected_total{cause="budget"}` on the metrics listener.
 
-### Files
-
-Files routes require `beta=true`. Lists accept `limit` (1–1000, default 20),
-`page` and `scope_id`, and return `{data, next_page}` in ascending storage order.
-The signed page token uses the API page-token secret and binds both workspace
-and scope. Deleting the last file on a page does not invalidate continuation.
-`after_id`, `before_id` and `ids` return 400 `invalid_request_error`.
-
-Uploads without a filename, including an empty filename, use `unnamed` plus
-a fixed extension for known stored MIME types; unknown MIME types add no
-extension. Path-qualified filenames retain only the basename, and a name with
-no last segment (such as `dir/..`) also becomes `unnamed`. Control characters or
-invalid UTF-8 anywhere in the supplied name return 400; the 255-character limit
-applies to the basename. Expiration
-configuration (`expires_in_seconds`) is rejected. Metadata omits `expires_at`.
-
 ## States & lifecycle
 
 ### Admission gate (every request)
@@ -283,11 +264,11 @@ configuration (`expires_in_seconds`) is rejected. Metadata omits `expires_at`.
 | Principal | Verify the `auth` signed principal's signature, audience, expiry, method, and path. The token is at most 32 KiB of strict JSON, issued no more than five seconds ahead of the receiver clock, with a lifetime of at most five minutes. Workspace authority comes from `Principal.workspace_id` only. | `401 authentication_error` |
 | Workspace header | A supplied `anthropic-workspace-id` must have exactly one nonempty value equal to the verified principal workspace. A missing header is allowed; the header never supplies authority. API, Auth API-key routes and Event Stream share this check before operation authorization, with one denial audit event. | `403 permission_error` |
 | Operation | Every registered business route, including authenticated stubs, declares a semantic action from `internal/auth`. The common Authorizer checks the verified principal's explicit operation ceiling against its typed workspace before any resource lookup. | `403 permission_error` |
-| Request text | Public request text must not contain U+0000, because Engine stores text in PostgreSQL, which cannot store it. After the Operation step, `httpapi.PublicOperationHandler` rejects a decoded path, query parameter name or query value that contains U+0000 or is not valid UTF-8, on every business route of api, auth's `/v1/api_keys` and event-stream (a path that is not valid UTF-8 normally fails the Principal step's path match first, with 401). Each JSON body reader rejects U+0000 in any string or object key. Both checks run before any lookup or write, so a rejected request stores nothing and writes no idempotency receipt. API key `name` and SKILL.md `description` are checked by their owners. Memory store and memory version page tokens are not signed, so their decoder also rejects a position the encoder never writes: an ID with U+0000, or a time that is not a canonical UTC RFC3339 time from year 1 on. File upload content and skill package file bodies may contain U+0000. The official API does not document how it handles U+0000. | `400 invalid_request_error` |
+| Request text | Public request text must not contain U+0000, because Engine stores text in PostgreSQL, which cannot store it. After the Operation step, `httpapi.PublicOperationHandler` rejects a decoded path, query parameter name or query value that contains U+0000 or is not valid UTF-8, on every business route of api, auth's `/v1/api_keys` and event-stream (a path that is not valid UTF-8 normally fails the Principal step's path match first, with 401). Each JSON body reader rejects U+0000 in any string or object key. Both checks run before any lookup or write, so a rejected request stores nothing and writes no idempotency receipt. API key `name` and SKILL.md `description` are checked by their owners. Drive file content and skill package file bodies may contain U+0000. The official API does not document how it handles U+0000. | `400 invalid_request_error` |
 | Selector binding | Client-supplied `workspace_id`, `session_id`, `vault_id`, etc. are selectors, never authority. Every query binds `Principal.workspace_id` plus the route selector. | — |
 | Cross-workspace / missing | Never falls back to another workspace, default resource, or default credential. | `404 not_found_error`, or `403 permission_error` where an authenticated-but-forbidden action exists |
 | Beta marker | Every `client.beta.*` route requires `beta=true`; omitted, repeated, or altered is rejected. `/v1/models` accepts the marker optionally. | `400 invalid_request_error` |
-| Input values | The route's query or body decoder rejects a malformed value before any lookup. A `created_at[...]` list filter must be an RFC3339 timestamp as Go's `time.RFC3339` parses it, the form the SDK sends: uppercase `T` and `Z`, seconds 00–59 with an optional fraction, and `Z` or a `±hh:mm` offset; the memory store, memory version and event lists pass it to PostgreSQL as four-digit-year UTC text, so they also require a UTC year of 1–9999. An Agent version (`version`, `agent_version`, Session `agent.version`) must be an integer from 1 to 2147483647, the positive range of the PostgreSQL `integer` it is stored as. An Environment `name` is at most 256 Unicode code points, the Agent `name` cap, and a credential URL (`auth.mcp_server_url`, `auth.refresh.token_endpoint`) is at most 2048 bytes after canonicalization; these caps keep the Environment name and MCP server URL unique btree index entries within PostgreSQL's size limit. | `400 invalid_request_error` naming the field |
+| Input values | The route's query or body decoder rejects a malformed value before any lookup. A `created_at[...]` list filter must be an RFC3339 timestamp as Go's `time.RFC3339` parses it, the form the SDK sends: uppercase `T` and `Z`, seconds 00–59 with an optional fraction, and `Z` or a `±hh:mm` offset; the event list passes it to PostgreSQL as four-digit-year UTC text, so it also requires a UTC year of 1–9999. An Agent version (`version`, `agent_version`, Session `agent.version`) must be an integer from 1 to 2147483647, the positive range of the PostgreSQL `integer` it is stored as. An Environment `name` is at most 256 Unicode code points, the Agent `name` cap, and a credential URL (`auth.mcp_server_url`, `auth.refresh.token_endpoint`) is at most 2048 bytes after canonicalization; these caps keep the Environment name and MCP server URL unique btree index entries within PostgreSQL's size limit. | `400 invalid_request_error` naming the field |
 
 Tenant isolation rests on signed principal binding with `workspace_id` in every
 primary key; there is no reliance on connection-level row filtering.
@@ -397,22 +378,18 @@ this README does not restate that matrix.
 A rejected input writes no `session_events` row, pending-approval row, or queue
 job.
 
-`user.message` content is the SDK block array. Admitted block types are `text`,
-`image`, and `document`; the media types admit only a file reference:
+`user.message` content is the SDK block array. The admitted block type is
+`text`:
 
 | Check | Rule / failure |
 | --- | --- |
-| Block type | `text`, `image`, `document`; any other → `400` "content block type must be text, image, or document". |
-| `image` / `document` source | Sole admitted source is `{type: "file", file_id}`; a `base64` or `url` source → `400` "<source type> source is not supported; upload the bytes via /v1/files and reference the file_id"; a blank `file_id` → `400`. |
-| File existence / MIME / size / pages | Validated in the same admission transaction by `files.ValidateEventAttachments` — workspace-scoped existence, MIME allow-list, per-file image cap, and the per-request PDF byte/page aggregates. The caps live in the File domain section's user.message media table below; this section does not restate them. |
-| Attachment count | ≤ `sessionevent.MaxProviderRequestAttachments` (32) file-backed references across the batch → `400` "events request exceeds the file attachment limit". A file referenced twice counts twice (fails safe). |
+| Block type | `text`; any other, `image` and `document` included → `400` "content block type must be text". |
 | Batch size | ≤ `TETRAL_SESSION_EVENT_MAX_EVENTS_PER_REQUEST` (default 32) events → `400` "events exceeds the per-request limit". |
 | Body bytes | ≤ `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` (default 1 MiB) → `413 invalid_request_error` "request body too large". |
 
 Both admission caps are startup env config validated positive
 (`services/api/cmd/tetral-api`; zero or negative fails closed before the
-process serves). Admitted blocks are stored verbatim and echoed with `file_id`
-preserved.
+process serves). Admitted blocks are stored verbatim.
 
 Batch order is preserved in per-thread `session_events.sequence` and the
 session-global `insert_stream_position`, both allocated in batch order inside
@@ -464,7 +441,7 @@ Events API errors use the shared SDK envelope:
 
 | Situation | HTTP status and error type |
 | --- | --- |
-| Unsupported event type, invalid batch shape, invalid content block or non-file media source, invalid file reference, over-count batch, or a Cloud-rejected `user.tool_result` / `user.custom_tool_result` | `400 invalid_request_error` |
+| Unsupported event type, invalid batch shape, invalid content block, over-count batch, or a Cloud-rejected `user.tool_result` / `user.custom_tool_result` | `400 invalid_request_error` |
 | Missing or invisible session, thread, or referenced event | `404 not_found_error` |
 | Pending approval missing, expired, already `resolving`, or the thread blocked by an unresolved external wait | `409 invalid_request_error` |
 | `Idempotency-Key` reused with a different canonical request | `409 invalid_request_error` |
@@ -473,20 +450,15 @@ Events API errors use the shared SDK envelope:
 
 ### Resource lifecycle (session-scoped)
 
-Resources are public session-scoped objects; bytes live in object storage, and
-metadata lives in Postgres. Types are `file`, `github_repository`, and
-`memory_store`.
+Resources are public session-scoped objects whose metadata lives in Postgres.
+The one type is `github_repository`; any other type at Session creation →
+`400` "invalid session resource type".
 
 | Route | Behavior |
 | --- | --- |
-| `POST /resources` | Add a `file` resource (a `github_repository` → `400`; repositories come with their computer) referencing an already-uploaded file plus optional `mount_path`. The session must be `idle`. Non-idle or archiving sessions return `409`. |
-| `POST /resources/{id}` | `github_repository` token rotation only — write-only `{authorization_token}`, encrypted at rest, returned redacted; admitted in any run state. A `file` or `memory_store` resource carries no mutable field → `400`. |
-| `DELETE /resources/{id}` | Tombstone/detach for `file` and `memory_store` resources (a `github_repository` → `400`). The session must be `idle`. The resource detaches immediately. Non-idle or archiving sessions return `409`. |
-
-`memory_store` resources are attached explicitly by ID at session create — never
-silently defaulted and never added through `POST /resources`. A declared `file`
-resource materializes read-only at its resolved `mount_path`, or at the default
-`/mnt/session/uploads/<session_file_id>`.
+| `POST /resources` | Accepts no type: a `github_repository` → `400` "a computer's repositories are fixed once it is added; only the authorization_token can be updated" (repositories come with their computer); any other type → `400` "invalid session resource type". |
+| `POST /resources/{id}` | `github_repository` token rotation only — write-only `{authorization_token}`, encrypted at rest, returned redacted; admitted in any run state. |
+| `DELETE /resources/{id}` | A `github_repository` → `400`. The session must be `idle`; non-idle or archiving sessions return `409`. |
 
 A `github_repository` resource admits `url`, `authorization_token`, optional
 `mount_path`, optional `checkout`, and optional `git_identity`
@@ -507,7 +479,7 @@ repository access — `authorization_token` remains the sole clone/push
 credential. An omitted `git_identity` keeps the session-scoped platform
 identity (`Tetral Agent <session+<session_id>@agents.tetral.ai>`).
 
-### Vault / Credential / Memory store / Environment archive
+### Vault / Credential / Environment archive
 
 Each of these surfaces carries the durable soft-archive axis: `POST .../archive`
 stamps `archived_at`, and list endpoints toggle visibility with
@@ -515,126 +487,6 @@ stamps `archived_at`, and list endpoints toggle visibility with
 `.../mcp_oauth_validate` as a bounded read-only diagnostic; a credential still
 referenced by any un-GC'd session cannot be deleted (mapped
 `409 invalid_request_error`, never a raw constraint 500).
-
-### File domain (`internal/files`)
-
-Public `/v1/files` uploads store bytes in `internal/blob` (BlobStore) and metadata
-in PostgreSQL. The same domain serves two internal admission roles: session-file
-identities and user.message media attachments.
-
-| Surface | Rule |
-| --- | --- |
-| Upload (`POST /v1/files`) | Per-file cap 500 MB (`files.MaxFileBytes`); the multipart route cap is 501 MB (`files.RouteMultipartBytes` — one file plus a 1 MB envelope). Over cap → `request_too_large`. Filename is metadata only; bytes are content-addressed by SHA-256, and identical bytes share one `file_objects` row. |
-| PDF page count | Cached tri-state on `file_objects.pdf_page_count`: `NULL` (non-PDF or legacy), `-1` (uncountable — corrupt or encrypted), `>= 0` (counted). Counting is confined to `internal/files/pdfcount`. |
-| Session-file identity | An uploaded file linked to a session materializes read-only at its `mount_path` (or `/mnt/session/uploads/<session_file_id>`); the identity is created/tombstoned inside the session admission transaction (`CreateSessionFileIdentity` / `TombstoneSessionFileIdentity`) and shares the source object without re-uploading bytes. The storage-internal `ObjectKey` never appears in a public DTO. |
-
-user.message media admission runs in `PostgreSQLFileStore.ValidateEventAttachments`,
-called by `internal/sessionevent` inside the event-admission transaction:
-
-| Block type | MIME allow-list | Bound |
-| --- | --- | --- |
-| `image` | `image/jpeg`, `image/png`, `image/gif`, `image/webp` | per-file ≤ 10 MB (`files.MaxEventImageBytes`); image sizes are never summed |
-| `document` | `application/pdf`, `text/plain` | PDF: per-request aggregate ≤ 32 MB (`files.MaxEventPDFBytesPerRequest`) and ≤ 600 pages (`files.MaxEventPDFPagesPerRequest`). `text/plain` carries no admission byte cap. |
-
-One events request carries at most 32 file-backed media references across its
-events (`sessionevent.MaxProviderRequestAttachments`, enforced in
-`internal/sessionevent`) — a hard `400` at admission, never a silent later drop. A file referenced twice contributes its bytes and pages
-twice — a duplicate can push a request over a cap but never under it (fails safe),
-and a duplicate reference also counts twice toward the attachment-count cap. A
-legacy PDF whose page
-count is not yet cached raises `EventAttachmentPageCountRequiredError`; the domain
-primes the immutable count once (`PrimeEventAttachmentPDFCounts`, committed
-independently of admission so the cache survives a later rejection) and the caller
-retries.
-
-### Skill packages (`internal/skill`)
-
-The beta-gated `/v1/skills` family stores each skill version as a deterministic
-normalized zip in BlobStore; the version's `name`/`description` come from a root
-`SKILL.md` frontmatter. Ingestion is bounded at every stage
-(`internal/skill/package.go`):
-
-| Bound | Value |
-| --- | --- |
-| Request-wide upload bytes | 30 MB (`MaxUploadFileBytes`) |
-| Upload parts / package entries | 1000 (`MaxUploadFileParts`, `MaxFileCount`) |
-| Per-entry bytes | 10 MiB (`MaxPackageEntryBytes`) |
-| Expanded package bytes | 200 MiB (`MaxPackageExpandedBytes`) |
-| Normalized zip bytes | 31 MiB (`MaxNormalizedZipBytes`) |
-| Display name | ≤ 255 runes, one line, no control characters (`maxDisplayNameRunes`) |
-
-A root `SKILL.md` is required. Only the bounded segment between the opening and
-closing `---` delimiters reaches the YAML parser, capped at 32 KiB
-(`MaxFrontmatterBytes`); it decodes strictly into exactly two fields — `name`
-(≤ 64 runes, `MaxNameRunes`) and `description` (≤ 1024 runes,
-`MaxDescriptionRunes`). Anchors, aliases, explicit tags, merge keys, extra keys,
-non-scalar values, and multi-document streams are rejected. A `description`
-containing U+0000, which a YAML `\0` escape can produce, is rejected with `400`
-because Engine stores it in PostgreSQL, which cannot store U+0000. The
-`gopkg.in/yaml.v3` parser is confined to this package
-(`internal/skill/dependency_test.go`).
-
-Skill responses expose `display_name`, `latest_version_id`, and
-`source: {type: "custom"}`. Multipart creation accepts `display_name`; omission
-uses the frontmatter `name`. `display_title` is rejected. Every
-version of a skill must keep its first version's frontmatter name. Versions
-use `skver_` IDs for both storage version fields and public addressing. Version
-responses omit `version` and `directory`; lists return `next_page` without
-`has_more`. Only version GET accepts `latest`; content and deletion require a
-concrete version ID.
-
-Session creation resolves Agent Skill references, including `latest`, under the
-shared workspace Skill registry lock in the same transaction that saves the
-Session, so Session creations do not wait for each other but never interleave
-with a Skill upload or deletion.
-The concrete references persist in `sessions.resolved_skills_json` (`[]` without
-skills). Session and Thread responses and Bridge Runtime configuration use
-these saved references. Agent configuration keeps
-`latest` for future Sessions. Uploading a version or deleting a version or its
-parent never changes an existing Session's package content.
-
-Deleting a skill atomically soft-deletes all its versions without checking Agent
-references. Existing Sessions retain access to their saved packages; new Agent
-writes and Session creation reject deleted references. Reading a historical
-Agent remains valid. Deleting the last version alone returns 400; deleting the
-latest of several versions selects the previous active version for future
-Sessions.
-
-### Memory store durable domain (`internal/memory`)
-
-PostgreSQL is the source of truth for Memory Stores. Bridge executes the
-model-facing memory tool (`RunMemory`) against these rows. This service
-owns the durable rows: `memory_stores`, `memories` (current head per path, no
-content), and `memory_versions` (immutable content, reached from
-`memories.current_version_id`).
-
-| Rule | Behavior |
-| --- | --- |
-| Content bound | ≤ 102400 bytes at create and update (`memoryContentMaxBytes`) → `request_too_large`. |
-| Path validation | `ValidatePath`: leading `/`, non-empty NFC segments, no `.`/`..`, no control/format characters. The `/mnt/memory` prefix is rejected — it is the read-only projection path, not a writable memory path; memories change only through the store id, never by writing files under the projection. |
-| Path conflict | Creating or repathing to a path that equals, is an ancestor of, or is a descendant of an active head is a `PathConflictError` → `409 invalid_request_error`, carrying the conflicting head. The existence check is exact SQL, not `LIKE`, so literal `%`/`_` in paths never false-positive. |
-| Optimistic concurrency | Update and delete may carry a content-hash precondition (`expected_content_sha256` / `MemoryPrecondition`); a mismatch is a `PreconditionFailedError` → `409 invalid_request_error`. |
-| Version redaction | `memory_versions` are redactable, but redacting the current live head is refused — an active memory always keeps non-NULL content. |
-
-Memory store responses always carry a string `name`. Updating a store with
-`name: null` returns 400 `invalid_request_error`; omission preserves its name.
-
-Memory version actors describe the credential that performed each write and
-redaction. Independent and identity-derived API keys use `api_actor` with the
-actual `api_key_id`; direct human tokens use `user_actor` with `user_id`; direct
-service tokens use `service_account_actor` with `service_account_id`. Human/service IDs are stable
-Engine identity IDs, not Anthropic `svac_` IDs; PostgreSQL still stores the
-`service_actor` type. Runtime writes retain `session_actor` with `session_id`.
-Exactly one actor ID is valid for its discriminator in both the model and
-PostgreSQL constraints. Reads require a verified authorized identity and do
-not require an API-key ID. The SDK version pinned by this repository types all
-four actor variants, including `service_account_actor`; see
-[authentication](../../docs/authentication.md#verification) for the typed SDK
-verification.
-
-The store's soft-archive axis and its create-time-only attachment (a
-`memory_store` resource is attached by ID at session create, never defaulted and
-never added through `POST /resources`) are covered above.
 
 ## Seams
 
@@ -662,11 +514,10 @@ never added through `POST /resources`) are covered above.
   archiving Session reaches its own archive or conflict result. Thread archive
   accepts a public, non-reviewer Thread of that Session, archived or not.
   Resource update accepts an attached Resource of that Session whose deletion
-  has not been requested; a file Resource also needs its live Session-scoped
-  file. A target outside these rules, including another workspace's row, is
-  `404` before any effect.
-  Session creation and resource attachment retain their service-owned checks
-  of all referenced agents, environments, vaults, files and memory stores.
+  has not been requested. A target outside these rules, including another
+  workspace's row, is `404` before any effect.
+  Session creation retains its service-owned checks of all referenced agents,
+  environments and vaults.
   Deletion lookups retain already-deleted Session rows and pending resource
   deletion facts so authorization preserves the existing idempotent Session
   delete and in-progress resource conflict behavior.
@@ -715,8 +566,7 @@ never added through `POST /resources`) are covered above.
   is always `null`.
 - **Conformance.** `internal/session/sdk_compatibility_test.go`,
   `internal/vault/sdk_compatibility_test.go`,
-  `internal/environment/sdk_compatibility_test.go`,
-  `internal/memory/sdk_compatibility_test.go`, and
+  `internal/environment/sdk_compatibility_test.go`, and
   `internal/httpapi/sdk_compatibility_session_test.go` pin the wire shapes;
   `internal/session/pagination_test.go` pins the cursor binding.
 
@@ -761,22 +611,6 @@ the close fence rejects admission without persisting an event or Queue job.
 - **Conformance.** `internal/vault/encryption_boundary_test.go`,
   `internal/vault/validation_security_test.go`,
   `internal/encryption/aesgcm_test.go`.
-
-### Media attachment admission (owner: this service, `internal/files`)
-
-- **Contract.** `ValidateEventAttachments` is the single gate for user.message
-  media blocks. It runs inside the caller's admission transaction, validates each
-  reference against the MIME allow-list and the byte/page bounds above, and
-  returns a typed `ValidationError` (mapped `invalid_request_error`) or
-  `RequestTooLargeError`. A replacement must keep admission byte/page enforcement
-  in the same transaction as event commit so a rejected batch commits nothing.
-- **Invariant a replacement must preserve.** Image caps are per-file; PDF byte and
-  page caps are per-request aggregates summed over document references as written
-  (duplicate references fail safe). Legacy PDF page counts are primed exactly once
-  into an immutable cache column and never recomputed thereafter.
-- **Conformance.** `internal/files/postgresql_store_internal_test.go` (lock order,
-  once-only priming), `internal/sessionevent/service_test.go` (batch limits,
-  lazy legacy-PDF counting, upload-first rejection of non-file media sources).
 
 ### Environment admission
 
@@ -829,21 +663,17 @@ the close fence rejects admission without persisting an event or Queue job.
 | `internal/session/pagination_test.go`, `.../postgresql_store_pagination_filters_test.go`, `internal/httpapi/session_page_token_integration_test.go` | signed `PageCursor` binding and list filters |
 | `internal/vault/sdk_compatibility_test.go`, `internal/vault/encryption_boundary_test.go`, `internal/vault/validation_security_test.go` | credential wire shape, write-only secret redaction, encryption at rest |
 | `internal/environment/sdk_compatibility_test.go`, `internal/environment/input_test.go` | Cloud-only Environment admission and CIDR-only networking |
-| `internal/memory/sdk_compatibility_test.go`, `internal/memory/memory_lifecycle_test.go`, `internal/memory/memory_conflict_precedence_test.go` | Memory Stores public surface, content bound, exact-and-prefix path conflict, precondition semantics |
-| `internal/files/postgresql_store_test.go`, `internal/files/postgresql_store_internal_test.go`, `internal/files/staging_test.go`, `internal/httpapi/file_handler_test.go` | upload caps and quotas, PDF page-count tri-state cache, attachment admission lock order, session-file identities, `/v1/files` routing |
-| `internal/skill/frontmatter_test.go`, `internal/skill/package_test.go`, `internal/skill/dependency_test.go`, `internal/httpapi/skill_handler_test.go` | SKILL.md frontmatter rules, normalized-package byte caps, YAML confinement, `/v1/skills` beta-gated routing |
 | `internal/drive/commit_test.go`, `.../redact_test.go`, `.../retention_test.go`, `.../upload_budget_test.go`, `internal/httpapi/drive_handler_test.go` | the developer drive API: commits and path rules, version reads and redaction, restore, the change list and its stream, retention and the upload budget |
 | `internal/httpapi/drive_skill_handler_test.go` | Skills published from a drive: archive rules, entries and republishing |
 | `internal/httpapi/session_computer_integration_test.go` | a Session's computers: the entry checks, additions only to an idle Session, the computers at creation, fixed repositories, one `session.prepare` for an online user computer and the `session.prepare` size limit |
-| `internal/httpapi/session_event_handler_test.go`, `internal/sessionevent/service_test.go`, `internal/sessionevent/idempotency_retention_test.go` | batch-atomic event admission, per-type rejection and file-source ladder, targeted interrupt custody, idempotency-key replay/conflict, no receipt access without a key, the exact 24-hour expiry at the post-lock database admission time, rollback of a replacement, and replacement versus Cleanup pruning in either order |
+| `internal/httpapi/session_event_handler_test.go`, `internal/sessionevent/service_test.go`, `internal/sessionevent/idempotency_retention_test.go` | batch-atomic event admission, per-type rejection, targeted interrupt custody, idempotency-key replay/conflict, no receipt access without a key, the exact 24-hour expiry at the post-lock database admission time, rollback of a replacement, and replacement versus Cleanup pruning in either order |
 | `services/api/startup_config_error_test.go`, `.../startup_config_surface_test.go` | the process fails closed on invalid startup config |
 | `services/api/tetralapi_test.go`, `.../startup_test.go` | end-to-end service bootstrap |
 
 If a PR changes the admission fence, a route family's public surface, the
 pagination or error contracts, the create-time-only field rules, the
-same-transaction enqueue pattern, the upload/attachment caps, the SKILL.md
-ingestion rules, or the memory content-bound/path-conflict/precondition rules in
-this folder, it updates the matching section here.
+same-transaction enqueue pattern, or the event admission caps in this folder,
+it updates the matching section here.
 
 ## Process diagnostics
 

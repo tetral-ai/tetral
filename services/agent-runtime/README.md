@@ -170,17 +170,9 @@ Gateway owns all provider lowering and credential injection.
   and message through normalization. They are fatal and nonretryable; existing
   Tool custody and settlement still follow the committed Request End.
 - System-segment composition (assembly order): the platform base prompt (the
-  `gpt` family also carries the `apply_patch` format instructions), the agent's
-  create-time `system` text, one memory segment per attached store carrying that
-  store's name, access mode, and create-time instructions, then the skill
-  guidance segment. Reviewer requests carry base + reviewer policy only;
-  compaction requests carry no system segments. Memory store content is never
-  projected as files into the prompt — only this metadata is rendered.
-- Skill guidance is a listing, not an embedding: the segment names each skill
-  with its description, immutable version, and projected `/skills/<directory>/SKILL.md`
-  path, and the model reads those projected files with ordinary tools; skill
-  bodies are never inlined. Cold context derives the resolved skill index from
-  the Session's immutable Agent version and durable skill-version rows.
+  `gpt` family also carries the `apply_patch` format instructions), then the
+  agent's create-time `system` text. Reviewer requests carry base + reviewer
+  policy only; compaction requests carry no system segments.
 - Lifecycle: a provider request begins at the `span.model_request_start` ACK; before
   that ACK no request end is owed. After it, every terminal success, provider
   error, cancellation, or repairable failure closes with `WriteRequestEnd`.
@@ -229,10 +221,7 @@ Invariants a replacement must preserve:
 - Media attachments obey `MaxProviderRequestAttachments` = 32. Runtime admits at most that many
   attachments into a pending request ride; it does not synthesize model-only
   advisory messages for attachments outside the ride.
-- File-backed attachment consumption is declared by exact source Event/file
-  pairs and becomes durable in the Request Start transaction before Provider
-  dispatch. It is therefore at-most-once across error, reschedule, and pod loss.
-  Transient tool-result media remains hot-owned and is consumed only by a
+- Transient tool-result media remains hot-owned and is consumed only by a
   successful Request End. Attachments admitted during an active ride wait for
   the next request.
 
@@ -241,8 +230,7 @@ Invariants a replacement must preserve:
 Which builtin tools exist is decided by the session's pinned toolset family —
 exactly one family (`claude` or `gpt`), delivered cold with the runtime config,
 materialized family-exact, failing closed rather than falling back to any full
-catalog. The required platform tool `memory` stays installed regardless of
-config. Materialization, gating, scheduling, and dispatch are separate stages.
+catalog. Materialization, gating, scheduling, and dispatch are separate stages.
 
 `ToolRoute` (execution-only, never provider-visible):
 
@@ -250,7 +238,6 @@ config. Materialization, gating, scheduling, and dispatch are separate stages.
 | --- | --- | --- |
 | `gateway` | `RunWeb` | independent Web Connector Service (`web-connector`) |
 | `gateway` | `RunMcpTool` | independent MCP Connector Service (`mcp-connector`) |
-| `bridge` | `RunMemory` | Bridge |
 | `subagent` | `spawn_agent` … `list_agents` | in-process child thread |
 
 `RunWeb` reaches the web-connector through `TETRAL_WEB_CONNECTOR_GRPC_ADDR`,
@@ -272,14 +259,13 @@ Invariants a replacement must preserve:
 
 - Route kind is execution-only and never provider-visible.
 - Family materialization fails closed; there is no full-catalog fallback and no
-  hot family transition; `memory` is always installed.
+  hot family transition.
 - The per-family builtin tool-NAME set is a closed set. A new capability that is not family-specific must be platform-owned and
-  family-independent (as `memory`, `web`, and the subagent tools are), not
+  family-independent (as `web` and the subagent tools are), not
   appended to a family list. Extending a family's set is a code change to a
   compatibility surface.
 - `runPolicy`: `exclusive` jobs with the same `conflictKey` serialize (same-path
-  `Write`/`Edit`/`apply_patch`; `write_stdin` by `task_id`; `memory`
-  session-wide); `parallel_safe` runs bounded by `maxConcurrentTools`
+  `Write`/`Edit`/`apply_patch`; `write_stdin` by `task_id`); `parallel_safe` runs bounded by `maxConcurrentTools`
   (default 8). Results reach the next request in model order regardless of
   completion order.
 - No route executes until the required `agent.tool_use` event has ACKed; a fiber

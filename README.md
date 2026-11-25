@@ -37,7 +37,7 @@ Tetral scales agents with:
 
 Tetral is compatible and complete:
 
-- **Anthropic-compatible API**: sessions, files, skills, memory stores, and
+- **Anthropic-compatible API**: sessions, agents, environments, vaults, and
   models served under `/v1` in the upstream shape; the
   [TypeScript SDK](https://github.com/tetral-ai/tetral-sdk-typescript) is a
   maintained fork of the official Anthropic SDK, and every deviation is a
@@ -45,9 +45,9 @@ Tetral is compatible and complete:
 - **Bring your own model**: request lowering, stream raising, and the model
   catalog live in one gateway package — adding a model or provider is a
   catalog-and-lowering change.
-- **A full agent toolbelt**: per-session computers, file resources, skills,
-  memory, MCP connectors, web search and fetch, and credential-injecting
-  Git — computers never hold repository credentials.
+- **A full agent toolbelt**: per-session computers, drives that carry files,
+  memory and skills, MCP connectors, web search and fetch, and
+  credential-injecting Git — computers never hold repository credentials.
 - **Storage you choose**: one S3-compatible configuration surface across
   Cloudflare R2, AWS S3, MinIO, and B2.
 

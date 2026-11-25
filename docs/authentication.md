@@ -109,7 +109,7 @@ credential. Missing or invalid credentials return 401; a valid principal denied
 by an operation policy returns 403. Workspace-isolated resource lookups retain
 their existing not-found behavior.
 
-Memory history records the actor that made each direct write or redaction:
+Drive history records the actor that made each version a route creates or redacts:
 
 | Credential | Actor JSON |
 |---|---|
@@ -148,11 +148,9 @@ make test-full
 The runner provisions private PostgreSQL and HTTPS Keycloak dependencies.
 `TestOIDCKeycloakDeveloper` composes real human and service assertions, the
 actual Auth command and API services, and sends a developer's requests held
-to Engine's OpenAPI file: one exchange, a refused write under a revoked
-bearer, a second exchange and the write, with their durable effects. Memory
-retrieve and redact answers name the actor: human `user_id` and service
-`service_account_id` equal the applied stable Engine identity ID, which
-independent wire and database assertions verify.
+to Engine's OpenAPI file: one exchange and a Session creation under the
+exchanged bearer, whose row lands in the selected workspace and whose token
+row matches the applied stable Engine identity ID.
 
 `TestOIDCReplicaAuthority` starts two actual Auth processes against the same
 database and replays frozen bearer bytes through committed authority changes.
