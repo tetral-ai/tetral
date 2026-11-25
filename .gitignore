@@ -5,6 +5,7 @@ node_modules/
 # Build output
 dist/
 cli/target/
+services/agent-runtime/target/
 out/
 coverage/
 coverage.out

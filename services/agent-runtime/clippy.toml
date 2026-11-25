@@ -1,0 +1,29 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-methods = [
+    { path = "std::thread::spawn", reason = "start a task with the kernel's Scope::spawn" },
+    { path = "std::thread::Builder::spawn", reason = "start a task with the kernel's Scope::spawn" },
+    { path = "std::thread::Builder::spawn_scoped", reason = "start a task with the kernel's Scope::spawn" },
+    { path = "std::thread::scope", reason = "start a task with the kernel's Scope::spawn" },
+    { path = "std::thread::sleep", reason = "wait with the kernel's clock, raced against the Scope's stop signal" },
+    { path = "std::thread::park", reason = "wait with the kernel's race against the Scope's stop signal" },
+    { path = "std::thread::park_timeout", reason = "wait with the kernel's clock, raced against the Scope's stop signal" },
+    { path = "std::thread::JoinHandle::join", reason = "wait for a task through the kernel's Scope" },
+    { path = "std::thread::ScopedJoinHandle::join", reason = "wait for a task through the kernel's Scope" },
+    { path = "std::sync::mpsc::channel", reason = "make a queue with the kernel's bounded queue" },
+    { path = "std::sync::mpsc::sync_channel", reason = "make a queue with the kernel's bounded queue" },
+    { path = "std::sync::mpsc::Receiver::recv", reason = "receive from the kernel's bounded queue" },
+    { path = "std::sync::mpsc::Receiver::recv_timeout", reason = "receive from the kernel's bounded queue" },
+    { path = "std::time::Instant::now", reason = "read the time from the kernel's clock" },
+    { path = "std::time::SystemTime::now", reason = "read the time from the kernel's clock" },
+    { path = "std::process::exit", reason = "end the process through the kernel's process runner" },
+    { path = "std::process::abort", reason = "end the process through the kernel's process runner" },
+]
+
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "give the state one owner, a task of the kernel's Scope" },
+    { path = "std::sync::RwLock", reason = "give the state one owner, a task of the kernel's Scope" },
+    { path = "std::sync::Condvar", reason = "wait with the kernel's race against the Scope's stop signal" },
+    { path = "std::sync::Barrier", reason = "wait with the kernel's race against the Scope's stop signal" },
+]

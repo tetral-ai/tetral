@@ -77,7 +77,7 @@ func TestRuntimePodServiceLocalBufGenerationFreshness(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("runtime pod buf generate failed: %v\n%s", err, output)
 	}
-	assertGeneratedOutputClean(t, root, "services/agent-runtime/gen", "services/agent-runtime/packages/protocol/src/gen")
+	assertGeneratedOutputClean(t, root, "services/agent-runtime/gen", "services/agent-runtime/packages/protocol/src/gen", "services/agent-runtime/crates/protocol/src/agent_runtime", "services/agent-runtime/crates/grpc/src/agent_runtime")
 }
 
 func TestGatewayServiceLocalBufGenerationFreshness(t *testing.T) {
@@ -87,7 +87,7 @@ func TestGatewayServiceLocalBufGenerationFreshness(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("gateway buf generate failed: %v\n%s", err, output)
 	}
-	assertGeneratedOutputClean(t, root, "services/gateway/gen", "services/gateway/packages/protocol/src/gen")
+	assertGeneratedOutputClean(t, root, "services/gateway/gen", "services/gateway/packages/protocol/src/gen", "services/agent-runtime/crates/protocol/src/provider_gateway", "services/agent-runtime/crates/grpc/src/provider_gateway")
 }
 
 func TestBridgeServiceLocalBufGenerationFreshness(t *testing.T) {
@@ -97,25 +97,34 @@ func TestBridgeServiceLocalBufGenerationFreshness(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bridge buf generate failed: %v\n%s", err, output)
 	}
-	assertGeneratedOutputClean(t, root, "services/bridge/gen", "services/agent-runtime/packages/protocol/src/gen-bridge", "services/gateway/packages/protocol/src/gen-bridge")
+	assertGeneratedOutputClean(t, root, "services/bridge/gen", "services/agent-runtime/packages/protocol/src/gen-bridge", "services/gateway/packages/protocol/src/gen-bridge", "services/agent-runtime/crates/protocol/src/bridge", "services/agent-runtime/crates/grpc/src/bridge")
 }
 
 func assertGeneratedOutputClean(t *testing.T, root string, paths ...string) {
 	t.Helper()
-	diffArgs := append([]string{"diff", "--quiet", "--"}, paths...)
-	diff := exec.Command("git", diffArgs...) //nolint:gosec // repository-local generated-output test pathspecs.
-	diff.Dir = root
-	if output, err := diff.CombinedOutput(); err != nil {
-		t.Fatalf("generated proto output is dirty after buf generate: %v\n%s", err, output)
+	if stale := staleGeneratedPaths(t, root, paths...); len(stale) > 0 {
+		t.Fatalf("generated proto output differs from the committed tree after buf generate:\n%s", strings.Join(stale, "\n"))
 	}
-	otherArgs := append([]string{"ls-files", "--others", "--exclude-standard", "--"}, paths...)
-	others := exec.Command("git", otherArgs...) //nolint:gosec // repository-local generated-output test pathspecs.
-	others.Dir = root
-	output, err := others.CombinedOutput()
-	if err != nil {
-		t.Fatalf("list untracked generated proto output: %v\n%s", err, output)
+}
+
+func staleGeneratedPaths(t *testing.T, root string, paths ...string) []string {
+	t.Helper()
+	var stale []string
+	for _, listing := range [][]string{
+		{"diff", "--name-only", "--"},
+		{"ls-files", "--others", "--exclude-standard", "--"},
+	} {
+		command := exec.Command("git", append(listing, paths...)...) //nolint:gosec // repository-local generated-output test pathspecs.
+		command.Dir = root
+		output, err := command.Output()
+		if err != nil {
+			t.Fatalf("list generated proto output: %v", err)
+		}
+		for line := range strings.Lines(string(output)) {
+			if path := strings.TrimSpace(line); path != "" {
+				stale = append(stale, path)
+			}
+		}
 	}
-	if strings.TrimSpace(string(output)) != "" {
-		t.Fatalf("generated proto output has untracked files after buf generate:\n%s", output)
-	}
+	return stale
 }

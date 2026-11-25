@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/protocol",
+    "crates/grpc",
+    "crates/kernel",
+    "crates/core",
+    "crates/ports",
+    "crates/pod",
+    "crates/testkit",
+    "../../internal/rs-observability",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+tetral-runtime-protocol = { path = "crates/protocol" }
+
+prost = { version = "=0.14.6", default-features = false, features = ["std", "derive"] }
+tokio = { version = "=1.54.1", default-features = false }
+tonic = { version = "=0.14.9", default-features = false, features = ["codegen", "transport"] }
+tonic-prost = { version = "=0.14.9", default-features = false }
+
+[profile.release]
+panic = "unwind"

@@ -29,3 +29,10 @@ plugins:
       - outputServices=grpc-js
       - importSuffix=.js
       - forceLong=number
+  - local: protoc-gen-prost
+    out: services/agent-runtime/crates/protocol/src/agent_runtime
+  - local: protoc-gen-tonic
+    out: services/agent-runtime/crates/grpc/src/agent_runtime
+    opt:
+      - no_include=true
+      - extern_path=.tetral=::tetral_runtime_protocol::tetral
