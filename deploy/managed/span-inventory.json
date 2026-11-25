@@ -75,7 +75,6 @@
         "attributes": []
       }
     },
-    "sandbox": {},
     "ts-observability": {
       "{grpc.method}": {
         "attributes": [

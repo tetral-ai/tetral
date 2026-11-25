@@ -1190,7 +1190,6 @@
         "buckets": "request"
       }
     },
-    "sandbox": {},
     "ts-observability": {
       "cold_start_phase_seconds": {
         "audience": "benchmarks",

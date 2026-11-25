@@ -34,39 +34,6 @@ spec:
 apiVersion: networking.istio.io/v1
 kind: DestinationRule
 metadata:
-  name: tetral-sandbox-queue
-  namespace: tetral-system
-spec:
-  host: queue.tetral-system.svc.cluster.local
-  exportTo: ["."]
-  workloadSelector:
-    matchLabels:
-      app.kubernetes.io/name: sandbox
-  trafficPolicy:
-    portLevelSettings:
-      - port:
-          number: 9090
-        loadBalancer:
-          simple: LEAST_REQUEST
-        connectionPool:
-          tcp:
-            connectTimeout: 1s
-          http:
-            h2UpgradePolicy: UPGRADE
-        outlierDetection:
-          splitExternalLocalOriginErrors: true
-          consecutiveLocalOriginFailures: 2
-          consecutive5xxErrors: 0
-          consecutiveGatewayErrors: 0
-          baseEjectionTime: 10s
-          maxEjectionPercent: 100
-          minHealthPercent: 0
-        tls:
-          mode: DISABLE
----
-apiVersion: networking.istio.io/v1
-kind: DestinationRule
-metadata:
   name: tetral-runtime-bridge
   namespace: tetral-agent-runtime
 spec:
@@ -357,31 +324,6 @@ spec:
           sourceNamespace: tetral-system
           sourceLabels:
             app.kubernetes.io/name: job-runner
-      timeout: 5s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: queue.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
----
-apiVersion: networking.istio.io/v1
-kind: VirtualService
-metadata:
-  name: tetral-sandbox-queue
-  namespace: tetral-system
-spec:
-  hosts: ["queue.tetral-system.svc.cluster.local"]
-  gateways: [mesh]
-  exportTo: ["."]
-  http:
-    - match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: sandbox
       timeout: 5s
       retries:
         attempts: 0
@@ -801,44 +743,6 @@ spec:
             port:
               number: 9090
           weight: 100
-    - name: acceptsandboxexecution
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AcceptSandboxExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: awaitsandboxexecution
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitSandboxExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
     - name: admittoolcall
       match:
         - port: 9090
@@ -904,63 +808,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: readcommandresult
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadCommandResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: sendcommandinput
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/SendCommandInput"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: cancelcommand
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelCommand"
       # The application descriptor owns configurable per-method deadlines.
       # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
@@ -1742,44 +1589,6 @@ spec:
             port:
               number: 9090
           weight: 100
-    - name: acceptsandboxexecution
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AcceptSandboxExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: awaitsandboxexecution
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitSandboxExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
     - name: admittoolcall
       match:
         - port: 9090
@@ -1845,63 +1654,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: readcommandresult
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadCommandResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: sendcommandinput
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/SendCommandInput"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: cancelcommand
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelCommand"
       # The application descriptor owns configurable per-method deadlines.
       # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
@@ -2658,44 +2410,6 @@ spec:
             port:
               number: 9090
           weight: 100
-    - name: acceptsandboxexecution
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AcceptSandboxExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: awaitsandboxexecution
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitSandboxExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
     - name: admittoolcall
       match:
         - port: 9090
@@ -2761,63 +2475,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: readcommandresult
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadCommandResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: sendcommandinput
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/SendCommandInput"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: cancelcommand
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelCommand"
       # The application descriptor owns configurable per-method deadlines.
       # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s

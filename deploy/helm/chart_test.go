@@ -83,45 +83,6 @@ func TestHelmChartDefaultAndTogglesMatchCanonicalManifests(t *testing.T) {
 	}
 }
 
-func TestHelmChartEnvironmentBuildTimingReachesContainer(t *testing.T) {
-	helm := requireHelm(t)
-	chart := filepath.Join(engineRoot(t), "deploy", "helm", "tetral")
-	for _, tc := range []struct {
-		name, warning, timeout string
-		values                 []string
-	}{
-		{"defaults", "10m", "30m", nil},
-		{"configured", "2m", "7m", []string{"sandbox.environmentBuildWarnAfter=2m", "sandbox.environmentBuildTimeout=7m"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			objects := uniqueObjects(t, renderChart(t, helm, chart, tc.values...))
-			config := objects["v1|ConfigMap|tetral-system|sandbox-config"]
-			deployment := objects["apps/v1|Deployment|tetral-system|sandbox"]
-			containers := requireManifestList(t, deployment, "spec", "template", "spec", "containers")
-			requireManifestPathString(t, containers[0], "sandbox", "name")
-			envs := requireManifestList(t, containers[0], "env")
-			for key, value := range map[string]string{
-				"TETRAL_SANDBOX_ENVIRONMENT_BUILD_WARN_AFTER": tc.warning,
-				"TETRAL_SANDBOX_ENVIRONMENT_BUILD_TIMEOUT":    tc.timeout,
-			} {
-				requireManifestPathString(t, config, value, "data", key)
-				found := false
-				for _, env := range envs {
-					if env.(map[string]any)["name"] != key {
-						continue
-					}
-					found = true
-					requireManifestPathString(t, env, "sandbox-config", "valueFrom", "configMapKeyRef", "name")
-					requireManifestPathString(t, env, key, "valueFrom", "configMapKeyRef", "key")
-				}
-				if !found {
-					t.Fatalf("Sandbox container does not consume configured %s", key)
-				}
-			}
-		})
-	}
-}
-
 func TestHelmChartCiliumAPIServerPoliciesAreExact(t *testing.T) {
 	helm := requireHelm(t)
 	chart := filepath.Join(engineRoot(t), "deploy", "helm", "tetral")
@@ -365,12 +326,12 @@ func TestHelmChartNetworkPeersAreOverridable(t *testing.T) {
 	}
 	want := map[string]int{
 		"172.20.0.1/32":         6,
-		"10.7.0.0/16":           13,
+		"10.7.0.0/16":           12,
 		"edge-override-fixture": 5,
-		"dns-override-fixture":  15,
-		"203.0.113.0/24":        10,
-		"port: 25060":           13,
-		"port: 8443":            10,
+		"dns-override-fixture":  14,
+		"203.0.113.0/24":        9,
+		"port: 25060":           12,
+		"port: 8443":            9,
 	}
 	for needle, expected := range want {
 		if overrides[needle] != expected {
@@ -563,15 +524,6 @@ func TestHelmChartStringValuesRemainStringsForBooleanShapedOverrides(t *testing.
 			t.Errorf("boolean-shaped image tag did not reach %s", image)
 		}
 	}
-	apiConfig := rendered["v1|ConfigMap|tetral-system|api-config"]
-	requireManifestPathString(
-		t,
-		apiConfig,
-		"registry.example/tetral/sandbox:false",
-		"data",
-		"TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF",
-	)
-
 	edge := uniqueObjects(t, renderChart(t, helm, chart, "edge.enabled=true", "edge.gitTLSSecretName=true"))
 	gateway := edge["gateway.networking.k8s.io/v1|Gateway|tetral-system|tetral-public-edge"]
 	requireManifestPathString(t, gateway, "true", "spec", "listeners", 2, "tls", "certificateRefs", 0, "name")
@@ -581,15 +533,6 @@ func TestHelmChartStringValuesRemainStringsForBooleanShapedOverrides(t *testing.
 func TestHelmReleaseRenderSeparatesWorkloadDigestsFromDaytonaSnapshotName(t *testing.T) {
 	helm := requireHelm(t)
 	chart := filepath.Join(engineRoot(t), "deploy", "helm", "tetral")
-	development := uniqueObjects(t, renderChart(t, helm, chart))
-	requireManifestPathString(
-		t,
-		development["v1|ConfigMap|tetral-system|api-config"],
-		"ghcr.io/tetral-ai/sandbox:0.0.0-dev",
-		"data",
-		"TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF",
-	)
-
 	version := "0.1.0-alpha.7"
 	digest := "sha256:" + strings.Repeat("a", 64)
 	output := t.TempDir()
@@ -599,7 +542,7 @@ func TestHelmReleaseRenderSeparatesWorkloadDigestsFromDaytonaSnapshotName(t *tes
 	}
 	releaseValues := map[string]any{
 		"image": map[string]any{"digests": map[string]string{
-			"tetral": digest, "gateway": digest, "agent-runtime": digest, "sandbox": digest,
+			"tetral": digest, "gateway": digest, "agent-runtime": digest,
 		}},
 		"observability": map[string]string{"serviceVersion": version},
 	}
@@ -625,14 +568,6 @@ func TestHelmReleaseRenderSeparatesWorkloadDigestsFromDaytonaSnapshotName(t *tes
 			}
 		}
 	}
-	apiConfig := rendered["v1|ConfigMap|tetral-system|api-config"]
-	requireManifestPathString(
-		t,
-		apiConfig,
-		"ghcr.io/tetral-ai/sandbox:"+version,
-		"data",
-		"TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF",
-	)
 }
 
 // The edge renderings pass the manifest suite's edge checks. The default

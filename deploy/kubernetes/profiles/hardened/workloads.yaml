@@ -686,29 +686,6 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: tetral-sandbox-istiod
-  namespace: tetral-system
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: sandbox
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: istio-system
-          podSelector:
-            matchLabels:
-              app: istiod
-              istio.io/rev: "1-31-1"
-      ports:
-        - protocol: TCP
-          port: 15012
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
   name: tetral-queue-istiod
   namespace: tetral-system
 spec:
@@ -1059,9 +1036,6 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: job-runner
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: sandbox
       ports:
         - protocol: TCP
           port: 8080
@@ -1072,9 +1046,6 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: job-runner
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: sandbox
       ports:
         - protocol: TCP
           port: 9090
@@ -1086,68 +1057,6 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: sandbox
-  namespace: tetral-system
-  labels:
-    app.kubernetes.io/name: sandbox
-    app.kubernetes.io/part-of: tetral
-  annotations:
-    # Broad HTTPS egress is required for R2 temporary credential minting
-    # (`api.cloudflare.com`) and provider-sandbox/blob endpoints documented
-    # in tetral.ai/egress-intent.
-    tetral.ai/egress-intent: "daytona.example.internal, blob.example.internal, api.cloudflare.com"
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: sandbox
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/part-of: tetral
-      ports:
-        - protocol: TCP
-          port: 8080
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: queue
-      ports:
-        - protocol: TCP
-          port: 9090
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: tetral-postgres
-      ports:
-        - protocol: TCP
-          port: 5432
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: TCP
-          port: 443
     - to:
         - namespaceSelector:
             matchLabels:
@@ -1352,16 +1261,6 @@ automountServiceAccountToken: false
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: sandbox
-  namespace: tetral-system
-  labels:
-    app.kubernetes.io/name: sandbox
-    app.kubernetes.io/part-of: tetral
-automountServiceAccountToken: false
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
   name: web-connector
   namespace: tetral-system
   labels:
@@ -1385,7 +1284,6 @@ data:
   TETRAL_DEPLOYMENT_ENVIRONMENT: "local"
   TETRAL_SERVICE_VERSION: "dev"
   ENGINE_DATA_DIR: /var/tetral/data
-  TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF: ghcr.io/tetral-ai/sandbox:0.0.0-dev
   TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE: "500000000"
 ---
 apiVersion: v1
@@ -1426,7 +1324,7 @@ metadata:
   namespace: tetral-system
 data:
   status: "unresolved"
-  maximumOwnedPoolSlots: "1020"
+  maximumOwnedPoolSlots: "980"
   operatorReserveSlots: "8"
   availableServerConnections: "unknown"
   externalConsumerSlots: "unknown"
@@ -1480,47 +1378,6 @@ data:
             - san_type: URI
               matcher:
                 exact: spiffe://cluster.local/ns/tetral-system/sa/job-runner
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: sandbox-config
-  namespace: tetral-system
-  labels:
-    app.kubernetes.io/name: sandbox
-    app.kubernetes.io/part-of: tetral
-data:
-  DAYTONA_API_URL: "https://daytona.example.internal/api"
-  DAYTONA_TARGET: "us"
-  # Environment artifact builds start FROM this image; it must be the same
-  # sandbox image this release deploys, or every packages build fails at its
-  # first Dockerfile line.
-  TETRAL_SANDBOX_BASE_IMAGE: ghcr.io/tetral-ai/sandbox:0.0.0-dev
-  TETRAL_QUEUE_GRPC_ADDR: queue.tetral-system.svc.cluster.local:9090
-  TETRAL_GIT_PROXY_HOST: "git.tetral.example"
-  TETRAL_SANDBOX_LEASE_HEARTBEAT_INTERVAL: 15s
-  TETRAL_SANDBOX_JOB_LEASE_DURATION: 120s
-  TETRAL_SANDBOX_PROVIDER_COMMAND_TIMEOUT: 45s
-  TETRAL_SANDBOX_LATE_COMMAND_MARGIN: 30s
-  TETRAL_SANDBOX_JOB_POLL_INTERVAL: 1s
-  TETRAL_SANDBOX_ENVIRONMENT_BUILD_WARN_AFTER: "10m"
-  TETRAL_SANDBOX_ENVIRONMENT_BUILD_TIMEOUT: "30m"
-  TETRAL_SANDBOX_DEBUG_LOGGING: "false"
-  TETRAL_SANDBOX_ENVIRONMENT_BUILD_CONCURRENCY: "1"
-  TETRAL_SANDBOX_ENVIRONMENT_READY_FANOUT_CONCURRENCY: "1"
-  TETRAL_SANDBOX_WORKER_CONCURRENCY: "1"
-  TETRAL_SANDBOX_DAYTONA_STOP_TIMEOUT: 30s
-  TETRAL_SANDBOX_AUTO_STOP_INTERVAL: 30m
-  TETRAL_SANDBOX_AUTO_ARCHIVE_INTERVAL: 24h
-  TETRAL_SANDBOX_AUTO_DELETE_INTERVAL: 720h
-  TETRAL_BLOB_ENDPOINT: "https://blob.example.internal"
-  TETRAL_BLOB_REGION: "local"
-  TETRAL_BLOB_BUCKET: "tetral-files"
-  TETRAL_R2_ACCOUNT_ID: "replace-me"
-  TETRAL_RESOURCE_CRED_TTL: 24h
-  TETRAL_RESOURCE_CRED_REFRESH_MARGIN: 30m
-  TETRAL_RCLONE_VFS_CACHE_MAX_SIZE: 2G
-  TETRAL_RCLONE_VFS_MIN_FREE: 1G
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -2034,23 +1891,6 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: sandbox
-  namespace: tetral-system
-  labels:
-    app.kubernetes.io/name: sandbox
-    app.kubernetes.io/part-of: tetral
-spec:
-  type: ClusterIP
-  selector:
-    app.kubernetes.io/name: sandbox
-  ports:
-    - name: http
-      port: 8080
-      targetPort: http
----
-apiVersion: v1
-kind: Service
-metadata:
   name: web-connector
   namespace: tetral-system
   labels:
@@ -2357,11 +2197,6 @@ spec:
                 configMapKeyRef:
                   name: api-config
                   key: ENGINE_DATA_DIR
-            - name: TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF
-              valueFrom:
-                configMapKeyRef:
-                  name: api-config
-                  key: TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF
             - name: TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE
               valueFrom:
                 configMapKeyRef:
@@ -4140,290 +3975,6 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: sandbox
-  namespace: tetral-system
-  labels:
-    app.kubernetes.io/name: sandbox
-    app.kubernetes.io/part-of: tetral
-spec:
-  replicas: 1
-  strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: sandbox
-  template:
-    metadata:
-      annotations:
-        sidecar.istio.io/inject: "true"
-        sidecar.istio.io/nativeSidecar: "true"
-        sidecar.istio.io/proxyImage: "docker.io/istio/proxyv2:1.31.1@sha256:d86cba0dd1eb15c00b6901c69ce5ae3d2d5f8427a47751098cf8c3ab2a4a62e9"
-        proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true,"terminationDrainDuration":"5s"}'
-      labels:
-        app.kubernetes.io/name: sandbox
-        app.kubernetes.io/part-of: tetral
-        istio.io/rev: "1-31-1"
-    spec:
-      serviceAccountName: sandbox
-      automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 60
-      containers:
-        - name: sandbox
-          image: ghcr.io/tetral-ai/tetral:0.0.0-dev
-          imagePullPolicy: IfNotPresent
-          command:
-            - /usr/local/bin/tetral-sandbox
-          env:
-            - name: TETRAL_DB_SLOW_QUERY_MS
-              value: "250"
-            - name: TETRAL_LOG_BURST
-              value: "1"
-            - name: TETRAL_LOG_LEVEL
-              value: "info"
-            - name: TETRAL_LOG_MAX_RECORD_BYTES
-              value: "16384"
-            - name: TETRAL_LOG_SUMMARY_INTERVAL_MS
-              value: "30000"
-            - name: TETRAL_TRACE_SAMPLE_RATIO
-              value: "1.0"
-            - name: TETRAL_DATABASE_TLS_CA_PATH
-              value: /var/run/tetral/store-trust/database-ca.crt
-            - name: TETRAL_DATABASE_TLS_SERVER_NAME
-              value: "tetral-postgres.tetral-system.svc.cluster.local"
-            - name: TETRAL_DB_MAX_OPEN_CONNS
-              value: "20"
-            - name: TETRAL_BLOB_DELETE_TIMEOUT_MS
-              value: "30000"
-            - name: TETRAL_BLOB_TLS_CA_PATH
-              value: /var/run/tetral/store-trust/object-store-ca.crt
-            - name: TETRAL_BLOB_TLS_SERVER_NAME
-              value: "tetral-object-store.tetral-system.svc.cluster.local"
-            - name: TETRAL_DRAIN_TIMEOUT_MS
-              value: "30000"
-            - name: TETRAL_CANCEL_JOIN_TIMEOUT_MS
-              value: "5000"
-            - name: TETRAL_ROUTING_PROXY_REQUIRED
-              value: "true"
-            - name: TETRAL_SANDBOX_HTTP_ADDR
-              value: ":8080"
-            - name: TETRAL_DEPLOYMENT_ENVIRONMENT
-              value: "local"
-            - name: TETRAL_SERVICE_VERSION
-              value: "dev"
-            - name: TETRAL_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: "tetral-database"
-                  key: TETRAL_POSTGRES_DSN
-            - name: DAYTONA_API_URL
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: DAYTONA_API_URL
-            - name: DAYTONA_TARGET
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: DAYTONA_TARGET
-                  optional: true
-            - name: TETRAL_SANDBOX_BASE_IMAGE
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_BASE_IMAGE
-            - name: DAYTONA_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: "sandbox-daytona"
-                  key: DAYTONA_API_KEY
-            - name: TETRAL_QUEUE_GRPC_ADDR
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_QUEUE_GRPC_ADDR
-            - name: TETRAL_GIT_PROXY_HOST
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_GIT_PROXY_HOST
-            - name: TETRAL_SANDBOX_LEASE_HEARTBEAT_INTERVAL
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_LEASE_HEARTBEAT_INTERVAL
-            - name: TETRAL_SANDBOX_JOB_LEASE_DURATION
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_JOB_LEASE_DURATION
-            - name: TETRAL_SANDBOX_PROVIDER_COMMAND_TIMEOUT
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_PROVIDER_COMMAND_TIMEOUT
-            - name: TETRAL_SANDBOX_LATE_COMMAND_MARGIN
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_LATE_COMMAND_MARGIN
-            - name: TETRAL_SANDBOX_JOB_POLL_INTERVAL
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_JOB_POLL_INTERVAL
-            - name: TETRAL_SANDBOX_DEBUG_LOGGING
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_DEBUG_LOGGING
-            - name: TETRAL_SANDBOX_ENVIRONMENT_BUILD_WARN_AFTER
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_ENVIRONMENT_BUILD_WARN_AFTER
-            - name: TETRAL_SANDBOX_ENVIRONMENT_BUILD_TIMEOUT
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_ENVIRONMENT_BUILD_TIMEOUT
-            - name: TETRAL_SANDBOX_ENVIRONMENT_BUILD_CONCURRENCY
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_ENVIRONMENT_BUILD_CONCURRENCY
-            - name: TETRAL_SANDBOX_ENVIRONMENT_READY_FANOUT_CONCURRENCY
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_ENVIRONMENT_READY_FANOUT_CONCURRENCY
-            - name: TETRAL_SANDBOX_WORKER_CONCURRENCY
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_WORKER_CONCURRENCY
-            - name: TETRAL_SANDBOX_DAYTONA_STOP_TIMEOUT
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_DAYTONA_STOP_TIMEOUT
-            - name: TETRAL_SANDBOX_AUTO_STOP_INTERVAL
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_AUTO_STOP_INTERVAL
-            - name: TETRAL_SANDBOX_AUTO_ARCHIVE_INTERVAL
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_AUTO_ARCHIVE_INTERVAL
-            - name: TETRAL_SANDBOX_AUTO_DELETE_INTERVAL
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_SANDBOX_AUTO_DELETE_INTERVAL
-            - name: TETRAL_BLOB_ENDPOINT
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_BLOB_ENDPOINT
-            - name: TETRAL_BLOB_REGION
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_BLOB_REGION
-            - name: TETRAL_BLOB_BUCKET
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_BLOB_BUCKET
-            - name: TETRAL_BLOB_ACCESS_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: "sandbox-blob"
-                  key: TETRAL_BLOB_ACCESS_KEY
-            - name: TETRAL_BLOB_SECRET_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: "sandbox-blob"
-                  key: TETRAL_BLOB_SECRET_KEY
-            - name: TETRAL_R2_ACCOUNT_ID
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_R2_ACCOUNT_ID
-            - name: TETRAL_R2_PARENT_API_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: "sandbox-r2-parent"
-                  key: TETRAL_R2_PARENT_API_TOKEN
-            - name: TETRAL_R2_PARENT_ACCESS_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: "sandbox-r2-parent"
-                  key: TETRAL_R2_PARENT_ACCESS_KEY
-            - name: TETRAL_RESOURCE_CRED_TTL
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_RESOURCE_CRED_TTL
-            - name: TETRAL_RESOURCE_CRED_REFRESH_MARGIN
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_RESOURCE_CRED_REFRESH_MARGIN
-            - name: TETRAL_RCLONE_VFS_CACHE_MAX_SIZE
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_RCLONE_VFS_CACHE_MAX_SIZE
-            - name: TETRAL_RCLONE_VFS_MIN_FREE
-              valueFrom:
-                configMapKeyRef:
-                  name: sandbox-config
-                  key: TETRAL_RCLONE_VFS_MIN_FREE
-          ports:
-            - name: http
-              containerPort: 8080
-          livenessProbe:
-            httpGet:
-              path: /health
-              port: http
-          readinessProbe:
-            httpGet:
-              path: /ready
-              port: http
-          volumeMounts:
-            - name: store-trust
-              mountPath: /var/run/tetral/store-trust
-              readOnly: true
-          resources:
-
-            limits:
-              cpu: "1"
-              ephemeral-storage: 2Gi
-              memory: 1Gi
-            requests:
-              cpu: 250m
-              ephemeral-storage: 512Mi
-              memory: 512Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            runAsNonRoot: true
-            capabilities:
-              drop:
-                - ALL
-      volumes:
-        - name: store-trust
-          configMap:
-            name: "tetral-store-trust"
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
   name: web-connector
   namespace: tetral-system
   labels:
@@ -5000,8 +4551,6 @@ spec:
             principals:
               # Canonical inventory retains full URI; Istio adds its prefix.
               - "cluster.local/ns/tetral-system/sa/job-runner"
-              # Canonical inventory retains full URI; Istio adds its prefix.
-              - "cluster.local/ns/tetral-system/sa/sandbox"
       to:
         - operation:
             ports: ["9090"]
@@ -5045,41 +4594,6 @@ spec:
   workloadSelector:
     matchLabels:
       app.kubernetes.io/name: job-runner
-  trafficPolicy:
-    portLevelSettings:
-      - port:
-          number: 9090
-        loadBalancer:
-          simple: LEAST_REQUEST
-        connectionPool:
-          tcp:
-            connectTimeout: 1s
-          http:
-            h2UpgradePolicy: UPGRADE
-        outlierDetection:
-          splitExternalLocalOriginErrors: true
-          consecutiveLocalOriginFailures: 2
-          consecutive5xxErrors: 0
-          consecutiveGatewayErrors: 0
-          baseEjectionTime: 10s
-          maxEjectionPercent: 100
-          minHealthPercent: 0
-        tls:
-          mode: ISTIO_MUTUAL
-          subjectAltNames:
-            - "spiffe://cluster.local/ns/tetral-system/sa/queue"
----
-apiVersion: networking.istio.io/v1
-kind: DestinationRule
-metadata:
-  name: tetral-sandbox-queue
-  namespace: tetral-system
-spec:
-  host: queue.tetral-system.svc.cluster.local
-  exportTo: ["."]
-  workloadSelector:
-    matchLabels:
-      app.kubernetes.io/name: sandbox
   trafficPolicy:
     portLevelSettings:
       - port:
@@ -5551,31 +5065,6 @@ spec:
 apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:
-  name: tetral-sandbox-queue
-  namespace: tetral-system
-spec:
-  hosts: ["queue.tetral-system.svc.cluster.local"]
-  gateways: [mesh]
-  exportTo: ["."]
-  http:
-    - match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: sandbox
-      timeout: 5s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: queue.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
----
-apiVersion: networking.istio.io/v1
-kind: VirtualService
-metadata:
   name: tetral-runtime-bridge
   namespace: tetral-agent-runtime
 spec:
@@ -5982,44 +5471,6 @@ spec:
             port:
               number: 9090
           weight: 100
-    - name: acceptsandboxexecution
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AcceptSandboxExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: awaitsandboxexecution
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitSandboxExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
     - name: admittoolcall
       match:
         - port: 9090
@@ -6085,63 +5536,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: readcommandresult
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadCommandResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: sendcommandinput
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/SendCommandInput"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: cancelcommand
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelCommand"
       # The application descriptor owns configurable per-method deadlines.
       # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
@@ -6923,44 +6317,6 @@ spec:
             port:
               number: 9090
           weight: 100
-    - name: acceptsandboxexecution
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AcceptSandboxExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: awaitsandboxexecution
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitSandboxExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
     - name: admittoolcall
       match:
         - port: 9090
@@ -7026,63 +6382,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: readcommandresult
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadCommandResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: sendcommandinput
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/SendCommandInput"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: cancelcommand
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelCommand"
       # The application descriptor owns configurable per-method deadlines.
       # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
@@ -7839,44 +7138,6 @@ spec:
             port:
               number: 9090
           weight: 100
-    - name: acceptsandboxexecution
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AcceptSandboxExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: awaitsandboxexecution
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitSandboxExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
     - name: admittoolcall
       match:
         - port: 9090
@@ -7942,63 +7203,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: readcommandresult
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadCommandResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: sendcommandinput
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/SendCommandInput"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: cancelcommand
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelCommand"
       # The application descriptor owns configurable per-method deadlines.
       # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s

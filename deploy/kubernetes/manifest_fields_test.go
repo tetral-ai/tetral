@@ -54,7 +54,6 @@ func readManifestDocuments(t *testing.T) manifestDocuments {
 		"cleanup.yaml",
 		"git-proxy.yaml",
 		"queue.yaml",
-		"sandbox.yaml",
 	}
 	entries, err := filepath.Glob(filepath.Join(root, "*.yaml"))
 	if err != nil {

@@ -109,7 +109,7 @@ func TestInternalTransportDeploymentContracts(t *testing.T) {
 		port                          int
 		protected                     bool
 	}{
-		{"runner-queue", "job-runner", "tetral-system", "queue", 9090, false}, {"sandbox-queue", "sandbox", "tetral-system", "queue", 9090, false},
+		{"runner-queue", "job-runner", "tetral-system", "queue", 9090, false},
 		{"runtime-bridge", "agent-runtime", "tetral-agent-runtime", "bridge", 9090, true}, {"runtime-mcp", "agent-runtime", "tetral-agent-runtime", "mcp-connector", 9091, true},
 		{"runner-mcp", "job-runner", "tetral-system", "mcp-connector", 9091, true}, {"bridge-mcp", "bridge", "tetral-system", "mcp-connector", 9091, true},
 		{"mcp-bridge", "mcp-connector", "tetral-system", "bridge", 9090, true}, {"runtime-web", "agent-runtime", "tetral-agent-runtime", "web-connector", 9092, false},
@@ -235,7 +235,7 @@ func TestInternalTransportDeploymentContracts(t *testing.T) {
 					t.Fatalf("receiver %s notPorts rule names callers; every other port admits anyone", receiver)
 				}
 			}
-			roles := []string{"agent-runtime", "job-runner", "bridge", "sandbox", "mcp-connector", "provider-gateway"}
+			roles := []string{"agent-runtime", "job-runner", "bridge", "mcp-connector", "provider-gateway"}
 			if profile == "hardened" {
 				roles = append(roles, "queue", "web-connector")
 			}
@@ -260,7 +260,6 @@ func TestInternalTransportDeploymentContracts(t *testing.T) {
 				"job-runner":       {"TETRAL_TRANSPORT_PROFILE", "TETRAL_ROUTING_PROXY_REQUIRED"},
 				"queue":            {"TETRAL_TRANSPORT_PROFILE"},
 				"bridge":           {"TETRAL_ROUTING_PROXY_REQUIRED"},
-				"sandbox":          {"TETRAL_ROUTING_PROXY_REQUIRED"},
 				"provider-gateway": nil,
 				"mcp-connector":    nil,
 				"web-connector":    nil,
@@ -323,7 +322,7 @@ func TestDeploymentLifecycleBudgets(t *testing.T) {
 	helm := requireHelm(t)
 	chart := filepath.Join(engineRoot(t), "deploy/helm/tetral")
 	objects := uniqueObjects(t, renderChart(t, helm, chart))
-	for role, settings := range map[string]map[string]string{"bridge": {"TETRAL_DRAIN_TIMEOUT_MS": "40000", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "5000"}, "job-runner": {"TETRAL_DRAIN_TIMEOUT_MS": "30000", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "5000"}, "sandbox": {"TETRAL_DRAIN_TIMEOUT_MS": "30000", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "5000"}, "provider-gateway": {"TETRAL_DRAIN_TIMEOUT_MS": "30000", "TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS": "5000"}, "mcp-connector": {"TETRAL_DRAIN_TIMEOUT_MS": "30000", "TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS": "5000"}, "web-connector": {"TETRAL_DRAIN_TIMEOUT_MS": "10000", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "5000"}, "queue": {"TETRAL_DRAIN_TIMEOUT_MS": "10000", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "5000"}} {
+	for role, settings := range map[string]map[string]string{"bridge": {"TETRAL_DRAIN_TIMEOUT_MS": "40000", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "5000"}, "job-runner": {"TETRAL_DRAIN_TIMEOUT_MS": "30000", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "5000"}, "provider-gateway": {"TETRAL_DRAIN_TIMEOUT_MS": "30000", "TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS": "5000"}, "mcp-connector": {"TETRAL_DRAIN_TIMEOUT_MS": "30000", "TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS": "5000"}, "web-connector": {"TETRAL_DRAIN_TIMEOUT_MS": "10000", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "5000"}, "queue": {"TETRAL_DRAIN_TIMEOUT_MS": "10000", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "5000"}} {
 		env := transportEnv(t, objects["apps/v1|Deployment|tetral-system|"+role])
 		for k, v := range settings {
 			if env[k] != v {
@@ -331,7 +330,7 @@ func TestDeploymentLifecycleBudgets(t *testing.T) {
 			}
 		}
 	}
-	for _, bad := range []string{"lifecycle.runnerDrainMs=35001", "lifecycle.bridgeDrainMs=45001", "lifecycle.sandboxDrainMs=45001", "lifecycle.webDrainMs=20001", "lifecycle.queueDrainMs=25001", "lifecycle.cancelJoinMs=0", "lifecycle.providerJoinMs=0", "lifecycle.mcpJoinMs=0", "lifecycle.providerDrainMs=50000", "lifecycle.mcpDrainMs=50000", "lifecycle.providerJoinMs=25000", "lifecycle.mcpJoinMs=25000"} {
+	for _, bad := range []string{"lifecycle.runnerDrainMs=35001", "lifecycle.bridgeDrainMs=45001", "lifecycle.webDrainMs=20001", "lifecycle.queueDrainMs=25001", "lifecycle.cancelJoinMs=0", "lifecycle.providerJoinMs=0", "lifecycle.mcpJoinMs=0", "lifecycle.providerDrainMs=50000", "lifecycle.mcpDrainMs=50000", "lifecycle.providerJoinMs=25000", "lifecycle.mcpJoinMs=25000"} {
 		requireRenderError(t, helm, chart, []string{bad})
 	}
 	requireRenderError(t, helm, chart, []string{"transport.profile=hardened", "lifecycle.queueDrainMs=20001"})

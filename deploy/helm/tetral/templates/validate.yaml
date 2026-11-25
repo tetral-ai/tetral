@@ -43,7 +43,7 @@ network lists above it is the narrowest setting and stays allowed. */}}
 {{- fail "network.databasePort must be set: it has to match the port in the database DSN carried by the Secrets." }}
 {{- end }}
 {{- if or (not (kindIs "slice" .Values.network.externalEgressPorts)) (not .Values.network.externalEgressPorts) }}
-{{- fail "network.externalEgressPorts must list at least one port: an empty ports list renders as an all-ports rule. List every explicit port used by the configured provider, sandbox, blob, and web endpoints." }}
+{{- fail "network.externalEgressPorts must list at least one port: an empty ports list renders as an all-ports rule. List every explicit port used by the configured provider, blob, and web endpoints." }}
 {{- end }}
 {{- range $index, $port := .Values.network.externalEgressPorts }}
 {{- if or (not $port) (not (has (kindOf $port) $numericKinds)) }}
@@ -56,7 +56,7 @@ network lists above it is the narrowest setting and stays allowed. */}}
 {{- if and .Values.cilium.gitProxyFQDNPolicy (not .Values.cilium.enabled) }}
 {{- fail "cilium.gitProxyFQDNPolicy=true requires cilium.enabled=true." }}
 {{- end }}
-{{- range $key := list "api" "auth" "bridge" "jobRunner" "sandbox" "providerGateway" "mcpConnector" "webConnector" }}
+{{- range $key := list "api" "auth" "bridge" "jobRunner" "providerGateway" "mcpConnector" "webConnector" }}
 {{- $replicas := get $.Values.replicas $key }}
 {{- if or (not (has (kindOf $replicas) $numericKinds)) (not (regexMatch "^[1-9][0-9]*$" (toString $replicas))) }}
 {{- fail (printf "replicas.%s must be a positive integer." $key) }}
@@ -88,7 +88,7 @@ network lists above it is the narrowest setting and stays allowed. */}}
 {{- if lt (int .Values.transport.databaseCapacity) (int $required) }}{{ fail (printf "transport.databaseCapacity is below the required aggregate connection budget %d" $required) }}{{ end }}
 {{- end }}
 
-{{- range $key := list "runtimeDrainMs" "runtimeSettlementMs" "settlementAttemptTimeoutMs" "runtimeLocalJoinMs" "runtimeProxyJoinMs" "runtimeGraceSeconds" "bridgeDrainMs" "runnerDrainMs" "sandboxDrainMs" "cancelJoinMs" "providerDrainMs" "providerJoinMs" "mcpDrainMs" "mcpJoinMs" "webDrainMs" "queueDrainMs" }}
+{{- range $key := list "runtimeDrainMs" "runtimeSettlementMs" "settlementAttemptTimeoutMs" "runtimeLocalJoinMs" "runtimeProxyJoinMs" "runtimeGraceSeconds" "bridgeDrainMs" "runnerDrainMs" "cancelJoinMs" "providerDrainMs" "providerJoinMs" "mcpDrainMs" "mcpJoinMs" "webDrainMs" "queueDrainMs" }}
 {{- if not (regexMatch "^[1-9][0-9]*$" (toString (get $.Values.lifecycle $key))) }}{{ fail (printf "lifecycle.%s must be a bounded positive number of milliseconds" $key) }}{{ end }}
 {{- end }}
 {{- if gt (float64 .Values.lifecycle.settlementAttemptTimeoutMs) (float64 2147483647) }}{{ fail "lifecycle.settlementAttemptTimeoutMs must not exceed 2147483647 milliseconds" }}{{ end }}
@@ -96,7 +96,6 @@ network lists above it is the narrowest setting and stays allowed. */}}
 {{- if gt $runtimeRequired (mul (int .Values.lifecycle.runtimeGraceSeconds) 1000) }}{{ fail "Runtime current step, settlement, local/proxy joins and 5s signal margin must fit configured Pod grace" }}{{ end }}
 {{- if gt (add (int .Values.lifecycle.bridgeDrainMs) (int .Values.lifecycle.cancelJoinMs) 10000) 60000 }}{{ fail "Bridge drain, cancellation join, resource/proxy margin must fit 60s Pod grace" }}{{ end }}
 {{- if gt (add (int .Values.lifecycle.runnerDrainMs) (int .Values.lifecycle.cancelJoinMs) 10000) 45000 }}{{ fail "Runner drain, cancellation join, resource/proxy margin must fit 45s Pod grace" }}{{ end }}
-{{- if gt (add (int .Values.lifecycle.sandboxDrainMs) (int .Values.lifecycle.cancelJoinMs) 10000) 60000 }}{{ fail "Sandbox drain, cancellation join, resource/proxy margin must fit 60s Pod grace" }}{{ end }}
 {{- if ge (add (int .Values.lifecycle.providerDrainMs) (int .Values.lifecycle.providerJoinMs) 5000) 60000 }}{{ fail "Provider Gateway business drain, cancellation join and proxy margin must remain below 60s Pod grace" }}{{ end }}
 {{- if ge (add (int .Values.lifecycle.mcpDrainMs) (int .Values.lifecycle.mcpJoinMs) 5000) 60000 }}{{ fail "MCP business drain, cancellation join and proxy margin must remain below 60s Pod grace" }}{{ end }}
 {{- if gt (int .Values.lifecycle.webDrainMs) 20000 }}{{ fail "Web drain must remain within its typed 20s limit" }}{{ end }}

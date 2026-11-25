@@ -73,12 +73,6 @@
         "apiVersion": "apps/v1",
         "kind": "Deployment",
         "namespace": "tetral-system",
-        "name": "sandbox"
-      },
-      {
-        "apiVersion": "apps/v1",
-        "kind": "Deployment",
-        "namespace": "tetral-system",
         "name": "web-connector"
       },
       {
@@ -167,12 +161,6 @@
       },
       {
         "apiVersion": "networking.istio.io/v1",
-        "kind": "DestinationRule",
-        "namespace": "tetral-system",
-        "name": "tetral-sandbox-queue"
-      },
-      {
-        "apiVersion": "networking.istio.io/v1",
         "kind": "VirtualService",
         "namespace": "tetral-agent-runtime",
         "name": "tetral-runtime-bridge"
@@ -224,12 +212,6 @@
         "kind": "VirtualService",
         "namespace": "tetral-system",
         "name": "tetral-runner-queue"
-      },
-      {
-        "apiVersion": "networking.istio.io/v1",
-        "kind": "VirtualService",
-        "namespace": "tetral-system",
-        "name": "tetral-sandbox-queue"
       },
       {
         "apiVersion": "networking.k8s.io/v1",
@@ -331,12 +313,6 @@
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
         "namespace": "tetral-system",
-        "name": "sandbox"
-      },
-      {
-        "apiVersion": "networking.k8s.io/v1",
-        "kind": "NetworkPolicy",
-        "namespace": "tetral-system",
         "name": "tetral-bridge-istiod"
       },
       {
@@ -356,12 +332,6 @@
         "kind": "NetworkPolicy",
         "namespace": "tetral-system",
         "name": "tetral-provider-gateway-istiod"
-      },
-      {
-        "apiVersion": "networking.k8s.io/v1",
-        "kind": "NetworkPolicy",
-        "namespace": "tetral-system",
-        "name": "tetral-sandbox-istiod"
       },
       {
         "apiVersion": "networking.k8s.io/v1",
@@ -505,12 +475,6 @@
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "namespace": "tetral-system",
-        "name": "sandbox-config"
-      },
-      {
-        "apiVersion": "v1",
-        "kind": "ConfigMap",
-        "namespace": "tetral-system",
         "name": "tetral-database-connection-budget"
       },
       {
@@ -613,12 +577,6 @@
         "apiVersion": "v1",
         "kind": "Service",
         "namespace": "tetral-system",
-        "name": "sandbox"
-      },
-      {
-        "apiVersion": "v1",
-        "kind": "Service",
-        "namespace": "tetral-system",
         "name": "web-connector"
       },
       {
@@ -697,12 +655,6 @@
         "apiVersion": "v1",
         "kind": "ServiceAccount",
         "namespace": "tetral-system",
-        "name": "sandbox"
-      },
-      {
-        "apiVersion": "v1",
-        "kind": "ServiceAccount",
-        "namespace": "tetral-system",
         "name": "web-connector"
       }
     ],
@@ -772,12 +724,6 @@
         "kind": "Deployment",
         "namespace": "tetral-system",
         "name": "queue"
-      },
-      {
-        "apiVersion": "apps/v1",
-        "kind": "Deployment",
-        "namespace": "tetral-system",
-        "name": "sandbox"
       },
       {
         "apiVersion": "apps/v1",
@@ -871,12 +817,6 @@
       },
       {
         "apiVersion": "networking.istio.io/v1",
-        "kind": "DestinationRule",
-        "namespace": "tetral-system",
-        "name": "tetral-sandbox-queue"
-      },
-      {
-        "apiVersion": "networking.istio.io/v1",
         "kind": "VirtualService",
         "namespace": "tetral-agent-runtime",
         "name": "tetral-runtime-bridge"
@@ -928,12 +868,6 @@
         "kind": "VirtualService",
         "namespace": "tetral-system",
         "name": "tetral-runner-queue"
-      },
-      {
-        "apiVersion": "networking.istio.io/v1",
-        "kind": "VirtualService",
-        "namespace": "tetral-system",
-        "name": "tetral-sandbox-queue"
       },
       {
         "apiVersion": "networking.istio.io/v1alpha3",
@@ -1041,12 +975,6 @@
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
         "namespace": "tetral-system",
-        "name": "sandbox"
-      },
-      {
-        "apiVersion": "networking.k8s.io/v1",
-        "kind": "NetworkPolicy",
-        "namespace": "tetral-system",
         "name": "tetral-bridge-istiod"
       },
       {
@@ -1072,12 +1000,6 @@
         "kind": "NetworkPolicy",
         "namespace": "tetral-system",
         "name": "tetral-queue-istiod"
-      },
-      {
-        "apiVersion": "networking.k8s.io/v1",
-        "kind": "NetworkPolicy",
-        "namespace": "tetral-system",
-        "name": "tetral-sandbox-istiod"
       },
       {
         "apiVersion": "networking.k8s.io/v1",
@@ -1257,12 +1179,6 @@
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "namespace": "tetral-system",
-        "name": "sandbox-config"
-      },
-      {
-        "apiVersion": "v1",
-        "kind": "ConfigMap",
-        "namespace": "tetral-system",
         "name": "tetral-database-connection-budget"
       },
       {
@@ -1365,12 +1281,6 @@
         "apiVersion": "v1",
         "kind": "Service",
         "namespace": "tetral-system",
-        "name": "sandbox"
-      },
-      {
-        "apiVersion": "v1",
-        "kind": "Service",
-        "namespace": "tetral-system",
         "name": "web-connector"
       },
       {
@@ -1444,12 +1354,6 @@
         "kind": "ServiceAccount",
         "namespace": "tetral-system",
         "name": "queue"
-      },
-      {
-        "apiVersion": "v1",
-        "kind": "ServiceAccount",
-        "namespace": "tetral-system",
-        "name": "sandbox"
       },
       {
         "apiVersion": "v1",
@@ -1754,6 +1658,17 @@
       "replacementOwner": "independent-provider-gateway-mcp-web-workloads"
     },
     {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "tetral-system",
+      "name": "sandbox",
+      "requiredLabels": {
+        "app.kubernetes.io/name": "sandbox",
+        "app.kubernetes.io/part-of": "tetral"
+      },
+      "replacementOwner": "none"
+    },
+    {
       "apiVersion": "autoscaling/v2",
       "kind": "HorizontalPodAutoscaler",
       "namespace": "tetral-system",
@@ -1823,6 +1738,17 @@
       "replacementOwner": "independent-provider-gateway-mcp-web-workloads"
     },
     {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "namespace": "tetral-system",
+      "name": "sandbox",
+      "requiredLabels": {
+        "app.kubernetes.io/name": "sandbox",
+        "app.kubernetes.io/part-of": "tetral"
+      },
+      "replacementOwner": "none"
+    },
+    {
       "apiVersion": "rbac.authorization.k8s.io/v1",
       "kind": "ClusterRole",
       "namespace": "",
@@ -1879,7 +1805,40 @@
     },
     {
       "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "namespace": "tetral-system",
+      "name": "sandbox-config",
+      "requiredLabels": {
+        "app.kubernetes.io/name": "sandbox",
+        "app.kubernetes.io/part-of": "tetral"
+      },
+      "replacementOwner": "none"
+    },
+    {
+      "apiVersion": "v1",
       "kind": "Service",
+      "namespace": "tetral-system",
+      "name": "gateway",
+      "requiredLabels": {
+        "app.kubernetes.io/name": "gateway",
+        "app.kubernetes.io/part-of": "tetral"
+      },
+      "replacementOwner": "independent-provider-gateway-mcp-web-workloads"
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "namespace": "tetral-system",
+      "name": "sandbox",
+      "requiredLabels": {
+        "app.kubernetes.io/name": "sandbox",
+        "app.kubernetes.io/part-of": "tetral"
+      },
+      "replacementOwner": "none"
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ServiceAccount",
       "namespace": "tetral-system",
       "name": "gateway",
       "requiredLabels": {
@@ -1892,12 +1851,12 @@
       "apiVersion": "v1",
       "kind": "ServiceAccount",
       "namespace": "tetral-system",
-      "name": "gateway",
+      "name": "sandbox",
       "requiredLabels": {
-        "app.kubernetes.io/name": "gateway",
+        "app.kubernetes.io/name": "sandbox",
         "app.kubernetes.io/part-of": "tetral"
       },
-      "replacementOwner": "independent-provider-gateway-mcp-web-workloads"
+      "replacementOwner": "none"
     }
   ],
   "preserve": [

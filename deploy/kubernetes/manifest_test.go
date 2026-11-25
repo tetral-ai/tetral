@@ -142,7 +142,6 @@ var workloadManifests = []workloadManifest{
 			"TETRAL_DATABASE_URL",
 			"TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64",
 			"ENGINE_DATA_DIR",
-			"TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF",
 		},
 	},
 	{
@@ -233,29 +232,6 @@ var workloadManifests = []workloadManifest{
 			"TETRAL_QUEUE_RETRY_BASE_MS",
 			"TETRAL_QUEUE_RETRY_CAP_MS",
 			"TETRAL_QUEUE_RETRY_MAX_ATTEMPTS",
-		},
-	},
-	{
-		file:          "sandbox.yaml",
-		configMapName: "sandbox-config",
-		name:          "sandbox",
-		namespace:     "tetral-system",
-		binary:        "tetral-sandbox",
-		httpEnv:       "TETRAL_SANDBOX_HTTP_ADDR",
-		httpPortName:  "http",
-		requiredEnvVar: []string{
-			"TETRAL_POSTGRES_DSN",
-			"DAYTONA_API_URL",
-			"DAYTONA_API_KEY",
-			"TETRAL_QUEUE_GRPC_ADDR",
-			"TETRAL_GIT_PROXY_HOST",
-			"TETRAL_SANDBOX_JOB_LEASE_DURATION",
-			"TETRAL_SANDBOX_PROVIDER_COMMAND_TIMEOUT",
-			"TETRAL_SANDBOX_WORKER_CONCURRENCY",
-			"TETRAL_RESOURCE_CRED_TTL",
-			"TETRAL_RESOURCE_CRED_REFRESH_MARGIN",
-			"TETRAL_R2_PARENT_API_TOKEN",
-			"TETRAL_R2_PARENT_ACCESS_KEY",
 		},
 	},
 	{
@@ -840,7 +816,6 @@ func TestKubernetesManifestNoDefaultTokenServiceAccountsDisableAutomount(t *test
 		"cleanup",
 		"git-proxy",
 		"queue",
-		"sandbox",
 	} {
 		path := filepath.Join("..", "..", "services", serviceName, "k8s", "serviceaccount.yaml")
 		if serviceName == "provider-gateway" || serviceName == "mcp-connector" {
@@ -881,9 +856,6 @@ func TestKubernetesManifestEventStreamAndCleanupRestrictEgress(t *testing.T) {
 			"bridge",
 			"agent-runtime",
 			"gateway",
-			"sandbox",
-			"DAYTONA",
-			"daytona",
 		} {
 			requireNotContains(t, policy, forbidden)
 		}
@@ -906,9 +878,6 @@ func TestKubernetesManifestEventStreamAndCleanupRestrictEgress(t *testing.T) {
 		"bridge",
 		"agent-runtime",
 		"gateway",
-		"sandbox",
-		"DAYTONA",
-		"daytona",
 	} {
 		requireNotContains(t, eventStream, forbidden)
 	}
@@ -922,7 +891,7 @@ func TestKubernetesManifestCoreControlPlaneUsesPinnedEgress(t *testing.T) {
 	requireNetworkPolicyEgressEdge(t, auth, 5432, networkPolicyPeer{namespace: "tetral-system", podName: "tetral-postgres"})
 	requireNoBroadNetworkPolicyEgressPeers(t, auth, 5432)
 	requireKubeDNSEgress(t, auth)
-	for _, forbidden := range []string{"agent-runtime", "gateway", "queue", "sandbox", "DAYTONA", "daytona", "0.0.0.0/0"} {
+	for _, forbidden := range []string{"agent-runtime", "gateway", "queue", "0.0.0.0/0"} {
 		requireNotContains(t, auth, forbidden)
 	}
 
@@ -937,7 +906,7 @@ func TestKubernetesManifestCoreControlPlaneUsesPinnedEgress(t *testing.T) {
 	requireNoBroadNetworkPolicyEgressPeers(t, api, 9090)
 	requireNetworkPolicyEgressIPBlock(t, api, 443, "0.0.0.0/0")
 	requireKubeDNSEgress(t, api)
-	for _, forbidden := range []string{"agent-runtime", "bridge", "gateway", "sandbox", "DAYTONA", "daytona"} {
+	for _, forbidden := range []string{"agent-runtime", "bridge", "gateway"} {
 		requireNotContains(t, api, forbidden)
 	}
 
@@ -946,7 +915,7 @@ func TestKubernetesManifestCoreControlPlaneUsesPinnedEgress(t *testing.T) {
 	requireNetworkPolicyEgressEdge(t, queue, 5432, networkPolicyPeer{namespace: "tetral-system", podName: "tetral-postgres"})
 	requireNoBroadNetworkPolicyEgressPeers(t, queue, 5432)
 	requireKubeDNSEgress(t, queue)
-	for _, forbidden := range []string{"agent-runtime", "gateway", "DAYTONA", "daytona", "0.0.0.0/0", "kubernetes.default.svc"} {
+	for _, forbidden := range []string{"agent-runtime", "gateway", "0.0.0.0/0", "kubernetes.default.svc"} {
 		requireNotContains(t, queue, forbidden)
 	}
 
@@ -961,14 +930,6 @@ func TestKubernetesManifestCoreControlPlaneUsesPinnedEgress(t *testing.T) {
 	requireNoBroadNetworkPolicyEgressPeers(t, bridge, 9090)
 	requireNoBroadNetworkPolicyEgressPeers(t, bridge, 9091)
 	requireKubeDNSEgress(t, bridge)
-
-	sandbox := requireDocument(t, documents, "sandbox.yaml", "NetworkPolicy", "sandbox")
-	requireContains(t, sandbox, `tetral.ai/egress-intent: "daytona.example.internal, blob.example.internal, api.cloudflare.com"`)
-	requireNetworkPolicyEgressEdge(t, sandbox, 5432, networkPolicyPeer{namespace: "tetral-system", podName: "tetral-postgres"})
-	requireNetworkPolicyEgressEdge(t, sandbox, 9090, networkPolicyPeer{namespace: "tetral-system", podName: "queue"})
-	requireNetworkPolicyEgressIPBlock(t, sandbox, 443, "0.0.0.0/0")
-	requireNoBroadNetworkPolicyEgressPeers(t, sandbox, 80)
-	requireKubeDNSEgress(t, sandbox)
 }
 
 func TestKubernetesManifestBroadHTTPSEgressCarriesHostIntent(t *testing.T) {
@@ -1230,7 +1191,6 @@ func TestKubernetesManifestEngineVaultKeyMountsExactAllowList(t *testing.T) {
 	}{
 		{file: "auth.yaml", name: "auth"},
 		{file: "queue.yaml", name: "queue"},
-		{file: "sandbox.yaml", name: "sandbox"},
 		{file: "event-stream.yaml", name: "event-stream"},
 		{file: "bridge.yaml", name: "bridge"},
 		{file: "agent-runtime.yaml", name: "agent-runtime"},
@@ -1253,7 +1213,6 @@ func TestKubernetesManifestEngineVaultKeyMountsExactAllowList(t *testing.T) {
 	for _, path := range []string{
 		filepath.Join("auth", "k8s", "deployment.yaml"),
 		filepath.Join("queue", "k8s", "deployment.yaml"),
-		filepath.Join("sandbox", "k8s", "deployment.yaml"),
 		filepath.Join("cleanup", "k8s", "cronjob.yaml"),
 		filepath.Join("event-stream", "k8s", "deployment.yaml"),
 		filepath.Join("bridge", "k8s", "deployment.yaml"),
@@ -1294,8 +1253,6 @@ func TestKubernetesManifestAgentRuntimePodEgressIsBounded(t *testing.T) {
 		"TETRAL_DATABASE_URL",
 		"postgres",
 		"Postgres",
-		"DAYTONA",
-		"daytona",
 		"TETRAL_BLOB",
 		"queue",
 		"public-ingress",
@@ -1502,16 +1459,6 @@ func TestKubernetesManifestJobRunnerRBACIsComposedFromServiceLocalManifests(t *t
 	})
 }
 
-func TestKubernetesManifestSandboxIsComposedFromServiceLocalManifests(t *testing.T) {
-	requireServiceLocalManifestComposition(t, "sandbox", "sandbox.yaml", []string{
-		"configmap.yaml",
-		"serviceaccount.yaml",
-		"deployment.yaml",
-		"service.yaml",
-		"networkpolicy.yaml",
-	})
-}
-
 func TestKubernetesManifestCleanupIsComposedFromServiceLocalManifests(t *testing.T) {
 	requireServiceLocalManifestComposition(t, "cleanup", "cleanup.yaml", []string{
 		"serviceaccount.yaml",
@@ -1615,7 +1562,6 @@ func TestKubernetesManifestNetworkPolicyInternalGRPCPeers(t *testing.T) {
 				for _, port := range []int{8080, 9090} {
 					requireNetworkPolicyIngressEdge(t, networkPolicy, port, networkPolicyPeer{namespace: "tetral-system", podName: "api"})
 					requireNetworkPolicyIngressEdge(t, networkPolicy, port, networkPolicyPeer{namespace: "tetral-system", podName: "job-runner"})
-					requireNetworkPolicyIngressEdge(t, networkPolicy, port, networkPolicyPeer{namespace: "tetral-system", podName: "sandbox"})
 					requireNoBroadNetworkPolicyIngressPeers(t, networkPolicy, port)
 				}
 				for _, forbiddenSource := range []string{"event-stream"} {
@@ -1644,14 +1590,6 @@ func TestKubernetesManifestNetworkPolicyInternalGRPCPeers(t *testing.T) {
 				requireNetworkPolicyIngressEdge(t, networkPolicy, 9090, networkPolicyPeer{namespace: "tetral-agent-runtime", podName: "agent-runtime"})
 				requireNetworkPolicyIngressEdge(t, networkPolicy, 9090, networkPolicyPeer{namespace: "tetral-system", podName: "gateway"})
 				requireNoBroadNetworkPolicyIngressPeers(t, networkPolicy, 9090)
-				continue
-			}
-			if workload.name == "sandbox" {
-				requireNetworkPolicyIngressEdge(t, networkPolicy, 9090, networkPolicyPeer{namespace: "tetral-system", podName: "bridge"})
-				requireNoBroadNetworkPolicyIngressPeers(t, networkPolicy, 9090)
-				for _, forbiddenSource := range []string{"api", "event-stream", "gateway", "agent-runtime"} {
-					requireNotContains(t, networkPolicy, "app.kubernetes.io/name: "+forbiddenSource)
-				}
 				continue
 			}
 			requireContains(t, networkPolicy, "kubernetes.io/metadata.name: tetral-agent-runtime")

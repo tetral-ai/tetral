@@ -267,11 +267,6 @@ func validateSeparatedDeployment(t *testing.T, d *manifestDocument, name string,
 			}
 		}
 	}
-	for _, k := range []string{"TETRAL_SANDBOX_DRIVER", "DAYTONA_API_KEY"} {
-		if _, ok := env[k]; ok {
-			return fmt.Errorf("%s receives sandbox provider configuration", name)
-		}
-	}
 	for k, want := range map[string]string{"livenessProbe": c.health, "readinessProbe": c.ready} {
 		if probe := at(container, k, "httpGet"); text(probe, "path") != want || text(probe, "port") != c.probePort {
 			return fmt.Errorf("%s %s targets wrong port or route", name, k)

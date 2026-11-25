@@ -16,7 +16,6 @@ Engine metrics carry instead of renaming it under the Operator's own label.
   (dict "name" "mcp-connector" "namespace" "tetral-system" "port" "mcp-http")
   (dict "name" "provider-gateway" "namespace" "tetral-system" "port" "http")
   (dict "name" "queue" "namespace" "tetral-system" "port" "http")
-  (dict "name" "sandbox" "namespace" "tetral-system" "port" "http")
   (dict "name" "web-connector" "namespace" "tetral-system" "port" "web-metrics") }}
 ---
 apiVersion: monitoring.coreos.com/v1

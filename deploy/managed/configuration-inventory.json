@@ -324,13 +324,9 @@
         "TETRAL_BRIDGE_API_GRPC_ADDR",
         "TETRAL_BRIDGE_API_HTTP_ADDR",
         "TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS",
-        "TETRAL_BRIDGE_BACKGROUND_RESULT_WAIT_TIMEOUT_MS",
         "TETRAL_BRIDGE_GATEWAY_TOKEN_PATH",
         "TETRAL_BRIDGE_MCP_CONNECTOR_GRPC_ADDR",
-        "TETRAL_BRIDGE_MEMORY_PROJECTION_WAIT_TIMEOUT_MS",
-        "TETRAL_BRIDGE_OUTPUT_CAPTURE_WAIT_TIMEOUT_MS",
         "TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS",
-        "TETRAL_BRIDGE_SANDBOX_RESULT_WAIT_TIMEOUT_MS",
         "TETRAL_CANCEL_JOIN_TIMEOUT_MS",
         "TETRAL_COMPACTION_RESCHEDULE_BUDGET",
         "TETRAL_DATABASE_TLS_CA_PATH",
@@ -349,7 +345,6 @@
         "cancel_join_ms": 5000,
         "admission_ms": 3000,
         "release_ms": 5000,
-        "result_phase_wait_ms": 30000,
         "attachment_lifetime_seconds": 3600
       },
       "units": "attempt counts, milliseconds; attachment lifetime in seconds",
@@ -429,89 +424,6 @@
       "projection": "Fixed CronJob claim 100/schedule 1 minute/Forbid; request claim timeout and pending expiry from cleanup.requestClaimTimeout (default 5m) and cleanup.requestPendingExpiry (default 10m); optional exporter stays service env opt-in with no remote backend prescribed. The cleanup-drives CronJob runs tetral-cleanup drives on cleanup.drives.schedule (default \"0 3 * * *\"), Forbid, with the blob Secret keys.",
       "proofs": [
         "deploy/helm/configuration_projection_test.go"
-      ]
-    },
-    {
-      "id": "sandbox",
-      "owner": "services/sandbox",
-      "sources": [
-        "services/sandbox/config.go",
-        "services/sandbox/cmd/tetral-sandbox/main.go",
-        "internal/sandbox/helper/internal/task/supervisor_auth.go"
-      ],
-      "environment_keys": [
-        "DAYTONA_API_KEY",
-        "DAYTONA_API_URL",
-        "DAYTONA_TARGET",
-        "TETRAL_BLOB_ACCESS_KEY",
-        "TETRAL_BLOB_BUCKET",
-        "TETRAL_BLOB_ENDPOINT",
-        "TETRAL_BLOB_REGION",
-        "TETRAL_BLOB_SECRET_KEY",
-        "TETRAL_BLOB_TLS_CA_PATH",
-        "TETRAL_BLOB_TLS_SERVER_NAME",
-        "TETRAL_CANCEL_JOIN_TIMEOUT_MS",
-        "TETRAL_DATABASE_TLS_CA_PATH",
-        "TETRAL_DATABASE_TLS_SERVER_NAME",
-        "TETRAL_DEPLOYMENT_ENVIRONMENT",
-        "TETRAL_DRAIN_TIMEOUT_MS",
-        "TETRAL_GIT_PROXY_HOST",
-        "TETRAL_LOG_LEVEL",
-        "TETRAL_POSTGRES_DSN",
-        "TETRAL_QUEUE_GRPC_ADDR",
-        "TETRAL_R2_ACCOUNT_ID",
-        "TETRAL_R2_PARENT_ACCESS_KEY",
-        "TETRAL_R2_PARENT_API_TOKEN",
-        "TETRAL_RCLONE_VFS_CACHE_MAX_SIZE",
-        "TETRAL_RCLONE_VFS_MIN_FREE",
-        "TETRAL_RESOURCE_CRED_REFRESH_MARGIN",
-        "TETRAL_RESOURCE_CRED_TTL",
-        "TETRAL_SANDBOX_AUTO_ARCHIVE_INTERVAL",
-        "TETRAL_SANDBOX_AUTO_DELETE_INTERVAL",
-        "TETRAL_SANDBOX_AUTO_STOP_INTERVAL",
-        "TETRAL_SANDBOX_BASE_IMAGE",
-        "TETRAL_SANDBOX_DAYTONA_STOP_TIMEOUT",
-        "TETRAL_SANDBOX_DEBUG_LOGGING",
-        "TETRAL_SANDBOX_ENVIRONMENT_BUILD_CONCURRENCY",
-        "TETRAL_SANDBOX_ENVIRONMENT_BUILD_TIMEOUT",
-        "TETRAL_SANDBOX_ENVIRONMENT_BUILD_WARN_AFTER",
-        "TETRAL_SANDBOX_ENVIRONMENT_READY_FANOUT_CONCURRENCY",
-        "TETRAL_SANDBOX_HTTP_ADDR",
-        "TETRAL_SANDBOX_JOB_LEASE_DURATION",
-        "TETRAL_SANDBOX_JOB_POLL_INTERVAL",
-        "TETRAL_SANDBOX_LATE_COMMAND_MARGIN",
-        "TETRAL_SANDBOX_LEASE_HEARTBEAT_INTERVAL",
-        "TETRAL_SANDBOX_PROVIDER_COMMAND_TIMEOUT",
-        "TETRAL_SANDBOX_WORKER_CONCURRENCY",
-        "TETRAL_SERVICE_VERSION",
-        "TETRAL_SUPERVISOR_AUTH_FD"
-      ],
-      "defaults": {
-        "heartbeat": "15s",
-        "lease": "120s",
-        "provider_command": "45s",
-        "late_margin": "30s",
-        "poll": "1s",
-        "build_warn": "10m",
-        "build_timeout": "30m",
-        "build_concurrency": 1,
-        "ready_fanout": 1,
-        "worker_concurrency": 1,
-        "provider_stop": "30s",
-        "auto_stop": "30m",
-        "auto_archive": "24h",
-        "auto_delete": "720h",
-        "resource_credential_ttl": "24h",
-        "resource_credential_refresh_margin": "30m"
-      },
-      "units": "Go durations, concurrency counts, provider retention periods",
-      "unset_zero": "Empty uses owner defaults; legacy debug only explicit true; zero concurrency invalid.",
-      "constraints": "Lease fences command+late margin/heartbeat; transport caps concurrency; auto-delete>=30days; credential refresh margin<TTL; provider lifecycle distinct from Runtime residency.",
-      "projection": "Build warn/timeout/debug values supported; remaining provider/job/retention controls intentionally portable fixed/service defaults.",
-      "proofs": [
-        "services/sandbox/config_test.go",
-        "deploy/helm/chart_test.go",
-        "deploy/helm/transport_test.go"
       ]
     },
     {
@@ -787,16 +699,13 @@
         "TETRAL_RUNTIME_REPORT_TIMEOUT_MS"
       ],
       "derived_environment_keys": [
-        "TETRAL_BRIDGE_ACCEPT_SANDBOX_EXECUTION_TIMEOUT_MS",
         "TETRAL_BRIDGE_ADMIT_APPROVAL_REVIEW_INPUT_TIMEOUT_MS",
         "TETRAL_BRIDGE_ADMIT_CHILD_INTERRUPT_TIMEOUT_MS",
         "TETRAL_BRIDGE_ADMIT_TOOL_CALL_TIMEOUT_MS",
         "TETRAL_BRIDGE_ADMIT_TOOL_CONTROL_TIMEOUT_MS",
         "TETRAL_BRIDGE_AUTHORIZE_WEB_TOOL_EXECUTION_TIMEOUT_MS",
         "TETRAL_BRIDGE_AWAIT_CHILD_INTERRUPT_TIMEOUT_MS",
-        "TETRAL_BRIDGE_AWAIT_SANDBOX_EXECUTION_TIMEOUT_MS",
         "TETRAL_BRIDGE_AWAIT_TOOL_CALL_TIMEOUT_MS",
-        "TETRAL_BRIDGE_CANCEL_COMMAND_TIMEOUT_MS",
         "TETRAL_BRIDGE_CANCEL_TOOL_CALL_TIMEOUT_MS",
         "TETRAL_BRIDGE_CLAIM_MCP_TOOL_RESULT_TIMEOUT_MS",
         "TETRAL_BRIDGE_CLOSE_APPROVAL_REVIEWER_TIMEOUT_MS",
@@ -816,7 +725,6 @@
         "TETRAL_BRIDGE_MARK_CHILD_THREAD_ACTIVE_TIMEOUT_MS",
         "TETRAL_BRIDGE_MCP_MANIFEST_CHANGED_TIMEOUT_MS",
         "TETRAL_BRIDGE_READ_AGENT_MAIL_TIMEOUT_MS",
-        "TETRAL_BRIDGE_READ_COMMAND_RESULT_TIMEOUT_MS",
         "TETRAL_BRIDGE_READ_FILE_ATTACHMENT_CHUNK_TIMEOUT_MS",
         "TETRAL_BRIDGE_REFRESH_RUNTIME_BINDING_TOKEN_TIMEOUT_MS",
         "TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS",
@@ -826,7 +734,6 @@
         "TETRAL_BRIDGE_RESOLVE_FILE_ATTACHMENT_METADATA_TIMEOUT_MS",
         "TETRAL_BRIDGE_RESOLVE_TRANSIENT_ATTACHMENT_TIMEOUT_MS",
         "TETRAL_BRIDGE_RUN_MEMORY_TIMEOUT_MS",
-        "TETRAL_BRIDGE_SEND_COMMAND_INPUT_TIMEOUT_MS",
         "TETRAL_BRIDGE_SETTLE_TOOL_RESULT_TIMEOUT_MS",
         "TETRAL_BRIDGE_WRITE_EVENT_TIMEOUT_MS",
         "TETRAL_BRIDGE_WRITE_REQUEST_END_TIMEOUT_MS",
@@ -941,16 +848,6 @@
           "environment_key": "TETRAL_BRIDGE_MARK_CHILD_THREAD_ACTIVE_TIMEOUT_MS",
           "timeout_ms": 3000
         },
-        "acceptSandboxExecution": {
-          "kind": "fixed",
-          "environment_key": "TETRAL_BRIDGE_ACCEPT_SANDBOX_EXECUTION_TIMEOUT_MS",
-          "timeout_ms": 3000
-        },
-        "awaitSandboxExecution": {
-          "kind": "fixed",
-          "environment_key": "TETRAL_BRIDGE_AWAIT_SANDBOX_EXECUTION_TIMEOUT_MS",
-          "timeout_ms": 35000
-        },
         "admitToolCall": {
           "kind": "fixed",
           "environment_key": "TETRAL_BRIDGE_ADMIT_TOOL_CALL_TIMEOUT_MS",
@@ -969,21 +866,6 @@
         "awaitToolCall": {
           "kind": "no_deadline",
           "environment_key": "TETRAL_BRIDGE_AWAIT_TOOL_CALL_TIMEOUT_MS"
-        },
-        "readCommandResult": {
-          "kind": "fixed",
-          "environment_key": "TETRAL_BRIDGE_READ_COMMAND_RESULT_TIMEOUT_MS",
-          "timeout_ms": 35000
-        },
-        "sendCommandInput": {
-          "kind": "fixed",
-          "environment_key": "TETRAL_BRIDGE_SEND_COMMAND_INPUT_TIMEOUT_MS",
-          "timeout_ms": 35000
-        },
-        "cancelCommand": {
-          "kind": "fixed",
-          "environment_key": "TETRAL_BRIDGE_CANCEL_COMMAND_TIMEOUT_MS",
-          "timeout_ms": 35000
         },
         "authorizeWebToolExecution": {
           "kind": "fixed",
@@ -1059,7 +941,7 @@
       },
       "units": "Milliseconds per RPC attempt; per_mib_ms is milliseconds added per MiB of encoded request; remaining Provider deadlines are absolute milliseconds supplied by the caller.",
       "unset_zero": "Only undefined selects each method default. Fixed and size_scaled base overrides require canonical positive decimal safe integers <=2147483647; empty, zero, leading zero, fractional, signed and oversized values reject. Every supplied override for a remaining_provider_budget or no_deadline method rejects.",
-      "constraints": "Exactly 39 fixed, 1 size_scaled (writeEvent), 4 remaining_provider_budget and 1 no_deadline (awaitToolCall) methods. registerRuntimeProcess/reportRuntimeProcess use the Runtime alias keys. Short-write defaults import SessionEventWriterRetryPolicy.timeoutPerAttemptMs (3000); its separate 3 attempts and 100/300 ms backoffs retain their existing retry authority. A writeEvent attempt gets min(max(max_timeout_ms, base), base + ceil(per_mib_ms x encoded request bytes / 1 MiB)) and requires the encoded size; TETRAL_BRIDGE_WRITE_EVENT_TIMEOUT_MS overrides only the base, while the slope and cap are code constants. Method policies authorize no retries. Fixed and size_scaled deadlines clip to a shorter caller phase/Provider deadline; remaining-provider methods require a finite caller deadline and cannot reset it; a no_deadline method sets no deadline of its own and ends only at a caller deadline, if any. Runtime startup also requires report timeout<report interval<process freshness.",
+      "constraints": "Exactly 34 fixed, 1 size_scaled (writeEvent), 4 remaining_provider_budget and 1 no_deadline (awaitToolCall) methods. registerRuntimeProcess/reportRuntimeProcess use the Runtime alias keys. Short-write defaults import SessionEventWriterRetryPolicy.timeoutPerAttemptMs (3000); its separate 3 attempts and 100/300 ms backoffs retain their existing retry authority. A writeEvent attempt gets min(max(max_timeout_ms, base), base + ceil(per_mib_ms x encoded request bytes / 1 MiB)) and requires the encoded size; TETRAL_BRIDGE_WRITE_EVENT_TIMEOUT_MS overrides only the base, while the slope and cap are code constants. Method policies authorize no retries. Fixed and size_scaled deadlines clip to a shorter caller phase/Provider deadline; remaining-provider methods require a finite caller deadline and cannot reset it; a no_deadline method sets no deadline of its own and ends only at a caller deadline, if any. Runtime startup also requires report timeout<report interval<process freshness.",
       "projection": "Runtime startup parses these supported application env overrides. No dedicated Helm per-method override knobs: service/raw/Helm Runtime defaults retain the owner policies. The checked bridge-method-policy.json mirror enumerates RPC routes; internal-routing.yaml disables proxy timeout and retries for every Bridge method, so the proxy cannot shorten application overrides. Existing transport tests check the descriptor mirror and proxy disposition.",
       "proofs": [
         "deploy/helm/transport_test.go",
@@ -1200,7 +1082,6 @@
         "TETRAL_API_HTTP_ADDR",
         "TETRAL_API_METRICS_ADDR",
         "TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64",
-        "TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF",
         "TETRAL_SESSION_EVENT_BODY_BYTE_CAP",
         "TETRAL_SESSION_EVENT_MAX_EVENTS_PER_REQUEST"
       ],
@@ -1300,8 +1181,7 @@
         "internal/testinfra/keycloak.go",
         "internal/testinfra/nats.go",
         "internal/testinfra/dependencies.go",
-        "internal/storage/storagetest/storagetest.go",
-        "internal/sandbox/helper/internal/testfixture/runtime.go"
+        "internal/storage/storagetest/storagetest.go"
       ],
       "environment_keys": [
         "ENGINE_VAULT_KEY",
@@ -1327,7 +1207,6 @@
         "TETRAL_CI_WORKFLOW",
         "TETRAL_CI_WORKFLOW_SOURCE_SHA",
         "TETRAL_DATABASE_URL",
-        "TETRAL_HELPER_TEST_RUNTIME_ROOT",
         "TETRAL_PLATFORM_KEY_DIAGNOSTIC_FD",
         "TETRAL_TEST_DATABASE_URL",
         "TETRAL_TEST_DESCENDANT_REGISTRY",

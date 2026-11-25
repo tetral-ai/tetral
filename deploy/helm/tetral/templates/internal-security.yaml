@@ -46,7 +46,7 @@ spec:
         - operation:
             notPorts: [{{ $receiver.port | quote }}]
 {{- end }}
-{{- $sources := list (dict "role" "agent-runtime" "ns" "tetral-agent-runtime") (dict "role" "job-runner" "ns" "tetral-system") (dict "role" "bridge" "ns" "tetral-system") (dict "role" "mcp-connector" "ns" "tetral-system") (dict "role" "provider-gateway" "ns" "tetral-system") (dict "role" "sandbox" "ns" "tetral-system") }}
+{{- $sources := list (dict "role" "agent-runtime" "ns" "tetral-agent-runtime") (dict "role" "job-runner" "ns" "tetral-system") (dict "role" "bridge" "ns" "tetral-system") (dict "role" "mcp-connector" "ns" "tetral-system") (dict "role" "provider-gateway" "ns" "tetral-system") }}
 {{- if eq .Values.transport.profile "hardened" }}{{ $sources = concat $sources (list (dict "role" "queue" "ns" "tetral-system") (dict "role" "web-connector" "ns" "tetral-system")) }}{{ end }}
 {{- range $source := $sources }}
 ---

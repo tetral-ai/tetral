@@ -13,19 +13,6 @@
     ]
   },
   {
-    "name": "sandbox-queue",
-    "source": "sandbox",
-    "sourceNamespace": "tetral-system",
-    "destination": "queue",
-    "port": 9090,
-    "timeout": "5s",
-    "sourceURI": "spiffe://cluster.local/ns/tetral-system/sa/sandbox",
-    "destinationURI": "spiffe://cluster.local/ns/tetral-system/sa/queue",
-    "protectedProfiles": [
-      "hardened"
-    ]
-  },
-  {
     "name": "runtime-bridge",
     "source": "agent-runtime",
     "sourceNamespace": "tetral-agent-runtime",

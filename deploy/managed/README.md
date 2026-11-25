@@ -9,7 +9,7 @@ aggregate PostgreSQL connection ledger. An unresolved capacity or prerequisite
 is not an installation-ready declaration.
 
 [`resource-inventory.json`](resource-inventory.json) declares exact portable
-resource sets and fourteen ownership-qualified retirement identities, including
+resource sets and nineteen ownership-qualified retirement identities, including
 the former combined Gateway fleet, its controller/RBAC objects, Bridge visibility
 grants and public Ingresses. The previous resource dispositions bind the public
 source revision and explicitly retain shared stores and matching app resources. Render installation overrides through the

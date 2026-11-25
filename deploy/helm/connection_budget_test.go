@@ -67,7 +67,7 @@ func renderedPoolSlots(objects map[string]map[string]any, roles map[string]int) 
 			ownsDB := false
 			for _, entry := range env {
 				v := entry.(map[string]any)
-				if v["name"] == "TETRAL_DATABASE_URL" || v["name"] == "TETRAL_POSTGRES_DSN" || v["name"] == "TETRAL_EVENT_STREAM_DATABASE_URL" {
+				if v["name"] == "TETRAL_DATABASE_URL" || v["name"] == "TETRAL_EVENT_STREAM_DATABASE_URL" {
 					ownsDB = true
 				}
 				if v["name"] == "TETRAL_DATABASE_POOL_MAX" || v["name"] == "TETRAL_DB_MAX_OPEN_CONNS" {
@@ -165,34 +165,14 @@ func TestAggregatePostgreSQLConnectionBudget(t *testing.T) {
 	if err != nil || gitPercentage != 280 {
 		t.Fatalf("Git Proxy HPA percentage surge=%d err=%v", gitPercentage, err)
 	}
-	// Sandbox is an independently scaled Go consumer using a nonstandard DSN key.
-	sandbox := uniqueObjects(t, renderChart(t, helm, chart, "replicas.sandbox=3"))
-	sandboxSlots, err := renderedPoolSlots(sandbox, map[string]int{"sandbox": 1})
-	if err != nil || sandboxSlots != 80 {
-		t.Fatalf("Sandbox three replicas plus surge=%d err=%v", sandboxSlots, err)
-	}
-	sandboxPercent := uniqueObjects(t, renderChart(t, helm, chart, "replicas.sandbox=3", "rollout.maxSurge=34%"))
-	sandboxSlots, err = renderedPoolSlots(sandboxPercent, map[string]int{"sandbox": 1})
-	if err != nil || sandboxSlots != 100 {
-		t.Fatalf("Sandbox percentage surge=%d err=%v", sandboxSlots, err)
-	}
-	if sandbox["v1|ConfigMap|tetral-system|tetral-database-connection-budget"]["data"].(map[string]any)["maximumOwnedPoolSlots"] != "1060" {
-		t.Fatal("Sandbox scale was omitted from full ledger")
-	}
-	if sandboxPercent["v1|ConfigMap|tetral-system|tetral-database-connection-budget"]["data"].(map[string]any)["maximumOwnedPoolSlots"] != "1260" {
-		t.Fatal("Sandbox scale and percentage surge were omitted from full ledger")
-	}
-	for _, invalid := range []string{"replicas.sandbox=0", "replicas.sandbox=-1", "replicas.sandbox=1.5", "replicas.sandbox=unbounded"} {
-		requireRenderError(t, helm, chart, []string{invalid})
-	}
 	requireRenderError(t, helm, chart, []string{"transport.databaseCapacity=968", "transport.externalDatabaseConnections=0"})
 	// Resolve every counted owner and enforce the actual full-chart inequality.
-	resolved := uniqueObjects(t, renderChart(t, helm, chart, "transport.databaseCapacity=1028", "transport.externalDatabaseConnections=0"))
+	resolved := uniqueObjects(t, renderChart(t, helm, chart, "transport.databaseCapacity=988", "transport.externalDatabaseConnections=0"))
 	data := resolved["v1|ConfigMap|tetral-system|tetral-database-connection-budget"]["data"].(map[string]any)
-	if data["status"] != "resolved" || data["maximumOwnedPoolSlots"] != "1020" {
+	if data["status"] != "resolved" || data["maximumOwnedPoolSlots"] != "980" {
 		t.Fatalf("actual deployed inventory budget differs: %v", data)
 	}
-	requireRenderError(t, helm, chart, []string{"transport.databaseCapacity=1027", "transport.externalDatabaseConnections=0"})
+	requireRenderError(t, helm, chart, []string{"transport.databaseCapacity=987", "transport.externalDatabaseConnections=0"})
 }
 func requireRenderError(t *testing.T, helm, chart string, values []string, expectedReason ...string) {
 	t.Helper()
@@ -255,7 +235,7 @@ func TestProviderGatewayAutoscalingBounds(t *testing.T) {
 // actual CronJob, not from the ledger.
 func renderedDefaultPoolLedger(t *testing.T, objects map[string]map[string]any) (int, error) {
 	t.Helper()
-	roles := map[string]int{"api": 1, "auth": 1, "computer-hub": 1, "bridge": 1, "job-runner": 1, "sandbox": 1, "queue": 1, "event-stream": 1, "git-proxy": 1, "provider-gateway": 2, "mcp-connector": 2}
+	roles := map[string]int{"api": 1, "auth": 1, "computer-hub": 1, "bridge": 1, "job-runner": 1, "queue": 1, "event-stream": 1, "git-proxy": 1, "provider-gateway": 2, "mcp-connector": 2}
 	slots, err := renderedPoolSlots(objects, roles)
 	if err != nil {
 		return 0, err
@@ -300,12 +280,12 @@ func TestProviderGatewayConnectionBudgetBounds(t *testing.T) {
 		surge                     string
 		owned, provider, capacity int
 	}{
-		{"enabled minimum", 1, 2, true, "1", 860, 60, 868},
-		{"initial exceeds HPA", 10, 2, true, "1", 1020, 220, 1028},
-		{"HPA exceeds initial", 1, 10, true, "1", 1020, 220, 1028},
-		{"disabled ten initial", 10, 2, false, "1", 1020, 220, 1028},
-		{"disabled one initial", 1, 1, false, "1", 840, 40, 848},
-		{"percentage initial exceeds HPA", 10, 2, true, "34%", 1200, 280, 1208},
+		{"enabled minimum", 1, 2, true, "1", 820, 60, 828},
+		{"initial exceeds HPA", 10, 2, true, "1", 980, 220, 988},
+		{"HPA exceeds initial", 1, 10, true, "1", 980, 220, 988},
+		{"disabled ten initial", 10, 2, false, "1", 980, 220, 988},
+		{"disabled one initial", 1, 1, false, "1", 800, 40, 808},
+		{"percentage initial exceeds HPA", 10, 2, true, "34%", 1160, 280, 1168},
 	}
 	for _, profile := range []string{"standard-routed", "hardened"} {
 		t.Run(profile, func(t *testing.T) {
@@ -343,7 +323,7 @@ func TestProviderGatewayConnectionBudgetBounds(t *testing.T) {
 				})
 			}
 			t.Run("previous falsely resolved capacity", func(t *testing.T) {
-				requireRenderError(t, helm, chart, []string{"transport.profile=" + profile, "replicas.providerGateway=10", "autoscaling.providerGateway.maxReplicas=2", "transport.databaseCapacity=868", "transport.externalDatabaseConnections=0"}, "aggregate connection budget 1028")
+				requireRenderError(t, helm, chart, []string{"transport.profile=" + profile, "replicas.providerGateway=10", "autoscaling.providerGateway.maxReplicas=2", "transport.databaseCapacity=868", "transport.externalDatabaseConnections=0"}, "aggregate connection budget 988")
 			})
 			t.Run("independent oracle controls", func(t *testing.T) {
 				objects := uniqueObjects(t, renderChart(t, helm, chart, "transport.profile="+profile, "replicas.providerGateway=10"))

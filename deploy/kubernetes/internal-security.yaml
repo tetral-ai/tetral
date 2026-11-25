@@ -116,29 +116,6 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: tetral-sandbox-istiod
-  namespace: tetral-system
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: sandbox
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: istio-system
-          podSelector:
-            matchLabels:
-              app: istiod
-              istio.io/rev: "1-31-1"
-      ports:
-        - protocol: TCP
-          port: 15012
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
   name: provider-gateway-nats
   namespace: tetral-system
 spec:

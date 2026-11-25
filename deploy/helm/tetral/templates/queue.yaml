@@ -203,9 +203,6 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: job-runner
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: sandbox
       ports:
         - protocol: TCP
           port: 8080
@@ -216,9 +213,6 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: job-runner
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: sandbox
       ports:
         - protocol: TCP
           port: 9090

@@ -25,7 +25,7 @@ preparation and workspace seeding run independently before any service starts.
 
 2. **Make PostgreSQL reachable under the policy.** The default is an
    in-cluster pod in `tetral-system` labelled
-   `app.kubernetes.io/name=tetral-postgres`: eleven NetworkPolicies select that
+   `app.kubernetes.io/name=tetral-postgres`: twelve NetworkPolicies select that
    label without a namespace selector. A database in another namespace, or one
    reachable at a stable address range, is admitted by overriding
    `network.databasePeers` — a `namespaceSelector` with a `podSelector`, or an
@@ -62,7 +62,7 @@ preparation and workspace seeding run independently before any service starts.
    ServiceAccounts are separate. Both routed profiles still require Istiod.
 
 5. **Create all in-cluster Secrets.** The chart creates no Secret values.
-   Create the following 16 Secrets with the keys referenced by the canonical
+   Create the following 13 Secrets with the keys referenced by the canonical
    manifests, using the names selected under `secrets`:
 
    ```text
@@ -76,9 +76,6 @@ preparation and workspace seeding run independently before any service starts.
    gateway-web-keypool
    queue-database
    runtime-binding-token
-   sandbox-blob
-   sandbox-daytona
-   sandbox-r2-parent
    tetral-blob
    tetral-database
    tetral-event-stream-database
@@ -128,9 +125,7 @@ preparation and workspace seeding run independently before any service starts.
    one-shot `tetral-bootstrap` command before installing workloads. The default `existing-workspace-id` is
    a placeholder. Follow the complete
    [from-zero bootstrap sequence](../../../docs/bootstrap.md) for key
-   generation, the Secret inventory, the seed command, and the Daytona
-   sandbox-snapshot registration that must happen before the first tool
-   execution.
+   generation, the Secret inventory and the seed command.
 
 9. **Prepare preview transport.** The default enables best-effort previews.
    Install the separately pinned [Core NATS release](../../nats/README.md),
@@ -158,7 +153,7 @@ helm install tetral oci://ghcr.io/tetral-ai/charts/tetral \
 
 Choose the version from GitHub Releases. If no `v0.1.0-alpha.N` release is
 listed, no public Alpha is available. The release's Candidate Manifest names
-the exact four image digests; use those values rather than moving tags.
+the exact three image digests; use those values rather than moving tags.
 
 Every object has an explicit namespace. `helm install -n another-namespace`
 does not relocate the platform.
@@ -173,19 +168,15 @@ The chart parameterizes only axes already present in the canonical manifests:
 
 - `image.registry` and the effective image tag select development images from a
   source checkout. An empty `image.tag` uses the Chart `appVersion`; an explicit
-  value overrides it. `image.digests` selects the four release image families:
-  `tetral`, `gateway`, `agent-runtime`, and `sandbox`. A non-empty digest takes
-  precedence for workload images. Published release values supply all four
-  digests together. The API separately uses
-  `image.registry/sandbox:<effective image tag>` as the stable Daytona snapshot
-  lookup name. A packaged release therefore uses its numbered `appVersion`;
-  operators register that name from the matching immutable sandbox image digest
-  before rollout.
+  value overrides it. `image.digests` selects the three release image families:
+  `tetral`, `gateway`, and `agent-runtime`. A non-empty digest takes
+  precedence for workload images. Published release values supply all three
+  digests together.
 - `secrets.*` selects the names of operator-created Secrets; no Secret content
   is rendered.
-- `daytona.*`, `blob.*`, `web.*`, `gitProxyHost`, and
+- `blob.*`, `web.*`, `gitProxyHost`, and
   `bootstrapWorkspaceID` select environment endpoints and placeholders.
-  `gitProxyHost` drives the sandbox and computer-hub config, git-proxy public URL, and edge
+  `gitProxyHost` drives the computer-hub config, git-proxy public URL, and edge
   host/TLS entry together.
 - `network.*` carries the peers and the port for the dependencies whose
   location belongs to the cluster rather than to Tetral. Every peer list is a
@@ -208,7 +199,7 @@ The chart parameterizes only axes already present in the canonical manifests:
     work, not as a failed install. On Cilium, the six entity policies
     described in prerequisite 3 carry this path instead.
   - `databasePeers` and `databasePort` — the in-cluster database pod label and
-    `5432`, in eleven policies. The port must match the DSN in the Secrets;
+    `5432`, in twelve policies. The port must match the DSN in the Secrets;
     managed PostgreSQL often listens elsewhere, and a pooler in front of it
     often does.
   - `publicIngressPeers` — the labelled ingress namespace, in four policies.
@@ -225,11 +216,10 @@ The chart parameterizes only axes already present in the canonical manifests:
     under some CNIs and not under others.
   - `externalEgressPeers` and `externalEgressPorts` — outbound traffic for the
     workloads that reach operator-selected endpoints: API, Bridge, Job Runner
-    and Web Connector blob storage; the Sandbox provider and blob storage;
-    Provider Gateway model providers; MCP Connector remote MCP servers; Web
+    and Web Connector blob storage; Provider Gateway model providers; MCP Connector remote MCP servers; Web
     Connector search and reader; and the git-proxy upstream. It is
     unrestricted by default because those endpoints are operator-chosen and
-    resolve dynamically, on port 443 by default. If a provider, sandbox, blob,
+    resolve dynamically, on port 443 by default. If a provider, blob,
     MCP server or web endpoint URL carries an explicit port, list it in
     `externalEgressPorts`. NetworkPolicy is a union of allows, so a
     deployment that requires an egress gateway or a fixed provider range
@@ -240,7 +230,7 @@ The chart parameterizes only axes already present in the canonical manifests:
   `observability` values are described in
   [Operational configuration and diagnostics](#operational-configuration-and-diagnostics)
   and [Observability exports](#observability-exports).
-- `resources.*` carries the fourteen workload-container request/limit blocks.
+- `resources.*` carries the thirteen workload-container request/limit blocks.
   The remaining `resources:` mappings in the canonical YAML are fixed RBAC
   resource-name lists, not container budgets, so the chart has no values for
   them.
@@ -258,25 +248,19 @@ git endpoint route shapes are accepted, and outbound requests honour
 `HTTPS_PROXY` and `NO_PROXY`. Setting `cilium.gitProxyFQDNPolicy=true` restores the
 network-layer FQDN restriction subject to the CNI limitation above.
 
-Sandbox and Web egress-intent annotations derive provider, search and reader
-hostnames from the same non-secret values as their ConfigMaps. Bridge, Job
-Runner, Web, Sandbox and cleanup-drives derive the object-store hostname from `blob.endpoint`.
+Web egress-intent annotations derive search and reader hostnames from the same
+non-secret values as its ConfigMap. Bridge, Job Runner, Web, Computer Hub and
+cleanup-drives derive the object-store hostname from `blob.endpoint`.
 Bridge, Job Runner, cleanup-drives and Web read their actual endpoint from Secrets
 (`tetral-blob` key `endpoint`, `gateway-web-blob` key `TETRAL_BLOB_ENDPOINT`),
 so their object-store annotation is advisory and correct only while
 `blob.endpoint` names the same host. The api annotation remains an advisory
 canonical literal. The chart cannot verify Secret values.
 
-Sandbox provider completions and Queue lease wait times are logged at the
-default info level. Set `sandbox.debugLogging: true` only while diagnosing
-Sandbox queue waits or provider commands; logged summaries remain bounded and
-exclude command bodies, credentials, tokens, headers, and mount URLs. Queue
-notifications are wake hints: Job Runner and Sandbox reconnect their PostgreSQL
-listeners and retain timer polling as fallback, while Queue `Lease` remains the
-execution authority.
-The Sandbox over-limit reconciler, expired output-capture sweep, and
-resource-prefix garbage collector are deliberate poll-only maintenance loops;
-latency-relevant business Queue runners receive the PostgreSQL wake hint.
+Queue lease wait times are logged at the default info level. Queue
+notifications are wake hints: Job Runner reconnects its PostgreSQL listener and
+retains timer polling as fallback, while Queue `Lease` remains the execution
+authority.
 
 The following remain deliberately fixed for the initial numbered Alpha line:
 
@@ -286,15 +270,8 @@ The following remain deliberately fixed for the initial numbered Alpha line:
 - Git Proxy replicas and its HPA definition. The separated workload replicas
   and Provider HPA toggle are configurable as documented below; their existing
   autoscaling metrics and thresholds remain fixed.
-- Repository names within the four image families and all other canonical
+- Repository names within the three image families and all other canonical
   security and topology literals.
-
-Sandbox Environment build timing is configurable with
-`sandbox.environmentBuildWarnAfter` (default `10m`) and
-`sandbox.environmentBuildTimeout` (default `30m`). Both must be positive Go
-durations, and timeout must exceed the warning interval; invalid values fail
-Sandbox startup. These values initialize a build's saved policy on its first
-claim, so changing them does not renew deadlines for builds already in progress.
 
 `blob.deleteTimeoutMs` (default 30000) projects `TETRAL_BLOB_DELETE_TIMEOUT_MS`
 to every object-store consumer. It bounds one exact-key DELETE including SDK
@@ -302,7 +279,7 @@ retries; earlier caller cancellation wins. A timeout retains the cleanup owner's
 pending work for a later pass and does not certify server-side cancellation.
 GET/PUT streaming and whole cleanup-run duration are unchanged; a full outage can
 make a run take the per-key deadline repeatedly. Values must be positive integer
-milliseconds. Sandbox forwards the same shared setting through its configuration.
+milliseconds.
 
 ## Database preparation and compatible rollout
 
@@ -351,13 +328,13 @@ Two follow-ups are intentionally outside this chart:
 
 ## Independent workload replicas and access
 
-Bridge, Job Runner, Sandbox, Computer Hub, Provider Gateway, MCP Connector and Web Connector each own
+Bridge, Job Runner, Computer Hub, Provider Gateway, MCP Connector and Web Connector each own
 one Deployment, ServiceAccount, Service and metrics/probe port. The chart
 removes the former combined Gateway resources and the shared `gateway`
 ServiceAccount; the database role contract likewise has no shared `gateway`
 role.
 Their declared Deployment replica defaults are one. Set `replicas.api`, `replicas.auth`, `replicas.bridge`,
-`replicas.jobRunner`, `replicas.sandbox`, `replicas.providerGateway`, `replicas.mcpConnector` or
+`replicas.jobRunner`, `replicas.providerGateway`, `replicas.mcpConnector` or
 `replicas.webConnector` independently to a positive integer.
 A HorizontalPodAutoscaler scales computer-hub between
 `computerHub.autoscaling.minReplicas` (default two, so a CLI keeps a serving
@@ -407,7 +384,7 @@ receiver identities hold TokenReview create permission; Runner has no inbound
 TokenReview role. Internal RPC tokens use `tetral-internal-grpc`, while projected
 Kubernetes API reviewer/watch tokens retain the API audience. Each database
 workload is granted only its own serving DSN: Bridge, Job Runner, Provider
-Gateway, MCP Connector, Cleanup, Git Proxy and Sandbox read their own
+Gateway, MCP Connector, Cleanup and Git Proxy read their own
 `tetral-database` keys, and API, Auth, Queue and Event Stream read their own
 database Secrets.
 Raw, service-owned and rendered Helm tests assert exact ports, selectors,
@@ -418,7 +395,7 @@ credential paths, RBAC and NetworkPolicy peers, including denied inherited acces
 Install the [locked Istiod prerequisite](../../istio/README.md) before workloads.
 Internal routing is not a chart option: the chart fixes the locked Istio release,
 and a `routing.revision` other than the locked revision is rejected.
-Runtime, Runner, Bridge, Sandbox, Provider Gateway and MCP Connector always
+Runtime, Runner, Bridge, Provider Gateway and MCP Connector always
 receive the locked proxy. Hardened mode also gives Queue and Web receiver
 proxies. Source/destination route scopes are generated from
 `files/internal-routing.json`: exact service-account URI identities, service
@@ -533,12 +510,12 @@ HPA maximum, then resolves absolute or percentage `rollout.maxSurge` against
 that bound. Disabled autoscaling counts only initial replicas. Go processes
 count one pool; Provider Gateway and MCP count
 two generations throughout simultaneous rollout and trust replacement. API,
-Auth, Computer Hub, Sandbox, Queue and Event Stream each count their replica plus surge; Git Proxy
+Auth, Computer Hub, Queue and Event Stream each count their replica plus surge; Git Proxy
 uses its existing HPA maximum of ten plus surge. Cleanup counts two independently nonoverlapping CronJobs, ordinary cleanup
 and drive cleanup; the two jobs may run together. Pool-backed listeners and worker
 concurrency do not add another pool. Separately configured old/new release
 cohorts require a combined ledger for both settings. A fully bound capacity
-below the total is rejected at render time. The default owned maximum is 1020
+below the total is rejected at render time. The default owned maximum is 980
 slots, before reserve and external consumers. Rendered subset fixtures prove
 128/127 and 368/367 boundaries without claiming eagerly opened connections.
 
@@ -627,8 +604,8 @@ Keycloak is a test dependency and is absent from the production application char
 `deploy/managed/resource-inventory.json` lists exact portable application/profile
 identities and independently owned prerequisites. Its removal entries require
 both exact resource identity and the historical owner labels recorded for each
-object. Retire all fourteen superseded Ingress, combined Gateway fleet and RBAC
-objects before opening the new edge; preserve unrelated
+object. Retire all nineteen superseded Ingress, combined Gateway fleet, RBAC
+and Sandbox workload objects before opening the new edge; preserve unrelated
 controllers, CRD ownership, stores and applications. A fresh target starts with
 a dedicated empty database and object namespace; initialization never performs
 a predecessor migration or reverse data rewrite.
@@ -719,7 +696,6 @@ port.
 | `mcp-connector` | `tetral-system` | 8081 | `mcp-connector`, `mcp-http` |
 | `provider-gateway` | `tetral-system` | 8080 | `provider-gateway`, `http` |
 | `queue` | `tetral-system` | 8080 | `queue`, `http` |
-| `sandbox` | `tetral-system` | 8080 | `sandbox`, `http` |
 | `web-connector` | `tetral-system` | 9464 | `web-connector`, `web-metrics` |
 
 With `serviceMonitor.enabled`, install the Prometheus Operator CRDs first. Each
@@ -745,7 +721,7 @@ scrape_configs:
     relabel_configs:
       # Keep each workload's metrics port and no other container port.
       - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_number]
-        regex: (agent-runtime|bridge|provider-gateway|queue|sandbox);8080|(api|auth|computer-hub|event-stream|git-proxy|job-runner|mcp-connector);8081|web-connector;9464
+        regex: (agent-runtime|bridge|provider-gateway|queue);8080|(api|auth|computer-hub|event-stream|git-proxy|job-runner|mcp-connector);8081|web-connector;9464
         action: keep
       - source_labels: [__meta_kubernetes_namespace]
         target_label: namespace
