@@ -706,6 +706,11 @@ dependencies = [
 [[package]]
 name = "tetral-runtime-core"
 version = "0.1.0"
+dependencies = [
+ "tetral-observability",
+ "tetral-runtime-kernel",
+ "tetral-runtime-protocol",
+]
 
 [[package]]
 name = "tetral-runtime-grpc"
@@ -720,14 +725,32 @@ dependencies = [
 [[package]]
 name = "tetral-runtime-kernel"
 version = "0.1.0"
+dependencies = [
+ "tetral-observability",
+]
 
 [[package]]
 name = "tetral-runtime-pod"
 version = "0.1.0"
+dependencies = [
+ "tetral-observability",
+ "tetral-runtime-core",
+ "tetral-runtime-grpc",
+ "tetral-runtime-kernel",
+ "tetral-runtime-ports",
+ "tetral-runtime-protocol",
+]
 
 [[package]]
 name = "tetral-runtime-ports"
 version = "0.1.0"
+dependencies = [
+ "tetral-observability",
+ "tetral-runtime-core",
+ "tetral-runtime-grpc",
+ "tetral-runtime-kernel",
+ "tetral-runtime-protocol",
+]
 
 [[package]]
 name = "tetral-runtime-protocol"
@@ -741,6 +764,13 @@ name = "tetral-runtime-testkit"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tetral-observability",
+ "tetral-runtime-core",
+ "tetral-runtime-grpc",
+ "tetral-runtime-kernel",
+ "tetral-runtime-pod",
+ "tetral-runtime-ports",
+ "tetral-runtime-protocol",
  "tokio",
 ]
 

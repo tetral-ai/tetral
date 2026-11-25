@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::SystemTime;
 
 const PROBE_FILE: &str = "lint_probes.rs";
 const PROBE_HEADER: &str = "pub async fn probe_future() {}\n";
@@ -185,6 +186,18 @@ struct ProbedCrate {
 
 const PROBED_CRATES: &[ProbedCrate] = &[
     ProbedCrate {
+        package: "tetral-observability",
+        directory: "internal/rs-observability",
+        root_file: "lib.rs",
+        listed: false,
+    },
+    ProbedCrate {
+        package: "tetral-runtime-kernel",
+        directory: "services/agent-runtime/crates/kernel",
+        root_file: "lib.rs",
+        listed: false,
+    },
+    ProbedCrate {
         package: "tetral-runtime-core",
         directory: "services/agent-runtime/crates/core",
         root_file: "lib.rs",
@@ -199,28 +212,29 @@ const PROBED_CRATES: &[ProbedCrate] = &[
     ProbedCrate {
         package: "tetral-runtime-pod",
         directory: "services/agent-runtime/crates/pod",
-        root_file: "main.rs",
+        root_file: "lib.rs",
         listed: true,
-    },
-    ProbedCrate {
-        package: "tetral-runtime-kernel",
-        directory: "services/agent-runtime/crates/kernel",
-        root_file: "lib.rs",
-        listed: false,
-    },
-    ProbedCrate {
-        package: "tetral-observability",
-        directory: "internal/rs-observability",
-        root_file: "lib.rs",
-        listed: false,
     },
 ];
 
+struct ProbeLine {
+    listed: Option<&'static str>,
+    code: &'static str,
+    source: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Refusal {
-    directory: String,
+    package: &'static str,
     line: u64,
     code: String,
+}
+
+type Refusals = BTreeSet<Refusal>;
+
+struct Diagnostics {
+    refused: Refusals,
+    elsewhere: Vec<String>,
 }
 
 #[test]
@@ -248,121 +262,195 @@ fn every_listed_item_has_a_probe() {
 
 #[test]
 fn the_lints_refuse_each_forbidden_item_by_name() {
-    let late: Vec<&Probe> = LATE_PROBES.iter().chain(LISTED_PROBES).collect();
-    let early: Vec<&Probe> = EARLY_PROBES.iter().collect();
-    for (pass, probes) in [("late", late), ("early", early)] {
-        let (expected, accepted, refused) = probe_pass(pass, &probes);
-        let missing: Vec<&Refusal> = expected.difference(&refused).collect();
-        assert!(
-            missing.is_empty(),
-            "the lints did not refuse these probes by name: {missing:#?}"
-        );
-        let wrongly: Vec<&Refusal> = accepted.intersection(&refused).collect();
-        assert!(
-            wrongly.is_empty(),
-            "a list refused an item in a crate it does not govern: {wrongly:#?}"
-        );
-    }
-}
-
-type Refusals = BTreeSet<Refusal>;
-
-fn probe_pass(pass: &str, probes: &[&Probe]) -> (Refusals, Refusals, Refusals) {
-    let copy = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("lint-probes")
-        .join(pass);
-    if copy.exists() {
-        fs::remove_dir_all(&copy).expect("the previous probe copy is removed");
-    }
-    let repository = workspace().join("../..");
-    let runtime = repository.join("services/agent-runtime");
-    for file in [
-        "Cargo.toml",
-        "Cargo.lock",
-        "clippy.toml",
-        "rust-toolchain.toml",
-    ] {
-        fs::create_dir_all(copy.join("services/agent-runtime"))
-            .expect("the probe directory is created");
-        fs::copy(
-            runtime.join(file),
-            copy.join("services/agent-runtime").join(file),
-        )
-        .expect("the workspace file is copied");
-    }
-    copy_tree(
-        &runtime.join("crates"),
-        &copy.join("services/agent-runtime/crates"),
-    );
-    copy_tree(
-        &repository.join("internal/rs-observability"),
-        &copy.join("internal/rs-observability"),
-    );
-    fs::create_dir_all(copy.join("internal/ts-observability/src"))
-        .expect("the probe directory is created");
-    fs::copy(
-        repository.join("internal/ts-observability/src/fields.json"),
-        copy.join("internal/ts-observability/src/fields.json"),
-    )
-    .expect("the shared field table is copied");
-
-    let mut expected = BTreeSet::new();
-    let mut accepted = BTreeSet::new();
+    let copy = ProbeCopy::new();
+    copy.assert_clean();
+    let late: Vec<ProbeLine> = LATE_PROBES
+        .iter()
+        .chain(LISTED_PROBES)
+        .map(|probe| ProbeLine {
+            listed: probe.listed,
+            code: probe.code,
+            source: probe.source.to_owned(),
+        })
+        .collect();
+    let early: Vec<ProbeLine> = EARLY_PROBES
+        .iter()
+        .map(|probe| ProbeLine {
+            listed: probe.listed,
+            code: probe.code,
+            source: probe.source.to_owned(),
+        })
+        .collect();
+    let mut failures = Vec::new();
     for probed in PROBED_CRATES {
-        let mut source = String::from(PROBE_HEADER);
-        for (index, probe) in probes.iter().enumerate() {
-            source.push_str(probe.source);
-            source.push('\n');
-            let refusal = Refusal {
-                directory: probed.directory.to_owned(),
-                line: index as u64 + 2,
-                code: probe.code.to_owned(),
-            };
-            if probed.listed || probe.listed.is_none() {
-                expected.insert(refusal);
-            } else {
-                accepted.insert(refusal);
+        for (pass, probes) in [("late", &late), ("early", &early)] {
+            let (expected, accepted) = expectations(probed, probes);
+            let diagnostics = copy.probe(probed, probes);
+            let missing: Vec<&Refusal> = expected.difference(&diagnostics.refused).collect();
+            if !missing.is_empty() {
+                failures.push(format!(
+                    "{} ({pass} pass) did not refuse these probes by name: {missing:#?}",
+                    probed.package
+                ));
+            }
+            let wrongly: Vec<&Refusal> = accepted.intersection(&diagnostics.refused).collect();
+            if !wrongly.is_empty() {
+                failures.push(format!(
+                    "a list refused an item in {}, which it does not govern ({pass} pass): {wrongly:#?}",
+                    probed.package
+                ));
+            }
+            if !diagnostics.elsewhere.is_empty() {
+                failures.push(format!(
+                    "{} ({pass} pass) reported errors outside its probe module, so its dependencies did not compile: {:#?}",
+                    probed.package, diagnostics.elsewhere
+                ));
             }
         }
-        let crate_source = copy.join(probed.directory).join("src");
-        fs::write(crate_source.join(PROBE_FILE), source).expect("the probe module is written");
-        let root_file = crate_source.join(probed.root_file);
-        let mut root = fs::read_to_string(&root_file).expect("the crate root is readable");
-        root.push_str("\nmod lint_probes;\n");
-        fs::write(&root_file, root).expect("the crate root names the probe module");
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn expectations(probed: &ProbedCrate, probes: &[ProbeLine]) -> (Refusals, Refusals) {
+    let mut expected = BTreeSet::new();
+    let mut accepted = BTreeSet::new();
+    for (index, probe) in probes.iter().enumerate() {
+        let refusal = Refusal {
+            package: probed.package,
+            line: index as u64 + 2,
+            code: probe.code.to_owned(),
+        };
+        if probed.listed || probe.listed.is_none() {
+            expected.insert(refusal);
+        } else {
+            accepted.insert(refusal);
+        }
+    }
+    (expected, accepted)
+}
+
+struct ProbeCopy {
+    root: PathBuf,
+    target: PathBuf,
+    pristine: SystemTime,
+}
+
+impl ProbeCopy {
+    fn new() -> ProbeCopy {
+        let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+        let root = tmp.join("lint-probes").join("workspace");
+        if root.exists() {
+            fs::remove_dir_all(&root).expect("the previous probe copy is removed");
+        }
+        let repository = workspace().join("../..");
+        let runtime = repository.join("services/agent-runtime");
+        fs::create_dir_all(root.join("services/agent-runtime"))
+            .expect("the probe directory is created");
+        for file in [
+            "Cargo.toml",
+            "Cargo.lock",
+            "clippy.toml",
+            "rust-toolchain.toml",
+        ] {
+            fs::copy(
+                runtime.join(file),
+                root.join("services/agent-runtime").join(file),
+            )
+            .expect("the workspace file is copied");
+        }
+        copy_tree(
+            &runtime.join("crates"),
+            &root.join("services/agent-runtime/crates"),
+        );
+        copy_tree(
+            &repository.join("internal/rs-observability"),
+            &root.join("internal/rs-observability"),
+        );
+        fs::create_dir_all(root.join("internal/ts-observability/src"))
+            .expect("the probe directory is created");
+        fs::copy(
+            repository.join("internal/ts-observability/src/fields.json"),
+            root.join("internal/ts-observability/src/fields.json"),
+        )
+        .expect("the shared field table is copied");
+        for probed in PROBED_CRATES {
+            let source = root.join(probed.directory).join("src");
+            fs::write(source.join(PROBE_FILE), "").expect("the probe module is written");
+            let root_file = source.join(probed.root_file);
+            let mut text = fs::read_to_string(&root_file).expect("the crate root is readable");
+            text.push_str("\nmod lint_probes;\n");
+            fs::write(&root_file, text).expect("the crate root names the probe module");
+        }
+        let pristine = fs::metadata(
+            root.join(PROBED_CRATES[0].directory)
+                .join("src")
+                .join(PROBE_FILE),
+        )
+        .and_then(|metadata| metadata.modified())
+        .expect("the probe module's time is readable");
+        ProbeCopy {
+            root,
+            target: tmp.join("lint-probes-target"),
+            pristine,
+        }
     }
 
-    let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    command
-        .current_dir(copy.join("services/agent-runtime"))
-        .env(
-            "CARGO_TARGET_DIR",
-            PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lint-probes-target"),
-        )
-        .args([
-            "clippy",
-            "--locked",
-            "--offline",
-            "--keep-going",
-            "--message-format=json",
-        ]);
-    for probed in PROBED_CRATES {
-        command.args(["--package", probed.package]);
+    fn assert_clean(&self) {
+        let output = self.clippy(&["--workspace"]);
+        let diagnostics = diagnostics(&output.stdout, None);
+        assert!(
+            output.status.success() && diagnostics.elsewhere.is_empty(),
+            "the probe copy does not pass clippy before any probe is written: {:#?}\n{}",
+            diagnostics.elsewhere,
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
-    let output = command.output().expect("cargo clippy starts");
-    assert!(
-        !output.status.success(),
-        "cargo clippy accepted every probe of the {pass} pass"
-    );
-    (expected, accepted, refusals(&output.stdout))
+
+    fn probe(&self, probed: &ProbedCrate, probes: &[ProbeLine]) -> Diagnostics {
+        let module = self
+            .root
+            .join(probed.directory)
+            .join("src")
+            .join(PROBE_FILE);
+        let mut source = String::from(PROBE_HEADER);
+        for probe in probes {
+            source.push_str(&probe.source);
+            source.push('\n');
+        }
+        fs::write(&module, source).expect("the probe module is written");
+        let output = self.clippy(&["--package", probed.package]);
+        fs::write(&module, "").expect("the probe module is emptied");
+        fs::File::options()
+            .write(true)
+            .open(&module)
+            .and_then(|file| file.set_modified(self.pristine))
+            .expect("the probe module gets back its time");
+        assert!(
+            !output.status.success(),
+            "cargo clippy accepted every probe in {}",
+            probed.package
+        );
+        diagnostics(&output.stdout, Some(probed))
+    }
+
+    fn clippy(&self, selection: &[&str]) -> std::process::Output {
+        Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(self.root.join("services/agent-runtime"))
+            .env("CARGO_TARGET_DIR", &self.target)
+            .args(["clippy", "--locked", "--offline", "--message-format=json"])
+            .args(selection)
+            .output()
+            .expect("cargo clippy starts")
+    }
 }
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn refusals(stdout: &[u8]) -> BTreeSet<Refusal> {
+fn diagnostics(stdout: &[u8], probed: Option<&ProbedCrate>) -> Diagnostics {
     let mut refused = BTreeSet::new();
+    let mut elsewhere = Vec::new();
     for line in String::from_utf8_lossy(stdout).lines() {
         let Ok(record) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
@@ -370,32 +458,38 @@ fn refusals(stdout: &[u8]) -> BTreeSet<Refusal> {
         if record["reason"] != "compiler-message" || record["message"]["level"] != "error" {
             continue;
         }
-        let Some(code) = record["message"]["code"]["code"].as_str() else {
-            continue;
-        };
         let spans = record["message"]["spans"]
             .as_array()
             .cloned()
             .unwrap_or_default();
-        for span in spans.iter().filter(|span| span["is_primary"] == true) {
+        let primary: Vec<&serde_json::Value> = spans
+            .iter()
+            .filter(|span| span["is_primary"] == true)
+            .collect();
+        if primary.is_empty() {
+            continue;
+        }
+        let code = record["message"]["code"]["code"].as_str();
+        for span in primary {
             let file = span["file_name"].as_str().unwrap_or_default();
-            let Some(directory) = PROBED_CRATES
-                .iter()
-                .map(|probed| probed.directory)
-                .find(|directory| file.ends_with(&probe_suffix(directory)))
-            else {
-                continue;
-            };
-            if let Some(line) = span["line_start"].as_u64() {
-                refused.insert(Refusal {
-                    directory: directory.to_owned(),
-                    line,
-                    code: code.to_owned(),
-                });
+            match (probed, code, span["line_start"].as_u64()) {
+                (Some(probed), Some(code), Some(line))
+                    if file.ends_with(&probe_suffix(probed.directory)) =>
+                {
+                    refused.insert(Refusal {
+                        package: probed.package,
+                        line,
+                        code: code.to_owned(),
+                    });
+                }
+                _ => elsewhere.push(format!(
+                    "{file}: {}",
+                    record["message"]["message"].as_str().unwrap_or_default()
+                )),
             }
         }
     }
-    refused
+    Diagnostics { refused, elsewhere }
 }
 
 fn probe_suffix(directory: &str) -> String {

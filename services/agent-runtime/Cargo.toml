@@ -18,6 +18,12 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+tetral-observability = { path = "../../internal/rs-observability" }
+tetral-runtime-core = { path = "crates/core" }
+tetral-runtime-grpc = { path = "crates/grpc" }
+tetral-runtime-kernel = { path = "crates/kernel" }
+tetral-runtime-pod = { path = "crates/pod" }
+tetral-runtime-ports = { path = "crates/ports" }
 tetral-runtime-protocol = { path = "crates/protocol" }
 tetral-runtime-testkit = { path = "crates/testkit" }
 

@@ -296,9 +296,14 @@ minutes) are its earlier limits scaled by that ratio.
 
 The workspace's lints are the tables at `forbid` in each crate's
 `Cargo.toml` and the lists of `clippy.toml`. `crates/testkit/tests/lints.rs`
-writes a probe of each forbidden item into a copy of the workspace, checks
-that clippy refuses each one by its lint's name, and checks that the lists
-leave `crates/kernel` and `internal/rs-observability` alone.
+copies the workspace, checks that the copy passes clippy, and then examines
+one crate at a time, so the crates it depends on stay compilable: it writes a
+probe of each forbidden item into that crate alone, checks that clippy refuses
+each one by its lint's name and that no error comes from another crate, and
+checks
+that the lists leave `crates/kernel` and `internal/rs-observability` alone.
+`crates/testkit/tests/crate_graph.rs` holds each crate's dependencies on the
+other crates of the workspace to the table of layers in the Runtime's README.
 
 A Go test that starts the Runtime's program declares the dependency
 `runtime-program` in `internal/testinfra/inventory.json`. The runner then

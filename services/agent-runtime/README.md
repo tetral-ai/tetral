@@ -30,6 +30,20 @@ The process entrypoint is `packages/runtime-pod/src/command.ts`
 (`Cargo.toml`, `crates/`), which replaces them; the binary does nothing yet.
 Kubernetes manifests live under `k8s/`.
 
+What a crate of the Rust workspace may reach is what it depends on, so the
+compiler holds the layers:
+
+| Crate | Holds | Depends on |
+| --- | --- | --- |
+| `crates/protocol` | the message types generated from the Runtime's, Bridge's and the Gateway's proto files | none of the others |
+| `crates/grpc` | the gRPC clients and servers generated from the same files | `protocol` |
+| `crates/kernel` | Scopes, the stop signal, the durable write, shared work, retries, the clock, the bounded queue and the process runner | `rs-observability` |
+| `crates/core` | the loop, the Session, thread and turn levels, the tools and the port traits; no gRPC, HTTP or network crate | `kernel`, `protocol`, `rs-observability` |
+| `crates/ports` | the port traits' implementations over gRPC and HTTP | `kernel`, `protocol`, `grpc`, `core`, `rs-observability` |
+| `crates/pod` | the binary `tetral-agent-runtime`, its config, its servers and the construction of the levels | all of the above |
+| `crates/testkit` | fakes of the ports, in-process servers and test runtimes; a dev-dependency only | all of the above |
+| `internal/rs-observability` | the Rust observability library | none of the others |
+
 ## States & lifecycle
 
 ### Hot-state objects

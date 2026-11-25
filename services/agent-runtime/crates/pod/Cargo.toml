@@ -5,9 +5,20 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "tetral-agent-runtime"
 path = "src/main.rs"
+
+[dependencies]
+tetral-observability = { workspace = true }
+tetral-runtime-core = { workspace = true }
+tetral-runtime-grpc = { workspace = true }
+tetral-runtime-kernel = { workspace = true }
+tetral-runtime-ports = { workspace = true }
+tetral-runtime-protocol = { workspace = true }
 
 [lints.rust]
 unsafe_code = "forbid"
