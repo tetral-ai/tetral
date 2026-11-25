@@ -57,6 +57,3 @@ func Await(ctx context.Context, condition func() bool) error {
 		}
 	}
 }
-func socket(host string, port int) map[string]any {
-	return map[string]any{"socket_address": map[string]any{"address": host, "port_value": port}}
-}
