@@ -119,6 +119,96 @@ const LISTED_PROBES: &[Probe] = &[
         code: "clippy::disallowed_types",
         source: "pub fn barrier(_: &std::sync::Barrier) {}",
     },
+    Probe {
+        listed: Some("std::sync::mpsc::Receiver::iter"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn receiver_iter(receiver: &std::sync::mpsc::Receiver<()>) { let _ = receiver.iter().next(); }",
+    },
+    Probe {
+        listed: Some("std::sync::mpsc::SyncSender::send"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn sync_sender_send(sender: &std::sync::mpsc::SyncSender<()>) { let _ = sender.send(()); }",
+    },
+    Probe {
+        listed: Some("std::time::Instant::elapsed"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn instant_elapsed(start: std::time::Instant) -> std::time::Duration { start.elapsed() }",
+    },
+    Probe {
+        listed: Some("std::time::SystemTime::elapsed"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn system_time_elapsed(start: std::time::SystemTime) { let _ = start.elapsed(); }",
+    },
+    Probe {
+        listed: Some("std::process::Command::spawn"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn command_spawn(command: &mut std::process::Command) { let _ = command.spawn(); }",
+    },
+    Probe {
+        listed: Some("std::process::Command::output"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn command_output(command: &mut std::process::Command) { let _ = command.output(); }",
+    },
+    Probe {
+        listed: Some("std::process::Command::status"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn command_status(command: &mut std::process::Command) { let _ = command.status(); }",
+    },
+    Probe {
+        listed: Some("std::process::Child::wait"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn child_wait(child: &mut std::process::Child) { let _ = child.wait(); }",
+    },
+    Probe {
+        listed: Some("std::process::Child::wait_with_output"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn child_wait_with_output(child: std::process::Child) { let _ = child.wait_with_output(); }",
+    },
+    Probe {
+        listed: Some("std::io::stdin"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn stdin() { let _ = std::io::stdin(); }",
+    },
+    Probe {
+        listed: Some("std::io::stdout"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn stdout() { let _ = std::io::stdout(); }",
+    },
+    Probe {
+        listed: Some("std::io::stderr"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn stderr() { let _ = std::io::stderr(); }",
+    },
+    Probe {
+        listed: Some("std::sync::Once"),
+        code: "clippy::disallowed_types",
+        source: "pub fn once(_: &std::sync::Once) {}",
+    },
+    Probe {
+        listed: Some("std::sync::OnceLock"),
+        code: "clippy::disallowed_types",
+        source: "pub fn once_lock(_: &std::sync::OnceLock<()>) {}",
+    },
+    Probe {
+        listed: Some("std::sync::LazyLock"),
+        code: "clippy::disallowed_types",
+        source: "pub fn lazy_lock(_: &std::sync::LazyLock<()>) {}",
+    },
+    Probe {
+        listed: Some("std::sync::mpsc::Sender"),
+        code: "clippy::disallowed_types",
+        source: "pub fn sender(_: &std::sync::mpsc::Sender<()>) {}",
+    },
+    Probe {
+        listed: Some("std::sync::mpsc::SyncSender"),
+        code: "clippy::disallowed_types",
+        source: "pub fn sync_sender(_: &std::sync::mpsc::SyncSender<()>) {}",
+    },
+    Probe {
+        listed: Some("std::sync::mpsc::Receiver"),
+        code: "clippy::disallowed_types",
+        source: "pub fn receiver(_: &std::sync::mpsc::Receiver<()>) {}",
+    },
 ];
 
 const LATE_PROBES: &[Probe] = &[
