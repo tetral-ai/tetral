@@ -306,7 +306,9 @@ one crate at a time, so the crates it depends on stay compilable: it writes a
 probe of each forbidden item and an `allow` of each forbidden lint into that
 crate alone, checks that clippy refuses each one by its lint's name, or by
 `E0453` for an `allow`, and that no error comes from another crate, and checks
-that the lists leave `crates/kernel` and `internal/rs-observability` alone.
+that the lists leave `crates/kernel` and `internal/rs-observability` alone and
+accept the controls: a read from an in-memory `Cursor` in `crates/core` and
+the generated gRPC clients' asynchronous `connect` in `crates/ports`.
 `crates/testkit/tests/crate_graph.rs` holds each crate's dependencies on the
 other crates of the workspace to the table of layers in the Runtime's README.
 

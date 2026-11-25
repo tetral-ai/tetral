@@ -209,6 +209,431 @@ const LISTED_PROBES: &[Probe] = &[
         code: "clippy::disallowed_types",
         source: "pub fn receiver(_: &std::sync::mpsc::Receiver<()>) {}",
     },
+    Probe {
+        listed: Some("std::thread::Scope::spawn"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn scope_spawn<'s>(scope: &'s std::thread::Scope<'s, '_>) { let _ = scope.spawn(|| ()); }",
+    },
+    Probe {
+        listed: Some("std::fs::read"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_read() { let _ = std::fs::read(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::read_to_string"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_read_to_string() { let _ = std::fs::read_to_string(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::read_dir"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_read_dir() { let _ = std::fs::read_dir(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::write"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_write() { let _ = std::fs::write(\"p\", b\"\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::copy"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_copy() { let _ = std::fs::copy(\"p\", \"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::rename"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_rename() { let _ = std::fs::rename(\"p\", \"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::remove_file"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_remove_file() { let _ = std::fs::remove_file(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::remove_dir"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_remove_dir() { let _ = std::fs::remove_dir(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::remove_dir_all"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_remove_dir_all() { let _ = std::fs::remove_dir_all(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::create_dir"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_create_dir() { let _ = std::fs::create_dir(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::create_dir_all"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_create_dir_all() { let _ = std::fs::create_dir_all(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::metadata"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_metadata() { let _ = std::fs::metadata(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::symlink_metadata"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_symlink_metadata() { let _ = std::fs::symlink_metadata(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::canonicalize"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_canonicalize() { let _ = std::fs::canonicalize(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::read_link"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_read_link() { let _ = std::fs::read_link(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::hard_link"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_hard_link() { let _ = std::fs::hard_link(\"p\", \"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::exists"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_exists() { let _ = std::fs::exists(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::set_permissions"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn fs_set_permissions(permissions: std::fs::Permissions) { let _ = std::fs::set_permissions(\"p\", permissions); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::open"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_open() { let _ = std::fs::File::open(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::create"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_create() { let _ = std::fs::File::create(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::create_new"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_create_new() { let _ = std::fs::File::create_new(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::lock"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_lock(file: &std::fs::File) { let _ = file.lock(); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::lock_shared"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_lock_shared(file: &std::fs::File) { let _ = file.lock_shared(); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::try_lock"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_try_lock(file: &std::fs::File) { let _ = file.try_lock(); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::try_lock_shared"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_try_lock_shared(file: &std::fs::File) { let _ = file.try_lock_shared(); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::unlock"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_unlock(file: &std::fs::File) { let _ = file.unlock(); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::sync_all"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_sync_all(file: &std::fs::File) { let _ = file.sync_all(); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::sync_data"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_sync_data(file: &std::fs::File) { let _ = file.sync_data(); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::set_len"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_set_len(file: &std::fs::File) { let _ = file.set_len(0); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::metadata"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_metadata(file: &std::fs::File) { let _ = file.metadata(); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::set_permissions"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_set_permissions(file: &std::fs::File, permissions: std::fs::Permissions) { let _ = file.set_permissions(permissions); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::set_times"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_set_times(file: &std::fs::File, times: std::fs::FileTimes) { let _ = file.set_times(times); }",
+    },
+    Probe {
+        listed: Some("std::fs::File::set_modified"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_set_modified(file: &std::fs::File, time: std::time::SystemTime) { let _ = file.set_modified(time); }",
+    },
+    Probe {
+        listed: Some("std::fs::OpenOptions::open"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn open_options_open(options: &std::fs::OpenOptions) { let _ = options.open(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::DirBuilder::create"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn dir_builder_create(builder: &std::fs::DirBuilder) { let _ = builder.create(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::fs::DirEntry::metadata"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn dir_entry_metadata(entry: &std::fs::DirEntry) { let _ = entry.metadata(); }",
+    },
+    Probe {
+        listed: Some("std::path::Path::exists"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn path_exists(path: &std::path::Path) { let _ = path.exists(); }",
+    },
+    Probe {
+        listed: Some("std::path::Path::try_exists"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn path_try_exists(path: &std::path::Path) { let _ = path.try_exists(); }",
+    },
+    Probe {
+        listed: Some("std::path::Path::is_file"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn path_is_file(path: &std::path::Path) { let _ = path.is_file(); }",
+    },
+    Probe {
+        listed: Some("std::path::Path::is_dir"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn path_is_dir(path: &std::path::Path) { let _ = path.is_dir(); }",
+    },
+    Probe {
+        listed: Some("std::path::Path::is_symlink"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn path_is_symlink(path: &std::path::Path) { let _ = path.is_symlink(); }",
+    },
+    Probe {
+        listed: Some("std::path::Path::metadata"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn path_metadata(path: &std::path::Path) { let _ = path.metadata(); }",
+    },
+    Probe {
+        listed: Some("std::path::Path::symlink_metadata"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn path_symlink_metadata(path: &std::path::Path) { let _ = path.symlink_metadata(); }",
+    },
+    Probe {
+        listed: Some("std::path::Path::canonicalize"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn path_canonicalize(path: &std::path::Path) { let _ = path.canonicalize(); }",
+    },
+    Probe {
+        listed: Some("std::path::Path::read_link"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn path_read_link(path: &std::path::Path) { let _ = path.read_link(); }",
+    },
+    Probe {
+        listed: Some("std::path::Path::read_dir"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn path_read_dir(path: &std::path::Path) { let _ = path.read_dir(); }",
+    },
+    Probe {
+        listed: Some("std::net::TcpStream::connect"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn tcp_stream_connect() { let _ = std::net::TcpStream::connect(\"127.0.0.1:1\"); }",
+    },
+    Probe {
+        listed: Some("std::net::TcpStream::connect_timeout"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn tcp_stream_connect_timeout(address: &std::net::SocketAddr) { let _ = std::net::TcpStream::connect_timeout(address, std::time::Duration::ZERO); }",
+    },
+    Probe {
+        listed: Some("std::net::TcpStream::peek"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn tcp_stream_peek(stream: &std::net::TcpStream) { let _ = stream.peek(&mut [0; 1]); }",
+    },
+    Probe {
+        listed: Some("std::net::TcpListener::bind"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn tcp_listener_bind() { let _ = std::net::TcpListener::bind(\"127.0.0.1:1\"); }",
+    },
+    Probe {
+        listed: Some("std::net::TcpListener::accept"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn tcp_listener_accept(listener: &std::net::TcpListener) { let _ = listener.accept(); }",
+    },
+    Probe {
+        listed: Some("std::net::TcpListener::incoming"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn tcp_listener_incoming(listener: &std::net::TcpListener) { let _ = listener.incoming().next(); }",
+    },
+    Probe {
+        listed: Some("std::net::UdpSocket::bind"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn udp_socket_bind() { let _ = std::net::UdpSocket::bind(\"127.0.0.1:1\"); }",
+    },
+    Probe {
+        listed: Some("std::net::UdpSocket::connect"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn udp_socket_connect(socket: &std::net::UdpSocket) { let _ = socket.connect(\"127.0.0.1:1\"); }",
+    },
+    Probe {
+        listed: Some("std::net::UdpSocket::send"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn udp_socket_send(socket: &std::net::UdpSocket) { let _ = socket.send(b\"\"); }",
+    },
+    Probe {
+        listed: Some("std::net::UdpSocket::send_to"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn udp_socket_send_to(socket: &std::net::UdpSocket) { let _ = socket.send_to(b\"\", \"127.0.0.1:1\"); }",
+    },
+    Probe {
+        listed: Some("std::net::UdpSocket::recv"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn udp_socket_recv(socket: &std::net::UdpSocket) { let _ = socket.recv(&mut [0; 1]); }",
+    },
+    Probe {
+        listed: Some("std::net::UdpSocket::recv_from"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn udp_socket_recv_from(socket: &std::net::UdpSocket) { let _ = socket.recv_from(&mut [0; 1]); }",
+    },
+    Probe {
+        listed: Some("std::net::UdpSocket::peek"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn udp_socket_peek(socket: &std::net::UdpSocket) { let _ = socket.peek(&mut [0; 1]); }",
+    },
+    Probe {
+        listed: Some("std::net::UdpSocket::peek_from"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn udp_socket_peek_from(socket: &std::net::UdpSocket) { let _ = socket.peek_from(&mut [0; 1]); }",
+    },
+    Probe {
+        listed: Some("std::net::ToSocketAddrs::to_socket_addrs"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn to_socket_addrs() { let _ = std::net::ToSocketAddrs::to_socket_addrs(\"127.0.0.1:1\"); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixStream::connect"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_stream_connect() { let _ = std::os::unix::net::UnixStream::connect(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixStream::connect_addr"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_stream_connect_addr(address: &std::os::unix::net::SocketAddr) { let _ = std::os::unix::net::UnixStream::connect_addr(address); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixListener::bind"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_listener_bind() { let _ = std::os::unix::net::UnixListener::bind(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixListener::bind_addr"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_listener_bind_addr(address: &std::os::unix::net::SocketAddr) { let _ = std::os::unix::net::UnixListener::bind_addr(address); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixListener::accept"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_listener_accept(listener: &std::os::unix::net::UnixListener) { let _ = listener.accept(); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixListener::incoming"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_listener_incoming(listener: &std::os::unix::net::UnixListener) { let _ = listener.incoming().next(); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixDatagram::bind"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_datagram_bind() { let _ = std::os::unix::net::UnixDatagram::bind(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixDatagram::bind_addr"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_datagram_bind_addr(address: &std::os::unix::net::SocketAddr) { let _ = std::os::unix::net::UnixDatagram::bind_addr(address); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixDatagram::connect"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_datagram_connect(socket: &std::os::unix::net::UnixDatagram) { let _ = socket.connect(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixDatagram::connect_addr"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_datagram_connect_addr(socket: &std::os::unix::net::UnixDatagram, address: &std::os::unix::net::SocketAddr) { let _ = socket.connect_addr(address); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixDatagram::send"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_datagram_send(socket: &std::os::unix::net::UnixDatagram) { let _ = socket.send(b\"\"); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixDatagram::send_to"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_datagram_send_to(socket: &std::os::unix::net::UnixDatagram) { let _ = socket.send_to(b\"\", \"p\"); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixDatagram::recv"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_datagram_recv(socket: &std::os::unix::net::UnixDatagram) { let _ = socket.recv(&mut [0; 1]); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixDatagram::recv_from"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_datagram_recv_from(socket: &std::os::unix::net::UnixDatagram) { let _ = socket.recv_from(&mut [0; 1]); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::fs::symlink"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_symlink() { let _ = std::os::unix::fs::symlink(\"p\", \"p\"); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::fs::chown"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_chown() { let _ = std::os::unix::fs::chown(\"p\", None, None); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::fs::fchown"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_fchown(file: &std::fs::File) { let _ = std::os::unix::fs::fchown(file, None, None); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::fs::lchown"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_lchown() { let _ = std::os::unix::fs::lchown(\"p\", None, None); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::fs::chroot"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_chroot() { let _ = std::os::unix::fs::chroot(\"p\"); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::fs::FileExt::read_at"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_read_at(file: &std::fs::File) { let _ = std::os::unix::fs::FileExt::read_at(file, &mut [0; 1], 0); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::fs::FileExt::read_exact_at"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_read_exact_at(file: &std::fs::File) { let _ = std::os::unix::fs::FileExt::read_exact_at(file, &mut [0; 1], 0); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::fs::FileExt::write_at"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_write_at(file: &std::fs::File) { let _ = std::os::unix::fs::FileExt::write_at(file, b\"\", 0); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::fs::FileExt::write_all_at"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn file_write_all_at(file: &std::fs::File) { let _ = std::os::unix::fs::FileExt::write_all_at(file, b\"\", 0); }",
+    },
 ];
 
 const LATE_PROBES: &[Probe] = &[
@@ -254,6 +679,34 @@ const EARLY_PROBES: &[Probe] = &[Probe {
     code: "unsafe_code",
     source: "pub fn unsafe_block() -> u8 { unsafe { std::mem::zeroed() } }",
 }];
+
+struct Control {
+    package: &'static str,
+    source: &'static str,
+}
+
+const CONTROLS: &[Control] = &[
+    Control {
+        package: "tetral-runtime-core",
+        source: "pub fn cursor_read() -> std::io::Result<usize> { std::io::Read::read(&mut std::io::Cursor::new([1u8]), &mut [0; 1]) }",
+    },
+    Control {
+        package: "tetral-runtime-core",
+        source: "pub fn path_join() -> std::path::PathBuf { std::path::Path::new(\"a\").join(\"b\") }",
+    },
+    Control {
+        package: "tetral-runtime-core",
+        source: "pub fn socket_address() -> Option<std::net::SocketAddr> { \"127.0.0.1:1\".parse().ok() }",
+    },
+    Control {
+        package: "tetral-runtime-ports",
+        source: "pub async fn bridge_connect() -> bool { tetral_runtime_grpc::tetral::bridge::v1::agent_runtime_bridge_service_client::AgentRuntimeBridgeServiceClient::connect(\"http://127.0.0.1:1\").await.is_ok() }",
+    },
+    Control {
+        package: "tetral-runtime-ports",
+        source: "pub async fn provider_gateway_connect() -> bool { tetral_runtime_grpc::tetral::provider_gateway::v1::provider_gateway_service_client::ProviderGatewayServiceClient::connect(\"http://127.0.0.1:1\").await.is_ok() }",
+    },
+];
 
 const FORBIDDEN_LINTS: &[&str] = &[
     "unsafe_code",
@@ -387,6 +840,24 @@ fn the_lints_refuse_each_forbidden_item_by_name() {
         .collect();
     let mut failures = Vec::new();
     for probed in PROBED_CRATES {
+        let controls: Vec<ProbeLine> = CONTROLS
+            .iter()
+            .filter(|control| control.package == probed.package)
+            .map(|control| ProbeLine {
+                listed: None,
+                code: "",
+                source: control.source.to_owned(),
+            })
+            .collect();
+        if !controls.is_empty() {
+            let (accepted, diagnostics) = copy.write_probes(probed, &controls);
+            if !accepted || !diagnostics.refused.is_empty() || !diagnostics.elsewhere.is_empty() {
+                failures.push(format!(
+                    "{} refused a control: {:#?} {:#?}",
+                    probed.package, diagnostics.refused, diagnostics.elsewhere
+                ));
+            }
+        }
         for (pass, probes) in [("late", &late), ("early", &early)] {
             let (expected, accepted) = expectations(probed, probes);
             let diagnostics = copy.probe(probed, probes);
@@ -511,6 +982,16 @@ impl ProbeCopy {
     }
 
     fn probe(&self, probed: &ProbedCrate, probes: &[ProbeLine]) -> Diagnostics {
+        let (accepted, diagnostics) = self.write_probes(probed, probes);
+        assert!(
+            !accepted,
+            "cargo clippy accepted every probe in {}",
+            probed.package
+        );
+        diagnostics
+    }
+
+    fn write_probes(&self, probed: &ProbedCrate, probes: &[ProbeLine]) -> (bool, Diagnostics) {
         let module = self
             .root
             .join(probed.directory)
@@ -529,12 +1010,10 @@ impl ProbeCopy {
             .open(&module)
             .and_then(|file| file.set_modified(self.pristine))
             .expect("the probe module gets back its time");
-        assert!(
-            !output.status.success(),
-            "cargo clippy accepted every probe in {}",
-            probed.package
-        );
-        diagnostics(&output.stdout, Some(probed))
+        (
+            output.status.success(),
+            diagnostics(&output.stdout, Some(probed)),
+        )
     }
 
     fn clippy(&self, selection: &[&str]) -> std::process::Output {
