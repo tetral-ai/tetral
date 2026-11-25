@@ -76,7 +76,7 @@ observation reads the monotonic clock for its duration. `flush_records`,
 
 | File | Concern |
 | --- | --- |
-| `config.rs` | Diagnostic variables, their defaults and bounds |
+| `config.rs` | Diagnostic variables, their defaults and bounds; `OTEL_EXPORTER_OTLP_ENDPOINT` is refused unless it is a whole `http` or `https` URL with a host and, when it names one, a port of at most 65535 |
 | `declarations.rs` | Observability tables and the undeclared-name policy |
 | `fields.rs` | Field values, the allowlist and redaction |
 | `failure.rs` | Cause text and its shaping |

@@ -169,27 +169,24 @@ fn sample_ratio(raw: &str) -> Option<f64> {
 }
 
 fn http_url(value: &str) -> bool {
-    let Some((scheme, rest)) = value.split_once("://") else {
+    let Ok(uri) = value.parse::<http::Uri>() else {
         return false;
     };
-    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-        return false;
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority
-        .chars()
-        .any(|character| character.is_whitespace() || character.is_control())
-    {
-        return false;
-    }
-    let host_and_port = authority.rsplit('@').next().unwrap_or_default();
-    let host = if host_and_port.starts_with('[') {
-        host_and_port
-            .split_inclusive(']')
-            .next()
-            .unwrap_or_default()
-    } else {
-        host_and_port.split(':').next().unwrap_or_default()
-    };
-    !host.is_empty()
+    let scheme = uri.scheme_str().unwrap_or_default();
+    let scheme_valid = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
+    let port_valid = uri.authority().is_some_and(|authority| {
+        let host_and_port = authority.as_str().rsplit('@').next().unwrap_or_default();
+        let after_host = match host_and_port.rsplit_once(']') {
+            Some((_, after)) => after,
+            None => host_and_port,
+        };
+        match after_host.rsplit_once(':') {
+            None => true,
+            Some((_, "")) => true,
+            Some((_, port)) => {
+                port.chars().all(|digit| digit.is_ascii_digit()) && port.parse::<u16>().is_ok()
+            }
+        }
+    });
+    scheme_valid && port_valid && uri.host().is_some_and(|host| !host.is_empty())
 }

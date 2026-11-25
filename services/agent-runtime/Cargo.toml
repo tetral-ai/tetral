@@ -27,6 +27,7 @@ tetral-runtime-ports = { path = "crates/ports" }
 tetral-runtime-protocol = { path = "crates/protocol" }
 tetral-runtime-testkit = { path = "crates/testkit" }
 
+http = { version = "=1.5.0" }
 prost = { version = "=0.14.6", default-features = false, features = ["std", "derive"] }
 tokio = { version = "=1.54.1", default-features = false }
 tonic = { version = "=0.14.9", default-features = false, features = ["codegen", "transport"] }
