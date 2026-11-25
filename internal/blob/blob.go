@@ -20,7 +20,6 @@
 //     separately whether those bytes are exposed.
 //   - HeadObject reads an object's metadata, and CopyObject performs a
 //     create-only provider-side copy.
-//   - DeletePrefix deletes every object whose key begins with a prefix.
 //
 // All methods take a context and return errors that map to typed
 // values defined here so the HTTP error layer can translate them
@@ -42,7 +41,6 @@ import (
 //   - Get/HeadObject/Delete operate on a single key.
 //   - CopyObject copies sourceKey to destinationKey with create-only
 //     destination semantics.
-//   - DeletePrefix deletes every object whose key begins with prefix.
 type BlobStore interface {
 	Put(ctx context.Context, key string, content io.Reader, size int64) error
 	Get(ctx context.Context, key string) (io.ReadCloser, error)
