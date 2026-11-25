@@ -30,7 +30,7 @@ is restated here.
 | `services/sandbox` | Provider-backed Sandbox lifecycle, tool execution, and resource projection. |
 | `services/bridge` | Runtime RPC APIs, context loading, declaration and result settlement, attachment reads. |
 | `services/job-runner` | Queue consumption, Runtime placement/delivery, binding-loss recovery and Session cleanup. |
-| `services/agent-runtime` | Hot in-pod TypeScript Runtime Core (agent loop, tools). |
+| `services/agent-runtime` | Hot in-pod TypeScript Runtime Core (agent loop, tools), and the Rust workspace (`Cargo.toml`, `crates/`) that replaces it and whose binary its image ships. |
 | `services/gateway` | Provider lowering and MCP connector packages, deployed as independent workloads. |
 | `services/web-connector` | Independently deployed web search/fetch backend. |
 | `services/event-stream` | Read-only public event list and SSE. |
@@ -55,7 +55,7 @@ Local test prerequisites include Python 3 (`python3` on PATH) and `jq` for the
 release command fixtures, in addition to Go (the version `go.mod` names) and
 Bun (the version each Bun workspace's `packageManager` names, 1.3.14; another
 Bun version fails Runtime tests, and the runner uses the `bun` on PATH without
-checking it), and `rustup` for the CLI. `make lint` and the runner's `go-static`
+checking it), and `rustup` for the CLI and the Runtime's Rust workspace. `make lint` and the runner's `go-static`
 group need golangci-lint v2.11.4, deployment evidence needs `helm` (CI uses
 v4.2.0), and the dependencies Affected and Full start run in Docker.
 
@@ -82,6 +82,15 @@ is the edit loop; a CLI change is checked with `scripts/verify-cli.py` as
 above, which needs cargo-nextest (`./scripts/install-cargo-nextest.sh`), and
 [the testing guide](docs/testing.md#the-clis-tests) gives its layers,
 durations and stopping.
+
+Rust (the Runtime, a Cargo workspace with its own toolchain; run every `cargo`
+command inside `services/agent-runtime`, each with `--locked` except `cargo
+fmt`): `cargo build --locked`, `cargo fmt --check`, `cargo clippy --locked
+--all-targets -- -D warnings`, `cargo nextest run --locked` (cargo-nextest
+from `./scripts/install-cargo-nextest.sh`). `make lint` and the runner's
+`runtime` group run them;
+[the testing guide](docs/testing.md#the-runtimes-rust-workspace) describes the
+group, and `services/agent-runtime/AGENTS.md` the rules of the code.
 
 Pull requests are gated by two required checks: `Merge Gate` of
 `.github/workflows/pull-request-verification.yml` and `CLI results` of

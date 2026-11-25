@@ -42,7 +42,7 @@ passing test. Before pushing a change, run `make test-affected` and
 | Command | What it runs | Expected duration |
 | --- | --- | --- |
 | `make build` | Compiles every package of the root module. | About 10 seconds |
-| `make lint` | `go vet` and golangci-lint over the root module. | About 10 seconds |
+| `make lint` | `go vet` and golangci-lint over the root module, then `cargo fmt --check` and `cargo clippy` in the Runtime's Rust workspace. | About 10 seconds |
 | `make test` | The fast edit loop: no Docker, PostgreSQL or MinIO. | About 4 minutes |
 | `make test-affected` | The current change's owners from the inventory, with only the disposable dependencies they declare. An unknown or infrastructure-owning change expands to Full. | Between the two, by what the change selects |
 | `make test-full` | The complete local evidence set, Go under Race. | About 24 minutes |
@@ -267,6 +267,48 @@ line, and it never fails a run. Native package
 commands remain appropriate while developing one owning package; the repository
 profiles are the pre-submission contract.
 
+### The Runtime's Rust workspace
+
+The group `runtime` runs the TypeScript Runtime's commands and then, in
+`services/agent-runtime`, `cargo fmt --check`, `cargo clippy --locked
+--all-targets -- -D warnings`, `cargo nextest list --locked` and `cargo
+nextest run --locked --profile ci`. The profile `ci` of
+`.config/nextest.toml` writes a JUnit report, which the runner keeps as
+`runtime-rust-junit.xml` beside the listing, `runtime-rust-tests.json`. The
+step fails for a listed test that failed or was skipped, and its report is
+invalid when it lacks a listed test of any test binary. The toolchain is the
+one `rust-toolchain.toml` names, which `rustup` installs at the first `cargo`
+command in the directory, and cargo-nextest is the one
+`./scripts/install-cargo-nextest.sh` installs. Every `cargo` command of
+Engine runs with `--locked` except `cargo fmt`, which has no such flag;
+`TestEngineCargoCommandsRunWithTheLockedLockfile` reads Engine's Makefile,
+scripts, workflows, Runtime Dockerfile and runner for it. Outside Fast the
+group's last command is `scripts/run-runtime-image-smoke.sh`: it builds the
+image from `services/agent-runtime/Dockerfile` for `linux/amd64`, checks its
+entry and user and starts one container with no setting, so the group
+declares the dependency `docker`.
+
+On the 12-CPU workstation above, the group took 83 seconds with an empty
+cargo cache, of which the Rust commands and the image took 25, against 59
+seconds before the Rust workspace was added. Until a CI run of the group is
+measured, the limits of Pull Request Verification's Runtime step (9 and 12
+minutes) are its earlier limits scaled by that ratio.
+
+The workspace's lints are the tables at `forbid` in each crate's
+`Cargo.toml` and the lists of `clippy.toml`. `crates/testkit/tests/lints.rs`
+writes a probe of each forbidden item into a copy of the workspace, checks
+that clippy refuses each one by its lint's name, and checks that the lists
+leave `crates/kernel` and `internal/rs-observability` alone.
+
+A Go test that starts the Runtime's program declares the dependency
+`runtime-program` in `internal/testinfra/inventory.json`. The runner then
+builds `tetral-agent-runtime` once, before any test and outside every test's
+time limit, with `cargo build --locked --release` in a container of the
+Dockerfile's Rust build image, with the checkout mounted at its own path and
+the host's cargo registry mounted, and gives the tests the program's path in
+`TETRAL_TEST_RUNTIME_PROGRAM`. The build's time is the dependency's setup time
+in the run's result.
+
 ## The CLI's tests
 
 The CLI is one component of its own, so its tests have two layers and no
@@ -436,7 +478,7 @@ The readable CI topology is:
 - **CLI Verification**: reports on every pull request. Its `changed` job
   takes the decision from `tetral-ci-flow decide` (package
   `internal/testinfra/ciflow`): the CLI's jobs run for a change under `cli/`
-  or `protocol/`, for a change to a file only the CLI's CI uses (its
+  or `protocol/`, for a change to a file the CLI's CI uses (its
   workflows, the build cache action, `scripts/verify-cli.py`,
   `scripts/install-bubblewrap.sh`, `scripts/install-cargo-nextest.sh`,
   `scripts/cli-build-cache.sh`), and when the changed paths cannot be read.
@@ -650,9 +692,14 @@ lower figure that grows with the package. The coverage job's 110-minute limit
 leaves room for dependency setup, compilation, and the Bun coverage commands
 around it.
 
-Online Bun dependency audits are deliberately separated from deterministic
-security checks. Pull requests run them when a `package.json`, `bun.lock`, or
-the audit execution plumbing changes. The main-branch workflow does not repeat
+Online dependency audits are deliberately separated from deterministic
+security checks: `scripts/run-bun-audit.sh` over the Bun packages and `cargo
+deny --locked check` over the Runtime's crates, with
+`services/agent-runtime/deny.toml` (advisories, licenses, bans, sources) and
+the cargo-deny that `scripts/install-cargo-deny.sh` installs. Pull requests
+run them when a `package.json`, a `bun.lock`, the Runtime's `Cargo.lock`, a
+`Cargo.toml` of its workspace, `deny.toml`, or the audit execution plumbing
+changes. The main-branch workflow does not repeat
 the same remote query after merge; Scheduled Verification's daily Dependency
 Advisories job catches advisories published after the dependency graph was
 accepted. One audit covers the Runtime and Gateway packages and prints every
@@ -751,8 +798,8 @@ CLI Verification, CLI Dependency Check, CLI Release and
 `engine-vulncheck.yml` declare `cache-mode: read`, which GitHub enforces with
 scoped cache tokens, and main's Go Race jobs restore with the same mode.
 `VerifyGoBuildCacheWorkflows` keeps writes explicit: only the Go Build Cache
-job, CI Benchmark's guarded `produce` job and the separately validated CLI
-Build Cache job declare a write-capable
+workflow's two jobs, CI Benchmark's guarded `produce` job and the separately
+validated CLI Build Cache job declare a write-capable
 `cache-mode` or use `actions/cache/save`, no workflow uses `actions/cache`,
 whose post step saves, and pull request workflows declare `read`. Other
 main-branch jobs keep the default write access of trusted triggers, which
@@ -767,6 +814,30 @@ a stale entry harmless; it does not detect a tampered one. Runner checks still
 run on a hit, but they read binaries built from cached outputs, so they are as
 strong as the writers are trusted, as with setup-go's entry. Other main jobs
 could write any key, but they run merged code, which is trusted.
+
+### Runtime cargo cache
+
+The evidence action's input `needs-rust` installs the toolchain that
+`services/agent-runtime/rust-toolchain.toml` names, cargo-nextest and
+cargo-deny. Its input `needs-buf` installs buf and, with
+`scripts/install-rust-proto-plugins.sh`, the same toolchain and the two Rust
+protocol plugins the `buf.gen.yaml` files name. Both restore one Runtime cargo
+cache entry, read-only: the two plugins with Cargo's install records, Cargo's
+registry and git sources, and `services/agent-runtime/target`. Its key,
+`runtime-cargo-v1-<OS>-<arch>-<hash of rust-toolchain.toml, Cargo.lock and the
+plugin script>`, is computed by `scripts/runtime-cargo-cache-key.sh`; a job
+whose key has no entry restores the newest entry of its platform. The steps
+that set `needs-rust` are the Runtime and security steps of Pull Request
+Verification, their two rows of the main-branch matrix (`needs_rust`) and
+Scheduled Verification's Dependency Advisories.
+
+Only the Go Build Cache workflow's `runtime-cargo` job writes the entry, on
+main, with the same guards as its `build` job. It looks up its key and, on a
+miss, runs `scripts/build-runtime-cargo-cache.sh`, which installs the plugins
+and cargo-nextest and compiles what the Runtime group compiles (`cargo clippy`
+and `cargo nextest run --no-run`) without running a test, then saves.
+`VerifyGoBuildCacheWorkflows` holds the writer and the action's restore to the
+same paths and key.
 
 ### CLI build cache
 
