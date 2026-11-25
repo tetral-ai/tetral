@@ -293,10 +293,10 @@ downloads between builds, never compiled output, so no binary of another
 checkout can enter the image; `TestRuntimeImageBuildSharesOnlyTheCargoDownloads`
 reads the Dockerfile for it.
 
-On the 12-CPU workstation above, the group took 83 seconds with an empty
-cargo cache, of which the Rust commands and the image took 25, against 59
+On the 12-CPU workstation above, the group took 105 seconds with an empty
+cargo cache, of which the Rust commands and the image took 46, against 59
 seconds before the Rust workspace was added. Until a CI run of the group is
-measured, the limits of Pull Request Verification's Runtime step (9 and 12
+measured, the limits of Pull Request Verification's Runtime step (11 and 16
 minutes) are its earlier limits scaled by that ratio.
 
 The workspace's lints are the tables at `forbid` in each crate's
