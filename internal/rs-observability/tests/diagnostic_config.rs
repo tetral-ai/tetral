@@ -16,6 +16,15 @@ fn the_collector_endpoint_is_accepted_only_as_a_whole_http_or_https_url() {
         "ftp://collector:4317",
         "collector:4317",
         "http://col lector:4317",
+        "http://[]:4317",
+        "http://[zz]:4317",
+        "http://[1.2.3.4]:4317",
+        "http://[::1%25eth0]:4317",
+        "http://[::1]x:4317",
+        "http://[::1:4317",
+        "http://[::1]]:4317",
+        "https://[2001:db8::1]",
+        "http://[::1]:abc",
     ];
     let accepted: Vec<(&str, bool)> = endpoints
         .iter()
@@ -40,6 +49,15 @@ fn the_collector_endpoint_is_accepted_only_as_a_whole_http_or_https_url() {
             ("ftp://collector:4317", false),
             ("collector:4317", false),
             ("http://col lector:4317", false),
+            ("http://[]:4317", false),
+            ("http://[zz]:4317", false),
+            ("http://[1.2.3.4]:4317", false),
+            ("http://[::1%25eth0]:4317", false),
+            ("http://[::1]x:4317", false),
+            ("http://[::1:4317", false),
+            ("http://[::1]]:4317", false),
+            ("https://[2001:db8::1]", true),
+            ("http://[::1]:abc", false),
         ]
     );
 }

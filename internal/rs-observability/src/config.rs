@@ -1,3 +1,4 @@
+use std::net::Ipv6Addr;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -180,6 +181,10 @@ fn http_url(value: &str) -> bool {
             Some((_, after)) => after,
             None => host_and_port,
         };
+        if host_and_port.starts_with('[') && !after_host.is_empty() && !after_host.starts_with(':')
+        {
+            return false;
+        }
         match after_host.rsplit_once(':') {
             None => true,
             Some((_, "")) => true,
@@ -188,5 +193,11 @@ fn http_url(value: &str) -> bool {
             }
         }
     });
-    scheme_valid && port_valid && uri.host().is_some_and(|host| !host.is_empty())
+    let host_valid = uri.host().is_some_and(|host| match host.strip_prefix('[') {
+        Some(bracketed) => bracketed
+            .strip_suffix(']')
+            .is_some_and(|address| address.parse::<Ipv6Addr>().is_ok()),
+        None => !host.is_empty() && !host.contains(['[', ']']),
+    });
+    scheme_valid && port_valid && host_valid
 }
