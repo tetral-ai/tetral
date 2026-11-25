@@ -49,6 +49,8 @@ pub enum InstallError {
     Declarations(#[from] DeclarationError),
     #[error("another tracing subscriber is already the process default")]
     AlreadyInstalled,
+    #[error("the span exporter cannot be started: {0}")]
+    SpanExport(String),
 }
 
 pub(crate) struct Shared {
@@ -108,7 +110,8 @@ impl Telemetry {
         let span_export = options
             .span_export
             .or_else(|| options.config.trace_endpoint.clone().map(SpanExport::otlp));
-        let tracing = start_tracing(&identity, options.config.trace_sample_ratio, span_export);
+        let tracing = start_tracing(&identity, options.config.trace_sample_ratio, span_export)
+            .map_err(InstallError::SpanExport)?;
         let registry = MetricRegistry::new(Arc::clone(&tables), options.undeclared);
         let labels = ["service", "operation", "outcome"];
         let operations = registry.histogram(

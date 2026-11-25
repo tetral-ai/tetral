@@ -139,7 +139,7 @@ impl<E: SpanExporter> BatchExporter for E {
     }
 }
 
-type ExporterFactory = Box<dyn FnOnce(&Resource) -> Option<Box<dyn BatchExporter>> + Send>;
+type ExporterFactory = Box<dyn FnOnce(&Resource) -> Result<Box<dyn BatchExporter>, String> + Send>;
 
 pub struct SpanExport {
     factory: ExporterFactory,
@@ -163,9 +163,9 @@ impl SpanExport {
                     .with_endpoint(endpoint)
                     .with_timeout(SPAN_EXPORT_TIMEOUT)
                     .build()
-                    .ok()?;
+                    .map_err(|error| error.to_string())?;
                 exporter.set_resource(resource);
-                Some(Box::new(exporter) as Box<dyn BatchExporter>)
+                Ok(Box::new(exporter) as Box<dyn BatchExporter>)
             }),
         }
     }
@@ -175,7 +175,7 @@ impl SpanExport {
             factory: Box::new(move |resource| {
                 let mut exporter = exporter;
                 exporter.set_resource(resource);
-                Some(Box::new(exporter) as Box<dyn BatchExporter>)
+                Ok(Box::new(exporter) as Box<dyn BatchExporter>)
             }),
         }
     }
@@ -201,27 +201,24 @@ pub(crate) struct SpanQueue {
 }
 
 impl SpanQueue {
-    fn start(export: SpanExport, resource: Resource) -> Option<Arc<SpanQueue>> {
+    fn start(export: SpanExport, resource: &Resource) -> Result<Arc<SpanQueue>, String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.to_string())?;
+        let exporter = {
+            let _entered = runtime.enter();
+            (export.factory)(resource)?
+        };
         let (spans, span_receiver) = mpsc::channel(SPAN_QUEUE_CAPACITY);
         let (control, control_receiver) = mpsc::unbounded_channel();
         std::thread::Builder::new()
             .name("tetral-span-export".to_owned())
             .spawn(move || {
-                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                else {
-                    return;
-                };
-                runtime.block_on(export_spans(
-                    export.factory,
-                    resource,
-                    span_receiver,
-                    control_receiver,
-                ));
+                runtime.block_on(export_spans(exporter, span_receiver, control_receiver));
             })
-            .ok()?;
-        Some(Arc::new(SpanQueue {
+            .map_err(|error| error.to_string())?;
+        Ok(Arc::new(SpanQueue {
             spans,
             control,
             dropped: AtomicU64::new(0),
@@ -250,12 +247,10 @@ impl SpanQueue {
 }
 
 async fn export_spans(
-    factory: ExporterFactory,
-    resource: Resource,
+    exporter: Box<dyn BatchExporter>,
     mut spans: mpsc::Receiver<SpanData>,
     mut control: mpsc::UnboundedReceiver<Control>,
 ) {
-    let exporter = factory(&resource);
     let mut batch: Vec<SpanData> = Vec::with_capacity(SPAN_EXPORT_BATCH);
     let mut ticker = tokio::time::interval(SPAN_EXPORT_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -265,31 +260,29 @@ async fn export_spans(
                 Some(span) => {
                     batch.push(span);
                     if batch.len() >= SPAN_EXPORT_BATCH {
-                        export(exporter.as_deref(), &mut batch).await;
+                        export(&*exporter, &mut batch).await;
                     }
                 }
                 None => {
-                    export(exporter.as_deref(), &mut batch).await;
+                    export(&*exporter, &mut batch).await;
                     return;
                 }
             },
-            _ = ticker.tick() => export(exporter.as_deref(), &mut batch).await,
+            _ = ticker.tick() => export(&*exporter, &mut batch).await,
             request = control.recv() => {
                 while let Ok(span) = spans.try_recv() {
                     batch.push(span);
                     if batch.len() >= SPAN_EXPORT_BATCH {
-                        export(exporter.as_deref(), &mut batch).await;
+                        export(&*exporter, &mut batch).await;
                     }
                 }
-                export(exporter.as_deref(), &mut batch).await;
+                export(&*exporter, &mut batch).await;
                 match request {
                     Some(Control::Flush(reply)) => {
                         let _ = reply.try_send(());
                     }
                     Some(Control::Shutdown(reply)) => {
-                        if let Some(exporter) = exporter.as_deref() {
-                            exporter.shut_down();
-                        }
+                        exporter.shut_down();
                         let _ = reply.try_send(());
                         return;
                     }
@@ -300,14 +293,12 @@ async fn export_spans(
     }
 }
 
-async fn export(exporter: Option<&dyn BatchExporter>, batch: &mut Vec<SpanData>) {
+async fn export(exporter: &dyn BatchExporter, batch: &mut Vec<SpanData>) {
     if batch.is_empty() {
         return;
     }
     let spans = std::mem::take(batch);
-    if let Some(exporter) = exporter {
-        let _ = tokio::time::timeout(SPAN_EXPORT_TIMEOUT, exporter.export_batch(spans)).await;
-    }
+    let _ = tokio::time::timeout(SPAN_EXPORT_TIMEOUT, exporter.export_batch(spans)).await;
 }
 
 #[derive(Debug)]
@@ -354,7 +345,7 @@ pub(crate) fn start_tracing(
     identity: &Identity,
     sample_ratio: f64,
     export: Option<SpanExport>,
-) -> Tracing {
+) -> Result<Tracing, String> {
     let resource = Resource::builder_empty()
         .with_attributes([
             KeyValue::new("service.name", identity.service.clone()),
@@ -363,7 +354,9 @@ pub(crate) fn start_tracing(
             KeyValue::new("deployment.environment", identity.environment.clone()),
         ])
         .build();
-    let queue = export.and_then(|export| SpanQueue::start(export, resource.clone()));
+    let queue = export
+        .map(|export| SpanQueue::start(export, &resource))
+        .transpose()?;
     let mut builder = SdkTracerProvider::builder()
         .with_resource(resource)
         .with_sampler(Sampler::ParentBased(Box::new(Sampler::TraceIdRatioBased(
@@ -376,9 +369,9 @@ pub(crate) fn start_tracing(
     }
     let provider = builder.build();
     let tracer = provider.tracer(TRACER_NAME);
-    Tracing {
+    Ok(Tracing {
         provider,
         tracer,
         queue,
-    }
+    })
 }

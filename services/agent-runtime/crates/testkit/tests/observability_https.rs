@@ -117,3 +117,38 @@ fn an_https_collector_that_the_platform_trusts_receives_the_span() {
         );
     });
 }
+
+#[test]
+fn a_start_fails_when_the_span_exporter_cannot_be_built_and_succeeds_when_it_can() {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("observability-untrusted")
+        .join(std::process::id().to_string());
+    let roots = directory.join("roots");
+    fs::create_dir_all(&roots).expect("the empty root directory is created");
+    let empty = directory.join("empty.pem");
+    fs::write(&empty, "").expect("the empty root file is written");
+    let start = |endpoint: &str| {
+        Command::new(env!("CARGO_BIN_EXE_observability-export-probe"))
+            .env_clear()
+            .env("SSL_CERT_FILE", &empty)
+            .env("SSL_CERT_DIR", &roots)
+            .env("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
+            .env("TETRAL_TRACE_SAMPLE_RATIO", "0")
+            .output()
+            .expect("the probe starts")
+    };
+    let untrusted = start("https://localhost:4317");
+    let plain = start("http://127.0.0.1:4317");
+    let _ = fs::remove_dir_all(&directory);
+    let untrusted_error = String::from_utf8_lossy(&untrusted.stderr).into_owned();
+    assert_eq!(
+        (
+            untrusted.status.code(),
+            untrusted_error.contains("SpanExport"),
+            plain.status.code()
+        ),
+        (Some(1), true, Some(0)),
+        "untrusted stderr: {untrusted_error}; plain stderr: {}",
+        String::from_utf8_lossy(&plain.stderr)
+    );
+}

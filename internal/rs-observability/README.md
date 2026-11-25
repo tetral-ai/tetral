@@ -17,7 +17,7 @@ other logger.
 | Item | Use |
 | --- | --- |
 | `TelemetryOptions::new(service)` | Options: service, environment, version, `DiagnosticConfig`, the service's `Declarations`, the `UndeclaredPolicy`, the `RecordSink`, a `SpanExport` and the owned `tracing` target prefixes |
-| `Telemetry::new(options)` | Starts the record writer and, when a span export is set, the span exporter |
+| `Telemetry::new(options)` | Starts the record writer and, when a span export is set, the span exporter; returns `InstallError::SpanExport` when the exporter cannot be built or started, as it returns an error for a malformed table |
 | `Telemetry::install_global` / `install_scoped` | Makes the subscriber the process default, or the current thread's default until the guard drops |
 | `DiagnosticConfig::from_process_env` / `from_env` | Reads the shared diagnostic variables, `DIAGNOSTIC_VARIABLES` |
 | `Declarations::parse` / `Declarations::library` | A service's `observability.json`, and this library's own table |
@@ -49,6 +49,7 @@ other logger.
 | A metric family is created only from its declaration, with the declared type, label names, label values and buckets | `MetricRegistry` in `metrics.rs` |
 | Spans are sampled parent-based with the configured ratio, queued at most 2,048, exported in batches of 256 every second over OTLP/gRPC with a 10-second timeout; a full queue drops and counts | `start_tracing` and `SpanQueue` in `spans.rs` |
 | An `https` collector is reached over TLS that trusts the platform's roots, which `SSL_CERT_FILE` and `SSL_CERT_DIR` can name as Go's exporter reads them; an `http` collector over plaintext | `SpanExport::otlp` in `spans.rs` |
+| The exporter is built before the export thread starts; an exporter that cannot be built, such as one for an `https` collector on a platform with no trusted root, fails the start and writes no record, where the Go library keeps its spans local | `SpanQueue::start` in `spans.rs`, `Telemetry::new` |
 | A caller's trace continues only from exactly one valid `traceparent` value | `Traceparent::from_header_values` in `spans.rs` |
 | Only events and spans whose `tracing` target starts with an owned prefix become records and spans; every other crate's are ignored | `RecordLayer::register_callsite` in `layer.rs`, `Shared::owns` in `telemetry.rs` |
 
@@ -68,9 +69,10 @@ other logger.
 
 `Telemetry::new` starts the thread `tetral-record-writer`, which writes queued
 records and, every summary interval, writes the summaries of ended limiter
-windows. When a span export is set, it also starts the thread
-`tetral-span-export`, which runs a single-threaded Tokio runtime with a
-one-second export timer and a ten-second export timeout. The recorder reads the
+windows. When a span export is set, it builds the exporter in a
+single-threaded Tokio runtime and then starts the thread `tetral-span-export`,
+which runs that runtime with a one-second export timer and a ten-second export
+timeout. The recorder reads the
 wall clock for `time` and the monotonic clock for limiter windows; an
 observation reads the monotonic clock for its duration. `flush_records`,
 `flush_spans` and `shutdown` block the caller for at most their budget.

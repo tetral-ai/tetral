@@ -1,4 +1,4 @@
-use std::process::ExitCode;
+use std::error::Error;
 use std::time::Duration;
 
 use tetral_observability::{
@@ -11,24 +11,16 @@ const TABLE: &str = r#"{"service": "export-probe", "events": {},
 
 const BUDGET: Duration = Duration::from_secs(10);
 
-fn main() -> ExitCode {
-    let (Ok(config), Ok(table)) = (
-        DiagnosticConfig::from_process_env(),
-        Declarations::parse(TABLE),
-    ) else {
-        return ExitCode::FAILURE;
-    };
+fn main() -> Result<(), Box<dyn Error>> {
     let mut options = TelemetryOptions::new("export-probe");
-    options.config = config;
-    options.table = Some(table);
+    options.config = DiagnosticConfig::from_process_env()?;
+    options.table = Some(Declarations::parse(TABLE)?);
     options.undeclared = UndeclaredPolicy::Panic;
-    let Ok(telemetry) = Telemetry::new(options) else {
-        return ExitCode::FAILURE;
-    };
+    let telemetry = Telemetry::new(options)?;
     {
         let _installed = telemetry.install_scoped();
         observe("probe.export", &[]).end(None);
     }
     telemetry.shutdown(BUDGET);
-    ExitCode::SUCCESS
+    Ok(())
 }
