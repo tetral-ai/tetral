@@ -1,5 +1,5 @@
-// Package blob defines the object-storage boundary Engine uses for
-// Skill archive blobs and other stored objects. The interface is consumed
+// Package blob defines the object-storage boundary Engine uses for drive
+// contents, stored images and other stored objects. The interface is consumed
 // by domain stores, and is implemented by an S3-compatible production adapter. A test fake
 // (FakeBlobStore in fake.go) exercises create-only writes, copy/head, and
 // bounded cleanup without a real bucket.
@@ -10,9 +10,9 @@
 //     overwriting existing bytes. S3-compatible adapters express this
 //     through conditional object creation (If-None-Match: *). Tests
 //     prove the same shape against the fake.
-//   - Delete removes exactly the requested key. It is used by Skill
-//     store request-cleanup paths after a failed SQL transaction or
-//     commit so a successful blob upload does not leave an orphan. The S3
+//   - Delete removes exactly the requested key. It is used by cleanup
+//     paths after a failed SQL transaction or commit so a successful
+//     blob upload does not leave an orphan. The S3
 //     adapter bounds the entire DELETE, including SDK retries, with
 //     TETRAL_BLOB_DELETE_TIMEOUT_MS (default 30000). Earlier caller deadlines
 //     win; a timeout does not establish whether the server deleted the object.

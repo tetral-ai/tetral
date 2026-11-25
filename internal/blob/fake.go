@@ -13,7 +13,7 @@ import (
 // FakeBlobStore is the in-memory test fake for the BlobStore
 // interface. It enforces the same create-only Put contract the S3-
 // compatible adapter does and records every Delete invocation so
-// Skill-store cleanup paths can assert against the exact key list.
+// cleanup paths can assert against the exact key list.
 //
 // FakeBlobStore is safe for concurrent use; the mutex protects the
 // objects map and the deletes log. Tests rely on this guarantee for
