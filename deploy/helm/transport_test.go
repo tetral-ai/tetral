@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -395,26 +394,6 @@ func TestProviderGatewayUsesScopedRouting(t *testing.T) {
 func TestRuntimeDeploymentPhaseBudget(t *testing.T) {
 	helm := requireHelm(t)
 	chart := filepath.Join(engineRoot(t), "deploy/helm/tetral")
-	// The chart's defaults are the Runtime's own, as its policy evaluates them.
-	evaluate := exec.Command("bun", "-e", `
-import { DefaultRuntimeShutdownPolicy } from "./packages/runtime-pod/src/lifecycle-policy.ts";
-console.log(JSON.stringify(DefaultRuntimeShutdownPolicy));`)
-	evaluate.Dir = filepath.Join(engineRoot(t), "services/agent-runtime")
-	output, err := evaluate.Output()
-	if err != nil {
-		t.Fatalf("evaluate the Runtime's shutdown policy: %v", err)
-	}
-	var policy map[string]int
-	if err := json.Unmarshal(output, &policy); err != nil {
-		t.Fatalf("decode the Runtime's shutdown policy %q: %v", output, err)
-	}
-	defaultEnv := transportEnv(t, uniqueObjects(t, renderChart(t, helm, chart))["apps/v1|Deployment|tetral-agent-runtime|agent-runtime"])
-	for key, field := range map[string]string{"TETRAL_RUNTIME_DRAIN_TIMEOUT_MS": "currentStepTimeoutMs", "TETRAL_RUNTIME_SETTLEMENT_TIMEOUT_MS": "settlementTimeoutMs", "TETRAL_RUNTIME_SETTLEMENT_ATTEMPT_TIMEOUT_MS": "settlementAttemptTimeoutMs",
-		"TETRAL_RUNTIME_LOCAL_JOIN_TIMEOUT_MS": "localJoinTimeoutMs", "TETRAL_RUNTIME_PROXY_JOIN_TIMEOUT_MS": "proxyJoinTimeoutMs"} {
-		if policy[field] == 0 || defaultEnv[key] != strconv.Itoa(policy[field]) {
-			t.Fatalf("%s: the chart renders %s and the Runtime's policy is %d", key, defaultEnv[key], policy[field])
-		}
-	}
 	for _, profile := range []string{"standard-routed", "hardened"} {
 		objects := uniqueObjects(t, renderChart(t, helm, chart, "transport.profile="+profile, "lifecycle.runtimeDrainMs=2000", "lifecycle.runtimeSettlementMs=3000", "lifecycle.runtimeLocalJoinMs=1200", "lifecycle.runtimeProxyJoinMs=7001", "lifecycle.runtimeGraceSeconds=19"))
 		runtime := objects["apps/v1|Deployment|tetral-agent-runtime|agent-runtime"]

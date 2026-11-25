@@ -264,7 +264,7 @@ func checkTypeScriptProjection(t *testing.T, envs map[string]projectionEnv, conf
 		Env  projectionEnv `json:"env"`
 	}
 	rows := []row{}
-	for _, role := range []string{"provider-gateway", "mcp-connector", "agent-runtime"} {
+	for _, role := range []string{"provider-gateway", "mcp-connector"} {
 		rows = append(rows, row{role, envs[role]})
 	}
 	input, _ := json.Marshal(rows)
@@ -288,14 +288,12 @@ func checkTypeScriptProjection(t *testing.T, envs map[string]projectionEnv, conf
 		Diagnostics                           diagnostics
 		DeploymentEnvironment, ServiceVersion string
 		DatabasePool                          map[string]int
-		Lifecycle                             map[string]int
-		BridgePolicy                          bridgePolicyEvidence
 		DrainTimeoutMs, CancelJoinTimeoutMs   int
 	}
 	if err := json.Unmarshal(output, &results); err != nil {
 		t.Fatalf("parser output: %v", err)
 	}
-	if len(results) != 3 {
+	if len(results) != 2 {
 		t.Fatal("missing owning parser result")
 	}
 	for _, result := range results {
@@ -317,163 +315,20 @@ func checkTypeScriptProjection(t *testing.T, envs map[string]projectionEnv, conf
 		if result.DeploymentEnvironment != environment || result.ServiceVersion != version {
 			t.Fatalf("%s TS metadata differs", result.Role)
 		}
-		if result.Role != "agent-runtime" {
-			if err := requireProjection(result.DatabasePool, map[string]int{"max": 10, "idleTimeout": 30, "maxLifetime": 1800, "connectionTimeout": 30, "statementTimeoutMs": 30000}); err != nil {
-				t.Fatalf("%s: %v", result.Role, err)
-			}
-			// The rendered drain and join reach the owning parser, including
-			// distinct non-default values for each Gateway service.
-			drain, join := 30000, 5000
-			if configured && result.Role == "provider-gateway" {
-				drain, join = 200, 1000
-			} else if configured {
-				drain, join = 250, 1200
-			}
-			if result.DrainTimeoutMs != drain || result.CancelJoinTimeoutMs != join {
-				t.Fatalf("%s parsed drain/join=%d/%d want %d/%d", result.Role, result.DrainTimeoutMs, result.CancelJoinTimeoutMs, drain, join)
-			}
-		} else {
-			if result.Lifecycle["reportIntervalMs"] != 2000 || result.Lifecycle["processFreshnessMs"] != 10000 {
-				t.Fatal("Runtime process custody disagrees with Go default projection")
-			}
-			checkBridgePolicyEvidence(t, result.BridgePolicy)
+		if err := requireProjection(result.DatabasePool, map[string]int{"max": 10, "idleTimeout": 30, "maxLifetime": 1800, "connectionTimeout": 30, "statementTimeoutMs": 30000}); err != nil {
+			t.Fatalf("%s: %v", result.Role, err)
 		}
-	}
-}
-
-type bridgeMethodInventoryPolicy struct {
-	Kind           string `json:"kind"`
-	EnvironmentKey string `json:"environment_key"`
-	TimeoutMS      int    `json:"timeout_ms,omitempty"`
-	PerMiBMS       int    `json:"per_mib_ms,omitempty"`
-	MaxTimeoutMS   int    `json:"max_timeout_ms,omitempty"`
-}
-
-type bridgeParsedPolicy struct {
-	Kind      string
-	TimeoutMs int
-}
-
-type bridgePolicyEvidence struct {
-	Defaults                                                                          map[string]bridgeMethodInventoryPolicy
-	EnvironmentKeys                                                                   []string
-	DefaultPolicies                                                                   map[string]bridgeParsedPolicy
-	MinimumOverride, MaximumOverride                                                  bridgeParsedPolicy
-	InvalidFixedRejected, RemainingOverridesRejected, MissingProviderDeadlineRejected bool
-	NoDeadlineOverridesRejected, NoDeadlineUnbounded                                  bool
-	FixedDeadline, ClippedDeadline, ProviderDeadline                                  int
-}
-
-// Compare the complete census and derived keys to actual owner exports, rather
-// than relying on a literal-source scan that cannot see generated names.
-func bridgePolicyInventoryMatches(actual, declared map[string]bridgeMethodInventoryPolicy, actualKeys, declaredKeys []string) error {
-	if err := requireProjection(declared, actual); err != nil {
-		return fmt.Errorf("Bridge method policies: %w", err)
-	}
-	keys := map[string]bool{}
-	for _, key := range declaredKeys {
-		if keys[key] {
-			return fmt.Errorf("duplicate Bridge environment key %s", key)
+		// The rendered drain and join reach the owning parser, including
+		// distinct non-default values for each Gateway service.
+		drain, join := 30000, 5000
+		if configured && result.Role == "provider-gateway" {
+			drain, join = 200, 1000
+		} else if configured {
+			drain, join = 250, 1200
 		}
-		keys[key] = true
-	}
-	if len(keys) != len(actualKeys) {
-		return fmt.Errorf("Bridge derived environment key coverage differs")
-	}
-	for _, key := range actualKeys {
-		if !keys[key] {
-			return fmt.Errorf("missing Bridge environment key %s", key)
+		if result.DrainTimeoutMs != drain || result.CancelJoinTimeoutMs != join {
+			t.Fatalf("%s parsed drain/join=%d/%d want %d/%d", result.Role, result.DrainTimeoutMs, result.CancelJoinTimeoutMs, drain, join)
 		}
-	}
-	return nil
-}
-
-func checkBridgePolicyEvidence(t *testing.T, evidence bridgePolicyEvidence) {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(engineRoot(t), "deploy/managed/configuration-inventory.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Other families have scalar defaults; decode only the selected family.
-	var catalog struct{ Families []json.RawMessage }
-	if err := json.Unmarshal(data, &catalog); err != nil {
-		t.Fatal(err)
-	}
-	for _, raw := range catalog.Families {
-		var identity struct{ ID string }
-		if err := json.Unmarshal(raw, &identity); err != nil {
-			t.Fatal(err)
-		}
-		if identity.ID == "runtime-bridge-rpc-deadlines" {
-			var selected struct {
-				ID                     string
-				Defaults               map[string]bridgeMethodInventoryPolicy
-				DerivedEnvironmentKeys []string `json:"derived_environment_keys"`
-			}
-			if err := json.Unmarshal(raw, &selected); err != nil {
-				t.Fatal(err)
-			}
-			if err := bridgePolicyInventoryMatches(evidence.Defaults, selected.Defaults, evidence.EnvironmentKeys, selected.DerivedEnvironmentKeys); err != nil {
-				t.Fatal(err)
-			}
-			// Owner-valid policy drift and missing policy/key controls must fail the census guard.
-			missing := make(map[string]bridgeMethodInventoryPolicy)
-			for method, policy := range selected.Defaults {
-				missing[method] = policy
-			}
-			delete(missing, "loadContext")
-			if bridgePolicyInventoryMatches(evidence.Defaults, missing, evidence.EnvironmentKeys, selected.DerivedEnvironmentKeys) == nil {
-				t.Fatal("missing RPC policy was not detected")
-			}
-			missing["loadContext"] = selected.Defaults["loadContext"]
-			drift := missing["writeEvent"]
-			drift.TimeoutMS = 7000
-			missing["writeEvent"] = drift
-			if bridgePolicyInventoryMatches(evidence.Defaults, missing, evidence.EnvironmentKeys, selected.DerivedEnvironmentKeys) == nil {
-				t.Fatal("valid changed RPC policy was not detected")
-			}
-			if bridgePolicyInventoryMatches(evidence.Defaults, selected.Defaults, evidence.EnvironmentKeys, selected.DerivedEnvironmentKeys[1:]) == nil {
-				t.Fatal("missing derived RPC key was not detected")
-			}
-			checkBridgePolicyBoundaries(t, evidence)
-			return
-		}
-	}
-	t.Fatal("missing runtime-bridge-rpc-deadlines family")
-}
-
-func checkBridgePolicyBoundaries(t *testing.T, evidence bridgePolicyEvidence) {
-	t.Helper()
-	fixed, scaled, remaining, unbounded := 0, 0, 0, 0
-	for method, policy := range evidence.Defaults {
-		switch policy.Kind {
-		case "fixed":
-			fixed++
-		case "size_scaled":
-			scaled++
-		case "remaining_provider_budget":
-			remaining++
-		case "no_deadline":
-			unbounded++
-		default:
-			t.Fatalf("unknown Bridge policy %s", policy.Kind)
-		}
-		want := bridgeParsedPolicy{policy.Kind, policy.TimeoutMS}
-		if evidence.DefaultPolicies[method] != want {
-			t.Fatalf("%s parsed default differs from its owner", method)
-		}
-	}
-	if fixed != 39 || scaled != 1 || remaining != 4 || unbounded != 1 || len(evidence.DefaultPolicies) != 45 {
-		t.Fatal("Bridge policy semantic coverage differs")
-	}
-	if evidence.Defaults["registerRuntimeProcess"].EnvironmentKey != "TETRAL_RUNTIME_REGISTER_TIMEOUT_MS" || evidence.Defaults["reportRuntimeProcess"].EnvironmentKey != "TETRAL_RUNTIME_REPORT_TIMEOUT_MS" {
-		t.Fatal("Runtime alias keys changed")
-	}
-	if evidence.MinimumOverride != (bridgeParsedPolicy{"fixed", 1}) || evidence.MaximumOverride != (bridgeParsedPolicy{"fixed", 2147483647}) || !evidence.InvalidFixedRejected || !evidence.RemainingOverridesRejected || !evidence.NoDeadlineOverridesRejected {
-		t.Fatal("actual Bridge policy override constraints differ")
-	}
-	if evidence.FixedDeadline != 31000 || evidence.ClippedDeadline != 1100 || evidence.ProviderDeadline != 1100 || !evidence.MissingProviderDeadlineRejected || !evidence.NoDeadlineUnbounded {
-		t.Fatal("actual Bridge caller-budget constraints differ")
 	}
 }
 

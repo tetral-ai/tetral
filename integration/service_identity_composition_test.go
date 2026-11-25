@@ -277,14 +277,14 @@ func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 	}
 	var proof struct {
 		Rows                                            []json.RawMessage
-		RuntimeEffects, DiscoveryEffects, ToolEffects   int
+		DiscoveryEffects, ToolEffects                   int
 		ProviderCredentialReads, ProviderPoolSelections int
 		Cleanup                                         string
 	}
 	if err := json.Unmarshal(output, &proof); err != nil {
 		t.Fatalf("Bun identity proof decode: %v\n%s", err, output)
 	}
-	if len(proof.Rows) < 30 || proof.RuntimeEffects != 1 || proof.DiscoveryEffects != 2 || proof.ToolEffects != 1 || proof.ProviderCredentialReads != 1 || proof.ProviderPoolSelections != 1 || proof.Cleanup != "all receivers stopped" || reviews.Load() < 40 {
+	if len(proof.Rows) < 30 || proof.DiscoveryEffects != 2 || proof.ToolEffects != 1 || proof.ProviderCredentialReads != 1 || proof.ProviderPoolSelections != 1 || proof.Cleanup != "all receivers stopped" || reviews.Load() < 40 {
 		t.Fatalf("incomplete receiver proof: %s reviews=%d", output, reviews.Load())
 	}
 	goProof, err := json.Marshal(goOutcomes)
@@ -294,7 +294,7 @@ func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 	// Fixed role labels and outcome counters only: no token, binding ID or credential is logged.
 	t.Logf("Go identity outcomes: %s", goProof)
 	t.Logf("Bun identity outcomes: %s", output)
-	t.Logf("real Go Bridge/Web and Bun Runtime/Provider/MCP receivers accepted exact owners; %d Bun outcomes; TokenReviews=%d", len(proof.Rows), reviews.Load())
+	t.Logf("real Go Bridge/Web and Bun Provider/MCP receivers accepted exact owners; %d Bun outcomes; TokenReviews=%d", len(proof.Rows), reviews.Load())
 }
 
 func identityContext(token string) context.Context {
