@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -238,8 +238,10 @@ impl MetricRegistry {
 }
 
 fn same_label_names(declared: &MetricDeclaration, labels: &[&str]) -> bool {
-    declared.labels.len() == labels.len()
-        && labels
+    let named: BTreeSet<&str> = labels.iter().copied().collect();
+    named.len() == labels.len()
+        && named.len() == declared.labels.len()
+        && named
             .iter()
             .all(|label| declared.labels.contains_key(*label))
 }

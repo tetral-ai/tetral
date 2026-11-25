@@ -13,13 +13,14 @@ const OBSERVE_TEST_TABLE: &str = r#"{
   "operations": {},
   "metrics": {
     "observe_test_rejected_total": {"type": "counter", "audience": "operators", "labels": {"cause": ["capacity"]}},
-    "observe_test_wait_seconds": {"type": "histogram", "audience": "operators", "labels": {"kind": ["lease"], "service": "service names"}, "buckets": [1, 2]}
+    "observe_test_wait_seconds": {"type": "histogram", "audience": "operators", "labels": {"kind": ["lease"], "service": "service names"}, "buckets": [1, 2]},
+    "observe_test_inflight": {"type": "gauge", "audience": "operators", "labels": {"operation": "operation names", "outcome": ["ok"]}}
   },
   "spans": {}
 }"#;
 
 fn refused_creations(registry: &MetricRegistry) -> Vec<(&'static str, bool)> {
-    let creations: [(&str, &dyn Fn()); 4] = [
+    let creations: [(&str, &dyn Fn()); 5] = [
         ("undeclared name", &|| {
             registry.counter("observe_test_undeclared_total", "Undeclared.", &["cause"]);
         }),
@@ -31,6 +32,13 @@ fn refused_creations(registry: &MetricRegistry) -> Vec<(&'static str, bool)> {
         }),
         ("a missing label", &|| {
             registry.histogram("observe_test_wait_seconds", "Missing label.", &["kind"]);
+        }),
+        ("a repeated label in place of a declared one", &|| {
+            registry.gauge(
+                "observe_test_inflight",
+                "Repeated label.",
+                &["operation", "operation"],
+            );
         }),
     ];
     creations
@@ -63,6 +71,20 @@ fn the_registry_creates_only_declared_families_with_their_declared_shape() {
     );
     wait.observe(1.5, &["observe-test", "lease"]);
     wait.observe(1.5, &["observe-test", "renew"]);
+    registry
+        .gauge(
+            "observe_test_inflight",
+            "Repeated label.",
+            &["operation", "operation"],
+        )
+        .set(1.0, &["lease.renew", "lease.renew"]);
+    registry
+        .gauge(
+            "observe_test_inflight",
+            "Declared.",
+            &["operation", "outcome"],
+        )
+        .set(2.0, &["lease.renew", "ok"]);
     let want = [
         "# HELP observe_test_wait_seconds Declared.",
         "# TYPE observe_test_wait_seconds histogram",
@@ -71,6 +93,9 @@ fn the_registry_creates_only_declared_families_with_their_declared_shape() {
         r#"observe_test_wait_seconds_bucket{kind="lease",le="+Inf",service="observe-test"} 1"#,
         r#"observe_test_wait_seconds_count{kind="lease",service="observe-test"} 1"#,
         r#"observe_test_wait_seconds_sum{kind="lease",service="observe-test"} 1.5"#,
+        "# HELP observe_test_inflight Declared.",
+        "# TYPE observe_test_inflight gauge",
+        r#"observe_test_inflight{operation="lease.renew",outcome="ok"} 2"#,
     ]
     .join("\n")
         + "\n";
@@ -82,6 +107,7 @@ fn the_registry_creates_only_declared_families_with_their_declared_shape() {
                 ("another type", true),
                 ("other label name", true),
                 ("a missing label", true),
+                ("a repeated label in place of a declared one", true),
             ],
             want
         )
