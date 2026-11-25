@@ -8,6 +8,9 @@ publish.workspace = true
 [dependencies]
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "test-util"] }
 
+[dev-dependencies]
+serde_json = { workspace = true }
+
 [lints.rust]
 unsafe_code = "forbid"
 unused_must_use = "forbid"
