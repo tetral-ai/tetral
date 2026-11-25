@@ -375,8 +375,7 @@ func computerObjects(computers []computer.Object) []computer.Object {
 }
 
 // rejectSandboxMountOverlap refuses a one-computer creation whose repository
-// paths overlap its file or memory_store mounts, which Sandbox Service mounts
-// in the same sandbox as the repositories.
+// paths overlap its file or memory_store mounts.
 func rejectSandboxMountOverlap(prepared []preparedResource, repositories []ResourceRequest) error {
 	stored := make([]*Resource, len(prepared))
 	for i, resource := range prepared {

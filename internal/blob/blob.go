@@ -1,7 +1,6 @@
 // Package blob defines the object-storage boundary Engine uses for
-// Skill archive blobs and runtime resource projection objects. The
-// interface is consumed by domain stores and Sandbox materialization code, and is
-// implemented by an S3-compatible production adapter. A test fake
+// Skill archive blobs and other stored objects. The interface is consumed
+// by domain stores, and is implemented by an S3-compatible production adapter. A test fake
 // (FakeBlobStore in fake.go) exercises create-only writes, copy/head, and
 // bounded cleanup without a real bucket.
 //
@@ -19,9 +18,8 @@
 //     win; a timeout does not establish whether the server deleted the object.
 //   - Get returns exact stored bytes for internal consumers; public APIs decide
 //     separately whether those bytes are exposed.
-//   - CopyObject and HeadObject support sandbox resource projection:
-//     HeadObject checks for an already-materialized copy, while
-//     CopyObject performs the create-only provider-side copy.
+//   - HeadObject reads an object's metadata, and CopyObject performs a
+//     create-only provider-side copy.
 //   - DeletePrefix exists for bounded GC/resource-cleanup pipelines and MUST
 //     NOT be used by public Skill delete paths, which are soft deletes.
 //

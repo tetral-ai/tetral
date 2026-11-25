@@ -1,5 +1,5 @@
-// Package gitidentity defines the declared Git commit identity contract shared
-// by Session admission and Sandbox durable snapshot validation.
+// Package gitidentity defines the declared Git commit identity contract that
+// Session admission validates.
 package gitidentity
 
 import (
