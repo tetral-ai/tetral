@@ -49,7 +49,7 @@ other logger.
 | A metric family is created only from its declaration, with the declared type, label names, label values and buckets | `MetricRegistry` in `metrics.rs` |
 | Spans are sampled parent-based with the configured ratio, queued at most 2,048, exported in batches of 256 every second over OTLP/gRPC with a 10-second timeout; a full queue drops and counts | `start_tracing` and `SpanQueue` in `spans.rs` |
 | An `https` collector is reached over TLS that trusts the platform's roots, which `SSL_CERT_FILE` and `SSL_CERT_DIR` can name as Go's exporter reads them; an `http` collector over plaintext | `SpanExport::otlp` in `spans.rs` |
-| The exporter is built before the export thread starts; an exporter that cannot be built, such as one for an `https` collector on a platform with no trusted root, fails the start and writes no record, where the Go library keeps its spans local | `SpanQueue::start` in `spans.rs`, `Telemetry::new` |
+| The exporter is built before the export thread starts; an exporter that cannot be built, such as one for an `https` collector on a platform with no trusted root, fails the start and writes no record, where the Go library keeps its spans local; the export runtime is handed to its thread or shut down without blocking, so a caller on a Tokio task gets the same error as a synchronous caller | `SpanQueue::start` in `spans.rs`, `Telemetry::new` |
 | A caller's trace continues only from exactly one valid `traceparent` value | `Traceparent::from_header_values` in `spans.rs` |
 | Only events and spans whose `tracing` target starts with an owned prefix become records and spans; every other crate's are ignored | `RecordLayer::register_callsite` in `layer.rs`, `Shared::owns` in `telemetry.rs` |
 

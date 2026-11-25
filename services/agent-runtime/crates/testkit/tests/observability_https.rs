@@ -19,6 +19,10 @@ use tonic::{Request, Response, Status};
 
 const BUDGET: Duration = Duration::from_secs(20);
 
+const CALLERS: [&[&str]; 2] = [&[], &["--from-task"]];
+
+const START_ERROR: &str = "Error: Start(SpanExport(";
+
 struct Receiver {
     names: mpsc::UnboundedSender<String>,
 }
@@ -66,7 +70,7 @@ fn authority(directory: &PathBuf) -> Authority {
 }
 
 #[test]
-fn an_https_collector_that_the_platform_trusts_receives_the_span() {
+fn an_https_collector_that_the_platform_trusts_receives_the_span_of_each_caller() {
     run(TestClock::Real, async {
         let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join("observability-https")
@@ -88,38 +92,49 @@ fn an_https_collector_that_the_platform_trusts_receives_the_span() {
                 },
             );
         tokio::spawn(server);
-        let trusted = authority.trusted.clone();
-        let probe = tokio::task::spawn_blocking(move || {
-            Command::new(env!("CARGO_BIN_EXE_observability-export-probe"))
-                .env_clear()
-                .env("SSL_CERT_FILE", trusted)
-                .env(
-                    "OTEL_EXPORTER_OTLP_ENDPOINT",
-                    format!("https://localhost:{port}"),
-                )
-                .env("TETRAL_TRACE_SAMPLE_RATIO", "1")
-                .output()
-                .expect("the probe starts")
-        })
-        .await
-        .expect("the probe's wait ends");
-        let name = tokio::time::timeout(BUDGET, received.recv())
+        let mut results = Vec::new();
+        for caller in CALLERS {
+            let trusted = authority.trusted.clone();
+            let probe = tokio::task::spawn_blocking(move || {
+                Command::new(env!("CARGO_BIN_EXE_observability-export-probe"))
+                    .args(caller)
+                    .env_clear()
+                    .env("SSL_CERT_FILE", trusted)
+                    .env(
+                        "OTEL_EXPORTER_OTLP_ENDPOINT",
+                        format!("https://localhost:{port}"),
+                    )
+                    .env("TETRAL_TRACE_SAMPLE_RATIO", "1")
+                    .output()
+                    .expect("the probe starts")
+            })
             .await
-            .ok()
-            .flatten();
+            .expect("the probe's wait ends");
+            let name = tokio::time::timeout(BUDGET, received.recv())
+                .await
+                .ok()
+                .flatten();
+            results.push((
+                caller,
+                probe.status.success(),
+                name,
+                String::from_utf8_lossy(&probe.stderr).into_owned(),
+            ));
+        }
         let _ = stop.send(());
         let _ = fs::remove_dir_all(&directory);
-        assert_eq!(
-            (probe.status.success(), name),
-            (true, Some("probe.export".to_owned())),
-            "probe stderr: {}",
-            String::from_utf8_lossy(&probe.stderr)
+        let span = Some("probe.export".to_owned());
+        assert!(
+            results
+                .iter()
+                .all(|(_, started, name, _)| *started && *name == span),
+            "{results:#?}"
         );
     });
 }
 
 #[test]
-fn a_start_fails_when_the_span_exporter_cannot_be_built_and_succeeds_when_it_can() {
+fn a_start_fails_for_each_caller_when_the_span_exporter_cannot_be_built_and_succeeds_when_it_can() {
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("observability-untrusted")
         .join(std::process::id().to_string());
@@ -127,28 +142,37 @@ fn a_start_fails_when_the_span_exporter_cannot_be_built_and_succeeds_when_it_can
     fs::create_dir_all(&roots).expect("the empty root directory is created");
     let empty = directory.join("empty.pem");
     fs::write(&empty, "").expect("the empty root file is written");
-    let start = |endpoint: &str| {
-        Command::new(env!("CARGO_BIN_EXE_observability-export-probe"))
+    let start = |caller: &[&str], endpoint: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_observability-export-probe"))
+            .args(caller)
             .env_clear()
             .env("SSL_CERT_FILE", &empty)
             .env("SSL_CERT_DIR", &roots)
             .env("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
             .env("TETRAL_TRACE_SAMPLE_RATIO", "0")
             .output()
-            .expect("the probe starts")
-    };
-    let untrusted = start("https://localhost:4317");
-    let plain = start("http://127.0.0.1:4317");
-    let _ = fs::remove_dir_all(&directory);
-    let untrusted_error = String::from_utf8_lossy(&untrusted.stderr).into_owned();
-    assert_eq!(
+            .expect("the probe starts");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         (
-            untrusted.status.code(),
-            untrusted_error.contains("SpanExport"),
-            plain.status.code()
-        ),
-        (Some(1), true, Some(0)),
-        "untrusted stderr: {untrusted_error}; plain stderr: {}",
-        String::from_utf8_lossy(&plain.stderr)
+            output.status.code(),
+            stderr.starts_with(START_ERROR),
+            stderr,
+        )
+    };
+    let mut results = Vec::new();
+    for caller in CALLERS {
+        results.push((
+            caller,
+            start(caller, "https://localhost:4317"),
+            start(caller, "http://127.0.0.1:4317"),
+        ));
+    }
+    let _ = fs::remove_dir_all(&directory);
+    assert!(
+        results
+            .iter()
+            .all(|(_, untrusted, plain)| (untrusted.0, untrusted.1, plain.0)
+                == (Some(1), true, Some(0))),
+        "{results:#?}"
     );
 }

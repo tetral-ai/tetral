@@ -141,6 +141,8 @@ impl<E: SpanExporter> BatchExporter for E {
 
 type ExporterFactory = Box<dyn FnOnce(&Resource) -> Result<Box<dyn BatchExporter>, String> + Send>;
 
+type ExportStart = (tokio::runtime::Runtime, Box<dyn BatchExporter>);
+
 pub struct SpanExport {
     factory: ExporterFactory,
 }
@@ -206,18 +208,36 @@ impl SpanQueue {
             .enable_all()
             .build()
             .map_err(|error| error.to_string())?;
-        let exporter = {
+        let built = {
             let _entered = runtime.enter();
-            (export.factory)(resource)?
+            (export.factory)(resource)
+        };
+        let exporter = match built {
+            Ok(exporter) => exporter,
+            Err(error) => {
+                runtime.shutdown_background();
+                return Err(error);
+            }
         };
         let (spans, span_receiver) = mpsc::channel(SPAN_QUEUE_CAPACITY);
         let (control, control_receiver) = mpsc::unbounded_channel();
-        std::thread::Builder::new()
+        let (handover, handed) = std::sync::mpsc::sync_channel::<ExportStart>(1);
+        let spawned = std::thread::Builder::new()
             .name("tetral-span-export".to_owned())
             .spawn(move || {
+                let Ok((runtime, exporter)) = handed.recv() else {
+                    return;
+                };
                 runtime.block_on(export_spans(exporter, span_receiver, control_receiver));
-            })
-            .map_err(|error| error.to_string())?;
+            });
+        if let Err(error) = spawned {
+            runtime.shutdown_background();
+            return Err(error.to_string());
+        }
+        if let Err(std::sync::mpsc::SendError((runtime, _))) = handover.send((runtime, exporter)) {
+            runtime.shutdown_background();
+            return Err("the span export thread ended before it started".to_owned());
+        }
         Ok(Arc::new(SpanQueue {
             spans,
             control,
