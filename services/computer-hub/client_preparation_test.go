@@ -25,11 +25,19 @@ const testGitProxyURL = "https://git.tetral.test"
 // comp_<sessionID> on cli's instance, working in /Users/me/shop.
 func (f *hubFixture) userComputer(cli *enginetest.CLI, sessionID string) {
 	f.t.Helper()
-	sessionfixture.SeedBridgeAPISession(f.t, f.admin, string(f.ws), sessionID, "sthr_"+sessionID)
+	f.sessionWithoutComputer(sessionID)
 	if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO computers
 		(workspace_id,session_id,id,kind,instance_id,current_instance_id,working_directory,networking,drive_exclude,association_state,execution_state)
 		VALUES ($1,$2,$3,'user',$4,$4,'/Users/me/shop','{"type":"unrestricted"}','[]','attached','waiting')`,
 		string(f.ws), sessionID, "comp_"+sessionID, cli.InstanceID); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *hubFixture) sessionWithoutComputer(sessionID string) {
+	f.t.Helper()
+	sessionfixture.SeedBridgeAPISession(f.t, f.admin, string(f.ws), sessionID, "sthr_"+sessionID)
+	if _, err := f.admin.ExecContext(f.ctx, `DELETE FROM computers WHERE workspace_id=$1 AND session_id=$2`, string(f.ws), sessionID); err != nil {
 		f.t.Fatal(err)
 	}
 }

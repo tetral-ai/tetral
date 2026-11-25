@@ -19,7 +19,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
-	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -47,7 +46,7 @@ type claimBody struct {
 // cloud instance holding one active credential, whose CLI it returns.
 func (f *hubFixture) cloudComputer(sessionID string, current bool) *enginetest.CLI {
 	f.t.Helper()
-	sessionfixture.SeedBridgeAPISession(f.t, f.admin, string(f.ws), sessionID, "sthr_"+sessionID)
+	f.sessionWithoutComputer(sessionID)
 	if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO computers
 		(workspace_id,session_id,id,kind,environment_id,working_directory,networking,drive_exclude,association_state,execution_state)
 		VALUES ($1,$2,$3,'cloud',$4,'/workspace','{"type":"unrestricted"}','[]','attached','waiting')`,
