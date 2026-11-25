@@ -107,9 +107,6 @@ func (r *resourceHTTPRequest) UnmarshalJSON(raw []byte) error {
 	if err := unmarshalSessionResourceStringField(fields, "type", &r.Type); err != nil {
 		return err
 	}
-	if err := rejectSessionHTTPResourceTypeClosure(string(r.Type), fields); err != nil {
-		return err
-	}
 	if err := unmarshalSessionResourceStringField(fields, "url", &r.URL); err != nil {
 		return err
 	}
@@ -157,31 +154,6 @@ func unmarshalSessionResourceStringField(fields map[string]json.RawMessage, fiel
 		return nil
 	}
 	return json.Unmarshal(raw, target)
-}
-
-func rejectSessionHTTPResourceTypeClosure(resourceType string, fields map[string]json.RawMessage) error {
-	if resourceType == "" {
-		return nil
-	}
-	for field := range fields {
-		if !sessionHTTPResourceFieldAllowed(resourceType, field) {
-			return errors.New("resource field is not allowed for type")
-		}
-	}
-	return nil
-}
-
-func sessionHTTPResourceFieldAllowed(resourceType string, field string) bool {
-	switch resourceType {
-	case string(session.ResourceTypeGitHubRepository):
-		switch field {
-		case "type", "url", "authorization_token", "mount_path", "checkout", "git_identity":
-			return true
-		}
-	default:
-		return true
-	}
-	return false
 }
 
 func decodeSessionGitHubCheckout(raw json.RawMessage) (*session.GitHubCheckout, error) {
