@@ -338,10 +338,6 @@ func (r *JobRunner) processRuntimeJob(ctx context.Context, queueJob *queuev1.Que
 				}
 				return err
 			}
-			if shouldDeferRuntimeConfigResult(job, finalized) {
-				r.logRuntimeJobAttempt(ctx, job, preparationKind, "deferred")
-				return r.deferRuntimeConfig(ctx, job)
-			}
 			r.logRuntimeJobAttempt(ctx, job, preparationKind, runtimeJobFinalizationDisposition(finalized))
 			return r.applyRuntimeDeliveryResult(ctx, job, finalized)
 		}
@@ -380,10 +376,6 @@ func (r *JobRunner) processRuntimeJob(ctx context.Context, queueJob *queuev1.Que
 			return err
 		}
 		result = finalized
-	}
-	if shouldDeferRuntimeConfigResult(job, result) {
-		r.logRuntimeJobAttempt(ctx, job, preparationKind, "deferred")
-		return r.deferRuntimeConfig(ctx, job)
 	}
 	r.logRuntimeJobAttempt(ctx, job, preparationKind, runtimeJobFinalizationDisposition(result))
 	return r.applyRuntimeDeliveryResult(ctx, job, result)

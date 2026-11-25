@@ -68,10 +68,6 @@ func RuntimeCommandRPCDialOptions() []grpc.DialOption {
 	return boundedInternalDialOptions(sessionrpc.MaxRuntimeCommandGRPCMessageBytes)
 }
 
-func MCPConnectorRPCDialOptions() []grpc.DialOption {
-	return boundedInternalDialOptions(sessionrpc.MaxMCPConnectorGRPCMessageBytes)
-}
-
 func TaskResultRPCDialOptions() []grpc.DialOption {
 	return boundedInternalDialOptions(sessionrpc.MaxTaskResultGRPCMessageBytes)
 }

@@ -41,23 +41,3 @@ func LockRuntimeMutationSessionTx(ctx context.Context, tx *dbconnect.Tx, workspa
 	}
 	return nil
 }
-
-func LockMainThreadIDTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string) (string, error) {
-	row := tx.QueryRow(ctx,
-		`SELECT id
-		   FROM session_threads
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND role = 'main'
-		  FOR UPDATE`,
-		workspaceID,
-		sessionID,
-	)
-	var sessionThreadID string
-	if err := row.Scan(&sessionThreadID); dbconnect.IsNoRows(err) {
-		return "", status.Error(codes.FailedPrecondition, "session main thread is unavailable")
-	} else if err != nil {
-		return "", err
-	}
-	return sessionThreadID, nil
-}

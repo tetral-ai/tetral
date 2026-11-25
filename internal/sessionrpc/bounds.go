@@ -15,9 +15,6 @@ const (
 	MaxOutboundGRPCMessageBytes       = 64 * 1024
 	MaxRuntimeCommandGRPCMessageBytes = 4 * 1024 * 1024
 	MaxQueueLeaseGRPCMessageBytes     = 4 * 1024 * 1024
-	// The MCP connector server admits a 10 MiB media result plus 1 MiB of
-	// protobuf/envelope overhead; ListMcpTools shares that service channel.
-	MaxMCPConnectorGRPCMessageBytes = 11 * 1024 * 1024
 	// A helper task result can carry two independently bounded 1 MiB process
 	// streams plus its JSON envelope.
 	MaxTaskResultGRPCMessageBytes = 4 * 1024 * 1024
