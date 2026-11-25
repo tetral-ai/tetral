@@ -237,6 +237,10 @@ impl Visit for FieldCollector {
     }
 
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        if field.name() != "message" {
+            self.push(field, RawValue::Opaque);
+            return;
+        }
         let mut text = BoundedText::default();
         let formatted = fmt::write(&mut text, format_args!("{value:?}"));
         let raw = if text.overflowed {
