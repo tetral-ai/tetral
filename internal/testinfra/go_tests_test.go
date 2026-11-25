@@ -100,69 +100,6 @@ func TestGatewayProfilesReconcileOneCompleteTestUniverse(t *testing.T) {
 	}
 }
 
-func TestRuntimeProfilesReconcileOneCompleteTestUniverse(t *testing.T) {
-	root := filepath.Join(repositoryRootForTest(t), "services", "agent-runtime")
-	all, err := allBunTestFiles(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, profile := range []Profile{ProfileFast, ProfileFull} {
-		selected, excluded, err := runtimeTestFiles(root, profile == ProfileFull)
-		if err != nil {
-			t.Fatal(err)
-		}
-		counts := map[string]int{}
-		for _, file := range selected {
-			counts[file]++
-		}
-		for _, item := range excluded {
-			counts[item.Runnable]++
-		}
-		for _, file := range all {
-			if counts[file] != 1 {
-				t.Fatalf("profile %s disposition for %s = %d; want 1", profile, file, counts[file])
-			}
-		}
-	}
-}
-
-func TestRuntimeTestUniverseRejectsAnUnknownTestLocation(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "packages", "new-runtime", "test", "other", "orphan.test.ts")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("import { test } from 'bun:test';\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := runtimeTestFiles(root, true); err == nil {
-		t.Fatal("Runtime inventory accepted a test outside every execution class")
-	}
-}
-
-func TestAffectedFullFallbackRunsCompleteRuntimeEvidence(t *testing.T) {
-	root := repositoryRootForTest(t)
-	selected, _, err := runtimeTestFiles(filepath.Join(root, "services", "agent-runtime"), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan := Plan{Profile: ProfileAffected, Revision: Revision{FullFallbackCause: "test fallback"}}
-	commands, err := commandsForSelection(plan, Selection{Group: "runtime", Tests: selected}, root, t.TempDir(), DependencyAuditChanged)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var integration, build bool
-	for _, command := range commands {
-		for _, argument := range command.Arguments {
-			integration = integration || strings.Contains(argument, "/test/integration/")
-		}
-		build = build || slices.Equal(command.Arguments, []string{"bun", "run", "build"})
-	}
-	if !integration || !build {
-		t.Fatalf("affected Full fallback commands: integration=%v build=%v commands=%v", integration, build, commands)
-	}
-}
-
 // The Full plan leaves to the sandbox image's root stage exactly the tests that
 // stage runs: its RUN instructions, run under bash with a stub go, call go
 // test with each delegated package and test.
@@ -238,12 +175,10 @@ func dockerfileStageRuns(dockerfile, stage string) []string {
 	return runs
 }
 
-// The Bun workspaces dependency installs what these packages' tests start
-// and sets the switch the gRPC tests wait for; the protocol group runs the
-// gRPC tests as its own command.
+// The Bun workspaces dependency installs what these packages' tests start.
 func TestGoPackagesThatStartBunDeclareItsWorkspaces(t *testing.T) {
 	root := repositoryRootForTest(t)
-	for _, path := range []string{"./services/bridge", "./integration/grpcinterop"} {
+	for _, path := range []string{"./services/bridge"} {
 		command := exec.Command("go", "list", "-json", path)
 		command.Dir = root
 		output, err := command.Output()
@@ -261,13 +196,6 @@ func TestGoPackagesThatStartBunDeclareItsWorkspaces(t *testing.T) {
 		if !slices.Contains(dependencies, "bun-workspaces") {
 			t.Errorf("%s dependencies = %v; want bun-workspaces", path, dependencies)
 		}
-	}
-	inventory, err := LoadInventory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if group, _ := inventory.Group("protocol"); !slices.Contains(group.Dependencies, "bun-workspaces") {
-		t.Errorf("protocol group dependencies = %v; want bun-workspaces", group.Dependencies)
 	}
 }
 

@@ -15,12 +15,6 @@ func TestContentChangesSelectDurableAndTypeScriptConsumers(t *testing.T) {
 	// The fixture has no Go imports between the owners. These paths must
 	// select the real RPC and spawned-process consumers explicitly.
 	for _, changed := range []string{
-		"services/agent-runtime/packages/core/src/thread-loop/thread-loop.ts",
-		"services/agent-runtime/packages/core/src/session/context-manager.ts",
-		"services/agent-runtime/packages/core/src/context/context-loader.ts",
-		"services/agent-runtime/packages/runtime-pod/src/bridge-client.ts",
-		"services/agent-runtime/packages/runtime-pod/src/gateway-client.ts",
-		"services/agent-runtime/packages/runtime-pod/test/fixtures/content-lifecycle-runtime.ts",
 		"services/gateway/packages/provider-gateway/src/providers/block-assembler.ts",
 		"services/gateway/packages/provider-gateway/src/grpc-server.ts",
 		"services/gateway/packages/provider-gateway/src/service.ts",
@@ -28,11 +22,7 @@ func TestContentChangesSelectDurableAndTypeScriptConsumers(t *testing.T) {
 		"services/gateway/packages/protocol/src/bounds.ts",
 		"services/bridge/runtime_declaration.go",
 		"services/bridge/bridge_api_context.go",
-		"integration/content_lifecycle_e2e_test.go",
 		"integration/content_lifecycle_topology_test.go",
-		"integration/content_provider_failure_lifecycle_test.go",
-		"integration/content_process_recovery_test.go",
-		"integration/content_resource_lifecycle_test.go",
 		"integration/content_transport_limits_test.go",
 	} {
 		t.Run(changed, func(t *testing.T) {

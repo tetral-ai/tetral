@@ -44,17 +44,17 @@ func TestInventoryMapsRepresentativeOwnersAndCrossBoundaryRelations(t *testing.T
 		t.Fatal(err)
 	}
 	want := map[string][]string{
-		"internal/queue/postgresql_store.go":              {"go", "go-static", "repository"},
-		"services/agent-runtime/packages/core/src/run.ts": {"repository", "runtime"},
-		"services/gateway/packages/schema/src/verify.ts":  {"gateway", "repository"},
-		"proto/tetral/bridge/v1/bridge.proto":             {"gateway", "protocol", "runtime"},
-		"deploy/helm/tetral/Chart.yaml":                   {"deployment"},
-		"Dockerfile.sandbox":                              {"sandbox-image"},
-		"cli/Cargo.lock":                                  {},
-		"cli/crates/protocol/src/lib.rs":                  {},
-		"cli/README.md":                                   {},
-		"cli/reference/server.go":                         {},
-		"internal/pathvalidation/norm.go":                 {"go", "go-static", "repository"},
+		"internal/queue/postgresql_store.go":             {"go", "go-static", "repository"},
+		"services/agent-runtime/README.md":               {"repository", "runtime"},
+		"services/gateway/packages/schema/src/verify.ts": {"gateway", "repository"},
+		"proto/tetral/bridge/v1/bridge.proto":            {"gateway", "protocol", "runtime"},
+		"deploy/helm/tetral/Chart.yaml":                  {"deployment"},
+		"Dockerfile.sandbox":                             {"sandbox-image"},
+		"cli/Cargo.lock":                                 {},
+		"cli/crates/protocol/src/lib.rs":                 {},
+		"cli/README.md":                                  {},
+		"cli/reference/server.go":                        {},
+		"internal/pathvalidation/norm.go":                {"go", "go-static", "repository"},
 	}
 	for path, expected := range want {
 		matches := inventory.MatchPath(path)

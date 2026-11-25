@@ -85,7 +85,7 @@ jobs:
           - name: Agent Runtime
             group: runtime
             producer: runtime
-            needs_bun: 'true'
+            needs_bun: 'false'
             needs_buf: 'false'
             needs_rust: 'true'
             needs_helm: 'false'
@@ -101,7 +101,7 @@ jobs:
           - name: Protocol
             group: protocol
             producer: protocol
-            needs_bun: 'true'
+            needs_bun: 'false'
             needs_buf: 'true'
             needs_rust: 'false'
             needs_helm: 'false'

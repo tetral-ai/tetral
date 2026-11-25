@@ -144,8 +144,6 @@ func dependenciesForCapabilities(exclusions []Exclusion) []string {
 			switch capability {
 			case "postgresql", "minio", "nats", "keycloak", "docker", "bun-workspaces", "envoy", "edge-envoy", "egctl", "bun-image", runtimeProgramDependency:
 				set[capability] = true
-			case "cross-language-integration":
-				set["bun-workspaces"] = true
 			}
 		}
 	}
@@ -248,7 +246,7 @@ func noInfrastructureTests(pkg listedPackage) ([]string, []Exclusion, error) {
 // transportDockerConstructors start containers through testinfra Docker
 // resources, so a test calling one cannot run in the infrastructure-free
 // profile even when its inventory declaration is missing.
-var transportDockerConstructors = map[string]bool{"NewRuntimePair": true, "NewRuntimeWithoutInitialCredentials": true, "NewMinIO": true, "NewPostgreSQL": true}
+var transportDockerConstructors = map[string]bool{"NewMinIO": true, "NewPostgreSQL": true}
 
 func classifyGoTests(pkg listedPackage, contracts []GoTest) ([]string, []Exclusion, error) {
 	declared := map[string][]string{}
@@ -435,8 +433,6 @@ func markInfrastructureCapability(function *testFunction, value string) {
 		capability = "minio"
 	case strings.Contains(value, "TETRAL_TEST_DOCKER_AVAILABLE"):
 		capability = "docker"
-	case strings.Contains(value, "TETRAL_RUN_GO_BUN_GRPC_INTEROP"):
-		capability = "cross-language-integration"
 	case strings.Contains(strings.ToLower(value), "root ci lane"), strings.Contains(strings.ToLower(value), "production root helper"):
 		capability = "root-linux"
 	}

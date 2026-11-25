@@ -16,9 +16,8 @@ func TestPublicStreamingChangesSelectActualProtocolConsumers(t *testing.T) {
 	for _, changed := range []string{
 		"services/event-stream/preview_hub.go", "internal/eventstream/request_final_messages.go",
 		"internal/eventwire/preview_event.go", "services/gateway/packages/provider-gateway/src/providers/preview-publisher.ts",
-		"services/gateway/packages/protocol/src/preview-limits.json", "services/agent-runtime/packages/runtime-pod/src/gateway-client.ts",
+		"services/gateway/packages/protocol/src/preview-limits.json",
 		"integration/public_streaming_test_support_test.go", "integration/testdata/public-streaming.json",
-		"integration/preview_tls_test.go",
 	} {
 		t.Run(changed, func(t *testing.T) {
 			revision := Revision{ChangedPaths: []string{changed}}

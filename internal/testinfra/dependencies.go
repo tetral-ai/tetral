@@ -244,8 +244,6 @@ func (m *dependencyManager) startSerialDependency(ctx context.Context, dependenc
 		if err != nil {
 			return err
 		}
-		// The Go-to-Bun gRPC tests start Bun programs of these workspaces.
-		m.environment = append(withoutEnvironmentVariable(m.environment, "TETRAL_RUN_GO_BUN_GRPC_INTEROP"), "TETRAL_RUN_GO_BUN_GRPC_INTEROP=1")
 		m.evidence = append(m.evidence, DependencyEvidence{Name: "bun-workspaces", Source: "repository-lockfiles", Identity: identity})
 	default:
 		return fmt.Errorf("unknown test dependency %q", dependency)
@@ -295,8 +293,8 @@ func (m *dependencyManager) recordDependencySetup(name string, elapsed time.Dura
 
 func installBunWorkspaces(ctx context.Context, root string) (string, error) {
 	hash := sha256.New()
-	for _, directory := range []string{"services/agent-runtime", "services/gateway"} {
-		// Both directories are fixed repository-owned workspace roots.
+	for _, directory := range []string{"services/gateway"} {
+		// The directory is a fixed repository-owned workspace root.
 		//nolint:gosec
 		lockfile, err := os.ReadFile(filepath.Join(root, directory, "bun.lock"))
 		if err != nil {

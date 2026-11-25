@@ -184,27 +184,7 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLPublicStreamingIdentity",
-      "dependencies": ["postgresql", "minio", "nats", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLPublicStreamingBrokerFailure",
-      "dependencies": ["postgresql", "minio", "nats", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLPublicStreamingOrdering",
-      "dependencies": ["postgresql", "minio", "nats", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
       "name": "TestPostgreSQLPublicStreamingRequestClosure",
-      "dependencies": ["postgresql", "minio", "nats", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLPublicStreamingSubscribers",
       "dependencies": ["postgresql", "minio", "nats", "bun-workspaces"]
     },
     {
@@ -214,28 +194,8 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLPublicStreamingBackpressure",
-      "dependencies": ["postgresql", "minio", "nats", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLPublicStreamingEndPublication",
-      "dependencies": ["postgresql", "minio", "nats", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLPublicStreamingRecovery",
-      "dependencies": ["postgresql", "minio", "nats", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
       "name": "TestPostgreSQLPublicStreamingListCursors",
       "dependencies": ["postgresql", "minio", "nats", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLPreviewTLSLifecycle",
-      "dependencies": ["postgresql", "minio", "nats", "docker", "bun-workspaces"]
     },
     {
       "package": "github.com/tetral-ai/tetral/services/bridge",
@@ -244,43 +204,8 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestContentToolConcurrencyAndResultPairing",
-      "dependencies": ["postgresql", "minio", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLContentACKIdentity",
-      "dependencies": ["postgresql", "minio", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestContentPermissionColdRecovery",
-      "dependencies": ["postgresql", "minio", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestContentCompactionCycles",
-      "dependencies": ["postgresql", "minio", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestContentResourceLifecycle",
-      "dependencies": ["postgresql", "minio", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestContentLifecycleLocalEndToEnd",
-      "dependencies": ["postgresql", "minio", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
       "name": "TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces",
       "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestContentProviderFailureLifecycle",
-      "dependencies": ["postgresql", "minio", "bun-workspaces"]
     },
     {
       "package": "github.com/tetral-ai/tetral/services/job-runner",
@@ -296,31 +221,6 @@
       "package": "github.com/tetral-ai/tetral/services/bridge",
       "name": "TestPostgreSQLToolSettlementReplayTransactions",
       "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestContentProcessRecovery",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestContentTransportLimits",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLRuntimeToolLifecycle",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLRuntimeToolLifecycleWritesAndCommands",
-      "dependencies": ["postgresql", "minio", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLRuntimeQueuedWriteOwnership",
-      "dependencies": ["postgresql", "minio", "bun-workspaces"]
     },
     {
       "package": "github.com/tetral-ai/tetral/services/bridge",
@@ -361,46 +261,6 @@
       "package": "github.com/tetral-ai/tetral/services/bridge",
       "name": "TestPostgreSQLContentWriteReplay",
       "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLMCPManifestDeliveryUpdatesRuntimeCatalog",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLMCPExecutionBudgetPreservesCommitRecovery",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLMCPOAuthRefreshSharesCredentialRotation",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLMCPManifestNotificationsCommitOneGeneration",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLMCPClientRecreationReconcilesManifest",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLMCPAdaptersExecuteThroughDurableClaims",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLMCPServerResolutionPreservesCredentialScope",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLMCPOutputValidationSettlesRejectedResults",
-      "dependencies": ["postgresql", "bun-workspaces"]
     },
     {
       "package": "github.com/tetral-ai/tetral/services/bridge",
@@ -499,16 +359,6 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLTransportProcessRestart",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLReplicaWorkerDrain",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
       "name": "TestPostgreSQLReplicaSandboxTakeover",
       "dependencies": ["postgresql"]
     },
@@ -528,11 +378,6 @@
       "dependencies": ["minio"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLReplicaBridgeRecovery",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
       "package": "github.com/tetral-ai/tetral/services/job-runner",
       "name": "TestPostgreSQLRuntimePlacementP2C",
       "dependencies": ["postgresql"]
@@ -546,16 +391,6 @@
       "package": "github.com/tetral-ai/tetral/services/job-runner",
       "name": "TestPostgreSQLRuntimePromotedReplacementRetainsLossAuthority",
       "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestReplicaProviderLifecycle",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLReplicaRuntimeHandoff",
-      "dependencies": ["postgresql", "bun-workspaces"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
@@ -581,11 +416,6 @@
       "package": "github.com/tetral-ai/tetral/integration",
       "name": "TestPostgreSQLReplicaQueueReceipts",
       "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestRuntimeDirectTLS",
-      "dependencies": ["docker", "envoy", "bun-image", "bun-workspaces"]
     },
     {
       "package": "github.com/tetral-ai/tetral/internal/testinfra",
@@ -671,10 +501,10 @@
     {
       "id": "runtime",
       "owner": "services/agent-runtime",
-      "kind": "bun-runtime",
+      "kind": "rust-runtime",
       "profiles": ["fast", "affected", "full"],
       "dependencies": ["docker"],
-      "paths": ["services/agent-runtime/**", "services/gateway/packages/protocol/**", "internal/ts-observability/**", "internal/rs-observability/**", "scripts/run-runtime-image-smoke.sh", "proto/**"]
+      "paths": ["services/agent-runtime/**", "internal/ts-observability/**", "internal/rs-observability/**", "scripts/run-runtime-image-smoke.sh", "proto/**"]
     },
     {
       "id": "gateway",
@@ -689,7 +519,7 @@
       "owner": "proto",
       "kind": "protocol",
       "profiles": ["affected", "full"],
-      "dependencies": ["bun-workspaces"],
+      "dependencies": [],
       "paths": ["proto/**", "services/*/proto/**", "buf.gen.yaml", "buf.yaml", "services/*/buf.gen.yaml", "scripts/install-rust-proto-plugins.sh"]
     },
     {

@@ -89,33 +89,11 @@ func buildPlan(ctx context.Context, root string, profile Profile, base string) (
 	if err != nil {
 		return Plan{}, err
 	}
-	plan.Selections, plan.Excluded, err = expandRuntimeSelection(root, fullEvidencePlan(plan), plan.Selections, plan.Excluded)
-	if err != nil {
-		return Plan{}, err
-	}
 	plan.Dependencies = selectedDependencies(plan.Selections)
 	if err := reconcilePlan(ctx, root, inventory, plan); err != nil {
 		return Plan{}, err
 	}
 	return plan, nil
-}
-
-func expandRuntimeSelection(root string, full bool, selections []Selection, exclusions []Exclusion) ([]Selection, []Exclusion, error) {
-	for index := range selections {
-		if selections[index].Group != "runtime" {
-			continue
-		}
-		selected, excluded, err := runtimeTestFiles(filepath.Join(root, "services", "agent-runtime"), full)
-		if err != nil {
-			return nil, nil, err
-		}
-		selections[index].Tests = selected
-		for _, item := range excluded {
-			item.Group = "runtime"
-			exclusions = append(exclusions, item)
-		}
-	}
-	return selections, exclusions, nil
 }
 
 func fullEvidencePlan(plan Plan) bool {
@@ -191,9 +169,6 @@ func reconcilePlan(ctx context.Context, root string, inventory Inventory, plan P
 		}
 	}
 	if plan.Profile == ProfileFast || plan.Profile == ProfileFull || plan.Revision.FullFallbackCause != "" {
-		if err := reconcileRuntimePlan(root, plan); err != nil {
-			return err
-		}
 		if err := reconcileGatewayPlan(root, plan); err != nil {
 			return err
 		}
@@ -245,14 +220,6 @@ func reconcilePlan(ctx context.Context, root string, inventory Inventory, plan P
 		}
 	}
 	return nil
-}
-
-func reconcileRuntimePlan(root string, plan Plan) error {
-	all, err := allBunTestFiles(filepath.Join(root, "services", "agent-runtime"))
-	if err != nil {
-		return err
-	}
-	return reconcileBunTestPlan("runtime", all, plan)
 }
 
 func reconcileGatewayPlan(root string, plan Plan) error {
@@ -457,13 +424,12 @@ func separatedServiceContractChange(paths []string) bool {
 			"internal/runtimeconfig", "internal/mcpmanifest", "internal/runtimecontrol",
 			"internal/schemaidentity",
 			"internal/internalgrpc", "internal/transportsecurity", "internal/dbconnect", "internal/blob", "internal/ts-dbconnect",
-			"services/agent-runtime/packages/core", "services/queue", "services/sandbox", "internal/kubernetes",
+			"services/queue", "services/sandbox", "internal/kubernetes",
 			"deploy/istio",
 			"services/bridge", "services/job-runner",
 			"services/web-connector",
 			"services/agent-runtime/k8s", "services/gateway/k8s",
-			"services/agent-runtime/packages/runtime-pod",
-			"services/agent-runtime/packages/protocol", "services/agent-runtime/proto",
+			"services/agent-runtime/proto",
 			"services/gateway/packages/provider-gateway", "services/gateway/packages/mcp-connector",
 			"services/gateway/packages/protocol", "services/gateway/proto",
 			"services/gateway/packages/schema",
@@ -474,10 +440,9 @@ func separatedServiceContractChange(paths []string) bool {
 		}
 		if strings.HasPrefix(path, "integration/service_") || strings.HasPrefix(path, "integration/testdata/service-") ||
 			strings.HasPrefix(path, "integration/public_streaming") || strings.HasPrefix(path, "integration/testdata/public-streaming") ||
-			path == "integration/preview_tls_test.go" || strings.HasPrefix(path, "integration/preview_tls_") ||
 			strings.HasPrefix(path, "integration/replica_") ||
 			strings.HasPrefix(path, "integration/content_") ||
-			strings.HasPrefix(path, "integration/transport") || path == "integration/runtime_direct_tls_test.go" ||
+			strings.HasPrefix(path, "integration/transport") ||
 			path == "integration/protected_store_test.go" ||
 			path == "integration/protected_object_store_test.go" ||
 			path == "internal/storage/postgresql_runtime_schema.go" ||
@@ -489,8 +454,8 @@ func separatedServiceContractChange(paths []string) bool {
 }
 
 // integrationInputChange reports non-Go inputs that integration compositions
-// render or execute, which Go import traversal cannot see: the direct Runtime
-// TLS and Envoy Gateway fixtures render deploy/helm/tetral, the Envoy Gateway
+// render or execute, which Go import traversal cannot see: the Envoy Gateway
+// fixtures render deploy/helm/tetral, the Envoy Gateway
 // translation reads the deploy/envoy-gateway prerequisite resources, and every
 // local NATS broker projects its client policy from the NATS release values.
 func integrationInputChange(paths []string) bool {

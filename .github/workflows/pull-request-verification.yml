@@ -100,7 +100,6 @@ jobs:
           group: runtime
           producer: runtime
           artifact-prefix: pr-evidence
-          needs-bun: 'true'
           needs-rust: 'true'
           time-limit-minutes: 11
           go-cache: none
@@ -229,7 +228,6 @@ jobs:
           group: protocol
           producer: protocol
           artifact-prefix: pr-evidence
-          needs-bun: 'true'
           needs-buf: 'true'
           time-limit-minutes: 6
           go-cache: none

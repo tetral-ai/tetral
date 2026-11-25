@@ -25,7 +25,7 @@ func TestBunAuditRetriesOnlyTransportFailures(t *testing.T) {
 		{name: "vulnerability remains red", scenario: "vulnerability", wantSuccess: false, wantRuns: "1"},
 		{name: "persistent outage remains red", scenario: "persistent_transient", wantSuccess: false, wantRuns: "3"},
 		{name: "hung transport remains bounded", scenario: "hung_transport", wantSuccess: false, wantRuns: "3"},
-		{name: "every package audited and earlier findings stay red", scenario: "vulnerability_then_clean", packages: []string{"services/agent-runtime", "services/gateway"}, wantSuccess: false, wantRuns: "2", wantDirectories: []string{"services/agent-runtime", "services/gateway"}},
+		{name: "every package audited and earlier findings stay red", scenario: "vulnerability_then_clean", packages: []string{"internal/ts-observability", "services/gateway"}, wantSuccess: false, wantRuns: "2", wantDirectories: []string{"internal/ts-observability", "services/gateway"}},
 	}
 
 	for _, test := range tests {

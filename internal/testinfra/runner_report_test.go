@@ -143,24 +143,21 @@ func TestCoverageInstallsCrossLanguageDependenciesBeforeGoTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(commands) < 3 {
+	if len(commands) < 2 {
 		t.Fatalf("coverage commands = %v; want dependency setup before tests", commands)
 	}
 	wantInstall := []string{"bun", "install", "--frozen-lockfile"}
-	if commands[0].WorkingDir != "services/agent-runtime" || !slices.Equal(commands[0].Arguments, wantInstall) {
-		t.Fatalf("first coverage command = %v in %q; want Runtime dependency install", commands[0].Arguments, commands[0].WorkingDir)
+	if commands[0].WorkingDir != "services/gateway" || !slices.Equal(commands[0].Arguments, wantInstall) {
+		t.Fatalf("first coverage command = %v in %q; want Gateway dependency install", commands[0].Arguments, commands[0].WorkingDir)
 	}
-	if commands[1].WorkingDir != "services/gateway" || !slices.Equal(commands[1].Arguments, wantInstall) {
-		t.Fatalf("second coverage command = %v in %q; want Gateway dependency install", commands[1].Arguments, commands[1].WorkingDir)
-	}
-	if !slices.Equal(commands[2].Arguments[:2], []string{"go", "test"}) {
-		t.Fatalf("third coverage command = %v; want Go tests after dependency setup", commands[2].Arguments)
+	if !slices.Equal(commands[1].Arguments[:2], []string{"go", "test"}) {
+		t.Fatalf("second coverage command = %v; want Go tests after dependency setup", commands[1].Arguments)
 	}
 
 	// Coverage times are not in the repository, so this checks the package's
 	// summed Race time from the shard weights: lower than a coverage run, and
 	// growing with the package.
-	budget := goTestBudget(t, commands[2].Arguments)
+	budget := goTestBudget(t, commands[1].Arguments)
 	if measured := integrationRaceTotal(t); budget < 2*measured {
 		t.Fatalf("coverage Go budget %s does not leave twofold headroom over the integration package's Race time %s", budget, measured)
 	}
@@ -190,7 +187,7 @@ func TestSecuritySelectionAppliesDependencyAuditPolicy(t *testing.T) {
 	}{
 		{name: "changed unrelated", mode: DependencyAuditChanged, paths: []string{"services/bridge/runtime_delivery.go"}},
 		{name: "changed package manifest", mode: DependencyAuditChanged, paths: []string{"services/gateway/package.json"}, wantAudit: true},
-		{name: "changed lockfile", mode: DependencyAuditChanged, paths: []string{"services/agent-runtime/bun.lock"}, wantAudit: true},
+		{name: "changed lockfile", mode: DependencyAuditChanged, paths: []string{"services/gateway/bun.lock"}, wantAudit: true},
 		{name: "changed audit runner", mode: DependencyAuditChanged, paths: []string{"scripts/run-bun-audit.sh"}, wantAudit: true},
 		{name: "changed audit plumbing", mode: DependencyAuditChanged, paths: []string{"internal/testinfra/runner.go"}, wantAudit: true},
 		{name: "always", mode: DependencyAuditAlways, wantAudit: true},
@@ -205,40 +202,27 @@ func TestSecuritySelectionAppliesDependencyAuditPolicy(t *testing.T) {
 			}
 			var audits [][]string
 			staticChecks := 0
-			runtimeInstalls := 0
 			gatewayInstalls := 0
 			for _, command := range commands {
 				if len(command.Arguments) > 0 && command.Arguments[0] == "./scripts/run-bun-audit.sh" {
 					audits = append(audits, command.Arguments[1:])
 				}
-				if slices.Equal(command.Arguments, []string{"bun", "install", "--frozen-lockfile"}) {
-					switch command.WorkingDir {
-					case "services/agent-runtime":
-						runtimeInstalls++
-					case "services/gateway":
-						gatewayInstalls++
-					}
+				if slices.Equal(command.Arguments, []string{"bun", "install", "--frozen-lockfile"}) && command.WorkingDir == "services/gateway" {
+					gatewayInstalls++
 				}
 				if slices.Equal(command.Arguments[:min(3, len(command.Arguments))], []string{"go", "test", "./integration/static"}) {
 					staticChecks++
 				}
 			}
-			// One audit names both packages, so one package's findings cannot
-			// stop the other package's audit.
 			var wantAudits [][]string
-			wantGatewayInstalls := 0
 			if test.wantAudit {
-				wantAudits = [][]string{{"services/agent-runtime", "services/gateway"}}
-				wantGatewayInstalls = 1
+				wantAudits = [][]string{{"services/gateway"}}
 			}
 			if !slices.EqualFunc(audits, wantAudits, slices.Equal[[]string]) {
 				t.Fatalf("online audits = %v; want %v", audits, wantAudits)
 			}
-			if runtimeInstalls != 1 {
-				t.Fatalf("Runtime installs = %d; want 1 for deterministic boundary checks", runtimeInstalls)
-			}
-			if gatewayInstalls != wantGatewayInstalls {
-				t.Fatalf("Gateway installs = %d; want %d", gatewayInstalls, wantGatewayInstalls)
+			if gatewayInstalls != 1 {
+				t.Fatalf("Gateway installs = %d; want 1 for deterministic boundary checks", gatewayInstalls)
 			}
 			if staticChecks != 1 {
 				t.Fatalf("static security checks = %d; want 1", staticChecks)

@@ -396,37 +396,7 @@ func commandsForSelection(plan Plan, selection Selection, root, outputDir string
 		arguments = append(arguments, packages...)
 		return []commandSpec{{Arguments: arguments, Artifact: "go.jsonl", Kind: "go-json"}}, nil
 	case "runtime":
-		dir := "services/agent-runtime"
-		var unitTests, integrationTests []string
-		for _, file := range selection.Tests {
-			switch {
-			case strings.Contains(file, "/test/unit/"):
-				unitTests = append(unitTests, file)
-			case strings.Contains(file, "/test/integration/"):
-				integrationTests = append(integrationTests, file)
-			default:
-				return nil, fmt.Errorf("runtime test file %q has no execution class", file)
-			}
-		}
-		if len(unitTests) == 0 {
-			return nil, fmt.Errorf("runtime selection contains no unit test files")
-		}
-		commands := []commandSpec{
-			{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: "services/gateway"},
-			{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: dir},
-			{Arguments: []string{"bun", "run", "typecheck"}, WorkingDir: dir},
-			{Arguments: append([]string{"bun", "test", "--reporter=junit", "--reporter-outfile=" + filepath.Join(outputDir, "runtime-junit.xml")}, unitTests...), WorkingDir: dir, Artifact: "runtime-junit.xml", Kind: "junit", RejectSkip: true, ExpectedFiles: unitTests},
-		}
-		if fullEvidencePlan(plan) {
-			if len(integrationTests) == 0 {
-				return nil, fmt.Errorf("full runtime selection contains no integration test files")
-			}
-			commands = append(commands,
-				commandSpec{Arguments: append([]string{"bun", "test", "--reporter=junit", "--reporter-outfile=" + filepath.Join(outputDir, "runtime-integration-junit.xml")}, integrationTests...), WorkingDir: dir, Artifact: "runtime-integration-junit.xml", Kind: "junit", ExpectedFiles: integrationTests},
-				commandSpec{Arguments: []string{"bun", "run", "build"}, WorkingDir: dir},
-			)
-		}
-		commands = append(commands, runtimeRustCommands(outputDir)...)
+		commands := runtimeRustCommands(outputDir)
 		if plan.Profile != ProfileFast {
 			commands = append(commands, commandSpec{Arguments: []string{"./scripts/run-runtime-image-smoke.sh"}})
 		}
@@ -442,7 +412,6 @@ func commandsForSelection(plan Plan, selection Selection, root, outputDir string
 			return nil, err
 		}
 		commands := []commandSpec{
-			{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: "services/agent-runtime"},
 			{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: dir},
 			{Arguments: []string{"bun", "run", "typecheck"}, WorkingDir: dir},
 			{Arguments: append([]string{"bun", "test", "--reporter=junit", "--reporter-outfile=" + filepath.Join(outputDir, "gateway-junit.xml")}, testPaths...), WorkingDir: dir, Artifact: "gateway-junit.xml", Kind: "junit", RejectSkip: true, ExpectedFiles: expected},
@@ -455,7 +424,6 @@ func commandsForSelection(plan Plan, selection Selection, root, outputDir string
 		return []commandSpec{
 			{Arguments: []string{"buf", "lint"}},
 			{Arguments: []string{"go", "test", "./integration/static", "-run", "Test.*BufGenerationFreshness", "-count=1"}},
-			{Arguments: []string{"go", "test", "-race", "-count=1", "./integration/grpcinterop"}},
 		}, nil
 	case "deployment":
 		lock, err := loadEdgeDependencyLock(root)
@@ -475,12 +443,11 @@ func commandsForSelection(plan Plan, selection Selection, root, outputDir string
 		}, nil
 	case "security":
 		commands := []commandSpec{
-			{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: "services/agent-runtime"},
+			{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: "services/gateway"},
 		}
 		if runDependencyAudit(plan, dependencyAuditMode) {
 			commands = append(commands,
-				commandSpec{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: "services/gateway"},
-				commandSpec{Arguments: []string{"./scripts/run-bun-audit.sh", "services/agent-runtime", "services/gateway"}},
+				commandSpec{Arguments: []string{"./scripts/run-bun-audit.sh", "services/gateway"}},
 				commandSpec{Arguments: []string{"cargo", "deny", "--locked", "check"}, WorkingDir: runtimeWorkspace},
 			)
 		}
@@ -495,10 +462,8 @@ func commandsForSelection(plan Plan, selection Selection, root, outputDir string
 		}, nil
 	case "coverage":
 		return []commandSpec{
-			{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: "services/agent-runtime"},
 			{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: "services/gateway"},
 			{Arguments: []string{"go", "test", "-count=1", wholeIntegrationPackageTimeout, "-covermode=atomic", "-coverprofile=" + filepath.Join(outputDir, "go-coverage.out"), "./..."}},
-			{Arguments: []string{"bun", "test", "--coverage", "--coverage-reporter=lcov", "--coverage-dir=" + filepath.Join(outputDir, "runtime-coverage"), "packages/core/test/unit/", "packages/protocol/test/unit/", "packages/runtime-pod/test/unit/"}, WorkingDir: "services/agent-runtime"},
 			{Arguments: []string{"bun", "test", "--coverage", "--coverage-reporter=lcov", "--coverage-dir=" + filepath.Join(outputDir, "gateway-coverage"), "packages/protocol/test/unit/", "packages/lowering/test/", "packages/provider-gateway/test/unit/", "packages/provider-gateway/test/golden/", "packages/mcp-connector/test/unit/"}, WorkingDir: "services/gateway"},
 		}, nil
 	default:
@@ -1117,33 +1082,6 @@ func gatewayTestFiles(root string, profile Profile) ([]string, []Exclusion, erro
 			continue
 		}
 		selected = append(selected, file)
-	}
-	return selected, excluded, nil
-}
-
-func runtimeTestFiles(root string, full bool) ([]string, []Exclusion, error) {
-	all, err := allBunTestFiles(root)
-	if err != nil {
-		return nil, nil, err
-	}
-	var selected []string
-	var excluded []Exclusion
-	for _, file := range all {
-		switch {
-		case strings.Contains(file, "/test/unit/"):
-			selected = append(selected, file)
-		case strings.Contains(file, "/test/integration/"):
-			if full {
-				selected = append(selected, file)
-			} else {
-				excluded = append(excluded, Exclusion{
-					Runnable: file, Capability: "runtime-integration", Disposition: "not-applicable",
-					Reason: "executed by the Full evidence profile",
-				})
-			}
-		default:
-			return nil, nil, fmt.Errorf("runtime test file %q has no evidence disposition", file)
-		}
 	}
 	return selected, excluded, nil
 }
