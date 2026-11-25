@@ -101,7 +101,7 @@ and Helm artifact to install. Until then, build from source:
 
 ```bash
 make build && make test          # build plus fast no-infrastructure evidence
-bun install && bun run build     # services/agent-runtime, services/gateway
+bun install && bun run build     # services/gateway
 ```
 
 Before the first install, follow the

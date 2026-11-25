@@ -606,8 +606,8 @@ enqueues under a trace, leases through the Queue service and checks that the
 Runtime delivery and the attempt record carry the producer's trace ID.
 
 Owner-local unit and PostgreSQL suites are in this directory; real Bridge and
-Runner compositions are in `integration/`. Runtime/Bun and Blob fixtures retain
-their declared dependencies. The command tests enforce schema/capacity failure
+Runner compositions are in `integration/`. Bun and Blob fixtures retain their
+declared dependencies. The command tests enforce schema/capacity failure
 before listeners and clients; Kubernetes lifecycle tests prove watch workers
 join before Stop returns.
 `integration::TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM/job-runner`

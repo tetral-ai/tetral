@@ -30,7 +30,7 @@ is restated here.
 | `services/sandbox` | Provider-backed Sandbox lifecycle, tool execution, and resource projection. |
 | `services/bridge` | Runtime RPC APIs, context loading, declaration and result settlement, attachment reads. |
 | `services/job-runner` | Queue consumption, Runtime placement/delivery, binding-loss recovery and Session cleanup. |
-| `services/agent-runtime` | Hot in-pod TypeScript Runtime Core (agent loop, tools), and the Rust workspace (`Cargo.toml`, `crates/`) that replaces it and whose binary its image ships. |
+| `services/agent-runtime` | Hot in-pod Runtime (agent loop, tools): the Rust workspace (`Cargo.toml`, `crates/`) whose binary its image ships, and the files other services read beside it. |
 | `services/gateway` | Provider lowering and MCP connector packages, deployed as independent workloads. |
 | `services/web-connector` | Independently deployed web search/fetch backend. |
 | `services/event-stream` | Read-only public event list and SSE. |
@@ -53,9 +53,8 @@ its CI runs) runs both; any other change runs Engine's.
 
 Local test prerequisites include Python 3 (`python3` on PATH) and `jq` for the
 release command fixtures, in addition to Go (the version `go.mod` names) and
-Bun (the version each Bun workspace's `packageManager` names, 1.3.14; another
-Bun version fails Runtime tests, and the runner uses the `bun` on PATH without
-checking it), and `rustup` for the CLI and the Runtime's Rust workspace. `make lint` and the runner's `go-static`
+Bun (the version each Bun workspace's `packageManager` names, 1.3.14; the
+runner uses the `bun` on PATH without checking it), and `rustup` for the CLI and the Runtime's Rust workspace. `make lint` and the runner's `go-static`
 group need golangci-lint v2.11.4, deployment evidence needs `helm` (CI uses
 v4.2.0), and the dependencies Affected and Full start run in Docker.
 
@@ -70,8 +69,7 @@ profile. Focused database tests still accept `TETRAL_TEST_DATABASE_URL` as an
 administrative DSN; each test receives a private cloned database and runtime
 role rather than a shared writable schema.
 
-TypeScript (Bun; run inside `services/agent-runtime` or
-`services/gateway` package dirs): `bun install --frozen-lockfile`,
+TypeScript (Bun; run inside the `services/gateway` package dirs): `bun install --frozen-lockfile`,
 `bun run typecheck`, `bun run test`, `bun run build`.
 
 Rust (the Tetral CLI, a Cargo workspace with its own toolchain; run every

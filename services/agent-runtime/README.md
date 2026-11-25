@@ -1,6 +1,6 @@
 # agent-runtime
 
-The runtime's hot half: the TypeScript/Effect process that runs ThreadLoop.
+The runtime's hot half: the process that runs ThreadLoop.
 Everything it holds lives in memory and is disposable by construction —
 durable truth stays in the database behind Bridge, and the pod mutates hot
 state only after the matching Bridge ACK (one named exception: the interrupt
@@ -15,20 +15,13 @@ service-account tokens used for internal gRPC authentication. Because nothing
 here is the source of truth, anything lost with the pod is either rebuilt from
 durable state on the next cold load or settled by Job Runner repair.
 
-The package is three Bun/TypeScript workspaces:
-
-| Workspace | Path | Owns |
-| --- | --- | --- |
-| core | `packages/core` | ThreadLoop, hot-state model, tool system, provider/runtime contracts — no process, no transport |
-| protocol | `packages/protocol` | generated pod and Bridge gRPC types plus shared bound constants |
-| runtime-pod | `packages/runtime-pod` | process entrypoint, gRPC/HTTP servers, Bridge/Gateway clients, TokenReview auth, tool runner |
-
-The process entrypoint is `packages/runtime-pod/src/command.ts`
-(`runRuntimePodCommand`), built to `dist/command.js`. The image
-`ghcr.io/tetral-ai/agent-runtime`, built from `Dockerfile`, ships the binary
-`tetral-agent-runtime` of the Rust workspace beside these packages
-(`Cargo.toml`, `crates/`), which replaces them; the binary does nothing yet.
-Kubernetes manifests live under `k8s/`.
+The image `ghcr.io/tetral-ai/agent-runtime`, built from `Dockerfile`, ships
+the binary `tetral-agent-runtime` of the Rust workspace (`Cargo.toml`,
+`crates/`); the binary does nothing yet. Kubernetes manifests live under
+`k8s/`. The files other services read stand beside the workspace: the
+observability table `observability.json`, the Bridge method policy
+`bridge-method-policy.json`, the shared test vectors under `testdata/` and the
+reviewer's prompt assets under `assets/`.
 
 What a crate of the Rust workspace may reach is what it depends on, so the
 compiler holds the layers:
@@ -45,38 +38,6 @@ compiler holds the layers:
 | `internal/rs-observability` | the Rust observability library | none of the others |
 
 ## States & lifecycle
-
-### Hot-state objects
-
-All hot state lives inside one pod and is recoverable from durable state. The
-named classes below are the current in-pod shape; the binding rules are the
-invariants stated with them.
-
-| Object | Anchor | Holds | Disposability |
-| --- | --- | --- | --- |
-| `SessionEntry` | `session-manager.ts` | `threads: Map<session_thread_id, ThreadEntry>` — a residency map, not a durable parent-child index | rebuilt from Bridge reads over `session_threads` |
-| `ThreadEntry` | `session-manager.ts` | one resident thread with role, status, `ThreadRuntime`, command channel, and `run_slot` | released whole on cleanup — no orphan fibers, timers, or maps survive |
-| `ThreadRunSlot` | `session-manager.ts` | the single-owner run guard (below) | hot memory only; durable truth is `session_events` / `session_messages` / `session_pending_tool_uses` / `session_threads` |
-| `ThreadRuntime` | `thread-loop/thread-runtime.ts` | one thread's binding identity, `ThreadState`, configuration and shared coordinators | recreated when the thread becomes resident; owns no durable truth |
-| `ThreadState` | `thread-loop/thread-state.ts` | canonical `ThreadTurnCheckpoint`, read-only route/input/media views, pending tool work and other reconstructible hot data | rebuilt from durable state on cold start; dispatch is never stored here |
-| `ContextManager` | `context-manager.ts` | one committed message store and an immutable child prefix; ThreadState supplies current-request association and historical eligibility | rebuilt from durable projection; mutates only after the owning operation's durable ACK |
-| `ThreadTurnCheckpoint` | `thread-loop/turn/checkpoint.ts` | canonical durable lifecycle projection for one thread | reconstructed from durable facts; contains no provider write identity or hot dispatch |
-| Turn views | `thread-loop/turn/types.ts`, `thread-loop/turn/checkpoint.ts`, and `ThreadState` | read-only accepted-input, attachment and Tool-route projections consulted with the checkpoint | derived from current hot/durable custody; not an independent lifecycle |
-| Reducer / transition | `thread-loop/turn/reducer.ts` | pure rules producing checkpoint, state, stable next step and an optional one-time dispatch | immutable result of one fact/view cut; owns no I/O or mutable data |
-| `ThreadLoop` | `thread-loop/thread-loop.ts` | sole fact-application and dispatch-execution authority for one thread | captures dispatch on the stack, performs external work, then applies the next durable fact |
-| `RequestContentProcessor` | `accumulator.ts` | completed provider-event validation, reasoning prefix and ordered member submission | created per provider request; committed content belongs to ContextManager and execution registrations belong to ThreadState.activeTools |
-| `ToolJob` / `ToolScheduler` | `tool-scheduler.ts` | per-provider-request coordination over `toolJobs[]` | belongs to the active provider request; reads no database, owns no Bridge |
-| `AutoApprovalReviewerManager` | `approval-reviewer-manager.ts` | reviewer trunk + ephemeral sidecars, transcript feed cursor, last-committed snapshot, target-specific decision memo | disposable hot state on the parent thread; failure fallback requires an ACKed outcome, failed requests reach durable idle before trunk reuse, and uncertain outcomes evict only the addressed execution |
-
-Invariants a replacement must preserve:
-
-1. Request-turn accumulation is scoped to exactly one provider turn and never
-   leaks across turns.
-2. Thread-scoped hot state is fully released with thread cleanup.
-3. A thread serves no inbound command until its cold load — durable context,
-   pending tool waits, background task handles — has completed; no fiber ever
-   observes a half-hydrated entry.
-4. Hot state is not the source of truth.
 
 ### Session infrastructure and Thread execution
 
@@ -103,7 +64,7 @@ The turn data and execution flow for each thread is:
 
 ```text
 durable Events / Messages / Tool facts
-  -> turn/load.ts
+  -> durable turn load
   -> ThreadTurnCheckpoint + read-only views
   -> ThreadState
   -> pure Reducer
@@ -130,91 +91,10 @@ write ID identifies one in-flight idempotent write. A write ID may live in the
 stack-local operation and Bridge receipt, but never in `ContextManager`, the
 checkpoint, provider history, Tool payloads or a later turn.
 
-### `run_slot` — single-owner run guard
-
-At most one owner run exists per thread. Many callers may join that owner.
-Accepted inputs remain in `ThreadState` until their durable custody transition;
-the Reducer decides at a legal boundary whether they can advance the thread.
-
-| Field | Meaning |
-| --- | --- |
-| `run_id` / `owner_fiber` / `scope` / `done_deferred` | the active run, its scope, and the deferred that joined waiters await |
-| `stopping` | interrupt installed; the owner is unwinding |
-| `ThreadState` accepted-input view | ordered accepted custody retained until a durable commit, parked custody, or terminal rejection/stale result |
-
-| Event | Idle thread | Active, `stopping = false` | Active, `stopping = true` |
-| --- | --- | --- | --- |
-| `resume` | mark the resident Thread idle and receivable; later input starts work | reject as busy | reject as busy |
-| accepted input | install the input and start one run only when its derived next step is active | install the input; the current run observes it at a legal transition boundary | install the input behind the interrupt fence |
-| `interrupt` | mark accepted, start no provider request | `stopping = true`, interrupt owner, close scopes | already stopping |
-| owner exits clean | — | clear the old slot, derive the latest transition, and start at most one successor for an active next step | clear the old slot after finalizers, then apply the same reducer rule |
-
-A successful `FinishIdle(end_turn)` ends the run even when input is queued; the
-follow-up run for queued work is the next run. Intra-turn retries — reschedule,
-overflow, compaction — stay inside the run. Cancelling a joined waiter never
-cancels the owner. Different threads run concurrently while each thread stays
-single-owner.
-
-`FinishIdle(end_turn)` closes the Request/Run that authored the durable
-closeout. Its validity comes from that exact owner and its committed Request
-End, not from the action currently derived after later input arrives. Applying
-the closeout removes only the old execution owner; queued input remains owned
-by the successor run.
-
-### The ThreadRun loop
-
-One fixed algorithm per run freezes and commits a finite input cut, then drives
-the durable Thread-turn transition. Hot context changes only after the matching
-ACK. Compaction, approval, reviewer, retry, interrupt and failure are typed
-next steps around the six states rather than extra top-level states.
-
-Approval waits are selected from the current committed Tool routes, not the
-stream's earlier approval observations. A confirmation committed before Request
-End dispatches its named allow or deny settlement in the same run. A confirmation
-committed while `FinishIdle(requires_action)` awaits its ACK remains actionable
-after that frozen closeout commits; the existing route coordinator resumes it
-under the newly opened execution owner. Still-undecided members remain passive
-and do not start a successor provider request.
-
-| Loop state | Owner | Durable boundary |
-| --- | --- | --- |
-| `idle` | ThreadRun owner fiber | `CommitInputs` installs pending context; the Reducer decides when that context authorizes Request Start |
-| `ready_to_request` | ThreadRun owner fiber | pure hot decision point |
-| `request_open` | provider-request scope | Tool Use ACKs and then `WriteRequestEnd` ACK |
-| `request_sealed` | ThreadRun owner fiber | the committed Request End directly selects retry, Tool settlement, compaction, reviewer completion or closeout |
-| `waiting_for_tool_results` | provider-request tool-fiber set or durable pending routes | every named terminal Tool Result ACK |
-| `ready_to_finish` | ThreadRun owner fiber | `FinishIdle` ACK gates local idle |
-
-The Thread-turn state is an internal typed contract, never a public status enum.
-Cold reconstruction consumes the same durable facts that ACK application uses:
-Message sequence defines pending user-side input, Request and Tool Events define
-the active request, and internal repairs carry one direct repair identity. It
-never compares Message and Event sequence coordinate systems or reconstructs a
-Message mutation history. The Reducer selects the stable next step from the
-checkpoint and separately owned read-only views. Only the exact fact transition
-that first hands external work to ThreadLoop can also emit a dispatch; duplicate
-fact replay and later ordinary input cannot reacquire it.
-A normal run exit settles its scope exactly once through its owning durable
-operation. Cooperative process replacement instead returns `checkpoint_yield`:
-the current provider step seals its Request End and accepted work remains under
-its original durable IDs. Yield does not fabricate idle, interrupt, completion,
-or a successor wake. Bridge atomically releases the exact binding and creates
-one recoverable handoff descriptor per resident Thread; the Queue and Runner
-then install the continuation under a new process and binding.
-
-A Session checkpoint covers every resident Thread, run, admitted tool,
-reviewer dependency, and control command. An admitted reviewer may complete
-only its captured parent step. Expiry cancels and joins both parent and reviewer,
-then commits failed closeout before release. Accepted Sandbox execution and
-approval waits can discard their local waiter while their durable owner remains
-live. Provider, MCP, and Web calls with unknown external outcomes cannot be
-transferred by retrying the tool. A rejected checkpoint retains custody for
-binding-loss recovery; it never reports successful handoff.
-
 ### Durable-ACK gates
 
 Durable ACKs gate every hot-state mutation; Bridge calls that gate durable
-state are awaited Effects, never detached background work.
+state are awaited, never detached background work.
 
 | RPC | Hot mutation it gates |
 | --- | --- |
@@ -251,13 +131,6 @@ semantics. If a completed `ThreadRunSlot` is still retained as a custody fence,
 the matching settlement releases that exact slot before starting the successor;
 an active or replaced slot is never displaced by the wake.
 
-`Effect` is the shape of every operation with I/O, failure, or cancellation.
-`Fiber` exists only for owned lifetimes — the ThreadRun owner, the provider
-stream fiber, and the per-turn tool-fiber set — each inside a `Scope` whose
-finalizers close streams, tools, and hot waiters on interrupt or release.
-`Deferred` is hot coordination only: durable waits (approvals, background tasks,
-child state) live in database rows; hot waiters are disposable accelerators.
-
 ### Compaction
 
 The proactive trigger runs at the request boundary, before assembly: compact
@@ -291,12 +164,8 @@ Runtime never speaks a provider dialect. It assembles a provider-neutral
 `ProviderRequest` and consumes a normalized `ProviderStreamEvent` stream;
 Gateway owns all provider lowering and credential injection.
 
-- Interface: `GatewayClient.streamProviderRequest` in `core/src/llm/llm-service.ts`,
-  implemented by `RuntimePodGatewayClient` (`runtime-pod/src/gateway-client.ts`)
-  over `ProviderGatewayService`. The request is built by
-  `core/src/thread-loop/provider-request.ts`; the provider error codes are in
-  `core/src/contracts/provider.ts`; stream validation and normalization
-  (`validateProviderStreamEvent`, consumed in `llm-service.ts`) reject any
+- Interface: the Runtime's Gateway client streams one provider request over
+  `ProviderGatewayService`; stream validation and normalization reject any
   malformed or misidentified `ProviderStreamEvent`.
 - Gateway resource failures preserve `provider_stream_limit_exceeded`, status
   and message through normalization. They are fatal and nonretryable; existing
@@ -360,8 +229,7 @@ Invariants a replacement must preserve:
   proposal, so pod loss cannot reset the budget.
 - The reviewer model and provider credentials are platform-owned; Gateway injects
   credentials but never chooses or replaces the model.
-- Media attachments obey `MaxProviderRequestAttachments` = 32
-  (`core/src/thread-loop/thread-state.ts`). Runtime admits at most that many
+- Media attachments obey `MaxProviderRequestAttachments` = 32. Runtime admits at most that many
   attachments into a pending request ride; it does not synthesize model-only
   advisory messages for attachments outside the ride.
 - File-backed attachment consumption is declared by exact source Event/file
@@ -371,25 +239,13 @@ Invariants a replacement must preserve:
   successful Request End. Attachments admitted during an active ride wait for
   the next request.
 
-Conformance tests: `core/test/unit/llm-service.test.ts`,
-`core/test/unit/thread-loop/provider-request.test.ts`,
-`runtime-pod/test/unit/gateway-client.test.ts`.
-
 ### Tool route table
 
 Which builtin tools exist is decided by the session's pinned toolset family —
 exactly one family (`claude` or `gpt`), delivered cold with the runtime config,
 materialized family-exact, failing closed rather than falling back to any full
 catalog. The required platform tool `memory` stays installed regardless of
-config. Materialization, gating, scheduling, and dispatch are separate stages
-with separate anchors.
-
-| Stage | Anchor |
-| --- | --- |
-| materialization (`ToolEntry`: definition / route / formatter) | `core/src/tools/tool-catalog.ts` |
-| availability vs approval (`evaluateToolGate` → `ToolGateDecision`) | `core/src/tools/tool-gate.ts` |
-| per-turn scheduling (`ToolScheduler`, `runPolicy`) | `core/src/tools/tool-scheduler.ts` |
-| route dispatch (`RuntimePodToolRunner`) | `runtime-pod/src/tool-runner.ts` |
+config. Materialization, gating, scheduling, and dispatch are separate stages.
 
 `ToolRoute` (execution-only, never provider-visible):
 
@@ -433,12 +289,9 @@ Invariants a replacement must preserve:
 - Route kind is execution-only and never provider-visible.
 - Family materialization fails closed; there is no full-catalog fallback and no
   hot family transition; `memory` is always installed.
-- The per-family builtin tool-NAME set is a closed set, pinned by the
-  `ClaudeFamilyToolNames` / `GPTFamilyToolNames` `as const` tuples in
-  `core/src/tools/tool-catalog.ts` (unioned into `FamilyToolNames`). A new
-  capability that is not family-specific must be platform-owned and
+- The per-family builtin tool-NAME set is a closed set. A new capability that is not family-specific must be platform-owned and
   family-independent (as `memory`, `web`, and the subagent tools are), not
-  appended to a family list. Extending a family tuple is a code change to a
+  appended to a family list. Extending a family's set is a code change to a
   compatibility surface.
 - `runPolicy`: `exclusive` jobs with the same `conflictKey` serialize (same-path
   `Write`/`Edit`/`apply_patch`; `write_stdin` by `task_id`; `memory`
@@ -459,22 +312,17 @@ Invariants a replacement must preserve:
   sandbox through command teardown (foreground) or Bridge `CancelCommand`
   (background task), never a bare fiber interrupt.
 
-Conformance tests: `core/test/unit/tool-system.test.ts`,
-`runtime-pod/test/unit/tool-runner.test.ts`.
-
 ### Sub-agent host
 
 Sub-agent tools use the same ThreadLoop under child thread ids. There is no
 specialized sub-agent loop and no reviewer-only model-call path. The parent
 thread sees tool use/result; child work stays child-thread-local.
 
-- Interface: the `subagent` route operations dispatch in `tool-runner.ts`; child
-  threads are created through Bridge `CreateSubagentThread`; Runtime declares
+- Interface: child threads are created through Bridge `CreateSubagentThread`; Runtime declares
   the normalized child metadata and bounded initial prompt once, interprets
   public `fork_turns`, and sends the exact ordered durable parent Message
   references. Bridge validates and snapshots only those references while
-  committing initial custody atomically; turn partitioning is
-  `core/src/runtime/conversation-turns.ts`.
+  committing initial custody atomically.
 - Lifecycle: `spawn_agent` commits the durable child row, immutable context
   prefix, initial sent/received Events, target Inbox/Queue custody, and one
   replay receipt directly from its live durable Tool Use, before the parent
@@ -518,10 +366,6 @@ Invariants a replacement must preserve:
   resident hot state. `resume_agent` validates a quiescent closed checkpoint
   before reactivation; terminal rows are never installed into hot state.
 
-Conformance tests: `core/test/unit/session-manager.test.ts`,
-`core/test/unit/conversation-turns.test.ts`,
-`core/test/unit/tool-system.test.ts`.
-
 ### Command boundary
 
 The deployed control caller is `tetral-system/job-runner`; Bridge and the tool
@@ -529,9 +373,7 @@ connectors have no control authority. Every inbound method-specific request must
 non-empty current binding id and a non-zero binding generation, and authenticate
 through TokenReview to the closed RPC set; a mismatch is a retryable rejection,
 never a processed command. The Runtime Pod does not accept or echo Pod
-namespace, name, or IP as command payload. Anchors:
-`runtime-pod/src/command.ts` (dispatch), `runtime-pod/src/runtime-service.ts`
-(scope binding), `runtime-pod/src/auth.ts` (TokenReview). The pod queries no
+namespace, name, or IP as command payload. The pod queries no
 database, calls no sandbox provider, terminates no public HTTP, and holds no
 secret material.
 
@@ -592,8 +434,8 @@ and `TETRAL_RUNTIME_PROXY_JOIN_TIMEOUT_MS`. The register/report RPC controls are
 report timeout must be shorter than interval, which must be shorter than
 freshness. Session capacity defaults to 256 and concurrent tools to eight.
 
-The exhaustive method policy in `runtime-pod/src/bridge-policy.ts` owns actual
-unary deadlines: reads 30 seconds, durable waits 35 seconds, ordinary writes
+The exhaustive method policy in `bridge-method-policy.json` owns actual unary
+deadlines: reads 30 seconds, durable waits 35 seconds, ordinary writes
 three seconds, registration/release five seconds, and reports one second.
 `WriteEvent` alone scales with its encoded request: three seconds plus two
 seconds per MiB, at most 30 seconds, or the configured base if that is larger.
@@ -673,64 +515,15 @@ and is handed back through the same durable input identity. Queue ordering retai
 that input ahead of a handoff wake. The fixture drives those existing owners without
 manual acknowledgement or extra input to trigger the original continuation.
 
-## Testing guide
-
-Run from the package root:
-
-```sh
-bun run typecheck
-bun test               # core + protocol + runtime-pod unit suites, with coverage
-bun run test:integration   # runtime-pod/test/integration against fakes and gRPC harnesses
-```
-
-| Suite | Proves |
-| --- | --- |
-| `core/test/unit/session-manager.test.ts` | `run_slot` single-owner, `wake` coalescing, idle-only resume, interrupt/stop fences, concurrent distinct threads, sub-agent delivery and lifecycle, cold load of durable context, pending waits, and background handles |
-| `core/test/unit/thread-loop/thread-loop.test.ts` | ThreadLoop coordination and recoverable ThreadState behavior |
-| `core/test/unit/thread-loop/thread-turn-load.test.ts`, `thread-turn-transition.test.ts` | durable turn reconstruction and the closed transition table |
-| `core/test/unit/thread-loop/tool-execution.test.ts`, `closeout.test.ts` | post-ACK tool execution, continuation, interruption, and settlement |
-| `core/test/unit/thread-loop/compaction.test.ts` | proactive and reactive compaction lifecycle |
-| `integration/content_compaction_cycles_test.go` (repository root) | three actual SDK compaction/eviction cycles plus cold provider-context recovery; fixed external usage triggers the normal model threshold after bootstrap history exceeds the retained recent window, and fixed summaries verify exact committed checkpoints |
-| `core/test/unit/thread-loop/provider-request.test.ts` | system-segment composition, tool-definition-only requests, attachment inclusion |
-| `core/test/unit/llm-service.test.ts` | provider-stream ordering/identity validation and normalization |
-| `core/test/unit/request-content-processor.test.ts` | completed member ordering, exact ACK application, reasoning prefixes, pressure and ownership release |
-| `core/test/unit/session-event-writer.test.ts`, `runtime-context-projection.test.ts` | `WriteEvent` projection whitelist and hot-state updates after ACK |
-| `core/test/unit/turn-retry-budget.test.ts` | provider and compaction reschedule budgets |
-| `core/test/unit/tool-system.test.ts` | `evaluateToolGate` decisions, `runPolicy` serialization/parallelism, invalid-tool repair, approval routing |
-| `core/test/unit/approval-reviewer-manager.test.ts` | reviewer trunk/sidecar selection, cursor and snapshot succession, decision memo |
-| `core/test/unit/conversation-turns.test.ts` | `fork_turns` turn partitioning |
-| `runtime-pod/test/unit/static-boundaries.test.ts` | import and dependency boundaries and the source conventions of the workspace, read through the TypeScript parser |
-| `runtime-pod/test/unit/command.test.ts`, `runtime-service.test.ts` | method-specific ingress validation and scope binding |
-| `runtime-pod/test/unit/auth.test.ts` | TokenReview identity and the closed command set |
-| `runtime-pod/test/unit/gateway-client.test.ts` | the Gateway provider-stream client |
-| `runtime-pod/test/unit/tool-runner.test.ts` | route dispatch across sandbox / gateway / bridge / subagent |
-| `runtime-pod/test/unit/bridge-client.test.ts`, `bridge-policy.test.ts`, `core-writer-policy.test.ts` | Bridge clients/input committers, the exhaustive method policy and the encoded size behind each `WriteEvent` deadline, parsed method policy through actual Core assembly, bounded attempts and independent failed-run observation |
-| `integration/content_transport_limits_test.go` (repository root) | the largest legal `agent.message` commits through the actual Runtime writer, 64 MiB gRPC channel and PostgreSQL Bridge store under the production `WriteEvent` deadline |
-| `integration/mcp_runtime_manifest_delivery_test.go` (repository root) | actual SDK notification → Bridge manifest generation → Queue lease → Job Runner → Runtime catalog application, busy rejection and same-job retry, duplicate/stale commands, next Core provider request, and replacement Bridge cold load after both Connector owners close |
-| `integration/replica_runtime_handoff_test.go` (repository root) | real-process checkpoint, reviewer and fault continuation, exact durable custody/context, binding races and joined exit |
-| `runtime-pod/test/integration/app.test.ts` | full process wiring |
-| `runtime-pod/test/integration/provider-request-capacity.test.ts` | maximum-context provider requests fit the protocol request bound with 20% headroom; the Gateway client sends a request at the bound and refuses one past it |
-| `runtime-pod/test/integration/complete-event-transport.test.ts` | the Gateway client and LLM service over a stand-in Gateway: complete-content validation, the stream-event bound, and the Gateway's pinned stream-event vectors |
-| `protocol/test/unit/bounds.test.ts` | shared bound constants |
-
-Production dependency factories never return fake, mock, or fallback clients;
-tests inject fakes at the smallest useful boundary (network, time, ids,
-storage).
-
-If a PR changes the `run_slot` law, the loop algorithm, the request-turn
-lifecycle, the compaction trigger or cycle, the tool family/gate/route rules,
-the sub-agent delivery contract, or the command-validation surface in this
-folder, it updates the matching section here.
-
 ## Process diagnostics
 
-The Runtime command uses the shared
-[TypeScript diagnostic contract](../../internal/ts-observability/README.md).
+The Runtime command records by the shared
+[Rust diagnostic library](../../internal/rs-observability/README.md).
 Diagnostic level, record byte ceiling, summary interval, burst, trace sample
 ratio, slow-statement threshold and OTLP endpoint controls are read once at
 startup. The default level is Info. The Runtime pod declares the events,
-operations and metric families it records in
-`packages/runtime-pod/observability.json`; its logger refuses any other event.
+operations and metric families it records in `observability.json`; its logger
+refuses any other event.
 
 The process records one `service_pod` cold start: `dependencies` ends once the
 Runtime, Runtime Core, gRPC listener and TokenReview client are ready, and
@@ -738,10 +531,7 @@ Runtime, Runtime Core, gRPC listener and TokenReview client are ready, and
 ends it as `startup_error`. The command server continues the caller's trace
 from `traceparent` metadata, and every client to Bridge, Provider Gateway,
 MCP Connector and the Web service writes it; calls to model providers carry no
-trace context. `@tetral/ts-observability/effect` provides `ObservabilityLive`,
-the Effect layer that turns Effect logs and spans into the same records and
-spans; no Runtime program provides it yet, so Runtime Core's Effect logs are
-not among the records. Existing safe admission,
+trace context. Existing safe admission,
 provider transport, reviewer, closeout and committed-settlement builders retain
 bounded operator classifications and identities. Stream backpressure and
 asynchronous stderr failures appear through the existing HTTP metrics endpoint.
@@ -817,8 +607,8 @@ none waits) and `runtimepod_tools_queue_wait_seconds`, with the long-operation
 buckets, observes each call's wait from queued to holding a permit. The limit
 is per Session, so the point has no limit gauge, and it refuses nothing, so it
 has no rejection counter. Waits are timed on the metrics registry's own
-monotonic clock; each call's queue time, or that it runs, lives in one Effect
-`Ref` that only these series read and that controls no tool call.
+monotonic clock; each call's queue time, or that it runs, lives in one value
+that only these series read and that controls no tool call.
 
 The metrics port also serves `GET /metrics/placement`, in the same text format,
 with only the six series Job Runner reads to place a Session:

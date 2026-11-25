@@ -146,12 +146,11 @@ Bridge, Job Runner and their shared Runtime configuration, MCP manifest and
 durable-control packages form one verification boundary. Affected selection
 includes both Go owners, cross-service integration tests and Runtime/Gateway
 consumers; Go imports alone cannot describe their RPC and Bun test dependencies.
-Content lifecycle changes include the Runtime context and client adapters,
-Gateway assembly and transport, Bridge declarations and context loading, and
-the `integration/content_*` tests and the content-lifecycle drivers under the
-Runtime pod and Provider Gateway `test/fixtures/` directories.
-Each selects the durable Go compositions and both TypeScript consumers, even
-when the changed fixture has no Go import edge.
+Content lifecycle changes include Gateway assembly and transport, Bridge
+declarations and context loading, and the `integration/content_*` tests and
+the content-lifecycle driver under the Provider Gateway `test/fixtures/`
+directory. Each selects the durable Go compositions and the Runtime and
+Gateway groups, even when the changed fixture has no Go import edge.
 Service-owned `k8s/` changes select deployment evidence, including the raw
 manifest invariants, Helm rendering tests and Helm lint. Deployment evidence
 also runs the tests of the nested `integration/envoy-gateway-secret-helper`
@@ -269,8 +268,7 @@ profiles are the pre-submission contract.
 
 ### The Runtime's Rust workspace
 
-The group `runtime` runs the TypeScript Runtime's commands and then, in
-`services/agent-runtime`, `cargo fmt --check`, `cargo clippy --locked
+The group `runtime` runs, in `services/agent-runtime`, `cargo fmt --check`, `cargo clippy --locked
 --all-targets -- -D warnings`, `cargo nextest list --locked` and `cargo
 nextest run --locked --profile ci`. The profile `ci` of
 `.config/nextest.toml` writes a JUnit report, which the runner keeps as
@@ -566,7 +564,7 @@ The readable CI topology is:
   each week; daily compatibility and repository-health checks; a separate
   daily **Dependency Advisories** job for the online dependency audits, so a
   new advisory and a compatibility regression fail different jobs; and daily
-  ordinary Go, Runtime, and Gateway coverage as a separate report-only
+  ordinary Go and Gateway coverage as a separate report-only
   artifact. A manual dispatch runs all of them, and the CI health
   job reports on each run after its other jobs finish. A later pass is
   recorded but never erases the first failure.
@@ -714,9 +712,9 @@ run them when a `package.json`, a `bun.lock`, the Runtime's `Cargo.lock`, a
 changes. The main-branch workflow does not repeat
 the same remote query after merge; Scheduled Verification's daily Dependency
 Advisories job catches advisories published after the dependency graph was
-accepted. One audit covers the Runtime and Gateway packages and prints every
-package's findings before it fails, so one package's advisories cannot hide
-another's. Secret, redaction, import, and boundary checks remain part of normal
+accepted. The Bun audit covers the Gateway workspace; the script prints every
+named package's findings before it fails, so one package's advisories cannot
+hide another's. Secret, redaction, import, and boundary checks remain part of normal
 repository evidence at every layer, including the dependency setup they
 require.
 

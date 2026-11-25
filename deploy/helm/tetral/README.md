@@ -436,8 +436,8 @@ parent deadline still wins.
 
 The default `transport.profile=standard-routed` exposes Runtime directly to
 Runner on plaintext 19090, excluding exactly that port from mesh capture.
-Hardened mode exposes TLS 19443 through the Runtime proxy and leaves Bun's
-business listener only on 127.0.0.1:9090. It excludes exactly 19443 from capture,
+Hardened mode exposes TLS 19443 through the Runtime proxy and leaves the
+Runtime's business listener only on 127.0.0.1:9090. It excludes exactly 19443 from capture,
 requires TLS 1.3, full certificate verification and exact Runner/Runtime URI
 SANs, and disables session resumption. The rendered filter adds one inbound
 listener and one static single-loopback cluster. Runtime server leaf/private
