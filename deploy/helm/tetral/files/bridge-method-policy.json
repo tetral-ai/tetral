@@ -156,12 +156,6 @@
     "kind": "fixed"
   },
   {
-    "method": "RunMemory",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/RunMemory",
-    "timeoutMs": 35000,
-    "kind": "fixed"
-  },
-  {
     "method": "ResolveTransientAttachment",
     "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveTransientAttachment",
     "timeoutMs": null,
@@ -170,18 +164,6 @@
   {
     "method": "ResolveAttachment",
     "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveAttachment",
-    "timeoutMs": null,
-    "kind": "remaining_provider_budget"
-  },
-  {
-    "method": "ResolveFileAttachmentMetadata",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveFileAttachmentMetadata",
-    "timeoutMs": null,
-    "kind": "remaining_provider_budget"
-  },
-  {
-    "method": "ReadFileAttachmentChunk",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadFileAttachmentChunk",
     "timeoutMs": null,
     "kind": "remaining_provider_budget"
   },

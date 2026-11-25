@@ -115,8 +115,6 @@ spec:
               value: dns:///web-connector.tetral-system.svc.cluster.local:9092
             - name: TETRAL_RUNTIME_APPROVAL_REVIEWER_MODEL
               value: deepseek/deepseek-v4-pro
-            - name: TETRAL_RUNTIME_SKILL_GUIDANCE_DESCRIPTION_BUDGET_BYTES
-              value: "32768"
             - name: TETRAL_RUNTIME_PROVIDER_STREAM_TIMEOUT_MS
               value: "1800000"
             - name: KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH

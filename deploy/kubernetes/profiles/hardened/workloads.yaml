@@ -1993,8 +1993,6 @@ spec:
               value: dns:///web-connector.tetral-system.svc.cluster.local:9092
             - name: TETRAL_RUNTIME_APPROVAL_REVIEWER_MODEL
               value: deepseek/deepseek-v4-pro
-            - name: TETRAL_RUNTIME_SKILL_GUIDANCE_DESCRIPTION_BUDGET_BYTES
-              value: "32768"
             - name: TETRAL_RUNTIME_PROVIDER_STREAM_TIMEOUT_MS
               value: "1800000"
             - name: KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH
@@ -5438,25 +5436,6 @@ spec:
             port:
               number: 9090
           weight: 100
-    - name: runmemory
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/RunMemory"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
     - name: resolvetransientattachment
       match:
         - port: 9090
@@ -5484,44 +5463,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveAttachment"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: resolvefileattachmentmetadata
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveFileAttachmentMetadata"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: readfileattachmentchunk
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadFileAttachmentChunk"
       # The application descriptor owns configurable per-method deadlines.
       # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
@@ -6215,25 +6156,6 @@ spec:
             port:
               number: 9090
           weight: 100
-    - name: runmemory
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/RunMemory"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
     - name: resolvetransientattachment
       match:
         - port: 9090
@@ -6261,44 +6183,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveAttachment"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: resolvefileattachmentmetadata
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveFileAttachmentMetadata"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: readfileattachmentchunk
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadFileAttachmentChunk"
       # The application descriptor owns configurable per-method deadlines.
       # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
@@ -7017,25 +6901,6 @@ spec:
             port:
               number: 9090
           weight: 100
-    - name: runmemory
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/RunMemory"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
     - name: resolvetransientattachment
       match:
         - port: 9090
@@ -7063,44 +6928,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveAttachment"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: resolvefileattachmentmetadata
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveFileAttachmentMetadata"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: readfileattachmentchunk
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadFileAttachmentChunk"
       # The application descriptor owns configurable per-method deadlines.
       # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
