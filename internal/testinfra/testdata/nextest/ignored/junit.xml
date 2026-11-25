@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="1" skipped="0" failures="0" errors="0" uuid="adf95c60-69cf-4790-9b6e-83d3cfa2f263" timestamp="2026-11-25T11:35:45.104+00:00" time="0.002">
+    <testsuite name="fixture-passing::passing" tests="1" skipped="0" errors="0" failures="0">
+        <testcase name="passes" classname="fixture-passing::passing" timestamp="2026-11-25T11:35:45.104+00:00" time="0.002"/>
+    </testsuite>
+</testsuites>

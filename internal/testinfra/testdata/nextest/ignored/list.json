@@ -1,0 +1,113 @@
+{
+  "rust-build-meta": {
+    "target-directory": "/workspace/target",
+    "build-directory": "/workspace/target",
+    "base-output-directories": [
+      "debug"
+    ],
+    "non-test-binaries": {},
+    "build-script-out-dirs": {},
+    "build-script-info": {},
+    "linked-paths": [],
+    "platforms": {
+      "host": {
+        "platform": {
+          "triple": "x86_64-unknown-linux-gnu",
+          "target-features": "unknown"
+        },
+        "libdir": {
+          "status": "available",
+          "path": "/rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/lib"
+        }
+      },
+      "targets": []
+    },
+    "target-platforms": [
+      {
+        "triple": "x86_64-unknown-linux-gnu",
+        "target-features": "unknown"
+      }
+    ],
+    "target-platform": null
+  },
+  "test-count": 2,
+  "rust-suites": {
+    "fixture-empty": {
+      "package-name": "fixture-empty",
+      "binary-id": "fixture-empty",
+      "binary-name": "fixture_empty",
+      "package-id": "path+file:///workspace/empty#fixture-empty@0.1.0",
+      "kind": "lib",
+      "binary-path": "/workspace/target/debug/build/fixture-empty/c8fd61300dcfe9dd/out/fixture_empty-c8fd61300dcfe9dd",
+      "build-platform": "target",
+      "cwd": "/workspace/empty",
+      "status": "listed",
+      "testcases": {}
+    },
+    "fixture-ignored": {
+      "package-name": "fixture-ignored",
+      "binary-id": "fixture-ignored",
+      "binary-name": "fixture_ignored",
+      "package-id": "path+file:///workspace/ignored#fixture-ignored@0.1.0",
+      "kind": "lib",
+      "binary-path": "/workspace/target/debug/build/fixture-ignored/b90d5129a2977892/out/fixture_ignored-b90d5129a2977892",
+      "build-platform": "target",
+      "cwd": "/workspace/ignored",
+      "status": "listed",
+      "testcases": {}
+    },
+    "fixture-ignored::only_ignored": {
+      "package-name": "fixture-ignored",
+      "binary-id": "fixture-ignored::only_ignored",
+      "binary-name": "only_ignored",
+      "package-id": "path+file:///workspace/ignored#fixture-ignored@0.1.0",
+      "kind": "test",
+      "binary-path": "/workspace/target/debug/build/fixture-ignored/782fa5e4e9d604de/out/only_ignored-782fa5e4e9d604de",
+      "build-platform": "target",
+      "cwd": "/workspace/ignored",
+      "status": "listed",
+      "testcases": {
+        "would_fail_if_run": {
+          "kind": "test",
+          "ignored": true,
+          "filter-match": {
+            "status": "mismatch",
+            "reason": "ignored"
+          }
+        }
+      }
+    },
+    "fixture-passing": {
+      "package-name": "fixture-passing",
+      "binary-id": "fixture-passing",
+      "binary-name": "fixture_passing",
+      "package-id": "path+file:///workspace/passing#fixture-passing@0.1.0",
+      "kind": "lib",
+      "binary-path": "/workspace/target/debug/build/fixture-passing/3e69b53635d8fe96/out/fixture_passing-3e69b53635d8fe96",
+      "build-platform": "target",
+      "cwd": "/workspace/passing",
+      "status": "listed",
+      "testcases": {}
+    },
+    "fixture-passing::passing": {
+      "package-name": "fixture-passing",
+      "binary-id": "fixture-passing::passing",
+      "binary-name": "passing",
+      "package-id": "path+file:///workspace/passing#fixture-passing@0.1.0",
+      "kind": "test",
+      "binary-path": "/workspace/target/debug/build/fixture-passing/74b9197102095e78/out/passing-74b9197102095e78",
+      "build-platform": "target",
+      "cwd": "/workspace/passing",
+      "status": "listed",
+      "testcases": {
+        "passes": {
+          "kind": "test",
+          "ignored": false,
+          "filter-match": {
+            "status": "matches"
+          }
+        }
+      }
+    }
+  }
+}

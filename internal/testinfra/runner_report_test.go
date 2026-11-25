@@ -850,24 +850,29 @@ func TestFailedRunKeepsTheLogsOfContainersItsEndedTestsLeft(t *testing.T) {
 }
 
 func TestRuntimeRustStepAcceptsOnlyAReportOfEveryListedTest(t *testing.T) {
-	list := `{"rust-suites":{"tetral-runtime-testkit::clock":{"testcases":{"paused":{"ignored":false},"real":{"ignored":false},"slow":{"ignored":true}}},"tetral-runtime-kernel":{"testcases":{"spawn":{"ignored":false}}}}}`
+	list := `{"rust-suites":{"tetral-runtime-testkit::clock":{"testcases":{"paused":{"ignored":false},"real":{"ignored":false}}},"tetral-runtime-kernel":{"testcases":{"spawn":{"ignored":false}}}}}`
 	clock := `<testsuite name="tetral-runtime-testkit::clock" tests="2"><testcase name="paused"/><testcase name="real"/></testsuite>`
 	kernel := `<testsuite name="tetral-runtime-kernel" tests="1"><testcase name="spawn"/></testsuite>`
 	for _, tc := range []struct {
-		name, suites string
-		wantStatus   string
-		wantFailure  string
+		name, list, suites string
+		wantStatus         string
+		wantFailure        string
 	}{
 		{name: "a report of every listed test passes", suites: clock + kernel, wantStatus: "pass"},
 		{name: "a report lacking one test binary fails", suites: clock, wantStatus: "apparatus-failed", wantFailure: "tetral-runtime-kernel spawn"},
 		{name: "a report lacking one test of a binary fails", suites: `<testsuite name="tetral-runtime-testkit::clock" tests="1"><testcase name="paused"/></testsuite>` + kernel, wantStatus: "apparatus-failed", wantFailure: "tetral-runtime-testkit::clock real"},
 		{name: "a failing test fails", suites: clock + `<testsuite name="tetral-runtime-kernel" tests="1"><testcase name="spawn"><failure message="boom"/></testcase></testsuite>`, wantStatus: "fail", wantFailure: "tetral-runtime-kernel spawn"},
 		{name: "a skipped test fails", suites: clock + `<testsuite name="tetral-runtime-kernel" tests="1"><testcase name="spawn"><skipped/></testcase></testsuite>`, wantStatus: "fail", wantFailure: "tetral-runtime-kernel spawn"},
+		{name: "a listed test that is ignored fails", list: strings.Replace(list, `"spawn":{"ignored":false}`, `"spawn":{"ignored":true}`, 1), suites: clock, wantStatus: "fail", wantFailure: "tetral-runtime-kernel spawn"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, output := t.TempDir(), t.TempDir()
 			listPath := filepath.Join(output, runtimeTestListArtifact)
-			writeReport(t, listPath, list)
+			listed := list
+			if tc.list != "" {
+				listed = tc.list
+			}
+			writeReport(t, listPath, listed)
 			source := filepath.Join(root, runtimeWorkspace, "target", "nextest", "ci", "junit.xml")
 			if err := os.MkdirAll(filepath.Join(root, runtimeWorkspace), 0o700); err != nil {
 				t.Fatal(err)
@@ -887,6 +892,29 @@ func TestRuntimeRustStepAcceptsOnlyAReportOfEveryListedTest(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(output, runtimeTestReportArtifact)); err != nil {
 				t.Fatalf("the Rust JUnit report was not kept as evidence: %v", err)
+			}
+		})
+	}
+}
+
+func TestRuntimeRustReportNamesEachListedTestThatDidNotRun(t *testing.T) {
+	for _, tc := range []struct {
+		fixture     string
+		wantFailure string
+		wantErr     string
+	}{
+		{fixture: "complete"},
+		{fixture: "ignored", wantFailure: "fixture-ignored::only_ignored would_fail_if_run", wantErr: "unexpected Rust test skip"},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			directory := filepath.Join("testdata", "nextest", tc.fixture)
+			failure, err := inspectNextestJUnit(filepath.Join(directory, "junit.xml"), filepath.Join(directory, "list.json"))
+			gotErr := ""
+			if err != nil {
+				gotErr = err.Error()
+			}
+			if failure != tc.wantFailure || gotErr != tc.wantErr {
+				t.Fatalf("first failure %q, error %q; want %q, %q", failure, gotErr, tc.wantFailure, tc.wantErr)
 			}
 		})
 	}

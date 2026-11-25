@@ -275,8 +275,10 @@ The group `runtime` runs the TypeScript Runtime's commands and then, in
 nextest run --locked --profile ci`. The profile `ci` of
 `.config/nextest.toml` writes a JUnit report, which the runner keeps as
 `runtime-rust-junit.xml` beside the listing, `runtime-rust-tests.json`. The
-step fails for a listed test that failed or was skipped, and its report is
-invalid when it lacks a listed test of any test binary. The toolchain is the
+step fails for a listed test that failed, was skipped or is marked
+`#[ignore]`, which nextest leaves out of the report, and its report is invalid
+when it lacks a listed test of any test binary; a binary that holds no test
+has nothing to report. The toolchain is the
 one `rust-toolchain.toml` names, which `rustup` installs at the first `cargo`
 command in the directory, and cargo-nextest is the one
 `./scripts/install-cargo-nextest.sh` installs. Every `cargo` command of

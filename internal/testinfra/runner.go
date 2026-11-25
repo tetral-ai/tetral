@@ -1049,14 +1049,15 @@ func inspectNextestJUnit(reportPath, listPath string) (string, error) {
 	expected := 0
 	for _, binary := range binaries {
 		tests := make([]string, 0, len(list.Suites[binary].TestCases))
-		for test, entry := range list.Suites[binary].TestCases {
-			if !entry.Ignored {
-				tests = append(tests, test)
-			}
+		for test := range list.Suites[binary].TestCases {
+			tests = append(tests, test)
 		}
 		sort.Strings(tests)
 		for _, test := range tests {
 			expected++
+			if list.Suites[binary].TestCases[test].Ignored {
+				return binary + " " + test, fmt.Errorf("unexpected Rust test skip")
+			}
 			if !ran[binary][test] {
 				return binary + " " + test, invalidReport("the Rust JUnit report omitted test %s of binary %s", test, binary)
 			}
