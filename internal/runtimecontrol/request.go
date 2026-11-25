@@ -9,8 +9,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/queue"
-	sandboxrelease "github.com/tetral-ai/tetral/internal/sandbox/release"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -77,16 +75,6 @@ func SettleRuntimeTerminationTx(
 		ctx, tx, scope, threadScope.Role == "main", true, now,
 	)
 	if err != nil {
-		return RuntimeTerminationResult{}, RuntimeTerminationCustodyTransitions{}, err
-	}
-	// Runtime termination removes every current-thread and, for the main
-	// thread, sibling Sandbox blocker before release readiness is evaluated
-	// once for the Session. Queue custody is assigned in this transaction.
-	releaseJobs, err := sandboxrelease.ReadyRequestsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now, nil)
-	if err != nil {
-		return RuntimeTerminationResult{}, RuntimeTerminationCustodyTransitions{}, err
-	}
-	if _, err := queue.EnqueueBatchTx(ctx, tx, releaseJobs); err != nil {
 		return RuntimeTerminationResult{}, RuntimeTerminationCustodyTransitions{}, err
 	}
 	errorStamp, err := appendRuntimeTerminationErrorTx(ctx, tx, scope, threadScope, runtimeWriteID, failureJSON, now)

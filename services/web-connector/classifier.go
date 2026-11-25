@@ -30,7 +30,7 @@ var internalHostnames = map[string]struct{}{
 	"instance-data.ec2.internal": {}, "metadata.azure.com": {},
 	"event-stream": {},
 	"tetral-api":   {}, "tetral-auth": {}, "tetral-cleanup": {}, "tetral-queue": {},
-	"tetral-sandbox": {}, "tetral-git-proxy": {},
+	"tetral-git-proxy":     {},
 	"agent-runtime-bridge": {}, "agent-runtime-pod": {}, "gateway-service": {},
 }
 

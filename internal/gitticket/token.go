@@ -13,9 +13,7 @@ const (
 	TokenBytes = 32
 	TokenChars = 43
 
-	StatusPending = "pending"
-	StatusLive    = "live"
-	StatusRotated = "rotated"
+	StatusLive = "live"
 )
 
 var (

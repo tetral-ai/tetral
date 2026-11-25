@@ -37,15 +37,10 @@ type BridgeAPIStore interface {
 	CloseChildControl(context.Context, *bridgev1.CloseChildControlRequest) (*bridgev1.CloseChildControlResponse, error)
 	CloseApprovalReviewer(context.Context, *bridgev1.CloseApprovalReviewerRequest) (*bridgev1.CloseApprovalReviewerResponse, error)
 	MarkChildThreadActive(context.Context, *bridgev1.MarkChildThreadActiveRequest) (*bridgev1.MarkChildThreadActiveResponse, error)
-	AcceptSandboxExecution(context.Context, *bridgev1.AcceptSandboxExecutionRequest) (*bridgev1.AcceptSandboxExecutionResponse, error)
-	AwaitSandboxExecution(context.Context, *bridgev1.AwaitSandboxExecutionRequest) (*bridgev1.AwaitSandboxExecutionResponse, error)
 	AdmitToolCall(context.Context, *bridgev1.AdmitToolCallRequest) (*bridgev1.AdmitToolCallResponse, error)
 	AdmitToolControl(context.Context, *bridgev1.AdmitToolControlRequest) (*bridgev1.AdmitToolControlResponse, error)
 	CancelToolCall(context.Context, *bridgev1.CancelToolCallRequest) (*bridgev1.CancelToolCallResponse, error)
 	AwaitToolCall(context.Context, *bridgev1.AwaitToolCallRequest) (*bridgev1.AwaitToolCallResponse, error)
-	ReadCommandResult(context.Context, *bridgev1.ReadCommandResultRequest) (*bridgev1.ReadCommandResultResponse, error)
-	SendCommandInput(context.Context, *bridgev1.SendCommandInputRequest) (*bridgev1.SendCommandInputResponse, error)
-	CancelCommand(context.Context, *bridgev1.CancelCommandRequest) (*bridgev1.CancelCommandResponse, error)
 	AuthorizeWebToolExecution(context.Context, *bridgev1.AuthorizeWebToolExecutionRequest) (*bridgev1.AuthorizeWebToolExecutionResponse, error)
 	RunMemory(context.Context, *bridgev1.RunMemoryRequest) (*bridgev1.RunMemoryResponse, error)
 	ResolveTransientAttachment(context.Context, *bridgev1.ResolveTransientAttachmentRequest) (*bridgev1.ResolveTransientAttachmentResponse, error)
@@ -305,22 +300,6 @@ func (s BridgeAPIServer) MarkChildThreadActive(ctx context.Context, request *bri
 	return store.MarkChildThreadActive(ctx, request)
 }
 
-func (s BridgeAPIServer) AcceptSandboxExecution(ctx context.Context, request *bridgev1.AcceptSandboxExecutionRequest) (*bridgev1.AcceptSandboxExecutionResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.AcceptSandboxExecution(ctx, request)
-}
-
-func (s BridgeAPIServer) AwaitSandboxExecution(ctx context.Context, request *bridgev1.AwaitSandboxExecutionRequest) (*bridgev1.AwaitSandboxExecutionResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.AwaitSandboxExecution(ctx, request)
-}
-
 func (s BridgeAPIServer) AdmitToolCall(ctx context.Context, request *bridgev1.AdmitToolCallRequest) (*bridgev1.AdmitToolCallResponse, error) {
 	store, err := s.requireStore()
 	if err != nil {
@@ -351,30 +330,6 @@ func (s BridgeAPIServer) AwaitToolCall(ctx context.Context, request *bridgev1.Aw
 		return nil, err
 	}
 	return store.AwaitToolCall(ctx, request)
-}
-
-func (s BridgeAPIServer) ReadCommandResult(ctx context.Context, request *bridgev1.ReadCommandResultRequest) (*bridgev1.ReadCommandResultResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.ReadCommandResult(ctx, request)
-}
-
-func (s BridgeAPIServer) SendCommandInput(ctx context.Context, request *bridgev1.SendCommandInputRequest) (*bridgev1.SendCommandInputResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.SendCommandInput(ctx, request)
-}
-
-func (s BridgeAPIServer) CancelCommand(ctx context.Context, request *bridgev1.CancelCommandRequest) (*bridgev1.CancelCommandResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.CancelCommand(ctx, request)
 }
 
 func (s BridgeAPIServer) AuthorizeWebToolExecution(ctx context.Context, request *bridgev1.AuthorizeWebToolExecutionRequest) (*bridgev1.AuthorizeWebToolExecutionResponse, error) {

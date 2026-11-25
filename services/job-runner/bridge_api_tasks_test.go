@@ -17,8 +17,7 @@ func settleBridgeAPIBackgroundTask(t *testing.T, admin *sql.DB, sessionID string
 	t.Helper()
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_background_tasks
 		SET status=$3, terminal_result_json=$4, terminal_result_digest=$5,
-		    terminal_at='2026-01-01T00:00:30Z', next_poll_at=NULL,
-		    reconcile_generation=reconcile_generation+1, updated_at='2026-01-01T00:00:30Z'
+		    terminal_at='2026-01-01T00:00:30Z', updated_at='2026-01-01T00:00:30Z'
 		WHERE workspace_id='default' AND session_id=$1 AND task_id=$2 AND status='running'`,
 		sessionID, taskID, terminalStatus, resultJSON, runtimecontrol.RequestHash(resultJSON)); err != nil {
 		t.Fatalf("settle background task: %v", err)

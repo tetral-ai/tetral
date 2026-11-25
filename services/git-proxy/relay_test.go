@@ -75,8 +75,6 @@ func TestProxyRejectsMalformedQueryBeforeUpstream(t *testing.T) {
 func TestProxyRejectsBadTicketsBeforeUpstream(t *testing.T) {
 	hashMismatchToken, hashMismatchLookupHash := deterministicTicket(t, 24)
 	_, hashMismatchStoredHash := deterministicTicket(t, 25)
-	rotatedToken, rotatedHash := deterministicTicket(t, 26)
-	rotatedAt := time.Date(2026, 7, 3, 17, 58, 0, 0, time.UTC)
 	cases := []struct {
 		name    string
 		token   string
@@ -102,20 +100,6 @@ func TestProxyRejectsBadTicketsBeforeUpstream(t *testing.T) {
 					TicketID:    "gittkt_hash_mismatch",
 					TokenHash:   hashMismatchStoredHash,
 					Status:      gitticket.StatusLive,
-				},
-			},
-		},
-		{
-			name:  "rotated-past-grace",
-			token: rotatedToken,
-			tickets: map[string]*gitticket.Ticket{
-				string(rotatedHash): {
-					WorkspaceID: workspace.DefaultID,
-					SessionID:   "sesn_rotated_expired",
-					TicketID:    "gittkt_rotated_expired",
-					TokenHash:   rotatedHash,
-					Status:      gitticket.StatusRotated,
-					RotatedAt:   &rotatedAt,
 				},
 			},
 		},
@@ -575,53 +559,6 @@ func TestProxyStreamsRequestAndResponseBodies(t *testing.T) {
 	}
 	if recorder.Body.String() != "pack-response" {
 		t.Fatalf("body = %q", recorder.Body.String())
-	}
-}
-
-func TestProxyAllowsTwoRequestOperationAcrossTicketRotationGrace(t *testing.T) {
-	token, hash := deterministicTicket(t, 27)
-	now := time.Date(2026, 7, 3, 18, 0, 0, 0, time.UTC)
-	tickets := liveTickets(hash)
-	ticket := tickets[string(hash)]
-	upstreamCalls := 0
-	proxy := testProxyWithTickets(t, tickets, func(w http.ResponseWriter, _ *http.Request) {
-		upstreamCalls++
-		w.WriteHeader(http.StatusOK)
-	}, fakeRepositoryAuthorizer{
-		decisions: map[string]RepositoryAuthDecision{
-			"tetral-ai/tetral": {Decision: DecisionAnonymous},
-		},
-	})
-
-	infoRefs := httptest.NewRecorder()
-	proxy.ServeHTTP(infoRefs, ticketedGitRequest(http.MethodGet, "/github.com/tetral-ai/tetral/info/refs?service=git-upload-pack", token, nil))
-	if infoRefs.Code != http.StatusOK {
-		t.Fatalf("info/refs status = %d; want 200", infoRefs.Code)
-	}
-
-	rotatedWithinGrace := now.Add(-30 * time.Second)
-	ticket.Status = gitticket.StatusRotated
-	ticket.RotatedAt = &rotatedWithinGrace
-	uploadPack := httptest.NewRecorder()
-	request := ticketedGitRequest(http.MethodPost, "/github.com/tetral-ai/tetral/git-upload-pack", token, stringsReader("pack-data"))
-	request.ContentLength = int64(len("pack-data"))
-	proxy.ServeHTTP(uploadPack, request)
-	if uploadPack.Code != http.StatusOK {
-		t.Fatalf("upload-pack status = %d; want 200 within rotation grace", uploadPack.Code)
-	}
-	if upstreamCalls != 2 {
-		t.Fatalf("upstreamCalls after grace request = %d; want 2", upstreamCalls)
-	}
-
-	rotatedPastGrace := now.Add(-2 * time.Minute)
-	ticket.RotatedAt = &rotatedPastGrace
-	expired := httptest.NewRecorder()
-	proxy.ServeHTTP(expired, ticketedGitRequest(http.MethodGet, "/github.com/tetral-ai/tetral/info/refs?service=git-upload-pack", token, nil))
-	if expired.Code != http.StatusUnauthorized {
-		t.Fatalf("expired rotated status = %d; want 401", expired.Code)
-	}
-	if upstreamCalls != 2 {
-		t.Fatalf("upstreamCalls after expired rotated ticket = %d; want still 2", upstreamCalls)
 	}
 }
 
@@ -1148,11 +1085,7 @@ func testProxyWithTicketStore(t *testing.T, store TicketStore, upstream http.Han
 	if options.PublicBaseURL == nil {
 		options.PublicBaseURL = publicBase
 	}
-	return NewHTTPHandler(TicketValidator{
-		Store:         store,
-		Now:           func() time.Time { return time.Date(2026, 7, 3, 18, 0, 0, 0, time.UTC) },
-		RotationGrace: time.Minute,
-	}, authorizer, options)
+	return NewHTTPHandler(TicketValidator{ComputerStore: store}, authorizer, options)
 }
 
 // ticketedGitRequest builds a smart-HTTP request carrying its ticket in

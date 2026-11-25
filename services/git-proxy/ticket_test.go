@@ -5,20 +5,13 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/tetral-ai/tetral/internal/gitticket"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 func TestTicketValidatorLiveAndRotatedGrace(t *testing.T) {
-	now := time.Date(2026, 7, 3, 18, 0, 0, 0, time.UTC)
 	liveToken, liveHash := deterministicTicket(t, 1)
-	rotatedToken, rotatedHash := deterministicTicket(t, 2)
-	expiredToken, expiredHash := deterministicTicket(t, 3)
-	pendingToken, pendingHash := deterministicTicket(t, 6)
-	rotatedAt := now.Add(-time.Minute)
-	expiredAt := now.Add(-10 * time.Minute)
 	store := fakeTicketStore{tickets: map[string]*gitticket.Ticket{
 		string(liveHash): {
 			WorkspaceID: workspace.DefaultID,
@@ -27,42 +20,15 @@ func TestTicketValidatorLiveAndRotatedGrace(t *testing.T) {
 			TokenHash:   liveHash,
 			Status:      gitticket.StatusLive,
 		},
-		string(rotatedHash): {
-			WorkspaceID: workspace.DefaultID,
-			SessionID:   "sesn_rotated",
-			TicketID:    "gittkt_rotated",
-			TokenHash:   rotatedHash,
-			Status:      gitticket.StatusRotated,
-			RotatedAt:   &rotatedAt,
-		},
-		string(expiredHash): {
-			WorkspaceID: workspace.DefaultID,
-			SessionID:   "sesn_expired",
-			TicketID:    "gittkt_expired",
-			TokenHash:   expiredHash,
-			Status:      gitticket.StatusRotated,
-			RotatedAt:   &expiredAt,
-		},
-		string(pendingHash): {
-			WorkspaceID: workspace.DefaultID,
-			SessionID:   "sesn_pending",
-			TicketID:    "gittkt_pending",
-			TokenHash:   pendingHash,
-			Status:      gitticket.StatusPending,
-		},
 	}}
-	validator := TicketValidator{
-		Store:         store,
-		Now:           func() time.Time { return now },
-		RotationGrace: 5 * time.Minute,
-	}
+	validator := TicketValidator{ComputerStore: store}
 
-	for _, token := range []string{liveToken, rotatedToken} {
+	for _, token := range []string{liveToken} {
 		if _, err := validator.Validate(context.Background(), token); err != nil {
 			t.Fatalf("Validate(%q): %v", token, err)
 		}
 	}
-	for _, token := range []string{"short", pendingToken, expiredToken, deterministicMissingTicket(t)} {
+	for _, token := range []string{"short", deterministicMissingTicket(t)} {
 		if _, err := validator.Validate(context.Background(), token); !errors.Is(err, ErrTicketUnauthorized) {
 			t.Fatalf("Validate(%q) = %v; want ErrTicketUnauthorized", token, err)
 		}
@@ -81,7 +47,7 @@ func TestTicketValidatorRejectsHashMismatch(t *testing.T) {
 			Status:      gitticket.StatusLive,
 		},
 	}}
-	validator := TicketValidator{Store: store}
+	validator := TicketValidator{ComputerStore: store}
 
 	if _, err := validator.Validate(context.Background(), token); !errors.Is(err, ErrTicketUnauthorized) {
 		t.Fatalf("Validate hash mismatch = %v; want ErrTicketUnauthorized", err)

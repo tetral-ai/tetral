@@ -158,7 +158,7 @@ func newPublicProjectionFixture(t *testing.T, options publicProjectionOptions) *
 	})
 	h.contentE2E = &contentE2E{db: admin, baseURL: base, apiKey: key}
 	provisioner := newPublicDeveloper(t, base, key, caPath)
-	env, err := environment.NewPostgreSQLEnvironmentStore(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "api", nil)), environment.WithDefaultArtifactRef("artifact_projection")).Create(f.callContext(t), workspace.DefaultID, environment.CreateEnvironmentRequest{Name: "projection"})
+	env, err := environment.NewPostgreSQLEnvironmentStore(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "api", nil))).Create(f.callContext(t), workspace.DefaultID, environment.CreateEnvironmentRequest{Name: "projection"})
 	if err != nil {
 		t.Fatal(err)
 	}

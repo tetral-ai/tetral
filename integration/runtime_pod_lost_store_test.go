@@ -14,7 +14,6 @@ import (
 	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
-	sandboxrelease "github.com/tetral-ai/tetral/internal/sandbox/release"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
@@ -41,7 +40,7 @@ func TestPostgreSQLRuntimePodLossRetentionPreservesTerminalToolAndRepairMembers(
 	toolUse, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_pod_loss_retention_tool", ModelRequestId: modelRequestID,
 		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest(
-			"call_pod_loss_retention", "Read", `{"file_path":"README.md"}`, "allow", "sandbox_execute",
+			"call_pod_loss_retention", "Read", `{"file_path":"README.md"}`, "allow", "machine_tool",
 		),
 	})
 	if err != nil || toolUse.GetCommitted() == nil {
@@ -236,19 +235,6 @@ func TestPostgreSQLRuntimeDeliveryStoreRepairsLostRuntimePodBeforeBindingReplace
 		WHERE workspace_id='default' AND attachment_ref=$1`, attachment.GetAttachmentRef()); err != nil {
 		t.Fatalf("stage pod-loss attachment: %v", err)
 	}
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_tool_results (
-		workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-		normalized_input_hash, tool_name, input_json, ack_status,
-		model_tool_call_id, execution_state, execution_attempt_generation,
-		authorized_binding_revision, authorized_provider_resource_id,
-		created_at, updated_at
-	) VALUES ('default','sesn_bridge_pod_loss','thr_bridge_pod_loss','evt_pod_loss_tool','sandbox_tool',
-		$1,'Write','{"file_path":"src/a.ts"}','committed',
-		'tool-call-pod-loss','running',1,1,'provider_pod_loss',
-		'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`,
-		runtimecontrol.Sha256Hex(`{"file_path":"src/a.ts"}`)); err != nil {
-		t.Fatalf("seed pod-loss sandbox execution: %v", err)
-	}
 	if _, err := admin.ExecContext(context.Background(),
 		`INSERT INTO session_pending_tool_uses (
 			workspace_id, session_id, session_thread_id, tool_use_event_id, model_tool_call_id,
@@ -260,50 +246,7 @@ func TestPostgreSQLRuntimeDeliveryStoreRepairsLostRuntimePodBeforeBindingReplace
 		)`); err != nil {
 		t.Fatalf("seed lost pending approval: %v", err)
 	}
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_sandbox_bindings (
-		workspace_id, session_id, logical_sandbox_id, environment_id,
-		environment_generation, provider, provider_resource_id, binding_revision,
-		materialized_resource_revision, resource_credential_expires_at,
-		resource_roots_json, helper_verified_at, created_at, updated_at
-	) VALUES (
-		'default','sesn_bridge_pod_loss','sbox_bridge_pod_loss','env_sesn_bridge_pod_loss',
-		1,'daytona','provider_pod_loss',1,1,'2027-01-01T00:00:00Z','[]','2026-01-01T00:00:00Z',
-		'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("seed pod-loss Sandbox binding: %v", err)
-	}
 	client := dbconnect.NewClientForTesting(runtime)
-	var releaseOperationID string
-	if err := client.WithWorkspaceTx(context.Background(), "default", "test.pod_loss_release", func(tx *dbconnect.Tx) error {
-		var err error
-		releaseOperationID, _, err = sandboxrelease.EnsureTx(
-			context.Background(), tx, "default", "sesn_bridge_pod_loss",
-			sandboxrelease.SessionDelete, "provider_pod_loss", time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC),
-		)
-		return err
-	}); err != nil {
-		t.Fatalf("seed pod-loss Sandbox release: %v", err)
-	}
-	queueStore := queue.NewPostgreSQLStore(client)
-	leasedRelease, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: "default", Kinds: []string{queue.KindSandboxRelease},
-		LeaseOwner: "sandbox-pod-loss-park", MaxJobs: 1, LeaseDuration: time.Minute,
-	})
-	if err != nil || len(leasedRelease) != 1 {
-		t.Fatalf("lease release before park = %#v, %v; want one job", leasedRelease, err)
-	}
-	oldReleaseJobID := leasedRelease[0].ID
-	if updated, err := queueStore.Ack(context.Background(), queue.AckRequest{
-		WorkspaceID: "default", JobID: oldReleaseJobID, LeaseToken: leasedRelease[0].LeaseToken,
-	}); err != nil || !updated {
-		t.Fatalf("ACK parked release = %t, %v; want true,nil", updated, err)
-	}
-	if _, err := admin.ExecContext(context.Background(), `UPDATE sandbox_lifecycle_operations
-		SET queue_job_id=NULL, queue_kind=NULL, queue_partition_key=NULL, queue_dedupe_key=NULL,
-		    lease_owner=NULL, lease_token=NULL, lease_expires_at=NULL
-		WHERE workspace_id='default' AND operation_id=$1`, releaseOperationID); err != nil {
-		t.Fatalf("park pod-loss Sandbox release: %v", err)
-	}
 	seedBridgeAPIEvent(t, admin, "default", "sesn_bridge_pod_loss", "thr_bridge_pod_loss", "evt_pod_loss_later", 4, "user.message", `{"content":[{"type":"text","text":"after pod loss"}]}`)
 	if _, err := admin.ExecContext(context.Background(),
 		`INSERT INTO session_events (
@@ -386,26 +329,8 @@ func TestPostgreSQLRuntimeDeliveryStoreRepairsLostRuntimePodBeforeBindingReplace
 	if plan.AcceptInput == nil || plan.AcceptInput.GetTargetPodUid() != "pod_uid_pod_loss_new" {
 		t.Fatalf("plan target pod uid = %#v; want replacement pod", plan.AcceptInput)
 	}
-	var replacementReleaseJobID sql.NullString
-	if err := admin.QueryRowContext(context.Background(), `SELECT queue_job_id
-		FROM sandbox_lifecycle_operations
-		WHERE workspace_id='default' AND operation_id=$1`, releaseOperationID).Scan(&replacementReleaseJobID); err != nil {
-		t.Fatalf("read release custody after pod loss: %v", err)
-	}
-	if replacementReleaseJobID.Valid {
-		t.Fatalf("pod-loss release job = %q; want release blocked by preserved Tool owner", replacementReleaseJobID.String)
-	}
 	if repaired, err := repairRuntimePodLoss(context.Background(), store); err != nil || repaired != 0 {
 		t.Fatalf("duplicate pod-loss repair = %d, %v; want 0,nil", repaired, err)
-	}
-	var releaseJobCount int
-	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM queue_jobs
-		WHERE workspace_id='default' AND kind=$1
-		  AND payload_json::jsonb ->> 'operation_id'=$2`, queue.KindSandboxRelease, releaseOperationID).Scan(&releaseJobCount); err != nil {
-		t.Fatalf("count pod-loss release jobs: %v", err)
-	}
-	if releaseJobCount != 1 {
-		t.Fatalf("pod-loss release jobs = %d; want only acknowledged predecessor while Tool owner survives", releaseJobCount)
 	}
 
 	var requestEndEventID, requestEndPayload string
@@ -492,10 +417,6 @@ func TestPostgreSQLRuntimeDeliveryStoreRepairsLostRuntimePodBeforeBindingReplace
 	if err := json.Unmarshal([]byte(loaded.GetContextJson()), &coldPayload); err != nil {
 		t.Fatalf("decode Pod-loss cold context: %v", err)
 	}
-	if len(coldPayload.PendingSandboxExecutions) != 1 || coldPayload.PendingSandboxExecutions[0].ToolUseEventID != "evt_pod_loss_tool" ||
-		coldPayload.PendingSandboxExecutions[0].ExecutionState != "running" {
-		t.Fatalf("Pod-loss cold pending execution = %#v; want original running Tool identity", coldPayload.PendingSandboxExecutions)
-	}
 	var boundPodUID string
 	if err := admin.QueryRowContext(context.Background(),
 		`SELECT agent_runtime_pod_uid
@@ -506,18 +427,6 @@ func TestPostgreSQLRuntimeDeliveryStoreRepairsLostRuntimePodBeforeBindingReplace
 	}
 	if boundPodUID != "pod_uid_pod_loss_new" {
 		t.Fatalf("replacement binding pod uid = %q; want new pod", boundPodUID)
-	}
-	var executionState string
-	var storedResult sql.NullString
-	if err := admin.QueryRowContext(context.Background(), `SELECT execution_state, result_json
-		FROM session_runtime_tool_results
-		WHERE workspace_id='default' AND session_id='sesn_bridge_pod_loss' AND tool_use_event_id='evt_pod_loss_tool'`).Scan(
-		&executionState, &storedResult,
-	); err != nil {
-		t.Fatalf("read pod-loss execution record: %v", err)
-	}
-	if executionState != "running" || storedResult.Valid {
-		t.Fatalf("pod-loss execution = %q/%v; want unchanged running record", executionState, storedResult)
 	}
 	if got := sessionfixture.BridgeTransientAttachmentStatus(t, admin, attachment.GetAttachmentRef()); got != "staged" {
 		t.Fatalf("pod-loss attachment status = %q; want preserved staged attachment", got)

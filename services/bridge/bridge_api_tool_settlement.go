@@ -142,7 +142,7 @@ func (s *PostgreSQLBridgeAPIStore) SettleToolResult(
 		}); err != nil {
 			return runtimecontrol.ToolRelationInsertError(err)
 		}
-		if err := applyToolResultBookkeepingTx(ctx, tx, request.GetScope(), eventID, resultEventType, toolUseEventID, projection, now); err != nil {
+		if err := applyToolResultBookkeepingTx(ctx, tx, request.GetScope(), eventID, toolUseEventID, projection, now); err != nil {
 			return err
 		}
 		if resultEventType == "agent.mcp_tool_result" && settlement.GetCompleted() != nil {

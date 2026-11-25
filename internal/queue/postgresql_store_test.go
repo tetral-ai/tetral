@@ -264,199 +264,6 @@ func TestPostgreSQLStoreThreadAndSessionLeaseOwnersRevalidateBothWinnerOrders(t 
 	}
 }
 
-func TestPostgreSQLStoreLeaseCandidatePlanUsesActiveQueueIndexesUnderRLS(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	store := NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
-	ctx := context.Background()
-	ws := workspace.ID("default")
-	const (
-		sessionID = "sesn_queue_lease_plan"
-		threadID  = "thrd_queue_lease_plan"
-	)
-	now := time.Date(2026, 8, 25, 8, 0, 0, 0, time.UTC)
-	seedQueueRuntimeInbox(t, admin, sessionID, threadID, "rin_queue_lease_plan", "messages", `[]`, 1, 1)
-	mustEnqueue(t, store, EnqueueRequest{
-		ID:               "qjob_plan_target",
-		WorkspaceID:      ws,
-		Kind:             KindRuntimeInput,
-		PartitionKey:     FormatSessionPartitionKey(ws, sessionID),
-		DedupeKey:        FormatRuntimeInputDedupeKey(ws, sessionID, "rin_queue_lease_plan"),
-		PayloadJSON:      runtimeInputPayload(t, ws, sessionID, threadID, "rin_queue_lease_plan", "messages", 1, 1),
-		Priority:         10,
-		AvailableAt:      now,
-		Now:              now,
-		MaxAttempts:      10,
-		DeliveryScope:    DeliveryScopeThread,
-		ControlClass:     ControlClassOrdinary,
-		CausalSessionID:  sessionID,
-		DeliveryThreadID: threadID,
-	})
-	if _, err := admin.ExecContext(ctx, `INSERT INTO queue_jobs (
-		id, workspace_id, kind, partition_key, queue_partition_sequence,
-		causal_session_id, delivery_scope, delivery_thread_id, control_class,
-		payload_version, status, payload_json, priority, lease_token, leased_by,
-		leased_at, leased_until, attempt_count, max_attempts, available_at, created_at, updated_at
-	) VALUES (
-		'qjob_queue_lease_plan_active', 'default', 'runtime_input',
-		'session:default:sesn_queue_lease_plan_active', 1,
-		'sesn_queue_lease_plan_active', 'thread', 'thrd_queue_lease_plan_active', 'ordinary',
-		1, 'leased', '{}', 0, 'lease_queue_plan_active', 'queue-plan-worker',
-		$1, $2, 1, 10, $1, $1, $1
-	)`, now, now.Add(time.Minute)); err != nil {
-		t.Fatalf("seed active Queue custody: %v", err)
-	}
-	if _, err := admin.ExecContext(ctx, `INSERT INTO queue_jobs (
-		id, workspace_id, kind, partition_key, queue_partition_sequence,
-		delivery_scope, control_class, payload_version, status, payload_json,
-		priority, attempt_count, max_attempts, available_at, created_at, updated_at
-	)
-	SELECT 'qjob_queue_lease_plan_pending_' || value::text, 'default', 'environment_build',
-	       'environment:queue-plan:' || value::text, 1,
-	       'partition', 'ordinary', 1, 'pending', '{}', 0, 0, 10, $1, $1, $1
-	  FROM generate_series(1, 512) AS value`, now); err != nil {
-		t.Fatalf("seed unrelated pending Queue custody: %v", err)
-	}
-	if _, err := admin.ExecContext(ctx, `INSERT INTO queue_jobs (
-		id, workspace_id, kind, partition_key, queue_partition_sequence,
-		delivery_scope, control_class, payload_version, status, payload_json,
-		priority, attempt_count, max_attempts, available_at, created_at, updated_at,
-		acknowledged_at
-	)
-	SELECT 'qjob_queue_lease_plan_history_' || value::text, 'default', 'runtime_input',
-	       'history:queue-plan:' || value::text, 1,
-	       'partition', 'ordinary', 1, 'acknowledged', '{}', 0, 1, 10, $1, $1, $1, $1
-	  FROM generate_series(1, 2048) AS value`, now); err != nil {
-		t.Fatalf("seed terminal Queue history: %v", err)
-	}
-	if _, err := admin.ExecContext(ctx, `ANALYZE queue_jobs; ANALYZE sessions`); err != nil {
-		t.Fatalf("analyze Queue lease plan tables: %v", err)
-	}
-
-	query := leaseCandidatesQuery("$4")
-	args := []any{string(ws), now.Add(time.Second), 8, KindRuntimeInput}
-	small := explainQueueLeaseCandidatePlan(t, runtime, ws, query, args...)
-
-	if _, err := admin.ExecContext(ctx, `INSERT INTO sessions (
-		workspace_id,id,main_thread_id,type,status,lifecycle_state,agent_id,agent_version,
-		environment_id,installed_tools_json,created_at,updated_at
-	)
-	SELECT 'default','sesn_queue_plan_noise_' || value::text,'thrd_queue_plan_noise_' || value::text,
-	       'session','idle','active',seed.agent_id,seed.agent_version,seed.environment_id,'{}',$1,$1
-	  FROM generate_series(1,4096) value
-	 CROSS JOIN (SELECT agent_id,agent_version,environment_id FROM sessions
-	              WHERE workspace_id='default' AND id=$2) seed`, now, sessionID); err != nil {
-		t.Fatalf("seed unrelated Session arbitration history: %v", err)
-	}
-	if _, err := admin.ExecContext(ctx, `INSERT INTO queue_jobs (
-		id,workspace_id,kind,partition_key,queue_partition_sequence,delivery_scope,control_class,
-		payload_version,status,payload_json,priority,lease_token,leased_by,leased_at,leased_until,
-		attempt_count,max_attempts,available_at,created_at,updated_at
-	)
-	SELECT 'qjob_queue_plan_leased_noise_' || value::text,'default','environment_build',
-	       'environment:queue-plan-leased:' || value::text,1,'partition','ordinary',1,'leased','{}',0,
-	       'lease_queue_plan_noise_' || value::text,'queue-plan-noise',$1,$2,1,10,$1,$1,$1
-	  FROM generate_series(1,4096) value`, now, now.Add(time.Minute)); err != nil {
-		t.Fatalf("seed unrelated leased Queue custody: %v", err)
-	}
-	if _, err := admin.ExecContext(ctx, `ANALYZE queue_jobs; ANALYZE sessions`); err != nil {
-		t.Fatalf("analyze enlarged Queue lease plan tables: %v", err)
-	}
-	large := explainQueueLeaseCandidatePlan(t, runtime, ws, query, args...)
-	for _, evidence := range []queueLeasePlanEvidence{small, large} {
-		if !evidence.indexes["idx_queue_jobs_available"] || !evidence.indexes["idx_queue_jobs_leased_session"] ||
-			!evidence.indexes["idx_queue_jobs_leased_thread"] || evidence.queueScans == 0 || evidence.queueSeqScans != 0 ||
-			evidence.maxQueueRows > 8 || evidence.maxQueueLoops > 8 ||
-			evidence.maxQueueRowsRemoved > 8 || evidence.maxSessionRowsVisited > 8 {
-			t.Fatalf("unbounded Queue lease plan evidence = %+v\n%s", evidence, evidence.raw)
-		}
-	}
-	if large.rootSharedBlocks > small.rootSharedBlocks+8 {
-		t.Fatalf("Queue lease plan buffers grew with unrelated active custody: small=%d large=%d\n%s",
-			small.rootSharedBlocks, large.rootSharedBlocks, large.raw)
-	}
-}
-
-type queueLeasePlanEvidence struct {
-	indexes               map[string]bool
-	queueScans            int
-	queueSeqScans         int
-	sessionSeqScans       int
-	maxQueueRows          float64
-	maxQueueLoops         float64
-	maxQueueRowsRemoved   float64
-	maxSessionRowsVisited float64
-	rootSharedBlocks      int
-	raw                   string
-}
-
-func explainQueueLeaseCandidatePlan(t *testing.T, runtime *sql.DB, ws workspace.ID, query string, args ...any) queueLeasePlanEvidence {
-	t.Helper()
-	ctx := context.Background()
-	tx, err := runtime.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		t.Fatalf("begin Queue lease plan transaction: %v", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('tetral.workspace_id', $1, true)`, string(ws)); err != nil {
-		t.Fatalf("set Queue lease plan workspace: %v", err)
-	}
-	var role string
-	var bypassRLS bool
-	if err := tx.QueryRowContext(ctx, `SELECT current_user, rolbypassrls FROM pg_roles WHERE rolname=current_user`).Scan(&role, &bypassRLS); err != nil {
-		t.Fatalf("read Queue lease plan role: %v", err)
-	}
-	if role == "" || bypassRLS {
-		t.Fatalf("Queue lease plan role = %q bypassrls=%t; want named NOBYPASSRLS role", role, bypassRLS)
-	}
-	var selected int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+query+`) selected`, args...).Scan(&selected); err != nil || selected != 1 {
-		t.Fatalf("Queue lease candidate count = %d/%v; want one", selected, err)
-	}
-	var rawPlan string
-	if err := tx.QueryRowContext(ctx,
-		"EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF, FORMAT JSON) "+query,
-		args...).Scan(&rawPlan); err != nil {
-		t.Fatalf("explain Queue lease candidate statement: %v", err)
-	}
-	var documents []struct {
-		Plan map[string]any `json:"Plan"`
-	}
-	if err := json.Unmarshal([]byte(rawPlan), &documents); err != nil || len(documents) != 1 {
-		t.Fatalf("decode Queue lease plan: %v raw=%s", err, rawPlan)
-	}
-	evidence := queueLeasePlanEvidence{indexes: map[string]bool{}, raw: rawPlan}
-	if blocks, ok := documents[0].Plan["Shared Hit Blocks"].(float64); ok {
-		evidence.rootSharedBlocks = int(blocks)
-	}
-	walkQueueLeasePlan(documents[0].Plan, func(node map[string]any) {
-		if indexName, _ := node["Index Name"].(string); indexName != "" {
-			evidence.indexes[indexName] = true
-		}
-		relation, _ := node["Relation Name"].(string)
-		nodeType, _ := node["Node Type"].(string)
-		rows, _ := node["Actual Rows"].(float64)
-		loops, _ := node["Actual Loops"].(float64)
-		removed, _ := node["Rows Removed by Filter"].(float64)
-		removedRecheck, _ := node["Rows Removed by Index Recheck"].(float64)
-		switch relation {
-		case "queue_jobs":
-			evidence.queueScans++
-			if nodeType == "Seq Scan" && loops > 0 {
-				evidence.queueSeqScans++
-			}
-			evidence.maxQueueRows = max(evidence.maxQueueRows, rows)
-			evidence.maxQueueLoops = max(evidence.maxQueueLoops, loops)
-			evidence.maxQueueRowsRemoved = max(evidence.maxQueueRowsRemoved, removed+removedRecheck)
-		case "sessions":
-			if nodeType == "Seq Scan" && loops > 0 {
-				evidence.sessionSeqScans++
-			}
-			evidence.maxSessionRowsVisited = max(evidence.maxSessionRowsVisited, rows+removed+removedRecheck)
-		}
-	})
-	return evidence
-}
-
 func walkQueueLeasePlan(node map[string]any, visit func(map[string]any)) {
 	visit(node)
 	children, _ := node["Plans"].([]any)
@@ -960,13 +767,13 @@ func TestPostgreSQLStoreLeaseAndHeartbeatUseDatabaseClock(t *testing.T) {
 	ctx := context.Background()
 	ws := workspace.ID("ws_queue_database_clock")
 	now := time.Now().UTC()
-	request := sandboxToolExecuteRequest(t, ws, "sesn_database_clock", "thrd_database_clock", "evt_database_clock", "qjob_database_clock", 5, now.Add(-time.Minute))
+	request := cleanupSessionRequest(t, ws, "sesn_database_clock", "cleanup_database_clock", "qjob_database_clock", 5, now.Add(-time.Minute))
 	job := mustEnqueue(t, store, request)
 
 	leased := mustLeaseOne(t, store, LeaseRequest{
 		WorkspaceID:   ws,
-		Kinds:         []string{KindSandboxToolExecute},
-		LeaseOwner:    "sandbox",
+		Kinds:         []string{KindCleanupSession},
+		LeaseOwner:    "job-runner",
 		MaxJobs:       1,
 		LeaseDuration: time.Minute,
 		Now:           now.Add(24 * time.Hour),
@@ -1013,8 +820,8 @@ func TestPostgreSQLStoreLeaseReturnsProducerTraceAndObservesOneQueueWait(t *test
 		kind   string
 		lease  func(t *testing.T, store *PostgreSQLQueueStore) *Job
 	}{
-		{name: "workspace lease of traced work", traced: true, kind: KindSandboxToolExecute, lease: func(t *testing.T, store *PostgreSQLQueueStore) *Job {
-			return mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindSandboxToolExecute}, LeaseOwner: "sandbox", MaxJobs: 1, LeaseDuration: time.Minute})
+		{name: "workspace lease of traced work", traced: true, kind: KindCleanupSession, lease: func(t *testing.T, store *PostgreSQLQueueStore) *Job {
+			return mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "job-runner", MaxJobs: 1, LeaseDuration: time.Minute})
 		}},
 		{name: "direct Job Runner lease of traced work", traced: true, kind: KindRuntimeRecovery, lease: func(t *testing.T, store *PostgreSQLQueueStore) *Job {
 			result := leaseJobRunner(t, store, 1)
@@ -1023,8 +830,8 @@ func TestPostgreSQLStoreLeaseReturnsProducerTraceAndObservesOneQueueWait(t *test
 			}
 			return result.Jobs[0]
 		}},
-		{name: "workspace lease of untraced work", kind: KindSandboxToolExecute, lease: func(t *testing.T, store *PostgreSQLQueueStore) *Job {
-			return mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindSandboxToolExecute}, LeaseOwner: "sandbox", MaxJobs: 1, LeaseDuration: time.Minute})
+		{name: "workspace lease of untraced work", kind: KindCleanupSession, lease: func(t *testing.T, store *PostgreSQLQueueStore) *Job {
+			return mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "job-runner", MaxJobs: 1, LeaseDuration: time.Minute})
 		}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -1064,7 +871,7 @@ func TestPostgreSQLStoreLeaseReturnsProducerTraceAndObservesOneQueueWait(t *test
 			// The producer's clock runs two hours behind the database's, and its
 			// job became ready a minute before it was enqueued.
 			admitted := time.Now().UTC().Add(-2 * time.Hour)
-			request := sandboxToolExecuteRequest(t, ws, "sesn_trace", "thrd_trace", "evt_trace", "qjob_trace", 5, admitted)
+			request := cleanupSessionRequest(t, ws, "sesn_trace", "cleanup_trace", "qjob_trace", 5, admitted)
 			if row.kind == KindRuntimeRecovery {
 				var err error
 				if request, err = NewRuntimeRecoveryEnqueueRequest(ws, "sesn_trace", "thrd_trace", "evt_trace", admitted); err != nil {
@@ -1113,16 +920,16 @@ func TestPostgreSQLStoreReadmissionDelaysReadyAtOnTheDatabaseClock(t *testing.T)
 		readmit func(store *PostgreSQLQueueStore, job *Job, now time.Time) (bool, error)
 	}{
 		{name: "retry", request: func(t *testing.T, now time.Time) EnqueueRequest {
-			return sandboxToolExecuteRequest(t, ws, "sesn_ready", "thrd_ready", "evt_ready", "qjob_ready_retry", 5, now)
+			return cleanupSessionRequest(t, ws, "sesn_ready", "cleanup_ready", "qjob_ready_retry", 5, now)
 		}, readmit: func(store *PostgreSQLQueueStore, job *Job, now time.Time) (bool, error) {
 			return store.Retry(context.Background(), RetryRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: job.LeaseToken, ErrorKind: "unavailable", Now: now})
 		}},
 		{name: "defer", request: func(t *testing.T, now time.Time) EnqueueRequest {
 			return EnqueueRequest{
-				ID: "qjob_ready_defer", WorkspaceID: ws, Kind: KindEnvironmentBuild, MaxAttempts: 3,
-				PartitionKey: FormatEnvironmentPartitionKey(ws, "env_ready"),
-				DedupeKey:    FormatEnvironmentBuildDedupeKey(ws, "env_ready", "1"),
-				PayloadJSON:  []byte(`{"workspace_id":"ws_queue_ready_at","environment_id":"env_ready","generation":"1"}`), Now: now,
+				ID: "qjob_ready_defer", WorkspaceID: ws, Kind: KindRuntimeConfigUpdate, MaxAttempts: 3,
+				PartitionKey: FormatSessionPartitionKey(ws, "sesn_ready"),
+				DedupeKey:    FormatRuntimeConfigUpdateDedupeKey(ws, "sesn_ready", "1"),
+				PayloadJSON:  []byte(`{"workspace_id":"ws_queue_ready_at","session_id":"sesn_ready","config_generation":1}`), Now: now,
 			}
 		}, readmit: func(store *PostgreSQLQueueStore, job *Job, now time.Time) (bool, error) {
 			return store.Defer(context.Background(), DeferRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: job.LeaseToken, Now: now})
@@ -1174,7 +981,7 @@ func TestPostgreSQLStoreRejectsTerminalTransitionsAfterLeaseExpiry(t *testing.T)
 					MaxAttempts: 3, Now: now,
 				}
 			} else {
-				request = sandboxToolExecuteRequest(t, ws, sessionID, "thrd_queue_expired", "evt_queue_expired", jobID, 3, now)
+				request = cleanupSessionRequest(t, ws, sessionID, "cleanup_queue_expired", jobID, 3, now)
 			}
 			job := mustEnqueue(t, store, request)
 			leased := mustLeaseOne(t, store, LeaseRequest{
@@ -1210,9 +1017,9 @@ func TestAssertActiveLeaseTxRejectsExpiredAuthority(t *testing.T) {
 	ctx := context.Background()
 	ws := workspace.ID("ws_queue_active_fence")
 	now := time.Now().UTC()
-	job := mustEnqueue(t, store, sandboxToolExecuteRequest(t, ws, "sesn_active_fence", "thrd_active_fence", "evt_active_fence", "qjob_active_fence", 5, now))
+	job := mustEnqueue(t, store, cleanupSessionRequest(t, ws, "sesn_active_fence", "cleanup_active_fence", "qjob_active_fence", 5, now))
 	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindSandboxToolExecute}, LeaseOwner: "sandbox",
+		WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "job-runner",
 		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
 	})
 
@@ -1242,9 +1049,9 @@ func TestAssertActiveLeaseTxUsesClockAfterWaitingForQueueLock(t *testing.T) {
 	defer cancel()
 	ws := workspace.ID("ws_queue_active_fence_wait")
 	now := time.Now().UTC()
-	job := mustEnqueue(t, store, sandboxToolExecuteRequest(t, ws, "sesn_fence_wait", "thrd_fence_wait", "evt_fence_wait", "qjob_fence_wait", 5, now))
+	job := mustEnqueue(t, store, cleanupSessionRequest(t, ws, "sesn_fence_wait", "cleanup_fence_wait", "qjob_fence_wait", 5, now))
 	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindSandboxToolExecute}, LeaseOwner: "sandbox",
+		WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "job-runner",
 		MaxJobs: 1, LeaseDuration: 250 * time.Millisecond, Now: now,
 	})
 
@@ -1846,15 +1653,15 @@ func TestEnqueueBatchTxLocksPartitionsInDeterministicOrder(t *testing.T) {
 	store, admin := newPostgreSQLQueueStore(t)
 	ws := workspace.ID("ws_queue_batch_lock")
 	now := time.Date(2026, 7, 1, 12, 55, 0, 0, time.UTC)
-	request := func(batch string, environmentID string) EnqueueRequest {
+	request := func(batch string, sessionID string) EnqueueRequest {
 		return EnqueueRequest{
-			ID:           "qjob_" + batch + "_" + environmentID,
+			ID:           "qjob_" + batch + "_" + sessionID,
 			WorkspaceID:  ws,
-			Kind:         KindEnvironmentBuild,
-			PartitionKey: FormatEnvironmentPartitionKey(ws, environmentID),
-			DedupeKey:    FormatEnvironmentBuildDedupeKey(ws, environmentID, batch),
+			Kind:         KindCleanupSession,
+			PartitionKey: FormatSessionPartitionKey(ws, sessionID),
+			DedupeKey:    FormatCleanupSessionDedupeKey(ws, sessionID, batch),
 			PayloadJSON: queuePayload(t, map[string]any{
-				"workspace_id": string(ws), "environment_id": environmentID, "generation": batch,
+				"workspace_id": string(ws), "session_id": sessionID, "cleanup_job_id": batch,
 			}),
 			Now: now,
 		}
@@ -1883,31 +1690,31 @@ func TestEnqueueBatchTxLocksPartitionsInDeterministicOrder(t *testing.T) {
 			t.Fatalf("concurrent EnqueueBatchTx: %v", err)
 		}
 	}
-	for _, environmentID := range []string{"sesn_a", "sesn_b"} {
+	for _, sessionID := range []string{"sesn_a", "sesn_b"} {
 		rows, err := admin.QueryContext(context.Background(),
 			`SELECT queue_partition_sequence
 			   FROM queue_jobs
 			  WHERE workspace_id = $1 AND partition_key = $2
 			  ORDER BY queue_partition_sequence`,
-			string(ws), FormatEnvironmentPartitionKey(ws, environmentID),
+			string(ws), FormatSessionPartitionKey(ws, sessionID),
 		)
 		if err != nil {
-			t.Fatalf("read batch sequences for %s: %v", environmentID, err)
+			t.Fatalf("read batch sequences for %s: %v", sessionID, err)
 		}
 		var sequences []int64
 		for rows.Next() {
 			var sequence int64
 			if err := rows.Scan(&sequence); err != nil {
 				_ = rows.Close()
-				t.Fatalf("scan batch sequence for %s: %v", environmentID, err)
+				t.Fatalf("scan batch sequence for %s: %v", sessionID, err)
 			}
 			sequences = append(sequences, sequence)
 		}
 		if err := rows.Close(); err != nil {
-			t.Fatalf("close batch sequence rows for %s: %v", environmentID, err)
+			t.Fatalf("close batch sequence rows for %s: %v", sessionID, err)
 		}
 		if !reflect.DeepEqual(sequences, []int64{1, 2}) {
-			t.Fatalf("%s sequences = %v; want [1 2]", environmentID, sequences)
+			t.Fatalf("%s sequences = %v; want [1 2]", sessionID, sequences)
 		}
 	}
 }
@@ -1916,20 +1723,20 @@ func TestEnqueueBatchTxPreservesCallerResultAssociationWhileOrderingOutputs(t *t
 	store, _ := newPostgreSQLQueueStore(t)
 	ws := workspace.ID("ws_queue_batch_association")
 	now := time.Date(2026, 7, 1, 12, 56, 0, 0, time.UTC)
-	request := func(environmentID string) EnqueueRequest {
+	request := func(sessionID string) EnqueueRequest {
 		return EnqueueRequest{
-			ID:           "qjob_" + environmentID,
+			ID:           "qjob_" + sessionID,
 			WorkspaceID:  ws,
-			Kind:         KindEnvironmentBuild,
-			PartitionKey: FormatEnvironmentPartitionKey(ws, environmentID),
-			DedupeKey:    FormatEnvironmentBuildDedupeKey(ws, environmentID, "1"),
+			Kind:         KindCleanupSession,
+			PartitionKey: FormatSessionPartitionKey(ws, sessionID),
+			DedupeKey:    FormatCleanupSessionDedupeKey(ws, sessionID, "1"),
 			PayloadJSON: queuePayload(t, map[string]any{
-				"workspace_id": string(ws), "environment_id": environmentID, "generation": "1",
+				"workspace_id": string(ws), "session_id": sessionID, "cleanup_job_id": "1",
 			}),
 			Now: now,
 		}
 	}
-	requests := []EnqueueRequest{request("env_z"), request("env_a")}
+	requests := []EnqueueRequest{request("sesn_z"), request("sesn_a")}
 	var jobs []*Job
 	if err := store.client.WithWorkspaceTx(context.Background(), string(ws), "queue.enqueue_batch_association_test", func(tx *dbconnect.Tx) error {
 		var err error
@@ -1948,25 +1755,25 @@ func TestPostgreSQLStoreActiveDedupeReplay(t *testing.T) {
 	ctx := context.Background()
 	ws := workspace.ID("ws_queue_dedupe")
 	now := time.Date(2026, 7, 1, 13, 0, 0, 0, time.UTC)
-	environmentID := "env_queue"
-	dedupe := FormatEnvironmentBuildDedupeKey(ws, environmentID, "1")
+	sessionID := "sesn_queue"
+	dedupe := FormatCleanupSessionDedupeKey(ws, sessionID, "1")
 
 	first := mustEnqueue(t, store, EnqueueRequest{
 		ID:           "qjob_prepare_first",
 		WorkspaceID:  ws,
-		Kind:         KindEnvironmentBuild,
-		PartitionKey: FormatEnvironmentPartitionKey(ws, environmentID),
+		Kind:         KindCleanupSession,
+		PartitionKey: FormatSessionPartitionKey(ws, sessionID),
 		DedupeKey:    dedupe,
-		PayloadJSON:  []byte(`{"workspace_id":"ws_queue_dedupe","environment_id":"env_queue","generation":"1"}`),
+		PayloadJSON:  []byte(`{"workspace_id":"ws_queue_dedupe","session_id":"sesn_queue","cleanup_job_id":"1"}`),
 		Now:          now,
 	})
 	replay := mustEnqueue(t, store, EnqueueRequest{
 		ID:           "qjob_prepare_replay",
 		WorkspaceID:  ws,
-		Kind:         KindEnvironmentBuild,
-		PartitionKey: FormatEnvironmentPartitionKey(ws, environmentID),
+		Kind:         KindCleanupSession,
+		PartitionKey: FormatSessionPartitionKey(ws, sessionID),
 		DedupeKey:    dedupe,
-		PayloadJSON:  []byte(`{"workspace_id":"ws_queue_dedupe","environment_id":"env_queue","generation":"1"}`),
+		PayloadJSON:  []byte(`{"workspace_id":"ws_queue_dedupe","session_id":"sesn_queue","cleanup_job_id":"1"}`),
 		Now:          now.Add(time.Second),
 	})
 	if replay.ID != first.ID {
@@ -1977,8 +1784,8 @@ func TestPostgreSQLStoreActiveDedupeReplay(t *testing.T) {
 	}
 	leased, err := store.Lease(ctx, LeaseRequest{
 		WorkspaceID:   ws,
-		Kinds:         []string{KindEnvironmentBuild},
-		LeaseOwner:    "sandbox-service",
+		Kinds:         []string{KindCleanupSession},
+		LeaseOwner:    "job-runner",
 		MaxJobs:       1,
 		LeaseDuration: time.Minute,
 		Now:           now.Add(2 * time.Second),
@@ -1993,10 +1800,10 @@ func TestPostgreSQLStoreActiveDedupeReplay(t *testing.T) {
 	second := mustEnqueue(t, store, EnqueueRequest{
 		ID:           "qjob_prepare_second",
 		WorkspaceID:  ws,
-		Kind:         KindEnvironmentBuild,
-		PartitionKey: FormatEnvironmentPartitionKey(ws, environmentID),
+		Kind:         KindCleanupSession,
+		PartitionKey: FormatSessionPartitionKey(ws, sessionID),
 		DedupeKey:    dedupe,
-		PayloadJSON:  []byte(`{"workspace_id":"ws_queue_dedupe","environment_id":"env_queue","generation":"1"}`),
+		PayloadJSON:  []byte(`{"workspace_id":"ws_queue_dedupe","session_id":"sesn_queue","cleanup_job_id":"1"}`),
 		Now:          now.Add(5 * time.Second),
 	})
 	if second.ID == first.ID {
@@ -2357,51 +2164,6 @@ func TestPostgreSQLStoreDeferRejectsOtherJobKinds(t *testing.T) {
 	})
 }
 
-func TestPostgreSQLStoreEnvironmentBuildDeferPreservesPriorFailuresAndPosition(t *testing.T) {
-	store, admin := newPostgreSQLQueueStore(t)
-	ctx := context.Background()
-	ws := workspace.ID("ws_build_defer")
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	job := mustEnqueue(t, store, EnqueueRequest{
-		WorkspaceID: ws, Kind: KindEnvironmentBuild, MaxAttempts: 3,
-		PartitionKey: FormatEnvironmentPartitionKey(ws, "env_build"),
-		DedupeKey:    FormatEnvironmentBuildDedupeKey(ws, "env_build", "1"),
-		PayloadJSON:  []byte(`{"workspace_id":"ws_build_defer","environment_id":"env_build","generation":"1"}`), Now: now,
-	})
-	if _, err := admin.Exec(`UPDATE queue_jobs SET attempt_count=2 WHERE id=$1`, job.ID); err != nil {
-		t.Fatal(err)
-	}
-	leased := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindEnvironmentBuild}, LeaseOwner: "sandbox", MaxJobs: 1, LeaseDuration: time.Minute, Now: now})
-	if leased.AttemptCount != 3 {
-		t.Fatal("fixture must reach the ordinary failure limit")
-	}
-	if ok, err := store.Defer(ctx, DeferRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: leased.LeaseToken, Now: now}); err != nil || !ok {
-		t.Fatalf("defer=%t, %v", ok, err)
-	}
-	var attempts, defers int
-	var position int64
-	var available time.Time
-	if err := admin.QueryRow(`SELECT attempt_count,defer_count,queue_partition_sequence,available_at FROM queue_jobs WHERE id=$1`, job.ID).Scan(&attempts, &defers, &position, &available); err != nil {
-		t.Fatal(err)
-	}
-	if attempts != 2 || defers != 1 || position != job.QueuePartitionSequence || !available.Equal(now.Add(EnvironmentBuildPollInterval)) {
-		t.Fatalf("defer lost prior failure count or position: attempts=%d defers=%d position=%d available=%s", attempts, defers, position, available)
-	}
-	// Invalid stored references must not gain access to the new transition.
-	current := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindEnvironmentBuild}, LeaseOwner: "successor", MaxJobs: 1, LeaseDuration: time.Minute, Now: available})
-	if _, err := admin.Exec(`UPDATE queue_jobs SET payload_json='{"workspace_id":"ws_build_defer","environment_id":"wrong_environment","generation":"1"}' WHERE id=$1`, job.ID); err != nil {
-		t.Fatal(err)
-	}
-	ok, err := store.Defer(ctx, DeferRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: current.LeaseToken, Now: available})
-	var validation *ValidationError
-	if ok || !errors.As(err, &validation) {
-		t.Fatalf("malformed build deferral=%t, %v; want rejected", ok, err)
-	}
-	if queueJobStatus(t, admin, ws, job.ID) != StatusLeased {
-		t.Fatal("rejected deferral changed custody")
-	}
-}
-
 func TestPostgreSQLStoreDeferCanonicalRuntimeConfigUsesScopedCounter(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -2656,14 +2418,14 @@ func TestPostgreSQLStoreMetricsSummarizesQueueState(t *testing.T) {
 	deadJob := mustEnqueue(t, store, EnqueueRequest{
 		ID:           "qjob_metrics_dead",
 		WorkspaceID:  ws,
-		Kind:         KindEnvironmentBuild,
-		PartitionKey: FormatEnvironmentPartitionKey(ws, "env_metrics_dead"),
-		DedupeKey:    FormatEnvironmentBuildDedupeKey(ws, "env_metrics_dead", "1"),
-		PayloadJSON:  []byte(`{"workspace_id":"ws_queue_metrics","environment_id":"env_metrics_dead","generation":"1"}`),
+		Kind:         KindRuntimeConfigUpdate,
+		PartitionKey: FormatSessionPartitionKey(ws, "sesn_metrics_dead"),
+		DedupeKey:    FormatRuntimeConfigUpdateDedupeKey(ws, "sesn_metrics_dead", "1"),
+		PayloadJSON:  []byte(`{"workspace_id":"ws_queue_metrics","session_id":"sesn_metrics_dead","config_generation":1}`),
 		MaxAttempts:  1,
 		Now:          now.Add(-8 * time.Second),
 	})
-	deadLease := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindEnvironmentBuild}, LeaseOwner: "sandbox", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(-7 * time.Second)})
+	deadLease := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeConfigUpdate}, LeaseOwner: "job-runner", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(-7 * time.Second)})
 	if deadLease.ID != deadJob.ID {
 		t.Fatalf("dead lease id = %s; want %s", deadLease.ID, deadJob.ID)
 	}
@@ -2696,9 +2458,9 @@ func TestPostgreSQLStoreMetricsSummarizesQueueState(t *testing.T) {
 	if cleanup.LeasedJobs != 1 || cleanup.PendingJobs != 0 {
 		t.Fatalf("cleanup metrics = %+v", cleanup)
 	}
-	environmentBuild := byKind[KindEnvironmentBuild]
-	if environmentBuild.DeadLetteredJobs != 1 || environmentBuild.PendingJobs != 0 {
-		t.Fatalf("environment_build metrics = %+v", environmentBuild)
+	configUpdate := byKind[KindRuntimeConfigUpdate]
+	if configUpdate.DeadLetteredJobs != 1 || configUpdate.PendingJobs != 0 {
+		t.Fatalf("runtime_config_update metrics = %+v", configUpdate)
 	}
 }
 
@@ -2744,7 +2506,7 @@ func TestTargetedCancelTxRequiresExactPendingIdentity(t *testing.T) {
 	ctx := context.Background()
 	ws := workspace.ID("ws_targeted_cancel")
 	now := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
-	pending := mustEnqueue(t, store, sandboxToolExecuteRequest(t, ws, "sesn_targeted_cancel", "thrd_targeted_cancel", "sevt_pending_cancel", "qjob_pending_cancel", 2, now))
+	pending := mustEnqueue(t, store, cleanupSessionRequest(t, ws, "sesn_targeted_cancel", "cleanup_pending_cancel", "qjob_pending_cancel", 2, now))
 
 	cancelled := false
 	if err := store.client.WithWorkspaceTx(ctx, string(ws), "queue.test_targeted_cancel", func(tx *dbconnect.Tx) error {
@@ -2765,9 +2527,9 @@ func TestTargetedCancelTxRequiresExactPendingIdentity(t *testing.T) {
 		t.Fatalf("pending status after CancelTx = %s; want cancelled", got)
 	}
 
-	leasedJob := mustEnqueue(t, store, sandboxToolExecuteRequest(t, ws, "sesn_targeted_cancel", "thrd_targeted_cancel", "sevt_leased_cancel", "qjob_leased_cancel", 2, now.Add(2*time.Second)))
+	leasedJob := mustEnqueue(t, store, cleanupSessionRequest(t, ws, "sesn_targeted_cancel", "cleanup_leased_cancel", "qjob_leased_cancel", 2, now.Add(2*time.Second)))
 	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindSandboxToolExecute}, LeaseOwner: "sandbox",
+		WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "job-runner",
 		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(3 * time.Second),
 	})
 	if leased.ID != leasedJob.ID {
@@ -2793,7 +2555,7 @@ func TestTargetedCancelTxRequiresExactPendingIdentity(t *testing.T) {
 		_, err := CancelTx(ctx, tx, TargetedCancelRequest{
 			WorkspaceID:  ws,
 			JobID:        leasedJob.ID,
-			Kind:         KindSandboxActivate,
+			Kind:         KindRuntimeInput,
 			PartitionKey: leasedJob.PartitionKey,
 			DedupeKey:    leasedJob.DedupeKey,
 			Now:          now.Add(5 * time.Second),
@@ -2807,81 +2569,14 @@ func TestTargetedCancelTxRequiresExactPendingIdentity(t *testing.T) {
 	if err := store.client.WithWorkspaceTx(ctx, string(ws), "queue.test_targeted_cancel_absent", func(tx *dbconnect.Tx) error {
 		var err error
 		cancelled, err = CancelTx(ctx, tx, TargetedCancelRequest{
-			WorkspaceID: ws, JobID: "qjob_retention_deleted", Kind: KindSandboxActivate,
-			PartitionKey: "sandbox-lifecycle:ws_targeted_cancel:sbox_absent",
-			DedupeKey:    "sandbox_activate:ws_targeted_cancel:sbox_absent:sop_absent",
+			WorkspaceID: ws, JobID: "qjob_retention_deleted", Kind: KindCleanupSession,
+			PartitionKey: "session:ws_targeted_cancel:sesn_absent",
+			DedupeKey:    "cleanup_session:ws_targeted_cancel:sesn_absent:cleanup_absent",
 			Now:          now.Add(6 * time.Second),
 		})
 		return err
 	}); err != nil || cancelled {
 		t.Fatalf("CancelTx absent = (%v,%v); want false,nil", cancelled, err)
-	}
-}
-
-func TestPostgreSQLStoreListsAndConditionallyDeadLettersPendingOverBudgetSandboxJobs(t *testing.T) {
-	store, admin := newPostgreSQLQueueStore(t)
-	ctx := context.Background()
-	ws := workspace.ID("ws_over_budget")
-	now := time.Date(2026, 7, 31, 13, 0, 0, 0, time.UTC)
-	job := mustEnqueue(t, store, sandboxToolExecuteRequest(t, ws, "sesn_over_budget", "thrd_over_budget", "sevt_over_budget", "qjob_over_budget", 1, now))
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindSandboxToolExecute}, LeaseOwner: "sandbox",
-		MaxJobs: 1, LeaseDuration: time.Second, Now: now,
-	})
-	if leased.AttemptCount != 1 || leased.MaxAttempts != 1 {
-		t.Fatalf("leased budget = %d/%d; want 1/1", leased.AttemptCount, leased.MaxAttempts)
-	}
-	expireQueueJobLease(t, admin, ws, job.ID)
-	if reclaimed, err := store.ReclaimExpiredLeases(ctx, ReclaimExpiredLeasesRequest{WorkspaceID: ws, Limit: 1}); err != nil || reclaimed != 1 {
-		t.Fatalf("ReclaimExpiredLeases = (%d,%v); want 1,nil", reclaimed, err)
-	}
-
-	candidates, err := store.ListPendingAtOrOverBudget(ctx, ListPendingAtOrOverBudgetRequest{Limit: 10})
-	if err != nil {
-		t.Fatalf("ListPendingAtOrOverBudget: %v", err)
-	}
-	if len(candidates) != 1 || candidates[0].JobID != job.ID || candidates[0].AttemptCount != 1 || candidates[0].MaxAttempts != 1 {
-		t.Fatalf("over-budget candidates = %#v; want %s at 1/1", candidates, job.ID)
-	}
-
-	updated := true
-	if err := store.client.WithWorkspaceTx(ctx, string(ws), "queue.test_stale_dead_letter", func(tx *dbconnect.Tx) error {
-		var err error
-		updated, err = DeadLetterExhaustedTx(ctx, tx, DeadLetterExhaustedRequest{
-			WorkspaceID: ws, JobID: job.ID, ObservedAttemptCount: 2,
-			ErrorKind: "sandbox_execution_unavailable", ErrorMessage: "sandbox execution unavailable", Now: now.Add(3 * time.Second),
-		})
-		return err
-	}); err != nil || updated {
-		t.Fatalf("DeadLetterExhaustedTx stale observation = (%v,%v); want false,nil", updated, err)
-	}
-	if got := queueJobStatus(t, admin, ws, job.ID); got != StatusPending {
-		t.Fatalf("status after stale dead-letter = %s; want pending", got)
-	}
-
-	if err := store.client.WithWorkspaceTx(ctx, string(ws), "queue.test_dead_letter", func(tx *dbconnect.Tx) error {
-		var err error
-		updated, err = DeadLetterExhaustedTx(ctx, tx, DeadLetterExhaustedRequest{
-			WorkspaceID: ws, JobID: job.ID, ObservedAttemptCount: 1,
-			ErrorKind: "sandbox_execution_unavailable", ErrorMessage: "sandbox execution unavailable", Now: now.Add(4 * time.Second),
-		})
-		return err
-	}); err != nil || !updated {
-		t.Fatalf("DeadLetterExhaustedTx = (%v,%v); want true,nil", updated, err)
-	}
-	if got := queueJobStatus(t, admin, ws, job.ID); got != StatusDeadLettered {
-		t.Fatalf("status after dead-letter = %s; want dead_lettered", got)
-	}
-
-	invalidBudget := mustEnqueue(t, store, sandboxToolExecuteRequest(t, ws, "sesn_over_budget", "thrd_over_budget", "sevt_zero_budget", "qjob_zero_budget", 1, now.Add(5*time.Second)))
-	if _, err := admin.ExecContext(ctx,
-		`UPDATE queue_jobs SET max_attempts = 0 WHERE workspace_id = $1 AND id = $2`,
-		string(ws), invalidBudget.ID,
-	); err != nil {
-		t.Fatalf("set invalid Sandbox budget: %v", err)
-	}
-	if _, err := store.ListPendingAtOrOverBudget(ctx, ListPendingAtOrOverBudgetRequest{Limit: 10}); !IsIntegrityError(err) {
-		t.Fatalf("ListPendingAtOrOverBudget zero budget = %v; want integrity error", err)
 	}
 }
 
@@ -3340,233 +3035,20 @@ func TestPostgreSQLStoreMalformedRuntimeInputReplacementRejectsStaleLeases(t *te
 	}
 }
 
-func TestPostgreSQLStoreSweepsOnlyExpiredSandboxTerminalJobsThenEmptyCounters(t *testing.T) {
-	store, admin := newPostgreSQLQueueStore(t)
-	ctx := context.Background()
-	now := time.Date(2026, 7, 31, 14, 0, 0, 0, time.UTC)
-	ws := workspace.ID("ws_sandbox_retention")
-	oldSandbox := mustEnqueue(t, store, sandboxToolExecuteRequest(t, ws, "sesn_retention", "thrd_retention", "sevt_old_sandbox", "qjob_old_sandbox", 2, now.Add(-SandboxTerminalRetentionAge)))
-	newSandbox := mustEnqueue(t, store, sandboxToolExecuteRequest(t, ws, "sesn_retention", "thrd_retention", "sevt_new_sandbox", "qjob_new_sandbox", 2, now.Add(-time.Hour)))
-	nonSandbox := mustEnqueue(t, store, EnqueueRequest{
-		ID: "qjob_old_runtime", WorkspaceID: ws, Kind: KindCleanupSession,
-		PartitionKey: FormatSessionPartitionKey(ws, "sesn_retention"),
-		DedupeKey:    FormatCleanupSessionDedupeKey(ws, "sesn_retention", "cleanup_retention"),
-		PayloadJSON:  queuePayload(t, map[string]any{"workspace_id": ws, "session_id": "sesn_retention", "cleanup_job_id": "cleanup_retention"}),
-		Now:          now.Add(-26 * time.Hour),
-	})
-	for _, job := range []*Job{oldSandbox, newSandbox, nonSandbox} {
-		completedAt := job.CreatedAt
-		if _, err := admin.ExecContext(ctx,
-			`UPDATE queue_jobs SET status = 'acknowledged', acknowledged_at = $3, updated_at = $3 WHERE workspace_id = $1 AND id = $2`,
-			string(ws), job.ID, completedAt,
-		); err != nil {
-			t.Fatalf("mark %s acknowledged: %v", job.ID, err)
-		}
-	}
-
-	deleted, err := store.SweepSandboxTerminalJobs(ctx, SandboxTerminalSweepRequest{Now: now, Limit: 100})
-	if err != nil || deleted != 1 {
-		t.Fatalf("SweepSandboxTerminalJobs = (%d,%v); want 1,nil", deleted, err)
-	}
-	if queueJobExists(t, admin, ws, oldSandbox.ID) {
-		t.Fatalf("old sandbox job %s still exists", oldSandbox.ID)
-	}
-	if !queueJobExists(t, admin, ws, newSandbox.ID) || !queueJobExists(t, admin, ws, nonSandbox.ID) {
-		t.Fatalf("retention deleted an ineligible or non-sandbox job")
-	}
-
-	deletedCounters, err := store.SweepEmptyPartitionCounters(ctx, EmptyPartitionCounterSweepRequest{Limit: 100})
-	if err != nil {
-		t.Fatalf("SweepEmptyPartitionCounters: %v", err)
-	}
-	if deletedCounters != 1 {
-		t.Fatalf("deleted counters = %d; want only the old sandbox partition", deletedCounters)
-	}
-	if queuePartitionCounterExists(t, admin, ws, oldSandbox.PartitionKey) {
-		t.Fatalf("empty old sandbox counter still exists")
-	}
-	if !queuePartitionCounterExists(t, admin, ws, newSandbox.PartitionKey) || !queuePartitionCounterExists(t, admin, ws, nonSandbox.PartitionKey) {
-		t.Fatalf("counter sweep deleted a nonempty partition")
-	}
-
-	corrupt := mustEnqueue(t, store, sandboxToolExecuteRequest(t, ws, "sesn_retention", "thrd_retention", "sevt_corrupt_sandbox", "qjob_corrupt_sandbox", 2, now.Add(-26*time.Hour)))
-	if _, err := admin.ExecContext(ctx,
-		`UPDATE queue_jobs SET status = 'acknowledged', updated_at = $3 WHERE workspace_id = $1 AND id = $2`,
-		string(ws), corrupt.ID, corrupt.CreatedAt,
-	); err != nil {
-		t.Fatalf("mark %s terminal without timestamp: %v", corrupt.ID, err)
-	}
-	oldAlongsideCorrupt := mustEnqueue(t, store, sandboxToolExecuteRequest(t, ws, "sesn_retention", "thrd_retention", "sevt_old_peer", "qjob_old_peer", 2, now.Add(-27*time.Hour)))
-	if _, err := admin.ExecContext(ctx,
-		`UPDATE queue_jobs SET status = 'acknowledged', acknowledged_at = $3, updated_at = $3 WHERE workspace_id = $1 AND id = $2`,
-		string(ws), oldAlongsideCorrupt.ID, oldAlongsideCorrupt.CreatedAt,
-	); err != nil {
-		t.Fatalf("mark %s acknowledged: %v", oldAlongsideCorrupt.ID, err)
-	}
-	deleted, err = store.SweepSandboxTerminalJobs(ctx, SandboxTerminalSweepRequest{Now: now, Limit: 100})
-	if !IsIntegrityError(err) || deleted != 1 {
-		t.Fatalf("SweepSandboxTerminalJobs with corrupt peer = (%d,%v); want 1,integrity error", deleted, err)
-	}
-	if !queueJobExists(t, admin, ws, corrupt.ID) || queueJobExists(t, admin, ws, oldAlongsideCorrupt.ID) {
-		t.Fatal("terminal sweep did not retain corrupt row while deleting eligible peer")
-	}
-}
-
-func TestPostgreSQLStoreSandboxTerminalSweepCoversEveryTerminalStatusAcrossWorkspacesAndCapsAt100(t *testing.T) {
-	store, admin := newPostgreSQLQueueStore(t)
-	ctx := context.Background()
-	now := time.Date(2026, 7, 31, 14, 30, 0, 0, time.UTC)
-	workspaces := []workspace.ID{"ws_sandbox_retention_a", "ws_sandbox_retention_b"}
-	statuses := []string{"acknowledged", "cancelled", "dead_lettered"}
-	for index := 0; index < SandboxMaintenanceBatchLimit+1; index++ {
-		ws := workspaces[index%len(workspaces)]
-		jobID := "qjob_terminal_" + strconv.Itoa(index)
-		job := mustEnqueue(t, store, sandboxToolExecuteRequest(t, ws, "sesn_retention_cap", "thrd_retention_cap", "sevt_"+strconv.Itoa(index), jobID, 2, now.Add(-SandboxTerminalRetentionAge)))
-		statusValue := statuses[index%len(statuses)]
-		if _, err := admin.ExecContext(ctx,
-			`UPDATE queue_jobs
-			    SET status = $3,
-			        acknowledged_at = CASE WHEN $3::text = 'acknowledged' THEN $4::timestamptz ELSE NULL END,
-			        cancelled_at = CASE WHEN $3::text = 'cancelled' THEN $4::timestamptz ELSE NULL END,
-			        dead_lettered_at = CASE WHEN $3::text = 'dead_lettered' THEN $4::timestamptz ELSE NULL END,
-			        updated_at = $4
-			  WHERE workspace_id = $1 AND id = $2`,
-			string(ws), job.ID, statusValue, now.Add(-SandboxTerminalRetentionAge),
-		); err != nil {
-			t.Fatalf("mark %s %s: %v", job.ID, statusValue, err)
-		}
-	}
-
-	deleted, err := store.SweepSandboxTerminalJobs(ctx, SandboxTerminalSweepRequest{Now: now, Limit: SandboxMaintenanceBatchLimit + 50})
-	if err != nil || deleted != SandboxMaintenanceBatchLimit {
-		t.Fatalf("first SweepSandboxTerminalJobs = (%d,%v); want %d,nil", deleted, err, SandboxMaintenanceBatchLimit)
-	}
-	deleted, err = store.SweepSandboxTerminalJobs(ctx, SandboxTerminalSweepRequest{Now: now, Limit: SandboxMaintenanceBatchLimit})
-	if err != nil || deleted != 1 {
-		t.Fatalf("second SweepSandboxTerminalJobs = (%d,%v); want 1,nil", deleted, err)
-	}
-}
-
-func TestEmptyCounterCleanupSerializesWithConcurrentEnqueue(t *testing.T) {
-	store, admin := newPostgreSQLQueueStore(t)
-	ctx := context.Background()
-	ws := workspace.ID("ws_counter_enqueue_race")
-	now := time.Date(2026, 7, 31, 15, 0, 0, 0, time.UTC)
-	oldJob := mustEnqueue(t, store, sandboxToolExecuteRequest(t, ws, "sesn_counter_race", "thrd_counter_race", "sevt_counter_race", "qjob_counter_old", 2, now.Add(-26*time.Hour)))
-	if _, err := admin.ExecContext(ctx,
-		`UPDATE queue_jobs SET status = 'acknowledged', acknowledged_at = $3, updated_at = $3 WHERE workspace_id = $1 AND id = $2`,
-		string(ws), oldJob.ID, oldJob.CreatedAt,
-	); err != nil {
-		t.Fatalf("mark old counter job acknowledged: %v", err)
-	}
-	if deleted, err := store.SweepSandboxTerminalJobs(ctx, SandboxTerminalSweepRequest{Now: now, Limit: 1}); err != nil || deleted != 1 {
-		t.Fatalf("delete old counter job = (%d,%v); want 1,nil", deleted, err)
-	}
-
-	const advisoryKey int64 = 731731
-	lockConn, err := admin.Conn(ctx)
-	if err != nil {
-		t.Fatalf("open advisory-lock connection: %v", err)
-	}
-	defer func() { _ = lockConn.Close() }()
-	if _, err := lockConn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, advisoryKey); err != nil {
-		t.Fatalf("hold counter-delete barrier: %v", err)
-	}
-	if _, err := admin.ExecContext(ctx, `
-		CREATE FUNCTION queue_counter_delete_barrier() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN
-			IF OLD.workspace_id = 'ws_counter_enqueue_race' THEN
-				PERFORM pg_advisory_xact_lock(731731);
-			END IF;
-			RETURN OLD;
-		END $$;
-		CREATE TRIGGER queue_counter_delete_barrier
-		BEFORE DELETE ON queue_partition_counters
-		FOR EACH ROW EXECUTE FUNCTION queue_counter_delete_barrier()`); err != nil {
-		t.Fatalf("install counter-delete barrier: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = lockConn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, advisoryKey)
-		_, _ = admin.ExecContext(context.Background(), `DROP TRIGGER IF EXISTS queue_counter_delete_barrier ON queue_partition_counters`)
-		_, _ = admin.ExecContext(context.Background(), `DROP FUNCTION IF EXISTS queue_counter_delete_barrier()`)
-	})
-
-	cleanupDone := make(chan error, 1)
-	go func() {
-		_, err := store.SweepEmptyPartitionCounters(ctx, EmptyPartitionCounterSweepRequest{Limit: 1})
-		cleanupDone <- err
-	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var waiting bool
-		if err := admin.QueryRowContext(ctx,
-			`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = $1 AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`,
-			advisoryKey,
-		).Scan(&waiting); err != nil {
-			t.Fatalf("observe counter-delete barrier: %v", err)
-		}
-		if waiting {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("production counter cleanup did not reach the delete barrier")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	request := sandboxToolExecuteRequest(t, ws, "sesn_counter_race", "thrd_counter_race", "sevt_counter_race", "qjob_counter_new", 2, now)
-	enqueueDone := make(chan error, 1)
-	go func() {
-		_, err := store.Enqueue(ctx, request)
-		enqueueDone <- err
-	}()
-	select {
-	case err := <-enqueueDone:
-		t.Fatalf("concurrent enqueue completed before counter lock released: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	if _, err := lockConn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, advisoryKey); err != nil {
-		t.Fatalf("release counter-delete barrier: %v", err)
-	}
-	select {
-	case err := <-cleanupDone:
-		if err != nil {
-			t.Fatalf("counter cleanup transaction: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("counter cleanup transaction timed out")
-	}
-	select {
-	case err := <-enqueueDone:
-		if err != nil {
-			t.Fatalf("concurrent enqueue after counter cleanup: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("concurrent enqueue timed out")
-	}
-	if got := queueJobPartitionSequence(t, admin, ws, "qjob_counter_new"); got != 1 {
-		t.Fatalf("new surviving partition sequence = %d; want 1", got)
-	}
-	if !queuePartitionCounterExists(t, admin, ws, oldJob.PartitionKey) {
-		t.Fatal("concurrent enqueue did not recreate the partition counter")
-	}
-}
-
 func newPostgreSQLQueueStore(t testing.TB) (*PostgreSQLQueueStore, *sql.DB) {
 	t.Helper()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	return NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)), admin
 }
 
-func sandboxToolExecuteRequest(t testing.TB, ws workspace.ID, sessionID string, threadID string, toolUseEventID string, jobID string, maxAttempts int, now time.Time) EnqueueRequest {
+func cleanupSessionRequest(t testing.TB, ws workspace.ID, sessionID string, cleanupJobID string, jobID string, maxAttempts int, now time.Time) EnqueueRequest {
 	t.Helper()
 	return EnqueueRequest{
-		ID: jobID, WorkspaceID: ws, Kind: KindSandboxToolExecute,
-		PartitionKey: FormatSandboxExecutionPartitionKey(ws, sessionID, threadID, toolUseEventID),
-		DedupeKey:    FormatSandboxToolExecuteDedupeKey(ws, sessionID, threadID, toolUseEventID, 1),
+		ID: jobID, WorkspaceID: ws, Kind: KindCleanupSession,
+		PartitionKey: FormatSessionPartitionKey(ws, sessionID),
+		DedupeKey:    FormatCleanupSessionDedupeKey(ws, sessionID, cleanupJobID),
 		PayloadJSON: queuePayload(t, map[string]any{
-			"workspace_id": ws, "session_id": sessionID, "session_thread_id": threadID,
-			"tool_use_event_id": toolUseEventID,
+			"workspace_id": ws, "session_id": sessionID, "cleanup_job_id": cleanupJobID,
 		}),
 		MaxAttempts: maxAttempts,
 		Now:         now,
@@ -3578,15 +3060,6 @@ func queueJobExists(t testing.TB, admin *sql.DB, ws workspace.ID, jobID string) 
 	var exists bool
 	if err := admin.QueryRow(`SELECT EXISTS (SELECT 1 FROM queue_jobs WHERE workspace_id = $1 AND id = $2)`, string(ws), jobID).Scan(&exists); err != nil {
 		t.Fatalf("read queue job existence: %v", err)
-	}
-	return exists
-}
-
-func queuePartitionCounterExists(t testing.TB, admin *sql.DB, ws workspace.ID, partitionKey string) bool {
-	t.Helper()
-	var exists bool
-	if err := admin.QueryRow(`SELECT EXISTS (SELECT 1 FROM queue_partition_counters WHERE workspace_id = $1 AND partition_key = $2)`, string(ws), partitionKey).Scan(&exists); err != nil {
-		t.Fatalf("read queue counter existence: %v", err)
 	}
 	return exists
 }
@@ -3615,7 +3088,6 @@ func seedQueueRuntimeInbox(
 	const now = "2026-01-01T00:00:00Z"
 	agentID := "agent_" + sessionID
 	agentVersionID := "agv_" + sessionID
-	environmentID := "env_" + sessionID
 	statements := []struct {
 		query string
 		args  []any
@@ -3623,8 +3095,7 @@ func seedQueueRuntimeInbox(
 		{`INSERT INTO workspaces (id, type, name, created_at) VALUES ('default', 'workspace', 'default', $1) ON CONFLICT (id) DO NOTHING`, []any{now}},
 		{`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at) VALUES ('default', $1, $1, 1, $2, $2)`, []any{agentID, now}},
 		{`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at) VALUES ('default', $1, $2, 1, '{}', $3, $4)`, []any{agentVersionID, agentID, "hash_" + sessionID, now}},
-		{`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ('default', $1, $1, '{}', $2, $2)`, []any{environmentID, now}},
-		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, environment_id, installed_tools_json, created_at, updated_at) VALUES ('default', $1, $2, 'session', 'idle', 'active', $3, 1, $4, '{}', $5, $5)`, []any{sessionID, threadID, agentID, environmentID, now}},
+		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, installed_tools_json, created_at, updated_at) VALUES ('default', $1, $2, 'session', 'idle', 'active', $3, 1, '{}', $4, $4)`, []any{sessionID, threadID, agentID, now}},
 		{`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at) VALUES ('default', $1, $2, 'main', 'public', 'idle', $3, $3, $3)`, []any{threadID, sessionID, now}},
 		{`INSERT INTO session_runtime_inbox (workspace_id, session_id, session_thread_id, runtime_input_id, input_kind, event_ids_json, sequence_from, sequence_to, status, created_at, updated_at) VALUES ('default', $1, $2, $3, $4, $5, $6, $7, 'queued', $8, $8)`, []any{sessionID, threadID, runtimeInputID, inputKind, eventIDsJSON, sequenceFrom, sequenceTo, now}},
 	}

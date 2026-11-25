@@ -40,30 +40,6 @@
     "test": "TestPostgreSQLContentColdContext"
   },
   {
-    "path": "services/agent-runtime/testdata/bridge-context/durable-tool-cancelled-awaiting-result.json",
-    "test": "TestPostgreSQLDurableToolCancellationKeepsInternalErrorOutOfConversation"
-  },
-  {
-    "path": "services/agent-runtime/testdata/bridge-context/durable-tool-cancelled-settled.json",
-    "test": "TestPostgreSQLDurableToolCancellationKeepsInternalErrorOutOfConversation"
-  },
-  {
-    "path": "services/agent-runtime/testdata/bridge-context/durable-tool-error-awaiting-result.json",
-    "test": "TestPostgreSQLDurableToolErrorSettlesIntoNarrowColdContext"
-  },
-  {
-    "path": "services/agent-runtime/testdata/bridge-context/durable-tool-error-settled.json",
-    "test": "TestPostgreSQLDurableToolErrorSettlesIntoNarrowColdContext"
-  },
-  {
-    "path": "services/agent-runtime/testdata/bridge-context/durable-tool-truncated-awaiting-result.json",
-    "test": "TestPostgreSQLDurableToolCompletionStoresOnlyFinalProviderVisibleText"
-  },
-  {
-    "path": "services/agent-runtime/testdata/bridge-context/durable-tool-truncated-settled.json",
-    "test": "TestPostgreSQLDurableToolCompletionStoresOnlyFinalProviderVisibleText"
-  },
-  {
     "path": "services/agent-runtime/testdata/bridge-context/invalid-tool-repair-continued.json",
     "test": "TestPostgreSQLInvalidToolRepairStoresOnlyItsPair"
   },
@@ -78,18 +54,6 @@
   {
     "path": "services/agent-runtime/testdata/bridge-context/ownership-pending-ask-tool.json",
     "test": "TestPostgreSQLContentOwnershipEnvelope"
-  },
-  {
-    "path": "services/agent-runtime/testdata/bridge-context/retention-failed-end-accepted-tool.json",
-    "test": "TestPostgreSQLAbnormalContentRetentionCold"
-  },
-  {
-    "path": "services/agent-runtime/testdata/bridge-context/retention-failed-end-settled.json",
-    "test": "TestPostgreSQLAbnormalContentRetentionCold"
-  },
-  {
-    "path": "services/agent-runtime/testdata/bridge-context/retention-failed-end-terminal-unconsumed.json",
-    "test": "TestPostgreSQLAbnormalContentRetentionCold"
   },
   {
     "path": "services/agent-runtime/testdata/bridge-context/subagent-first-request-with-parent-prefix.json",

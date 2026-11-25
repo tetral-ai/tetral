@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 
@@ -51,7 +50,6 @@ func newEnvironmentTestRouter(t *testing.T) http.Handler {
 	db := newTestDBFromStorage(t)
 	envStore := environment.NewPostgreSQLEnvironmentStore(
 		dbconnect.NewClientForTesting(db),
-		environment.WithDefaultArtifactRef("artifact_default_test"),
 	)
 	envHandler := httpapi.NewEnvironmentHandler(environment.NewService(envStore))
 	return newAuthenticatedRouter(t, newTestHandler(t), httpapi.WithEnvironmentHandler(envHandler))
@@ -62,7 +60,6 @@ func newEnvironmentTestRouterAndDB(t *testing.T) (http.Handler, *environment.Pos
 	db := newTestDBFromStorage(t)
 	envStore := environment.NewPostgreSQLEnvironmentStore(
 		dbconnect.NewClientForTesting(db),
-		environment.WithDefaultArtifactRef("artifact_default_test"),
 	)
 	sessionStore := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(db))
 	envHandler := httpapi.NewEnvironmentHandler(environment.NewService(envStore))
@@ -75,46 +72,6 @@ func newEnvironmentListQueryTestRouter() http.Handler {
 		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_test"), nil
 	})
 	return httpapi.NewRouter(nil, "", httpapi.WithAuthenticator(authenticator), httpapi.WithEnvironmentHandler(envHandler))
-}
-
-func makeHTTPEnvSession(environmentID string) *session.Session {
-	now := time.Now().UTC()
-	title := "reference"
-	return &session.Session{
-		ID:            "sesn_env_reference",
-		Type:          "session",
-		Title:         &title,
-		Status:        session.StatusIdle,
-		AgentID:       "agent_env_reference",
-		AgentVersion:  1,
-		EnvironmentID: environmentID,
-		CreatedAt:     now,
-		UpdatedAt:     now,
-		WorkspaceID:   workspace.DefaultID,
-	}
-}
-
-func seedHTTPSessionAgentReference(ctx context.Context, sessionStore *session.PostgreSQLSessionStore, environmentID string) error {
-	err := sessionStore.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at)
-			 VALUES ($1, 'agent_env_reference', 'agent env reference', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
-			 ON CONFLICT (id) DO NOTHING`,
-			string(workspace.DefaultID),
-		); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at)
-			 VALUES ($1, 'agv_env_reference', 'agent_env_reference', 1, '{}', 'hash', '2026-01-01T00:00:00Z')
-			 ON CONFLICT (agent_id, version) DO NOTHING`,
-			string(workspace.DefaultID),
-		); err != nil {
-			return err
-		}
-		return tx.CreateSession(ctx, makeHTTPEnvSession(environmentID))
-	})
-	return err
 }
 
 func TestListEnvironmentsRejectsMalformedRawQuerySyntax(t *testing.T) {
@@ -676,53 +633,6 @@ func TestDeleteEnvironmentReturnsDeletedObject(t *testing.T) {
 
 	if getRec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 after delete, got %d", getRec.Code)
-	}
-}
-
-func TestDeleteEnvironmentRejectsReferencedEnvironment(t *testing.T) {
-	router, envStore, sessionStore := newEnvironmentTestRouterAndDB(t)
-	ctx := defaultWorkspaceContext()
-	created, err := envStore.Create(ctx, workspace.DefaultID, environment.CreateEnvironmentRequest{Name: "referenced"})
-	if err != nil {
-		t.Fatalf("Create environment: %v", err)
-	}
-	if err := seedHTTPSessionAgentReference(ctx, sessionStore, created.ID); err != nil {
-		t.Fatalf("Create session reference: %v", err)
-	}
-
-	delRec := httptest.NewRecorder()
-	delReq := httptest.NewRequest(http.MethodDelete, "/v1/environments/"+created.ID, nil)
-	setAuthHeader(delReq)
-	router.ServeHTTP(delRec, delReq)
-
-	if delRec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d: %s", delRec.Code, delRec.Body.String())
-	}
-	assertErrorType(t, delRec, "invalid_request_error")
-}
-
-func TestDeleteEnvironmentRejectsDurableSessionReferences(t *testing.T) {
-	router, envStore, sessionStore := newEnvironmentTestRouterAndDB(t)
-	ctx := defaultWorkspaceContext()
-	created, err := envStore.Create(ctx, workspace.DefaultID, environment.CreateEnvironmentRequest{Name: "referenced"})
-	if err != nil {
-		t.Fatalf("Create environment: %v", err)
-	}
-	if err := seedHTTPSessionAgentReference(ctx, sessionStore, created.ID); err != nil {
-		t.Fatalf("Create session reference: %v", err)
-	}
-
-	delRec := httptest.NewRecorder()
-	delReq := httptest.NewRequest(http.MethodDelete, "/v1/environments/"+created.ID, nil)
-	setAuthHeader(delReq)
-	router.ServeHTTP(delRec, delReq)
-
-	if delRec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d: %s", delRec.Code, delRec.Body.String())
-	}
-	assertErrorType(t, delRec, "invalid_request_error")
-	if _, err := envStore.Get(ctx, workspace.DefaultID, created.ID); err != nil {
-		t.Fatalf("referenced environment should remain after rejected delete: %v", err)
 	}
 }
 

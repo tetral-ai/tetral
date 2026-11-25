@@ -26,7 +26,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/environment"
 	"github.com/tetral-ai/tetral/internal/httpapi"
-	"github.com/tetral-ai/tetral/internal/sandbox"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/skill"
 	"github.com/tetral-ai/tetral/internal/storage"
@@ -37,7 +36,7 @@ import (
 const testAPIKey = "test-api-key-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 
 // The lifecycle proof uses uploaded packages and public/service calls throughout.
-// Saved Session bindings, Sandbox's real index and retained ZIP bytes must agree
+// Saved Session bindings and retained ZIP bytes must agree
 // across new versions, individual version deletion and parent deletion.
 func TestSkillUploadAgentReferenceLifecycleEndToEnd(t *testing.T) {
 	ctx := context.Background()
@@ -50,7 +49,7 @@ func TestSkillUploadAgentReferenceLifecycleEndToEnd(t *testing.T) {
 	blobs := blob.NewFakeBlobStore()
 	skills := skill.NewService(skill.NewPostgreSQLStore(client, blobs), skill.WithPackageStageDir(t.TempDir()))
 	agents := agent.NewService(agent.NewPostgreSQLAgentStore(client), skills)
-	environments := environment.NewService(environment.NewPostgreSQLEnvironmentStore(client, environment.WithDefaultArtifactRef("artifact_skill_e2e")))
+	environments := environment.NewService(environment.NewPostgreSQLEnvironmentStore(client))
 	env, err := environments.Create(ctx, ws, environment.CreateEnvironmentRequest{Name: "skill-e2e", Config: environment.EnvironmentConfig{Type: "cloud"}})
 	if err != nil {
 		t.Fatal(err)
@@ -144,13 +143,6 @@ func TestSkillUploadAgentReferenceLifecycleEndToEnd(t *testing.T) {
 		}
 		var blobKey string
 		if err := client.WithWorkspaceTx(ctx, string(ws), "skill.e2e.read", func(tx *dbconnect.Tx) error {
-			index, err := sandbox.ResolveSessionSkillIndex(ctx, tx, ws, sessionID)
-			if err != nil {
-				return err
-			}
-			if len(index) != 1 || index[0].Version != version || index[0].SkillVersionID != version || index[0].Directory != name {
-				t.Fatalf("Sandbox index = %+v", index)
-			}
 			return tx.QueryRow(ctx, `SELECT blob_key FROM skill_versions WHERE workspace_id=$1 AND skill_id=$2 AND version=$3`, string(ws), parent.ID, version).Scan(&blobKey)
 		}); err != nil {
 			t.Fatal(err)

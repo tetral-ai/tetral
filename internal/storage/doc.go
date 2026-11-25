@@ -116,8 +116,8 @@
 //	cleanup_schedule_cursor                                cleanup scheduler (generation acquisition, fenced cycle          cleanup scheduler
 //	                                                        start, checkpoint and reset); initialization inserts the row
 //	session_runtime_bindings                               Job Runner (placement, delivery, pod-loss repair, Session        Job Runner delivery/reconcile/repair,
-//	                                                        cleanup); Bridge and Job Runner termination closeout and         Bridge receipt fences, Sandbox Service
-//	                                                        Bridge handoff release through internal/runtimecontrol           notification custody and prefix GC
+//	                                                        cleanup); Bridge and Job Runner termination closeout and         Bridge receipt fences
+//	                                                        Bridge handoff release through internal/runtimecontrol
 //	runtime_process_pods / runtime_processes               Bridge process registration, report and promotion                Bridge receipt fences; Job Runner
 //	                                                                                                                         placement and delivery fences (reads
 //	                                                                                                                         and the lock-only function)
@@ -126,23 +126,15 @@
 //	session_runtime_handoffs / _threads                    Bridge handoff release                                           Bridge replay; Bridge and Job Runner
 //	                                                                                                                         recovery source checks
 //	session_runtime_inbox                                 api input admission; Bridge settlement; Job Runner delivery/repair;
-//	                                                        Sandbox task notifications                    Bridge lifecycle and exact pod-loss custody
-//	session_sandbox_bindings                               Sandbox Service; api/Bridge through the provider-neutral         Sandbox Service tool/lifecycle workers
-//	                                                        Session-delete release boundary
-//	sandbox_lifecycle_operations                           Sandbox Service; api/Bridge through the provider-neutral         Sandbox Service lifecycle workers
-//	                                                        Session-delete release boundary
-//	session_output_captures                                Bridge FinishIdle adoption                                      Sandbox Service capture dedup
-//	sandbox_output_capture_operations / blobs              Sandbox Service                                                  Bridge FinishIdle adoption, cleanup workers
-//	session_resources / session_github_repository_resources api Session admission (+ token rotation)                 Sandbox Service clone, git-proxy
-//	                                                                                                                         allowlist, public Resources API
-//	session_git_tickets                                    Sandbox Service GitHub materialization (mint/rotate)             git-proxy per-request validation
+//	                                                        task notifications                            Bridge lifecycle and exact pod-loss custody
+//	session_resources / session_github_repository_resources api Session admission (+ token rotation)                 git-proxy allowlist, public Resources API
 //	session_mcp_manifests                                  Bridge (connector refresh acceptance); Job Runner (initial       Bridge LoadContext, Job Runner manifest
 //	                                                        discovery capture, delivery exhaustion)                          patch delivery
-//	session_background_tasks                               Sandbox Service (execution/result); Bridge (conversation commit) Runtime task read/send/cancel, cleanup
-//	                                                        computer-hub (a machine call's running and terminal reports)
+//	session_background_tasks                               computer-hub (a machine call's running and terminal reports);   Runtime task notifications, cleanup
+//	                                                        Bridge (conversation commit)
 //	request_usage_details                                  Bridge (WriteRequestEnd); Job Runner (synthetic terminal End)     session usage projection, audit/billing
-//	session_runtime_tool_results                           Bridge (accept/consume); Sandbox Service (execute/result)         Runtime result wait, Bridge replay, MCP lifecycle
-//	session_transient_attachments                          Sandbox Service (stage); Bridge (activate/consume/GC)             Gateway ResolveTransientAttachment,
+//	session_runtime_tool_results                           Bridge (accept/consume); computer-hub reports (runtimecontrol)   Runtime result wait, Bridge replay, MCP lifecycle
+//	session_transient_attachments                          Bridge (stage/activate/consume/GC)                               Gateway ResolveTransientAttachment,
 //	                                                                                                                         Bridge LoadContext
 //	session_attachments                                    internal/imagestore: Store in its callers' transactions;         Bridge ResolveAttachment through
 //	                                                        Bridge collection past the lifetime (CollectExpired); Job        imagestore.Resolve
@@ -151,9 +143,9 @@
 //	                                                        check_after (CollectExpired)                                     Session deletion (blob release)
 //	session_provider_auth                                  api upserts (rotate + soft-delete siblings,               Gateway provider credential resolution
 //	                                                       not insert-only); Vault hard-deletes on credential delete
-//	queue_jobs                                             owning services admit atomically; Queue Service transitions;    Sandbox Service, Job Runner,
-//	                                                        Queue maintenance deletes old terminal Sandbox and Job Runner   cleanup scheduler
-//	                                                        rows (the latter through its retention function)
+//	queue_jobs                                             owning services admit atomically; Queue Service transitions;    Job Runner, cleanup scheduler
+//	                                                        Queue maintenance deletes old terminal Job Runner rows through
+//	                                                        its retention function
 //	queue_partition_counters                               Queue admission and bounded Queue maintenance                    Queue admission and maintenance
 //	platform_provider_keys                                 operator ops CLI (platform credential domain)                    Gateway platform key pool (read-only, cached)
 //	auth_federation_rules / auth_identities /              tetral-auth-policy over the administrative connection            Auth exchange rule and identity reads;
@@ -203,7 +195,7 @@
 // postgresql_instance_schema.go, postgresql_computer_schema.go,
 // postgresql_cleanup_schema.go and postgresql_retention_schema.go; the
 // writer/reader services under
-// services/bridge, services/job-runner, services/api, services/sandbox,
+// services/bridge, services/job-runner, services/api,
 // services/queue, services/cleanup, services/event-stream, services/git-proxy,
 // services/gateway, services/auth and services/computer-hub; the shared writers
 // in internal/runtimecontrol, internal/sessioneventwrite, internal/sessionevent,

@@ -22,26 +22,15 @@ import (
 )
 
 type PostgreSQLSessionStore struct {
-	client                      *dbconnect.Client
-	pageTokenSecret             []byte
-	sessionDeleteSandboxRelease SessionDeleteSandboxReleaseFunc
+	client          *dbconnect.Client
+	pageTokenSecret []byte
 }
 
 type StoreOption func(*PostgreSQLSessionStore)
 
-// SessionDeleteSandboxReleaseFunc records the Sandbox release fence and its
-// durable provider job inside the Session deletion transaction.
-type SessionDeleteSandboxReleaseFunc func(context.Context, *dbconnect.Tx, workspace.ID, string, time.Time) error
-
 func WithPageTokenSecret(secret []byte) StoreOption {
 	return func(s *PostgreSQLSessionStore) {
 		s.pageTokenSecret = append([]byte(nil), secret...)
-	}
-}
-
-func WithSessionDeleteSandboxRelease(release SessionDeleteSandboxReleaseFunc) StoreOption {
-	return func(s *PostgreSQLSessionStore) {
-		s.sessionDeleteSandboxRelease = release
 	}
 }
 
@@ -406,8 +395,8 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	if _, err := t.tx.Exec(ctx,
 		`INSERT INTO sessions (
 			workspace_id, id, type, title, metadata_json, status, lifecycle_state, archived_at,
-			config_generation, approval_mode, installed_tools_json, resolved_skills_json, agent_id, agent_version_id, agent_version, environment_id, vault_ids_json, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+			config_generation, approval_mode, installed_tools_json, resolved_skills_json, agent_id, agent_version_id, agent_version, vault_ids_json, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
 		string(t.workspaceID),
 		sess.ID,
 		sess.Type,
@@ -423,7 +412,6 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 		sess.AgentID,
 		sess.AgentVersionID,
 		sess.AgentVersion,
-		sess.EnvironmentID,
 		string(vaultIDsJSON),
 		sess.CreatedAt,
 		sess.UpdatedAt,
@@ -712,93 +700,12 @@ func (t *postgresqlTransaction) RecordSessionResourceMutation(ctx context.Contex
 	if err := t.requireIdleRuntimeStatusForResourceMutation(ctx, sessionID); err != nil {
 		return err
 	}
-	var resourceRevision int64
-	if err := t.tx.QueryRowScanner(ctx,
+	_, err := t.tx.Exec(ctx,
 		`UPDATE sessions
-		    SET sandbox_resource_revision = sandbox_resource_revision + 1,
-		        updated_at = $3
-		  WHERE workspace_id = $1 AND id = $2
-		  RETURNING sandbox_resource_revision`,
+		    SET updated_at = $3
+		  WHERE workspace_id = $1 AND id = $2`,
 		string(t.workspaceID), sessionID, now,
-	).Scan(&resourceRevision); err != nil {
-		return err
-	}
-	var logicalSandboxID, providerResourceID string
-	var bindingRevision, environmentGeneration int64
-	err := t.tx.QueryRowScanner(ctx,
-		`SELECT logical_sandbox_id, provider_resource_id, binding_revision, environment_generation
-		   FROM session_sandbox_bindings
-		  WHERE workspace_id = $1 AND session_id = $2
-		    AND provider_resource_id IS NOT NULL
-		    AND release_requested_at IS NULL
-		  FOR UPDATE`,
-		string(t.workspaceID), sessionID,
-	).Scan(&logicalSandboxID, &providerResourceID, &bindingRevision, &environmentGeneration)
-	if dbconnect.IsNoRows(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var existingOperationID string
-	err = t.tx.QueryRowScanner(ctx,
-		`SELECT operation_id
-		   FROM sandbox_lifecycle_operations
-		  WHERE workspace_id = $1 AND logical_sandbox_id = $2
-		    AND kind = 'materialize'
-		    AND state IN ('pending', 'waiting_activation', 'running')
-		  FOR UPDATE`,
-		string(t.workspaceID), logicalSandboxID,
-	).Scan(&existingOperationID)
-	if err == nil {
-		return nil
-	}
-	if !dbconnect.IsNoRows(err) {
-		return err
-	}
-	rawTx, err := t.rawDBTx()
-	if err != nil {
-		return err
-	}
-	resources, err := t.loadResourceMaterializationSnapshot(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	resourcesJSON, err := json.Marshal(resources)
-	if err != nil {
-		return err
-	}
-	operationID := id.New("sop_")
-	queueJobID := queue.NewJobID()
-	partitionKey := queue.FormatSandboxLifecyclePartitionKey(t.workspaceID, logicalSandboxID)
-	dedupeKey := queue.FormatSandboxLifecycleDedupeKey(queue.KindSandboxMaterialize, t.workspaceID, logicalSandboxID, operationID)
-	payloadJSON, err := json.Marshal(map[string]string{
-		"workspace_id": string(t.workspaceID), "session_id": sessionID,
-		"logical_sandbox_id": logicalSandboxID, "operation_id": operationID,
-	})
-	if err != nil {
-		return err
-	}
-	if _, err := t.tx.Exec(ctx,
-		`INSERT INTO sandbox_lifecycle_operations (
-			workspace_id, operation_id, session_id, logical_sandbox_id,
-			kind, state, observed_binding_revision, target_environment_generation,
-			target_resource_revision, target_provider_resource_id,
-			materialization_resources_json, queue_job_id, queue_kind,
-			queue_partition_key, queue_dedupe_key, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, 'materialize', 'pending', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)`,
-		string(t.workspaceID), operationID, sessionID, logicalSandboxID,
-		bindingRevision, environmentGeneration, resourceRevision, providerResourceID,
-		string(resourcesJSON), queueJobID, queue.KindSandboxMaterialize,
-		partitionKey, dedupeKey, now,
-	); err != nil {
-		return err
-	}
-	_, err = queue.EnqueueTx(ctx, rawTx, queue.EnqueueRequest{
-		ID: queueJobID, WorkspaceID: t.workspaceID, Kind: queue.KindSandboxMaterialize,
-		PartitionKey: partitionKey, DedupeKey: dedupeKey, PayloadVersion: 1,
-		PayloadJSON: payloadJSON, MaxAttempts: 5, Now: now,
-	})
+	)
 	return err
 }
 
@@ -1266,19 +1173,11 @@ func (t *postgresqlTransaction) DeleteSession(ctx context.Context, sessionID str
 	}
 	deleteCleanupID := id.New("delcln_")
 	timestamp := storage.Now()
-	if t.store.sessionDeleteSandboxRelease == nil {
-		return errors.New("session: delete sandbox release recorder is unavailable")
-	}
 	rawTx, err := t.rawDBTx()
 	if err != nil {
 		return err
 	}
 	if err := cancelSessionRuntimeCustodyForDelete(ctx, rawTx, t.workspaceID, sessionID, timestamp); err != nil {
-		return err
-	}
-	// Deletion commits its Sandbox release fence before cleanup can be leased;
-	// a later cleanup pass may join this operation but cannot be its producer.
-	if err := t.store.sessionDeleteSandboxRelease(ctx, rawTx, t.workspaceID, sessionID, timestamp); err != nil {
 		return err
 	}
 	if err := t.appendSessionDeletedEvent(ctx, sessionID, timestamp); err != nil {
@@ -1311,9 +1210,6 @@ func (t *postgresqlTransaction) DeleteSession(ctx context.Context, sessionID str
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return &NotFoundError{Message: "session not found"}
-	}
-	if err := t.markSessionResourcePrefixGC(ctx, sessionID, timestamp); err != nil {
-		return err
 	}
 	return t.enqueueSessionDeleteCleanup(ctx, sessionID, deleteCleanupID, timestamp)
 }
@@ -1460,27 +1356,6 @@ func controlPlaneEventSessionVisible(eventType string, sessionThreadID string) b
 	default:
 		return false
 	}
-}
-
-func (t *postgresqlTransaction) markSessionResourcePrefixGC(ctx context.Context, sessionID string, timestamp time.Time) error {
-	prefix := "workspaces/" + string(t.workspaceID) + "/sessions/" + sessionID + "/"
-	_, err := t.tx.Exec(ctx,
-		`INSERT INTO session_resource_prefix_gc (
-			workspace_id, session_id, prefix, status, created_at, updated_at
-		) VALUES ($1, $2, $3, 'pending', $4, $4)
-		ON CONFLICT (workspace_id, session_id) DO UPDATE
-		    SET prefix = EXCLUDED.prefix,
-		        status = 'pending',
-		        next_attempt_at = NULL,
-		        completed_at = NULL,
-		        last_error_kind = NULL,
-		        updated_at = EXCLUDED.updated_at`,
-		string(t.workspaceID),
-		sessionID,
-		prefix,
-		timestamp,
-	)
-	return err
 }
 
 func (t *postgresqlTransaction) ListThreads(ctx context.Context, sessionID string, options ThreadListOptions) ([]*Thread, bool, error) {
@@ -2056,56 +1931,23 @@ func (t *postgresqlTransaction) RequestResourceDelete(ctx context.Context, sessi
 	if requestedAt.IsZero() {
 		requestedAt = storage.Now()
 	}
-	var materialized bool
-	err = t.tx.QueryRowScanner(ctx,
-		`SELECT provider_resource_id IS NOT NULL AND materialized_resource_revision > 0
-		   FROM session_sandbox_bindings
-		  WHERE workspace_id = $1 AND session_id = $2
-		  FOR UPDATE`,
-		string(t.workspaceID), sessionID,
-	).Scan(&materialized)
-	if dbconnect.IsNoRows(err) {
-		materialized = false
-	} else if err != nil {
-		return nil, err
-	}
-	var result interface {
-		RowsAffected() (int64, error)
-	}
-	if materialized {
-		result, err = t.tx.Exec(ctx,
-			`UPDATE session_resources
-			    SET delete_requested_at = COALESCE(delete_requested_at, $1),
-			        updated_at = $1
-			  WHERE workspace_id = $2
-			    AND session_id = $3
-			    AND resource_id = $4
-			    AND detached_at IS NULL`,
-			requestedAt, string(t.workspaceID), sessionID, resourceID,
-		)
-	} else {
-		result, err = t.tx.Exec(ctx,
-			`UPDATE session_resources
-			    SET detached_at = COALESCE(detached_at, $1),
-			        updated_at = $1
-			  WHERE workspace_id = $2
-			    AND session_id = $3
-			    AND resource_id = $4
-			    AND detached_at IS NULL`,
-			requestedAt, string(t.workspaceID), sessionID, resourceID,
-		)
-	}
+	result, err := t.tx.Exec(ctx,
+		`UPDATE session_resources
+		    SET detached_at = COALESCE(detached_at, $1),
+		        updated_at = $1
+		  WHERE workspace_id = $2
+		    AND session_id = $3
+		    AND resource_id = $4
+		    AND detached_at IS NULL`,
+		requestedAt, string(t.workspaceID), sessionID, resourceID,
+	)
 	if err != nil {
 		return nil, err
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return nil, &NotFoundError{Message: "session resource not found"}
 	}
-	if materialized {
-		resource.DeleteRequestedAt = &requestedAt
-	} else {
-		resource.DetachedAt = &requestedAt
-	}
+	resource.DetachedAt = &requestedAt
 	resource.UpdatedAt = requestedAt
 	return resource, nil
 }
@@ -2300,7 +2142,7 @@ func sessionSelectSQL(alias string) string {
 	END AS status,
 	%[1]s.lifecycle_state, %[1]s.archived_at,
 	%[1]s.config_generation, %[1]s.approval_mode, %[1]s.installed_tools_json, %[1]s.resolved_skills_json,
-	%[1]s.agent_id, %[1]s.agent_version_id, %[1]s.agent_version, %[1]s.environment_id, %[1]s.vault_ids_json, %[1]s.usage_json,
+	%[1]s.agent_id, %[1]s.agent_version_id, %[1]s.agent_version, %[1]s.vault_ids_json, %[1]s.usage_json,
 	srs.running_since, COALESCE(srs.active_seconds_total, 0), main_thread.closed_at,
 	%[1]s.created_at, %[1]s.updated_at
 	FROM sessions %[1]s
@@ -2428,7 +2270,6 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 		agentID            string
 		agentVersionID     string
 		agentVersion       int
-		environmentID      string
 		vaultIDsJSON       string
 		usageJSON          string
 		runningSince       sql.NullTime
@@ -2440,7 +2281,7 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 	err := scanner.Scan(
 		&workspaceIDValue, &sessionID, &typeValue, &title, &metadataJSON, &status, &lifecycleState, &archivedAt,
 		&configGeneration, &approvalMode, &runtimeConfigJSON, &resolvedSkillsJSON,
-		&agentID, &agentVersionID, &agentVersion, &environmentID, &vaultIDsJSON, &usageJSON,
+		&agentID, &agentVersionID, &agentVersion, &vaultIDsJSON, &usageJSON,
 		&runningSince, &activeSeconds, &terminatedAt, &createdAt, &updatedAt,
 	)
 	if dbconnect.IsNoRows(err) {
@@ -2525,7 +2366,6 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 		AgentID:            agentID,
 		AgentVersionID:     agentVersionID,
 		AgentVersion:       agentVersion,
-		EnvironmentID:      environmentID,
 		VaultIDs:           vaultIDs,
 		Usage:              usage,
 		RunningSince:       runningSincePtr,

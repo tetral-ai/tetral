@@ -25,12 +25,12 @@ func TestWorkloadRolesRecoverAfterProcessExit(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := reserveWorkloadRoles(context.Background(), handle, database.RoleDeclarations{Roles: map[string]database.RoleCredential{
-				"sandbox": {Name: "tetral_workload_" + identity},
+				"api": {Name: "tetral_workload_" + identity},
 			}}); err != nil {
 				t.Fatal(err)
 			}
 		} else {
-			OpenWorkloadDB(t, admin, "sandbox")
+			OpenWorkloadDB(t, admin, "api")
 		}
 		// Bypass all testing cleanups and heartbeat shutdown, as process loss does.
 		os.Exit(23)

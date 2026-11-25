@@ -549,7 +549,7 @@ func TestWriteEventRejectsHistoricalModelToolCallIDReuse(t *testing.T) {
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_history_first_start", "mreq_history_first", runtimecontrol.RequestKindAgentProviderRequest, 0)
 	first, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_history_first_tool", ModelRequestId: "mreq_history_first",
-		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest(modelToolCallID, "apply_patch", `{}`, "ask", "sandbox_execute"),
+		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest(modelToolCallID, "apply_patch", `{}`, "ask", "machine_tool"),
 	})
 	if err != nil || first.GetCommitted() == nil {
 		t.Fatalf("first Tool Call = %#v/%v", first, err)
@@ -568,7 +568,7 @@ func TestWriteEventRejectsHistoricalModelToolCallIDReuse(t *testing.T) {
 
 	_, err = store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_history_second_tool", ModelRequestId: "mreq_history_second",
-		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest(modelToolCallID, "apply_patch", `{}`, "ask", "sandbox_execute"),
+		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest(modelToolCallID, "apply_patch", `{}`, "ask", "machine_tool"),
 	})
 	if status.Code(err) != codes.AlreadyExists {
 		t.Fatalf("historical Tool Call reuse error = %v; want AlreadyExists", err)

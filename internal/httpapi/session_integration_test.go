@@ -25,7 +25,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/skill"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
-	tetralsandbox "github.com/tetral-ai/tetral/services/sandbox"
 )
 
 const (
@@ -66,10 +65,6 @@ func newSessionIntegrationEnvOn(t *testing.T, runtimeDB, adminDB *sql.DB) *sessi
 	sessionStore := session.NewPostgreSQLSessionStore(
 		runtimeClient,
 		session.WithPageTokenSecret([]byte("session-integration-secret-12345")),
-		session.WithSessionDeleteSandboxRelease(func(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, now time.Time) error {
-			_, _, err := tetralsandbox.EnsureSandboxReleaseTx(ctx, tx, string(workspaceID), sessionID, tetralsandbox.SandboxReleaseSessionDelete, "", now)
-			return err
-		}),
 	)
 	fileStore := files.NewPostgreSQLStore(runtimeClient, blob.NewFakeBlobStore())
 	service := session.NewService(
@@ -307,44 +302,6 @@ func TestSessionIntegrationReadUpdateArchiveDeleteAndResourcePolicies(t *testing
 	if !deletedSessionFile.DeletedAt.Valid {
 		t.Fatalf("session file B was not tombstoned by session delete: %#v", deletedSessionFile)
 	}
-}
-
-func TestSessionIntegrationAdmittedSessionRemainsPublicBeforeSandboxUse(t *testing.T) {
-	env := newSessionIntegrationEnv(t)
-	if _, err := env.admin.ExecContext(context.Background(),
-		`UPDATE environment_artifacts
-		    SET status = 'pending', provider_artifact_ref = NULL
-		  WHERE workspace_id = $1 AND environment_id = $2 AND generation = 1`,
-		string(workspace.DefaultID), sessionIntegrationEnvironment); err != nil {
-		t.Fatalf("make environment artifact unready: %v", err)
-	}
-	created := env.createSession(t, `{
-		"agent":{"type":"agent","id":"agent_http_session","version":2},
-		"environment_id":"env_http_session",
-		"title":"admitted preparation",
-		"vault_ids":[],
-		"resources":[{"type":"file","file_id":"file_http_source_a","mount_path":"/workspace/input.txt"}]
-	}`)
-	fileResource := findSessionIntegrationResource(t, created.Resources, string(session.ResourceTypeFile))
-
-	if got := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_sandbox_bindings WHERE workspace_id = $1`, workspace.DefaultID); got != 0 {
-		t.Fatalf("sandbox bindings after public admission = %d; want lazy binding on first Sandbox tool", got)
-	}
-
-	assertHTTPStatus(t, env.request(http.MethodGet, "/v1/sessions/"+created.ID+"?beta=true", ""), http.StatusOK)
-	assertHTTPStatus(t, env.request(http.MethodGet, "/v1/sessions/"+created.ID+"/resources", ""), http.StatusOK)
-	assertHTTPStatus(t, env.request(http.MethodGet, "/v1/sessions/"+created.ID+"/resources/"+fileResource.ID, ""), http.StatusOK)
-
-	listRecorder := env.request(http.MethodGet, "/v1/sessions?beta=true&agent_id=agent_http_session&agent_version=2", "")
-	assertHTTPStatus(t, listRecorder, http.StatusOK)
-	var sessionList sessionIntegrationListResponse
-	decodeSessionIntegrationJSON(t, listRecorder, &sessionList)
-	for _, item := range sessionList.Data {
-		if item.ID == created.ID {
-			return
-		}
-	}
-	t.Fatalf("session list omitted admitted session %s: %+v", created.ID, sessionList.Data)
 }
 
 func TestSessionIntegrationArchiveDeleteRunningSessionUsesPublicConflictEnvelope(t *testing.T) {
@@ -858,24 +815,6 @@ func seedSessionIntegrationReferences(t *testing.T, db *sql.DB, workspaceID work
 		string(workspaceID), sessionIntegrationEnvironment,
 	); err != nil {
 		t.Fatalf("seed environment: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO environment_artifacts (
-			workspace_id, environment_id, generation, status, provider, provider_artifact_ref,
-			normalized_config_hash, artifact_input_hash, runtime_network_policy_json, packages_json,
-			created_at, updated_at
-		) VALUES (
-			$1, $2, 1, 'ready', 'daytona', 'artifact_http_session',
-			'hash-http-session-config', 'hash-http-session-artifact', '{"type":"unrestricted"}', '{}',
-			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		)
-		ON CONFLICT (workspace_id, environment_id, generation) DO UPDATE SET
-			status = EXCLUDED.status,
-			provider_artifact_ref = EXCLUDED.provider_artifact_ref,
-			updated_at = EXCLUDED.updated_at`,
-		string(workspaceID), sessionIntegrationEnvironment,
-	); err != nil {
-		t.Fatalf("seed ready environment artifact: %v", err)
 	}
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO memory_stores (workspace_id, memory_store_id, name, description, metadata_json, created_at, updated_at)

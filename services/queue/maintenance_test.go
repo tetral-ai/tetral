@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,7 +19,7 @@ func TestMaintenanceTickReclaimsThenSweepsSandboxJobsAndCounters(t *testing.T) {
 	now := time.Date(2026, 7, 31, 15, 0, 0, 0, time.UTC)
 	runMaintenanceTick(context.Background(), store, MaintenanceConfig{Limit: 37}, now)
 
-	wantCalls := []string{"reclaim:37", "sandbox-terminal:100", "empty-counters:100", "job-runner-terminal"}
+	wantCalls := []string{"reclaim:37", "empty-counters:100", "job-runner-terminal"}
 	if len(store.calls) != len(wantCalls) {
 		t.Fatalf("maintenance calls = %v; want %v", store.calls, wantCalls)
 	}
@@ -29,9 +28,6 @@ func TestMaintenanceTickReclaimsThenSweepsSandboxJobsAndCounters(t *testing.T) {
 			t.Fatalf("maintenance calls = %v; want %v", store.calls, wantCalls)
 		}
 	}
-	if !store.sandboxSweepNow.Equal(now) {
-		t.Fatalf("sandbox sweep time = %v; want %v", store.sandboxSweepNow, now)
-	}
 }
 
 func TestMaintenanceTickStopsAfterReclaimFailure(t *testing.T) {
@@ -39,20 +35,6 @@ func TestMaintenanceTickStopsAfterReclaimFailure(t *testing.T) {
 	runMaintenanceTick(context.Background(), store, MaintenanceConfig{Limit: 10}, time.Now())
 	if len(store.calls) != 1 || store.calls[0] != "reclaim:10" {
 		t.Fatalf("maintenance calls after reclaim failure = %v; want reclaim only", store.calls)
-	}
-}
-
-func TestMaintenanceTickContinuesCounterSweepAfterTerminalRowIntegritySignal(t *testing.T) {
-	store := &recordingMaintenanceStore{sandboxSweepErr: &queue.IntegrityError{Message: "terminal timestamp is missing"}}
-	var logs bytes.Buffer
-	runMaintenanceTick(context.Background(), store, MaintenanceConfig{Limit: 10, Logger: workloadtest.Logger(t, &logs, "queue", "")}, time.Now())
-	wantCalls := []string{"reclaim:10", "sandbox-terminal:100", "empty-counters:100", "job-runner-terminal"}
-	if !reflect.DeepEqual(store.calls, wantCalls) {
-		t.Fatalf("maintenance calls after terminal integrity signal = %v; want %v", store.calls, wantCalls)
-	}
-	failed := workloadtest.Find(workloadtest.Records(t, logs.Bytes()), "queue.sandbox_job_retention.failed")
-	if len(failed) != 1 || failed[0]["error.code"] != "queue_retention_failed" || failed[0]["error.message"] != "terminal timestamp is missing" {
-		t.Fatalf("queue.sandbox_job_retention.failed records = %v; want one with the sweep's error as its cause", failed)
 	}
 }
 
@@ -167,9 +149,7 @@ func decodeJSONLogRecords(t *testing.T, body []byte) []map[string]any {
 
 type recordingMaintenanceStore struct {
 	calls                   []string
-	sandboxSweepNow         time.Time
 	reclaimErr              error
-	sandboxSweepErr         error
 	runnerRetention         queue.JobRunnerTerminalRetentionResult
 	runnerRetentionErr      error
 	runnerRetentionNow      time.Time
@@ -179,12 +159,6 @@ type recordingMaintenanceStore struct {
 func (s *recordingMaintenanceStore) ReclaimExpiredLeases(_ context.Context, request queue.ReclaimExpiredLeasesRequest) (int, error) {
 	s.calls = append(s.calls, "reclaim:"+strconv.Itoa(request.Limit))
 	return 0, s.reclaimErr
-}
-
-func (s *recordingMaintenanceStore) SweepSandboxTerminalJobs(_ context.Context, request queue.SandboxTerminalSweepRequest) (int, error) {
-	s.calls = append(s.calls, "sandbox-terminal:"+strconv.Itoa(request.Limit))
-	s.sandboxSweepNow = request.Now
-	return 0, s.sandboxSweepErr
 }
 
 func (s *recordingMaintenanceStore) SweepEmptyPartitionCounters(_ context.Context, request queue.EmptyPartitionCounterSweepRequest) (int, error) {

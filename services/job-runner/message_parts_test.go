@@ -108,7 +108,7 @@ func TestPostgreSQLPodLossRetainAppendsOnlyMissingToolFacts(t *testing.T) {
 	repairSequence := int64(8 + 2*pagedPairs)
 	use := func(callID, input string) string {
 		return `{"event_type":"agent.tool_use","evaluated_permission":"allow","model_tool_call_id":"` + callID +
-			`","tool_name":"Read","provider_input":` + input + `,"canonical_execution_input":` + input + `,"route_capability":"sandbox_execute","state":"running"}`
+			`","tool_name":"Read","provider_input":` + input + `,"canonical_execution_input":` + input + `,"route_capability":"machine_tool","state":"running"}`
 	}
 	errorResult := func(callID, message string) string {
 		return `{"model_tool_call_id":"` + callID + `","tool_name":"Read","provider_input":{},"canonical_execution_input":{},"state":"error","error":{"type":"tool_error","message":"` + message + `","retryable":false}}`

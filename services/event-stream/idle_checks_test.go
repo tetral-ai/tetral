@@ -364,8 +364,8 @@ func seedIdleSessions(t *testing.T, admin *sql.DB, ws workspace.ID, count int) {
 		`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at) VALUES ($1, 'agent_' || $1, 'idle', 1, now(), now())`,
 		`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at) VALUES ($1, 'agv_' || $1, 'agent_' || $1, 1, '{}', 'idle', now())`,
 		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ($1, 'env_' || $1, 'idle', '{}', now(), now())`,
-		`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, environment_id, created_at, updated_at)
-		 SELECT $1, 'sesn_' || $1 || '_' || i, 'thr_main_' || i, 'session', 'idle', 'active', 'agent_' || $1, 1, 'env_' || $1, now(), now() FROM generate_series(1, $2::int) AS i`,
+		`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at)
+		 SELECT $1, 'sesn_' || $1 || '_' || i, 'thr_main_' || i, 'session', 'idle', 'active', 'agent_' || $1, 1, now(), now() FROM generate_series(1, $2::int) AS i`,
 		`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at)
 		 SELECT $1, 'thr_main_' || i, 'sesn_' || $1 || '_' || i, 'main', 'public', 'idle', now(), now(), now() FROM generate_series(1, $2::int) AS i`,
 		`INSERT INTO session_threads (workspace_id, id, session_id, parent_thread_id, role, visibility, status, task_name, created_at, last_active_at, updated_at)

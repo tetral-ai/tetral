@@ -12,7 +12,6 @@ import (
 
 type MaintenanceStore interface {
 	ReclaimExpiredLeases(context.Context, queue.ReclaimExpiredLeasesRequest) (int, error)
-	SweepSandboxTerminalJobs(context.Context, queue.SandboxTerminalSweepRequest) (int, error)
 	SweepEmptyPartitionCounters(context.Context, queue.EmptyPartitionCounterSweepRequest) (int, error)
 	PruneJobRunnerTerminalJobs(context.Context, queue.JobRunnerTerminalRetentionRequest) (queue.JobRunnerTerminalRetentionResult, error)
 }
@@ -103,20 +102,10 @@ func runMaintenanceTick(ctx context.Context, store MaintenanceStore, cfg Mainten
 	}
 
 	started = time.Now()
-	deletedJobs, err := store.SweepSandboxTerminalJobs(ctx, queue.SandboxTerminalSweepRequest{
-		Now:   now,
-		Limit: queue.SandboxMaintenanceBatchLimit,
-	})
-	logSandboxRetentionResult(cfg.Logger, "queue.sandbox_job_retention", "queue.jobs.deleted", deletedJobs, err, time.Since(started))
-	if err != nil && !queue.IsIntegrityError(err) {
-		return
-	}
-
-	started = time.Now()
 	deletedCounters, err := store.SweepEmptyPartitionCounters(ctx, queue.EmptyPartitionCounterSweepRequest{
-		Limit: queue.SandboxMaintenanceBatchLimit,
+		Limit: queue.MaintenanceBatchLimit,
 	})
-	logSandboxRetentionResult(cfg.Logger, "queue.partition_counter_retention", "queue.partition_counters.deleted", deletedCounters, err, time.Since(started))
+	logRetentionResult(cfg.Logger, "queue.partition_counter_retention", "queue.partition_counters.deleted", deletedCounters, err, time.Since(started))
 
 	// Job Runner terminal retention runs last, under its own deadline. The
 	// phase counts once when any state spent its 256-row page while another
@@ -200,7 +189,7 @@ func logLeaseReclaimResult(logger *slog.Logger, reclaimed int, err error, durati
 	}
 }
 
-func logSandboxRetentionResult(logger *slog.Logger, operation string, countField string, deleted int, err error, duration time.Duration) {
+func logRetentionResult(logger *slog.Logger, operation string, countField string, deleted int, err error, duration time.Duration) {
 	if logger == nil {
 		return
 	}

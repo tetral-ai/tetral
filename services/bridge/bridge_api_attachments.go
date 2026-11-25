@@ -534,17 +534,7 @@ func (s *PostgreSQLBridgeAPIStore) markTransientAttachmentsForDeletion(ctx conte
 				  FROM session_transient_attachments
 				 WHERE status = 'deleting'
 				    OR status = 'consumed'
-				    OR (status IN ('uploading', 'staged', 'active') AND expires_at <= $1
-				        AND NOT (status IN ('uploading', 'staged') AND EXISTS (
-				          SELECT 1
-				            FROM session_runtime_tool_results AS execution
-				           WHERE execution.workspace_id = session_transient_attachments.workspace_id
-				             AND execution.session_id = session_transient_attachments.session_id
-				             AND execution.session_thread_id = session_transient_attachments.session_thread_id
-				             AND execution.tool_use_event_id = session_transient_attachments.source_tool_use_event_id
-				             AND execution.tool_kind = 'sandbox_tool'
-				             AND execution.execution_state <> 'consumed'
-				        )))
+				    OR (status IN ('uploading', 'staged', 'active') AND expires_at <= $1)
 				 ORDER BY storage_sequence
 				 LIMIT $2
 				 FOR UPDATE SKIP LOCKED
@@ -1144,8 +1134,8 @@ func validateTransientAttachmentsForConsumptionTx(
 }
 
 // markTransientAttachmentsConsumedTx is Bridge's conversation-side transition
-// site for the transient attachment status machine. Sandbox Service owns the
-// uploading-to-staged handoff; Bridge owns activation and consumption:
+// site for the transient attachment status machine. Bridge owns activation and
+// consumption:
 //
 //	status      meaning                                     transitions
 //	uploading   bytes being written through blob APIs        -> staged | deleting
@@ -1158,8 +1148,7 @@ func validateTransientAttachmentsForConsumptionTx(
 //	failed      write failed                                  (never written)
 //
 // The GC sweep reclaims deleting and consumed rows, plus expired uploading,
-// staged, or active rows. Uploading and staged Sandbox attachments remain
-// protected while their execution result is still unconsumed.
+// staged, or active rows.
 //
 // The UPDATE flips 'active' -> 'consumed' ONLY (WHERE status = 'active'). A ref
 // the caller already validated as present but in ANY non-active in-scope status

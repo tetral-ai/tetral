@@ -8,10 +8,6 @@
     "test": "TestPostgreSQLJobRunnerDeliversProducerQueuedMessageInput"
   },
   {
-    "path": "services/agent-runtime/testdata/bridge-context/cleanup-expired-tool-error.json",
-    "test": "TestCleanupExpiredSandboxToolAppendsNarrowResultToOriginalAssistantContext"
-  },
-  {
     "path": "services/agent-runtime/testdata/mcp-manifest-commands/ready-generation-installs-tool.json",
     "test": "TestMCPInputRecoveryInstallsTheReadyGenerationBeforeTheInput"
   },

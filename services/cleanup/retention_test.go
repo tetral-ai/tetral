@@ -661,8 +661,8 @@ func seedRetentionSession(t *testing.T, admin *sql.DB, workspaceID, sessionID st
 		{`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at) VALUES ($1, $2, $2, 1, $3, $3) ON CONFLICT DO NOTHING`, []any{workspaceID, agentID, created}},
 		{`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at) VALUES ($1, $2, $3, 1, '{}', $2, $4) ON CONFLICT DO NOTHING`, []any{workspaceID, versionID, agentID, created}},
 		{`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ($1, $2, $2, '{}', $3, $3) ON CONFLICT DO NOTHING`, []any{workspaceID, environmentID, created}},
-		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, environment_id, created_at, updated_at)
-		  VALUES ($1, $2, 'thr_' || $2, 'session', 'idle', 'active', $3, 1, $4, $5, $5)`, []any{workspaceID, sessionID, agentID, environmentID, created}},
+		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at)
+		  VALUES ($1, $2, 'thr_' || $2, 'session', 'idle', 'active', $3, 1, $4, $4)`, []any{workspaceID, sessionID, agentID, created}},
 		{`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at)
 		  VALUES ($1, 'thr_' || $2, $2, 'main', 'public', 'idle', $3, $3, $3)`, []any{workspaceID, sessionID, created}},
 	} {

@@ -45,11 +45,13 @@ func newSessionStatusFixture(t *testing.T, sessionID, mainID string) *sessionSta
 	}
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, f.bindingID, 1, f.podUID)
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO computers
-		(workspace_id,session_id,id,kind,environment_id,working_directory,networking,drive_exclude,association_state,execution_state)
-		VALUES ('default',$1,$2,'cloud',$3,'/workspace','{"type":"unrestricted"}','[]','attached','waiting')`,
+	if result, err := admin.ExecContext(context.Background(), `UPDATE computers
+		SET association_state='attached', execution_state='waiting', detached_at=NULL
+		WHERE workspace_id='default' AND session_id=$1 AND id=$2 AND kind='cloud' AND environment_id=$3`,
 		sessionID, "comp_"+sessionID, "env_"+sessionID); err != nil {
 		t.Fatalf("seed cloud computer: %v", err)
+	} else if rows, err := result.RowsAffected(); err != nil || rows != 1 {
+		t.Fatalf("seed cloud computer: rows=%d err=%v", rows, err)
 	}
 	client := dbconnect.NewClientForTesting(runtimeDB)
 	f.store = NewPostgreSQLBridgeAPIStore(client)
@@ -83,7 +85,7 @@ func (f *sessionStatusFixture) start(threadID, writeID string) string {
 func (f *sessionStatusFixture) idle(threadID, turnID, stopReasonJSON string) {
 	f.t.Helper()
 	f.now = f.now.Add(time.Second)
-	response, err := finishIdleWithStagedCaptureForTest(f.t, f.admin, f.store, &bridgev1.FinishIdleRequest{
+	response, err := f.store.FinishIdle(context.Background(), &bridgev1.FinishIdleRequest{
 		Scope: f.scope(threadID), DurableTurnId: turnID, StopReasonJson: stopReasonJSON,
 	})
 	if err != nil || response.GetCommitted() == nil {

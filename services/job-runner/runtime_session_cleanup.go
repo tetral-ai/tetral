@@ -9,15 +9,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/imagestore"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 
-	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/storage"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
-	sandboxrelease "github.com/tetral-ai/tetral/internal/sandbox/release"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
 // This file owns cleanup-session and delete-cleanup state transitions.
@@ -59,7 +56,6 @@ type cleanupSessionClaim struct {
 	PodIP              string
 	PodName            string
 	Namespace          string
-	SandboxID          string
 }
 
 type RuntimeCleanupDeliveryAuthority struct {
@@ -237,11 +233,8 @@ type sessionDeleteCleanupState struct {
 	SessionThreadID string
 }
 
-// Session deletion clears live Runtime custody before it ensures the durable
-// Sandbox release operation. The Sandbox release worker, not Job Runner,
-// inspects and releases the provider handle. Private Sandbox rows and Blob
-// prefixes become eligible for deletion only after release completes and every
-// Sandbox Queue job for the Session is closed.
+// Session deletion clears live Runtime custody before it deletes the Session's
+// attachments and background task records.
 func (s *PostgreSQLRuntimeDeliveryStore) prepareSessionDeleteCleanupCommandTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, port int, now time.Time) (RuntimeCommandPlan, error) {
 	state, stale, err := loadSessionDeleteCleanupStateTx(ctx, tx, job, true)
 	if err != nil || stale {
@@ -569,9 +562,7 @@ func cleanupHasNewerUnprocessedInputTx(ctx context.Context, tx *dbconnect.Tx, wo
 // FinalizeRuntimeCleanup settles hot Runtime custody and releases only the
 // Runtime binding. Before the binding is deleted, its delivering inputs go back
 // to Queue with their jobs; accepted ones stay, since the Runtime accepted the
-// cleanup while it held no accepted input. Sandbox resources outlive idle
-// cleanup; Session deletion records its own durable Sandbox release operation
-// below.
+// cleanup while it held no accepted input.
 func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeCleanup(ctx context.Context, job RuntimeJob) (RuntimeDeliveryResult, error) {
 	return s.finalizeRuntimeCleanup(ctx, job, false)
 }
@@ -629,9 +620,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeCleanup(ctx context.Cont
 			}
 			return nil
 		}
-		if err := expireCleanupSandboxExecutionsTx(ctx, tx, loaded, now); err != nil {
-			return err
-		}
 		if loaded.CleanupJobID != "" {
 			handBack := runtimecontrol.HandBackCleanedRuntimeInputsTx
 			if targetGone {
@@ -668,7 +656,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeSessionDeleteCleanup(ctx contex
 	}
 	var state sessionDeleteCleanupState
 	var stale bool
-	var releaseComplete bool
 	err := s.Client.WithWorkspaceTx(ctx, job.WorkspaceID, "jobrunner.session_delete_cleanup_settle", func(tx *dbconnect.Tx) error {
 		if _, err := runtimecontrol.LockSessionRuntimeArbitrationTx(ctx, tx, job.WorkspaceID, job.SessionID); err != nil {
 			return err
@@ -693,28 +680,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeSessionDeleteCleanup(ctx contex
 				PodUID: state.Binding.PodUID, RuntimeProcessID: state.Binding.RuntimeProcessID, PodIP: state.Binding.PodIP, PodName: state.Binding.PodName,
 				Namespace: state.Binding.Namespace,
 			}
-			if err := expireCleanupSandboxExecutionsTx(ctx, tx, claim, now); err != nil {
-				return err
-			}
 			if err := finalizeCleanupSessionTx(ctx, tx, claim, now); err != nil {
 				return err
 			}
 		}
-		if sessionDeleteCleanupFinalAttempt(job) {
-			releaseComplete, err = sandboxrelease.CompleteTx(ctx, tx, job.WorkspaceID, job.SessionID)
-		} else {
-			_, releaseComplete, err = sandboxrelease.EnsureTx(
-				ctx, tx, job.WorkspaceID, job.SessionID, sandboxrelease.SessionDelete, "", now,
-			)
-			if err == nil {
-				var successors int
-				successors, err = sandboxrelease.EnsureFailedSessionDeleteTx(ctx, tx, job.WorkspaceID, job.SessionID, now)
-				if successors > 0 {
-					releaseComplete = false
-				}
-			}
-		}
-		return err
+		return nil
 	})
 	if err != nil {
 		return runtimeDeliveryResultFromPrepareError(err), nil
@@ -722,66 +692,12 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeSessionDeleteCleanup(ctx contex
 	if stale {
 		return RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate}, nil
 	}
-	if !releaseComplete {
-		if sessionDeleteCleanupFinalAttempt(job) {
-			return RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: false, ErrorKind: "sandbox_release_incomplete", ErrorMessage: "sandbox release is not complete"}, nil
-		}
-		return RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: true, ErrorKind: "sandbox_release_retry_later", ErrorMessage: "sandbox release is not complete"}, nil
-	}
-	return s.finalizeSessionDeleteSandboxCustody(ctx, job, now)
-}
-
-func sessionDeleteCleanupFinalAttempt(job RuntimeJob) bool {
-	return job.Kind == queue.KindSessionDeleteCleanup && job.MaxAttempts > 0 && job.AttemptCount >= job.MaxAttempts
-}
-
-func (s *PostgreSQLRuntimeDeliveryStore) finalizeSessionDeleteSandboxCustody(ctx context.Context, job RuntimeJob, now time.Time) (RuntimeDeliveryResult, error) {
-	pending := false
-	releaseIncomplete := false
-	err := s.Client.WithWorkspaceTx(ctx, job.WorkspaceID, "jobrunner.session_delete_cleanup_sandbox_custody", func(tx *dbconnect.Tx) error {
-		var err error
-		releaseIncomplete, err = hasIncompleteSessionSandboxReleasesTx(ctx, tx, job.WorkspaceID, job.SessionID)
-		if err != nil || releaseIncomplete {
-			return err
-		}
-		pending, err = runtimecontrol.HasOpenSessionSandboxQueueJobsTx(ctx, tx, job.WorkspaceID, job.SessionID)
-		if err != nil || pending {
-			return err
-		}
-		pending, err = runtimecontrol.EnsureSessionOutputCaptureCleanupTx(ctx, tx, job.WorkspaceID, job.SessionID, now)
-		return err
-	})
-	if err != nil {
-		return RuntimeDeliveryResult{}, err
-	}
-	if releaseIncomplete {
-		return RuntimeDeliveryResult{
-			Status:       RuntimeDeliveryRejected,
-			Retryable:    true,
-			ErrorKind:    "sandbox_release_incomplete",
-			ErrorMessage: "sandbox release is not complete",
-		}, nil
-	}
-	if pending {
-		return RuntimeDeliveryResult{
-			Status:       RuntimeDeliveryRejected,
-			Retryable:    true,
-			ErrorKind:    "sandbox_output_capture_cleanup_pending",
-			ErrorMessage: "sandbox output capture cleanup is not complete",
-		}, nil
-	}
-	pending, err = s.deleteSessionSandboxAttachments(ctx, job.WorkspaceID, job.SessionID, now)
-	if err != nil {
-		return RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: true, ErrorKind: "sandbox_attachment_cleanup_failed", ErrorMessage: "sandbox attachment cleanup failed"}, nil
-	}
-	if pending {
-		return RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: true, ErrorKind: "sandbox_attachment_cleanup_pending", ErrorMessage: "sandbox attachment cleanup is not complete"}, nil
-	}
 	if err := imagestore.DeleteSession(ctx, s.Client, s.AttachmentBlobStore, workspace.ID(job.WorkspaceID), job.SessionID); err != nil {
 		return RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: true, ErrorKind: "attachment_cleanup_failed", ErrorMessage: "attachment cleanup failed"}, nil
 	}
-	err = s.Client.WithWorkspaceTx(ctx, job.WorkspaceID, "jobrunner.session_delete_cleanup_sandbox_rows", func(tx *dbconnect.Tx) error {
-		return deleteSessionSandboxRowsTx(ctx, tx, job.WorkspaceID, job.SessionID)
+	err = s.Client.WithWorkspaceTx(ctx, job.WorkspaceID, "jobrunner.session_delete_cleanup_background_tasks", func(tx *dbconnect.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM session_background_tasks WHERE workspace_id=$1 AND session_id=$2`, job.WorkspaceID, job.SessionID)
+		return err
 	})
 	if err != nil {
 		return runtimeDeliveryResultFromPrepareError(err), nil
@@ -789,212 +705,10 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeSessionDeleteSandboxCustody(ctx
 	return RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}, nil
 }
 
-func hasIncompleteSessionSandboxReleasesTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string) (bool, error) {
-	var incomplete bool
-	err := tx.QueryRow(ctx,
-		`SELECT EXISTS (
-			SELECT 1 FROM sandbox_lifecycle_operations
-			 WHERE workspace_id=$1 AND session_id=$2 AND kind='release'
-			   AND superseded_by_operation_id IS NULL AND state<>'completed'
-		)`,
-		workspaceID, sessionID,
-	).Scan(&incomplete)
-	return incomplete, err
-}
-
-func (s *PostgreSQLRuntimeDeliveryStore) deleteSessionSandboxAttachments(ctx context.Context, workspaceID string, sessionID string, now time.Time) (bool, error) {
-	var rowsToDelete []sessionCleanupAttachmentRow
-	err := s.Client.WithWorkspaceTx(ctx, workspaceID, "jobrunner.session_delete_cleanup_attachment_claim", func(tx *dbconnect.Tx) error {
-		rows, err := tx.Query(ctx,
-			`WITH candidates AS (
-				SELECT attachment.workspace_id, attachment.attachment_ref, attachment.blob_pointer, attachment.status
-				  FROM session_transient_attachments AS attachment
-				  JOIN session_runtime_tool_results AS execution
-				    ON execution.workspace_id=attachment.workspace_id
-				   AND execution.session_id=attachment.session_id
-				   AND execution.session_thread_id=attachment.session_thread_id
-				   AND execution.tool_use_event_id=attachment.source_tool_use_event_id
-				 WHERE attachment.workspace_id=$1 AND attachment.session_id=$2
-				   AND execution.tool_kind='sandbox_tool'
-				   AND attachment.status IN ('uploading','staged','active','deleting')
-				 ORDER BY attachment.storage_sequence
-				 LIMIT 100 FOR UPDATE OF attachment SKIP LOCKED
-			)
-			UPDATE session_transient_attachments AS attachment
-			   SET status='deleting', updated_at=$3
-			  FROM candidates
-			 WHERE attachment.workspace_id=candidates.workspace_id
-			   AND attachment.attachment_ref=candidates.attachment_ref
-			RETURNING attachment.workspace_id, attachment.attachment_ref,
-			          attachment.blob_pointer, candidates.status`,
-			workspaceID, sessionID, now.UTC(),
-		)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var row sessionCleanupAttachmentRow
-			if err := rows.Scan(&row.WorkspaceID, &row.AttachmentRef, &row.BlobPointer, &row.PreviousStatus); err != nil {
-				return err
-			}
-			rowsToDelete = append(rowsToDelete, row)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		return false, err
-	}
-	if len(rowsToDelete) > 0 && s.AttachmentBlobStore == nil {
-		return true, errors.New("sandbox attachment Blob store is unavailable")
-	}
-	for _, row := range rowsToDelete {
-		if err := s.AttachmentBlobStore.Delete(ctx, row.BlobPointer); err != nil {
-			var notFound *blob.NotFoundError
-			if !errors.As(err, &notFound) {
-				return true, err
-			}
-		}
-		if err := s.Client.WithWorkspaceTx(ctx, workspaceID, "jobrunner.session_delete_cleanup_attachment_deleted", func(tx *dbconnect.Tx) error {
-			_, err := tx.Exec(ctx,
-				`UPDATE session_transient_attachments SET status='deleted', updated_at=$3
-				  WHERE workspace_id=$1 AND attachment_ref=$2 AND status='deleting'`,
-				workspaceID, row.AttachmentRef, now.UTC(),
-			)
-			return err
-		}); err != nil {
-			return true, err
-		}
-	}
-	var remaining bool
-	err = s.Client.WithWorkspaceReadOnlyTx(ctx, workspaceID, "jobrunner.session_delete_cleanup_attachment_remaining", func(tx *dbconnect.Tx) error {
-		return tx.QueryRow(ctx,
-			`SELECT EXISTS (
-				SELECT 1 FROM session_transient_attachments AS attachment
-				JOIN session_runtime_tool_results AS execution
-				  ON execution.workspace_id=attachment.workspace_id
-				 AND execution.session_id=attachment.session_id
-				 AND execution.session_thread_id=attachment.session_thread_id
-				 AND execution.tool_use_event_id=attachment.source_tool_use_event_id
-				WHERE attachment.workspace_id=$1 AND attachment.session_id=$2
-				  AND execution.tool_kind='sandbox_tool' AND attachment.status<>'deleted'
-			)`, workspaceID, sessionID,
-		).Scan(&remaining)
-	})
-	return remaining, err
-}
-
-func deleteSessionSandboxRowsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string) error {
-	statements := []string{
-		`DELETE FROM session_transient_attachments AS attachment USING session_runtime_tool_results AS execution
-		  WHERE attachment.workspace_id=$1 AND attachment.session_id=$2
-		    AND execution.workspace_id=attachment.workspace_id AND execution.session_id=attachment.session_id
-		    AND execution.session_thread_id=attachment.session_thread_id
-		    AND execution.tool_use_event_id=attachment.source_tool_use_event_id
-		    AND execution.tool_kind='sandbox_tool' AND attachment.status='deleted'`,
-		`DELETE FROM session_runtime_tool_results WHERE workspace_id=$1 AND session_id=$2 AND tool_kind IN ('sandbox_tool','sandbox_background')`,
-		`DELETE FROM session_background_tasks WHERE workspace_id=$1 AND session_id=$2`,
-		`DELETE FROM sandbox_output_capture_blobs WHERE workspace_id=$1 AND session_id=$2`,
-		`DELETE FROM sandbox_output_capture_operations WHERE workspace_id=$1 AND session_id=$2`,
-		`DELETE FROM sandbox_lifecycle_operations WHERE workspace_id=$1 AND session_id=$2`,
-		`DELETE FROM session_sandbox_bindings WHERE workspace_id=$1 AND session_id=$2`,
-	}
-	for _, statement := range statements {
-		if _, err := tx.Exec(ctx, statement, workspaceID, sessionID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func loadClaimedCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (cleanupSessionClaim, bool, error) {
 	return claimCleanupSessionTx(ctx, tx, job, now, cleanupClaimOptions{
 		RequireClaimed: true,
 	})
-}
-
-func expireCleanupSandboxExecutionsTx(ctx context.Context, tx *dbconnect.Tx, claim cleanupSessionClaim, now time.Time) error {
-	rows, err := tx.Query(ctx,
-		`SELECT r.session_thread_id, r.tool_use_event_id, e.model_request_id, r.model_tool_call_id
-		   FROM session_runtime_tool_results r
-		   JOIN session_events e
-		     ON e.workspace_id = r.workspace_id
-		    AND e.session_id = r.session_id
-		    AND e.session_thread_id = r.session_thread_id
-		    AND e.event_id = r.tool_use_event_id
-		  WHERE r.workspace_id = $1
-		    AND r.session_id = $2
-		    AND r.tool_kind = 'sandbox_tool'
-		    AND r.execution_state <> 'consumed'
-		    AND NOT EXISTS (
-		        SELECT 1
-		          FROM session_pending_tool_uses pending_approval
-		         WHERE pending_approval.workspace_id = r.workspace_id
-		           AND pending_approval.session_id = r.session_id
-		           AND pending_approval.session_thread_id = r.session_thread_id
-		           AND pending_approval.tool_use_event_id = r.tool_use_event_id
-		           AND pending_approval.status IN ('pending', 'resolving')
-		    )
-		    AND e.latest_stream_position <= $3
-		  ORDER BY e.latest_stream_position ASC, r.tool_use_event_id ASC`,
-		claim.WorkspaceID,
-		claim.SessionID,
-		claim.IdleStreamPosition,
-	)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	var executions []cleanupPendingWait
-	for rows.Next() {
-		var execution cleanupPendingWait
-		if err := rows.Scan(
-			&execution.ThreadID,
-			&execution.ToolUseEventID,
-			&execution.ModelRequestID,
-			&execution.ModelToolCallID,
-		); err != nil {
-			return err
-		}
-		execution.EventType = "agent.tool_use"
-		executions = append(executions, execution)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, execution := range executions {
-		scope := &bridgev1.RuntimeScope{
-			WorkspaceId:     claim.WorkspaceID,
-			SessionId:       claim.SessionID,
-			SessionThreadId: execution.ThreadID,
-			Binding: &bridgev1.RuntimeBindingRef{
-				BindingId:         claim.BindingID,
-				BindingGeneration: claim.BindingGeneration,
-				TargetPodUid:      claim.PodUID,
-				RuntimeProcessId:  claim.RuntimeProcessID,
-			},
-		}
-		eventID, settled, err := runtimecontrol.ToolResultForToolUseExistsTx(ctx, tx, claim.WorkspaceID, claim.SessionID, execution.ThreadID, execution.EventType, execution.ToolUseEventID)
-		if err != nil {
-			return err
-		}
-		if !settled {
-			eventID, err = insertPendingToolTerminalResultTx(ctx, tx, scope, execution, pendingToolTerminal{
-				ErrorType: "cleanup_expired",
-				Message:   "Sandbox tool execution expired during session cleanup.",
-			}, now)
-			if err != nil {
-				return err
-			}
-		}
-		if err := runtimecontrol.ResolveSettledToolRouteTx(ctx, tx, scope, execution.ToolUseEventID, eventID, now); err != nil {
-			return err
-		}
-		if err := runtimecontrol.ConsumeSandboxExecutionForTerminalWriterTx(ctx, tx, scope, execution.ToolUseEventID, eventID, "cleanup_wait_expired", now); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func finalizeCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, claim cleanupSessionClaim, now time.Time) error {
@@ -1056,12 +770,4 @@ func (r KubernetesRuntimeTargetResolver) CleanupTargetProvenGone(ctx context.Con
 		return true, nil
 	}
 	return false, runtimecontrol.PreparationError{Kind: "runtime_binding_not_available", Message: "Runtime cleanup target has no confirmed loss or accepting process", Retryable: true}
-}
-
-// Session cleanup owns these claimed attachment rows until deletion completes.
-type sessionCleanupAttachmentRow struct {
-	WorkspaceID    string
-	AttachmentRef  string
-	BlobPointer    string
-	PreviousStatus string
 }

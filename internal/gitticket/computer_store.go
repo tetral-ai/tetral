@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
@@ -12,6 +13,17 @@ import (
 
 // StatusRevoked is a computer ticket an issue of a newer one replaced.
 const StatusRevoked = "revoked"
+
+// Ticket is a cloud computer's git ticket.
+type Ticket struct {
+	WorkspaceID workspace.ID
+	SessionID   string
+	ComputerID  string
+	TicketID    string
+	TokenHash   []byte
+	Status      string
+	CreatedAt   time.Time
+}
 
 // IssueComputerTicket creates a live ticket for computerID of sessionID in
 // tx, revoking every earlier live ticket of that computer, and returns the

@@ -196,9 +196,6 @@ func settleRuntimeTerminationDurableFactsTx(
 		}); err != nil {
 			return ToolRelationInsertError(err)
 		}
-		if err := ConsumeSandboxExecutionForTerminalWriterTx(ctx, tx, scope, toolUse.EventID, eventID, "runtime_terminated", now); err != nil {
-			return err
-		}
 		if err := closeTerminatedMachineCallTx(ctx, tx, scope, toolUse.EventID, eventID); err != nil {
 			return err
 		}

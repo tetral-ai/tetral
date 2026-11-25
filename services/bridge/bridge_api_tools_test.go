@@ -12,7 +12,6 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,211 +23,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/eventstream"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/memory"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
-	sandboxmodel "github.com/tetral-ai/tetral/internal/sandbox"
-	sandboxdriver "github.com/tetral-ai/tetral/internal/sandbox/driver"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
-	tetralqueue "github.com/tetral-ai/tetral/services/queue"
-	queuev1 "github.com/tetral-ai/tetral/services/queue/gen/tetral/queue/v1"
-	tetralsandbox "github.com/tetral-ai/tetral/services/sandbox"
 )
-
-type bridgeMemoryProjectionProvider struct {
-	requests []sandboxdriver.MemoryProjectionRefresh
-}
-
-func (*bridgeMemoryProjectionProvider) InspectForExecution(context.Context, string) tetralsandbox.ProviderOutcome[tetralsandbox.ExecutionReadiness] {
-	return tetralsandbox.ProviderOutcome[tetralsandbox.ExecutionReadiness]{Value: tetralsandbox.ExecutionReady}
-}
-
-func (*bridgeMemoryProjectionProvider) InspectForRelease(context.Context, string) tetralsandbox.ProviderOutcome[bool] {
-	return tetralsandbox.ProviderOutcome[bool]{Value: true}
-}
-
-func (*bridgeMemoryProjectionProvider) ResolveActivation(context.Context, tetralsandbox.ActivationResolutionRequest) tetralsandbox.ProviderOutcome[tetralsandbox.ActivationResolution] {
-	return tetralsandbox.ProviderOutcome[tetralsandbox.ActivationResolution]{}
-}
-
-func (*bridgeMemoryProjectionProvider) Activate(context.Context, tetralsandbox.ActivationRequest) tetralsandbox.ProviderOutcome[sandboxmodel.ProviderHandle] {
-	return tetralsandbox.ProviderOutcome[sandboxmodel.ProviderHandle]{}
-}
-
-func (*bridgeMemoryProjectionProvider) MaterializeResources(context.Context, tetralsandbox.MaterializationRequest) tetralsandbox.ProviderOutcome[tetralsandbox.MaterializationResult] {
-	return tetralsandbox.ProviderOutcome[tetralsandbox.MaterializationResult]{}
-}
-
-func (*bridgeMemoryProjectionProvider) PrepareTool(context.Context, tetralsandbox.ToolExecutionRequest) tetralsandbox.ProviderOutcome[tetralsandbox.ToolPreparationResult] {
-	return tetralsandbox.ProviderOutcome[tetralsandbox.ToolPreparationResult]{}
-}
-
-func (*bridgeMemoryProjectionProvider) ExecuteTool(context.Context, tetralsandbox.ToolExecutionRequest) tetralsandbox.ProviderOutcome[sandboxdriver.ToolExecution] {
-	return tetralsandbox.ProviderOutcome[sandboxdriver.ToolExecution]{}
-}
-
-func (*bridgeMemoryProjectionProvider) ObserveTool(context.Context, sandboxdriver.ForegroundCommandObservation) tetralsandbox.ProviderOutcome[sandboxdriver.ToolExecution] {
-	return tetralsandbox.ProviderOutcome[sandboxdriver.ToolExecution]{}
-}
-
-func (*bridgeMemoryProjectionProvider) Release(context.Context, tetralsandbox.ReleaseRequest) tetralsandbox.ProviderOutcome[tetralsandbox.ReleaseResult] {
-	return tetralsandbox.ProviderOutcome[tetralsandbox.ReleaseResult]{}
-}
-
-func (p *bridgeMemoryProjectionProvider) RefreshMemoryProjection(_ context.Context, request sandboxdriver.MemoryProjectionRefresh) tetralsandbox.ProviderOutcome[struct{}] {
-	p.requests = append(p.requests, request)
-	return tetralsandbox.ProviderOutcome[struct{}]{}
-}
-
-func TestPostgreSQLBridgeAPIStoreAcceptSandboxExecutionCommitsBeforeIndependentWait(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		workspaceID  = "default"
-		sessionID    = "sesn_bridge_durable_tool"
-		threadID     = "thr_bridge_durable_tool"
-		toolUseID    = "evt_bridge_durable_tool"
-		modelCallID  = "call_bridge_durable_tool"
-		modelRequest = "mreq_bridge_durable_tool"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, workspaceID, sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, workspaceID, sessionID, "bind_bridge_durable_tool", 1, "pod_uid_bridge_durable_tool")
-	const reasoningEventID = "evt_bridge_durable_reasoning"
-	seedBridgeAPIEvent(t, admin, workspaceID, sessionID, threadID, reasoningEventID, 1, "agent.thinking", `{}`)
-	seedBridgeAPIEvent(t, admin, workspaceID, sessionID, threadID, toolUseID, 2, "agent.tool_use", `{"name":"exec_command","input":{"cmd":"printf ok"},"evaluated_permission":"allow"}`)
-	if _, err := admin.ExecContext(context.Background(),
-		`UPDATE session_events SET model_request_id = $2, projection_json = $4 WHERE workspace_id = $1 AND event_id = $3`,
-		workspaceID, modelRequest, toolUseID, `{"model_tool_call_id":"`+modelCallID+`"}`,
-	); err != nil {
-		t.Fatalf("stamp durable tool-use model request: %v", err)
-	}
-	sessionfixture.SeedBridgeAPIDurableToolMessage(t, admin, workspaceID, sessionID, threadID, modelRequest, toolUseID, modelCallID, "exec_command")
-	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, workspaceID, sessionID, threadID, toolUseID)
-	if _, err := admin.ExecContext(context.Background(),
-		`UPDATE session_messages SET source_event_id = $5
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND model_request_id = $4`,
-		workspaceID, sessionID, threadID, modelRequest, reasoningEventID,
-	); err != nil {
-		t.Fatalf("move durable assistant message ownership to its first event: %v", err)
-	}
-
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	startAwaitExecutionResultListener(t, store, nil)
-	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC) }
-	request := &bridgev1.AcceptSandboxExecutionRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_bridge_durable_tool", 1, "pod_uid_bridge_durable_tool"), ToolUseEventId: toolUseID,
-	}
-	accepted, err := store.AcceptSandboxExecution(context.Background(), request)
-	if err != nil {
-		t.Fatalf("AcceptSandboxExecution: %v", err)
-	}
-	if accepted.GetCommitted() == nil {
-		t.Fatalf("AcceptSandboxExecution = %+v; want committed", accepted)
-	}
-	var executionCount, queueCount int
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM session_runtime_tool_results
-			  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-			    AND tool_use_event_id = $4 AND tool_kind = 'sandbox_tool'
-			    AND model_tool_call_id = $5 AND execution_state = 'pending'`,
-		workspaceID, sessionID, threadID, toolUseID, modelCallID,
-	).Scan(&executionCount); err != nil {
-		t.Fatalf("read accepted sandbox execution: %v", err)
-	}
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM queue_jobs
-			  WHERE workspace_id = $1 AND kind = 'sandbox_tool_execute'
-			    AND partition_key = $2 AND dedupe_key = $3 AND status = 'pending'`,
-		workspaceID,
-		queue.FormatSandboxExecutionPartitionKey(workspace.ID(workspaceID), sessionID, threadID, toolUseID),
-		queue.FormatSandboxToolExecuteDedupeKey(workspace.ID(workspaceID), sessionID, threadID, toolUseID, 1),
-	).Scan(&queueCount); err != nil {
-		t.Fatalf("read accepted sandbox queue job: %v", err)
-	}
-	if executionCount != 1 || queueCount != 1 {
-		t.Fatalf("accepted execution/queue counts = %d/%d; want 1/1", executionCount, queueCount)
-	}
-
-	type result struct {
-		response *bridgev1.AwaitSandboxExecutionResponse
-		err      error
-	}
-	waitResult := make(chan result, 1)
-	go func() {
-		response, err := store.AwaitSandboxExecution(context.Background(), awaitSandboxExecutionRequest(request))
-		waitResult <- result{response: response, err: err}
-	}()
-	select {
-	case completed := <-waitResult:
-		t.Fatalf("AwaitSandboxExecution returned before durable settlement: response=%+v err=%v", completed.response, completed.err)
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	const terminalResult = `{"status":"success","result":{"exit_code":0,"stdout":"ok"}}`
-	commitAwaitExecutionSettlement(t, admin, request.GetScope(), toolUseID, terminalResult, true)
-
-	select {
-	case completed := <-waitResult:
-		if completed.err != nil {
-			t.Fatalf("AwaitSandboxExecution after durable settlement: %v", completed.err)
-		}
-		if completed.response.GetCompleted().GetResultJson() != terminalResult {
-			t.Fatalf("AwaitSandboxExecution response = %+v; want durable result", completed.response)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("AwaitSandboxExecution did not observe durable sandbox settlement")
-	}
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_sandbox_bindings (
-		workspace_id, session_id, logical_sandbox_id, environment_id,
-		environment_generation, provider, provider_resource_id, binding_revision,
-		release_requested_at, release_reason, created_at, updated_at
-	) VALUES ($1, $2, $3, $4, 1, 'daytona', $5, 1, $6, 'session_delete', $6, $6)`,
-		workspaceID, sessionID, "sbox_"+sessionID, "env_"+sessionID, "provider_"+sessionID,
-		time.Date(2026, 1, 1, 0, 0, 32, 0, time.UTC)); err != nil {
-		t.Fatalf("seed release fence before accepted replay: %v", err)
-	}
-
-	replayRequest := proto.Clone(request).(*bridgev1.AcceptSandboxExecutionRequest)
-	replayStore := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	replay, err := replayStore.AcceptSandboxExecution(context.Background(), replayRequest)
-	if err != nil {
-		t.Fatalf("AcceptSandboxExecution replay from another Bridge store: %v", err)
-	}
-	if replay.GetDuplicate() == nil {
-		t.Fatalf("AcceptSandboxExecution replay = %+v; want duplicate", replay)
-	}
-	lockTx, err := admin.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("begin unrelated Session lock: %v", err)
-	}
-	if _, err := lockTx.ExecContext(context.Background(),
-		`SELECT id FROM sessions WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, sessionID,
-	); err != nil {
-		_ = lockTx.Rollback()
-		t.Fatalf("hold unrelated Session lock: %v", err)
-	}
-	waitCtx, cancelWait := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	replayedResult, err := replayStore.AwaitSandboxExecution(waitCtx, awaitSandboxExecutionRequest(replayRequest))
-	cancelWait()
-	if rollbackErr := lockTx.Rollback(); rollbackErr != nil {
-		t.Fatalf("rollback unrelated Session lock: %v", rollbackErr)
-	}
-	if err != nil || replayedResult.GetCompleted().GetResultJson() != terminalResult {
-		t.Fatalf("AwaitSandboxExecution behind unrelated Session lock = %+v, %v; want durable result", replayedResult, err)
-	}
-	if _, err := admin.ExecContext(context.Background(),
-		`UPDATE session_events SET projection_json = jsonb_set(
-		  projection_json::jsonb, '{model_tool_call_id}', '"call_bridge_durable_tool_changed"'::jsonb
-		)::text
-		  WHERE workspace_id = $1 AND event_id = $2`, workspaceID, toolUseID,
-	); err != nil {
-		t.Fatalf("mutate durable Tool identity: %v", err)
-	}
-	if _, err := store.AcceptSandboxExecution(context.Background(), replayRequest); status.Code(err) != codes.AlreadyExists {
-		t.Fatalf("AcceptSandboxExecution model call conflict error = %v; want AlreadyExists", err)
-	}
-}
 
 func TestPostgreSQLBridgeAPIStoreApplyPatchInputSplitRoundTrips(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
@@ -259,7 +59,7 @@ func TestPostgreSQLBridgeAPIStoreApplyPatchInputSplitRoundTrips(t *testing.T) {
 	toolUse, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_bridge_patch_split_tool", ModelRequestId: modelRequestID,
 		ToolDeclaration: func() *bridgev1.RuntimeToolDeclaration {
-			declaration := sessionfixture.BridgeToolDeclarationForTest(modelToolCallID, "apply_patch", string(executionInputJSON), "allow", "sandbox_execute")
+			declaration := sessionfixture.BridgeToolDeclarationForTest(modelToolCallID, "apply_patch", string(executionInputJSON), "allow", "machine_tool")
 			declaration.DistinctProviderInputJson = bridgeString(string(providerInputJSON))
 			return declaration
 		}(),
@@ -332,190 +132,6 @@ func TestPostgreSQLBridgeAPIStoreApplyPatchInputSplitRoundTrips(t *testing.T) {
 	if canonicalInput != string(executionInputJSON) {
 		t.Fatalf("canonical patch input = %q; want %q", canonicalInput, executionInputJSON)
 	}
-	accepted, err := store.AcceptSandboxExecution(context.Background(), &bridgev1.AcceptSandboxExecutionRequest{
-		Scope: scope, ToolUseEventId: toolUseEventID,
-	})
-	if err != nil {
-		t.Fatalf("AcceptSandboxExecution apply_patch: %v", err)
-	}
-	if accepted.GetCommitted() == nil {
-		t.Fatalf("AcceptSandboxExecution = %+v; want committed", accepted)
-	}
-
-	afterAcceptance := load("rin_bridge_patch_split_after_acceptance")
-	assertRuntimeScalar(afterAcceptance)
-	if len(afterAcceptance.PendingToolUses) != 0 || len(afterAcceptance.PendingSandboxExecutions) != 1 {
-		t.Fatalf("post-acceptance recovery = approvals %#v executions %#v; want execution only",
-			afterAcceptance.PendingToolUses, afterAcceptance.PendingSandboxExecutions)
-	}
-	execution := afterAcceptance.PendingSandboxExecutions[0]
-	if execution.ToolUseEventID != toolUseEventID || execution.ModelRequestID != modelRequestID ||
-		execution.ModelToolCallID != modelToolCallID || execution.ToolName != "apply_patch" ||
-		string(execution.Input) != string(executionInputJSON) {
-		t.Fatalf("pending apply_patch execution = %#v; want unchanged object identity", execution)
-	}
-}
-
-func TestSandboxSettlementAndBridgeConsumptionConvergeUnderSessionLockRace(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		workspaceID     = "default"
-		sessionID       = "sesn_sandbox_settle_consume_race"
-		threadID        = "thr_sandbox_settle_consume_race"
-		bindingID       = "bind_sandbox_settle_consume_race"
-		podUID          = "pod_sandbox_settle_consume_race"
-		toolUseEventID  = "evt_sandbox_settle_consume_race"
-		modelRequestID  = "mreq_sandbox_settle_consume_race"
-		modelToolCallID = "call_sandbox_settle_consume_race"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, workspaceID, sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, workspaceID, sessionID, bindingID, 1, podUID)
-	seedBridgeAPIEvent(t, admin, workspaceID, sessionID, threadID, toolUseEventID, 1, "agent.tool_use", `{"type":"agent.tool_use","name":"Read","input":{},"evaluated_permission":"allow"}`)
-	if _, err := admin.Exec(`UPDATE session_events SET model_request_id=$2, projection_json=$4 WHERE workspace_id=$1 AND event_id=$3`,
-		workspaceID, modelRequestID, toolUseEventID, `{"model_tool_call_id":"`+modelToolCallID+`"}`); err != nil {
-		t.Fatalf("stamp Tool Use model request: %v", err)
-	}
-	sessionfixture.SeedBridgeAPIDurableToolMessage(t, admin, workspaceID, sessionID, threadID, modelRequestID, toolUseEventID, modelToolCallID, "Read")
-	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, workspaceID, sessionID, threadID, toolUseEventID)
-
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
-	if _, err := store.AcceptSandboxExecution(context.Background(), &bridgev1.AcceptSandboxExecutionRequest{
-		Scope: scope, ToolUseEventId: toolUseEventID,
-	}); err != nil {
-		t.Fatalf("AcceptSandboxExecution: %v", err)
-	}
-	sessionfixture.SeedReadySandboxForSharedToolExecution(t, admin, workspaceID, sessionID)
-
-	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
-	queueConnection := startBackgroundNotificationQueueServer(t, queueStore)
-	provider := newGatedBridgeToolProvider()
-	registry, err := tetralsandbox.NewProviderRegistry(map[string]tetralsandbox.ProviderAdapter{
-		sandboxdriver.DaytonaProviderName: provider,
-	})
-	if err != nil {
-		t.Fatalf("NewProviderRegistry: %v", err)
-	}
-	runner := &tetralsandbox.SandboxToolExecutionJobRunner{
-		Queue:       tetralsandbox.SandboxQueueFromGRPC(queuev1.NewQueueServiceClient(queueConnection)),
-		Coordinator: tetralsandbox.NewPostgreSQLSandboxExecutionCoordinator(dbconnect.NewClientForTesting(runtime), 30*time.Minute),
-		Providers:   registry,
-		Media:       backgroundNotificationMedia{},
-		Config: tetralsandbox.SandboxToolExecutionRunnerConfig{
-			WorkspaceID: workspaceID, LeaseOwner: "sandbox-settle-consume-race", MaxJobs: 1,
-			LeaseDuration: time.Minute, HeartbeatInterval: 10 * time.Second, PreparationTimeout: 45 * time.Second,
-		},
-	}
-	type runnerResult struct {
-		active bool
-		err    error
-	}
-	runnerDone := make(chan runnerResult, 1)
-	go func() {
-		active, err := runner.RunOnceWithActivity(context.Background())
-		runnerDone <- runnerResult{active: active, err: err}
-	}()
-	select {
-	case <-provider.started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Sandbox execution did not reach provider")
-	}
-
-	locker, lockerPID := lockPostgreSQLFinalizationFence(t, admin,
-		`SELECT id FROM sessions WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, workspaceID, sessionID)
-	defer func() { _ = locker.Rollback() }()
-	writeRequest := sessionfixture.BridgeToolSettlementRequestForTest(scope, sessionfixture.BridgeCompletedToolSettlementForTest(toolUseEventID, "done"))
-	type writeResult struct {
-		response *bridgev1.SettleToolResultResponse
-		err      error
-	}
-	writeDone := make(chan writeResult, 1)
-	go func() {
-		response, err := store.SettleToolResult(context.Background(), writeRequest)
-		writeDone <- writeResult{response: response, err: err}
-	}()
-	close(provider.release)
-	waitForPostgreSQLLockWaiters(t, admin, lockerPID, 2)
-	if err := locker.Commit(); err != nil {
-		t.Fatalf("release Session race fence: %v", err)
-	}
-	settled := <-runnerDone
-	if settled.err != nil || !settled.active {
-		t.Fatalf("Sandbox execution runner = active %v, err %v; want true,nil", settled.active, settled.err)
-	}
-	written := <-writeDone
-	if written.err != nil {
-		if status.Code(written.err) != codes.FailedPrecondition {
-			t.Fatalf("concurrent SettleToolResult: %v", written.err)
-		}
-		written.response, written.err = store.SettleToolResult(context.Background(), writeRequest)
-	}
-	if written.err != nil {
-		t.Fatalf("SettleToolResult after Sandbox settlement: %v", written.err)
-	}
-	sessionfixture.BridgeRequireToolSettlementOutcomeForTest(t, written.response, "committed")
-
-	var executionState string
-	var retainedResult sql.NullString
-	var resultEvents int
-	if err := admin.QueryRow(`SELECT execution_state, result_json FROM session_runtime_tool_results
-		WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3`, workspaceID, sessionID, toolUseEventID).Scan(&executionState, &retainedResult); err != nil {
-		t.Fatalf("read converged execution: %v", err)
-	}
-	if err := admin.QueryRow(`SELECT count(*) FROM session_events
-		WHERE workspace_id=$1 AND session_id=$2 AND type='agent.tool_result'
-		  AND payload_json::jsonb ->> 'tool_use_id'=$3`, workspaceID, sessionID, toolUseEventID).Scan(&resultEvents); err != nil {
-		t.Fatalf("count converged Tool Result events: %v", err)
-	}
-	if executionState != "consumed" || retainedResult.Valid || resultEvents != 1 {
-		t.Fatalf("converged execution = state %q result %v events %d; want consumed/NULL/1", executionState, retainedResult, resultEvents)
-	}
-}
-
-type gatedBridgeToolProvider struct {
-	*bridgeMemoryProjectionProvider
-	started chan struct{}
-	release chan struct{}
-	active  atomic.Int32
-	maximum atomic.Int32
-}
-
-func newGatedBridgeToolProvider() *gatedBridgeToolProvider {
-	return &gatedBridgeToolProvider{
-		bridgeMemoryProjectionProvider: &bridgeMemoryProjectionProvider{},
-		started:                        make(chan struct{}, 4), release: make(chan struct{}),
-	}
-}
-
-func (*gatedBridgeToolProvider) InspectForExecution(context.Context, string) tetralsandbox.ProviderOutcome[tetralsandbox.ExecutionReadiness] {
-	return tetralsandbox.ProviderOutcome[tetralsandbox.ExecutionReadiness]{Value: tetralsandbox.ExecutionReady}
-}
-
-func (*gatedBridgeToolProvider) PrepareTool(context.Context, tetralsandbox.ToolExecutionRequest) tetralsandbox.ProviderOutcome[tetralsandbox.ToolPreparationResult] {
-	return tetralsandbox.ProviderOutcome[tetralsandbox.ToolPreparationResult]{Value: tetralsandbox.ToolPreparationResult{}}
-}
-
-func (p *gatedBridgeToolProvider) ExecuteTool(ctx context.Context, _ tetralsandbox.ToolExecutionRequest) tetralsandbox.ProviderOutcome[sandboxdriver.ToolExecution] {
-	current := p.active.Add(1)
-	defer p.active.Add(-1)
-	for {
-		observed := p.maximum.Load()
-		if current <= observed || p.maximum.CompareAndSwap(observed, current) {
-			break
-		}
-	}
-	p.started <- struct{}{}
-	select {
-	case <-p.release:
-		return tetralsandbox.ProviderOutcome[sandboxdriver.ToolExecution]{Value: sandboxdriver.ToolExecution{
-			ResultJSON: `{"status":"success","result":{"text":"done"}}`,
-		}}
-	case <-ctx.Done():
-		return tetralsandbox.ProviderOutcome[sandboxdriver.ToolExecution]{
-			EffectBoundary: tetralsandbox.ProviderOutcomeUnknown, Disposition: tetralsandbox.ProviderTerminal,
-			ErrorKind: "provider_cancelled", SafeMessage: "provider execution was cancelled",
-		}
-	}
 }
 
 func TestPostgreSQLBridgeAPIStoreMemoryInputsRoundTripThroughWriteAndLoadContext(t *testing.T) {
@@ -575,197 +191,6 @@ func TestPostgreSQLBridgeAPIStoreMemoryInputsRoundTripThroughWriteAndLoadContext
 		if part["type"] != "tool_call" || part["toolName"] != "memory" || !reflect.DeepEqual(part["canonicalInput"], inputs[index]) {
 			t.Fatalf("memory part %d = %#v", index, part)
 		}
-	}
-}
-
-func TestPostgreSQLBridgeAPIStoreAcceptSandboxExecutionEnforcesDurablePermission(t *testing.T) {
-	for _, testCase := range []struct {
-		name                string
-		evaluatedPermission string
-		approvalStatus      string
-		approvalDecision    string
-		approvalInput       string
-		wantCode            codes.Code
-		wantAccepted        bool
-	}{
-		{name: "direct allow", evaluatedPermission: "allow", wantCode: codes.OK, wantAccepted: true},
-		{name: "resolved ask allow", evaluatedPermission: "ask", approvalStatus: "resolving", approvalDecision: "allow", wantCode: codes.OK, wantAccepted: true},
-		{name: "deny", evaluatedPermission: "deny", wantCode: codes.FailedPrecondition},
-		{name: "ask missing approval", evaluatedPermission: "ask", wantCode: codes.FailedPrecondition},
-		{name: "ask denied", evaluatedPermission: "ask", approvalStatus: "resolving", approvalDecision: "deny", wantCode: codes.FailedPrecondition},
-		{name: "unknown permission", evaluatedPermission: "unknown", wantCode: codes.FailedPrecondition},
-		{name: "resolved ask allow ignores duplicated route payload", evaluatedPermission: "ask", approvalStatus: "resolving", approvalDecision: "allow", approvalInput: `{"cmd":"different"}`, wantCode: codes.OK, wantAccepted: true},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			suffix := strings.ReplaceAll(testCase.name, " ", "_")
-			sessionID := "sesn_permission_" + suffix
-			threadID := "thr_permission_" + suffix
-			toolUseID := "evt_permission_" + suffix
-			modelRequestID := "mreq_permission_" + suffix
-			modelToolCallID := "call_permission_" + suffix
-			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_permission_"+suffix, 1, "pod_permission_"+suffix)
-			seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, toolUseID, 1, "agent.tool_use",
-				`{"name":"exec_command","input":{"cmd":"printf ok"},"evaluated_permission":"`+testCase.evaluatedPermission+`"}`)
-			if _, err := admin.ExecContext(context.Background(),
-				`UPDATE session_events SET model_request_id = $2, projection_json = $4 WHERE workspace_id = $1 AND event_id = $3`,
-				"default", modelRequestID, toolUseID, `{"model_tool_call_id":"`+modelToolCallID+`"}`,
-			); err != nil {
-				t.Fatalf("stamp permission model request: %v", err)
-			}
-			sessionfixture.SeedBridgeAPIDurableToolMessage(t, admin, "default", sessionID, threadID, modelRequestID, toolUseID, modelToolCallID, "exec_command")
-			if testCase.evaluatedPermission == "allow" {
-				sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", sessionID, threadID, toolUseID)
-			}
-			if testCase.approvalStatus != "" {
-				approvalInput := testCase.approvalInput
-				if approvalInput == "" {
-					approvalInput = `{"cmd":"printf ok"}`
-				}
-				if _, err := admin.ExecContext(context.Background(),
-					`INSERT INTO session_pending_tool_uses (
-						workspace_id, session_id, session_thread_id, tool_use_event_id, model_tool_call_id,
-						tool_name, input_json, decision, status, created_at, updated_at
-					) VALUES ('default', $1, $2, $3, $4, 'exec_command', $5, $6, $7,
-						'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-					sessionID, threadID, toolUseID, modelToolCallID, approvalInput, testCase.approvalDecision, testCase.approvalStatus,
-				); err != nil {
-					t.Fatalf("seed permission approval: %v", err)
-				}
-			}
-
-			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-			_, err := store.AcceptSandboxExecution(context.Background(), &bridgev1.AcceptSandboxExecutionRequest{
-				Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_permission_"+suffix, 1, "pod_permission_"+suffix), ToolUseEventId: toolUseID,
-			})
-			if status.Code(err) != testCase.wantCode {
-				t.Fatalf("AcceptSandboxExecution error = %v; want %s", err, testCase.wantCode)
-			}
-			var executionCount, queueCount int
-			if err := admin.QueryRowContext(context.Background(),
-				`SELECT count(*) FROM session_runtime_tool_results WHERE workspace_id = 'default' AND session_id = $1`,
-				sessionID,
-			).Scan(&executionCount); err != nil {
-				t.Fatalf("count permission executions: %v", err)
-			}
-			if err := admin.QueryRowContext(context.Background(),
-				`SELECT count(*) FROM queue_jobs WHERE workspace_id = 'default' AND kind = 'sandbox_tool_execute' AND partition_key LIKE $1`,
-				"%"+sessionID+"%",
-			).Scan(&queueCount); err != nil {
-				t.Fatalf("count permission jobs: %v", err)
-			}
-			wantCount := 0
-			if testCase.wantAccepted {
-				wantCount = 1
-			}
-			if executionCount != wantCount || queueCount != wantCount {
-				t.Fatalf("permission execution/job counts = %d/%d; want %d/%d", executionCount, queueCount, wantCount, wantCount)
-			}
-		})
-	}
-}
-
-func awaitSandboxExecutionRequest(request *bridgev1.AcceptSandboxExecutionRequest) *bridgev1.AwaitSandboxExecutionRequest {
-	return &bridgev1.AwaitSandboxExecutionRequest{
-		Scope: request.GetScope(), ToolUseEventId: request.GetToolUseEventId(),
-	}
-}
-
-func TestPostgreSQLBridgeAPIStoreAcceptSandboxExecutionRejectsNewWorkAfterReleaseFence(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		workspaceID = "default"
-		sessionID   = "sesn_bridge_released_tool"
-		threadID    = "thr_bridge_released_tool"
-		toolUseID   = "evt_bridge_released_tool"
-		modelCallID = "call_bridge_released_tool"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, workspaceID, sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, workspaceID, sessionID, "bind_bridge_released_tool", 1, "pod_uid_bridge_released_tool")
-	seedBridgeAPIEvent(t, admin, workspaceID, sessionID, threadID, toolUseID, 1, "agent.tool_use", `{"name":"exec_command","input":{"cmd":"true"},"evaluated_permission":"allow"}`)
-	if _, err := admin.ExecContext(context.Background(),
-		`UPDATE session_events SET model_request_id = 'mreq_bridge_released_tool', projection_json = $3 WHERE workspace_id = $1 AND event_id = $2`,
-		workspaceID, toolUseID, `{"model_tool_call_id":"`+modelCallID+`"}`,
-	); err != nil {
-		t.Fatalf("stamp durable tool-use model request: %v", err)
-	}
-	sessionfixture.SeedBridgeAPIDurableToolMessage(t, admin, workspaceID, sessionID, threadID, "mreq_bridge_released_tool", toolUseID, modelCallID, "exec_command")
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_sandbox_bindings (
-		workspace_id, session_id, logical_sandbox_id, environment_id,
-		environment_generation, provider, provider_resource_id, binding_revision,
-		release_requested_at, release_reason, created_at, updated_at
-	) VALUES ($1, $2, $3, $4, 1, 'daytona', $5, 1, $6, 'session_delete', $6, $6)`,
-		workspaceID, sessionID, "sbox_"+sessionID, "env_"+sessionID, "provider_"+sessionID,
-		time.Date(2026, 1, 1, 0, 0, 10, 0, time.UTC)); err != nil {
-		t.Fatalf("seed release fence: %v", err)
-	}
-
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	_, err := store.AcceptSandboxExecution(context.Background(), &bridgev1.AcceptSandboxExecutionRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_bridge_released_tool", 1, "pod_uid_bridge_released_tool"), ToolUseEventId: toolUseID,
-	})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("AcceptSandboxExecution after release fence error = %v; want FailedPrecondition", err)
-	}
-	var executionCount, queueCount int
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM session_runtime_tool_results WHERE workspace_id = $1 AND session_id = $2 AND tool_use_event_id = $3`,
-		workspaceID, sessionID, toolUseID,
-	).Scan(&executionCount); err != nil {
-		t.Fatalf("count fenced execution rows: %v", err)
-	}
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM queue_jobs WHERE workspace_id = $1 AND kind = 'sandbox_tool_execute'`, workspaceID,
-	).Scan(&queueCount); err != nil {
-		t.Fatalf("count fenced execution jobs: %v", err)
-	}
-	if executionCount != 0 || queueCount != 0 {
-		t.Fatalf("release-fenced execution/queue counts = %d/%d; want 0/0", executionCount, queueCount)
-	}
-}
-
-func TestPostgreSQLBridgeAPIStoreAcceptSandboxExecutionRejectsSettledToolUse(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		workspaceID = "default"
-		sessionID   = "sesn_bridge_settled_tool"
-		threadID    = "thr_bridge_settled_tool"
-		toolUseID   = "evt_bridge_settled_tool"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, workspaceID, sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, workspaceID, sessionID, "bind_bridge_settled_tool", 1, "pod_uid_bridge_settled_tool")
-	seedBridgeAPIEvent(t, admin, workspaceID, sessionID, threadID, toolUseID, 1, "agent.tool_use", `{"name":"exec_command","input":{"cmd":"true"},"evaluated_permission":"allow"}`)
-	if _, err := admin.ExecContext(context.Background(),
-		`UPDATE session_events SET model_request_id = 'mreq_bridge_settled_tool', projection_json = '{"model_tool_call_id":"call_bridge_settled_tool"}' WHERE workspace_id = $1 AND event_id = $2`,
-		workspaceID, toolUseID,
-	); err != nil {
-		t.Fatalf("stamp durable tool-use model request: %v", err)
-	}
-	sessionfixture.SeedBridgeAPIDurableToolMessage(t, admin, workspaceID, sessionID, threadID, "mreq_bridge_settled_tool", toolUseID, "call_bridge_settled_tool", "exec_command")
-	seedBridgeAPIEvent(t, admin, workspaceID, sessionID, threadID, "evt_bridge_settled_result", 2, "agent.tool_result", `{"tool_use_id":"evt_bridge_settled_tool","content":[{"type":"text","text":"cancelled"}]}`)
-
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	_, err := store.AcceptSandboxExecution(context.Background(), &bridgev1.AcceptSandboxExecutionRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_bridge_settled_tool", 1, "pod_uid_bridge_settled_tool"), ToolUseEventId: toolUseID,
-	})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("AcceptSandboxExecution settled Tool Use error = %v; want FailedPrecondition", err)
-	}
-	var executionCount, queueCount int
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM session_runtime_tool_results WHERE workspace_id = $1 AND session_id = $2 AND tool_use_event_id = $3`,
-		workspaceID, sessionID, toolUseID,
-	).Scan(&executionCount); err != nil {
-		t.Fatalf("count fenced executions: %v", err)
-	}
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM queue_jobs WHERE workspace_id = $1 AND kind = 'sandbox_tool_execute'`, workspaceID,
-	).Scan(&queueCount); err != nil {
-		t.Fatalf("count fenced queue jobs: %v", err)
-	}
-	if executionCount != 0 || queueCount != 0 {
-		t.Fatalf("fenced execution/queue counts = %d/%d; want 0/0", executionCount, queueCount)
 	}
 }
 
@@ -918,7 +343,7 @@ func TestPostgreSQLBridgeAPIStoreRejectsPublicAndRepairToolCallIdentityCollision
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_collision_start", "mreq_collision", runtimecontrol.RequestKindAgentProviderRequest, 0)
 	public, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_collision_tool", ModelRequestId: "mreq_collision",
-		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("call_collision", "unknown_tool", `{}`, "allow", "sandbox_execute"),
+		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("call_collision", "unknown_tool", `{}`, "allow", "machine_tool"),
 	})
 	if err != nil || public.GetCommitted() == nil {
 		t.Fatalf("seed public Tool Call: response=%#v err=%v", public, err)
@@ -1168,118 +593,6 @@ func TestPostgreSQLBridgeAPIStoreRunMemoryUsesDeclaredRouteWithoutToolNameAllowl
 	}
 }
 
-func TestPostgreSQLBridgeAPIStoreRunMemoryWaitsForDurableSandboxProjection(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		workspaceID = "default"
-		sessionID   = "sesn_bridge_memory_projection_queue"
-		threadID    = "thr_bridge_memory_projection_queue"
-		bindingID   = "bind_bridge_memory_projection_queue"
-		memoryStore = "memstore_bridge_memory_projection_queue"
-		memoryWrite = "evt_tool_memory_projection_queue"
-		providerID  = "provider_memory_projection_queue"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, workspaceID, sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, workspaceID, sessionID, bindingID, 1, "pod_uid_memory_projection_queue")
-	sessionfixture.SeedBridgeAPIWritableMemoryStore(t, admin, workspaceID, sessionID, memoryStore)
-	if _, err := admin.Exec(`INSERT INTO session_sandbox_bindings (
-		workspace_id, session_id, logical_sandbox_id, environment_id,
-		environment_generation, provider, provider_resource_id, binding_revision,
-		materialized_resource_revision, resource_roots_json, provider_metadata_json,
-		created_at, updated_at
-	) VALUES ($1, $2, 'sbox_memory_projection_queue', $3, 1, 'daytona', $4, 1, 1, '[]', '{}', $5, $5)`,
-		workspaceID, sessionID, "env_"+sessionID, providerID, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
-		t.Fatalf("seed sandbox binding: %v", err)
-	}
-
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	request := durableMemoryRequestForTest(
-		t, admin, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, "pod_uid_memory_projection_queue"), memoryWrite,
-		`{"action":"create","path":"notes/queue.md","content":"durable"}`,
-	)
-	type callResult struct {
-		response *bridgev1.RunMemoryResponse
-		err      error
-	}
-	result := make(chan callResult, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	go func() {
-		response, err := store.RunMemory(ctx, request)
-		result <- callResult{response: response, err: err}
-	}()
-
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		var projectionState string
-		var queueCount int
-		err := admin.QueryRow(`SELECT memory_projection_state FROM session_runtime_tool_results
-			WHERE workspace_id = $1 AND session_id = $2 AND tool_use_event_id = $3`, workspaceID, sessionID, memoryWrite).Scan(&projectionState)
-		if err == nil {
-			if err := admin.QueryRow(`SELECT count(*) FROM queue_jobs WHERE workspace_id = $1 AND kind = $2 AND dedupe_key = $3`,
-				workspaceID, queue.KindSandboxMemoryProjection,
-				queue.FormatSandboxMemoryProjectionDedupeKey(workspace.ID(workspaceID), memoryStore, memoryWrite)).Scan(&queueCount); err != nil {
-				t.Fatalf("count memory projection jobs: %v", err)
-			}
-			if projectionState == memoryProjectionStatePending && queueCount == 1 {
-				break
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("memory projection did not become pending with one Queue job: %v", err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	projectionStore := tetralsandbox.NewPostgreSQLSandboxMemoryProjectionStore(dbconnect.NewClientForTesting(runtime))
-	provider := &bridgeMemoryProjectionProvider{}
-	providers, err := tetralsandbox.NewProviderRegistry(map[string]tetralsandbox.ProviderAdapter{"daytona": provider})
-	if err != nil {
-		t.Fatalf("NewProviderRegistry: %v", err)
-	}
-	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
-	runner := &tetralsandbox.SandboxMemoryProjectionJobRunner{
-		Queue: tetralqueue.NewServer(queueStore, nil), Store: projectionStore, Providers: providers,
-		Config: tetralsandbox.SandboxMemoryProjectionRunnerConfig{
-			WorkspaceID: workspaceID, LeaseOwner: "bridge-memory-projection-test",
-			MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: 10 * time.Second,
-		},
-	}
-	if err := runner.RunOnce(context.Background()); err != nil {
-		t.Fatalf("SandboxMemoryProjectionJobRunner.RunOnce: %v", err)
-	}
-	if len(provider.requests) != 1 || provider.requests[0].Target.ProviderSandboxID != providerID ||
-		len(provider.requests[0].Ops) != 1 || provider.requests[0].Ops[0].Kind != "upsert" ||
-		provider.requests[0].Ops[0].RelativePath != "/notes/queue.md" || provider.requests[0].Ops[0].Content != "durable" {
-		t.Fatalf("projection requests = %+v; want one durable memory upsert", provider.requests)
-	}
-	var settledState string
-	if err := admin.QueryRow(`SELECT memory_projection_state FROM session_runtime_tool_results
-		WHERE workspace_id = $1 AND session_id = $2 AND tool_use_event_id = $3`, workspaceID, sessionID, memoryWrite).Scan(&settledState); err != nil {
-		t.Fatalf("read settled projection: %v", err)
-	}
-	if settledState != memoryProjectionStateRefreshed {
-		t.Fatalf("settled projection state = %q; want refreshed", settledState)
-	}
-
-	completed := <-result
-	if completed.err != nil {
-		t.Fatalf("RunMemory: %v", completed.err)
-	}
-	completedJSON := committedMemoryResultJSON(t, completed.response)
-	assertMemoryResultStatus(t, completedJSON, "completed")
-	replay, err := store.RunMemory(context.Background(), request)
-	if err != nil {
-		t.Fatalf("RunMemory replay: %v", err)
-	}
-	if duplicateMemoryResultJSON(t, replay) != completedJSON {
-		t.Fatalf("RunMemory replay = %+v; want duplicate durable result", replay)
-	}
-	if count := countMemoryVersions(t, admin, memoryStore); count != 1 {
-		t.Fatalf("memory versions = %d; want one committed mutation", count)
-	}
-}
-
 func TestPostgreSQLBridgeAPIStoreRunMemoryEnforcesDurableMemoryQuotas(t *testing.T) {
 	t.Run("memory identities", func(t *testing.T) {
 		runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
@@ -1389,7 +702,6 @@ func TestPostgreSQLBridgeAPIStoreRunMemoryRequiresWritableSessionBinding(t *test
 		t.Fatalf("RunMemory missing binding: %v", err)
 	}
 	assertMemoryToolErrorCode(t, committedMemoryResultJSON(t, missingResponse), "memory_store_not_configured")
-	assertMemoryProjectionStateNull(t, admin, "sesn_bridge_memory_missing", "evt_tool_memory_missing")
 
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_memory_detached", "thr_bridge_memory_detached")
 	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_memory_detached", "bind_bridge_memory_detached", 1, "pod_uid_memory_detached")
@@ -1402,7 +714,6 @@ func TestPostgreSQLBridgeAPIStoreRunMemoryRequiresWritableSessionBinding(t *test
 		t.Fatalf("RunMemory detached binding: %v", err)
 	}
 	assertMemoryToolErrorCode(t, committedMemoryResultJSON(t, detachedResponse), "memory_store_not_configured")
-	assertMemoryProjectionStateNull(t, admin, "sesn_bridge_memory_detached", "evt_tool_memory_detached")
 
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_memory_ambiguous", "thr_bridge_memory_ambiguous")
 	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_memory_ambiguous", "bind_bridge_memory_ambiguous", 1, "pod_uid_memory_ambiguous")
@@ -1416,7 +727,6 @@ func TestPostgreSQLBridgeAPIStoreRunMemoryRequiresWritableSessionBinding(t *test
 		t.Fatalf("RunMemory ambiguous binding: %v", err)
 	}
 	assertMemoryToolErrorCode(t, committedMemoryResultJSON(t, ambiguousResponse), "memory_store_ambiguous")
-	assertMemoryProjectionStateNull(t, admin, "sesn_bridge_memory_ambiguous", "evt_tool_memory_ambiguous")
 }
 
 func TestPostgreSQLBridgeAPIStoreRunMemorySkipsRefreshForValidationErrors(t *testing.T) {
@@ -1460,7 +770,6 @@ func TestPostgreSQLBridgeAPIStoreRunMemorySkipsRefreshForValidationErrors(t *tes
 				t.Fatalf("RunMemory validation error: %v", err)
 			}
 			assertMemoryToolError(t, committedMemoryResultJSON(t, response), tc.wantCode, false)
-			assertMemoryProjectionStateNull(t, admin, sessionID, toolUseID)
 		})
 	}
 }
@@ -1547,7 +856,6 @@ func TestPostgreSQLBridgeAPIStoreRunMemoryRejectsOversizedReplaceBeforeDurableWr
 				t.Fatalf("RunMemory oversized replace: %v", err)
 			}
 			assertMemoryToolError(t, committedMemoryResultJSON(t, response), "content_too_large", false)
-			assertMemoryProjectionStateNull(t, admin, sessionID, toolUseID)
 			if count := countMemoryVersions(t, admin, storeID); count != 1 {
 				t.Fatalf("memory versions after oversized replace = %d; want seed version only", count)
 			}
@@ -1781,10 +1089,6 @@ func TestPostgreSQLBridgeAPIStoreRunMemoryBoundsPathConflictWire(t *testing.T) {
 	}
 }
 
-func TestPostgreSQLBridgeAPIStoreAcceptSandboxExecutionReplayIsIdentityFenced(t *testing.T) {
-	t.Run("durable identity and cross-kind conflicts", testPostgreSQLAcceptSandboxExecutionIdentityFencing)
-}
-
 func TestCanonicalRunToolInputMatchesJavaScriptStringifyEscaping(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1971,121 +1275,10 @@ func TestPostgreSQLBridgeAPIStoreDurableToolOperationsReturnTypedStaleCustody(t 
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	stale := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 2, podUID)
 
-	accepted, err := store.AcceptSandboxExecution(context.Background(), &bridgev1.AcceptSandboxExecutionRequest{Scope: stale, ToolUseEventId: "evt_tool"})
-	if err != nil || accepted.GetStale() == nil {
-		t.Fatalf("AcceptSandboxExecution stale = %#v/%v", accepted, err)
-	}
-	awaited, err := store.AwaitSandboxExecution(context.Background(), &bridgev1.AwaitSandboxExecutionRequest{Scope: stale, ToolUseEventId: "evt_tool"})
-	if err != nil || awaited.GetStale() == nil {
-		t.Fatalf("AwaitSandboxExecution stale = %#v/%v", awaited, err)
-	}
-	read, err := store.ReadCommandResult(context.Background(), &bridgev1.ReadCommandResultRequest{Scope: stale, TaskId: "task_1", OperationId: "op_read", ToolUseEventId: "evt_read"})
-	if err != nil || read.GetStale() == nil {
-		t.Fatalf("ReadCommandResult stale = %#v/%v", read, err)
-	}
-	sent, err := store.SendCommandInput(context.Background(), &bridgev1.SendCommandInputRequest{Scope: stale, TaskId: "task_1", OperationId: "op_send", ToolUseEventId: "evt_send"})
-	if err != nil || sent.GetStale() == nil {
-		t.Fatalf("SendCommandInput stale = %#v/%v", sent, err)
-	}
-	cancelled, err := store.CancelCommand(context.Background(), &bridgev1.CancelCommandRequest{Scope: stale, TaskId: "task_1", OperationId: "op_cancel", ToolUseEventId: "evt_cancel"})
-	if err != nil || cancelled.GetStale() == nil {
-		t.Fatalf("CancelCommand stale = %#v/%v", cancelled, err)
-	}
 	memoryResult, err := store.RunMemory(context.Background(), &bridgev1.RunMemoryRequest{Scope: stale, ToolUseEventId: "evt_memory"})
 	if err != nil || memoryResult.GetStale() == nil {
 		t.Fatalf("RunMemory stale = %#v/%v", memoryResult, err)
 	}
-}
-
-func TestPostgreSQLBridgeAPIStoreAcceptAndAwaitSandboxExecutionByDurableTarget(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		workspaceID = "default"
-		sessionID   = "sesn_sandbox_durable_target"
-		threadID    = "thr_sandbox_durable_target"
-		bindingID   = "bind_sandbox_durable_target"
-		podUID      = "pod_sandbox_durable_target"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, workspaceID, sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, workspaceID, sessionID, bindingID, 1, podUID)
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	startAwaitExecutionResultListener(t, store, nil)
-	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC) }
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
-	toolUseEventID := writeDurableOrdinaryToolUseForTest(
-		t, store, scope, "mreq_sandbox_durable_target", "call_sandbox_durable_target",
-		"exec_command", `{"cmd":"printf ok"}`,
-	)
-
-	request := &bridgev1.AcceptSandboxExecutionRequest{Scope: scope, ToolUseEventId: toolUseEventID}
-	accepted, err := store.AcceptSandboxExecution(context.Background(), request)
-	if err != nil || accepted.GetCommitted() == nil {
-		t.Fatalf("AcceptSandboxExecution = %#v/%v; want committed", accepted, err)
-	}
-	var executionCount, queueCount int
-	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_runtime_tool_results
-		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4
-		  AND tool_kind='sandbox_tool' AND tool_name='exec_command'
-		  AND input_json='{"cmd":"printf ok"}' AND execution_state='pending'`,
-		workspaceID, sessionID, threadID, toolUseEventID,
-	).Scan(&executionCount); err != nil {
-		t.Fatalf("read sandbox execution: %v", err)
-	}
-	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM queue_jobs
-		WHERE workspace_id=$1 AND kind='sandbox_tool_execute' AND partition_key=$2 AND dedupe_key=$3`,
-		workspaceID,
-		queue.FormatSandboxExecutionPartitionKey(workspace.ID(workspaceID), sessionID, threadID, toolUseEventID),
-		queue.FormatSandboxToolExecuteDedupeKey(workspace.ID(workspaceID), sessionID, threadID, toolUseEventID, 1),
-	).Scan(&queueCount); err != nil {
-		t.Fatalf("read sandbox queue job: %v", err)
-	}
-	if executionCount != 1 || queueCount != 1 {
-		t.Fatalf("execution/queue = %d/%d; want 1/1", executionCount, queueCount)
-	}
-
-	type awaitResult struct {
-		response *bridgev1.AwaitSandboxExecutionResponse
-		err      error
-	}
-	done := make(chan awaitResult, 1)
-	go func() {
-		response, err := store.AwaitSandboxExecution(context.Background(), &bridgev1.AwaitSandboxExecutionRequest{
-			Scope: scope, ToolUseEventId: toolUseEventID,
-		})
-		done <- awaitResult{response: response, err: err}
-	}()
-	select {
-	case result := <-done:
-		t.Fatalf("AwaitSandboxExecution returned before settlement: %#v/%v", result.response, result.err)
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	const terminalJSON = `{"status":"success","result":{"exit_code":0,"stdout":"ok"}}`
-	commitAwaitExecutionSettlement(t, admin, scope, toolUseEventID, terminalJSON, true)
-
-	select {
-	case result := <-done:
-		if result.err != nil || result.response.GetCompleted().GetResultJson() != terminalJSON {
-			t.Fatalf("AwaitSandboxExecution = %#v/%v; want durable result", result.response, result.err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("AwaitSandboxExecution did not observe durable settlement")
-	}
-
-	replayed, err := store.AcceptSandboxExecution(context.Background(), request)
-	if err != nil || replayed.GetDuplicate() == nil {
-		t.Fatalf("AcceptSandboxExecution replay = %#v/%v; want duplicate", replayed, err)
-	}
-	replayedResult, err := store.AwaitSandboxExecution(context.Background(), &bridgev1.AwaitSandboxExecutionRequest{
-		Scope: scope, ToolUseEventId: toolUseEventID,
-	})
-	if err != nil || replayedResult.GetCompleted().GetResultJson() != terminalJSON {
-		t.Fatalf("AwaitSandboxExecution replay = %#v/%v", replayedResult, err)
-	}
-}
-
-func TestPostgreSQLBridgeAPIStoreAcceptSandboxExecutionReplayUsesDurableIdentityFence(t *testing.T) {
-	testPostgreSQLAcceptSandboxExecutionIdentityFencing(t)
 }
 
 func TestPostgreSQLBridgeAPIStoreRunMemoryUsesDurableInputAndReplays(t *testing.T) {

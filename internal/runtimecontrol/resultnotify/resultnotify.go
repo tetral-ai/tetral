@@ -12,11 +12,10 @@ import (
 )
 
 // ExecutionResultNotificationChannel carries refs-only wake hints from the
-// writers that settle a tool call, a Sandbox execution's or a machine-bound
-// call's, to Bridge's waiters. A notice is never result state: it is issued
-// in the transaction that moves the call's row to terminal_unconsumed, so
-// commit publishes both and rollback neither, and a receiver reads the row
-// again before trusting it.
+// writers that settle a machine-bound tool call to Bridge's waiters. A notice
+// is never result state: it is issued in the transaction that moves the call's
+// row to terminal_unconsumed, so commit publishes both and rollback neither,
+// and a receiver reads the row again before trusting it.
 const ExecutionResultNotificationChannel = "tetral_tool_execution_result"
 
 // ExecutionResultHint names one settled call. It is the whole notice:

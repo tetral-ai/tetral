@@ -52,7 +52,7 @@ func TestPostgreSQLReplicaAttachmentReads(t *testing.T) {
 
 	transientStore := bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	transientStore.AttachmentBlobStore = firstBlob
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_tool_results(workspace_id,session_id,session_thread_id,tool_use_event_id,tool_kind,normalized_input_hash,tool_name,input_json,ack_status,result_json,model_tool_call_id,execution_state,execution_attempt_generation,result_digest,created_at,updated_at) VALUES('default',$1,$2,'sevt_replica_transient','sandbox_tool','fixture-hash','view_image','{}','committed','{"status":"success"}','call_replica_transient','terminal_unconsumed',1,'fixture-digest',now(),now())`, sessionID, threadID); err != nil {
+	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_tool_results(workspace_id,session_id,session_thread_id,tool_use_event_id,tool_kind,normalized_input_hash,tool_name,input_json,ack_status,result_json,model_tool_call_id,execution_state,task_id,created_at,updated_at) VALUES('default',$1,$2,'sevt_replica_transient','machine_tool','fixture-hash','view_image','{}','committed','{"status":"success"}','call_replica_transient','terminal_unconsumed','task_replica_transient',now(),now())`, sessionID, threadID); err != nil {
 		t.Fatal(err)
 	}
 	createBridgeTransientAttachmentForTest(t, admin, transientStore, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), "replica_transient", "sevt_replica_transient", []byte("independent-transient-bytes"))

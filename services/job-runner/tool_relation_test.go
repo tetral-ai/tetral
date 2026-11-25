@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -87,50 +86,4 @@ func TestPostgreSQLRunnerToolRelationWritersDeriveOneFact(t *testing.T) {
 			}
 		})
 	}
-
-	t.Run("cleanup", func(t *testing.T) {
-		_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-		runner := storagetest.OpenWorkloadDB(t, admin, "job_runner").DB
-		const (
-			sessionID = "sesn_runner_relation_cleanup"
-			threadID  = "thr_runner_relation_cleanup"
-			toolUseID = "evt_runner_relation_cleanup_tool"
-		)
-		sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_runner_cleanup", 1, "pod_runner_cleanup")
-		seedRunnerToolTurn(t, admin, sessionID, threadID, "mreq_runner_cleanup", toolUseID, "agent.tool_use",
-			`{"type":"agent.tool_use","name":"Read","input":{"path":"a.txt"},"evaluated_permission":"allow"}`)
-		if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_tool_results (
-			workspace_id,session_id,session_thread_id,tool_use_event_id,tool_kind,normalized_input_hash,tool_name,input_json,
-			ack_status,model_tool_call_id,execution_state,execution_attempt_generation,created_at,updated_at
-		) VALUES ('default',$1,$2,$3,'sandbox_tool',$4,'Read','{"path":"a.txt"}','committed',$5,'pending',1,now(),now())`,
-			sessionID, threadID, toolUseID, runtimecontrol.Sha256Hex(`{"path":"a.txt"}`), "call_"+toolUseID); err != nil {
-			t.Fatalf("seed pending Sandbox execution: %v", err)
-		}
-		if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_pending_tool_uses (
-			workspace_id,session_id,session_thread_id,tool_use_event_id,model_tool_call_id,tool_name,input_json,status,created_at,updated_at
-		) VALUES ('default',$1,$2,$3,$4,'Read','{"path":"a.txt"}','cancelled',now(),now())`, sessionID, threadID, toolUseID, "call_"+toolUseID); err != nil {
-			t.Fatalf("seed cancelled route: %v", err)
-		}
-		claim := cleanupSessionClaim{
-			WorkspaceID: "default", SessionID: sessionID, IdleStreamPosition: 2,
-			BindingID: "bind_runner_cleanup", BindingGeneration: 1, PodUID: "pod_runner_cleanup", RuntimeProcessID: "process_pod_runner_cleanup",
-		}
-		if err := dbconnect.NewClientForTesting(runner).WithWorkspaceTx(context.Background(), "default", "test.runner_relation_cleanup", func(tx *dbconnect.Tx) error {
-			return expireCleanupSandboxExecutionsTx(context.Background(), tx, claim, time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC))
-		}); err != nil {
-			t.Fatalf("expire cleanup Sandbox execution: %v", err)
-		}
-		sessionfixture.RequireEventsProcessedForTest(t, admin, sessionID, true, "agent.tool_result")
-		facts := sessionfixture.RequireToolRelationFactsForTest(t, admin, "default", sessionID)
-		result := requireOneRunnerResult(t, facts, toolUseID)
-		var executionState, consumedBy string
-		if err := admin.QueryRowContext(context.Background(), `SELECT execution_state, consumed_by_terminal_event_id FROM session_runtime_tool_results
-			WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, toolUseID).Scan(&executionState, &consumedBy); err != nil {
-			t.Fatal(err)
-		}
-		if result.EventType != "agent.tool_result" || executionState != "consumed" || consumedBy != result.EventID {
-			t.Fatalf("cleanup result = %+v; execution %s consumed by %s", result, executionState, consumedBy)
-		}
-	})
 }

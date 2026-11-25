@@ -85,7 +85,7 @@ func TestCreatePersistsDurableResourcesAndNeverReturnsGitHubToken(t *testing.T) 
 	}
 
 	stored := store.sessions["sesn_test"]
-	if stored.AgentID != "agent_test" || stored.AgentVersion != 2 || stored.EnvironmentID != "env_test" {
+	if stored.AgentID != "agent_test" || stored.AgentVersion != 2 {
 		t.Fatalf("stored session = %+v", stored)
 	}
 	if len(fileIdentities.created) != 1 {
@@ -2916,13 +2916,12 @@ func TestListResourcesForwardsSignedNextPageFromStore(t *testing.T) {
 	store.nextResourcePage = &nextPage
 	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, time.Now().UTC())
 	store.sessions["sesn_test"] = &Session{
-		ID:            "sesn_test",
-		Type:          "session",
-		WorkspaceID:   workspace.DefaultID,
-		Status:        StatusIdle,
-		AgentID:       "agent_test",
-		AgentVersion:  1,
-		EnvironmentID: "env_test",
+		ID:           "sesn_test",
+		Type:         "session",
+		WorkspaceID:  workspace.DefaultID,
+		Status:       StatusIdle,
+		AgentID:      "agent_test",
+		AgentVersion: 1,
 		Resources: []*Resource{{
 			ID:              "sesrsc_1",
 			SessionID:       "sesn_test",
@@ -3087,7 +3086,6 @@ func testStoredSession(createdAt time.Time) *Session {
 		ApprovalMode:     ApprovalModeAskForApproval,
 		AgentID:          "agent_test",
 		AgentVersion:     1,
-		EnvironmentID:    "env_test",
 		CreatedAt:        createdAt,
 		UpdatedAt:        createdAt,
 		Metadata:         map[string]string{},

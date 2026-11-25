@@ -52,7 +52,7 @@ func TestPostgreSQLRuntimeTerminationReceiptOwnsReplayAfterUnbinding(t *testing.
 	finishIdleRequest := &bridgev1.FinishIdleRequest{
 		Scope: scope, DurableTurnId: oldRunning.GetCommitted().GetEventId(), StopReasonJson: `{"type":"end_turn"}`,
 	}
-	if idle, err := finishIdleWithStagedCaptureForTest(t, fixture.admin, fixture.store, finishIdleRequest); err != nil || idle.GetCommitted() == nil {
+	if idle, err := fixture.store.FinishIdle(context.Background(), finishIdleRequest); err != nil || idle.GetCommitted() == nil {
 		t.Fatalf("FinishIdle before termination = %#v/%v; want committed", idle, err)
 	}
 	running, err := fixture.store.WriteEvent(context.Background(), closeoutWriteEventRequest(scope, "rwrite_termination_replay_binding"))
@@ -94,13 +94,12 @@ func TestPostgreSQLRuntimeTerminationReceiptOwnsReplayAfterUnbinding(t *testing.
 	if err != nil || committed.GetCommitted() == nil {
 		t.Fatalf("CommitRuntimeTermination = %#v/%v; want committed", committed, err)
 	}
-	var eventsBefore, operationsBefore, capturesBefore, queueBefore int
+	var eventsBefore, operationsBefore, queueBefore int
 	if err := fixture.admin.QueryRowContext(context.Background(), `SELECT
 		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1),
 		(SELECT count(*) FROM session_bridge_operations WHERE workspace_id='default' AND session_id=$1),
-		(SELECT count(*) FROM sandbox_output_capture_operations WHERE workspace_id='default' AND session_id=$1),
 		(SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND partition_key LIKE '%' || $1 || '%')`, fixture.sessionID,
-	).Scan(&eventsBefore, &operationsBefore, &capturesBefore, &queueBefore); err != nil {
+	).Scan(&eventsBefore, &operationsBefore, &queueBefore); err != nil {
 		t.Fatalf("read post-terminal mutation baseline: %v", err)
 	}
 	if replayed, err := fixture.server.CommitInputs(context.Background(), commitInputsRequest); err != nil || replayed.GetStale() == nil {
@@ -115,19 +114,18 @@ func TestPostgreSQLRuntimeTerminationReceiptOwnsReplayAfterUnbinding(t *testing.
 	if replayed, err := fixture.server.FinishIdle(context.Background(), finishIdleRequest); err != nil || replayed.GetStale() == nil {
 		t.Fatalf("post-terminal FinishIdle = %#v/%v; want stale", replayed, err)
 	}
-	var eventsAfter, operationsAfter, capturesAfter, queueAfter int
+	var eventsAfter, operationsAfter, queueAfter int
 	if err := fixture.admin.QueryRowContext(context.Background(), `SELECT
 		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1),
 		(SELECT count(*) FROM session_bridge_operations WHERE workspace_id='default' AND session_id=$1),
-		(SELECT count(*) FROM sandbox_output_capture_operations WHERE workspace_id='default' AND session_id=$1),
 		(SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND partition_key LIKE '%' || $1 || '%')`, fixture.sessionID,
-	).Scan(&eventsAfter, &operationsAfter, &capturesAfter, &queueAfter); err != nil {
+	).Scan(&eventsAfter, &operationsAfter, &queueAfter); err != nil {
 		t.Fatalf("read post-terminal mutation result: %v", err)
 	}
-	if eventsAfter != eventsBefore || operationsAfter != operationsBefore || capturesAfter != capturesBefore || queueAfter != queueBefore {
-		t.Fatalf("ordinary post-terminal replay mutated events/operations/captures/queue = %d/%d/%d/%d -> %d/%d/%d/%d",
-			eventsBefore, operationsBefore, capturesBefore, queueBefore,
-			eventsAfter, operationsAfter, capturesAfter, queueAfter)
+	if eventsAfter != eventsBefore || operationsAfter != operationsBefore || queueAfter != queueBefore {
+		t.Fatalf("ordinary post-terminal replay mutated events/operations/queue = %d/%d/%d -> %d/%d/%d",
+			eventsBefore, operationsBefore, queueBefore,
+			eventsAfter, operationsAfter, queueAfter)
 	}
 	var runtimeStatus, statusEventID string
 	var liveBindings int

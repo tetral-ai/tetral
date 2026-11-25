@@ -32,7 +32,7 @@ func TestPostgreSQLCompletionMailPersistsDeclaredEnvelopeVerbatim(t *testing.T) 
 	)
 	request.CompletionMailText = bridgeString(wantEnvelope)
 
-	response, err := finishIdleWithStagedCaptureForTest(t, admin, store, request)
+	response, err := store.FinishIdle(context.Background(), request)
 	if err != nil {
 		t.Fatalf("FinishIdle: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestPostgreSQLCompletionMailBirthRollsBackSourceInboxAndQueueTogether(t *te
 	store := completionMailTestStore(t, runtime)
 	request := bridgeAPIChildFinishIdleFailureRequest(suffix)
 	request.CompletionMailText = bridgeString(completionMailEnvelope("main", "task_"+completionTestChildID(suffix), "rollback"))
-	if _, err := finishIdleWithStagedCaptureForTest(t, admin, store, request); err == nil {
+	if _, err := store.FinishIdle(context.Background(), request); err == nil {
 		t.Fatal("FinishIdle succeeded despite injected completion mail Queue failure")
 	}
 	var sent, inbox, jobs int
@@ -144,7 +144,7 @@ func TestPostgreSQLCompletionMailRequiresActionThenSameChildCompletesNextTurn(t 
 	first := bridgeAPIChildFinishIdleFailureRequest(suffix)
 	first.StopReasonJson = `{"type":"requires_action","event_ids":["evt_pending"]}`
 	first.CompletionMailText = nil
-	if _, err := finishIdleWithStagedCaptureForTest(t, admin, store, first); err != nil {
+	if _, err := store.FinishIdle(context.Background(), first); err != nil {
 		t.Fatalf("FinishIdle requires_action: %v", err)
 	}
 	mailCount, jobCount, _ := completionMailRows(t, admin, completionTestSessionID(suffix))
@@ -166,7 +166,7 @@ func TestPostgreSQLCompletionMailRequiresActionThenSameChildCompletesNextTurn(t 
 	second := bridgeAPIChildFinishIdleFailureRequest(suffix)
 	second.DurableTurnId = "evt_completion_running_second_" + suffix
 	second.CompletionMailText = bridgeString(completionMailEnvelope("main", "task_"+completionTestChildID(suffix), "completed after action"))
-	if _, err := finishIdleWithStagedCaptureForTest(t, admin, store, second); err != nil {
+	if _, err := store.FinishIdle(context.Background(), second); err != nil {
 		t.Fatalf("FinishIdle next clean turn: %v", err)
 	}
 	mailCount, jobCount, envelope := completionMailRows(t, admin, completionTestSessionID(suffix))
@@ -208,7 +208,7 @@ func TestPostgreSQLCompletionMailNeverLeavesApprovalReviewerThreads(t *testing.T
 			StopReasonJson: `{"type":"end_turn"}`,
 		}
 		seedBridgeAPIOpenDurableTurn(t, admin, scope, request.GetDurableTurnId())
-		if _, err := finishIdleWithStagedCaptureForTest(t, admin, store, request); err != nil {
+		if _, err := store.FinishIdle(context.Background(), request); err != nil {
 			t.Fatalf("FinishIdle reviewer: %v", err)
 		}
 		mailCount, jobCount, _ := completionMailRows(t, admin, sessionID)

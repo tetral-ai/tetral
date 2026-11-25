@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/auth"
@@ -30,20 +29,17 @@ import (
 	"github.com/tetral-ai/tetral/internal/files"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/memory"
-	sandboxrelease "github.com/tetral-ai/tetral/internal/sandbox/release"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/skill"
 	"github.com/tetral-ai/tetral/internal/vault"
 	"github.com/tetral-ai/tetral/internal/workload"
-	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 const (
 	envSessionEventBodyByteCap                    = "TETRAL_SESSION_EVENT_BODY_BYTE_CAP"
 	envSessionEventMaxEventsPerRequest            = "TETRAL_SESSION_EVENT_MAX_EVENTS_PER_REQUEST"
 	envTetralAuthInternalPrincipalPublicKey       = "TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64"
-	envDefaultEnvironmentArtifactRef              = "TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF"
 	envDriveUploadBudgetBytesPerMinute            = "TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE"
 	defaultSessionEventBodyByteCap          int64 = 1 << 20
 )
@@ -66,14 +62,13 @@ type RouterConfig struct {
 
 // ProductionConfig carries startup inputs for the public API composition root.
 type ProductionConfig struct {
-	VaultKey                    string
-	DataDir                     string
-	Logger                      *slog.Logger
-	Env                         Env
-	Open                        StartupOpenFunc
-	EnvironmentNetworkPreflight func(context.Context, *dbconnect.Client) error
-	HTTPMetrics                 *workload.HTTPMetrics
-	Metrics                     *workload.Registry
+	VaultKey    string
+	DataDir     string
+	Logger      *slog.Logger
+	Env         Env
+	Open        StartupOpenFunc
+	HTTPMetrics *workload.HTTPMetrics
+	Metrics     *workload.Registry
 }
 
 // Application is a fully bootstrapped public API application.
@@ -136,16 +131,6 @@ func BuildProductionApplication(ctx context.Context, cfg ProductionConfig) (*App
 	if err != nil {
 		return nil, err
 	}
-	preflight := cfg.EnvironmentNetworkPreflight
-	if preflight == nil {
-		preflight = environment.VerifyNetworkingConfigRows
-	}
-	if err := preflight(ctx, database.OpenResult.Client); err != nil {
-		if database.OpenResult.Client != nil {
-			_ = database.OpenResult.Client.Close()
-		}
-		return nil, preflightFailure(err)
-	}
 	router, err := BuildRouter(ctx, RouterConfig{
 		RuntimeClient: database.OpenResult.Client,
 		RawDatabase:   database.OpenResult.RawDatabaseForExcludedStores,
@@ -161,16 +146,6 @@ func BuildProductionApplication(ctx context.Context, cfg ProductionConfig) (*App
 		return nil, err
 	}
 	return &Application{Handler: router, Client: database.OpenResult.Client}, nil
-}
-
-// preflightFailure names what failed: stored rows this version cannot read are
-// a schema failure, a query that could not read them a dependency one.
-func preflightFailure(err error) error {
-	var legacy *environment.LegacyNetworkingConfigError
-	if errors.As(err, &legacy) {
-		return workload.WithStartupFailureCause(workload.StartupFailureCauseSchema, err)
-	}
-	return workload.WithStartupFailureCause(workload.StartupFailureCauseDependencyReadiness, err)
 }
 
 // PrepareStartupDatabase verifies schema and runtime role before serving.
@@ -233,10 +208,6 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 	if err != nil {
 		return nil, fmt.Errorf("runtime control configuration: %w", err)
 	}
-	defaultEnvironmentArtifactRef, err := loadDefaultEnvironmentArtifactRefFromEnv(cfg.Env)
-	if err != nil {
-		return nil, err
-	}
 	uploadBudgetBytesPerMinute, err := loadDriveUploadBudgetFromEnv(cfg.Env)
 	if err != nil {
 		return nil, err
@@ -271,20 +242,13 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 	}
 
 	agentStore := agent.NewPostgreSQLAgentStore(cfg.RuntimeClient)
-	environmentStore := environment.NewPostgreSQLEnvironmentStore(
-		cfg.RuntimeClient,
-		environment.WithDefaultArtifactRef(defaultEnvironmentArtifactRef),
-	)
+	environmentStore := environment.NewPostgreSQLEnvironmentStore(cfg.RuntimeClient)
 	vaultStore := vault.NewPostgreSQLVaultStore(cfg.RuntimeClient)
 	credentialStore := vault.NewPostgreSQLCredentialStore(cfg.RuntimeClient, encryptor)
 	memoryStore := memory.NewPostgreSQLStore(cfg.RuntimeClient)
 	sessionStore := session.NewPostgreSQLSessionStore(
 		cfg.RuntimeClient,
 		session.WithPageTokenSecret(eventPageTokenSecret),
-		session.WithSessionDeleteSandboxRelease(func(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, now time.Time) error {
-			_, _, err := sandboxrelease.EnsureTx(ctx, tx, string(workspaceID), sessionID, sandboxrelease.SessionDelete, "", now)
-			return err
-		}),
 	)
 	environmentService := environment.NewService(environmentStore)
 	vaultService := vault.NewService(vaultStore, credentialStore)
@@ -539,17 +503,6 @@ func loadRuntimeControlConfigFromEnv(env Env) (runtimeControlConfig, error) {
 		MaxEventsPerRequest: config.MaxEventsPerRequest,
 	}
 	return config, nil
-}
-
-func loadDefaultEnvironmentArtifactRefFromEnv(env Env) (string, error) {
-	if env == nil {
-		env = osEnv{}
-	}
-	ref := env.Getenv(envDefaultEnvironmentArtifactRef)
-	if ref == "" {
-		return "", workload.NewConfigError(envDefaultEnvironmentArtifactRef + " is required")
-	}
-	return ref, nil
 }
 
 // loadDriveUploadBudgetFromEnv reads the per-minute amount of each

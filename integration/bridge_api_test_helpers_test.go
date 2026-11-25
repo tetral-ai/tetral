@@ -488,10 +488,10 @@ func seedBridgeAPIBackgroundTask(t *testing.T, db *sql.DB, workspaceID string, s
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_background_tasks (
 			workspace_id, session_id, session_thread_id, task_id, source_tool_use_event_id,
-			binding_id, sandbox_id, provider_session_id, provider_command_id,
-			provider_command_metadata_json, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, 'provider_session_notify', 'provider_command_notify', '{}', 'running', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		workspaceID, sessionID, threadID, taskID, sourceToolUseEventID, bindingID, "sandbox_"+sessionID); err != nil {
+			binding_id, computer_id, connection_id, dispatch_message_id,
+			status, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, 'connection_notify', 'dispatch_notify', 'running', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		workspaceID, sessionID, threadID, taskID, sourceToolUseEventID, bindingID, "comp_"+sessionID); err != nil {
 		t.Fatalf("seed background task: %v", err)
 	}
 }

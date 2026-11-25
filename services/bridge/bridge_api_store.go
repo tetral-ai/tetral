@@ -75,12 +75,10 @@ const (
 	bridgeOpCommitInternalToolRepair = "commit_internal_tool_repair"
 	bridgeOpCommitRuntimeTermination = "commit_runtime_termination"
 
-	bridgeToolKindSandbox           = "sandbox_tool"
-	bridgeToolKindSandboxBackground = "sandbox_background"
-	bridgeToolKindMemory            = "memory"
-	bridgeToolKindMCP               = "mcp"
-	bridgeToolKindMachineTool       = runtimecontrol.ToolKindMachineTool
-	bridgeToolKindMachineControl    = runtimecontrol.ToolKindMachineControl
+	bridgeToolKindMemory         = "memory"
+	bridgeToolKindMCP            = "mcp"
+	bridgeToolKindMachineTool    = runtimecontrol.ToolKindMachineTool
+	bridgeToolKindMachineControl = runtimecontrol.ToolKindMachineControl
 
 	// mcpClaimLeaseTTL bounds an MCP tool-call reservation. Derivation: the
 	// 120s MCP call timeout plus margin, so a connector crash mid-call cannot
@@ -102,37 +100,17 @@ const (
 	// public create/update path; the identical 102400-byte bound is enforced at
 	// both layers, and at tool replace on the final post-replacement content.
 	// UPDATE-WITH: internal/memory/input.go (memoryContentMaxBytes).
-	//
-	// session_runtime_tool_results.memory_projection_state — the durable
-	// refresh state of a memory tool result's projection push. State table:
-	//
-	//   NULL          non-memory result, or a memory result whose refresh plan
-	//                 is empty. Terminal.
-	//   pending       durable mutation committed; Sandbox projection job not yet
-	//                 settled. -> refreshed | skipped_cold | failed.
-	//   refreshed     projection push confirmed. Terminal.
-	//   skipped_cold  no reachable sandbox at push time. Terminal, superseded
-	//                 only by cold-return re-materialization.
-	//   failed        projection retries exhausted or failed terminally. Terminal;
-	//                 result_json carries projection_refresh_failed.
-	//
-	//   writers: RunMemory sets NULL, pending, or skipped_cold; Sandbox Service
-	//     moves pending to a terminal state.
-	//   reader: completePendingMemoryProjection replay dispatch.
-	memoryProjectionStatePending     = "pending"
-	memoryProjectionStateRefreshed   = "refreshed"
-	memoryProjectionStateSkippedCold = "skipped_cold"
-	memoryToolContentMaxBytes        = 102400
-	transientAttachmentMaxBytes      = 10 * 1024 * 1024
-	providerCommandMetadataMaxBytes  = 4 * 1024
-	internalToolRepairIDMaxBytes     = 128
-	maxResourceHelperRecoveries      = 1
+
+	memoryToolContentMaxBytes       = 102400
+	transientAttachmentMaxBytes     = 10 * 1024 * 1024
+	providerCommandMetadataMaxBytes = 4 * 1024
+	internalToolRepairIDMaxBytes    = 128
+	maxResourceHelperRecoveries     = 1
 
 	// maxRescheduleBackoff clamps the reschedule backoff and deadline a pod
 	// reports for a retryable request-end. There is no queue job on this
-	// surface: the pod waits the backoff out in-run while holding its binding
-	// and sandbox, so this clamp is the only bound on how long a rescheduling
-	// turn parks those resources. Worst-case hold for a run is the reschedule
+	// surface: the pod waits the backoff out in-run while holding its binding,
+	// so this clamp is the only bound on how long a rescheduling turn parks it. Worst-case hold for a run is the reschedule
 	// budget times this value (budget x backoff), not a retry cadence.
 	defaultRuntimeBindingTokenTTL = 5 * time.Minute
 
@@ -391,12 +369,9 @@ type runtimeToolResult struct {
 	InputJSON              string
 	AckStatus              string
 	ResultJSON             string
-	ResultDigest           string
 	ModelToolCallID        sql.NullString
 	ExecutionState         sql.NullString
-	BackgroundTaskStarted  bool
 	TaskID                 sql.NullString
-	MemoryProjectionState  sql.NullString
 	MCPClaimStatus         sql.NullString
 	MCPClaimID             sql.NullString
 	MCPClaimLeaseExpiresAt sql.NullString
@@ -410,9 +385,7 @@ type runtimeToolResultInsert struct {
 	InputJSON              string
 	AckStatus              string
 	ResultJSON             string
-	BackgroundTaskStarted  bool
 	TaskID                 sql.NullString
-	MemoryProjectionState  sql.NullString
 	MCPClaimStatus         string
 	MCPClaimID             sql.NullString
 	MCPClaimLeaseExpiresAt sql.NullString
@@ -440,8 +413,7 @@ func runtimeReceiptBindingArgs(scope *bridgev1.RuntimeScope) []any {
 
 func readRuntimeToolResult(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID string, forUpdate bool, receiptProof bool) (runtimeToolResult, bool, error) {
 	query := `SELECT tool_kind, normalized_input_hash, tool_name, input_json, ack_status,
-	               COALESCE(result_json, ''), COALESCE(result_digest, ''), model_tool_call_id, execution_state,
-	               background_task_started, task_id, memory_projection_state,
+	               COALESCE(result_json, ''), model_tool_call_id, execution_state, task_id,
 	               mcp_claim_status, mcp_claim_id, mcp_claim_lease_expires_at
 		   FROM session_runtime_tool_results
 		  WHERE workspace_id = $1
@@ -461,8 +433,7 @@ func readRuntimeToolResult(ctx context.Context, tx *dbconnect.Tx, scope *bridgev
 	var existing runtimeToolResult
 	if err := row.Scan(
 		&existing.ToolKind, &existing.NormalizedInputHash, &existing.ToolName, &existing.InputJSON,
-		&existing.AckStatus, &existing.ResultJSON, &existing.ResultDigest, &existing.ModelToolCallID, &existing.ExecutionState,
-		&existing.BackgroundTaskStarted, &existing.TaskID, &existing.MemoryProjectionState,
+		&existing.AckStatus, &existing.ResultJSON, &existing.ModelToolCallID, &existing.ExecutionState, &existing.TaskID,
 		&existing.MCPClaimStatus, &existing.MCPClaimID, &existing.MCPClaimLeaseExpiresAt,
 	); dbconnect.IsNoRows(err) {
 		if receiptProof {
@@ -481,9 +452,8 @@ func insertRuntimeToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		`INSERT INTO session_runtime_tool_results (
 			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
 			normalized_input_hash, tool_name, input_json, ack_status, result_json,
-			background_task_started, task_id, memory_projection_state, mcp_claim_status,
-			mcp_claim_id, mcp_claim_lease_expires_at, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $17)`,
+			task_id, mcp_claim_status, mcp_claim_id, mcp_claim_lease_expires_at, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)`,
 		scope.GetWorkspaceId(),
 		scope.GetSessionId(),
 		scope.GetSessionThreadId(),
@@ -494,9 +464,7 @@ func insertRuntimeToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		tool.InputJSON,
 		tool.AckStatus,
 		tool.ResultJSON,
-		tool.BackgroundTaskStarted,
 		tool.TaskID,
-		tool.MemoryProjectionState,
 		claimStatus,
 		tool.MCPClaimID,
 		tool.MCPClaimLeaseExpiresAt,
@@ -571,9 +539,8 @@ func (proof lockedRuntimeScope) requireCurrent(tx *dbconnect.Tx) error {
 	return nil
 }
 
-// verifyRuntimeReceiptScopeTx is used only by the Sandbox-serving entrypoints,
-// which follow it with requireRuntimeProcessCurrentTx; it is removed when the
-// Sandbox service split rewrites them.
+// verifyRuntimeReceiptScopeTx proves the receipt scope; a caller that admits
+// new work follows it with requireRuntimeProcessCurrentTx.
 func verifyRuntimeReceiptScopeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
 	_, err := lockRuntimeReceiptScopeTx(ctx, tx, scope)
 	return err

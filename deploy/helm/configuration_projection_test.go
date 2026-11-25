@@ -26,7 +26,6 @@ import (
 	gitproxy "github.com/tetral-ai/tetral/services/git-proxy"
 	runner "github.com/tetral-ai/tetral/services/job-runner"
 	queueservice "github.com/tetral-ai/tetral/services/queue"
-	sandbox "github.com/tetral-ai/tetral/services/sandbox"
 	webconnector "github.com/tetral-ai/tetral/services/web-connector"
 )
 
@@ -428,7 +427,7 @@ func TestConfigurationInventoryHasCurrentOwnerSources(t *testing.T) {
 			}
 		}
 	}
-	expected := strings.Fields("go-database-pool bun-database-pool resource-metadata diagnostics auth-listeners-and-exchange internal-authentication runtime-process-custody job-runner bridge queue cleanup sandbox computer-hub blob-transport provider-gateway mcp-connector runtime-pod runtime-bridge-rpc-deadlines event-stream git-proxy web-connector api-and-bootstrap kubernetes-visibility runtime-installed-configuration domain-protocol-storage deployment-policy build-release-verification documentation-workflow preview-broker transport-security")
+	expected := strings.Fields("go-database-pool bun-database-pool resource-metadata diagnostics auth-listeners-and-exchange internal-authentication runtime-process-custody job-runner bridge queue cleanup computer-hub blob-transport provider-gateway mcp-connector runtime-pod runtime-bridge-rpc-deadlines event-stream git-proxy web-connector api-and-bootstrap kubernetes-visibility runtime-installed-configuration domain-protocol-storage deployment-policy build-release-verification documentation-workflow preview-broker transport-security")
 	if catalog.SchemaVersion != 1 || len(seen) != len(expected) {
 		t.Fatal("configuration semantic coverage differs")
 	}
@@ -575,7 +574,7 @@ func TestLoggingInventoryMapsSafeFieldsAndDisabledProxy(t *testing.T) {
 // that violates the service's required/typed startup contract.
 func checkGoOwningParsers(t *testing.T, envs map[string]projectionEnv) {
 	t.Helper()
-	for _, role := range strings.Fields("api auth bridge job-runner queue sandbox cleanup event-stream git-proxy web-connector provider-gateway mcp-connector agent-runtime") {
+	for _, role := range strings.Fields("api auth bridge job-runner queue cleanup event-stream git-proxy web-connector provider-gateway mcp-connector agent-runtime") {
 		if len(envs[role]) == 0 {
 			t.Fatalf("missing configured application process %s", role)
 		}
@@ -600,13 +599,6 @@ func checkGoOwningParsers(t *testing.T, envs map[string]projectionEnv) {
 	}
 	if g.DrainGrace != 1800*time.Second {
 		t.Fatal("Git drain/rotation mirror differs")
-	}
-	s, err := sandbox.ConfigFromEnv(envs["sandbox"])
-	if err != nil {
-		t.Fatalf("Sandbox parser: %v", err)
-	}
-	if s.LeaseHeartbeatInterval != 15*time.Second || s.JobLeaseDuration != 120*time.Second || s.ProviderCommandTimeout != 45*time.Second || s.LateCommandMargin != 30*time.Second {
-		t.Fatal("Sandbox fixed lease fence projection differs")
 	}
 	w, err := webconnector.LoadConfig(envs["web-connector"])
 	if err != nil {

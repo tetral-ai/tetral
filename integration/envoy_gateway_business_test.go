@@ -3,11 +3,9 @@ package integration
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -35,7 +33,6 @@ import (
 	internalevents "github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/files"
 	"github.com/tetral-ai/tetral/internal/gitticket"
-	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/testinfra"
 	"github.com/tetral-ai/tetral/internal/vault"
@@ -58,8 +55,6 @@ type translatedPublicEdge struct {
 	objects                              blob.BlobStore
 	fixture                              *envoyGatewayTranslation
 	gitAuthorization                     atomic.Pointer[string]
-	gitClock                             atomic.Pointer[time.Time]
-	gitGate                              atomic.Pointer[edgeGitGate]
 	apiRequests, eventRequests, gitCalls atomic.Int64
 	authExchanges                        atomic.Int64
 	// Production diagnostic sinks of the Check adapter and API router; the
@@ -130,7 +125,7 @@ func (edge *translatedPublicEdge) factory(profile string) func(*testing.T, *stor
 		edge.objects = objects
 		apiLog := workload.NewProcessLogger(&edge.apiRecords, "api", "test", "edge", workload.DefaultDiagnosticConfig())
 		t.Cleanup(apiLog.CloseWithBudget)
-		apiHandler := transporttest.Must(api.BuildRouter(ctx, api.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(apiDB), RawDatabase: apiDB, VaultKey: publicEdgeVaultKey, DataDir: data, Logger: apiLog.Logger, Env: publicEdgeEnv{"TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF": "artifact_edge_public"}, BlobStore: objects, PrincipalVerifier: verifier}))
+		apiHandler := transporttest.Must(api.BuildRouter(ctx, api.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(apiDB), RawDatabase: apiDB, VaultKey: publicEdgeVaultKey, DataDir: data, Logger: apiLog.Logger, Env: publicEdgeEnv{}, BlobStore: objects, PrincipalVerifier: verifier}))
 		if owner, ok := apiHandler.(io.Closer); ok {
 			t.Cleanup(func() {
 				if err := owner.Close(); err != nil {
@@ -153,12 +148,7 @@ func (edge *translatedPublicEdge) factory(profile string) func(*testing.T, *stor
 		edge.startHTTP(ctx, t, fixture, profile, "event-stream", "127.0.0.4:8080", guard(eventFactory(reader, verifier, signer.PublicKeyBase64()), &edge.eventRequests))
 		gitDB := dbconnect.NewClientForTesting(pools.OpenWorkload(t, "git_proxy", nil))
 		publicGit := transporttest.Must(url.Parse(fmt.Sprintf("https://git.localhost:%d", ports.HTTPS)))
-		gitHandler := gitproxy.NewHTTPHandler(gitproxy.TicketValidator{Store: gitticket.NewPostgreSQLStore(gitDB), Now: func() time.Time {
-			if current := edge.gitClock.Load(); current != nil {
-				return *current
-			}
-			return time.Now()
-		}}, gitproxy.NewRepositoryPolicyAuthorizer(gitproxy.NewPostgreSQLRepositoryTokenResolver(gitDB, transporttest.Must(vault.NewEncryptor(publicEdgeVaultKey)))), gitproxy.HandlerOptions{PublicBaseURL: publicGit, Transport: edgeGitTransport{calls: &edge.gitCalls, expectedAuthorization: &edge.gitAuthorization, gate: &edge.gitGate}})
+		gitHandler := gitproxy.NewHTTPHandler(gitproxy.TicketValidator{ComputerStore: gitticket.NewPostgreSQLComputerTicketStore(gitDB)}, gitproxy.NewRepositoryPolicyAuthorizer(gitproxy.NewPostgreSQLRepositoryTokenResolver(gitDB, transporttest.Must(vault.NewEncryptor(publicEdgeVaultKey)))), gitproxy.HandlerOptions{PublicBaseURL: publicGit, Transport: edgeGitTransport{calls: &edge.gitCalls, expectedAuthorization: &edge.gitAuthorization}})
 		edge.startHTTP(ctx, t, fixture, profile, "git-proxy", "127.0.0.5:8080", gitHandler)
 		startEnvoyGatewayProxy(ctx, t, fixture)
 		edgeAwaitReady(ctx, t, fixture)
@@ -194,7 +184,6 @@ func (edge *translatedPublicEdge) factory(profile string) func(*testing.T, *stor
 type edgeGitTransport struct {
 	calls                 *atomic.Int64
 	expectedAuthorization *atomic.Pointer[string]
-	gate                  *atomic.Pointer[edgeGitGate]
 }
 
 func (transport edgeGitTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -209,23 +198,6 @@ func (transport edgeGitTransport) RoundTrip(request *http.Request) (*http.Respon
 		return nil, fmt.Errorf("Git external credential injection boundary differs")
 	}
 	transport.calls.Add(1)
-	if gate := transport.gate.Load(); gate != nil {
-		if gate.prefix && request.Body != nil {
-			if _, err := io.CopyN(io.Discard, request.Body, 64*1024); err != nil {
-				return nil, err
-			}
-		}
-		select {
-		case gate.entered <- struct{}{}:
-		case <-request.Context().Done():
-			return nil, request.Context().Err()
-		}
-		select {
-		case <-gate.release:
-		case <-request.Context().Done():
-			return nil, request.Context().Err()
-		}
-	}
 	if request.Body != nil {
 		if _, err := io.Copy(io.Discard, request.Body); err != nil {
 			return nil, err
@@ -307,7 +279,6 @@ func TestPostgreSQLEnvoyGatewayPublicParity(t *testing.T) {
 				edge.assertChildVisibility(t, f, message, historicalEnd)
 				edge.assertStreamingUpload(t, f)
 				edge.assertCancelledUpload(t, f)
-				edge.assertGitBusiness(t, f)
 				edge.assertCachedKeycloak(t, f)
 				t.Logf("envoy_gateway_business_assertion=actual_services profile=%s passed=true", profile)
 			})
@@ -528,110 +499,6 @@ type edgeZeroReader struct{}
 
 func (edgeZeroReader) Read(body []byte) (int, error) { clear(body); return len(body), nil }
 
-func (edge *translatedPublicEdge) assertGitBusiness(t *testing.T, f *publicProjectionFixture) {
-	t.Helper()
-	token := transporttest.Must(gitticket.GenerateToken(rand.Reader))
-	hash := transporttest.Must(gitticket.HashToken(token))
-	ticketID := id.New("gitt_")
-	store := gitticket.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.pools.OpenWorkload(t, "sandbox", nil)))
-	if _, err := store.CreatePending(edge.callContext(t), workspace.DefaultID, f.session, ticketID, hash, time.Now()); err != nil {
-		t.Fatal("actual Git ticket preparation failed")
-	}
-	if _, err := store.ActivatePending(edge.callContext(t), workspace.DefaultID, f.session, ticketID, time.Now()); err != nil {
-		t.Fatal("actual Git ticket activation failed")
-	}
-	for _, test := range []struct{ method, path string }{{"GET", "/github.com/tetral-ai/public/info/refs?service=git-upload-pack"}, {"GET", "/github.com/tetral-ai/public/info/refs?service=git-receive-pack"}, {"POST", "/github.com/tetral-ai/public/git-upload-pack"}, {"POST", "/github.com/tetral-ai/public/git-receive-pack"}} {
-		var input io.Reader
-		if test.method == "POST" {
-			input = strings.NewReader("0008NAK\n")
-		}
-		request := transporttest.Must(http.NewRequestWithContext(edge.ctx, test.method, fmt.Sprintf("https://git.localhost:%d%s", edge.fixture.Ports.HTTPS, test.path), input))
-		request.Header.Set(gitticket.HeaderName, token)
-		request.Header.Set("Authorization", "Bearer forbidden-public-credential")
-		request.Header.Set("X-Api-Key", "forbidden-public-credential")
-		before := edge.gitCalls.Load()
-		response, err := edge.client.Do(request)
-		if err != nil {
-			t.Fatal("actual Git smart HTTP request failed")
-		}
-		body := transporttest.Must(io.ReadAll(response.Body))
-		_ = response.Body.Close()
-		if response.StatusCode != 200 || edge.gitCalls.Load() != before+1 || string(body) != "0008NAK\n" {
-			t.Fatal("Git smart HTTP shape did not relay exactly once through actual proxy")
-		}
-	}
-	// The mounted repository uses the actual encrypted vault column and real
-	// Git resolver. Its injected external credential is distinct from the public
-	// caller's forged Authorization, which the edge must remove.
-	credential := "fixture-mounted-git-credential"
-	encrypted := transporttest.Must(transporttest.Must(vault.NewEncryptor(publicEdgeVaultKey)).Encrypt([]byte(credential)))
-	resourceID := id.New("rsrc_")
-	transaction := transporttest.Must(f.db.BeginTx(edge.callContext(t), nil))
-	defer func() { _ = transaction.Rollback() }()
-	if _, err := transaction.ExecContext(edge.callContext(t), `INSERT INTO session_resources(workspace_id,session_id,resource_id,type,created_at,updated_at) VALUES($1,$2,$3,'github_repository',$4,$4)`, string(workspace.DefaultID), f.session, resourceID, time.Now()); err != nil {
-		t.Fatal("actual repository resource setup failed")
-	}
-	if _, err := transaction.ExecContext(edge.callContext(t), `INSERT INTO computers(workspace_id,session_id,id,kind,environment_id,working_directory,networking,drive_exclude,association_state,execution_state) VALUES($1,$2,'comp_'||$2,'cloud','env_'||$2,'/workspace','{"type":"unrestricted"}','[]','attached','waiting') ON CONFLICT DO NOTHING`, string(workspace.DefaultID), f.session); err != nil {
-		t.Fatal("actual repository computer setup failed")
-	}
-	if _, err := transaction.ExecContext(edge.callContext(t), `INSERT INTO session_github_repository_resources(workspace_id,session_id,resource_id,url,mount_path,authorization_token_encrypted,computer_id,path) VALUES($1,$2,$3,$4,$5,$6,'comp_'||$2,$5)`, string(workspace.DefaultID), f.session, resourceID, "https://github.com/tetral-ai/public.git", "/workspace/public", encrypted); err != nil {
-		t.Fatal("actual repository credential setup failed")
-	}
-	if transaction.Commit() != nil {
-		t.Fatal("actual repository resource commit failed")
-	}
-	expected := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+credential))
-	edge.gitAuthorization.Store(&expected)
-	assertTicket := func(candidate string, want int) {
-		request := transporttest.Must(http.NewRequestWithContext(edge.ctx, "GET", fmt.Sprintf("https://git.localhost:%d/github.com/tetral-ai/public/info/refs?service=git-upload-pack", edge.fixture.Ports.HTTPS), nil))
-		request.Header.Set(gitticket.HeaderName, candidate)
-		request.Header.Set("Authorization", "Bearer forged-public-credential")
-		before := edge.gitCalls.Load()
-		response, err := edge.client.Do(request)
-		if err != nil {
-			t.Fatal("actual rotated Git request failed")
-		}
-		_ = response.Body.Close()
-		if response.StatusCode != want || (want == 200 && edge.gitCalls.Load() != before+1) || (want != 200 && edge.gitCalls.Load() != before) {
-			t.Fatal("Git ticket grace/credential relay distinction failed")
-		}
-	}
-	assertTicket(token, 200)
-	rotate := func(now time.Time) string {
-		next := transporttest.Must(gitticket.GenerateToken(rand.Reader))
-		hash := transporttest.Must(gitticket.HashToken(next))
-		ticket := id.New("gitt_")
-		if _, err := store.CreatePending(edge.callContext(t), workspace.DefaultID, f.session, ticket, hash, now); err != nil {
-			t.Fatal("actual replacement Git ticket preparation failed")
-		}
-		if _, err := store.ActivatePending(edge.callContext(t), workspace.DefaultID, f.session, ticket, now); err != nil {
-			t.Fatal("actual replacement Git ticket activation failed")
-		}
-		return next
-	}
-	second := rotate(time.Now())
-	assertTicket(token, 200)
-	assertTicket(second, 200)
-	// Advance only the validator's test clock beyond the unchanged production
-	// grace. The actual activation chronology and durable rows stay valid.
-	afterGrace := time.Now().Add(31 * time.Minute)
-	edge.gitClock.Store(&afterGrace)
-	assertTicket(token, 401)
-	assertTicket(second, 200)
-	edge.assertGitFlowControl(t, second)
-	request := transporttest.Must(http.NewRequestWithContext(edge.ctx, "GET", fmt.Sprintf("https://git.localhost:%d/github.com/tetral-ai/public/info/refs?service=git-upload-pack", edge.fixture.Ports.HTTPS), nil))
-	request.Header.Set(gitticket.HeaderName, "invalid")
-	before := edge.gitCalls.Load()
-	response, err := edge.client.Do(request)
-	if err != nil {
-		t.Fatal("invalid Git ticket request failed")
-	}
-	_ = response.Body.Close()
-	if response.StatusCode != 401 || edge.gitCalls.Load() != before {
-		t.Fatal("pre-relay Git ticket rejection reached external upstream")
-	}
-}
-
 func (edge *translatedPublicEdge) assertChildVisibility(t *testing.T, f *publicProjectionFixture, historicalMessage, historicalEnd string) {
 	t.Helper()
 	setup := f.start(t, "", "")
@@ -810,170 +677,4 @@ func (edge *translatedPublicEdge) assertCancelledUpload(t *testing.T, f *publicP
 	if f.db.QueryRow(`SELECT count(*) FROM files`).Scan(&after) != nil || after != before {
 		t.Fatal("cancelled multipart upload committed a file identity")
 	}
-}
-
-type edgeGitGate struct {
-	entered chan struct{}
-	release chan struct{}
-	prefix  bool
-}
-
-func (edge *translatedPublicEdge) assertGitFlowControl(t *testing.T, ticket string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(edge.ctx, 20*time.Second)
-	defer cancel()
-	gate := &edgeGitGate{entered: make(chan struct{}, gitproxy.MaxConnsPerTicket), release: make(chan struct{})}
-	edge.gitGate.Store(gate)
-	var release sync.Once
-	unblock := func() { release.Do(func() { close(gate.release) }) }
-	var workers sync.WaitGroup
-	joined := make(chan struct{})
-	t.Cleanup(func() {
-		unblock()
-		cancel()
-		edge.gitGate.Store(nil)
-		select {
-		case <-joined:
-		case <-time.After(5 * time.Second):
-			t.Error("Git held requests did not join")
-		}
-	})
-	results := make(chan int, gitproxy.MaxConnsPerTicket)
-	for range gitproxy.MaxConnsPerTicket {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			request, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("https://git.localhost:%d/github.com/tetral-ai/public/info/refs?service=git-upload-pack", edge.fixture.Ports.HTTPS), nil)
-			request.Header.Set(gitticket.HeaderName, ticket)
-			response, err := edge.client.Do(request)
-			status := 0
-			if err == nil {
-				status = response.StatusCode
-				_, _ = io.Copy(io.Discard, response.Body)
-				_ = response.Body.Close()
-			}
-			results <- status
-		}()
-	}
-	go func() { workers.Wait(); close(joined) }()
-	for range gitproxy.MaxConnsPerTicket {
-		select {
-		case <-gate.entered:
-		case <-ctx.Done():
-			t.Fatal("production Git in-flight limit did not reach controlled upstream")
-		}
-	}
-	before := edge.gitCalls.Load()
-	request := transporttest.Must(http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("https://git.localhost:%d/github.com/tetral-ai/public/info/refs?service=git-upload-pack", edge.fixture.Ports.HTTPS), nil))
-	request.Header.Set(gitticket.HeaderName, ticket)
-	response, err := edge.client.Do(request)
-	if err != nil {
-		t.Fatal("Git saturation control failed")
-	}
-	_ = response.Body.Close()
-	if response.StatusCode != 429 || edge.gitCalls.Load() != before {
-		t.Fatal("production Git per-ticket limit admitted another upstream call")
-	}
-	unblock()
-	for range gitproxy.MaxConnsPerTicket {
-		select {
-		case status := <-results:
-			if status != 200 {
-				t.Fatal("admitted Git request lost relay after release")
-			}
-		case <-ctx.Done():
-			t.Fatal("admitted Git requests did not finish")
-		}
-	}
-	select {
-	case <-joined:
-	case <-ctx.Done():
-		t.Fatal("Git relay workers did not join")
-	}
-	edge.gitGate.Store(nil)
-	edge.assertGitStreamingBody(t, ticket)
-}
-
-func (edge *translatedPublicEdge) assertGitStreamingBody(t *testing.T, ticket string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(edge.ctx, 20*time.Second)
-	defer cancel()
-	gate := &edgeGitGate{entered: make(chan struct{}, 1), release: make(chan struct{}), prefix: true}
-	edge.gitGate.Store(gate)
-	var once sync.Once
-	unblock := func() { once.Do(func() { close(gate.release) }) }
-	reader, writer := io.Pipe()
-	producer := make(chan error, 1)
-	requestJoined := make(chan struct{})
-	status := make(chan int, 1)
-	t.Cleanup(func() {
-		unblock()
-		cancel()
-		_ = reader.Close()
-		_ = writer.Close()
-		edge.gitGate.Store(nil)
-		select {
-		case <-producer:
-		case <-time.After(5 * time.Second):
-			t.Error("Git streaming producer did not join")
-		}
-		select {
-		case <-requestJoined:
-		case <-time.After(5 * time.Second):
-			t.Error("Git streaming request did not join")
-		}
-	})
-	go func() {
-		_, err := io.CopyN(writer, edgeZeroReader{}, 64*1024*1024)
-		_ = writer.CloseWithError(err)
-		producer <- err
-		close(producer)
-	}()
-	request := transporttest.Must(http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("https://git.localhost:%d/github.com/tetral-ai/public/git-upload-pack", edge.fixture.Ports.HTTPS), reader))
-	request.Header.Set(gitticket.HeaderName, ticket)
-	request.Header.Set("Content-Type", "application/x-git-upload-pack-request")
-	go func() {
-		response, err := edge.client.Do(request)
-		code := 0
-		if err == nil {
-			code = response.StatusCode
-			_, _ = io.Copy(io.Discard, response.Body)
-			_ = response.Body.Close()
-		}
-		status <- code
-		close(requestJoined)
-	}()
-	select {
-	case <-gate.entered:
-	case <-ctx.Done():
-		t.Fatal("Git prefix never crossed real proxy before request EOF")
-	}
-	select {
-	case <-producer:
-		t.Fatal("Git streamed body was fully consumed while upstream prefix was held")
-	default:
-	}
-	unblock()
-	select {
-	case err := <-producer:
-		if err != nil {
-			t.Fatal("Git generated body producer failed")
-		}
-	case <-ctx.Done():
-		t.Fatal("Git producer did not finish after release")
-	}
-	select {
-	case code := <-status:
-		if code != 200 {
-			t.Fatal("actual Git streaming relay failed")
-		}
-	case <-ctx.Done():
-		t.Fatal("Git streaming request did not finish")
-	}
-	select {
-	case <-requestJoined:
-	case <-ctx.Done():
-		t.Fatal("Git streaming client did not join")
-	}
-	edge.gitGate.Store(nil)
 }

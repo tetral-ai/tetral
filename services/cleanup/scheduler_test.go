@@ -710,8 +710,8 @@ func seedDueSessions(t *testing.T, admin *sql.DB, workspaceID string, cleanupAft
 		{`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at) VALUES ($1, $2, $2, 1, $3, $3) ON CONFLICT DO NOTHING`, []any{workspaceID, agentID, created}},
 		{`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at) VALUES ($1, $2, $3, 1, '{}', $2, $4) ON CONFLICT DO NOTHING`, []any{workspaceID, versionID, agentID, created}},
 		{`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ($1, $2, $2, '{}', $3, $3) ON CONFLICT DO NOTHING`, []any{workspaceID, environmentID, created}},
-		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, environment_id, created_at, updated_at)
-		  SELECT $1, sid, 'thr_' || sid, 'session', 'idle', 'active', $2, 1, $3, $4, $4 FROM unnest($5::text[]) sid`, []any{workspaceID, agentID, environmentID, created, sessionIDs}},
+		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at)
+		  SELECT $1, sid, 'thr_' || sid, 'session', 'idle', 'active', $2, 1, $3, $3 FROM unnest($4::text[]) sid`, []any{workspaceID, agentID, created, sessionIDs}},
 		{`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at)
 		  SELECT $1, 'thr_' || sid, sid, 'main', 'public', 'idle', $2, $2, $2 FROM unnest($3::text[]) sid`, []any{workspaceID, created, sessionIDs}},
 		{`INSERT INTO session_runtime_status (workspace_id, session_id, status, cleanup_after, binding_id, binding_generation, created_at, updated_at)

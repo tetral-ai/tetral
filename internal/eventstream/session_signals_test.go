@@ -17,8 +17,8 @@ func TestSessionSignalsReportLifecycleAndTheHighestPosition(t *testing.T) {
 	ctx := context.Background()
 	seedEventStreamSession(t, f.admin, "default", "sesn_signal_pruned", "thr_signal_pruned")
 	for _, session := range []string{"sesn_signal_live", "sesn_signal_deleted"} {
-		if _, err := f.admin.Exec(`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, environment_id, created_at, updated_at)
-			SELECT workspace_id, $1, 'thr_' || $1, type, status, lifecycle_state, agent_id, agent_version, environment_id, created_at, updated_at FROM sessions WHERE id = 'sesn_signal_pruned'`, session); err != nil {
+		if _, err := f.admin.Exec(`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at)
+			SELECT workspace_id, $1, 'thr_' || $1, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at FROM sessions WHERE id = 'sesn_signal_pruned'`, session); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := f.admin.Exec(`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at)

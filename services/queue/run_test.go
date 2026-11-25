@@ -189,9 +189,6 @@ func (s *barrierQueueStore) ReclaimExpiredLeases(ctx context.Context, _ queue.Re
 		return 0, ctx.Err()
 	}
 }
-func (s *barrierQueueStore) SweepSandboxTerminalJobs(context.Context, queue.SandboxTerminalSweepRequest) (int, error) {
-	return 0, nil
-}
 func (s *barrierQueueStore) SweepEmptyPartitionCounters(context.Context, queue.EmptyPartitionCounterSweepRequest) (int, error) {
 	return 0, nil
 }

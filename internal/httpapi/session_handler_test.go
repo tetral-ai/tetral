@@ -3,7 +3,6 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/httpapi"
-	"github.com/tetral-ai/tetral/internal/sandbox"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -67,55 +65,6 @@ func TestCreateSessionRejectsOversizedBody(t *testing.T) {
 		t.Fatalf("status = %d; want 413 body=%s", recorder.Code, recorder.Body.String())
 	}
 	assertErrorType(t, recorder, "request_too_large")
-}
-
-func TestCreateSessionSandboxFailureReturnsSafeAPIErrorWithRequestID(t *testing.T) {
-	service := &recordingCreateSessionService{
-		err: &sandbox.SandboxError{
-			Code:    sandbox.SandboxErrorCreateFailed,
-			Message: "sandbox startup failed",
-			Cause:   errors.New("cloudflare provider sandbox psbox_123 returned raw body with access_token=secret from https://provider.example.invalid/tmp"),
-		},
-	}
-	router := newSessionHTTPTestRouterWithCreateService(service)
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/v1/sessions?beta=true", strings.NewReader(`{"agent":"agent_router","environment_id":"env_router","vault_ids":[]}`))
-	request.Header.Set("Content-Type", "application/json")
-	setAuthHeader(request)
-
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusBadGateway {
-		t.Fatalf("status = %d; want 502 body=%s", recorder.Code, recorder.Body.String())
-	}
-	var response struct {
-		Type  string `json:"type"`
-		Error struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
-		} `json:"error"`
-		RequestID string `json:"request_id"`
-	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode error response: %v body=%s", err, recorder.Body.String())
-	}
-	if response.Type != "error" || response.Error.Type != "api_error" || response.Error.Message != "session sandbox setup failed" || response.RequestID == "" {
-		t.Fatalf("response = %+v; want safe api_error with request_id", response)
-	}
-	for _, forbidden := range []string{
-		"cloudflare",
-		"psbox_123",
-		"raw body",
-		"access_token",
-		"secret",
-		"https://",
-		"/tmp",
-		"create_failed",
-	} {
-		if strings.Contains(recorder.Body.String(), forbidden) {
-			t.Fatalf("response leaked %q in body %s", forbidden, recorder.Body.String())
-		}
-	}
 }
 
 func TestSessionWriteHandlersRejectOversizedBodiesBeforeService(t *testing.T) {

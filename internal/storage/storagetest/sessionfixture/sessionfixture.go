@@ -37,9 +37,9 @@ func BridgeToolDeclarationForTest(modelToolCallID, toolName, inputJSON, permissi
 
 // BridgeToolDeclarationWithRouteForTest returns a built-in Tool declaration
 // whose route capability is selected from toolName; unlisted tools use
-// sandbox_execute.
+// machine_tool.
 func BridgeToolDeclarationWithRouteForTest(modelToolCallID, toolName, inputJSON, permission string) *bridgev1.RuntimeToolDeclaration {
-	routeCapability := "sandbox_execute"
+	routeCapability := "machine_tool"
 	switch toolName {
 	case "memory":
 		routeCapability = "memory_execute"
@@ -57,10 +57,8 @@ func BridgeToolDeclarationWithRouteForTest(modelToolCallID, toolName, inputJSON,
 		routeCapability = "child_resume"
 	case "list_agents":
 		routeCapability = "child_list"
-	case "background_command":
-		routeCapability = "background_command"
 	case "write_stdin":
-		routeCapability = "background_command"
+		routeCapability = "machine_control"
 	case "web", "web_search", "web_fetch":
 		routeCapability = "web_execute"
 	}
@@ -267,8 +265,8 @@ func RuntimePodLostBinding(sessionID string, bindingID string, generation int64)
 }
 
 // SeedBridgeAPISession inserts the workspace when absent, then an agent, its
-// version 1, an environment, an idle Session and its public main Thread. The
-// agent, version and environment IDs are derived from sessionID.
+// version 1, an environment, an idle Session with a detached cloud computer of
+// that environment, and its public main Thread. The IDs derive from sessionID.
 func SeedBridgeAPISession(t testing.TB, db *sql.DB, workspaceID string, sessionID string, threadID string) {
 	t.Helper()
 	agentID := "agent_" + sessionID
@@ -283,7 +281,8 @@ func SeedBridgeAPISession(t testing.TB, db *sql.DB, workspaceID string, sessionI
 		{`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at) VALUES ($1, $2, $2, 1, $3, $3)`, []any{workspaceID, agentID, now}},
 		{`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at) VALUES ($1, $2, $3, 1, '{"name":"agent","model":"openai/gpt-5.5","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}', $4, $5)`, []any{workspaceID, agentVersionID, agentID, "hash_" + sessionID, now}},
 		{`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ($1, $2, $2, '{}', $3, $3)`, []any{workspaceID, environmentID, now}},
-		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, environment_id, installed_tools_json, created_at, updated_at) VALUES ($1, $2, $3, 'session', 'idle', 'active', $4, 1, $5, '{"tools":[{"type":"tetral_agent_toolset","family":"claude"}]}', $6, $6)`, []any{workspaceID, sessionID, threadID, agentID, environmentID, now}},
+		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, installed_tools_json, created_at, updated_at) VALUES ($1, $2, $3, 'session', 'idle', 'active', $4, 1, '{"tools":[{"type":"tetral_agent_toolset","family":"claude"}]}', $5, $5)`, []any{workspaceID, sessionID, threadID, agentID, now}},
+		{`INSERT INTO computers (workspace_id, session_id, id, kind, environment_id, working_directory, networking, drive_exclude, association_state, execution_state, detached_at) VALUES ($1, $2, $3, 'cloud', $4, '/workspace', '{"type":"unrestricted"}', '[]', 'detached', 'closed', $5)`, []any{workspaceID, sessionID, "comp_" + sessionID, environmentID, now}},
 		{`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at) VALUES ($1, $2, $3, 'main', 'public', 'idle', $4, $4, $4)`, []any{workspaceID, threadID, sessionID, now}},
 		{`INSERT INTO session_runtime_status (workspace_id, session_id, status, idle_since, created_at, updated_at) VALUES ($1, $2, 'idle', $3, $3, $3)`, []any{workspaceID, sessionID, now}},
 	}
@@ -384,7 +383,7 @@ func SeedBridgeAPIAllowedToolRoute(
 		        WHEN event.type='agent.mcp_tool_use' THEN 'mcp_execute'
 		        WHEN event.payload_json::jsonb ->> 'name'='memory' THEN 'memory_execute'
 		        WHEN event.payload_json::jsonb ->> 'name' IN ('web_search','web_fetch') THEN 'web_execute'
-		        WHEN event.payload_json::jsonb ->> 'name'='write_stdin' THEN 'background_command'
+		        WHEN event.payload_json::jsonb ->> 'name'='write_stdin' THEN 'machine_control'
 		        WHEN event.payload_json::jsonb ->> 'name'='spawn_agent' THEN 'child_create'
 		        WHEN event.payload_json::jsonb ->> 'name' IN ('send_message','send_input') THEN 'child_message'
 		        WHEN event.payload_json::jsonb ->> 'name' IN ('wait','wait_agent','wait_threads') THEN 'child_wait'
@@ -392,7 +391,7 @@ func SeedBridgeAPIAllowedToolRoute(
 		        WHEN event.payload_json::jsonb ->> 'name'='close_agent' THEN 'child_close'
 		        WHEN event.payload_json::jsonb ->> 'name'='resume_agent' THEN 'child_resume'
 		        WHEN event.payload_json::jsonb ->> 'name'='list_agents' THEN 'child_list'
-		        ELSE 'sandbox_execute' END),
+		        ELSE 'machine_tool' END),
 		      'mcp_server_name', COALESCE(NULLIF(event.projection_json::jsonb ->> 'mcp_server_name',''),event.payload_json::jsonb ->> 'mcp_server_name'),
 		      'state', 'running'
 		    )
@@ -665,34 +664,6 @@ func SeedBridgeAPIWritableMemoryStore(t *testing.T, db *sql.DB, workspaceID stri
 		) VALUES ($1, $2, $3, $4, 'read_write', 'memory', $5)`,
 		workspaceID, sessionID, resourceID, storeID, "/mnt/memory/"+strings.TrimPrefix(storeID, "memstore_")); err != nil {
 		t.Fatalf("seed writable memory resource: %v", err)
-	}
-}
-
-// SeedReadySandboxForSharedToolExecution gives the Session's environment a ready
-// generation 1 artifact and a ready Sandbox binding for shared Tool execution.
-func SeedReadySandboxForSharedToolExecution(t *testing.T, db *sql.DB, workspaceID string, sessionID string) {
-	t.Helper()
-	environmentID := "env_" + sessionID
-	if _, err := db.Exec(`UPDATE environments SET current_generation=1 WHERE workspace_id=$1 AND id=$2`, workspaceID, environmentID); err != nil {
-		t.Fatalf("set shared-tool environment generation: %v", err)
-	}
-	if _, err := db.Exec(`INSERT INTO environment_artifacts (
-		workspace_id, environment_id, generation, status, provider, provider_artifact_ref,
-		normalized_config_hash, artifact_input_hash, runtime_network_policy_json, packages_json,
-		created_at, updated_at
-	) VALUES ($1, $2, 1, 'ready', 'daytona', 'artifact_shared_tool_execution',
-		'config_hash', 'artifact_hash', '{"type":"unrestricted"}', '{}', clock_timestamp(), clock_timestamp())`, workspaceID, environmentID); err != nil {
-		t.Fatalf("seed shared-tool environment artifact: %v", err)
-	}
-	if _, err := db.Exec(`INSERT INTO session_sandbox_bindings (
-		workspace_id, session_id, logical_sandbox_id, environment_id, environment_generation,
-		provider, provider_resource_id, binding_revision, materialized_resource_revision,
-		resource_credential_expires_at, resource_roots_json, provider_metadata_json,
-		helper_verified_at, created_at, updated_at
-	) VALUES ($1, $2, $3, $4, 1, 'daytona', $5, 1, 1,
-		clock_timestamp()+interval '2 hours', '[]', '{}', clock_timestamp(), clock_timestamp(), clock_timestamp())`,
-		workspaceID, sessionID, "sbox_"+sessionID, environmentID, "provider_"+sessionID); err != nil {
-		t.Fatalf("seed ready shared-tool Sandbox binding: %v", err)
 	}
 }
 

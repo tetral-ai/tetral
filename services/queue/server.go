@@ -285,12 +285,10 @@ func (s *Server) Retry(ctx context.Context, request *queuev1.RetryRequest) (*que
 // consults max_attempts and never dead-letters on expiry alone: it returns the row to
 // pending with available_at = now under last_error_kind = "lease_expired", so the next
 // owner re-leases, revalidates the durable business row, and stale-ACKs work a crashed
-// consumer already finished. This is the recovery path for runtime_input,
-// runtime_config_update, cleanup_session, and Sandbox jobs stranded by a lost worker. A job reaches
+// consumer already finished. This is the recovery path for every job stranded
+// by a lost worker. A job reaches
 // dead_lettered only through Retry, once attempt_count reaches the effective
-// max_attempts, through an explicit DeadLetter, or after a Sandbox consumer
-// settles the business outcome and conditionally closes a reclaimed,
-// over-budget notification with DeadLetterExhaustedTx.
+// max_attempts, or through an explicit DeadLetter.
 //
 // UPDATE-WITH: internal/queue/postgresql_store.go (Defer, ReclaimExpiredLeases,
 // leaseCandidate, leaseAttemptCountExpression); internal/queue/job_runner_lease.go

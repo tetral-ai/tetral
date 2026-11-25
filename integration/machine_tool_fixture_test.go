@@ -334,9 +334,6 @@ type toolSession struct {
 // nextComputer names the Session's next computer.
 func (s *toolSession) nextComputer() string {
 	s.computers++
-	if s.computers == 1 {
-		return "comp_" + s.id
-	}
 	return fmt.Sprintf("comp_%s_%d", s.id, s.computers)
 }
 

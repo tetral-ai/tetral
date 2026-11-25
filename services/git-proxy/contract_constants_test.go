@@ -12,9 +12,6 @@ func TestContractConstantValuesStayPinned(t *testing.T) {
 	if DefaultDrainGraceSeconds != 1800 {
 		t.Fatalf("DefaultDrainGraceSeconds = %d; want 1800", DefaultDrainGraceSeconds)
 	}
-	if DefaultTicketRotationGraceSeconds != 1800 {
-		t.Fatalf("DefaultTicketRotationGraceSeconds = %d; want 1800", DefaultTicketRotationGraceSeconds)
-	}
 	if HeaderReadTimeout != 30*time.Second {
 		t.Fatalf("HeaderReadTimeout = %s; want 30s", HeaderReadTimeout)
 	}

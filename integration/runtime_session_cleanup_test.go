@@ -9,221 +9,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
 	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
-	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
-	"github.com/tetral-ai/tetral/internal/testvector"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
-
-func TestCleanupExpiredSandboxToolAppendsNarrowResultToOriginalAssistantContext(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		sessionID       = "sesn_cleanup_narrow_tool"
-		threadID        = "thr_cleanup_narrow_tool"
-		modelRequestID  = "mreq_cleanup_narrow_tool"
-		toolUseEventID  = "evt_cleanup_narrow_tool_use"
-		modelToolCallID = "call_cleanup_narrow_tool"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_cleanup_narrow_tool", 1, "pod_cleanup_narrow_tool")
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_events (
-		workspace_id, session_id, session_thread_id, event_id, sequence, type, payload_json,
-		visibility, session_visible, model_request_id, model_tool_call_id, projection_json, created_at, updated_at
-	) VALUES
-	('default', $1, $2, 'evt_cleanup_narrow_start', 1, 'span.model_request_start',
-	 '{}', 'internal', false, $3, NULL,
-	 '{"context_through_message_sequence":0,"request_kind":"agent_provider_request"}',
-	 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-	('default', $1, $2, $4, 2, 'agent.tool_use',
-	 '{"type":"agent.tool_use","name":"Read","input":{"file_path":"README.md"},"evaluated_permission":"allow"}',
-	 'public', true, $3, $5, '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-	('default', $1, $2, 'evt_cleanup_narrow_end', 3, 'span.model_request_end',
-	 '{"type":"span.model_request_end","model_request_start_id":"evt_cleanup_narrow_start","is_error":false,"provider_context_retention":{"disposition":"completed","assistant_message_sequence":1,"tool_use_event_ids":["evt_cleanup_narrow_tool_use"],"repair_event_ids":[]}}',
-	 'internal', false, $3, NULL, '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		sessionID, threadID, modelRequestID, toolUseEventID, modelToolCallID,
-	); err != nil {
-		t.Fatalf("seed cleanup Tool turn: %v", err)
-	}
-	sessionfixture.SeedBridgeAPIDurableToolMessage(
-		t, admin, "default", sessionID, threadID, modelRequestID,
-		toolUseEventID, modelToolCallID, "Read",
-	)
-	tracer := &bridgeExecutionQueryTracer{}
-	client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, runtime, tracer))
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_cleanup_narrow_tool", 1, "pod_cleanup_narrow_tool")
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_cleanup_narrow_idle", 4, "session.status_idle", `{"type":"session.status_idle","stop_reason":{"type":"end_turn"}}`)
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_status (
-		workspace_id,session_id,status,status_event_id,binding_id,binding_generation,idle_since,cleanup_job_id,cleanup_enqueued_at,created_at,updated_at
-	) VALUES ('default',$1,'idle','evt_cleanup_narrow_idle','bind_cleanup_narrow_tool',1,'2026-01-01T00:00:00Z','cleanup_narrow_tool','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')
-	ON CONFLICT (workspace_id,session_id) DO UPDATE SET status=EXCLUDED.status,status_event_id=EXCLUDED.status_event_id,binding_id=EXCLUDED.binding_id,binding_generation=EXCLUDED.binding_generation,
-		idle_since=EXCLUDED.idle_since,cleanup_job_id=EXCLUDED.cleanup_job_id,cleanup_enqueued_at=EXCLUDED.cleanup_enqueued_at;
-	`, sessionID); err != nil {
-		t.Fatalf("seed cleanup idle custody: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_tool_results (
-		workspace_id,session_id,session_thread_id,tool_use_event_id,tool_kind,normalized_input_hash,tool_name,input_json,ack_status,model_tool_call_id,execution_state,execution_attempt_generation,created_at,updated_at
-	) VALUES ('default',$1,$2,$3,'sandbox_tool',$4,'Read','{"file_path":"README.md"}','committed',$5,'pending',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`, sessionID, threadID, toolUseEventID, runtimecontrol.Sha256Hex(`{"file_path":"README.md"}`), modelToolCallID); err != nil {
-		t.Fatalf("seed pending cleanup Sandbox execution: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events SET latest_stream_position=sequence WHERE workspace_id='default' AND session_id=$1`, sessionID); err != nil {
-		t.Fatalf("seed cleanup event stream positions: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_pending_tool_uses(workspace_id,session_id,session_thread_id,tool_use_event_id,model_tool_call_id,tool_name,input_json,status,created_at,updated_at) VALUES('default',$1,$2,$3,$4,'Read','{"file_path":"README.md"}','cancelled','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`, sessionID, threadID, toolUseEventID, modelToolCallID); err != nil {
-		t.Fatalf("seed canceled cleanup execution route: %v", err)
-	}
-	deliveryStore := fixtureRuntimeDeliveryStore(client, admin, 9090)
-	deliveryStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC) }
-	job := leaseCleanupRuntimeJobForTest(t, runtime, cleanupTreeJob(sessionID, "cleanup_narrow_tool"))
-	plan, err := deliveryStore.PrepareRuntimeCommand(context.Background(), job)
-	if err != nil || plan.CleanupSession == nil || plan.StaleAccepted {
-		t.Fatalf("claim narrow cleanup: %#v/%v", plan, err)
-	}
-	result, err := deliveryStore.FinalizeRuntimeCleanup(context.Background(), job)
-	if err != nil || result.Status != jobrunner.RuntimeDeliveryAccepted || !result.QueueLeaseSettled {
-		tracer.mu.Lock()
-		failures := append([]error(nil), tracer.errors...)
-		queries := append([]bridgeTraceEntry(nil), tracer.entries...)
-		tracer.mu.Unlock()
-		if len(queries) > 5 {
-			queries = queries[len(queries)-5:]
-		}
-		t.Fatalf("settle cleanup-expired Tool: %#v/%v SQL failures: %v last queries: %+v", result, err, failures, queries)
-	}
-	var resultModelRequestID string
-	if err := admin.QueryRowContext(context.Background(), `SELECT model_request_id
-		FROM session_events
-		WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2
-		  AND type='agent.tool_result'`, sessionID, threadID).Scan(&resultModelRequestID); err != nil {
-		t.Fatalf("read cleanup Tool result request identity: %v", err)
-	}
-	if resultModelRequestID != modelRequestID {
-		t.Fatalf("cleanup Tool result model request = %q; want %q", resultModelRequestID, modelRequestID)
-	}
-	var messageCount int
-	var dataJSON string
-	if err := admin.QueryRowContext(context.Background(), `SELECT count(*), max(`+sessionfixture.MessageContentSQL+`)
-		FROM session_messages m
-		WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2`, sessionID, threadID,
-	).Scan(&messageCount, &dataJSON); err != nil {
-		t.Fatalf("read cleanup Tool context: %v", err)
-	}
-	if messageCount != 1 {
-		t.Fatalf("cleanup Tool context messages = %d; want original Assistant message only", messageCount)
-	}
-	stored, err := runtimecontrol.DecodeRuntimeDeclarationObject(dataJSON)
-	if err != nil {
-		t.Fatalf("decode cleanup Tool context: %v", err)
-	}
-	if len(stored) != 1 {
-		t.Fatalf("cleanup Tool context = %#v; want parts only", stored)
-	}
-	parts, ok := stored["parts"].([]any)
-	if !ok || len(parts) != 2 {
-		t.Fatalf("cleanup Tool parts = %#v; want one call/result pair", stored["parts"])
-	}
-	resultPart, ok := parts[1].(map[string]any)
-	if !ok || resultPart["type"] != "tool_result" || resultPart["modelToolCallId"] != modelToolCallID {
-		t.Fatalf("cleanup Tool result = %#v; want exact narrow Tool identity", parts[1])
-	}
-	terminalResult, ok := resultPart["result"].(map[string]any)
-	if !ok || terminalResult["type"] != "error" {
-		t.Fatalf("cleanup Tool outcome = %#v; want error", resultPart["result"])
-	}
-	terminalError, ok := terminalResult["error"].(map[string]any)
-	if !ok || terminalError["type"] != "cleanup_expired" || terminalError["message"] != "Sandbox tool execution expired during session cleanup." || terminalError["retryable"] != false {
-		t.Fatalf("cleanup Tool error = %#v; want exact non-retryable cleanup_expired body", terminalResult["error"])
-	}
-	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(client)
-	bridgeStore.RuntimeBindingTokenHMACKey = []byte("cleanup-narrow-tool-signing-key")
-	scope = declareReplacementScope(t, client, client, scope)
-	loaded, err := bridgeStore.LoadContext(context.Background(), &bridgev1.LoadContextRequest{Scope: scope})
-	if err != nil {
-		t.Fatalf("LoadContext after cleanup Tool settlement: %v", err)
-	}
-	// The Runtime's tests restore this envelope to the next provider request.
-	testvector.PinJSON(t, "services/agent-runtime/testdata/bridge-context/cleanup-expired-tool-error.json", []byte(loaded.GetContextJson()))
-}
-
-func TestSessionDeleteCleanupCompletesAfterConsumedAttachmentGC(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		sessionID = "sesn_delete_consumed_attachment"
-		threadID  = "thr_delete_consumed_attachment"
-		cleanupID = "delcln_consumed_attachment"
-		toolUseID = "evt_delete_consumed_attachment_tool"
-		resultID  = "evt_delete_consumed_attachment_result"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_delete_consumed_attachment", 1, "pod_delete_consumed_attachment")
-	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	store.AttachmentBlobStore = blob.NewFakeBlobStore()
-	store.Clock = func() time.Time { return time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC) }
-	attachment := createBridgeTransientAttachmentForTest(t, admin, store,
-		sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_delete_consumed_attachment", 1, "pod_delete_consumed_attachment"),
-		"delete_consumed_attachment", toolUseID, []byte("consumed-attachment"))
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, toolUseID, 1, "agent.tool_use", `{"type":"agent.tool_use","name":"view_image","input":{}}`)
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, resultID, 2, "agent.tool_result", `{"type":"agent.tool_result","tool_use_id":"`+toolUseID+`"}`)
-	if _, err := admin.Exec(`INSERT INTO session_runtime_tool_results (
-		workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-		normalized_input_hash, tool_name, input_json, ack_status, result_json,
-		model_tool_call_id, execution_state, execution_attempt_generation, result_digest,
-		consumed_by_terminal_event_id, consumption_reason, created_at, updated_at
-	) VALUES ('default',$1,$2,$3,'sandbox_tool',$4,'view_image','{}','committed',NULL,
-		'call_delete_consumed_attachment','consumed',1,$5,$6,'conversation_tool_result',$7,$7)`,
-		sessionID, threadID, toolUseID, runtimecontrol.Sha256Hex(`{}`), strings.Repeat("a", 64), resultID, store.Clock()); err != nil {
-		t.Fatalf("seed consumed attachment execution: %v", err)
-	}
-	if _, err := admin.Exec(`UPDATE session_transient_attachments
-		SET status='consumed', expires_at=$2
-		WHERE workspace_id='default' AND attachment_ref=$1`, attachment.GetAttachmentRef(), store.Clock().Add(-time.Minute)); err != nil {
-		t.Fatalf("mark attachment consumed: %v", err)
-	}
-	if result, err := store.ReconcileTransientAttachments(context.Background(), 10); err != nil || result.Deleted != 1 {
-		t.Fatalf("reconcile consumed attachment = %+v, %v; want one deleted", result, err)
-	}
-	if got := sessionfixture.BridgeTransientAttachmentStatus(t, admin, attachment.GetAttachmentRef()); got != "deleted" {
-		t.Fatalf("consumed attachment status = %q; want deleted", got)
-	}
-	if _, err := admin.Exec(`UPDATE sessions SET lifecycle_state='deleted', delete_cleanup_id=$2
-		WHERE workspace_id='default' AND id=$1`, sessionID, cleanupID); err != nil {
-		t.Fatalf("mark Session deleted: %v", err)
-	}
-	if _, err := admin.Exec(`DELETE FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, sessionID); err != nil {
-		t.Fatalf("remove runtime binding before deleted-session cleanup: %v", err)
-	}
-	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
-	deliveryStore.AttachmentBlobStore = store.AttachmentBlobStore
-	deliveryStore.Clock = func() time.Time { return store.Clock().Add(time.Minute) }
-	result, err := deliveryStore.FinalizeRuntimeCleanup(context.Background(), jobrunner.RuntimeJob{
-		Kind: queue.KindSessionDeleteCleanup, WorkspaceID: "default", SessionID: sessionID,
-		DeleteCleanupID: cleanupID, AttemptCount: 1, MaxAttempts: 5,
-	})
-	if err != nil {
-		t.Fatalf("finalize Session delete cleanup: %v", err)
-	}
-	if result.Status != jobrunner.RuntimeDeliveryAccepted {
-		t.Fatalf("Session delete cleanup = %+v; want accepted", result)
-	}
-	var attachmentRows, executionRows int
-	if err := admin.QueryRow(`SELECT count(*) FROM session_transient_attachments WHERE workspace_id='default' AND session_id=$1`, sessionID).Scan(&attachmentRows); err != nil {
-		t.Fatalf("count deleted attachment rows: %v", err)
-	}
-	if err := admin.QueryRow(`SELECT count(*) FROM session_runtime_tool_results WHERE workspace_id='default' AND session_id=$1`, sessionID).Scan(&executionRows); err != nil {
-		t.Fatalf("count deleted execution rows: %v", err)
-	}
-	if attachmentRows != 0 || executionRows != 0 {
-		t.Fatalf("Session delete cleanup retained attachment/execution rows = %d/%d", attachmentRows, executionRows)
-	}
-}
 
 func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsNewInputBeforeClaim(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
@@ -232,7 +28,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsNewInputBeforeClaim(
 
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	bridgeStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 45, 0, time.UTC) }
-	if _, err := finishIdleWithStagedCaptureForTest(t, admin, bridgeStore, bridgeAPIFinishIdleRequest(
+	if _, err := bridgeStore.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(
 		t,
 		admin,
 		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_preclaim", "thr_bridge_cleanup_preclaim", "bind_bridge_cleanup_preclaim", 7, "pod_uid_cleanup_preclaim"),
@@ -310,7 +106,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionKeepsResolvingConfirmationA
 
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	bridgeStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 45, 0, time.UTC) }
-	if _, err := finishIdleWithStagedCaptureForTest(t, admin, bridgeStore, bridgeAPIFinishIdleRequest(
+	if _, err := bridgeStore.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(
 		t,
 		admin,
 		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_confirm", "thr_bridge_cleanup_confirm_main", "bind_bridge_cleanup_confirm", 7, "pod_uid_cleanup_confirm"),
@@ -405,7 +201,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionIgnoresPreIdleUnprocessedIn
 
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	bridgeStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 45, 0, time.UTC) }
-	if _, err := finishIdleWithStagedCaptureForTest(t, admin, bridgeStore, bridgeAPIFinishIdleRequest(
+	if _, err := bridgeStore.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(
 		t,
 		admin,
 		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_preidle", "thr_bridge_cleanup_preidle_main", "bind_bridge_cleanup_preidle", 7, "pod_uid_cleanup_preidle"),
@@ -451,7 +247,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsPostIdleChildInputBy
 
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	bridgeStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 45, 0, time.UTC) }
-	if _, err := finishIdleWithStagedCaptureForTest(t, admin, bridgeStore, bridgeAPIFinishIdleRequest(
+	if _, err := bridgeStore.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(
 		t,
 		admin,
 		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_child_postidle", "thr_bridge_cleanup_child_postidle_main", "bind_bridge_cleanup_child_postidle", 7, "pod_uid_cleanup_child_postidle"),
@@ -671,32 +467,8 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionFinalizesWhenRuntimePodProv
 	seedBridgeAPIPendingApproval(t, admin, "default", "sesn_bridge_cleanup_gone", "thr_bridge_cleanup_gone", "sevt_cleanup_gone_wait", 1)
 
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	bridgeStore.AttachmentBlobStore = blob.NewFakeBlobStore()
 	bridgeStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 45, 0, time.UTC) }
-	attachment := createBridgeTransientAttachmentForTest(
-		t, admin, bridgeStore,
-		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_gone", "thr_bridge_cleanup_gone", "bind_bridge_cleanup_gone", 7, "pod_uid_cleanup_gone"),
-		"attachment_cleanup_gone", "sevt_cleanup_gone_wait", []byte("cleanup-wait-attachment"),
-	)
-	resultJSON := `{"status":"success","attachment_ref":"` + attachment.GetAttachmentRef() + `"}`
-	if _, err := admin.ExecContext(context.Background(), `UPDATE session_transient_attachments
-		SET status='staged', expires_at='2026-01-01T00:01:00Z'
-		WHERE workspace_id='default' AND attachment_ref=$1`, attachment.GetAttachmentRef()); err != nil {
-		t.Fatalf("stage cleanup-wait attachment: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_tool_results (
-		workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-		normalized_input_hash, tool_name, input_json, ack_status, result_json,
-		model_tool_call_id, execution_state, execution_attempt_generation, result_digest,
-		created_at, updated_at
-	) VALUES ('default','sesn_bridge_cleanup_gone','thr_bridge_cleanup_gone','sevt_cleanup_gone_wait','sandbox_tool',
-		$1,'dangerous_tool','{}','committed',$2,
-		'toolu_cleanup_wait','terminal_unconsumed',1,$3,
-		'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`,
-		runtimecontrol.Sha256Hex(`{}`), resultJSON, runtimecontrol.Sha256Hex(resultJSON)); err != nil {
-		t.Fatalf("seed cleanup-wait sandbox execution: %v", err)
-	}
-	if _, err := finishIdleWithStagedCaptureForTest(t, admin, bridgeStore, bridgeAPIFinishIdleRequest(
+	if _, err := bridgeStore.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(
 		t,
 		admin,
 		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_gone", "thr_bridge_cleanup_gone", "bind_bridge_cleanup_gone", 7, "pod_uid_cleanup_gone"),
@@ -784,26 +556,6 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionFinalizesWhenRuntimePodProv
 	if pendingStatus != "pending" {
 		t.Fatalf("gone cleanup pending wait status = %q; want preserved pending approval", pendingStatus)
 	}
-	var executionState string
-	var storedResult sql.NullString
-	var consumptionReason sql.NullString
-	if err := admin.QueryRowContext(context.Background(), `SELECT execution_state, result_json, consumption_reason
-		FROM session_runtime_tool_results
-		WHERE workspace_id='default' AND session_id='sesn_bridge_cleanup_gone' AND tool_use_event_id='sevt_cleanup_gone_wait'`).Scan(
-		&executionState, &storedResult, &consumptionReason,
-	); err != nil {
-		t.Fatalf("read cleanup-wait execution receipt: %v", err)
-	}
-	if executionState != "terminal_unconsumed" || !storedResult.Valid || storedResult.String != resultJSON || consumptionReason.Valid {
-		t.Fatalf("cleanup-wait execution = %q/%v/%v; want recoverable terminal receipt", executionState, storedResult, consumptionReason)
-	}
-	bridgeStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
-	if result, err := bridgeStore.ReconcileTransientAttachments(context.Background(), 10); err != nil || result.Deleted != 0 {
-		t.Fatalf("reconcile cleanup-wait attachment = %+v, %v; want retained recoverable attachment", result, err)
-	}
-	if got := sessionfixture.BridgeTransientAttachmentStatus(t, admin, attachment.GetAttachmentRef()); got != "staged" {
-		t.Fatalf("cleanup-wait attachment status = %q; want staged", got)
-	}
 }
 
 func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSettlement(t *testing.T) {
@@ -837,7 +589,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 	toolUse, err := bridgeStore.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_cleanup_cold_approval_tool", ModelRequestId: modelRequestID,
 		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest(
-			"tool-call-cleanup-cold-approval", "Write", string(approvalInputJSON), "ask", "sandbox_execute",
+			"tool-call-cleanup-cold-approval", "Write", string(approvalInputJSON), "ask", "machine_tool",
 		),
 	})
 	if err != nil || toolUse.GetCommitted() == nil {
@@ -854,7 +606,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 	}); err != nil {
 		t.Fatalf("seal cleanup approval request: %v", err)
 	}
-	if _, err := finishIdleWithStagedCaptureForTest(t, admin, bridgeStore, &bridgev1.FinishIdleRequest{
+	if _, err := bridgeStore.FinishIdle(context.Background(), &bridgev1.FinishIdleRequest{
 		Scope: scope, DurableTurnId: durableTurnID,
 		StopReasonJson: `{"type":"requires_action","event_ids":["` + toolUseEventID + `"]}`,
 	}); err != nil {
@@ -917,9 +669,6 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 		payload.PendingToolUses[0].ModelRequestID != modelRequestID ||
 		payload.PendingToolUses[0].Status != "pending" {
 		t.Fatalf("pending approval after ordinary cleanup = %#v; want same requires-action member", payload.PendingToolUses)
-	}
-	if len(payload.PendingSandboxExecutions) != 0 {
-		t.Fatalf("sandbox executions after ordinary approval cleanup = %#v; want none", payload.PendingSandboxExecutions)
 	}
 	foundCleanupPart := false
 	for _, entry := range payload.Messages {
@@ -1007,7 +756,7 @@ func seedBridgeCleanupTreeFixture(t *testing.T, runtime *sql.DB, admin *sql.DB, 
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_"+sessionID, 7, "pod_uid_"+sessionID)
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	bridgeStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 45, 0, time.UTC) }
-	if _, err := finishIdleWithStagedCaptureForTest(t, admin, bridgeStore, bridgeAPIFinishIdleRequest(
+	if _, err := bridgeStore.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(
 		t,
 		admin,
 		sessionfixture.BridgeAPIScope(sessionID, mainThreadID, "bind_"+sessionID, 7, "pod_uid_"+sessionID),

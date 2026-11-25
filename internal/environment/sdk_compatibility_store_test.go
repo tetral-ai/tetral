@@ -26,9 +26,6 @@ func TestSDKCompatibilityPackageProjectionDoesNotExpandStoredJSONOrBuildDecision
 		t.Fatalf("Create minimal environment: %v", err)
 	}
 	assertEnvironmentPublicSixPackageKeys(t, minimal)
-	if count := countEnvironmentBuildJobs(t, admin, workspace.DefaultID); count != 0 {
-		t.Fatalf("minimal build rows = %d; want 0", count)
-	}
 
 	packaged, err := store.Create(ctx, workspace.DefaultID, environment.CreateEnvironmentRequest{
 		Name: "packaged",
@@ -42,9 +39,6 @@ func TestSDKCompatibilityPackageProjectionDoesNotExpandStoredJSONOrBuildDecision
 		t.Fatalf("Create packaged environment: %v", err)
 	}
 	assertEnvironmentPublicSixPackageKeys(t, packaged)
-	if count := countEnvironmentBuildJobs(t, admin, workspace.DefaultID); count != 1 {
-		t.Fatalf("packaged build rows = %d; want 1", count)
-	}
 
 	var configJSON string
 	if err := admin.QueryRow(`SELECT config_json FROM environments WHERE id = $1`, packaged.ID).Scan(&configJSON); err != nil {

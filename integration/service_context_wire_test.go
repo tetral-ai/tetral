@@ -55,17 +55,16 @@ type bridgeLoadContextMCPTool struct {
 }
 
 type bridgeLoadContextPayload struct {
-	Messages                 []bridgeRuntimeContextEntry          `json:"messages"`
-	CurrentRequestMessage    *bridgeRuntimeCurrentRequestMessage  `json:"currentRequestMessage"`
-	TurnFacts                bridgeLoadContextTurnFacts           `json:"turnFacts"`
-	ThreadContextPrefix      *bridgeLoadContextThreadPrefix       `json:"threadContextPrefix"`
-	Thread                   bridgeLoadContextThread              `json:"thread"`
-	RuntimeConfig            bridgeLoadContextRuntimeConfig       `json:"runtimeConfig"`
-	MCPManifests             []bridgeLoadContextMCPManifest       `json:"mcpManifests"`
-	PendingToolUses          []bridgeLoadContextPendingTool       `json:"pendingToolUses"`
-	PendingSandboxExecutions []bridgeLoadContextSandboxExecution  `json:"pendingSandboxExecutions"`
-	PendingAttachments       []bridgeLoadContextPendingAttachment `json:"pendingAttachments"`
-	PendingAgentMail         []bridgeLoadContextAgentMail         `json:"pendingAgentMail"`
+	Messages              []bridgeRuntimeContextEntry          `json:"messages"`
+	CurrentRequestMessage *bridgeRuntimeCurrentRequestMessage  `json:"currentRequestMessage"`
+	TurnFacts             bridgeLoadContextTurnFacts           `json:"turnFacts"`
+	ThreadContextPrefix   *bridgeLoadContextThreadPrefix       `json:"threadContextPrefix"`
+	Thread                bridgeLoadContextThread              `json:"thread"`
+	RuntimeConfig         bridgeLoadContextRuntimeConfig       `json:"runtimeConfig"`
+	MCPManifests          []bridgeLoadContextMCPManifest       `json:"mcpManifests"`
+	PendingToolUses       []bridgeLoadContextPendingTool       `json:"pendingToolUses"`
+	PendingAttachments    []bridgeLoadContextPendingAttachment `json:"pendingAttachments"`
+	PendingAgentMail      []bridgeLoadContextAgentMail         `json:"pendingAgentMail"`
 }
 
 type bridgeLoadContextPendingAttachment struct {
@@ -134,15 +133,6 @@ type bridgeLoadContextRuntimeConfig struct {
 	InstalledTools             json.RawMessage             `json:"installedTools"`
 	ProviderRescheduleBudget   int64                       `json:"providerRescheduleBudget"`
 	CompactionRescheduleBudget int64                       `json:"compactionRescheduleBudget"`
-}
-
-type bridgeLoadContextSandboxExecution struct {
-	ToolUseEventID  string          `json:"toolUseEventId"`
-	ModelRequestID  string          `json:"modelRequestId"`
-	ModelToolCallID string          `json:"modelToolCallId"`
-	ToolName        string          `json:"toolName"`
-	Input           json.RawMessage `json:"input"`
-	ExecutionState  string          `json:"executionState"`
 }
 
 type bridgeLoadContextThread struct {

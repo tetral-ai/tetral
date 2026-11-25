@@ -530,7 +530,7 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsRecordsGeneratedPendingApprovalDeci
 		RuntimeWriteId: "rwrite_bridge_generated_tool_use",
 		ModelRequestId: "mreq_bridge_generated_tool_use",
 		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest(
-			"tool-call-generated", "dangerous_tool", `{"path":"README.md"}`, "ask", "sandbox_execute",
+			"tool-call-generated", "dangerous_tool", `{"path":"README.md"}`, "ask", "machine_tool",
 		),
 	})
 	if err != nil {

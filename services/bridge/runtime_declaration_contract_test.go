@@ -200,11 +200,11 @@ func TestRuntimeToolProjectionEnforcesCanonicalExecutionInputBound(t *testing.T)
 	if len(exact) != runtimecontrol.RuntimeToolInputJSONMaxBytes {
 		t.Fatalf("exact canonical execution input bytes = %d", len(exact))
 	}
-	if _, err := normalizeRuntimeToolDeclaration(sessionfixture.BridgeToolDeclarationForTest("call", "apply_patch", exact, "allow", "sandbox_execute")); err != nil {
+	if _, err := normalizeRuntimeToolDeclaration(sessionfixture.BridgeToolDeclarationForTest("call", "apply_patch", exact, "allow", "machine_tool")); err != nil {
 		t.Fatalf("exact canonical execution input rejected: %v", err)
 	}
 	over := `{"patch":"` + strings.Repeat("x", runtimecontrol.RuntimeToolInputJSONMaxBytes-len(`{"patch":""}`)+1) + `"}`
-	if _, err := normalizeRuntimeToolDeclaration(sessionfixture.BridgeToolDeclarationForTest("call", "apply_patch", over, "allow", "sandbox_execute")); status.Code(err) != codes.InvalidArgument {
+	if _, err := normalizeRuntimeToolDeclaration(sessionfixture.BridgeToolDeclarationForTest("call", "apply_patch", over, "allow", "machine_tool")); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("oversized canonical execution input error = %v; want InvalidArgument", err)
 	}
 }
@@ -385,7 +385,7 @@ func TestRuntimeDeclarationStringifyPreservesSpansAndSeparatorEscapes(t *testing
 // Raw execution/provider tokens participate in custody identity, while provider
 // context decodes duplicate keys and keeps json.Number spellings for storage.
 func TestPreparedToolDeclarationPreservesRawIdentityAndDecodedContext(t *testing.T) {
-	declaration := sessionfixture.BridgeToolDeclarationForTest("call", "read", `{"n":-0,"a":2,"\u0061":1.00,"large":9007199254740993,"e":1e+00}`, "allow", "sandbox_execute")
+	declaration := sessionfixture.BridgeToolDeclarationForTest("call", "read", `{"n":-0,"a":2,"\u0061":1.00,"large":9007199254740993,"e":1e+00}`, "allow", "machine_tool")
 	prepared, err := normalizeRuntimeToolDeclaration(declaration)
 	if err != nil {
 		t.Fatal(err)
@@ -410,12 +410,12 @@ func TestPreparedToolDeclarationPreservesRawIdentityAndDecodedContext(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if digest != "1866d504f2792ea14fe3ae8fab3da2c79105ac80a7ffb07db147bb4be9a3eae6" {
+	if digest != "5e5f1ef42da301fb5c2fd36b4c9cfc3f0856ae6e56aaadbebe17b5094e6cb96e" {
 		t.Fatalf("digest = %s; want independently fixed custody identity", digest)
 	}
 }
 func TestPreparedToolContextOwnsDecodedReasoningAndInput(t *testing.T) {
-	declaration := sessionfixture.BridgeToolDeclarationForTest("call", "read", `{"x":{"y":1}}`, "allow", "sandbox_execute")
+	declaration := sessionfixture.BridgeToolDeclarationForTest("call", "read", `{"x":{"y":1}}`, "allow", "machine_tool")
 	declaration.LeadingReasoning = []*bridgev1.RuntimeContextReasoning{{Text: "original", ProviderMetadataJson: bridgeString(`{"x":{"y":2}}`)}}
 	prepared, err := normalizeRuntimeToolDeclaration(declaration)
 	if err != nil {
@@ -516,7 +516,7 @@ func TestPreparedToolDeclarationDigestEncodingEquivalence(t *testing.T) {
 	}
 	for _, v := range vectors {
 		t.Run(v.name, func(t *testing.T) {
-			d := sessionfixture.BridgeToolDeclarationForTest("call", "read", v.input, "allow", "sandbox_execute")
+			d := sessionfixture.BridgeToolDeclarationForTest("call", "read", v.input, "allow", "machine_tool")
 			d.DistinctProviderInputJson = v.provider
 			if v.reasoning {
 				metadata := `{"signature":"opaque\u2028\\u2029","nested":{"key":"\u2029"}}`
@@ -582,8 +582,8 @@ func TestPreparedToolDeclarationDigestEncodingEquivalence(t *testing.T) {
 				t.Fatal("outer digest must preserve nesting-bound rejection")
 			}
 			if v.name == "independent_raw_number_literal" {
-				const want = `{"assistant_context_delta":{"parts":[{"canonicalInput":{"a":2,"e":1e+00,"large":9007199254740993,"n":-0},"modelToolCallId":"call","toolName":"read","type":"tool_call"}]},"evaluated_permission":"allow","event_type":"agent.tool_use","mcp_server_name":null,"model_request_id":"request","model_tool_call_id":"call","operation_kind":"write_event","provider_input":{"\u0061":1.00,"a":2,"e":1e+00,"large":9007199254740993,"n":-0},"public_execution_input":{"\u0061":1.00,"a":2,"e":1e+00,"large":9007199254740993,"n":-0},"route_capability":"sandbox_execute","runtime_write_id":"write","session_thread_id":"thread","tool_name":"read"}`
-				if string(candidate) != want || newDigest != "1866d504f2792ea14fe3ae8fab3da2c79105ac80a7ffb07db147bb4be9a3eae6" {
+				const want = `{"assistant_context_delta":{"parts":[{"canonicalInput":{"a":2,"e":1e+00,"large":9007199254740993,"n":-0},"modelToolCallId":"call","toolName":"read","type":"tool_call"}]},"evaluated_permission":"allow","event_type":"agent.tool_use","mcp_server_name":null,"model_request_id":"request","model_tool_call_id":"call","operation_kind":"write_event","provider_input":{"\u0061":1.00,"a":2,"e":1e+00,"large":9007199254740993,"n":-0},"public_execution_input":{"\u0061":1.00,"a":2,"e":1e+00,"large":9007199254740993,"n":-0},"route_capability":"machine_tool","runtime_write_id":"write","session_thread_id":"thread","tool_name":"read"}`
+				if string(candidate) != want || newDigest != "5e5f1ef42da301fb5c2fd36b4c9cfc3f0856ae6e56aaadbebe17b5094e6cb96e" {
 					t.Fatal("independent byte/digest literal differs")
 				}
 			}
@@ -591,7 +591,7 @@ func TestPreparedToolDeclarationDigestEncodingEquivalence(t *testing.T) {
 	}
 
 	t.Run("fresh_owner_but_unowned_or_changed_envelope", func(t *testing.T) {
-		prepared, err := normalizeRuntimeToolDeclaration(sessionfixture.BridgeToolDeclarationForTest("call", "read", `{"x":1}`, "allow", "sandbox_execute"))
+		prepared, err := normalizeRuntimeToolDeclaration(sessionfixture.BridgeToolDeclarationForTest("call", "read", `{"x":1}`, "allow", "machine_tool"))
 		if err != nil {
 			t.Fatal("normalize valid owner")
 		}

@@ -18,7 +18,7 @@ const (
 )
 
 // BridgeAPIMethodAuthorizer admits Provider only to attachment reads and MCP only
-// to manifest/result custody. Sandbox and Runtime write methods stay Runtime Pod only.
+// to manifest/result custody. Runtime write methods stay Runtime Pod only.
 func BridgeAPIMethodAuthorizer(identity auth.Identity, method string) error {
 	switch identity.ServiceAccount.String() {
 	case runtimePodServiceAccount:
@@ -63,15 +63,10 @@ func isRuntimePodBridgeAPIMethod(method string) bool {
 		bridgev1.AgentRuntimeBridgeService_CloseChildControl_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_CloseApprovalReviewer_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_MarkChildThreadActive_FullMethodName,
-		bridgev1.AgentRuntimeBridgeService_AcceptSandboxExecution_FullMethodName,
-		bridgev1.AgentRuntimeBridgeService_AwaitSandboxExecution_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AdmitToolCall_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AdmitToolControl_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_CancelToolCall_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AwaitToolCall_FullMethodName,
-		bridgev1.AgentRuntimeBridgeService_ReadCommandResult_FullMethodName,
-		bridgev1.AgentRuntimeBridgeService_SendCommandInput_FullMethodName,
-		bridgev1.AgentRuntimeBridgeService_CancelCommand_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AuthorizeWebToolExecution_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_RunMemory_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_CommitInternalToolRepair_FullMethodName,

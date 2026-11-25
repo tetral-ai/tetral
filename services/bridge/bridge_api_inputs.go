@@ -20,9 +20,8 @@ import (
 )
 
 const (
-	sandboxToolCancelMaxAttempts = 5
-	maxApprovalReviewTextParts   = 16
-	maxApprovalReviewTextBytes   = 2 * 1024 * 1024
+	maxApprovalReviewTextParts = 16
+	maxApprovalReviewTextBytes = 2 * 1024 * 1024
 )
 
 // This file owns the Bridge inputs protocol-family boundary.

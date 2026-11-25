@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,7 +20,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/imagestore"
-	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workload/workloadtest"
@@ -226,12 +224,11 @@ func seedBridgeTransientAttachmentSourceToolForTest(t *testing.T, admin *sql.DB,
 		INSERT INTO session_runtime_tool_results (
 			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
 			normalized_input_hash, tool_name, input_json, ack_status, result_json,
-			model_tool_call_id, execution_state, execution_attempt_generation,
-			result_digest, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, 'sandbox_tool', $5, 'view_image', '{}', 'committed',
-			$6, $7, 'terminal_unconsumed', 1, $8, now(), now())`,
+			model_tool_call_id, execution_state, task_id, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, 'machine_tool', $5, 'view_image', '{}', 'committed',
+			$6, $7, 'terminal_unconsumed', $8, now(), now())`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID,
-		"input_hash_"+toolUseEventID, resultJSON, "call_"+toolUseEventID, runtimecontrol.Sha256Hex(resultJSON),
+		"input_hash_"+toolUseEventID, resultJSON, "call_"+toolUseEventID, "task_"+toolUseEventID,
 	); err != nil {
 		t.Fatalf("seed transient attachment source Tool: %v", err)
 	}
@@ -318,52 +315,20 @@ func TestPostgreSQLBridgeAPIStoreReconcileTransientAttachmentsDeletesExpiredAndC
 	expired := createBridgeTransientAttachmentForTest(t, store, scope, "gc_expired", "sevt_gc_expired", []byte("expired"))
 	consumed := createBridgeTransientAttachmentForTest(t, store, scope, "gc_consumed", "sevt_gc_consumed", []byte("consumed"))
 	fresh := createBridgeTransientAttachmentForTest(t, store, scope, "gc_fresh", "sevt_gc_fresh", []byte("fresh"))
-	protectedStaged := createBridgeTransientAttachmentForTest(t, store, scope, "gc_protected_staged", "sevt_gc_protected_staged", []byte("protected staged"))
-	protectedUploading := createBridgeTransientAttachmentForTest(t, store, scope, "gc_protected_uploading", "sevt_gc_protected_uploading", []byte("protected uploading"))
 	if _, err := admin.ExecContext(context.Background(),
 		`UPDATE session_transient_attachments
 		    SET status = CASE
 		          WHEN attachment_ref = $1 THEN 'consumed'
-		          WHEN attachment_ref = $4 THEN 'staged'
-		          WHEN attachment_ref = $5 THEN 'uploading'
 		          ELSE status
 		        END,
 		        expires_at = CASE WHEN attachment_ref = $2 THEN '2026-01-01T13:00:00Z' ELSE expires_at END
 		  WHERE workspace_id = 'default'
-		    AND attachment_ref IN ($1, $2, $3, $4, $5)`,
+		    AND attachment_ref IN ($1, $2, $3)`,
 		consumed.GetAttachmentRef(),
 		fresh.GetAttachmentRef(),
 		expired.GetAttachmentRef(),
-		protectedStaged.GetAttachmentRef(),
-		protectedUploading.GetAttachmentRef(),
 	); err != nil {
 		t.Fatalf("prepare attachment gc rows: %v", err)
-	}
-	protectedRows := []struct {
-		ref           *bridgev1.TransientAttachmentRef
-		sourceEventID string
-	}{
-		{ref: protectedStaged, sourceEventID: "sevt_gc_protected_staged"},
-		{ref: protectedUploading, sourceEventID: "sevt_gc_protected_uploading"},
-	}
-	for index, protected := range protectedRows {
-		protectedResult := `{"status":"success","attachment_ref":"` + protected.ref.GetAttachmentRef() + `"}`
-		if _, err := admin.ExecContext(context.Background(),
-			`INSERT INTO session_runtime_tool_results (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-			normalized_input_hash, tool_name, input_json, ack_status, result_json,
-			model_tool_call_id, execution_state, execution_attempt_generation,
-			result_digest, created_at, updated_at
-		) VALUES (
-			'default', 'sesn_bridge_attachment_gc', 'thr_bridge_attachment_gc', $1, 'sandbox_tool',
-			$2, 'view_image', '{}', 'committed', $3,
-			$4, 'terminal_unconsumed', 1,
-			$5, '2026-01-01T12:00:00Z', '2026-01-01T12:00:00Z'
-		)`, protected.sourceEventID, "input_hash_gc_protected_"+strconv.Itoa(index),
-			"call_gc_protected_"+strconv.Itoa(index), protectedResult, runtimecontrol.Sha256Hex(protectedResult),
-		); err != nil {
-			t.Fatalf("seed unconsumed Sandbox execution for protected attachment: %v", err)
-		}
 	}
 	checkedStateBeforeDelete := 0
 	blobStore.SetDeleteHook(func(_ context.Context, key string) error {
@@ -400,19 +365,8 @@ func TestPostgreSQLBridgeAPIStoreReconcileTransientAttachmentsDeletesExpiredAndC
 	if got := sessionfixture.BridgeTransientAttachmentStatus(t, admin, fresh.GetAttachmentRef()); got != "active" {
 		t.Fatalf("fresh status = %q; want active", got)
 	}
-	if got := sessionfixture.BridgeTransientAttachmentStatus(t, admin, protectedStaged.GetAttachmentRef()); got != "staged" {
-		t.Fatalf("unconsumed execution attachment status = %q; want staged", got)
-	}
-	if got := sessionfixture.BridgeTransientAttachmentStatus(t, admin, protectedUploading.GetAttachmentRef()); got != "uploading" {
-		t.Fatalf("unconsumed execution attachment status = %q; want uploading", got)
-	}
 	if _, ok := blobStore.Bytes(transientAttachmentBlobPointer(scope, fresh.GetAttachmentRef())); !ok {
 		t.Fatalf("fresh attachment blob was deleted")
-	}
-	for _, protected := range []*bridgev1.TransientAttachmentRef{protectedStaged, protectedUploading} {
-		if _, ok := blobStore.Bytes(transientAttachmentBlobPointer(scope, protected.GetAttachmentRef())); !ok {
-			t.Fatalf("unconsumed execution attachment blob was deleted")
-		}
 	}
 }
 

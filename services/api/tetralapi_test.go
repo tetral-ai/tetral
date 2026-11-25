@@ -125,7 +125,6 @@ func TestTetralAPIProductionRouterExercisesRepresentativeMatureFamilies(t *testi
 	if deletes := blobStore.Deletes(); len(deletes) != 0 {
 		t.Fatalf("API delete blob deletes = %v; want no synchronous object-store cleanup", deletes)
 	}
-	assertTetralAPIResourcePrefixGCMarker(t, env.admin, sessionID, sessionPrefix)
 }
 
 // Replicas of the API answer one list between them: a page token one replica
@@ -349,7 +348,7 @@ func newTetralAPITestEnvWithContext(ctx context.Context, t *testing.T, options .
 		RawDatabase:       adminDB,
 		VaultKey:          tetralAPITestVaultKey,
 		DataDir:           secureTetralAPIDataDir(t),
-		Env:               tetralAPITestEnvMap{"TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF": "artifact_default_test"},
+		Env:               tetralAPITestEnvMap{},
 		PrincipalVerifier: tetralAPITestPrincipalVerifier(t),
 	}
 	for _, option := range options {
@@ -645,22 +644,4 @@ func publicFileTombstoned(t *testing.T, db *sql.DB, fileID string) bool {
 		t.Fatalf("load public file tombstone: %v", err)
 	}
 	return tombstoned
-}
-
-func assertTetralAPIResourcePrefixGCMarker(t *testing.T, db *sql.DB, sessionID string, wantPrefix string) {
-	t.Helper()
-	var prefix string
-	var status string
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT prefix, status
-		   FROM session_resource_prefix_gc
-		  WHERE workspace_id = $1
-		    AND session_id = $2`,
-		"default", sessionID,
-	).Scan(&prefix, &status); err != nil {
-		t.Fatalf("load session resource prefix gc marker: %v", err)
-	}
-	if prefix != wantPrefix || status != "pending" {
-		t.Fatalf("resource prefix gc marker = %q/%q; want %q/pending", prefix, status, wantPrefix)
-	}
 }

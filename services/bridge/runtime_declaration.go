@@ -850,11 +850,6 @@ func appendPreparedRuntimeAssistantContextTx(
 	return durableContextWrite{MessageID: written.MessageID, MessageSequence: written.Sequence, CreatedToolUseEventIDs: createdToolIDs}, nil
 }
 
-func lockThreadMutationOnlyTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
-	_, err := runtimecontrol.LockThreadMutationTx(ctx, tx, scope)
-	return err
-}
-
 func insertCompactionContextEntryTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,

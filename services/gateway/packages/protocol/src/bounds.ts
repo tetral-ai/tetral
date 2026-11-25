@@ -60,12 +60,9 @@ export const MaxTextBytes = 64 * 1024;
 // UPDATE-WITH: validProviderContextItem in this file.
 /** Maximum canonical JSON-string size of one provider context text or reasoning item. */
 export const MaxProviderContextTextJsonBytes = ContentLimits.MaxProviderContextTextJsonBytes;
-// A fitted Read result is already a complete JSON-escaped helper envelope of at
-// most 200,000 bytes. Runtime decodes it, adds at most 2,000 line prefixes, and
-// serializes the visible text once. 512 KiB also carries the MCP formatter's
-// 50 KiB raw result under worst-case JSON escaping without truncation.
-// UPDATE-WITH: internal/sandbox/helper/internal/filetool/read.go
-//   (maxReadEnvelopeBytes); validProviderContextItem below;
+// 512 KiB carries the MCP formatter's 50 KiB raw result under worst-case JSON
+// escaping without truncation.
+// UPDATE-WITH: validProviderContextItem below;
 //   services/web-connector/types.go
 //   (maxModelVisibleToolOutputJSONBytes, maxVisibleResultBytes).
 /** Maximum UTF-8 size of provider-request tool output/error JSON. */

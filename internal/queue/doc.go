@@ -1,7 +1,6 @@
 // Package queue owns Engine's durable work queue: the queue_jobs rows that
-// services admit in their own transactions and that the Queue service, Job
-// Runner and the Sandbox Service lease, and the LISTEN wakeups that tell
-// consumers to look.
+// services admit in their own transactions and that the Queue service and Job
+// Runner lease, and the LISTEN wakeups that tell consumers to look.
 //
 // OWNS:
 //   - Table queue_jobs: one row per admitted job. Its status machine, the
@@ -30,7 +29,7 @@
 //
 //	queue.go               types, limits, the status machine and its errors.
 //	postgresql_store.go    PostgreSQLQueueStore: admission, leases, acks,
-//	                       retries, reclaim, metrics and Sandbox maintenance.
+//	                       retries, reclaim, metrics and retention maintenance.
 //	job_runner_lease.go    direct Job Runner leasing across Workspaces.
 //	recovery.go            the Runtime recovery payload.
 //	wakeup.go              wake signals and the LISTEN loops.

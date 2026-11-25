@@ -55,3 +55,6 @@ func EnsureIdleCleanupScheduledTx(ctx context.Context, tx *dbconnect.Tx, workspa
 		WHERE workspace_id=$1 AND session_id=$2`, workspaceID, sessionID, idleEventID.String, now.Add(IdleCleanupDelay), now, bindingID, bindingGeneration)
 	return err
 }
+
+// IdleCleanupDelay keeps closeout and delivery scheduling on the same durable deadline.
+const IdleCleanupDelay = 30 * time.Minute

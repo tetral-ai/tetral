@@ -79,9 +79,9 @@ func seedVaultSession(t *testing.T, admin *sql.DB, ws workspace.ID, sessionID st
 	}
 	if _, err := admin.ExecContext(ctx,
 		`INSERT INTO sessions (
-			workspace_id, id, type, status, lifecycle_state, agent_id, agent_version, environment_id, created_at, updated_at
-		) VALUES ($1, $2, 'session', 'idle', 'active', $3, 1, $4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		string(ws), sessionID, agentID, environmentID); err != nil {
+			workspace_id, id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at
+		) VALUES ($1, $2, 'session', 'idle', 'active', $3, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		string(ws), sessionID, agentID); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
 }

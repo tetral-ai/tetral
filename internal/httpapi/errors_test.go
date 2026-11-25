@@ -11,7 +11,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/memory"
-	"github.com/tetral-ai/tetral/internal/sandbox"
 	"github.com/tetral-ai/tetral/internal/skill"
 	"github.com/tetral-ai/tetral/internal/vault"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -166,104 +165,6 @@ func TestWriteErrorUnknown(t *testing.T) {
 	}
 	if response.Error.Message == "secret database connection string" {
 		t.Error("internal error message leaked to response")
-	}
-}
-
-func TestWriteErrorSandboxFailuresUseSafePublicEnvelope(t *testing.T) {
-	cases := []struct {
-		name       string
-		err        error
-		wantStatus int
-		wantMsg    string
-	}{
-		{
-			name:       "provider unconfigured",
-			err:        &sandbox.SandboxError{Code: sandbox.SandboxErrorProviderUnconfigured, Message: "sandbox provider is not configured", Cause: errors.New("cloudflare token missing")},
-			wantStatus: http.StatusInternalServerError,
-			wantMsg:    "session sandbox setup failed",
-		},
-		{
-			name:       "provider config invalid",
-			err:        &sandbox.SandboxError{Code: sandbox.SandboxErrorProviderConfigInvalid, Message: "sandbox startup failed", Cause: errors.New("modal endpoint https://provider.example.invalid failed")},
-			wantStatus: http.StatusInternalServerError,
-			wantMsg:    "session sandbox setup failed",
-		},
-		{
-			name:       "create failed",
-			err:        &sandbox.SandboxError{Code: sandbox.SandboxErrorCreateFailed, Message: "sandbox startup failed", Cause: errors.New("provider sandbox psbox_123 raw body access_token=secret")},
-			wantStatus: http.StatusBadGateway,
-			wantMsg:    "session sandbox setup failed",
-		},
-		{
-			name:       "base template failed",
-			err:        &sandbox.SandboxError{Code: sandbox.SandboxErrorBaseTemplateFailed, Message: "sandbox startup failed", Cause: errors.New("stderr: helper token leaked from /tmp/provider")},
-			wantStatus: http.StatusBadGateway,
-			wantMsg:    "session sandbox setup failed",
-		},
-		{
-			name:       "network failed",
-			err:        &sandbox.SandboxError{Code: sandbox.SandboxErrorNetworkFailed, Message: "sandbox startup failed", Cause: errors.New("e2b network policy failed")},
-			wantStatus: http.StatusBadGateway,
-			wantMsg:    "session sandbox setup failed",
-		},
-		{
-			name:       "mount failed",
-			err:        &sandbox.SandboxError{Code: sandbox.SandboxErrorMountFailed, Message: "sandbox startup failed", Cause: errors.New("command output: mounted private url https://token@example.invalid")},
-			wantStatus: http.StatusBadGateway,
-			wantMsg:    "session sandbox setup failed",
-		},
-		{
-			name:       "release failed",
-			err:        &sandbox.SandboxError{Code: sandbox.SandboxErrorReleaseFailed, Message: "sandbox release failed", Cause: errors.New("cloudflare release psbox_456 failed")},
-			wantStatus: http.StatusBadGateway,
-			wantMsg:    "session sandbox release failed",
-		},
-	}
-
-	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodGet, "/", nil)
-			request = request.WithContext(context.WithValue(request.Context(), requestIDKey, "req_sandbox_safe"))
-
-			writeError(recorder, request, test.err)
-
-			if recorder.Code != test.wantStatus {
-				t.Fatalf("status = %d; want %d body=%s", recorder.Code, test.wantStatus, recorder.Body.String())
-			}
-			var response errorResponse
-			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-				t.Fatalf("invalid JSON: %v", err)
-			}
-			if response.Type != "error" || response.Error.Type != "api_error" || response.Error.Message != test.wantMsg || response.RequestID != "req_sandbox_safe" {
-				t.Fatalf("response = %+v; want api_error/%q with request id", response, test.wantMsg)
-			}
-			for _, forbidden := range []string{
-				"provider_unconfigured",
-				"provider_config_invalid",
-				"create_failed",
-				"base_template_failed",
-				"network_failed",
-				"mount_failed",
-				"release_failed",
-				"cloudflare",
-				"e2b",
-				"modal",
-				"psbox_",
-				"access_token",
-				"secret",
-				"token",
-				"https://",
-				"raw body",
-				"command output",
-				"/tmp/provider",
-				"stderr",
-			} {
-				if strings.Contains(recorder.Body.String(), forbidden) {
-					t.Fatalf("sandbox error response leaked %q in body %q", forbidden, recorder.Body.String())
-				}
-			}
-		})
 	}
 }
 

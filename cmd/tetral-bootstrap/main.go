@@ -9,14 +9,11 @@ import (
 	"os"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
-
-const recommendedWorkspaceIDBytes = 20
 
 type bootstrapConfig struct {
 	workspaceID workspace.ID
@@ -86,11 +83,6 @@ func validateWorkspaceID(id string) error {
 func seedBootstrapWorkspace(ctx context.Context, db *sql.DB, config bootstrapConfig, output io.Writer) error {
 	if err := storage.VerifySchema(ctx, db); err != nil {
 		return err
-	}
-	if utf8.RuneCountInString(string(config.workspaceID)) > recommendedWorkspaceIDBytes {
-		if _, err := fmt.Fprintln(output, "warning: workspace id exceeds 20 characters and consumes the sandbox snapshot-name budget"); err != nil {
-			return err
-		}
 	}
 	created, err := workspace.NewSeeder(db).Seed(ctx, config.workspaceID, config.name)
 	if err != nil {

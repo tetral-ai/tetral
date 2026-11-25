@@ -25,7 +25,7 @@ func TestPostgreSQLContentOwnershipEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	declaration := sessionfixture.BridgeToolDeclarationForTest("call-ownership", "Read", `{"file_path":"fixture-sensitive-content"}`, "ask", "sandbox_execute")
+	declaration := sessionfixture.BridgeToolDeclarationForTest("call-ownership", "Read", `{"file_path":"fixture-sensitive-content"}`, "ask", "machine_tool")
 	tool, err := f.store.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{Scope: f.scope, RuntimeWriteId: "tool", ModelRequestId: "request", ToolDeclaration: declaration})
 	if err != nil {
 		t.Fatal(err)

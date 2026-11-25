@@ -77,19 +77,11 @@ func ConfigFromEnv(env Env) (Config, error) {
 		}
 		cfg.PublicBaseURL = parsed
 	}
-	// DrainGrace bounds the SIGTERM drain window (in-flight transfers run to
-	// completion within it before exit) and, wired through run.go into
-	// TicketValidator.RotationGrace, is also the window a rotated git ticket
-	// stays honored: a rotated row is accepted while now - rotated_at <= grace.
-	// Default DefaultDrainGraceSeconds (1800s); DefaultTicketRotationGraceSeconds
-	// defaults equal to DrainGraceSeconds (ticket.go) so the accept window
-	// matches the drain window — a single git operation whose sequential
-	// requests (GET /info/refs then POST git-*-pack) straddle a credential rotation
-	// ticket rotation during a rolling deploy completes instead of failing
-	// mid-way. This override moves both roles together.
-	// UPDATE-WITH: run.go (wires DrainGrace into RotationGrace and
-	// ShutdownTimeout), ticket.go (DefaultTicketRotationGraceSeconds /
-	// rotationGrace default).
+	// DrainGrace bounds the SIGTERM drain window: in-flight transfers run to
+	// completion within it before exit. Default DefaultDrainGraceSeconds
+	// (1800s).
+	// UPDATE-WITH: run.go (wires DrainGrace into ShutdownTimeout), ticket.go
+	// (DefaultDrainGraceSeconds).
 	if raw := strings.TrimSpace(env.Getenv(EnvDrainGraceSeconds)); raw != "" {
 		seconds, err := strconv.Atoi(raw)
 		if err != nil || seconds <= 0 {

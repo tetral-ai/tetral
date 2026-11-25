@@ -41,14 +41,6 @@ func TestBuildRouterConfigValidationSurfacesClassifyAndRedact(t *testing.T) {
 	}
 	for _, surface := range []startupConfigSurface{
 		{
-			inventoryID:   "environment default artifact ref",
-			envKey:        "TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF",
-			valueSentinel: "tetral_sk_default_environment_artifact_sentinel",
-			configure: func(t *testing.T, env *envFixture, _ *tetralapi.RouterConfig) {
-				delete(*env, "TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF")
-			},
-		},
-		{
 			inventoryID:   "drive upload budget",
 			envKey:        "TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE",
 			valueSentinel: "tetral_sk_upload_budget_sentinel",
@@ -75,7 +67,7 @@ func TestBuildRouterConfigValidationSurfacesClassifyAndRedact(t *testing.T) {
 	} {
 		t.Run(surface.inventoryID, func(t *testing.T) {
 			runtimeDB, adminDB := storagetest.NewPostgreSQLDBWithAdmin(t)
-			env := envFixture{"TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF": "artifact_default_test"}
+			env := envFixture{}
 			config := tetralapi.RouterConfig{
 				RuntimeClient:     dbconnect.NewClientForTesting(runtimeDB),
 				RawDatabase:       adminDB,

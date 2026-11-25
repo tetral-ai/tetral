@@ -48,6 +48,7 @@ func TestPostgreSQLRepositoryTokenResolverExcludesDetachedAndDeletingRows(t *tes
 		resolution, err := env.resolver.ResolveRepositoryToken(context.Background(), RepositoryAuthRequest{
 			WorkspaceID: workspace.DefaultID,
 			SessionID:   "sesn_visibility",
+			ComputerID:  "comp_sesn_visibility",
 			Owner:       "tetral-ai",
 			Repo:        repo,
 		})
@@ -70,6 +71,7 @@ func TestPostgreSQLRepositoryTokenResolverObservesRotationWithoutCache(t *testin
 		resolution, err := env.resolver.ResolveRepositoryToken(context.Background(), RepositoryAuthRequest{
 			WorkspaceID: workspace.DefaultID,
 			SessionID:   "sesn_rotate",
+			ComputerID:  "comp_sesn_rotate",
 			Owner:       "tetral-ai",
 			Repo:        "rotate",
 		})
@@ -113,6 +115,7 @@ func TestProxyMatchesMixedCaseRepositoryAndRelaysClientCasingVerbatim(t *testing
 	ticket, ticketHash := deterministicTicket(t, 39)
 	tickets := liveTickets(ticketHash)
 	tickets[string(ticketHash)].SessionID = sessionID
+	tickets[string(ticketHash)].ComputerID = "comp_" + sessionID
 	var (
 		upstreamPath          string
 		upstreamAuthorization string
@@ -167,6 +170,7 @@ func TestProxyFailsClosedOnCaseVariantLegacyRepositoryCollision(t *testing.T) {
 	ticket, ticketHash := deterministicTicket(t, 40)
 	tickets := liveTickets(ticketHash)
 	tickets[string(ticketHash)].SessionID = sessionID
+	tickets[string(ticketHash)].ComputerID = "comp_" + sessionID
 	upstreamCalls := 0
 	proxy := testProxyWithTickets(t, tickets, func(w http.ResponseWriter, _ *http.Request) {
 		upstreamCalls++
@@ -214,6 +218,7 @@ func TestProxyDoesNotTrimUppercaseGITSuffixFromRepositoryIdentity(t *testing.T) 
 	ticket, ticketHash := deterministicTicket(t, 41)
 	tickets := liveTickets(ticketHash)
 	tickets[string(ticketHash)].SessionID = sessionID
+	tickets[string(ticketHash)].ComputerID = "comp_" + sessionID
 	var (
 		upstreamPath          string
 		upstreamAuthorization string
@@ -299,6 +304,7 @@ func TestGitCredentialVectorFileIsExercisedCompletely(t *testing.T) {
 			ticket, ticketHash := deterministicTicket(t, byte(caseIndex+40))
 			tickets := liveTickets(ticketHash)
 			tickets[string(ticketHash)].SessionID = sessionID
+			tickets[string(ticketHash)].ComputerID = "comp_" + sessionID
 			upstreamCalls := 0
 			upstreamAuthorizations := make([]string, 0, len(vector.Requests))
 			proxy := testProxyWithTickets(t, tickets, func(w http.ResponseWriter, request *http.Request) {
@@ -409,21 +415,13 @@ func (e *repositoryTokenTestEnv) seedSession(t *testing.T, sessionID string) {
 		t.Fatalf("seed agent version: %v", err)
 	}
 	if _, err := e.admin.ExecContext(ctx,
-		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at)
-		 VALUES ($1, 'env_git_proxy', 'Git Proxy Env', '{}', $2, $2)
-		 ON CONFLICT (workspace_id, id) DO NOTHING`,
-		string(workspace.DefaultID), now,
-	); err != nil {
-		t.Fatalf("seed environment: %v", err)
-	}
-	if _, err := e.admin.ExecContext(ctx,
 		`INSERT INTO sessions (
 			workspace_id, id, type, metadata_json, status, lifecycle_state,
-			agent_id, agent_version, environment_id, vault_ids_json,
+			agent_id, agent_version, vault_ids_json,
 			created_at, updated_at
 		) VALUES (
 			$1, $2, 'session', '{}', 'idle', 'admitted',
-			'agent_git_proxy', 1, 'env_git_proxy', '[]',
+			'agent_git_proxy', 1, '[]',
 			$3, $3
 		)`,
 		string(workspace.DefaultID), sessionID, now,

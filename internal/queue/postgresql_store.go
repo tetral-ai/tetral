@@ -177,46 +177,12 @@ type queueMutationTransaction interface {
 	Exec(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-const sandboxJobKindSQLList = "'sandbox_tool_execute', 'sandbox_activate', 'sandbox_materialize', 'sandbox_release', 'sandbox_tool_cancel', 'sandbox_output_capture', 'sandbox_output_capture_cleanup', 'sandbox_memory_projection', 'sandbox_background_command', 'sandbox_background_reconcile'"
-
 func EnqueueTx(ctx context.Context, tx enqueueTransaction, request EnqueueRequest) (*Job, error) {
 	jobs, err := EnqueueBatchTx(ctx, tx, []EnqueueRequest{request})
 	if err != nil {
 		return nil, err
 	}
 	return jobs[0], nil
-}
-
-func EnqueueSandboxOutputCaptureCleanupTx(
-	ctx context.Context,
-	tx enqueueTransaction,
-	workspaceID workspace.ID,
-	sessionID string,
-	finishIdleWriteID string,
-	captureGeneration int64,
-	cleanupGeneration int64,
-	now time.Time,
-) error {
-	payload, err := json.Marshal(struct {
-		WorkspaceID       string `json:"workspace_id"`
-		SessionID         string `json:"session_id"`
-		FinishIdleWriteID string `json:"finish_idle_write_id"`
-		CaptureGeneration int64  `json:"capture_generation"`
-		CleanupGeneration int64  `json:"cleanup_generation"`
-	}{
-		WorkspaceID: string(workspaceID), SessionID: sessionID, FinishIdleWriteID: finishIdleWriteID,
-		CaptureGeneration: captureGeneration, CleanupGeneration: cleanupGeneration,
-	})
-	if err != nil {
-		return err
-	}
-	_, err = EnqueueTx(ctx, tx, EnqueueRequest{
-		ID: NewJobID(), WorkspaceID: workspaceID, Kind: KindSandboxOutputCaptureCleanup,
-		PartitionKey:   FormatSandboxCapturePartitionKey(workspaceID, sessionID, finishIdleWriteID),
-		DedupeKey:      FormatSandboxOutputCaptureCleanupDedupeKey(workspaceID, sessionID, finishIdleWriteID, captureGeneration, cleanupGeneration),
-		PayloadVersion: 1, PayloadJSON: payload, MaxAttempts: SandboxOutputCaptureCleanupMaxAttempts, Now: now,
-	})
-	return err
 }
 
 // CancelTx conditionally cancels one exact pending Queue notification inside
@@ -267,44 +233,6 @@ func CancelTx(ctx context.Context, tx queueMutationTransaction, request Targeted
 		string(request.WorkspaceID),
 		request.JobID,
 		request.Now.UTC(),
-	)
-	if err != nil {
-		return false, err
-	}
-	return rowsAffected(result), nil
-}
-
-// DeadLetterExhaustedTx closes one crash-reclaimed pending job only when its
-// observed attempt count is still current and its explicit budget is spent.
-func DeadLetterExhaustedTx(ctx context.Context, tx queueMutationTransaction, request DeadLetterExhaustedRequest) (bool, error) {
-	if tx == nil {
-		return false, &ValidationError{Message: "queue transaction is required"}
-	}
-	if request.WorkspaceID == "" || request.JobID == "" || request.ObservedAttemptCount <= 0 {
-		return false, &ValidationError{Message: "workspace_id, job_id, and a positive observed attempt count are required"}
-	}
-	if request.Now.IsZero() {
-		request.Now = storage.Now()
-	}
-	result, err := tx.Exec(ctx,
-		`UPDATE queue_jobs
-		    SET status = 'dead_lettered',
-		        dead_lettered_at = $4,
-		        last_error_kind = $5,
-		        last_error_message = $6,
-		        updated_at = $4
-		  WHERE workspace_id = $1
-		    AND id = $2
-		    AND status = 'pending'
-		    AND attempt_count = $3
-		    AND max_attempts > 0
-		    AND attempt_count >= max_attempts`,
-		string(request.WorkspaceID),
-		request.JobID,
-		request.ObservedAttemptCount,
-		request.Now.UTC(),
-		nullableString(request.ErrorKind),
-		nullableString(request.ErrorMessage),
 	)
 	if err != nil {
 		return false, err
@@ -427,7 +355,7 @@ func EnqueueBatchTx(ctx context.Context, tx enqueueTransaction, requests []Enque
 			notifyClasses[consumerClass] = struct{}{}
 		}
 	}
-	for _, consumerClass := range []string{ConsumerClassJobRunner, ConsumerClassSandbox} {
+	for _, consumerClass := range []string{ConsumerClassJobRunner} {
 		if _, ok := notifyClasses[consumerClass]; !ok {
 			continue
 		}
@@ -912,164 +840,12 @@ func (s *PostgreSQLQueueStore) ReclaimExpiredLeases(ctx context.Context, request
 	return reclaimed, nil
 }
 
-// ListPendingAtOrOverBudget returns nonlocking references to Sandbox jobs
-// whose explicit attempt budget was spent before a crashed lease was
-// reclaimed. Callers must recheck the observation in their business
-// transaction before changing either business state or the Queue row.
-func (s *PostgreSQLQueueStore) ListPendingAtOrOverBudget(ctx context.Context, request ListPendingAtOrOverBudgetRequest) ([]PendingAtOrOverBudgetJob, error) {
-	if request.Limit < 0 {
-		return nil, &ValidationError{Message: "limit must not be negative"}
-	}
-	if s == nil || s.client == nil {
-		return nil, &ValidationError{Message: "queue store is required"}
-	}
-	request.Limit = sandboxMaintenanceLimit(request.Limit)
-	var jobs []PendingAtOrOverBudgetJob
-	err := s.client.WithTx(ctx, "queue.list_pending_at_or_over_budget", nil, func(tx *dbconnect.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT set_config('tetral.queue_maintenance', 'true', true)"); err != nil {
-			return err
-		}
-		var invalidBudget bool
-		if err := tx.QueryRow(ctx,
-			`SELECT EXISTS (
-			    SELECT 1
-			      FROM queue_jobs
-			     WHERE kind IN (`+sandboxJobKindSQLList+`)
-			       AND status = 'pending'
-			       AND max_attempts = 0
-			)`,
-		).Scan(&invalidBudget); err != nil {
-			return err
-		}
-		if invalidBudget {
-			return &IntegrityError{Message: "sandbox queue job is missing its explicit attempt budget"}
-		}
-		rows, err := tx.Query(ctx,
-			`SELECT workspace_id, id, kind, partition_key, dedupe_key,
-			        payload_json, attempt_count, max_attempts
-			   FROM queue_jobs
-			  WHERE kind IN (`+sandboxJobKindSQLList+`)
-			    AND status = 'pending'
-			    AND max_attempts > 0
-			    AND attempt_count >= max_attempts
-			  ORDER BY updated_at ASC, id ASC
-			  LIMIT $1`,
-			request.Limit,
-		)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var job PendingAtOrOverBudgetJob
-			var workspaceID string
-			var payload string
-			if err := rows.Scan(
-				&workspaceID,
-				&job.JobID,
-				&job.Kind,
-				&job.PartitionKey,
-				&job.DedupeKey,
-				&payload,
-				&job.AttemptCount,
-				&job.MaxAttempts,
-			); err != nil {
-				return err
-			}
-			job.WorkspaceID = workspace.ID(workspaceID)
-			job.PayloadJSON = append(json.RawMessage(nil), payload...)
-			jobs = append(jobs, job)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		return nil, err
-	}
-	return jobs, nil
-}
-
-// SweepSandboxTerminalJobs removes only old terminal notifications owned by
-// the Sandbox subsystem. Durable Sandbox business records are unaffected.
-func (s *PostgreSQLQueueStore) SweepSandboxTerminalJobs(ctx context.Context, request SandboxTerminalSweepRequest) (int, error) {
-	if request.Limit < 0 {
-		return 0, &ValidationError{Message: "limit must not be negative"}
-	}
-	if s == nil || s.client == nil {
-		return 0, &ValidationError{Message: "queue store is required"}
-	}
-	if request.Now.IsZero() {
-		request.Now = storage.Now()
-	}
-	request.Limit = sandboxMaintenanceLimit(request.Limit)
-	deleted := 0
-	invalidTerminalTimestamp := false
-	err := s.client.WithTx(ctx, "queue.sweep_sandbox_terminal_jobs", nil, func(tx *dbconnect.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT set_config('tetral.queue_maintenance', 'true', true)"); err != nil {
-			return err
-		}
-		if err := tx.QueryRow(ctx,
-			`SELECT EXISTS (
-			    SELECT 1
-			      FROM queue_jobs
-			     WHERE kind IN (`+sandboxJobKindSQLList+`)
-			       AND (
-			            (status = 'acknowledged' AND acknowledged_at IS NULL)
-			            OR (status = 'cancelled' AND cancelled_at IS NULL)
-			            OR (status = 'dead_lettered' AND dead_lettered_at IS NULL)
-			       )
-			)`,
-		).Scan(&invalidTerminalTimestamp); err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx,
-			`WITH candidates AS (
-			    SELECT workspace_id, id
-			      FROM queue_jobs
-			     WHERE kind IN (`+sandboxJobKindSQLList+`)
-			       AND (
-			            (status = 'acknowledged' AND acknowledged_at <= $1)
-			            OR (status = 'cancelled' AND cancelled_at <= $1)
-			            OR (status = 'dead_lettered' AND dead_lettered_at <= $1)
-			       )
-			     ORDER BY COALESCE(acknowledged_at, cancelled_at, dead_lettered_at) ASC, id ASC
-			     FOR UPDATE SKIP LOCKED
-			     LIMIT $2
-			), deleted AS (
-			    DELETE FROM queue_jobs jobs
-			     USING candidates
-			     WHERE jobs.workspace_id = candidates.workspace_id
-			       AND jobs.id = candidates.id
-			     RETURNING jobs.id
-			)
-			SELECT COUNT(*) FROM deleted`,
-			request.Now.UTC().Add(-SandboxTerminalRetentionAge),
-			request.Limit,
-		)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		if !rows.Next() {
-			return rows.Err()
-		}
-		return rows.Scan(&deleted)
-	})
-	if err != nil {
-		return 0, err
-	}
-	if invalidTerminalTimestamp {
-		return deleted, &IntegrityError{Message: "sandbox terminal queue job is missing its status timestamp"}
-	}
-	return deleted, nil
-}
-
 // PruneJobRunnerTerminalJobs deletes old terminal rows of the five Job Runner
 // kinds through the Queue-only security-definer tetral_prune_job_runner_jobs,
 // one transaction per terminal state in acknowledged, cancelled,
 // dead_lettered order. A state's error is recorded and the remaining states
 // are still attempted while ctx permits; the returned error joins them. It
-// never touches Sandbox or Environment kinds, nonterminal rows or partition
-// counters.
+// never touches nonterminal rows or partition counters.
 func (s *PostgreSQLQueueStore) PruneJobRunnerTerminalJobs(ctx context.Context, request JobRunnerTerminalRetentionRequest) (JobRunnerTerminalRetentionResult, error) {
 	var result JobRunnerTerminalRetentionResult
 	if s == nil || s.client == nil {
@@ -1119,7 +895,7 @@ func (s *PostgreSQLQueueStore) SweepEmptyPartitionCounters(ctx context.Context, 
 	if s == nil || s.client == nil {
 		return 0, &ValidationError{Message: "queue store is required"}
 	}
-	request.Limit = sandboxMaintenanceLimit(request.Limit)
+	request.Limit = maintenanceLimit(request.Limit)
 	deleted := 0
 	err := s.client.WithTx(ctx, "queue.sweep_empty_partition_counters", nil, func(tx *dbconnect.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT set_config('tetral.queue_maintenance', 'true', true)"); err != nil {
@@ -1778,7 +1554,7 @@ func (s *PostgreSQLQueueStore) Defer(ctx context.Context, request DeferRequest) 
 		} else if err != nil {
 			return err
 		}
-		if kind != KindRuntimeConfigUpdate && kind != KindEnvironmentBuild {
+		if kind != KindRuntimeConfigUpdate {
 			return &ValidationError{Message: "queue job kind cannot be deferred"}
 		}
 		if attemptCount < 1 {
@@ -1811,10 +1587,7 @@ func (s *PostgreSQLQueueStore) Defer(ctx context.Context, request DeferRequest) 
 		).Scan(&deferCount); err != nil {
 			return err
 		}
-		deferDelay := EnvironmentBuildPollInterval
-		if kind == KindRuntimeConfigUpdate {
-			deferDelay = queueRetryDelay(s.retryPolicy, deferCount+1)
-		}
+		deferDelay := queueRetryDelay(s.retryPolicy, deferCount+1)
 		result, err := tx.Exec(ctx,
 			`UPDATE queue_jobs
 			    SET status = 'pending',
@@ -2372,9 +2145,9 @@ func defaultString(value string, fallback string) string {
 	return fallback
 }
 
-func sandboxMaintenanceLimit(limit int) int {
-	if limit <= 0 || limit > SandboxMaintenanceBatchLimit {
-		return SandboxMaintenanceBatchLimit
+func maintenanceLimit(limit int) int {
+	if limit <= 0 || limit > MaintenanceBatchLimit {
+		return MaintenanceBatchLimit
 	}
 	return limit
 }

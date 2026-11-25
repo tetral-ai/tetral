@@ -23,7 +23,7 @@ import (
 // fence, and the retirement tests hold those replays.
 var runtimeProcessCallerInventory = map[string]string{
 	"RegisterRuntimeProcess": "registry", "ReportRuntimeProcess": "registry", "ReleaseRuntimeBinding": "handoff", "McpManifestChanged": "service",
-	"LoadContext": "current", "RefreshRuntimeBindingToken": "current", "CommitInputs": "mutation", "CommitTaskNotificationResult": "mutation", "WriteEvent": "mutation", "SettleToolResult": "mutation", "WriteRequestEnd": "mutation", "FinishIdle": "mutation", "CreateSubagentThread": "mutation", "EnsureApprovalReviewerTrunk": "mutation", "EnsureApprovalReviewerSidecar": "mutation", "AdmitApprovalReviewInput": "mutation", "ResolveChildThread": "read", "ListChildThreads": "read", "DeliverInterAgentMail": "mutation", "ReadAgentMail": "read", "AdmitChildInterrupt": "mutation", "AwaitChildInterrupt": "read", "CloseChildControl": "mutation", "CloseApprovalReviewer": "mutation", "MarkChildThreadActive": "mutation", "AcceptSandboxExecution": "mutation", "AwaitSandboxExecution": "receipt-read", "AdmitToolCall": "mutation", "AdmitToolControl": "mutation", "CancelToolCall": "mutation", "AwaitToolCall": "receipt-read", "ReadCommandResult": "mutation", "SendCommandInput": "mutation", "CancelCommand": "mutation", "AuthorizeWebToolExecution": "current", "RunMemory": "mutation", "ResolveTransientAttachment": "read", "ResolveAttachment": "read", "ResolveFileAttachmentMetadata": "read", "ReadFileAttachmentChunk": "read", "ClaimMcpToolResult": "mutation", "CommitMcpToolResult": "mutation", "RelinquishMcpToolResult": "mutation", "CommitInternalToolRepair": "mutation", "CommitRuntimeTermination": "mutation",
+	"LoadContext": "current", "RefreshRuntimeBindingToken": "current", "CommitInputs": "mutation", "CommitTaskNotificationResult": "mutation", "WriteEvent": "mutation", "SettleToolResult": "mutation", "WriteRequestEnd": "mutation", "FinishIdle": "mutation", "CreateSubagentThread": "mutation", "EnsureApprovalReviewerTrunk": "mutation", "EnsureApprovalReviewerSidecar": "mutation", "AdmitApprovalReviewInput": "mutation", "ResolveChildThread": "read", "ListChildThreads": "read", "DeliverInterAgentMail": "mutation", "ReadAgentMail": "read", "AdmitChildInterrupt": "mutation", "AwaitChildInterrupt": "read", "CloseChildControl": "mutation", "CloseApprovalReviewer": "mutation", "MarkChildThreadActive": "mutation", "AdmitToolCall": "mutation", "AdmitToolControl": "mutation", "CancelToolCall": "mutation", "AwaitToolCall": "receipt-read", "AuthorizeWebToolExecution": "current", "RunMemory": "mutation", "ResolveTransientAttachment": "read", "ResolveAttachment": "read", "ResolveFileAttachmentMetadata": "read", "ReadFileAttachmentChunk": "read", "ClaimMcpToolResult": "mutation", "CommitMcpToolResult": "mutation", "RelinquishMcpToolResult": "mutation", "CommitInternalToolRepair": "mutation", "CommitRuntimeTermination": "mutation",
 }
 
 func TestEachRPCIsClassified(t *testing.T) {
@@ -89,9 +89,6 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 
 	execTool := ordinary("call_fence_exec", "exec_command", `{"cmd":"printf fresh"}`)
 	settledTool := ordinary("call_fence_settled", "exec_command", `{"cmd":"printf settled"}`)
-	accepted, err := store.AcceptSandboxExecution(ctx, &bridgev1.AcceptSandboxExecutionRequest{Scope: scope, ToolUseEventId: settledTool})
-	must("accept the settled execution", accepted.GetCommitted() != nil, accepted, err)
-	commitAwaitExecutionSettlement(t, admin, scope, settledTool, `{"status":"success","result":{"stdout":"settled"}}`, false)
 	webTool := ordinary("call_fence_web", "web_search", `{"query":"fence"}`)
 	spawnTool := ordinary("call_fence_spawn", "spawn_agent", `{"task_name":"fence-worker","agent_type":"general","fork_turns":"none","prompt":"work"}`)
 	newSpawnTool := ordinary("call_fence_spawn_new", "spawn_agent", `{"task_name":"fence-new","agent_type":"general","fork_turns":"none","prompt":"work"}`)
@@ -126,23 +123,9 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 	const task = "task_retired_fence"
 	stdinTool := "evt_retired_fence_stdin"
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, stdinTool, sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, sessionID, threadID), "agent.tool_use", `{"name":"write_stdin","input":{"session_id":"task_retired_fence","chars":"once"},"evaluated_permission":"allow"}`)
-	seedBridgeAPIToolDeclarationProjection(t, admin, "default", sessionID, threadID, stdinTool, "call_retired_fence_stdin", "write_stdin", `{"session_id":"task_retired_fence","chars":"once"}`, "background_command")
+	seedBridgeAPIToolDeclarationProjection(t, admin, "default", sessionID, threadID, stdinTool, "call_retired_fence_stdin", "write_stdin", `{"session_id":"task_retired_fence","chars":"once"}`, "machine_control")
 	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", sessionID, threadID, stdinTool)
 	seedBridgeAPIBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, task, "evt_retired_fence_task_source")
-	// A cancel names the poll it interrupts.
-	pollTool := "evt_retired_fence_poll"
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, pollTool, sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, sessionID, threadID), "agent.tool_use", `{"name":"write_stdin","input":{"session_id":"task_retired_fence","chars":""},"evaluated_permission":"allow"}`)
-	seedBridgeAPIToolDeclarationProjection(t, admin, "default", sessionID, threadID, pollTool, "call_retired_fence_poll", "write_stdin", `{"session_id":"task_retired_fence","chars":""}`, "background_command")
-	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", sessionID, threadID, pollTool)
-	if _, err := admin.ExecContext(ctx, `INSERT INTO session_runtime_tool_results (
-		workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-		normalized_input_hash, tool_name, input_json, ack_status,
-		background_operation_kind, background_operation_state, background_request_id,
-		background_task_id, background_max_output_tokens, created_at, updated_at
-	) VALUES ('default',$1,$2,$3,'sandbox_background','poll_hash','write_stdin','{}','committed',
-		'poll','pending','req_retired_fence_poll',$4,0,now(),now())`, sessionID, threadID, pollTool, task); err != nil {
-		t.Fatal(err)
-	}
 	sessionfixture.SeedBridgeAPIWritableMemoryStore(t, admin, "default", sessionID, "memory_retired_fence")
 	memory := durableMemoryRequestForTest(t, admin, scope, "evt_retired_fence_memory", `{"action":"create","path":"notes/fence.md","content":"new"}`)
 	inputSequence := sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, sessionID, threadID)
@@ -170,13 +153,9 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 		"CloseChildControl":             &bridgev1.CloseChildControlRequest{Scope: scope, ControlOperationId: closeControl},
 		"CloseApprovalReviewer":         &bridgev1.CloseApprovalReviewerRequest{Scope: scope, ReviewerThreadId: reviewerThread, ReviewId: "review_fence", SettlementKind: bridgev1.ApprovalReviewerCloseSettlementKind_APPROVAL_REVIEWER_CLOSE_SETTLEMENT_KIND_FAILURE, SettlementEventId: "evt_retired_fence_review_failure"},
 		"MarkChildThreadActive":         &bridgev1.MarkChildThreadActiveRequest{Scope: scope, SourceToolUseEventId: resumeTool, TargetChildThreadId: child},
-		"AcceptSandboxExecution":        &bridgev1.AcceptSandboxExecutionRequest{Scope: scope, ToolUseEventId: execTool},
 		"AdmitToolCall":                 &bridgev1.AdmitToolCallRequest{Scope: scope, ToolUseEventId: execTool, ComputerId: "computer_retired_fence", Tool: "exec_command", InputJson: `{"cmd":"printf fresh"}`, SandboxPolicyJson: `{"schema_version":1,"filesystem":{"rules":[]},"network":{"mode":"disabled"}}`},
 		"AdmitToolControl":              &bridgev1.AdmitToolControlRequest{Scope: scope, ToolUseEventId: stdinTool, TaskId: task, Chars: "once"},
 		"CancelToolCall":                &bridgev1.CancelToolCallRequest{Scope: scope, ToolUseEventId: execTool},
-		"ReadCommandResult":             &bridgev1.ReadCommandResultRequest{Scope: scope, TaskId: task, ToolUseEventId: stdinTool, OperationId: "op_retired_fence_poll"},
-		"SendCommandInput":              &bridgev1.SendCommandInputRequest{Scope: scope, TaskId: task, ToolUseEventId: stdinTool, OperationId: "op_retired_fence_stdin"},
-		"CancelCommand":                 &bridgev1.CancelCommandRequest{Scope: scope, TaskId: task, ToolUseEventId: pollTool, OperationId: "op_retired_fence_cancel", Reason: "fence"},
 		"AuthorizeWebToolExecution":     &bridgev1.AuthorizeWebToolExecutionRequest{Scope: scope, ToolUseEventId: webTool},
 		"RunMemory":                     memory,
 		"ClaimMcpToolResult":            &bridgev1.ClaimMcpToolResultRequest{Scope: scope, ToolUseEventId: mcpClaimTool, ClaimId: "claim_retired_fence"},

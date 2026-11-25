@@ -253,42 +253,6 @@
         }
       }
     },
-    "queue.sandbox_job_retention.completed": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "duration.ms": "integer",
-        "event.kind": "string",
-        "operation": "string",
-        "queue.jobs.deleted": "integer"
-      }
-    },
-    "queue.sandbox_job_retention.failed": {
-      "level": "WARN",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "duration.ms": "integer",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "operation": "string",
-        "retryable": "boolean",
-        "terminal": "boolean"
-      },
-      "errors": {
-        "queue_retention_failed": {
-          "class": "queue_maintenance_error",
-          "message_safe": "queue retention failed",
-          "cause": true
-        }
-      }
-    },
     "schema.migration.completed": {
       "level": "INFO",
       "log_type": "app",

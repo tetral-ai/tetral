@@ -13,7 +13,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/queue"
-	sandboxrelease "github.com/tetral-ai/tetral/internal/sandbox/release"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -23,7 +22,7 @@ import (
 )
 
 // This file owns durable repair after a Runtime Pod is proven lost. Runtime
-// custody is disposable; losing it never releases the Session's Sandbox.
+// custody is disposable.
 
 type runtimePodLostAffectedThreads struct {
 	MainThreadID string
@@ -87,17 +86,6 @@ func repairLostRuntimeBindingDetailedTx(ctx context.Context, tx *dbconnect.Tx, w
 		if inserted {
 			repaired++
 		}
-	}
-	// Tool closeout removes every Sandbox execution blocker before readiness is
-	// evaluated once for the Session. The shared release boundary assigns fresh
-	// Queue custody atomically; duplicate repair and late settlement therefore
-	// observe the same pending operation/job rather than creating another wake.
-	releaseJobs, err := sandboxrelease.ReadyRequestsTx(ctx, tx, workspaceID, sessionID, now, nil)
-	if err != nil {
-		return 0, 0, err
-	}
-	if _, err := queue.EnqueueBatchTx(ctx, tx, releaseJobs); err != nil {
-		return 0, 0, err
 	}
 	uninterruptedThreadIDs := filterRuntimePodLostThreadIDs(affected.ThreadIDs, interruptedThreads)
 	deliveryRepaired, err := settleRuntimePodLostSubAgentDeliveriesTx(ctx, tx, workspaceID, sessionID, uninterruptedThreadIDs, binding, now)

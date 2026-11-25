@@ -66,16 +66,16 @@ func TestBootstrapWorkspaceIsIdempotentAndWarnsForLongIDs(t *testing.T) {
 	if err := seedBootstrapWorkspace(ctx, adminDB, config, &first); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
-	if got := first.String(); !strings.Contains(got, "warning:") || !strings.Contains(got, "snapshot-name budget") || !strings.Contains(got, "created") {
-		t.Fatalf("first seed output = %q; want snapshot warning and created status", got)
+	if got := first.String(); !strings.Contains(got, "created") {
+		t.Fatalf("first seed output = %q; want created status", got)
 	}
 
 	var second bytes.Buffer
 	if err := seedBootstrapWorkspace(ctx, adminDB, config, &second); err != nil {
 		t.Fatalf("second seed: %v", err)
 	}
-	if got := second.String(); !strings.Contains(got, "warning:") || !strings.Contains(got, "already present") {
-		t.Fatalf("second seed output = %q; want snapshot warning and existing status", got)
+	if got := second.String(); !strings.Contains(got, "already present") {
+		t.Fatalf("second seed output = %q; want existing status", got)
 	}
 
 	var count int

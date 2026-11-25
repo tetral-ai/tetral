@@ -43,55 +43,6 @@ function toolError(message: string) {
 }
 
 const rows: Record<string, Row> = {
-	"cleanup-expired-tool-error": {
-		tools: [
-			{
-				id: "call_cleanup_narrow_tool",
-				name: "Read",
-				input: {},
-				output: {
-					error: {
-						type: "cleanup_expired",
-						message: "Sandbox tool execution expired during session cleanup.",
-						retryable: false,
-					},
-				},
-				isError: true,
-			},
-		],
-		assistantText: [],
-	},
-	// The internal cancellation error stays out; the model sees the fixed text.
-	"durable-tool-cancelled-settled": {
-		tools: [{ id: "call_durable_cancel", name: "Read", input: {}, output: cancelled, isError: true }],
-		assistantText: [],
-	},
-	"durable-tool-error-settled": {
-		tools: [
-			{
-				id: "call_durable_error",
-				name: "Read",
-				input: { file_path: "/missing.txt" },
-				output: toolError("path does not exist\n\nPartial result:\n{}"),
-				isError: true,
-			},
-		],
-		assistantText: ["provider-declared reasoning"],
-	},
-	// Only the final text with its notice; the truncation flag is not output.
-	"durable-tool-truncated-settled": {
-		tools: [
-			{
-				id: "call_durable_truncation",
-				name: "Read",
-				input: {},
-				output: {
-					text: "partial output\n\n[Tool output was truncated to fit the provider context limit.]",
-				},
-			},
-		],
-		assistantText: [],
-	},
 	// An internal repair reaches the model as one call/error pair.
 	"invalid-tool-repair-continued": {
 		tools: [

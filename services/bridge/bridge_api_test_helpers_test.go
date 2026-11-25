@@ -15,16 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
-
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/mcpmanifest"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
-	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -277,85 +272,6 @@ func seedBridgeAPIOpenDurableTurn(
 		scope.GetSessionId(),
 	); err != nil {
 		t.Fatalf("mark durable turn session running: %v", err)
-	}
-}
-
-func testPostgreSQLAcceptSandboxExecutionIdentityFencing(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_tool_identity", "thr_bridge_tool_identity")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_tool_identity", "bind_bridge_tool_identity", 1, "pod_uid_tool_identity")
-	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", "sesn_bridge_tool_identity", "thr_bridge_tool_identity", "thr_bridge_tool_identity_other")
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_tool_identity_other", "thr_bridge_tool_identity_foreign")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_tool_identity_other", "bind_bridge_tool_identity_foreign", 1, "pod_uid_tool_identity_foreign")
-	seedBridgeAPIEvent(t, admin, "default", "sesn_bridge_tool_identity", "thr_bridge_tool_identity", "evt_tool_identity", 1, "agent.tool_use", `{"name":"exec_command","input":{"cmd":"printf '<>&'","workdir":"/workspace"},"evaluated_permission":"allow"}`)
-	if _, err := admin.ExecContext(context.Background(),
-		`UPDATE session_events
-		    SET model_request_id = 'mreq_tool_identity',
-		        projection_json = jsonb_build_object(
-		          'model_tool_call_id', 'call_tool_identity',
-		          'tool_name', payload_json::jsonb ->> 'name',
-		          'provider_input', payload_json::jsonb -> 'input',
-		          'canonical_execution_input', payload_json::jsonb -> 'input'
-		        )
-		  WHERE workspace_id = 'default' AND event_id = 'evt_tool_identity'`); err != nil {
-		t.Fatalf("stamp durable tool-use model request: %v", err)
-	}
-	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", "sesn_bridge_tool_identity", "thr_bridge_tool_identity", "evt_tool_identity")
-
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC) }
-	request := &bridgev1.AcceptSandboxExecutionRequest{
-		Scope:          sessionfixture.BridgeAPIScope("sesn_bridge_tool_identity", "thr_bridge_tool_identity", "bind_bridge_tool_identity", 1, "pod_uid_tool_identity"),
-		ToolUseEventId: "evt_tool_identity",
-	}
-	first, err := store.AcceptSandboxExecution(context.Background(), request)
-	if err != nil {
-		t.Fatalf("AcceptSandboxExecution: %v", err)
-	}
-	replay, err := store.AcceptSandboxExecution(context.Background(), request)
-	if err != nil {
-		t.Fatalf("AcceptSandboxExecution replay: %v", err)
-	}
-	if first.GetCommitted() == nil || replay.GetDuplicate() == nil {
-		t.Fatalf("accept first/replay = %+v / %+v; want committed then duplicate", first, replay)
-	}
-
-	for _, test := range []struct {
-		name     string
-		wantCode codes.Code
-		mutate   func(*bridgev1.AcceptSandboxExecutionRequest)
-	}{
-		{name: "other_thread", wantCode: codes.FailedPrecondition, mutate: func(conflict *bridgev1.AcceptSandboxExecutionRequest) {
-			conflict.Scope.SessionThreadId = "thr_bridge_tool_identity_other"
-		}},
-		{name: "other_session", wantCode: codes.FailedPrecondition, mutate: func(conflict *bridgev1.AcceptSandboxExecutionRequest) {
-			conflict.Scope.SessionId = "sesn_bridge_tool_identity_other"
-			conflict.Scope.SessionThreadId = "thr_bridge_tool_identity_foreign"
-			conflict.Scope.Binding = &bridgev1.RuntimeBindingRef{
-				BindingId: "bind_bridge_tool_identity_foreign", BindingGeneration: 1,
-				TargetPodUid: "pod_uid_tool_identity_foreign", RuntimeProcessId: "process_pod_uid_tool_identity_foreign",
-			}
-		}},
-	} {
-		t.Run(test.name+" conflict", func(t *testing.T) {
-			conflict := proto.Clone(request).(*bridgev1.AcceptSandboxExecutionRequest)
-			test.mutate(conflict)
-			if _, err := store.AcceptSandboxExecution(context.Background(), conflict); status.Code(err) != test.wantCode {
-				t.Fatalf("AcceptSandboxExecution %s conflict error = %v; want %s", test.name, err, test.wantCode)
-			}
-		})
-	}
-	var rowCount int
-	var claimStatus, claimOwner, claimLease sql.NullString
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*), max(mcp_claim_status), max(mcp_claim_id), max(mcp_claim_lease_expires_at)
-		   FROM session_runtime_tool_results
-		  WHERE workspace_id = 'default' AND session_id = 'sesn_bridge_tool_identity' AND tool_use_event_id = 'evt_tool_identity'`,
-	).Scan(&rowCount, &claimStatus, &claimOwner, &claimLease); err != nil {
-		t.Fatalf("read terminal settlement row: %v", err)
-	}
-	if rowCount != 1 || claimStatus.Valid || claimOwner.Valid || claimLease.Valid {
-		t.Fatalf("accepted rows/claims = %d/%+v/%+v/%+v; want one row and all MCP claim fields NULL", rowCount, claimStatus, claimOwner, claimLease)
 	}
 }
 
@@ -620,10 +536,10 @@ func seedBridgeAPIBackgroundTask(t *testing.T, db *sql.DB, workspaceID string, s
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_background_tasks (
 			workspace_id, session_id, session_thread_id, task_id, source_tool_use_event_id,
-			binding_id, sandbox_id, provider_session_id, provider_command_id,
-			provider_command_metadata_json, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, 'provider_session_notify', 'provider_command_notify', '{}', 'running', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		workspaceID, sessionID, threadID, taskID, sourceToolUseEventID, bindingID, "sandbox_"+sessionID); err != nil {
+			binding_id, computer_id, connection_id, dispatch_message_id,
+			status, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $9, 'running', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		workspaceID, sessionID, threadID, taskID, sourceToolUseEventID, bindingID, "comp_"+sessionID, "conn_"+sessionID, "msg_"+taskID); err != nil {
 		t.Fatalf("seed background task: %v", err)
 	}
 }
@@ -994,25 +910,6 @@ func assertMemoryPathConflictResult(t *testing.T, raw string, wantConflicts []me
 	}
 	if payload.ConflictingPaths != nil {
 		t.Fatalf("path conflict returned legacy conflicting_paths in %s", raw)
-	}
-}
-
-func assertMemoryProjectionStateNull(t *testing.T, db *sql.DB, sessionID string, toolUseEventID string) {
-	t.Helper()
-	var state sql.NullString
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT memory_projection_state
-		   FROM session_runtime_tool_results
-		  WHERE workspace_id = 'default'
-		    AND session_id = $1
-		    AND tool_use_event_id = $2`,
-		sessionID,
-		toolUseEventID,
-	).Scan(&state); err != nil {
-		t.Fatalf("read memory projection state: %v", err)
-	}
-	if state.Valid {
-		t.Fatalf("memory projection state = %q; want NULL", state.String)
 	}
 }
 

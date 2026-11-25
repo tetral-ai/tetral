@@ -230,7 +230,6 @@ func serviceCommands(t *testing.T) []serviceCommand {
 					"ENGINE_VAULT_KEY":                              commandVaultKey,
 					"ENGINE_DATA_DIR":                               commandDataDir(t, "data", 0o700),
 					"TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64": signer.PublicKeyBase64(),
-					"TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF":       "ghcr.io/tetral-ai/sandbox:0.0.0-dev",
 				}
 				maps.Copy(env, commandBlobEnvironment())
 				return env
@@ -251,18 +250,6 @@ func serviceCommands(t *testing.T) []serviceCommand {
 					record: "workload.listener.failed", want: map[string]string{"listener.transport": "tcp", "startup.cause": "configuration", "error.class": "config_error"}, messageHas: []string{"the listen address is not a host and a decimal port"}, absent: []string{`"listener.address"`, "tetral_sk_listen_sentinel"}},
 				{name: "listen address in use", set: map[string]string{"TETRAL_API_HTTP_ADDR": takenCommandAddress(t)},
 					record: "workload.listener.failed", want: map[string]string{"listener.transport": "tcp", "startup.cause": "listener"}, messageHas: []string{"bind: address already in use"}, absent: []string{`"listener.address"`}},
-				{name: "environment stored in a shape this version cannot read",
-					prepare: func(t *testing.T, db *commandDatabase) {
-						if _, err := db.admin.Exec(`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ('default', 'env_retired_shape', 'env_retired_shape', '{"retired_networking":true}', now(), now())`); err != nil {
-							t.Fatal(err)
-						}
-						t.Cleanup(func() {
-							if _, err := db.admin.Exec(`DELETE FROM environments WHERE id = 'env_retired_shape'`); err != nil {
-								t.Error(err)
-							}
-						})
-					},
-					want: map[string]string{"startup.cause": "schema"}, messageHas: []string{"retired networking rows require operator remediation"}},
 			}},
 		{name: "auth", pkg: "./services/auth/cmd/tetral-auth", workload: "auth", ready: 0,
 			env: func(_ *testing.T, addresses []string) map[string]string {
@@ -640,9 +627,7 @@ func TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM(t *testing.T) {
 // service's own manifests and the composed ones name the same containers.
 func TestEveryDatabaseContainerIsAStartedCommand(t *testing.T) {
 	root := repoRootFromBridgeTest(t)
-	// Its command reads its provider's configuration before it opens the
-	// database; its own tests hold its start.
-	started := []string{"sandbox"}
+	var started []string
 	for _, command := range serviceCommands(t) {
 		started = append(started, command.name)
 	}

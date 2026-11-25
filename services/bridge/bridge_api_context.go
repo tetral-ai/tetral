@@ -20,7 +20,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
-	"github.com/tetral-ai/tetral/internal/sandbox"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -181,17 +180,16 @@ func (s *PostgreSQLBridgeAPIStore) RefreshRuntimeBindingToken(ctx context.Contex
 }
 
 type bridgeLoadContextPayload struct {
-	Messages                 []bridgeRuntimeContextEntry          `json:"messages"`
-	CurrentRequestMessage    *bridgeRuntimeCurrentRequestMessage  `json:"currentRequestMessage"`
-	TurnFacts                bridgeLoadContextTurnFacts           `json:"turnFacts"`
-	ThreadContextPrefix      *bridgeLoadContextThreadPrefix       `json:"threadContextPrefix"`
-	Thread                   bridgeLoadContextThread              `json:"thread"`
-	RuntimeConfig            bridgeLoadContextRuntimeConfig       `json:"runtimeConfig"`
-	MCPManifests             []bridgeLoadContextMCPManifest       `json:"mcpManifests"`
-	PendingToolUses          []bridgeLoadContextPendingTool       `json:"pendingToolUses"`
-	PendingSandboxExecutions []bridgeLoadContextSandboxExecution  `json:"pendingSandboxExecutions"`
-	PendingAttachments       []bridgeLoadContextPendingAttachment `json:"pendingAttachments"`
-	PendingAgentMail         []bridgeLoadContextAgentMail         `json:"pendingAgentMail"`
+	Messages              []bridgeRuntimeContextEntry          `json:"messages"`
+	CurrentRequestMessage *bridgeRuntimeCurrentRequestMessage  `json:"currentRequestMessage"`
+	TurnFacts             bridgeLoadContextTurnFacts           `json:"turnFacts"`
+	ThreadContextPrefix   *bridgeLoadContextThreadPrefix       `json:"threadContextPrefix"`
+	Thread                bridgeLoadContextThread              `json:"thread"`
+	RuntimeConfig         bridgeLoadContextRuntimeConfig       `json:"runtimeConfig"`
+	MCPManifests          []bridgeLoadContextMCPManifest       `json:"mcpManifests"`
+	PendingToolUses       []bridgeLoadContextPendingTool       `json:"pendingToolUses"`
+	PendingAttachments    []bridgeLoadContextPendingAttachment `json:"pendingAttachments"`
+	PendingAgentMail      []bridgeLoadContextAgentMail         `json:"pendingAgentMail"`
 }
 
 type bridgeLoadContextMessageDescriptor struct {
@@ -311,15 +309,6 @@ type bridgeLoadContextPendingTool struct {
 	Status          string          `json:"status"`
 }
 
-type bridgeLoadContextSandboxExecution struct {
-	ToolUseEventID  string          `json:"toolUseEventId"`
-	ModelRequestID  string          `json:"modelRequestId"`
-	ModelToolCallID string          `json:"modelToolCallId"`
-	ToolName        string          `json:"toolName"`
-	Input           json.RawMessage `json:"input"`
-	ExecutionState  string          `json:"executionState"`
-}
-
 func loadThreadContextJSONTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -341,14 +330,7 @@ func loadThreadContextJSONTx(
 	if err != nil {
 		return "", err
 	}
-	pendingSandboxExecutions, err := loadThreadSandboxExecutionsTx(ctx, tx, scope)
-	if err != nil {
-		return "", err
-	}
-	pendingModelRequestIDs, pendingToolUseEventIDs := loadContextPendingToolIdentities(
-		pendingToolUses,
-		pendingSandboxExecutions,
-	)
+	pendingModelRequestIDs, pendingToolUseEventIDs := loadContextPendingToolIdentities(pendingToolUses)
 	pendingModelRequestIDsJSON, _ := json.Marshal(pendingModelRequestIDs)
 	pendingAttachments, err := loadThreadPendingAttachmentsTx(ctx, tx, scope)
 	if err != nil {
@@ -531,26 +513,22 @@ func loadThreadContextJSONTx(
 		return "", err
 	}
 	return runtimecontrol.MarshalJSON(bridgeLoadContextPayload{
-		Messages:                 messages,
-		CurrentRequestMessage:    currentRequestMessage,
-		TurnFacts:                turnFacts,
-		ThreadContextPrefix:      threadContextPrefix,
-		Thread:                   thread,
-		RuntimeConfig:            runtimeConfig,
-		MCPManifests:             mcpManifests,
-		PendingToolUses:          pendingToolUses,
-		PendingSandboxExecutions: pendingSandboxExecutions,
-		PendingAttachments:       pendingAttachments,
-		PendingAgentMail:         pendingAgentMail,
+		Messages:              messages,
+		CurrentRequestMessage: currentRequestMessage,
+		TurnFacts:             turnFacts,
+		ThreadContextPrefix:   threadContextPrefix,
+		Thread:                thread,
+		RuntimeConfig:         runtimeConfig,
+		MCPManifests:          mcpManifests,
+		PendingToolUses:       pendingToolUses,
+		PendingAttachments:    pendingAttachments,
+		PendingAgentMail:      pendingAgentMail,
 	})
 }
 
-func loadContextPendingToolIdentities(
-	pendingToolUses []bridgeLoadContextPendingTool,
-	pendingSandboxExecutions []bridgeLoadContextSandboxExecution,
-) ([]string, []string) {
-	modelRequestIDs := make([]string, 0, len(pendingToolUses)+len(pendingSandboxExecutions))
-	toolUseEventIDs := make([]string, 0, len(pendingToolUses)+len(pendingSandboxExecutions))
+func loadContextPendingToolIdentities(pendingToolUses []bridgeLoadContextPendingTool) ([]string, []string) {
+	modelRequestIDs := make([]string, 0, len(pendingToolUses))
+	toolUseEventIDs := make([]string, 0, len(pendingToolUses))
 	seenRequests := make(map[string]struct{})
 	seenTools := make(map[string]struct{})
 	appendIdentity := func(modelRequestID, toolUseEventID string) {
@@ -565,9 +543,6 @@ func loadContextPendingToolIdentities(
 	}
 	for _, pending := range pendingToolUses {
 		appendIdentity(pending.ModelRequestID, pending.ToolUseEventID)
-	}
-	for _, execution := range pendingSandboxExecutions {
-		appendIdentity(execution.ModelRequestID, execution.ToolUseEventID)
 	}
 	return modelRequestIDs, toolUseEventIDs
 }
@@ -960,7 +935,7 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		`SELECT s.agent_id,
 		        s.agent_version,
 		        s.agent_config_hash,
-		        s.environment_id,
+		        e.id,
 		        s.config_generation,
 		        s.approval_mode,
 		        s.installed_tools_json,
@@ -974,7 +949,15 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		    AND av.id = s.agent_version_id
 		   JOIN environments e
 		     ON e.workspace_id = s.workspace_id
-		    AND e.id = s.environment_id
+		    AND e.id = (
+		        SELECT c.environment_id
+		          FROM computers c
+		         WHERE c.workspace_id = s.workspace_id
+		           AND c.session_id = s.id
+		           AND c.kind = 'cloud'
+		         ORDER BY c.storage_sequence
+		         LIMIT 1
+		    )
 		  WHERE s.workspace_id = $1
 		    AND s.id = $2`,
 		scope.GetWorkspaceId(),
@@ -995,14 +978,7 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 	if err != nil {
 		return bridgeLoadContextRuntimeConfig{}, err
 	}
-	skillIndex, err := sandbox.ResolveSessionSkillIndex(ctx, tx, workspace.ID(scope.GetWorkspaceId()), scope.GetSessionId())
-	if err != nil {
-		return bridgeLoadContextRuntimeConfig{}, err
-	}
-	skillsIndex, err := json.Marshal(skillIndex)
-	if err != nil {
-		return bridgeLoadContextRuntimeConfig{}, status.Error(codes.Internal, "api_error")
-	}
+	skillsIndex := json.RawMessage(`[]`)
 	agentConfigRaw := bridgeRawJSON(agentConfig, "{}")
 	memoryStores, err := runtimeconfig.ReadMemoryStoresTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId())
 	if err != nil {
@@ -1062,15 +1038,6 @@ func loadThreadPendingToolUsesTx(ctx context.Context, tx *dbconnect.Tx, scope *b
 		    AND p.session_id = $2
 		    AND p.session_thread_id = $3
 		    AND p.status IN ('pending', 'resolving')
-		    AND NOT EXISTS (
-		        SELECT 1
-		          FROM session_runtime_tool_results r
-		         WHERE r.workspace_id = p.workspace_id
-		           AND r.session_id = p.session_id
-		           AND r.session_thread_id = p.session_thread_id
-		           AND r.tool_use_event_id = p.tool_use_event_id
-		           AND r.tool_kind = 'sandbox_tool'
-		    )
 		  ORDER BY e.sequence ASC, p.tool_use_event_id ASC`,
 		scope.GetWorkspaceId(),
 		scope.GetSessionId(),
@@ -1114,70 +1081,6 @@ func loadThreadPendingToolUsesTx(ctx context.Context, tx *dbconnect.Tx, scope *b
 		return nil, err
 	}
 	return pending, nil
-}
-
-func loadThreadSandboxExecutionsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) ([]bridgeLoadContextSandboxExecution, error) {
-	rows, err := tx.Query(ctx,
-		`SELECT r.tool_use_event_id,
-		        COALESCE(e.model_request_id, ''),
-		        r.model_tool_call_id,
-		        r.tool_name,
-		        r.input_json,
-		        r.execution_state
-		   FROM session_runtime_tool_results r
-		   JOIN session_events e
-		     ON e.workspace_id = r.workspace_id
-		    AND e.session_id = r.session_id
-		    AND e.session_thread_id = r.session_thread_id
-		    AND e.event_id = r.tool_use_event_id
-		    AND e.type = 'agent.tool_use'
-		  WHERE r.workspace_id = $1
-		    AND r.session_id = $2
-		    AND r.session_thread_id = $3
-		    AND r.tool_kind = 'sandbox_tool'
-		    AND r.execution_state <> 'consumed'
-		    AND NOT EXISTS (
-		        SELECT 1
-		          FROM session_events result
-		         WHERE result.workspace_id = r.workspace_id
-		           AND result.session_id = r.session_id
-		           AND result.session_thread_id = r.session_thread_id
-		           AND result.type IN ('agent.tool_result', 'agent.mcp_tool_result')
-		           AND result.tool_use_event_id = r.tool_use_event_id
-		    )
-		  ORDER BY e.sequence ASC, r.tool_use_event_id ASC`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	executions := make([]bridgeLoadContextSandboxExecution, 0)
-	for rows.Next() {
-		var item bridgeLoadContextSandboxExecution
-		var inputJSON string
-		if err := rows.Scan(
-			&item.ToolUseEventID,
-			&item.ModelRequestID,
-			&item.ModelToolCallID,
-			&item.ToolName,
-			&inputJSON,
-			&item.ExecutionState,
-		); err != nil {
-			return nil, err
-		}
-		if item.ModelRequestID == "" {
-			return nil, status.Error(codes.FailedPrecondition, "sandbox execution has no model request id")
-		}
-		item.Input = bridgeRawJSON(inputJSON, "{}")
-		executions = append(executions, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return executions, nil
 }
 
 type runtimeBindingTokenPayload struct {

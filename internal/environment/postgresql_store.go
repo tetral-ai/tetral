@@ -2,12 +2,9 @@ package environment
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/storage"
@@ -16,36 +13,19 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 // PostgreSQLEnvironmentStore implements Environment template CRUD
 // against the PostgreSQL `environments` table.
 type PostgreSQLEnvironmentStore struct {
-	client             *dbconnect.Client
-	defaultArtifactRef string
-}
-
-// StoreOption configures PostgreSQLEnvironmentStore.
-type StoreOption func(*PostgreSQLEnvironmentStore)
-
-// WithDefaultArtifactRef sets the prebuilt provider artifact used by Cloud
-// environments with no custom packages.
-func WithDefaultArtifactRef(ref string) StoreOption {
-	return func(s *PostgreSQLEnvironmentStore) {
-		s.defaultArtifactRef = ref
-	}
+	client *dbconnect.Client
 }
 
 // NewPostgreSQLEnvironmentStore constructs the PG-backed environment
 // store.
-func NewPostgreSQLEnvironmentStore(runtimeClient *dbconnect.Client, options ...StoreOption) *PostgreSQLEnvironmentStore {
-	store := &PostgreSQLEnvironmentStore{client: runtimeClient}
-	for _, option := range options {
-		option(store)
-	}
-	return store
+func NewPostgreSQLEnvironmentStore(runtimeClient *dbconnect.Client) *PostgreSQLEnvironmentStore {
+	return &PostgreSQLEnvironmentStore{client: runtimeClient}
 }
 
 func (s *PostgreSQLEnvironmentStore) Create(ctx context.Context, ws workspace.ID, request CreateEnvironmentRequest) (*Environment, error) {
@@ -79,7 +59,7 @@ func (s *PostgreSQLEnvironmentStore) Create(ctx context.Context, ws workspace.ID
 			}
 			return execErr
 		}
-		return s.createEnvironmentArtifactAdmission(ctx, tx, ws, environmentID, 1, normalized.Config, now)
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -253,9 +233,6 @@ func (s *PostgreSQLEnvironmentStore) Update(ctx context.Context, ws workspace.ID
 		if affected == 0 {
 			return &NotFoundError{Message: "environment " + environmentID + " not found"}
 		}
-		if configChanged {
-			return s.createEnvironmentArtifactAdmission(ctx, tx, ws, environmentID, nextGeneration, materialized.Config, now)
-		}
 		return nil
 	}); err != nil {
 		return nil, err
@@ -300,7 +277,7 @@ func (s *PostgreSQLEnvironmentStore) Delete(ctx context.Context, ws workspace.ID
 	if err := s.client.WithWorkspaceTx(ctx, string(ws), "environment.delete", func(tx *dbconnect.Tx) error {
 		var referenced int
 		refErr := tx.QueryRow(ctx,
-			`SELECT 1 FROM sessions WHERE workspace_id = $1 AND environment_id = $2 LIMIT 1`,
+			`SELECT 1 FROM computers WHERE workspace_id = $1 AND environment_id = $2 LIMIT 1`,
 			string(ws), environmentID,
 		).Scan(&referenced)
 		if refErr != nil && refErr != sql.ErrNoRows {
@@ -314,10 +291,6 @@ func (s *PostgreSQLEnvironmentStore) Delete(ctx context.Context, ws workspace.ID
 			environmentID, string(ws),
 		)
 		if execErr != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(execErr, &pgErr) && (pgErr.Code == "23503" || pgErr.Code == "23001") {
-				return &ValidationError{Message: "environment has session references"}
-			}
 			return execErr
 		}
 		affected, _ := result.RowsAffected()
@@ -383,159 +356,6 @@ func equalMetadata(a, b StringMap) bool {
 	return string(left) == string(right)
 }
 
-func (s *PostgreSQLEnvironmentStore) createEnvironmentArtifactAdmission(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, environmentID string, generation int64, config EnvironmentConfig, now time.Time) error {
-	artifact, err := environmentArtifactSnapshot(config)
-	if err != nil {
-		return err
-	}
-	if artifact.packagesEmpty {
-		if s.defaultArtifactRef == "" {
-			return &ValidationError{Message: "default environment artifact ref is required"}
-		}
-		return upsertEnvironmentArtifact(ctx, tx, ws, environmentID, generation, "ready", s.defaultArtifactRef, artifact, now)
-	}
-	if providerRef, ok, err := reusableEnvironmentArtifactRef(ctx, tx, ws, environmentID, artifact.artifactInputHash); err != nil {
-		return err
-	} else if ok {
-		return upsertEnvironmentArtifact(ctx, tx, ws, environmentID, generation, "ready", providerRef, artifact, now)
-	}
-	if inFlight, err := reusableInFlightEnvironmentArtifact(ctx, tx, ws, environmentID, artifact.artifactInputHash); err != nil {
-		return err
-	} else if inFlight {
-		return upsertEnvironmentArtifact(ctx, tx, ws, environmentID, generation, "pending", "", artifact, now)
-	}
-	if err := upsertEnvironmentArtifact(ctx, tx, ws, environmentID, generation, "pending", "", artifact, now); err != nil {
-		return err
-	}
-	return enqueueEnvironmentBuild(ctx, tx, ws, environmentID, generation, now)
-}
-
-func reusableInFlightEnvironmentArtifact(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, environmentID string, artifactInputHash string) (bool, error) {
-	var exists bool
-	err := tx.QueryRow(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM environment_artifacts
-			 WHERE workspace_id = $1
-			   AND environment_id = $2
-			   AND status IN ('pending', 'building')
-			   AND artifact_input_hash = $3
-		)`,
-		string(ws), environmentID, artifactInputHash,
-	).Scan(&exists)
-	return exists, err
-}
-
-func upsertEnvironmentArtifact(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, environmentID string, generation int64, status string, providerArtifactRef string, artifact environmentArtifactSnapshotResult, now time.Time) error {
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO environment_artifacts (
-			workspace_id, environment_id, generation, status, provider,
-			normalized_config_hash, artifact_input_hash, runtime_network_policy_json,
-			packages_json, provider_artifact_ref, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, 'daytona', $5, $6, $7, $8, NULLIF($9, ''), $10, $10)
-		ON CONFLICT (workspace_id, environment_id, generation) DO UPDATE SET
-			status = EXCLUDED.status,
-			provider_artifact_ref = EXCLUDED.provider_artifact_ref,
-			normalized_config_hash = EXCLUDED.normalized_config_hash,
-			artifact_input_hash = EXCLUDED.artifact_input_hash,
-			runtime_network_policy_json = EXCLUDED.runtime_network_policy_json,
-			packages_json = EXCLUDED.packages_json,
-			failure_stage = NULL,
-			last_error_kind = NULL,
-			failure_reason = NULL,
-			retryable = NULL,
-			updated_at = EXCLUDED.updated_at`,
-		string(ws), environmentID, generation, status,
-		artifact.normalizedConfigHash,
-		artifact.artifactInputHash,
-		artifact.runtimeNetworkPolicyJSON,
-		artifact.packagesJSON,
-		providerArtifactRef,
-		now.Format(time.RFC3339),
-	); err != nil {
-		return err
-	}
-	return nil
-}
-
-func reusableEnvironmentArtifactRef(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, environmentID string, artifactInputHash string) (string, bool, error) {
-	var providerRef string
-	err := tx.QueryRow(ctx,
-		`SELECT provider_artifact_ref
-		   FROM environment_artifacts
-		  WHERE workspace_id = $1
-		    AND environment_id = $2
-		    AND status = 'ready'
-		    AND artifact_input_hash = $3
-		    AND provider_artifact_ref IS NOT NULL
-		  ORDER BY generation DESC
-		  LIMIT 1`,
-		string(ws), environmentID, artifactInputHash,
-	).Scan(&providerRef)
-	if dbconnect.IsNoRows(err) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	return providerRef, true, nil
-}
-
-func enqueueEnvironmentBuild(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, environmentID string, generation int64, now time.Time) error {
-	payload, err := json.Marshal(map[string]string{
-		"workspace_id":   string(ws),
-		"environment_id": environmentID,
-		"generation":     strconv.FormatInt(generation, 10),
-	})
-	if err != nil {
-		return err
-	}
-	_, err = queue.EnqueueTx(ctx, tx, queue.EnqueueRequest{
-		WorkspaceID:    ws,
-		Kind:           queue.KindEnvironmentBuild,
-		PartitionKey:   queue.FormatEnvironmentPartitionKey(ws, environmentID),
-		DedupeKey:      queue.FormatEnvironmentBuildDedupeKey(ws, environmentID, strconv.FormatInt(generation, 10)),
-		PayloadVersion: 1,
-		PayloadJSON:    payload,
-		Now:            now,
-	})
-	return err
-}
-
-type environmentArtifactSnapshotResult struct {
-	normalizedConfigHash     string
-	artifactInputHash        string
-	runtimeNetworkPolicyJSON string
-	packagesJSON             string
-	packagesEmpty            bool
-}
-
-func environmentArtifactSnapshot(config EnvironmentConfig) (environmentArtifactSnapshotResult, error) {
-	normalized, err := NormalizeEnvironmentConfig(config)
-	if err != nil {
-		return environmentArtifactSnapshotResult{}, err
-	}
-	normalizedJSON, err := marshalStoredEnvironmentConfig(normalized)
-	if err != nil {
-		return environmentArtifactSnapshotResult{}, err
-	}
-	networkJSON, err := json.Marshal(normalized.Networking)
-	if err != nil {
-		return environmentArtifactSnapshotResult{}, err
-	}
-	packagesJSON, err := marshalStoredPackageMap(normalized.Packages)
-	if err != nil {
-		return environmentArtifactSnapshotResult{}, err
-	}
-	return environmentArtifactSnapshotResult{
-		normalizedConfigHash:     sha256Hex(normalizedJSON),
-		artifactInputHash:        sha256Hex(packagesJSON),
-		runtimeNetworkPolicyJSON: string(networkJSON),
-		packagesJSON:             string(packagesJSON),
-		packagesEmpty:            packagesEmpty(normalized.Packages),
-	}, nil
-}
-
 func marshalStoredEnvironmentConfig(config EnvironmentConfig) ([]byte, error) {
 	normalized, err := NormalizeEnvironmentConfig(config)
 	if err != nil {
@@ -549,22 +369,4 @@ func marshalStoredEnvironmentConfig(config EnvironmentConfig) ([]byte, error) {
 		Type: normalized.Type, Networking: normalized.Networking,
 		Packages: map[string][]string(normalized.Packages),
 	})
-}
-
-func marshalStoredPackageMap(packages PackageMap) ([]byte, error) {
-	return json.Marshal(map[string][]string(packages))
-}
-
-func packagesEmpty(packages PackageMap) bool {
-	for _, entries := range packages {
-		if len(entries) > 0 {
-			return false
-		}
-	}
-	return true
-}
-
-func sha256Hex(value []byte) string {
-	sum := sha256.Sum256(value)
-	return hex.EncodeToString(sum[:])
 }

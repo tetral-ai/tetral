@@ -149,7 +149,6 @@ type Session struct {
 	AgentID            string
 	AgentVersionID     string
 	AgentVersion       int
-	EnvironmentID      string
 	VaultIDs           []string
 	Usage              Usage
 	RunningSince       *time.Time

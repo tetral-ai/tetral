@@ -57,7 +57,7 @@ func TestPostgreSQLRoleContractIsIdempotentAndLeastPrivilege(t *testing.T) {
 				defer restoreCloneRoleBoundary(t, admin, cloneOwner, cloneRuntimeRole, declarations)
 				assertExactWorkloadPrivileges(t, admin, roleContract, declarations)
 				for _, statement := range []string{
-					"REVOKE UPDATE ON environments FROM " + pgx.Identifier{declarations.Roles["sandbox"].Name}.Sanitize(),
+					"REVOKE UPDATE ON environments FROM " + pgx.Identifier{declarations.Roles["api"].Name}.Sanitize(),
 					"GRANT SELECT ON queue_jobs TO " + pgx.Identifier{declarations.Roles["auth"].Name}.Sanitize(),
 					"GRANT UPDATE ON SEQUENCE session_runtime_binding_generation_seq TO " + pgx.Identifier{declarations.Roles["auth"].Name}.Sanitize(),
 					"GRANT EXECUTE ON FUNCTION public.tetral_lock_runtime_process(text,text,text) TO " + pgx.Identifier{declarations.Roles["auth"].Name}.Sanitize(),
@@ -70,14 +70,14 @@ func TestPostgreSQLRoleContractIsIdempotentAndLeastPrivilege(t *testing.T) {
 					"REVOKE EXECUTE ON FUNCTION public.tetral_cleanup_due_sessions(timestamptz,timestamptz,text,integer) FROM " + pgx.Identifier{declarations.Roles["cleanup"].Name}.Sanitize(),
 					"REVOKE EXECUTE ON FUNCTION public.tetral_prune_event_changes(timestamptz,timestamptz,text,text,bigint,integer) FROM " + pgx.Identifier{declarations.Roles["cleanup"].Name}.Sanitize(),
 					"GRANT EXECUTE ON FUNCTION public.tetral_prune_event_idempotency(timestamptz,timestamptz,text,text,bytea,integer) TO " + pgx.Identifier{declarations.Roles["api"].Name}.Sanitize(),
-					"GRANT EXECUTE ON FUNCTION public.tetral_prune_job_runner_jobs(text,timestamptz,integer) TO " + pgx.Identifier{declarations.Roles["sandbox"].Name}.Sanitize(),
+					"GRANT EXECUTE ON FUNCTION public.tetral_prune_job_runner_jobs(text,timestamptz,integer) TO " + pgx.Identifier{declarations.Roles["api"].Name}.Sanitize(),
 				} {
 					if _, err := admin.Exec(statement); err != nil {
 						t.Fatal(err)
 					}
 				}
 				drift := workloadPrivilegeMismatches(t, admin, roleContract, declarations)
-				for _, want := range []string{"sandbox environments UPDATE", "auth queue_jobs SELECT", "auth session_runtime_binding_generation_seq UPDATE", "auth tetral_lock_runtime_process EXECUTE", "job_runner tetral_lock_runtime_process EXECUTE", "bridge tetral_lock_runtime_process_liveness EXECUTE", "job_runner tetral_lock_runtime_process_liveness EXECUTE", "job_runner runtime_process_liveness UPDATE", "cleanup tetral_job_runner_binding_page EXECUTE", "job_runner tetral_job_runner_binding_upper EXECUTE", "cleanup tetral_cleanup_due_sessions EXECUTE", "cleanup tetral_prune_event_changes EXECUTE", "api tetral_prune_event_idempotency EXECUTE", "sandbox tetral_prune_job_runner_jobs EXECUTE"} {
+				for _, want := range []string{"api environments UPDATE", "auth queue_jobs SELECT", "auth session_runtime_binding_generation_seq UPDATE", "auth tetral_lock_runtime_process EXECUTE", "job_runner tetral_lock_runtime_process EXECUTE", "bridge tetral_lock_runtime_process_liveness EXECUTE", "job_runner tetral_lock_runtime_process_liveness EXECUTE", "job_runner runtime_process_liveness UPDATE", "cleanup tetral_job_runner_binding_page EXECUTE", "job_runner tetral_job_runner_binding_upper EXECUTE", "cleanup tetral_cleanup_due_sessions EXECUTE", "cleanup tetral_prune_event_changes EXECUTE", "api tetral_prune_event_idempotency EXECUTE", "api tetral_prune_job_runner_jobs EXECUTE"} {
 					if !contains(drift, want) {
 						t.Fatalf("catalog checker missed injected drift %s: %v", want, drift)
 					}
@@ -346,8 +346,8 @@ func assertAPIAndBridgeDurableOperations(t *testing.T, databaseName string, admi
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(context.Background(), `INSERT INTO sessions (
-		workspace_id,id,type,status,lifecycle_state,agent_id,agent_version,environment_id,created_at,updated_at
-	) VALUES ('ws_contract_a','ses_contract','session','idle','active','agt_contract_a',1,'env_contract_a',clock_timestamp(),clock_timestamp())`); err != nil {
+		workspace_id,id,type,status,lifecycle_state,agent_id,agent_version,created_at,updated_at
+	) VALUES ('ws_contract_a','ses_contract','session','idle','active','agt_contract_a',1,clock_timestamp(),clock_timestamp())`); err != nil {
 		t.Fatalf("representative api session creation failed: %v", err)
 	}
 	var versionID string
@@ -370,7 +370,7 @@ func assertAPIEnvironmentBuildAdmission(t *testing.T, databaseName string, admin
 	api := openManagedRoleSQL(t, databaseName, credential)
 	defer func() { _ = api.Close() }()
 	store := environment.NewPostgreSQLEnvironmentStore(dbconnect.NewClientForTesting(api))
-	created, err := store.Create(context.Background(), workspace.ID("ws_contract_a"), environment.CreateEnvironmentRequest{
+	_, err := store.Create(context.Background(), workspace.ID("ws_contract_a"), environment.CreateEnvironmentRequest{
 		Name: "role-contract-packages",
 		Config: environment.EnvironmentConfig{
 			Packages: environment.PackageMap{"pip": {"pandas==2.2.0"}},
@@ -378,19 +378,6 @@ func assertAPIEnvironmentBuildAdmission(t *testing.T, databaseName string, admin
 	})
 	if err != nil {
 		t.Fatalf("API role package environment creation failed: %v", err)
-	}
-	var artifacts, jobs, counters int
-	if err := admin.QueryRow(`SELECT count(*) FROM environment_artifacts WHERE workspace_id='ws_contract_a' AND environment_id=$1 AND status='pending'`, created.ID).Scan(&artifacts); err != nil {
-		t.Fatal(err)
-	}
-	if err := admin.QueryRow(`SELECT count(*) FROM queue_jobs WHERE workspace_id='ws_contract_a' AND kind='environment_build'`).Scan(&jobs); err != nil {
-		t.Fatal(err)
-	}
-	if err := admin.QueryRow(`SELECT count(*) FROM queue_partition_counters WHERE workspace_id='ws_contract_a'`).Scan(&counters); err != nil {
-		t.Fatal(err)
-	}
-	if artifacts != 1 || jobs != 1 || counters != 1 {
-		t.Fatalf("API role package environment admission = artifacts:%d jobs:%d counters:%d; want 1/1/1", artifacts, jobs, counters)
 	}
 }
 
@@ -545,11 +532,9 @@ func assertBridgeLacksRunnerPlacementAndCleanupWrites(t *testing.T, databaseName
 	statements := []string{
 		`SELECT nextval('session_runtime_binding_generation_seq')`,
 		`INSERT INTO session_runtime_bindings DEFAULT VALUES`,
-		`INSERT INTO sandbox_lifecycle_operations DEFAULT VALUES`,
 	}
 	for _, table := range []string{
-		"session_sandbox_bindings", "session_transient_attachments", "session_background_tasks",
-		"sandbox_output_capture_operations", "sandbox_output_capture_blobs", "sandbox_lifecycle_operations",
+		"session_transient_attachments", "session_background_tasks",
 	} {
 		statements = append(statements, "DELETE FROM "+table)
 	}
@@ -621,7 +606,7 @@ func seedRLSRows(t *testing.T, admin *sql.DB) {
 		}
 		for index := 0; index < sessionCount; index++ {
 			sessionID := fmt.Sprintf("ses_seed_%s_%d", suffix, index)
-			if _, err := admin.Exec(`INSERT INTO sessions (workspace_id,id,type,status,lifecycle_state,agent_id,agent_version_id,agent_version,environment_id,created_at,updated_at) VALUES ($1,$2,'session','idle','active',$3,$4,1,$5,clock_timestamp(),clock_timestamp())`, workspaceID, sessionID, agentID, versionID, environmentID); err != nil {
+			if _, err := admin.Exec(`INSERT INTO sessions (workspace_id,id,type,status,lifecycle_state,agent_id,agent_version_id,agent_version,created_at,updated_at) VALUES ($1,$2,'session','idle','active',$3,$4,1,clock_timestamp(),clock_timestamp())`, workspaceID, sessionID, agentID, versionID); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := admin.Exec(`INSERT INTO session_runtime_status (workspace_id,session_id,status,idle_since,created_at,updated_at) VALUES ($1,$2,'idle',clock_timestamp(),clock_timestamp(),clock_timestamp())`, workspaceID, sessionID); err != nil {
@@ -755,10 +740,10 @@ func assertProcessRegistryPrivileges(t *testing.T, databaseName string, admin *s
 			assertWorkloadDenied(t, databaseName, declarations.Roles["job_runner"], statement)
 		}
 	}
-	for _, workload := range []string{"api", "auth", "queue", "sandbox", "provider_gateway", "mcp_connector", "git_proxy", "cleanup", "event_stream", "computer_hub"} {
+	for _, workload := range []string{"api", "auth", "queue", "provider_gateway", "mcp_connector", "git_proxy", "cleanup", "event_stream", "computer_hub"} {
 		assertWorkloadDenied(t, databaseName, declarations.Roles[workload], `SELECT 1 FROM public.tetral_lock_runtime_process('tetral-agent-runtime','role-boundary-pod','role-boundary-process')`)
 	}
-	for _, workload := range []string{"api", "auth", "queue", "sandbox", "provider_gateway", "mcp_connector", "git_proxy", "cleanup", "event_stream", "computer_hub", "bridge"} {
+	for _, workload := range []string{"api", "auth", "queue", "provider_gateway", "mcp_connector", "git_proxy", "cleanup", "event_stream", "computer_hub", "bridge"} {
 		assertWorkloadDenied(t, databaseName, declarations.Roles[workload], `SELECT 1 FROM public.tetral_lock_runtime_process_liveness('tetral-agent-runtime','role-boundary-pod','role-boundary-process')`)
 	}
 	assertWorkloadDenied(t, databaseName, declarations.Roles["job_runner"], `CREATE OR REPLACE FUNCTION public.tetral_lock_runtime_process(text,text,text) RETURNS SETOF public.runtime_processes LANGUAGE sql AS 'SELECT * FROM public.runtime_processes'`)

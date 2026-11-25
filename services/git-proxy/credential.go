@@ -22,13 +22,13 @@ var errRepositoryIdentityAmbiguous = errors.New("git-proxy repository identity i
 //     credentials are never consumed by git transport, and this resolver never
 //     yields an MCP credential.
 //   - The resource token is write-only and is never platform-refreshed.
-//     Identity (workspace, session, owner, repo) and the token are read fresh
+//     Identity (workspace, session, computer, owner, repo) and the token are read fresh
 //     per request with no cache, so a user-driven rotation takes effect on the
 //     next request with no proxy coordination.
 //   - A mounted row whose token is NULL/absent or undecryptable fails closed
 //     with ErrGitHubCredentialRequired (relayed as 424 credential_required),
-//     never an anonymous downgrade; a repository not mounted on the session
-//     resolves unmounted, which policy.go relays anonymously with no upstream
+//     never an anonymous downgrade; a repository not mounted on the ticket's
+//     computer resolves unmounted, which policy.go relays anonymously with no upstream
 //     Authorization header.
 //
 // UPDATE-WITH: policy.go (turns a resolution into the injected/anonymous/424
@@ -47,13 +47,8 @@ func (r *PostgreSQLRepositoryTokenResolver) ResolveRepositoryToken(ctx context.C
 	if r == nil || r.client == nil || r.decryptor == nil {
 		return RepositoryTokenResolution{}, ErrRepositoryPolicyUnavailable
 	}
-	if request.WorkspaceID == "" || request.SessionID == "" || request.Owner == "" || request.Repo == "" {
+	if request.WorkspaceID == "" || request.SessionID == "" || request.ComputerID == "" || request.Owner == "" || request.Repo == "" {
 		return RepositoryTokenResolution{}, ErrRepositoryPolicyUnavailable
-	}
-	// A computer ticket reaches only the repositories of its computer.
-	scope, scopeID := "gr.session_id", request.SessionID
-	if request.ComputerID != "" {
-		scope, scopeID = "gr.computer_id", request.ComputerID
 	}
 
 	comparisonKey := githubrepo.ComparisonKey("https://github.com/" + request.Owner + "/" + request.Repo)
@@ -70,7 +65,7 @@ func (r *PostgreSQLRepositoryTokenResolver) ResolveRepositoryToken(ctx context.C
 			     ON s.workspace_id = gr.workspace_id
 			    AND s.id = gr.session_id
 			  WHERE gr.workspace_id = $1
-			    AND `+scope+` = $2
+			    AND gr.computer_id = $2
 			    AND TRANSLATE(
 			        CASE
 			            WHEN RIGHT(gr.url, 4) = '.git' THEN LEFT(gr.url, LENGTH(gr.url) - 4)
@@ -86,7 +81,7 @@ func (r *PostgreSQLRepositoryTokenResolver) ResolveRepositoryToken(ctx context.C
 			  ORDER BY gr.resource_id
 			  LIMIT 2`,
 			string(request.WorkspaceID),
-			scopeID,
+			request.ComputerID,
 			comparisonKey,
 		)
 		if err != nil {

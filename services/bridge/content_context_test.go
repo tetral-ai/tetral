@@ -1,6 +1,7 @@
 package agentruntimebridge
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -102,7 +103,7 @@ func runContentColdContextVariants(t *testing.T) {
 			case "no-content-end":
 				f.end(t, nil)
 			case "success-end-pending-tool", "abnormal-end-retained-pending-tool", "decided-allow", "decided-deny":
-				tool, err := f.store.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{Scope: f.scope, RuntimeWriteId: "tool", ModelRequestId: "request", ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("call-a", "Read", `{"path":"a"}`, "ask", "sandbox_execute")})
+				tool, err := f.store.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{Scope: f.scope, RuntimeWriteId: "tool", ModelRequestId: "request", ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("call-a", "Read", `{"path":"a"}`, "ask", "machine_tool")})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -130,9 +131,6 @@ func runContentColdContextVariants(t *testing.T) {
 				}
 			case "closed", "exhausted", "latest-no-content", "requires-action", "requires-action-reopened":
 				f.end(t, &sequence)
-				// The capture dependency is explicitly test-staged here. FinishIdle
-				// itself performs the real closeout and status transaction; this
-				// focused query test makes no output-capture lifecycle claim.
 				stopReason := `{"type":"end_turn"}`
 				if variant == "requires-action" || variant == "requires-action-reopened" {
 					stopReason = `{"type":"requires_action"}`
@@ -141,7 +139,7 @@ func runContentColdContextVariants(t *testing.T) {
 					exhaustedFailureID = lifecycle("exhausted-error", "session.error", `{"type":"session.error","error":{"type":"unknown_error","message":"The request exhausted its retries.","retry_status":{"type":"exhausted"}}}`)
 					stopReason = `{"type":"retries_exhausted"}`
 				}
-				idle, err := finishIdleWithStagedCaptureForTest(t, f.admin, f.store, &bridgev1.FinishIdleRequest{
+				idle, err := f.store.FinishIdle(context.Background(), &bridgev1.FinishIdleRequest{
 					Scope: f.scope, DurableTurnId: durableTurnID, StopReasonJson: stopReason,
 				})
 				if err != nil || idle.GetCommitted() == nil {

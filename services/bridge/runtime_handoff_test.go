@@ -192,55 +192,6 @@ func TestPostgreSQLRuntimeRetiredProcessReceiptFence(t *testing.T) {
 	}
 }
 
-func TestPostgreSQLRuntimeHandoffPreservesSandboxExecutionCustody(t *testing.T) {
-	for _, state := range []string{"pending", "preparing", "running", "waiting_activation", "waiting_materialization", "terminal_unconsumed"} {
-		t.Run(state, func(t *testing.T) {
-			runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-			scope, tool := seedAwaitExecutionNotificationFixture(t, store, admin, "handoff_"+state)
-			var messageSequence int64
-			if err := admin.QueryRow(`SELECT sequence FROM session_messages WHERE workspace_id=$1 AND session_id=$2 AND model_request_id=$3`, scope.WorkspaceId, scope.SessionId, "mreq_exec_notify_handoff_"+state).Scan(&messageSequence); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{Scope: scope, RuntimeWriteId: "end_handoff_" + state, ModelRequestId: "mreq_exec_notify_handoff_" + state, FinishReason: "tool-calls", UsageJson: `{}`, ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed", AssistantMessageSequence: &messageSequence, ToolUseEventIds: []string{tool}}}); err != nil {
-				t.Fatal(err)
-			}
-			if state == "terminal_unconsumed" {
-				commitAwaitExecutionSettlement(t, admin, scope, tool, `{"status":"success","result":{"stdout":"original"}}`, false)
-			} else if _, err := admin.Exec(`UPDATE session_runtime_tool_results SET execution_state=$1 WHERE tool_use_event_id=$2`, state, tool); err != nil {
-				t.Fatal(err)
-			}
-			var executionBefore, jobsBefore string
-			read := func() (string, string) {
-				t.Helper()
-				var execution, jobs string
-				if err := admin.QueryRow(`SELECT to_jsonb(result)::text FROM session_runtime_tool_results result WHERE tool_use_event_id=$1`, tool).Scan(&execution); err != nil {
-					t.Fatal(err)
-				}
-				if err := admin.QueryRow(`SELECT jsonb_agg(to_jsonb(job) ORDER BY id)::text FROM queue_jobs job WHERE kind='sandbox_tool_execute'`).Scan(&jobs); err != nil {
-					t.Fatal(err)
-				}
-				return execution, jobs
-			}
-			executionBefore, jobsBefore = read()
-			request := &bridgev1.ReleaseRuntimeBindingRequest{WorkspaceId: scope.WorkspaceId, SessionId: scope.SessionId, BindingId: scope.Binding.BindingId, BindingGeneration: scope.Binding.BindingGeneration, RuntimeProcessId: scope.Binding.RuntimeProcessId, OperationId: "release_" + state}
-			rpc := processRegistryRPCWithStore(t, store, scope.Binding.TargetPodUid, nil)
-			acknowledgeHandoffDrain(t, admin, rpc, request)
-			response, err := rpc.ReleaseRuntimeBinding(context.Background(), request)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(response.Threads) != 1 || response.Threads[0].Disposition != bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER || response.Threads[0].QueueJobId == "" {
-				t.Fatalf("accepted execution disposition=%v", response)
-			}
-			executionAfter, jobsAfter := read()
-			if executionBefore != executionAfter || jobsBefore != jobsAfter {
-				t.Fatalf("handoff altered independent Sandbox custody: execution=%v jobs=%v", executionBefore == executionAfter, jobsBefore == jobsAfter)
-			}
-		})
-	}
-}
-
 func TestPostgreSQLRuntimeHandoffOrdinaryInputCustody(t *testing.T) {
 	for _, rollback := range []bool{false, true} {
 		t.Run(fmt.Sprintf("rollback_%t", rollback), func(t *testing.T) {

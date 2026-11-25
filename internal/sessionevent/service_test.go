@@ -2214,9 +2214,9 @@ func seedSessionEventSession(t *testing.T, db *sql.DB, workspaceID workspace.ID,
 		t.Fatalf("seed environment: %v", err)
 	}
 	if _, err := db.ExecContext(ctx,
-		`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, environment_id, created_at, updated_at)
-		 VALUES ($1, $2, $3, 'session', 'idle', 'active', $4, 1, $5, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		string(workspaceID), sessionID, threadID, agentID, environmentID); err != nil {
+		`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at)
+		 VALUES ($1, $2, $3, 'session', 'idle', 'active', $4, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		string(workspaceID), sessionID, threadID, agentID); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
 	if _, err := db.ExecContext(ctx,

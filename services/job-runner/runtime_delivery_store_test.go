@@ -1948,11 +1948,15 @@ func newMachineMessageFixture(t *testing.T, sessionID string) *machineMessageFix
 		candidate: enginekubernetes.BindingCandidate{Namespace: "tetral-agent-runtime", PodName: "runtime-pod-0", PodUID: "pod_" + sessionID, PodIP: "10.0.0.10"},
 		clock:     time.Now().UTC().Add(-time.Hour)}
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, f.mainID)
-	if _, err := admin.ExecContext(ctx, `INSERT INTO computers
-		(workspace_id,session_id,id,kind,environment_id,working_directory,networking,drive_exclude,association_state,execution_state)
-		VALUES ('default',$1,$2,'cloud',$3,'/workspace','{"type":"unrestricted"}','[{"drive_id":"drv_assets","paths":["/cache"]}]','attached','waiting')`,
-		sessionID, f.computerID, "env_"+sessionID); err != nil {
+	seeded, err := admin.ExecContext(ctx, `UPDATE computers
+		SET drive_exclude='[{"drive_id":"drv_assets","paths":["/cache"]}]', association_state='attached', execution_state='waiting', detached_at=NULL
+		WHERE workspace_id='default' AND session_id=$1 AND id=$2 AND kind='cloud' AND environment_id=$3`,
+		sessionID, f.computerID, "env_"+sessionID)
+	if err != nil {
 		t.Fatalf("seed cloud computer: %v", err)
+	}
+	if count, err := seeded.RowsAffected(); err != nil || count != 1 {
+		t.Fatalf("seed cloud computer: rows = %d, %v; want 1", count, err)
 	}
 	registerPlacementCandidateForTest(t, admin, f.candidate)
 	f.workloads = storagetest.OpenWorkloadDB(t, admin, "job_runner")

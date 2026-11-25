@@ -23,164 +23,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/memory"
 	"github.com/tetral-ai/tetral/internal/pathvalidation"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/storage"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
 // This file owns the Bridge tools protocol-family boundary.
-
-const (
-	sandboxToolExecuteMaxAttempts = 5
-)
-
-// AcceptSandboxExecution durably transfers one already-authored Tool Use to
-// Sandbox Service. The execution row and refs-only Queue job become visible
-// together, and the ACK returns immediately after that transaction commits.
-func (s *PostgreSQLBridgeAPIStore) AcceptSandboxExecution(ctx context.Context, request *bridgev1.AcceptSandboxExecutionRequest) (*bridgev1.AcceptSandboxExecutionResponse, error) {
-	lifecycle, policyErr := s.lifecyclePolicy()
-	if policyErr != nil {
-		return nil, policyErr
-	}
-	ctx, cancelAdmission := context.WithTimeout(ctx, lifecycle.AdmissionTimeout)
-	defer cancelAdmission()
-	if err := validateDurableToolTarget(request.GetScope(), request.GetToolUseEventId()); err != nil {
-		return nil, err
-	}
-	created := false
-	if err := s.withScopeTx(ctx, request.GetScope(), "agentruntimebridge.accept_sandbox_execution", func(tx *dbconnect.Tx) error {
-		if err := verifyRuntimeReceiptScopeTx(ctx, tx, request.GetScope()); err != nil {
-			return err
-		}
-		if err := lockSandboxExecutionThreadTx(ctx, tx, request.GetScope()); err != nil {
-			return err
-		}
-		if _, settled, err := runtimecontrol.ToolResultForToolUseExistsTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), "agent.tool_use", request.GetToolUseEventId()); err != nil {
-			return err
-		} else if settled {
-			return status.Error(codes.FailedPrecondition, "sandbox tool use is already settled")
-		}
-		tool, err := runtimecontrol.LoadDurableToolExecutionTx(ctx, tx, request.GetScope(), request.GetToolUseEventId(), "agent.tool_use", true)
-		if err != nil {
-			return err
-		}
-		if existing, ok, err := readRuntimeToolResultTx(ctx, tx, request.GetScope(), request.GetToolUseEventId()); err != nil {
-			return err
-		} else if ok {
-			if !sandboxExecutionIdentityMatches(existing, tool) {
-				return status.Error(codes.AlreadyExists, "tool use id conflicts with existing result")
-			}
-			if existing.ExecutionState.String == "consumed" {
-				return status.Error(codes.FailedPrecondition, "sandbox tool result is already consumed")
-			}
-			return nil
-		}
-		if err := requireRuntimeProcessCurrentTx(ctx, tx, request.GetScope()); err != nil {
-			return err
-		}
-		if err := runtimecontrol.RequireThreadMutationAllowedTx(ctx, tx, request.GetScope()); err != nil {
-			return err
-		}
-		if err := rejectSandboxExecutionAfterReleaseFenceTx(ctx, tx, request.GetScope()); err != nil {
-			return err
-		}
-		if err := lockExecutableSandboxToolRouteTx(ctx, tx, request.GetScope(), request.GetToolUseEventId()); err != nil {
-			return err
-		}
-		now := s.now()
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO session_runtime_tool_results (
-				workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-				normalized_input_hash, tool_name, input_json, ack_status, result_json,
-				model_tool_call_id, execution_state, execution_attempt_generation,
-				background_task_started, created_at, updated_at
-			) VALUES ($1, $2, $3, $4, 'sandbox_tool', $5, $6, $7, 'committed', NULL,
-				$8, 'pending', 1, FALSE, $9, $9)`,
-			request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(),
-			request.GetScope().GetSessionThreadId(), request.GetToolUseEventId(),
-			tool.NormalizedInputHash, tool.ToolName, tool.InputJSON,
-			tool.ModelToolCallID, now,
-		); err != nil {
-			return err
-		}
-		payload, err := runtimecontrol.MarshalJSON(map[string]string{
-			"workspace_id": request.GetScope().GetWorkspaceId(), "session_id": request.GetScope().GetSessionId(),
-			"session_thread_id": request.GetScope().GetSessionThreadId(), "tool_use_event_id": request.GetToolUseEventId(),
-		})
-		if err != nil {
-			return err
-		}
-		workspaceID := workspace.ID(request.GetScope().GetWorkspaceId())
-		if _, err := queue.EnqueueTx(ctx, tx, queue.EnqueueRequest{
-			ID: queue.NewJobID(), WorkspaceID: workspaceID, Kind: queue.KindSandboxToolExecute,
-			PartitionKey:   queue.FormatSandboxExecutionPartitionKey(workspaceID, request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), request.GetToolUseEventId()),
-			DedupeKey:      queue.FormatSandboxToolExecuteDedupeKey(workspaceID, request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), request.GetToolUseEventId(), 1),
-			PayloadVersion: 1, PayloadJSON: []byte(payload), MaxAttempts: sandboxToolExecuteMaxAttempts, Now: now,
-		}); err != nil {
-			return err
-		}
-		created = true
-		return nil
-	}); err != nil {
-		if runtimecontrol.IsConversationMutationStaleError(err) {
-			return &bridgev1.AcceptSandboxExecutionResponse{Outcome: &bridgev1.AcceptSandboxExecutionResponse_Stale{Stale: &bridgev1.SandboxExecutionStale{}}}, nil
-		}
-		return nil, bridgeContextError(ctx, err)
-	}
-	if created {
-		return &bridgev1.AcceptSandboxExecutionResponse{Outcome: &bridgev1.AcceptSandboxExecutionResponse_Committed{Committed: &bridgev1.SandboxExecutionCommitted{}}}, nil
-	}
-	return &bridgev1.AcceptSandboxExecutionResponse{Outcome: &bridgev1.AcceptSandboxExecutionResponse_Duplicate{Duplicate: &bridgev1.SandboxExecutionDuplicate{}}}, nil
-}
-
-func rejectSandboxExecutionAfterReleaseFenceTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
-	var releaseRequested bool
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (
-			SELECT 1 FROM session_sandbox_bindings
-			 WHERE workspace_id = $1 AND session_id = $2 AND release_requested_at IS NOT NULL
-		)`,
-		scope.GetWorkspaceId(), scope.GetSessionId(),
-	).Scan(&releaseRequested); err != nil {
-		return err
-	}
-	if releaseRequested {
-		return status.Error(codes.FailedPrecondition, "sandbox release is already requested")
-	}
-	return nil
-}
-
-// AwaitSandboxExecution reads one accepted execution until Sandbox Service
-// settles it. It never creates an execution row or Queue job.
-func (s *PostgreSQLBridgeAPIStore) AwaitSandboxExecution(ctx context.Context, request *bridgev1.AwaitSandboxExecutionRequest) (response *bridgev1.AwaitSandboxExecutionResponse, err error) {
-	defer func() { err = bridgeContextError(ctx, err) }()
-	if err := validateDurableToolTarget(request.GetScope(), request.GetToolUseEventId()); err != nil {
-		return nil, err
-	}
-	if err := s.withScopeReadOnlyTx(ctx, request.GetScope(), "agentruntimebridge.await_sandbox_execution", func(tx *dbconnect.Tx) error {
-		return verifyRuntimeReceiptScopeReadOnlyTx(ctx, tx, request.GetScope())
-	}); err != nil {
-		if runtimecontrol.IsScopeSupersededError(err) {
-			return &bridgev1.AwaitSandboxExecutionResponse{Outcome: &bridgev1.AwaitSandboxExecutionResponse_Stale{Stale: &bridgev1.SandboxExecutionAwaitStale{}}}, nil
-		}
-		return nil, err
-	}
-	terminal, err := s.waitForSandboxExecutionResult(ctx, request)
-	if err != nil {
-		if runtimecontrol.IsScopeSupersededError(err) {
-			return &bridgev1.AwaitSandboxExecutionResponse{Outcome: &bridgev1.AwaitSandboxExecutionResponse_Stale{Stale: &bridgev1.SandboxExecutionAwaitStale{}}}, nil
-		}
-		return nil, err
-	}
-	return &bridgev1.AwaitSandboxExecutionResponse{
-		Outcome: &bridgev1.AwaitSandboxExecutionResponse_Completed{Completed: &bridgev1.SandboxExecutionCompleted{
-			ResultJson: terminal.ResultJSON,
-			TaskId:     terminal.TaskID.String,
-		}},
-	}, nil
-}
 
 func validateDurableToolTarget(scope *bridgev1.RuntimeScope, toolUseEventID string) error {
 	if err := validateRuntimeScope(scope); err != nil {
@@ -265,17 +113,6 @@ func lockExecutableToolRouteTx(
 	return nil
 }
 
-// lockExecutableSandboxToolRouteTx binds Sandbox admission to the capability
-// declared by Runtime for this exact Tool route.
-func lockExecutableSandboxToolRouteTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-	toolUseEventID string,
-) error {
-	return lockExecutableToolRouteTx(ctx, tx, scope, toolUseEventID, "sandbox_execute")
-}
-
 // AuthorizeWebToolExecution is the final durable first-effect gate before
 // Runtime dispatches an exact Web Tool identity to Web Connector. Web input
 // remains owned and validated by Runtime and Web Connector.
@@ -340,90 +177,9 @@ func lockSettleableToolRouteTx(
 	return nil
 }
 
-func sandboxExecutionIdentityMatches(existing runtimeToolResult, tool runtimecontrol.DurableToolExecution) bool {
-	return existing.ToolKind == bridgeToolKindSandbox && existing.NormalizedInputHash == tool.NormalizedInputHash &&
-		existing.ToolName == tool.ToolName && existing.InputJSON == tool.InputJSON &&
-		existing.ModelToolCallID.Valid && existing.ModelToolCallID.String == tool.ModelToolCallID
-}
-
-// waitForSandboxExecutionResult blocks on the durable execution row. The
-// waiter registers on the process-local result hub and acquires its wake
-// snapshot before the first verification read, so a terminal transition that
-// commits during a read — or between the read and blocking — always advances
-// the generation and forces an immediate re-read. PostgreSQL is the only
-// result authority; notification and reconnect catch-up hints schedule re-reads.
-func (s *PostgreSQLBridgeAPIStore) waitForSandboxExecutionResult(ctx context.Context, request *bridgev1.AwaitSandboxExecutionRequest) (runtimeToolResult, error) {
-	lifecycle, policyErr := s.lifecyclePolicy()
-	if policyErr != nil {
-		return runtimeToolResult{}, policyErr
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, lifecycle.SandboxResultWait)
-	defer cancel()
-	resultHub := s.executionResultWake()
-	resultKey := executionResultKey(request.GetScope(), request.GetToolUseEventId())
-	wake := resultHub.register(resultKey)
-	defer resultHub.unregister(resultKey)
-	for {
-		snapshot := wake.Snapshot()
-		var stored runtimeToolResult
-		var tool runtimecontrol.DurableToolExecution
-		var found bool
-		err := s.Client.WithWorkspaceReadOnlyTx(waitCtx, request.GetScope().GetWorkspaceId(), "agentruntimebridge.wait_sandbox_tool", func(tx *dbconnect.Tx) error {
-			var err error
-			tool, err = runtimecontrol.LoadDurableToolExecutionTx(waitCtx, tx, request.GetScope(), request.GetToolUseEventId(), "agent.tool_use", false)
-			if err != nil {
-				return err
-			}
-			stored, found, err = readRuntimeToolReceiptReadOnlyTx(waitCtx, tx, request.GetScope(), request.GetToolUseEventId())
-			return err
-		})
-		if err != nil {
-			if waitCtx.Err() != nil {
-				return runtimeToolResult{}, status.FromContextError(waitCtx.Err()).Err()
-			}
-			return runtimeToolResult{}, err
-		}
-		if !found || !sandboxExecutionIdentityMatches(stored, tool) {
-			return runtimeToolResult{}, status.Error(codes.FailedPrecondition, "sandbox tool execution identity changed while waiting")
-		}
-		if stored.ExecutionState.Valid && stored.ExecutionState.String == "terminal_unconsumed" {
-			if stored.ResultJSON == "" || !json.Valid([]byte(stored.ResultJSON)) {
-				return runtimeToolResult{}, status.Error(codes.FailedPrecondition, "sandbox tool execution result is invalid")
-			}
-			return stored, nil
-		}
-		if stored.ExecutionState.Valid && stored.ExecutionState.String == "consumed" {
-			return runtimeToolResult{}, status.Error(codes.FailedPrecondition, "sandbox tool result is already consumed")
-		}
-		if err := wake.WaitForWake(waitCtx, snapshot); err != nil {
-			return runtimeToolResult{}, status.FromContextError(waitCtx.Err()).Err()
-		}
-	}
-}
-
-// RunMemory is commit-then-project. The mutation and, when a live Sandbox is
-// currently bound, its projection job commit atomically. Bridge never calls a
-// Sandbox provider; it waits on the durable projection state written by the
-// Sandbox worker.
-//
-//	phase 1  (withScopeTx here): scope-verify, idempotency read, applyMemoryToolTx,
-//	         compute the refresh plan, and insert the tool result with
-//	         memory_projection_state = pending (non-empty plan) or NULL (empty).
-//	         On replay of a row already at pending, the mutation is SKIPPED (it is
-//	         already committed) and control drops straight into phase 2.
-//	phase 2  (completePendingMemoryProjection): runs with no open transaction and
-//	         waits for Sandbox Service to settle the durable projection row. A
-//	         disconnect leaves the row pending for the Runtime's normal replay.
-//
-// INVARIANTS:
-//   - The Queue job carries only durable identities. Sandbox Service derives the
-//     current committed heads and provider target after leasing the job.
-//   - Scope is deliberately narrow: RunMemory refreshes ONLY the mutating session's
-//     own bound sandbox projection. Other sessions that attach the same store are
-//     not fanned out and see the change only at their own next materialization
-//     (cold return); this package must not grow a cross-session fan-out.
+// RunMemory commits the memory mutation and its tool result in one
+// transaction and returns.
 func (s *PostgreSQLBridgeAPIStore) RunMemory(ctx context.Context, request *bridgev1.RunMemoryRequest) (*bridgev1.RunMemoryResponse, error) {
-	waitParent := ctx
 	lifecycle, policyErr := s.lifecyclePolicy()
 	if policyErr != nil {
 		return nil, policyErr
@@ -435,7 +191,6 @@ func (s *PostgreSQLBridgeAPIStore) RunMemory(ctx context.Context, request *bridg
 	}
 	now := s.now()
 	var response *bridgev1.RunMemoryResponse
-	phaseTwoDuplicate := false
 	if err := s.withScopeTx(ctx, request.GetScope(), "agentruntimebridge.execute_memory", func(tx *dbconnect.Tx) error {
 		if err := verifyRuntimeReceiptScopeTx(ctx, tx, request.GetScope()); err != nil {
 			return err
@@ -454,10 +209,6 @@ func (s *PostgreSQLBridgeAPIStore) RunMemory(ctx context.Context, request *bridg
 			if existing.ToolKind != bridgeToolKindMemory || existing.NormalizedInputHash != tool.NormalizedInputHash {
 				return status.Error(codes.AlreadyExists, "memory tool use id conflicts with existing result")
 			}
-			if existing.MemoryProjectionState.Valid && existing.MemoryProjectionState.String == memoryProjectionStatePending {
-				phaseTwoDuplicate = true
-				return nil
-			}
 			response = duplicateMemoryRunResponse(existing.ResultJSON)
 			return nil
 		}
@@ -474,61 +225,17 @@ func (s *PostgreSQLBridgeAPIStore) RunMemory(ctx context.Context, request *bridg
 		if err != nil {
 			return err
 		}
-		var projectionState sql.NullString
-		if len(memoryProjectionPlanPaths(tool.InputJSON, resultJSON)) > 0 {
-			storeID, bindingResultJSON, err := resolveWritableMemoryStoreTx(ctx, tx, request.GetScope())
-			if err != nil {
-				return err
-			}
-			if bindingResultJSON != "" {
-				return status.Error(codes.FailedPrecondition, "writable memory store binding changed during mutation")
-			}
-			var providerResourceID sql.NullString
-			if err := tx.QueryRow(ctx,
-				`SELECT provider_resource_id
-				   FROM session_sandbox_bindings
-				  WHERE workspace_id = $1 AND session_id = $2 AND release_requested_at IS NULL`,
-				request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(),
-			).Scan(&providerResourceID); err != nil && !dbconnect.IsNoRows(err) {
-				return err
-			}
-			if providerResourceID.Valid && providerResourceID.String != "" {
-				projectionState = sql.NullString{String: memoryProjectionStatePending, Valid: true}
-				payload, err := runtimecontrol.MarshalJSON(map[string]string{
-					"workspace_id": request.GetScope().GetWorkspaceId(), "session_id": request.GetScope().GetSessionId(),
-					"memory_store_id": storeID, "memory_write_id": request.GetToolUseEventId(),
-				})
-				if err != nil {
-					return err
-				}
-				workspaceID := workspace.ID(request.GetScope().GetWorkspaceId())
-				if _, err := queue.EnqueueTx(ctx, tx, queue.EnqueueRequest{
-					ID: queue.NewJobID(), WorkspaceID: workspaceID, Kind: queue.KindSandboxMemoryProjection,
-					PartitionKey:   queue.FormatSandboxMemoryPartitionKey(workspaceID, storeID),
-					DedupeKey:      queue.FormatSandboxMemoryProjectionDedupeKey(workspaceID, storeID, request.GetToolUseEventId()),
-					PayloadVersion: 1, PayloadJSON: []byte(payload), MaxAttempts: queue.SandboxMemoryProjectionMaxAttempts, Now: now,
-				}); err != nil {
-					return err
-				}
-			} else {
-				projectionState = sql.NullString{String: memoryProjectionStateSkippedCold, Valid: true}
-			}
-		}
 		if err := insertRuntimeToolResultTx(ctx, tx, request.GetScope(), runtimeToolResultInsert{
-			ToolUseEventID:        request.GetToolUseEventId(),
-			ToolKind:              bridgeToolKindMemory,
-			NormalizedInputHash:   tool.NormalizedInputHash,
-			ToolName:              "memory",
-			InputJSON:             tool.InputJSON,
-			AckStatus:             runtimecontrol.AckCommitted,
-			ResultJSON:            resultJSON,
-			MemoryProjectionState: projectionState,
-			Now:                   now,
+			ToolUseEventID:      request.GetToolUseEventId(),
+			ToolKind:            bridgeToolKindMemory,
+			NormalizedInputHash: tool.NormalizedInputHash,
+			ToolName:            "memory",
+			InputJSON:           tool.InputJSON,
+			AckStatus:           runtimecontrol.AckCommitted,
+			ResultJSON:          resultJSON,
+			Now:                 now,
 		}); err != nil {
 			return err
-		}
-		if projectionState.Valid && projectionState.String == memoryProjectionStatePending {
-			return nil
 		}
 		response = committedMemoryRunResponse(resultJSON)
 		return nil
@@ -537,14 +244,6 @@ func (s *PostgreSQLBridgeAPIStore) RunMemory(ctx context.Context, request *bridg
 			return &bridgev1.RunMemoryResponse{Outcome: &bridgev1.RunMemoryResponse_Stale{Stale: &bridgev1.MemoryRunStale{}}}, nil
 		}
 		return nil, bridgeContextError(ctx, err)
-	}
-	cancelAdmission()
-	if response == nil {
-		response, err := s.completePendingMemoryProjection(waitParent, request, phaseTwoDuplicate)
-		if runtimecontrol.IsScopeSupersededError(err) {
-			return &bridgev1.RunMemoryResponse{Outcome: &bridgev1.RunMemoryResponse_Stale{Stale: &bridgev1.MemoryRunStale{}}}, nil
-		}
-		return response, err
 	}
 	return response, nil
 }
@@ -777,66 +476,6 @@ func internalToolRepairKey(modelRequestID string, modelToolCallID string, toolNa
 	return "internal_invalid_tool_" + hex.EncodeToString(hash.Sum(nil))
 }
 
-func (s *PostgreSQLBridgeAPIStore) completePendingMemoryProjection(ctx context.Context, request *bridgev1.RunMemoryRequest, duplicate bool) (response *bridgev1.RunMemoryResponse, err error) {
-	lifecycle, policyErr := s.lifecyclePolicy()
-	if policyErr != nil {
-		return nil, policyErr
-	}
-	ctx, cancel := context.WithTimeout(ctx, lifecycle.MemoryProjectionWait)
-	defer cancel()
-	defer func() { err = bridgeContextError(ctx, err) }()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		var response *bridgev1.RunMemoryResponse
-		if err := s.withScopeTx(ctx, request.GetScope(), "agentruntimebridge.await_memory_projection", func(tx *dbconnect.Tx) error {
-			if err := verifyRuntimeReceiptScopeReadOnlyTx(ctx, tx, request.GetScope()); err != nil {
-				return err
-			}
-			existing, ok, err := readRuntimeToolReceiptReadOnlyTx(ctx, tx, request.GetScope(), request.GetToolUseEventId())
-			if err != nil {
-				if runtimecontrol.IsScopeSupersededError(err) {
-					// Classify only the failed read: an intact scope retains the
-					// original missing-result error; no receipt is disclosed.
-					if scopeErr := verifyRuntimeReceiptScopeReadOnlyTx(ctx, tx, request.GetScope()); scopeErr != nil {
-						return scopeErr
-					}
-					return status.Error(codes.FailedPrecondition, "memory tool result is missing")
-				}
-				return err
-			}
-			if !ok {
-				return status.Error(codes.FailedPrecondition, "memory tool result is missing")
-			}
-			tool, err := runtimecontrol.LoadDurableToolExecutionTx(ctx, tx, request.GetScope(), request.GetToolUseEventId(), "agent.tool_use", false)
-			if err != nil {
-				return err
-			}
-			if existing.ToolKind != bridgeToolKindMemory || existing.NormalizedInputHash != tool.NormalizedInputHash {
-				return status.Error(codes.AlreadyExists, "memory tool use id conflicts with existing result")
-			}
-			if !existing.MemoryProjectionState.Valid || existing.MemoryProjectionState.String != memoryProjectionStatePending {
-				if duplicate {
-					response = duplicateMemoryRunResponse(existing.ResultJSON)
-				} else {
-					response = committedMemoryRunResponse(existing.ResultJSON)
-				}
-			}
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-		if response != nil {
-			return response, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, status.FromContextError(ctx.Err()).Err()
-		case <-ticker.C:
-		}
-	}
-}
-
 type memoryToolInput struct {
 	Action       string  `json:"action"`
 	Path         string  `json:"path"`
@@ -846,125 +485,6 @@ type memoryToolInput struct {
 	NewText      *string `json:"new_text"`
 	ReplaceAll   *bool   `json:"replace_all"`
 	ExpectedText *string `json:"expected_text"`
-}
-
-type memoryToolResultShape struct {
-	Status          string                     `json:"status"`
-	Action          string                     `json:"action"`
-	Path            string                     `json:"path"`
-	NewPath         string                     `json:"new_path"`
-	ErrorCode       string                     `json:"error_code"`
-	Conflicts       []activeMemoryPathConflict `json:"conflicts"`
-	RereadRequired  bool                       `json:"reread_required"`
-	ProjectionReady bool                       `json:"projection_refreshed"`
-}
-
-// memoryProjectionPlanPaths derives the refresh plan (the paths to re-sync) per
-// action and outcome:
-//
-//	action / outcome                          plan
-//	create | replace | delete (completed)     path
-//	rename (completed)                         path AND new_path
-//	stale tool_error (old_text_not_found,      every path referenced by the request
-//	  old_text_not_unique, expected_text_        — pushing current truth is what makes
-//	  mismatch, not_found)                       the model's mandated re-read see fresh state
-//	stale tool_error (path_exists)             referenced paths PLUS every conflicting
-//	                                             durable head from the conflict check
-//	                                             (a conflicting head need not be
-//	                                             request-referenced)
-//	validation / binding tool_error            empty — nothing was learned about
-//	                                             divergence
-//
-// The two non-obvious rows: path_exists pulls in conflicting heads that the
-// request never named, and stale errors push truth precisely so the re-read
-// observes fresh state.
-func memoryProjectionPlanPaths(inputJSON string, resultJSON string) []string {
-	var result memoryToolResultShape
-	if err := json.Unmarshal([]byte(resultJSON), &result); err != nil {
-		return nil
-	}
-	switch result.Status {
-	case "completed":
-		return memoryCompletedProjectionPaths(result)
-	case "tool_error":
-		if !isMemoryStaleErrorCode(result.ErrorCode) {
-			return nil
-		}
-		var input memoryToolInput
-		if err := json.Unmarshal([]byte(inputJSON), &input); err != nil {
-			return nil
-		}
-		paths := memoryReferencedProjectionPaths(input.Action, input)
-		if result.ErrorCode == "path_exists" {
-			for _, conflict := range result.Conflicts {
-				paths = append(paths, conflict.Path)
-			}
-		}
-		return compactMemoryProjectionPaths(paths...)
-	default:
-		return nil
-	}
-}
-
-func memoryCompletedProjectionPaths(result memoryToolResultShape) []string {
-	switch result.Action {
-	case "create", "replace", "delete":
-		return compactMemoryProjectionPaths(memoryProjectionPathFromResult(result.Path))
-	case "rename":
-		return compactMemoryProjectionPaths(memoryProjectionPathFromResult(result.Path), memoryProjectionPathFromResult(result.NewPath))
-	default:
-		return nil
-	}
-}
-
-func memoryReferencedProjectionPaths(action string, input memoryToolInput) []string {
-	switch action {
-	case "create", "replace", "delete":
-		return compactMemoryProjectionPaths(memoryProjectionPathFromInput(input.Path))
-	case "rename":
-		return compactMemoryProjectionPaths(memoryProjectionPathFromInput(input.Path), memoryProjectionPathFromInput(input.NewPath))
-	default:
-		return nil
-	}
-}
-
-func memoryProjectionPathFromResult(relative string) string {
-	if err := validateMemoryToolRelativePath(relative); err != nil {
-		return ""
-	}
-	return "/" + relative
-}
-
-func memoryProjectionPathFromInput(relative string) string {
-	if err := validateMemoryToolRelativePath(relative); err != nil {
-		return ""
-	}
-	return "/" + relative
-}
-
-func compactMemoryProjectionPaths(paths ...string) []string {
-	seen := map[string]struct{}{}
-	out := make([]string, 0, len(paths))
-	for _, pathValue := range paths {
-		if pathValue == "" {
-			continue
-		}
-		if _, ok := seen[pathValue]; ok {
-			continue
-		}
-		seen[pathValue] = struct{}{}
-		out = append(out, pathValue)
-	}
-	return out
-}
-
-func isMemoryStaleErrorCode(errorCode string) bool {
-	switch errorCode {
-	case "old_text_not_found", "old_text_not_unique", "expected_text_mismatch", "path_exists", "not_found":
-		return true
-	default:
-		return false
-	}
 }
 
 func applyMemoryToolTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, requestedOperation string, inputJSON string) (string, error) {

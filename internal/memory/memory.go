@@ -247,15 +247,12 @@ type MemoryVersionListResult struct {
 // take the store id from the request, and runtime tool writes resolve it from
 // the session's single read_write memory-store binding. A session with no
 // writable binding is rejected (memory_store_not_configured); one with more than
-// one is rejected as ambiguous (memory_store_ambiguous). The store is projected
-// read-only into the sandbox at /mnt/memory, so that runtime projection path is
-// not a writable memory path: ValidatePath rejects memory paths under
-// /mnt/memory, and memories change only through the store id, never by writing
-// files under the projection.
+// one is rejected as ambiguous (memory_store_ambiguous). ValidatePath rejects
+// memory paths under /mnt/memory, and memories change only through the store
+// id.
 //
 // UPDATE-WITH: internal/memory/path.go (ValidatePath /mnt/memory rejection);
-// services/bridge/bridge_api_tools.go (resolveWritableMemoryStoreTx);
-// internal/sandbox/driver (read-only /mnt/memory projection).
+// services/bridge/bridge_api_tools.go (resolveWritableMemoryStoreTx).
 type Memory struct {
 	ID               string  `json:"id"`
 	Type             string  `json:"type"`

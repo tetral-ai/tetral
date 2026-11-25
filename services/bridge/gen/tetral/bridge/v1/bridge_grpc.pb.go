@@ -43,15 +43,10 @@ const (
 	AgentRuntimeBridgeService_CloseChildControl_FullMethodName             = "/tetral.bridge.v1.AgentRuntimeBridgeService/CloseChildControl"
 	AgentRuntimeBridgeService_CloseApprovalReviewer_FullMethodName         = "/tetral.bridge.v1.AgentRuntimeBridgeService/CloseApprovalReviewer"
 	AgentRuntimeBridgeService_MarkChildThreadActive_FullMethodName         = "/tetral.bridge.v1.AgentRuntimeBridgeService/MarkChildThreadActive"
-	AgentRuntimeBridgeService_AcceptSandboxExecution_FullMethodName        = "/tetral.bridge.v1.AgentRuntimeBridgeService/AcceptSandboxExecution"
-	AgentRuntimeBridgeService_AwaitSandboxExecution_FullMethodName         = "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitSandboxExecution"
 	AgentRuntimeBridgeService_AdmitToolCall_FullMethodName                 = "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitToolCall"
 	AgentRuntimeBridgeService_AdmitToolControl_FullMethodName              = "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitToolControl"
 	AgentRuntimeBridgeService_CancelToolCall_FullMethodName                = "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelToolCall"
 	AgentRuntimeBridgeService_AwaitToolCall_FullMethodName                 = "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall"
-	AgentRuntimeBridgeService_ReadCommandResult_FullMethodName             = "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadCommandResult"
-	AgentRuntimeBridgeService_SendCommandInput_FullMethodName              = "/tetral.bridge.v1.AgentRuntimeBridgeService/SendCommandInput"
-	AgentRuntimeBridgeService_CancelCommand_FullMethodName                 = "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelCommand"
 	AgentRuntimeBridgeService_AuthorizeWebToolExecution_FullMethodName     = "/tetral.bridge.v1.AgentRuntimeBridgeService/AuthorizeWebToolExecution"
 	AgentRuntimeBridgeService_RunMemory_FullMethodName                     = "/tetral.bridge.v1.AgentRuntimeBridgeService/RunMemory"
 	AgentRuntimeBridgeService_ResolveTransientAttachment_FullMethodName    = "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveTransientAttachment"
@@ -94,15 +89,10 @@ type AgentRuntimeBridgeServiceClient interface {
 	CloseChildControl(ctx context.Context, in *CloseChildControlRequest, opts ...grpc.CallOption) (*CloseChildControlResponse, error)
 	CloseApprovalReviewer(ctx context.Context, in *CloseApprovalReviewerRequest, opts ...grpc.CallOption) (*CloseApprovalReviewerResponse, error)
 	MarkChildThreadActive(ctx context.Context, in *MarkChildThreadActiveRequest, opts ...grpc.CallOption) (*MarkChildThreadActiveResponse, error)
-	AcceptSandboxExecution(ctx context.Context, in *AcceptSandboxExecutionRequest, opts ...grpc.CallOption) (*AcceptSandboxExecutionResponse, error)
-	AwaitSandboxExecution(ctx context.Context, in *AwaitSandboxExecutionRequest, opts ...grpc.CallOption) (*AwaitSandboxExecutionResponse, error)
 	AdmitToolCall(ctx context.Context, in *AdmitToolCallRequest, opts ...grpc.CallOption) (*AdmitToolCallResponse, error)
 	AdmitToolControl(ctx context.Context, in *AdmitToolControlRequest, opts ...grpc.CallOption) (*AdmitToolControlResponse, error)
 	CancelToolCall(ctx context.Context, in *CancelToolCallRequest, opts ...grpc.CallOption) (*CancelToolCallResponse, error)
 	AwaitToolCall(ctx context.Context, in *AwaitToolCallRequest, opts ...grpc.CallOption) (*AwaitToolCallResponse, error)
-	ReadCommandResult(ctx context.Context, in *ReadCommandResultRequest, opts ...grpc.CallOption) (*ReadCommandResultResponse, error)
-	SendCommandInput(ctx context.Context, in *SendCommandInputRequest, opts ...grpc.CallOption) (*SendCommandInputResponse, error)
-	CancelCommand(ctx context.Context, in *CancelCommandRequest, opts ...grpc.CallOption) (*CancelCommandResponse, error)
 	AuthorizeWebToolExecution(ctx context.Context, in *AuthorizeWebToolExecutionRequest, opts ...grpc.CallOption) (*AuthorizeWebToolExecutionResponse, error)
 	RunMemory(ctx context.Context, in *RunMemoryRequest, opts ...grpc.CallOption) (*RunMemoryResponse, error)
 	ResolveTransientAttachment(ctx context.Context, in *ResolveTransientAttachmentRequest, opts ...grpc.CallOption) (*ResolveTransientAttachmentResponse, error)
@@ -365,26 +355,6 @@ func (c *agentRuntimeBridgeServiceClient) MarkChildThreadActive(ctx context.Cont
 	return out, nil
 }
 
-func (c *agentRuntimeBridgeServiceClient) AcceptSandboxExecution(ctx context.Context, in *AcceptSandboxExecutionRequest, opts ...grpc.CallOption) (*AcceptSandboxExecutionResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(AcceptSandboxExecutionResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_AcceptSandboxExecution_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *agentRuntimeBridgeServiceClient) AwaitSandboxExecution(ctx context.Context, in *AwaitSandboxExecutionRequest, opts ...grpc.CallOption) (*AwaitSandboxExecutionResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(AwaitSandboxExecutionResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_AwaitSandboxExecution_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *agentRuntimeBridgeServiceClient) AdmitToolCall(ctx context.Context, in *AdmitToolCallRequest, opts ...grpc.CallOption) (*AdmitToolCallResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AdmitToolCallResponse)
@@ -419,36 +389,6 @@ func (c *agentRuntimeBridgeServiceClient) AwaitToolCall(ctx context.Context, in 
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AwaitToolCallResponse)
 	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_AwaitToolCall_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *agentRuntimeBridgeServiceClient) ReadCommandResult(ctx context.Context, in *ReadCommandResultRequest, opts ...grpc.CallOption) (*ReadCommandResultResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ReadCommandResultResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_ReadCommandResult_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *agentRuntimeBridgeServiceClient) SendCommandInput(ctx context.Context, in *SendCommandInputRequest, opts ...grpc.CallOption) (*SendCommandInputResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(SendCommandInputResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_SendCommandInput_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *agentRuntimeBridgeServiceClient) CancelCommand(ctx context.Context, in *CancelCommandRequest, opts ...grpc.CallOption) (*CancelCommandResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(CancelCommandResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_CancelCommand_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -603,15 +543,10 @@ type AgentRuntimeBridgeServiceServer interface {
 	CloseChildControl(context.Context, *CloseChildControlRequest) (*CloseChildControlResponse, error)
 	CloseApprovalReviewer(context.Context, *CloseApprovalReviewerRequest) (*CloseApprovalReviewerResponse, error)
 	MarkChildThreadActive(context.Context, *MarkChildThreadActiveRequest) (*MarkChildThreadActiveResponse, error)
-	AcceptSandboxExecution(context.Context, *AcceptSandboxExecutionRequest) (*AcceptSandboxExecutionResponse, error)
-	AwaitSandboxExecution(context.Context, *AwaitSandboxExecutionRequest) (*AwaitSandboxExecutionResponse, error)
 	AdmitToolCall(context.Context, *AdmitToolCallRequest) (*AdmitToolCallResponse, error)
 	AdmitToolControl(context.Context, *AdmitToolControlRequest) (*AdmitToolControlResponse, error)
 	CancelToolCall(context.Context, *CancelToolCallRequest) (*CancelToolCallResponse, error)
 	AwaitToolCall(context.Context, *AwaitToolCallRequest) (*AwaitToolCallResponse, error)
-	ReadCommandResult(context.Context, *ReadCommandResultRequest) (*ReadCommandResultResponse, error)
-	SendCommandInput(context.Context, *SendCommandInputRequest) (*SendCommandInputResponse, error)
-	CancelCommand(context.Context, *CancelCommandRequest) (*CancelCommandResponse, error)
 	AuthorizeWebToolExecution(context.Context, *AuthorizeWebToolExecutionRequest) (*AuthorizeWebToolExecutionResponse, error)
 	RunMemory(context.Context, *RunMemoryRequest) (*RunMemoryResponse, error)
 	ResolveTransientAttachment(context.Context, *ResolveTransientAttachmentRequest) (*ResolveTransientAttachmentResponse, error)
@@ -706,12 +641,6 @@ func (UnimplementedAgentRuntimeBridgeServiceServer) CloseApprovalReviewer(contex
 func (UnimplementedAgentRuntimeBridgeServiceServer) MarkChildThreadActive(context.Context, *MarkChildThreadActiveRequest) (*MarkChildThreadActiveResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method MarkChildThreadActive not implemented")
 }
-func (UnimplementedAgentRuntimeBridgeServiceServer) AcceptSandboxExecution(context.Context, *AcceptSandboxExecutionRequest) (*AcceptSandboxExecutionResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method AcceptSandboxExecution not implemented")
-}
-func (UnimplementedAgentRuntimeBridgeServiceServer) AwaitSandboxExecution(context.Context, *AwaitSandboxExecutionRequest) (*AwaitSandboxExecutionResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method AwaitSandboxExecution not implemented")
-}
 func (UnimplementedAgentRuntimeBridgeServiceServer) AdmitToolCall(context.Context, *AdmitToolCallRequest) (*AdmitToolCallResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AdmitToolCall not implemented")
 }
@@ -723,15 +652,6 @@ func (UnimplementedAgentRuntimeBridgeServiceServer) CancelToolCall(context.Conte
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) AwaitToolCall(context.Context, *AwaitToolCallRequest) (*AwaitToolCallResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AwaitToolCall not implemented")
-}
-func (UnimplementedAgentRuntimeBridgeServiceServer) ReadCommandResult(context.Context, *ReadCommandResultRequest) (*ReadCommandResultResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ReadCommandResult not implemented")
-}
-func (UnimplementedAgentRuntimeBridgeServiceServer) SendCommandInput(context.Context, *SendCommandInputRequest) (*SendCommandInputResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method SendCommandInput not implemented")
-}
-func (UnimplementedAgentRuntimeBridgeServiceServer) CancelCommand(context.Context, *CancelCommandRequest) (*CancelCommandResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method CancelCommand not implemented")
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) AuthorizeWebToolExecution(context.Context, *AuthorizeWebToolExecutionRequest) (*AuthorizeWebToolExecutionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AuthorizeWebToolExecution not implemented")
@@ -1223,42 +1143,6 @@ func _AgentRuntimeBridgeService_MarkChildThreadActive_Handler(srv interface{}, c
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimeBridgeService_AcceptSandboxExecution_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AcceptSandboxExecutionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentRuntimeBridgeServiceServer).AcceptSandboxExecution(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentRuntimeBridgeService_AcceptSandboxExecution_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimeBridgeServiceServer).AcceptSandboxExecution(ctx, req.(*AcceptSandboxExecutionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _AgentRuntimeBridgeService_AwaitSandboxExecution_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AwaitSandboxExecutionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentRuntimeBridgeServiceServer).AwaitSandboxExecution(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentRuntimeBridgeService_AwaitSandboxExecution_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimeBridgeServiceServer).AwaitSandboxExecution(ctx, req.(*AwaitSandboxExecutionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _AgentRuntimeBridgeService_AdmitToolCall_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AdmitToolCallRequest)
 	if err := dec(in); err != nil {
@@ -1327,60 +1211,6 @@ func _AgentRuntimeBridgeService_AwaitToolCall_Handler(srv interface{}, ctx conte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentRuntimeBridgeServiceServer).AwaitToolCall(ctx, req.(*AwaitToolCallRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _AgentRuntimeBridgeService_ReadCommandResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ReadCommandResultRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentRuntimeBridgeServiceServer).ReadCommandResult(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentRuntimeBridgeService_ReadCommandResult_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimeBridgeServiceServer).ReadCommandResult(ctx, req.(*ReadCommandResultRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _AgentRuntimeBridgeService_SendCommandInput_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SendCommandInputRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentRuntimeBridgeServiceServer).SendCommandInput(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentRuntimeBridgeService_SendCommandInput_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimeBridgeServiceServer).SendCommandInput(ctx, req.(*SendCommandInputRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _AgentRuntimeBridgeService_CancelCommand_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CancelCommandRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentRuntimeBridgeServiceServer).CancelCommand(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentRuntimeBridgeService_CancelCommand_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimeBridgeServiceServer).CancelCommand(ctx, req.(*CancelCommandRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1705,14 +1535,6 @@ var AgentRuntimeBridgeService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _AgentRuntimeBridgeService_MarkChildThreadActive_Handler,
 		},
 		{
-			MethodName: "AcceptSandboxExecution",
-			Handler:    _AgentRuntimeBridgeService_AcceptSandboxExecution_Handler,
-		},
-		{
-			MethodName: "AwaitSandboxExecution",
-			Handler:    _AgentRuntimeBridgeService_AwaitSandboxExecution_Handler,
-		},
-		{
 			MethodName: "AdmitToolCall",
 			Handler:    _AgentRuntimeBridgeService_AdmitToolCall_Handler,
 		},
@@ -1727,18 +1549,6 @@ var AgentRuntimeBridgeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AwaitToolCall",
 			Handler:    _AgentRuntimeBridgeService_AwaitToolCall_Handler,
-		},
-		{
-			MethodName: "ReadCommandResult",
-			Handler:    _AgentRuntimeBridgeService_ReadCommandResult_Handler,
-		},
-		{
-			MethodName: "SendCommandInput",
-			Handler:    _AgentRuntimeBridgeService_SendCommandInput_Handler,
-		},
-		{
-			MethodName: "CancelCommand",
-			Handler:    _AgentRuntimeBridgeService_CancelCommand_Handler,
 		},
 		{
 			MethodName: "AuthorizeWebToolExecution",

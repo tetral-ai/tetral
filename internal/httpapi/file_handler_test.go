@@ -1283,9 +1283,9 @@ func seedHTTPFileSession(t *testing.T, db *sql.DB, workspaceID workspace.ID, ses
 		t.Fatalf("seed environment: %v", err)
 	}
 	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO sessions (workspace_id, id, type, metadata_json, status, lifecycle_state, agent_id, agent_version, environment_id, vault_ids_json, created_at, updated_at)
-		 VALUES ($1, $2, 'session', '{}', 'idle', 'active', $3, 1, $4, '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		string(workspaceID), sessionID, agentID, environmentID); err != nil {
+		`INSERT INTO sessions (workspace_id, id, type, metadata_json, status, lifecycle_state, agent_id, agent_version, vault_ids_json, created_at, updated_at)
+		 VALUES ($1, $2, 'session', '{}', 'idle', 'active', $3, 1, '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		string(workspaceID), sessionID, agentID); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
 }

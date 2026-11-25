@@ -269,9 +269,6 @@ func (s *processQueueStore) ReclaimExpiredLeases(context.Context, queue.ReclaimE
 	s.hold()
 	return 0, nil
 }
-func (*processQueueStore) SweepSandboxTerminalJobs(context.Context, queue.SandboxTerminalSweepRequest) (int, error) {
-	return 0, nil
-}
 func (*processQueueStore) SweepEmptyPartitionCounters(context.Context, queue.EmptyPartitionCounterSweepRequest) (int, error) {
 	return 0, nil
 }

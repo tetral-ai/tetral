@@ -40,8 +40,7 @@ const (
 )
 
 // jobRunnerKindSQLList is the exact five-kind Job Runner allowlist. Runner
-// terminal retention repeats it in its indexes, candidate selection and DELETE,
-// so it never reaches Sandbox or Environment kinds.
+// terminal retention repeats it in its indexes, candidate selection and DELETE.
 const jobRunnerKindSQLList = `'runtime_input', 'runtime_recovery', 'runtime_config_update', 'cleanup_session', 'session_delete_cleanup'`
 
 func jobRunnerTerminalRetentionIndex(status, column string) string {

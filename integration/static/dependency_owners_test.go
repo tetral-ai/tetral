@@ -94,7 +94,7 @@ var dependencyOwners = []dependencyOwner{
 	{dependency: "github.com/aws/smithy-go", owners: []string{"internal/blob"}, testsToo: true},
 	{dependency: "golang.org/x/text/unicode/norm", owners: []string{"internal/pathvalidation"}, testsToo: true},
 	{dependency: "gopkg.in/yaml.v3", owners: []string{"internal/skill", "internal/drive/skillpackage", "internal/testinfra", "integration/transporttest"}},
-	{dependency: "github.com/pdfcpu/pdfcpu", owners: []string{"internal/sandbox/helper/internal/media", "internal/files/pdfcount"}},
+	{dependency: "github.com/pdfcpu/pdfcpu", owners: []string{"internal/files/pdfcount"}},
 	// The Envoy translator test builds one extension policy input.
 	{dependency: "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured", exact: true, owners: []string{"internal/kubernetes", "internal/internalgrpc/auth"},
 		testsToo: true, testOwners: []string{"integration/envoy-gateway-secret-helper"}},
@@ -120,12 +120,11 @@ var dependencyOwners = []dependencyOwner{
 }
 
 // The event stream reads the ledger and serves it. It imports no package
-// that writes events, queues jobs, or reaches a Runtime or a Sandbox.
+// that writes events, queues jobs, or reaches a Runtime.
 var eventStreamBoundary = []dependencyOwner{
 	{dependency: "github.com/tetral-ai/tetral/internal/sessionevent", exact: true},
 	{dependency: "github.com/tetral-ai/tetral/internal/queue"},
 	{dependency: "github.com/tetral-ai/tetral/internal/kubernetes"},
-	{dependency: "github.com/tetral-ai/tetral/internal/sandbox"},
 	{dependency: "github.com/tetral-ai/tetral/services/bridge"},
 	{dependency: "github.com/tetral-ai/tetral/services/job-runner"},
 }

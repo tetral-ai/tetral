@@ -7,25 +7,6 @@ import (
 	"time"
 )
 
-func lockPostgreSQLFinalizationFence(t *testing.T, db *sql.DB, query string, args ...any) (*sql.Tx, int) {
-	t.Helper()
-	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("begin finalization fence transaction: %v", err)
-	}
-	var lockedID string
-	if err := tx.QueryRowContext(context.Background(), query, args...).Scan(&lockedID); err != nil {
-		_ = tx.Rollback()
-		t.Fatalf("lock finalization fence row: %v", err)
-	}
-	var backendPID int
-	if err := tx.QueryRowContext(context.Background(), `SELECT pg_backend_pid()`).Scan(&backendPID); err != nil {
-		_ = tx.Rollback()
-		t.Fatalf("read finalization fence backend: %v", err)
-	}
-	return tx, backendPID
-}
-
 func waitForPostgreSQLLockWaiters(t *testing.T, db *sql.DB, blockerPID int, want int) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

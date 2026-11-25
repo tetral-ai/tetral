@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -893,25 +892,10 @@ func (s *PostgreSQLBridgeAPIStore) FinishIdle(ctx context.Context, request *brid
 		return nil, err
 	}
 	now := s.now()
-	capture, err := s.ensureFinishIdleOutputCapture(ctx, request, sourceKind, key, declarationDigest, now)
-	if err != nil {
-		if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
-			return &bridgev1.FinishIdleResponse{Outcome: &bridgev1.FinishIdleResponse_Stale{Stale: &bridgev1.FinishIdleStale{}}}, nil
-		}
-		return nil, err
-	}
-	capture, err = s.waitForFinishIdleOutputCapture(ctx, request.GetScope(), key, capture)
-	if err != nil {
-		if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
-			return &bridgev1.FinishIdleResponse{Outcome: &bridgev1.FinishIdleResponse_Stale{Stale: &bridgev1.FinishIdleStale{}}}, nil
-		}
-		return nil, err
-	}
 	var (
 		facts     finishIdleDurableFacts
 		duplicate bool
 	)
-	var adoptedCapture adoptedOutputCapture
 	err = s.withScopeTx(ctx, request.GetScope(), "agentruntimebridge.finish_idle", func(tx *dbconnect.Tx) error {
 		if err := runtimecontrol.LockRuntimeMutationSessionTx(
 			ctx,
@@ -972,10 +956,6 @@ func (s *PostgreSQLBridgeAPIStore) FinishIdle(ctx context.Context, request *brid
 			projectionEventType = "session.thread_status_idle"
 		}
 		visibility, sessionVisible := threadScope.PublicProjection(projectionEventType)
-		adoptedCapture, err = adoptFinishIdleOutputCaptureTx(ctx, tx, request.GetScope(), key, capture.Generation, now)
-		if err != nil {
-			return err
-		}
 		if idleStopReasonSettlesTurn(stopReasonJSON) {
 			if err := runtimecontrol.ResetTurnRetryCountersTx(ctx, tx, request.GetScope(), now); err != nil {
 				return err
@@ -1051,8 +1031,6 @@ func (s *PostgreSQLBridgeAPIStore) FinishIdle(ctx context.Context, request *brid
 	if err != nil {
 		return nil, err
 	}
-	logOutputCaptureSkips(s.Logger, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), adoptedCapture.Skipped)
-	logOutputCaptureScanRecords(s.Logger, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), adoptedCapture.ScanRecords)
 	observation, err := s.declarationApplicationObservation(ctx, request.GetScope())
 	if err != nil {
 		return nil, err
@@ -1077,42 +1055,6 @@ func (s *PostgreSQLBridgeAPIStore) FinishIdle(ctx context.Context, request *brid
 		return &bridgev1.FinishIdleResponse{Outcome: &bridgev1.FinishIdleResponse_Duplicate{Duplicate: &bridgev1.FinishIdleDuplicate{IdleEventId: facts.IdleEventID}}}, nil
 	}
 	return &bridgev1.FinishIdleResponse{Outcome: &bridgev1.FinishIdleResponse_Committed{Committed: &bridgev1.FinishIdleCommitted{IdleEventId: facts.IdleEventID}}}, nil
-}
-
-func logOutputCaptureSkips(logger *slog.Logger, workspaceID string, sessionID string, skipped []stagedOutputCaptureSkipped) {
-	if logger == nil {
-		return
-	}
-	for _, entry := range skipped {
-		logger.Info("bridge.output_capture.file_skipped",
-			slog.String("operation", "output_capture.finish_idle"),
-			slog.String("event.kind", "output_capture.file_skipped"),
-			slog.String("component", ServiceNameBridgeAPI),
-			slog.String("workspace.id", workspaceID),
-			slog.String("session.id", sessionID),
-			slog.String("output.path", entry.SourcePath),
-			slog.String("output.skip.reason", entry.Reason),
-			slog.Int64("output.size_bytes", entry.SizeBytes),
-		)
-	}
-}
-
-func logOutputCaptureScanRecords(logger *slog.Logger, workspaceID string, sessionID string, records []stagedOutputCaptureScanRecord) {
-	if logger == nil {
-		return
-	}
-	for _, record := range records {
-		logger.Info("bridge.output_capture.scan_record",
-			slog.String("operation", "output_capture.finish_idle"),
-			slog.String("event.kind", "output_capture.scan_record"),
-			slog.String("component", ServiceNameBridgeAPI),
-			slog.String("workspace.id", workspaceID),
-			slog.String("session.id", sessionID),
-			slog.String("output.parent_path", record.ParentPath),
-			slog.String("output.scan.reason", record.Reason),
-			slog.Int("output.scan.count", record.Count),
-		)
-	}
 }
 
 func (s *PostgreSQLBridgeAPIStore) CommitRuntimeTermination(ctx context.Context, request *bridgev1.CommitRuntimeTerminationRequest) (*bridgev1.CommitRuntimeTerminationResponse, error) {

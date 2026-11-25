@@ -2,8 +2,6 @@ package agentruntimebridge
 
 import (
 	"context"
-	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -1112,14 +1110,13 @@ func applyToolUseBookkeepingTx(
 	}
 }
 
-// applyToolResultBookkeepingTx resolves the route and consumes the Sandbox
-// execution of the Tool Use that the settled result references.
+// applyToolResultBookkeepingTx resolves the route of the Tool Use that the
+// settled result references.
 func applyToolResultBookkeepingTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
 	scope *bridgev1.RuntimeScope,
 	resultEventID string,
-	resultEventType string,
 	toolUseEventID string,
 	projection runtimecontrol.ToolProjection,
 	now time.Time,
@@ -1130,164 +1127,7 @@ func applyToolResultBookkeepingTx(
 	if projection.State != "completed" && projection.State != "error" && projection.State != "cancelled" {
 		return status.Error(codes.FailedPrecondition, "tool result declaration state is not terminal")
 	}
-	if err := runtimecontrol.ResolveSettledToolRouteTx(ctx, tx, scope, toolUseEventID, resultEventID, now); err != nil {
-		return err
-	}
-	if resultEventType == "agent.tool_result" {
-		return consumeSandboxExecutionTx(ctx, tx, scope, toolUseEventID, resultEventID, projection, now)
-	}
-	return nil
-}
-
-func consumeSandboxExecutionTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-	toolUseEventID string,
-	terminalEventID string,
-	projection runtimecontrol.ToolProjection,
-	now time.Time,
-) error {
-	var toolKind, toolName string
-	var modelToolCallID sql.NullString
-	var executionState, backgroundOperationState, resultJSON, resultDigest sql.NullString
-	err := tx.QueryRow(ctx,
-		`SELECT tool_kind, tool_name, model_tool_call_id, execution_state, background_operation_state, result_json, result_digest
-		   FROM session_runtime_tool_results
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND tool_use_event_id = $4
-		  FOR UPDATE`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID,
-	).Scan(&toolKind, &toolName, &modelToolCallID, &executionState, &backgroundOperationState, &resultJSON, &resultDigest)
-	if dbconnect.IsNoRows(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if toolKind == bridgeToolKindSandboxBackground {
-		if !backgroundOperationState.Valid || backgroundOperationState.String != "terminal" || !resultJSON.Valid || !json.Valid([]byte(resultJSON.String)) {
-			return status.Error(codes.FailedPrecondition, "sandbox background result is not ready for conversation settlement")
-		}
-		updated, err := tx.Exec(ctx,
-			`UPDATE session_runtime_tool_results
-			    SET result_json = NULL, consumed_by_terminal_event_id = $5,
-			        consumption_reason = 'conversation_tool_result', updated_at = $6
-			  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-			    AND tool_use_event_id = $4 AND tool_kind = 'sandbox_background'
-			    AND background_operation_state = 'terminal' AND result_json IS NOT NULL`,
-			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-			toolUseEventID, terminalEventID, now,
-		)
-		if err != nil {
-			return err
-		}
-		if !runtimecontrol.RowsAffected(updated) {
-			return status.Error(codes.FailedPrecondition, "sandbox background result consume failed")
-		}
-		return nil
-	}
-	if toolKind != bridgeToolKindSandbox {
-		return nil
-	}
-	if !modelToolCallID.Valid || modelToolCallID.String != projection.ModelToolCallID || toolName != projection.ToolName {
-		return status.Error(codes.FailedPrecondition, "sandbox tool result identity does not match its execution")
-	}
-	if !executionState.Valid || executionState.String != "terminal_unconsumed" || !resultJSON.Valid || !json.Valid([]byte(resultJSON.String)) {
-		return status.Error(codes.FailedPrecondition, "sandbox tool execution is not ready for conversation settlement")
-	}
-	if !resultDigest.Valid || !validSandboxResultDigest(resultDigest.String) {
-		return status.Error(codes.FailedPrecondition, "sandbox tool result digest is invalid")
-	}
-	attachmentRefs, err := sandboxExecutionAttachmentRefs(resultJSON.String)
-	if err != nil {
-		return err
-	}
-	for _, attachmentRef := range attachmentRefs {
-		updated, err := tx.Exec(ctx,
-			`UPDATE session_transient_attachments
-			    SET status = 'active', expires_at = $6, updated_at = $5
-			  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-			    AND source_tool_use_event_id = $4 AND attachment_ref = $7
-			    AND status = 'staged'`,
-			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-			toolUseEventID, now, now.Add(defaultTransientAttachmentTTL), attachmentRef,
-		)
-		if err != nil {
-			return err
-		}
-		if !runtimecontrol.RowsAffected(updated) {
-			return status.Error(codes.FailedPrecondition, "sandbox tool attachment is not staged")
-		}
-	}
-	updated, err := tx.Exec(ctx,
-		`UPDATE session_runtime_tool_results
-		    SET execution_state = 'consumed', result_json = NULL,
-		        consumed_by_terminal_event_id = $5,
-		        consumption_reason = 'conversation_tool_result', updated_at = $6
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND tool_use_event_id = $4 AND tool_kind = 'sandbox_tool'
-		    AND execution_state = 'terminal_unconsumed'`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-		toolUseEventID, terminalEventID, now,
-	)
-	if err != nil {
-		return err
-	}
-	if !runtimecontrol.RowsAffected(updated) {
-		return status.Error(codes.FailedPrecondition, "sandbox tool execution consume failed")
-	}
-	return nil
-}
-
-func validSandboxResultDigest(value string) bool {
-	if len(value) != 64 || value != strings.ToLower(value) {
-		return false
-	}
-	_, err := hex.DecodeString(value)
-	return err == nil
-}
-
-func sandboxExecutionAttachmentRefs(resultJSON string) ([]string, error) {
-	var decoded any
-	if err := json.Unmarshal([]byte(resultJSON), &decoded); err != nil {
-		return nil, status.Error(codes.FailedPrecondition, "sandbox tool execution result is invalid")
-	}
-	seen := make(map[string]struct{})
-	var refs []string
-	var visit func(any) error
-	visit = func(value any) error {
-		switch typed := value.(type) {
-		case []any:
-			for _, item := range typed {
-				if err := visit(item); err != nil {
-					return err
-				}
-			}
-		case map[string]any:
-			for key, item := range typed {
-				if key == "attachment_ref" {
-					ref, ok := item.(string)
-					if !ok || ref == "" {
-						return status.Error(codes.FailedPrecondition, "sandbox tool attachment reference is invalid")
-					}
-					if _, duplicate := seen[ref]; !duplicate {
-						seen[ref] = struct{}{}
-						refs = append(refs, ref)
-					}
-					continue
-				}
-				if err := visit(item); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	if err := visit(decoded); err != nil {
-		return nil, err
-	}
-	return refs, nil
+	return runtimecontrol.ResolveSettledToolRouteTx(ctx, tx, scope, toolUseEventID, resultEventID, now)
 }
 
 func upsertPendingToolRouteTx(

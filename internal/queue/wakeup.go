@@ -22,7 +22,6 @@ const (
 	// value keeps its established name when process ownership moves; Queue
 	// producers and the Job Runner listener share this constant.
 	ConsumerClassJobRunner = "bridge"
-	ConsumerClassSandbox   = "sandbox"
 	// NotificationClassRuntimeProcess announces a committed Runtime process
 	// takeover. It requests a Job Runner Pod-loss repair run and leases no work.
 	NotificationClassRuntimeProcess = "runtime_process"
@@ -36,12 +35,6 @@ func ConsumerClassForKind(kind string) (string, bool) {
 	switch kind {
 	case KindRuntimeInput, KindRuntimeRecovery, KindRuntimeConfigUpdate, KindCleanupSession, KindSessionDeleteCleanup:
 		return ConsumerClassJobRunner, true
-	case KindEnvironmentBuild, KindEnvironmentReadyFanout,
-		KindSandboxToolExecute, KindSandboxActivate, KindSandboxMaterialize,
-		KindSandboxRelease, KindSandboxToolCancel, KindSandboxOutputCapture,
-		KindSandboxOutputCaptureCleanup, KindSandboxMemoryProjection,
-		KindSandboxBackgroundCommand, KindSandboxBackgroundReconcile:
-		return ConsumerClassSandbox, true
 	default:
 		return "", false
 	}
@@ -179,9 +172,8 @@ func (l PostgreSQLNotificationListener) ListenChannels(ctx context.Context, chan
 // so the consumer can catch up on notifications missed while disconnected;
 // onPayload receives raw payloads. onDisconnect observes each dropped
 // connection for diagnostics. This is the shared mechanism behind the Queue
-// wakeup protocol; other PostgreSQL notification protocols (for example the
-// Sandbox execution-result hints consumed by Bridge) reuse it with their own
-// channel, payload handling, and disconnect logging.
+// wakeup protocol; other PostgreSQL notification protocols reuse it with their
+// own channel, payload handling, and disconnect logging.
 func RunListener(ctx context.Context, listener NotificationListener, channel string, onReady func(), onPayload func(string), onDisconnect func(error)) error {
 	if listener == nil {
 		return errors.New("queue notification listener is required")
@@ -244,7 +236,7 @@ func RunNotificationListenerWithSignals(ctx context.Context, listener Notificati
 	if listener == nil || wake == nil {
 		return errors.New("queue notification listener and wake signal are required")
 	}
-	if consumerClass != ConsumerClassJobRunner && consumerClass != ConsumerClassSandbox {
+	if consumerClass != ConsumerClassJobRunner {
 		return errors.New("queue notification consumer class is invalid")
 	}
 	for class, signal := range signals {

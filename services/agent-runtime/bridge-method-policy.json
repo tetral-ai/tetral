@@ -126,18 +126,6 @@
     "kind": "fixed"
   },
   {
-    "method": "AcceptSandboxExecution",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AcceptSandboxExecution",
-    "timeoutMs": 3000,
-    "kind": "fixed"
-  },
-  {
-    "method": "AwaitSandboxExecution",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitSandboxExecution",
-    "timeoutMs": 35000,
-    "kind": "fixed"
-  },
-  {
     "method": "AdmitToolCall",
     "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitToolCall",
     "timeoutMs": 3000,
@@ -160,24 +148,6 @@
     "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall",
     "timeoutMs": null,
     "kind": "no_deadline"
-  },
-  {
-    "method": "ReadCommandResult",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadCommandResult",
-    "timeoutMs": 35000,
-    "kind": "fixed"
-  },
-  {
-    "method": "SendCommandInput",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/SendCommandInput",
-    "timeoutMs": 35000,
-    "kind": "fixed"
-  },
-  {
-    "method": "CancelCommand",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelCommand",
-    "timeoutMs": 35000,
-    "kind": "fixed"
   },
   {
     "method": "AuthorizeWebToolExecution",

@@ -387,9 +387,6 @@ func InsertRuntimeTerminalToolResultForScopeTx(ctx context.Context, tx *dbconnec
 	if consumptionReason == "" {
 		consumptionReason = "pod_lost"
 	}
-	if err := ConsumeSandboxExecutionForTerminalWriterTx(ctx, tx, scope, toolUse.EventID, eventID, consumptionReason, now); err != nil {
-		return false, err
-	}
 	if consumptionReason == "runtime_terminated" {
 		if err := closeTerminatedMachineCallTx(ctx, tx, scope, toolUse.EventID, eventID); err != nil {
 			return false, err

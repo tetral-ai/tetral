@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 
 	"github.com/tetral-ai/tetral/internal/environment"
-	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -24,7 +22,6 @@ func newPGEnvEnv(t *testing.T) (runtime *sql.DB, admin *sql.DB) {
 func newPGEnvStore(runtime *sql.DB) *environment.PostgreSQLEnvironmentStore {
 	return environment.NewPostgreSQLEnvironmentStore(
 		dbconnect.NewClientForTesting(runtime),
-		environment.WithDefaultArtifactRef("artifact_default_test"),
 	)
 }
 
@@ -35,45 +32,6 @@ func seedEnvWorkspace(t *testing.T, admin *sql.DB, ws workspace.ID, name string)
 		 ON CONFLICT DO NOTHING`, string(ws), name); err != nil {
 		t.Fatalf("seed workspace %s: %v", ws, err)
 	}
-}
-
-func makeEnvSession(workspaceID workspace.ID, environmentID string, status session.Status) *session.Session {
-	now := time.Now().UTC()
-	title := "env reference"
-	return &session.Session{
-		ID:            "sesn_env_reference",
-		Type:          "session",
-		Title:         &title,
-		Status:        status,
-		AgentID:       "agent_env_reference",
-		AgentVersion:  1,
-		EnvironmentID: environmentID,
-		CreatedAt:     now,
-		UpdatedAt:     now,
-		WorkspaceID:   workspaceID,
-	}
-}
-
-func seedEnvSessionReference(ctx context.Context, sessionStore *session.PostgreSQLSessionStore, sess *session.Session) error {
-	return sessionStore.WithWorkspaceTx(ctx, sess.WorkspaceID, func(tx session.Transaction) error {
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at)
-			 VALUES ($1, 'agent_env_reference', 'agent env reference', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
-			 ON CONFLICT (id) DO NOTHING`,
-			string(sess.WorkspaceID),
-		); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at)
-			 VALUES ($1, 'agv_env_reference', 'agent_env_reference', 1, '{}', 'hash', '2026-01-01T00:00:00Z')
-			 ON CONFLICT (agent_id, version) DO NOTHING`,
-			string(sess.WorkspaceID),
-		); err != nil {
-			return err
-		}
-		return tx.CreateSession(ctx, sess)
-	})
 }
 
 func TestPostgreSQLEnvironmentStoreCreateAndGet(t *testing.T) {
@@ -138,155 +96,6 @@ func TestPostgreSQLEnvironmentStorePersistsCanonicalConfigAndMetadata(t *testing
 
 	assertJSONEqual(t, configJSON, `{"type":"cloud","networking":{"type":"cidr_allow_list","network_allow_list":"10.0.0.0/8"},"packages":{"pip":["pandas==2.2.0"]}}`)
 	assertJSONEqual(t, metadataJSON, `{"team":"infra"}`)
-}
-
-func TestPostgreSQLEnvironmentStoreEmptyPackagesUseDefaultReadyArtifact(t *testing.T) {
-	runtime, admin := newPGEnvEnv(t)
-	store := newPGEnvStore(runtime)
-	ctx := context.Background()
-
-	created, err := store.Create(ctx, workspace.DefaultID, environment.CreateEnvironmentRequest{Name: "default-artifact"})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	artifact := readEnvironmentArtifact(t, admin, workspace.DefaultID, created.ID, 1)
-	if artifact.status != "ready" || artifact.providerArtifactRef != "artifact_default_test" {
-		t.Fatalf("artifact = %+v; want ready default artifact", artifact)
-	}
-	assertJSONEqual(t, artifact.runtimeNetworkPolicyJSON, `{"type":"unrestricted"}`)
-	assertJSONEqual(t, artifact.packagesJSON, `{}`)
-	if got := countEnvironmentBuildJobs(t, admin, workspace.DefaultID); got != 0 {
-		t.Fatalf("environment_build jobs = %d; want none for empty packages", got)
-	}
-}
-
-func TestPostgreSQLEnvironmentStoreRequiresDefaultArtifactRefForEmptyPackages(t *testing.T) {
-	runtime, _ := newPGEnvEnv(t)
-	store := environment.NewPostgreSQLEnvironmentStore(dbconnect.NewClientForTesting(runtime))
-	_, err := store.Create(context.Background(), workspace.DefaultID, environment.CreateEnvironmentRequest{Name: "missing-default"})
-	var validation *environment.ValidationError
-	if !errors.As(err, &validation) || validation.Message != "default environment artifact ref is required" {
-		t.Fatalf("Create err = %T %v; want missing default artifact validation", err, err)
-	}
-}
-
-func TestPostgreSQLEnvironmentStoreNonEmptyPackagesEnqueueBuild(t *testing.T) {
-	runtime, admin := newPGEnvEnv(t)
-	store := newPGEnvStore(runtime)
-	ctx := context.Background()
-
-	created, err := store.Create(ctx, workspace.DefaultID, environment.CreateEnvironmentRequest{
-		Name: "custom-packages",
-		Config: environment.EnvironmentConfig{
-			Type:       "cloud",
-			Networking: &environment.NetworkingConfig{Type: "unrestricted"},
-			Packages:   environment.PackageMap{"pip": []string{"pandas==2.2.0"}},
-		},
-	})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	artifact := readEnvironmentArtifact(t, admin, workspace.DefaultID, created.ID, 1)
-	if artifact.status != "pending" || artifact.providerArtifactRef != "" {
-		t.Fatalf("artifact = %+v; want pending without provider artifact ref", artifact)
-	}
-	assertJSONEqual(t, artifact.packagesJSON, `{"pip":["pandas==2.2.0"]}`)
-	if got := countEnvironmentBuildJobs(t, admin, workspace.DefaultID); got != 1 {
-		t.Fatalf("environment_build jobs = %d; want one for custom packages", got)
-	}
-}
-
-func TestPostgreSQLEnvironmentStoreNetworkingOnlyUpdateReusesReadyArtifact(t *testing.T) {
-	runtime, admin := newPGEnvEnv(t)
-	store := newPGEnvStore(runtime)
-	ctx := context.Background()
-
-	created, err := store.Create(ctx, workspace.DefaultID, environment.CreateEnvironmentRequest{
-		Name: "network-only",
-		Config: environment.EnvironmentConfig{
-			Type:       "cloud",
-			Networking: &environment.NetworkingConfig{Type: "unrestricted"},
-			Packages:   environment.PackageMap{"pip": []string{"pandas==2.2.0"}},
-		},
-	})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	markEnvironmentArtifactReady(t, admin, workspace.DefaultID, created.ID, 1, "artifact_custom_test")
-
-	patch, err := environment.DecodeUpdateEnvironmentRequest([]byte(`{"config":{"networking":{"type":"cidr_allow_list","network_allow_list":"10.0.0.0/8"}}}`))
-	if err != nil {
-		t.Fatalf("DecodeUpdateEnvironmentRequest: %v", err)
-	}
-	updated, err := store.Update(ctx, workspace.DefaultID, created.ID, patch)
-	if err != nil {
-		t.Fatalf("Update: %v", err)
-	}
-	if updated.CurrentGeneration != 2 {
-		t.Fatalf("CurrentGeneration = %d; want new generation for changed runtime policy", updated.CurrentGeneration)
-	}
-
-	artifact := readEnvironmentArtifact(t, admin, workspace.DefaultID, created.ID, 2)
-	if artifact.status != "ready" || artifact.providerArtifactRef != "artifact_custom_test" {
-		t.Fatalf("artifact = %+v; want ready reused provider artifact ref", artifact)
-	}
-	assertJSONEqual(t, artifact.runtimeNetworkPolicyJSON, `{"type":"cidr_allow_list","network_allow_list":"10.0.0.0/8"}`)
-	assertJSONEqual(t, artifact.packagesJSON, `{"pip":["pandas==2.2.0"]}`)
-	if got := countEnvironmentBuildJobs(t, admin, workspace.DefaultID); got != 1 {
-		t.Fatalf("environment_build jobs = %d; want only original package build", got)
-	}
-}
-
-func TestPostgreSQLEnvironmentStoreNetworkingOnlyUpdateFollowsInFlightArtifact(t *testing.T) {
-	for _, status := range []string{"pending", "building"} {
-		t.Run(status, func(t *testing.T) {
-			runtime, admin := newPGEnvEnv(t)
-			store := newPGEnvStore(runtime)
-			ctx := context.Background()
-			created, err := store.Create(ctx, workspace.DefaultID, environment.CreateEnvironmentRequest{
-				Name: "network-in-flight-" + status,
-				Config: environment.EnvironmentConfig{
-					Type:       "cloud",
-					Networking: &environment.NetworkingConfig{Type: "unrestricted"},
-					Packages:   environment.PackageMap{"pip": []string{"pandas==2.2.0"}},
-				},
-			})
-			if err != nil {
-				t.Fatalf("Create: %v", err)
-			}
-			if status == "building" {
-				if _, err := admin.ExecContext(ctx,
-					`UPDATE environment_artifacts
-					    SET status = 'building', lease_job_id = 'qjob_environment_test',
-					        lease_token = 'lease_environment_test', lease_attempt_count = 1
-					  WHERE workspace_id = $1 AND environment_id = $2 AND generation = 1`,
-					string(workspace.DefaultID), created.ID,
-				); err != nil {
-					t.Fatalf("mark building: %v", err)
-				}
-			}
-			patch, err := environment.DecodeUpdateEnvironmentRequest([]byte(`{"config":{"networking":{"type":"blocked"}}}`))
-			if err != nil {
-				t.Fatalf("DecodeUpdateEnvironmentRequest: %v", err)
-			}
-			updated, err := store.Update(ctx, workspace.DefaultID, created.ID, patch)
-			if err != nil {
-				t.Fatalf("Update: %v", err)
-			}
-			if updated.CurrentGeneration != 2 {
-				t.Fatalf("CurrentGeneration = %d; want 2", updated.CurrentGeneration)
-			}
-			artifact := readEnvironmentArtifact(t, admin, workspace.DefaultID, created.ID, 2)
-			if artifact.status != "pending" || artifact.providerArtifactRef != "" {
-				t.Fatalf("follower artifact = %+v; want pending without its own build", artifact)
-			}
-			if got := countEnvironmentBuildJobs(t, admin, workspace.DefaultID); got != 1 {
-				t.Fatalf("environment_build jobs = %d; want original job only", got)
-			}
-		})
-	}
 }
 
 func TestPostgreSQLEnvironmentStoreUpdateMaterializesPatch(t *testing.T) {
@@ -765,81 +574,6 @@ func TestPostgreSQLEnvironmentStoreListUsesSequenceTokenAfterArchivedOrDeletedCu
 	}
 }
 
-func TestPostgreSQLEnvironmentStoreDeleteRejectsSameWorkspaceSessionReferences(t *testing.T) {
-	for _, status := range []session.Status{session.StatusIdle, session.StatusRunning, session.StatusTerminated} {
-		t.Run(string(status), func(t *testing.T) {
-			runtime, _ := newPGEnvEnv(t)
-			environmentStore := newPGEnvStore(runtime)
-			sessionStore := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(runtime))
-			ctx := context.Background()
-
-			created, err := environmentStore.Create(ctx, workspace.DefaultID, environment.CreateEnvironmentRequest{Name: "referenced-" + string(status)})
-			if err != nil {
-				t.Fatalf("Create environment: %v", err)
-			}
-			if err := seedEnvSessionReference(ctx, sessionStore, makeEnvSession(workspace.DefaultID, created.ID, status)); err != nil {
-				t.Fatalf("Create session reference: %v", err)
-			}
-
-			_, err = environmentStore.Delete(ctx, workspace.DefaultID, created.ID)
-			if err == nil {
-				t.Fatal("Delete referenced environment must fail")
-			}
-			var validation *environment.ValidationError
-			if !errors.As(err, &validation) {
-				t.Fatalf("expected *environment.ValidationError, got %T (%v)", err, err)
-			}
-		})
-	}
-}
-
-func TestPostgreSQLEnvironmentStoreDeleteRejectsDurableSessionReference(t *testing.T) {
-	runtime, _ := newPGEnvEnv(t)
-	environmentStore := newPGEnvStore(runtime)
-	sessionStore := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(runtime))
-	ctx := context.Background()
-
-	created, err := environmentStore.Create(ctx, workspace.DefaultID, environment.CreateEnvironmentRequest{Name: "referenced"})
-	if err != nil {
-		t.Fatalf("Create environment: %v", err)
-	}
-	sess := makeEnvSession(workspace.DefaultID, created.ID, session.StatusIdle)
-	sess.ID = "sesn_env_reference_delete"
-	if err := seedEnvSessionReference(ctx, sessionStore, sess); err != nil {
-		t.Fatalf("Create session reference: %v", err)
-	}
-
-	_, err = environmentStore.Delete(ctx, workspace.DefaultID, created.ID)
-	var validation *environment.ValidationError
-	if !errors.As(err, &validation) || validation.Message != "environment has session references" {
-		t.Fatalf("Delete err = %T %v; want safe session reference validation", err, err)
-	}
-}
-
-func TestPostgreSQLEnvironmentStoreDeleteIgnoresOtherWorkspaceSessionReferences(t *testing.T) {
-	runtime, admin := newPGEnvEnv(t)
-	seedEnvWorkspace(t, admin, "workspace_b", "B")
-	environmentStore := newPGEnvStore(runtime)
-	sessionStore := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(runtime))
-	ctx := context.Background()
-
-	defaultEnv, err := environmentStore.Create(ctx, workspace.DefaultID, environment.CreateEnvironmentRequest{Name: "default-free"})
-	if err != nil {
-		t.Fatalf("Create default environment: %v", err)
-	}
-	bEnv, err := environmentStore.Create(ctx, "workspace_b", environment.CreateEnvironmentRequest{Name: "b-referenced"})
-	if err != nil {
-		t.Fatalf("Create workspace_b environment: %v", err)
-	}
-	if err := seedEnvSessionReference(ctx, sessionStore, makeEnvSession("workspace_b", bEnv.ID, session.StatusIdle)); err != nil {
-		t.Fatalf("Create workspace_b session reference: %v", err)
-	}
-
-	if _, err := environmentStore.Delete(ctx, workspace.DefaultID, defaultEnv.ID); err != nil {
-		t.Fatalf("Delete default environment blocked by another workspace: %v", err)
-	}
-}
-
 func assertJSONEqual(t *testing.T, got string, want string) {
 	t.Helper()
 	var gotValue any
@@ -855,57 +589,6 @@ func assertJSONEqual(t *testing.T, got string, want string) {
 	if string(gotBytes) != string(wantBytes) {
 		t.Fatalf("JSON = %s; want %s", gotBytes, wantBytes)
 	}
-}
-
-type environmentArtifactTestRow struct {
-	status                   string
-	providerArtifactRef      string
-	runtimeNetworkPolicyJSON string
-	packagesJSON             string
-}
-
-func readEnvironmentArtifact(t *testing.T, db *sql.DB, ws workspace.ID, environmentID string, generation int64) environmentArtifactTestRow {
-	t.Helper()
-	var row environmentArtifactTestRow
-	var providerRef sql.NullString
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT status, provider_artifact_ref, runtime_network_policy_json, packages_json
-		   FROM environment_artifacts
-		  WHERE workspace_id = $1 AND environment_id = $2 AND generation = $3`,
-		string(ws), environmentID, generation,
-	).Scan(&row.status, &providerRef, &row.runtimeNetworkPolicyJSON, &row.packagesJSON); err != nil {
-		t.Fatalf("read environment artifact generation %d: %v", generation, err)
-	}
-	if providerRef.Valid {
-		row.providerArtifactRef = providerRef.String
-	}
-	return row
-}
-
-func markEnvironmentArtifactReady(t *testing.T, db *sql.DB, ws workspace.ID, environmentID string, generation int64, providerArtifactRef string) {
-	t.Helper()
-	if _, err := db.ExecContext(context.Background(),
-		`UPDATE environment_artifacts
-		    SET status = 'ready',
-		        provider_artifact_ref = $4,
-		        updated_at = '2026-01-01T00:00:00Z'
-		  WHERE workspace_id = $1 AND environment_id = $2 AND generation = $3`,
-		string(ws), environmentID, generation, providerArtifactRef,
-	); err != nil {
-		t.Fatalf("mark environment artifact ready: %v", err)
-	}
-}
-
-func countEnvironmentBuildJobs(t *testing.T, db *sql.DB, ws workspace.ID) int {
-	t.Helper()
-	var count int
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT COUNT(*) FROM queue_jobs WHERE workspace_id = $1 AND kind = 'environment_build'`,
-		string(ws),
-	).Scan(&count); err != nil {
-		t.Fatalf("count environment build jobs: %v", err)
-	}
-	return count
 }
 
 func assertCompleteDefaultConfig(t *testing.T, cfg environment.EnvironmentConfig) {

@@ -202,37 +202,6 @@ func (p EnvironmentPatch) Materialize(current Environment) (Environment, error) 
 	return out, nil
 }
 
-// Environment artifact input and reuse rule.
-//
-// Bounds which config changes force a fresh provider artifact build versus
-// which reuse or only re-record an existing one. `packages` is the sole
-// artifact input: a packages change yields a new artifact_input_hash and can
-// force a build. `networking` is not an artifact input: a networking-only
-// change leaves artifact_input_hash unchanged, so it is never itself a build
-// trigger. Admission then resolves on that unchanged hash like any other:
-// admitted ready via the default or a reusable ready artifact, ridden as
-// pending against a matching in-flight build, or enqueuing a fresh
-// environment_build when the only same-hash prior generation is failed with no
-// reusable ready artifact — always recording the updated
-// runtime_network_policy_json.
-//
-// Derived: artifact_input_hash is the SHA-256 of the normalized packages JSON
-// alone (environmentArtifactSnapshot); normalized_config_hash covers the whole
-// config and does not gate rebuilds. The split of a config into its packages
-// and networking destinies is fixed by NormalizeEnvironmentConfig below. Reuse
-// of a ready provider_artifact_ref is limited to the same
-// (workspace_id, environment_id) lineage, an earlier `ready` generation, and a
-// matching artifact_input_hash (reusableEnvironmentArtifactRef). A matching
-// in-flight pending/building build in the same lineage is ridden without a
-// second build (reusableInFlightEnvironmentArtifact); otherwise a pending
-// generation enqueues environment_build.
-//
-// UPDATE-WITH:
-//   internal/environment/postgresql_store.go (environmentArtifactSnapshot,
-//     createEnvironmentArtifactAdmission, reusableEnvironmentArtifactRef,
-//     reusableInFlightEnvironmentArtifact, enqueueEnvironmentBuild)
-//   internal/queue (KindEnvironmentBuild)
-
 // NormalizeEnvironmentConfig returns a complete canonical cloud config.
 func NormalizeEnvironmentConfig(cfg EnvironmentConfig) (EnvironmentConfig, error) {
 	if cfg.Type == "" {

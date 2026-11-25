@@ -147,61 +147,12 @@ type ToolProjection struct {
 
 func RuntimeToolRouteCapabilityAllowed(value string) bool {
 	switch value {
-	case "sandbox_execute", "background_command", "web_execute", "mcp_execute", "memory_execute",
+	case "web_execute", "mcp_execute", "memory_execute",
 		"machine_tool", "machine_control", "child_create", "child_message", "child_wait", "child_interrupt", "child_close", "child_resume", "child_list":
 		return true
 	default:
 		return false
 	}
-}
-
-func ConsumeSandboxExecutionForTerminalWriterTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-	toolUseEventID string,
-	terminalEventID string,
-	reason string,
-	now time.Time,
-) error {
-	if reason != "pod_lost" && reason != "runtime_terminated" && reason != "cleanup_wait_expired" && reason != "conversation_tool_result" {
-		return status.Error(codes.Internal, "sandbox execution terminal consumption reason is invalid")
-	}
-	var terminalPayloadJSON string
-	if err := tx.QueryRow(ctx,
-		`SELECT payload_json
-		   FROM session_events
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND event_id = $4`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), terminalEventID,
-	).Scan(&terminalPayloadJSON); err != nil {
-		return err
-	}
-	// A staged provider result is not the conversation's terminal Tool Result.
-	// The first terminal session event owns settlement; alternate terminal
-	// writers clear staged output and retain only its digest and execution record so a
-	// late provider result cannot rewrite terminal conversation history.
-	fallbackDigest := Sha256Hex(terminalPayloadJSON)
-	result, err := tx.Exec(ctx,
-		`UPDATE session_runtime_tool_results
-		    SET execution_state = CASE WHEN tool_kind='sandbox_tool' THEN 'consumed' ELSE execution_state END,
-		        background_operation_state = CASE WHEN tool_kind='sandbox_background' THEN 'terminal' ELSE background_operation_state END,
-		        result_json = NULL,
-		        result_digest = COALESCE(NULLIF(result_digest, ''), $8),
-		        consumed_by_terminal_event_id = $5,
-		        consumption_reason = $6, updated_at = $7
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND tool_use_event_id = $4 AND tool_kind IN ('sandbox_tool','sandbox_background')
-		    AND (tool_kind='sandbox_tool' AND execution_state <> 'consumed'
-		      OR tool_kind='sandbox_background' AND consumed_by_terminal_event_id IS NULL)`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-		toolUseEventID, terminalEventID, reason, now, fallbackDigest,
-	)
-	if err != nil {
-		return err
-	}
-	_ = result
-	return nil
 }
 
 func ResolveSettledToolRouteTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID string, resultEventID string, now time.Time) error {

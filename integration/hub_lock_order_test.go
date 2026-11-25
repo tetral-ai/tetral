@@ -141,7 +141,7 @@ func TestOverlappingHubTransactionsBothFinish(t *testing.T) {
 				if added.response.Status != http.StatusConflict || json.Unmarshal(added.response.Body, &refusal) != nil || refusal.Error.Type != "instance_not_attachable_error" {
 					f.t.Fatalf("add during the deregistration = %d %s; want 409 instance_not_attachable_error", added.response.Status, added.response.Body)
 				}
-				if n := f.count(`SELECT count(*) FROM computers WHERE workspace_id=$1 AND session_id=$2`, string(f.ws), s.id); n != 0 {
+				if n := f.count(`SELECT count(*) FROM computers WHERE workspace_id=$1 AND session_id=$2 AND instance_id=$3`, string(f.ws), s.id, cli.InstanceID); n != 0 {
 					f.t.Fatalf("%d computers in the Session; want none", n)
 				}
 			}

@@ -16,21 +16,17 @@ import (
 // an earlier caller deadline always bounds these phases and does not undo an
 // already committed admission or durable external operation.
 type BridgeLifecyclePolicy struct {
-	DrainTimeout, CancelJoinTimeout, AdmissionTimeout, ReleaseTimeout                time.Duration
-	SandboxResultWait, BackgroundResultWait, MemoryProjectionWait, OutputCaptureWait time.Duration
+	DrainTimeout, CancelJoinTimeout, AdmissionTimeout, ReleaseTimeout time.Duration
 }
 
 func DefaultBridgeLifecyclePolicy() BridgeLifecyclePolicy {
-	const phaseWait = 30 * time.Second
-	return BridgeLifecyclePolicy{40 * time.Second, 5 * time.Second, 3 * time.Second, 5 * time.Second, phaseWait, phaseWait, phaseWait, phaseWait}
+	return BridgeLifecyclePolicy{40 * time.Second, 5 * time.Second, 3 * time.Second, 5 * time.Second}
 }
 func BridgeLifecyclePolicyFromEnv(getenv func(string) string) (BridgeLifecyclePolicy, error) {
 	p := DefaultBridgeLifecyclePolicy()
 	fields := map[string]*time.Duration{
 		"TETRAL_DRAIN_TIMEOUT_MS": &p.DrainTimeout, "TETRAL_CANCEL_JOIN_TIMEOUT_MS": &p.CancelJoinTimeout,
 		"TETRAL_BRIDGE_ADMISSION_TIMEOUT_MS": &p.AdmissionTimeout, "TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS": &p.ReleaseTimeout,
-		"TETRAL_BRIDGE_SANDBOX_RESULT_WAIT_TIMEOUT_MS": &p.SandboxResultWait, "TETRAL_BRIDGE_BACKGROUND_RESULT_WAIT_TIMEOUT_MS": &p.BackgroundResultWait,
-		"TETRAL_BRIDGE_MEMORY_PROJECTION_WAIT_TIMEOUT_MS": &p.MemoryProjectionWait, "TETRAL_BRIDGE_OUTPUT_CAPTURE_WAIT_TIMEOUT_MS": &p.OutputCaptureWait,
 	}
 	for key, value := range fields {
 		raw := strings.TrimSpace(getenv(key))
@@ -53,7 +49,7 @@ func BridgeLifecyclePolicyFromEnv(getenv func(string) string) (BridgeLifecyclePo
 // policies: every phase is positive, admission and release attempts fit inside the
 // drain, and drain plus cancellation join fit the 50-second application allocation.
 func (p BridgeLifecyclePolicy) Validate() error {
-	for _, phase := range []time.Duration{p.DrainTimeout, p.CancelJoinTimeout, p.AdmissionTimeout, p.ReleaseTimeout, p.SandboxResultWait, p.BackgroundResultWait, p.MemoryProjectionWait, p.OutputCaptureWait} {
+	for _, phase := range []time.Duration{p.DrainTimeout, p.CancelJoinTimeout, p.AdmissionTimeout, p.ReleaseTimeout} {
 		if phase <= 0 {
 			return workload.NewConfigError("Bridge lifecycle phases must be positive durations")
 		}

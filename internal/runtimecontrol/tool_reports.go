@@ -279,8 +279,8 @@ func firstSandboxRejectionTx(ctx context.Context, tx *dbconnect.Tx, ws workspace
 // running report settled it: its computer, connection and record.
 func startMachineTaskTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, now time.Time) error {
 	_, err := tx.Exec(ctx, `INSERT INTO session_background_tasks (workspace_id,session_id,session_thread_id,task_id,source_tool_use_event_id,
-		provider,computer_id,connection_id,dispatch_message_id,status,created_at,updated_at)
-		VALUES ($1,$2,$3,$4,$5,'computer',$6,$7,$8,'running',$9,$9)`,
+		computer_id,connection_id,dispatch_message_id,status,created_at,updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'running',$9,$9)`,
 		string(d.WorkspaceID), d.SessionID, d.SessionThreadID, d.TaskID, d.ToolUseEventID, d.ComputerID, d.ConnectionID, d.MessageID, now)
 	return err
 }

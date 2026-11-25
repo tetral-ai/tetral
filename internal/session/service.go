@@ -109,8 +109,7 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 	if err != nil {
 		return nil, err
 	}
-	environmentID := firstCloudEnvironment(computers)
-	if environmentID == "" {
+	if firstCloudEnvironment(computers) == "" {
 		return nil, &ValidationError{Message: "a Session needs at least one cloud computer"}
 	}
 	if err := validateMetadata(request.Metadata); err != nil {
@@ -185,7 +184,6 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 		AgentID:        resolvedAgent.ID,
 		AgentVersionID: resolvedAgent.VersionID,
 		AgentVersion:   resolvedAgent.Version,
-		EnvironmentID:  environmentID,
 		VaultIDs:       append([]string(nil), request.VaultIDs...),
 		CreatedAt:      now,
 		UpdatedAt:      now,

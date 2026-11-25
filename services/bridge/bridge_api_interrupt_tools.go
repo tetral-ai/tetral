@@ -15,10 +15,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/queue"
-	sandboxrelease "github.com/tetral-ai/tetral/internal/sandbox/release"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -27,18 +24,6 @@ type unfinishedRuntimeTool struct {
 	eventType      string
 	eventSequence  int64
 	modelRequestID string
-}
-
-type interruptedSandboxExecution struct {
-	toolUseEventID                    string
-	toolKind                          string
-	executionState                    sql.NullString
-	backgroundOperationKind           sql.NullString
-	backgroundOperationState          sql.NullString
-	executionAttemptGeneration        sql.NullInt64
-	waitingActivationOperationID      sql.NullString
-	waitingMaterializationOperationID sql.NullString
-	providerCommandReference          sql.NullString
 }
 
 // settleInterruptedThreadToolsTx is the conversation-side interrupt terminal
@@ -61,25 +46,15 @@ func settleInterruptedThreadToolsTx(
 		return nil, err
 	}
 	projections := make([]*bridgev1.RuntimeInterruptToolResult, 0, len(tools))
-	var cancellationJobs []queue.EnqueueRequest
 	for _, tool := range tools {
 		settlement, safeMessage, machineCall, err := interruptedMachineCallTx(ctx, tx, scope, tool.eventID)
 		if err != nil {
 			return nil, err
 		}
-		var execution *interruptedSandboxExecution
 		if !machineCall {
-			if settlement, safeMessage, execution, err = interruptedToolOutcomeTx(ctx, tx, scope, tool.eventID); err != nil {
+			if settlement, safeMessage, err = interruptedToolOutcomeTx(ctx, tx, scope, tool.eventID); err != nil {
 				return nil, err
 			}
-		}
-		if execution != nil && execution.toolKind == "sandbox_tool" && execution.executionState.String == "running" &&
-			execution.providerCommandReference.Valid && execution.providerCommandReference.String != "" {
-			job, err := requestSandboxExecutionCancellationTx(ctx, tx, scope, *execution, now)
-			if err != nil {
-				return nil, err
-			}
-			cancellationJobs = append(cancellationJobs, job)
 		}
 		resultEventType := "agent.tool_result"
 		identityField := "tool_use_id"
@@ -132,13 +107,6 @@ func settleInterruptedThreadToolsTx(
 				return nil, err
 			}
 		}
-		if execution != nil {
-			if err := runtimecontrol.ConsumeSandboxExecutionForTerminalWriterTx(
-				ctx, tx, scope, tool.eventID, resultEventID, "conversation_tool_result", now,
-			); err != nil {
-				return nil, err
-			}
-		}
 		projection := &bridgev1.RuntimeInterruptToolResult{ToolUseEventId: tool.eventID}
 		switch outcome := settlement.GetOutcome().(type) {
 		case *bridgev1.RuntimeToolSettlement_Error:
@@ -153,16 +121,6 @@ func settleInterruptedThreadToolsTx(
 			return nil, status.Error(codes.Internal, "interrupt Tool outcome is not terminal")
 		}
 		projections = append(projections, projection)
-	}
-	releaseJobs, err := sandboxrelease.ReadyRequestsTx(
-		ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now, nil,
-	)
-	if err != nil {
-		return nil, err
-	}
-	jobs := append(cancellationJobs, releaseJobs...)
-	if _, err := queue.EnqueueBatchTx(ctx, tx, jobs); err != nil {
-		return nil, err
 	}
 	return projections, nil
 }
@@ -208,7 +166,7 @@ func interruptedToolOutcomeTx(
 	tx *dbconnect.Tx,
 	scope *bridgev1.RuntimeScope,
 	toolUseEventID string,
-) (*bridgev1.RuntimeToolSettlement, string, *interruptedSandboxExecution, error) {
+) (*bridgev1.RuntimeToolSettlement, string, error) {
 	var pending bool
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (
@@ -217,67 +175,26 @@ func interruptedToolOutcomeTx(
 		      AND tool_use_event_id=$4 AND status IN ('pending','resolving'))`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID,
 	).Scan(&pending); err != nil {
-		return nil, "", nil, err
+		return nil, "", err
 	}
-	var execution interruptedSandboxExecution
-	err := tx.QueryRow(ctx,
-		`SELECT tool_use_event_id, tool_kind, execution_state, background_operation_kind,
-		        background_operation_state, execution_attempt_generation,
-		        waiting_activation_operation_id, waiting_materialization_operation_id,
-		        provider_command_reference_json
-		   FROM session_runtime_tool_results
-		  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
-		    AND tool_use_event_id=$4 AND tool_kind IN ('sandbox_tool','sandbox_background')
-		    AND (tool_kind='sandbox_tool' AND execution_state <> 'consumed'
-		      OR tool_kind='sandbox_background' AND consumed_by_terminal_event_id IS NULL)
-		  FOR UPDATE`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID,
-	).Scan(&execution.toolUseEventID, &execution.toolKind, &execution.executionState,
-		&execution.backgroundOperationKind, &execution.backgroundOperationState,
-		&execution.executionAttemptGeneration,
-		&execution.waitingActivationOperationID, &execution.waitingMaterializationOperationID,
-		&execution.providerCommandReference)
-	var executionRef *interruptedSandboxExecution
-	if err == nil {
-		executionRef = &execution
-	} else if !dbconnect.IsNoRows(err) {
-		return nil, "", nil, err
-	}
-	cancelledBeforeStart := executionRef == nil && pending
-	resultNotCommitted := false
-	if executionRef != nil {
-		switch execution.toolKind {
-		case "sandbox_tool":
-			cancelledBeforeStart = execution.executionState.String != "running" && execution.executionState.String != "terminal_unconsumed"
-			resultNotCommitted = execution.executionState.String == "terminal_unconsumed"
-		case "sandbox_background":
-			cancelledBeforeStart = execution.backgroundOperationState.String == "pending" && execution.backgroundOperationKind.String == "stdin"
-			resultNotCommitted = execution.backgroundOperationState.String == "terminal"
-		}
-	}
-	if cancelledBeforeStart {
+	if pending {
 		errorJSON := `{"type":"runtime_interrupted","message":"Tool execution was cancelled before it started.","retryable":false}`
 		return &bridgev1.RuntimeToolSettlement{
 			ToolUseEventId: toolUseEventID,
 			Outcome:        &bridgev1.RuntimeToolSettlement_Cancelled{Cancelled: &bridgev1.RuntimeToolCancelled{ErrorJson: &errorJSON}},
-		}, "Tool execution was cancelled before it started.", executionRef, nil
+		}, "Tool execution was cancelled before it started.", nil
 	}
 	message := "Tool execution outcome is unknown because the Thread was interrupted."
-	code := "runtime_interrupted_outcome_unknown"
-	if resultNotCommitted {
-		message = "Tool execution may have completed, but its result did not commit before interruption."
-		code = "runtime_interrupted_result_not_committed"
-	}
 	errorJSON, err := runtimecontrol.MarshalJSON(map[string]any{
-		"type": code, "message": message, "retryable": false,
+		"type": "runtime_interrupted_outcome_unknown", "message": message, "retryable": false,
 	})
 	if err != nil {
-		return nil, "", nil, err
+		return nil, "", err
 	}
 	return &bridgev1.RuntimeToolSettlement{
 		ToolUseEventId: toolUseEventID,
 		Outcome:        &bridgev1.RuntimeToolSettlement_Error{Error: &bridgev1.RuntimeToolError{ErrorJson: errorJSON}},
-	}, message, executionRef, nil
+	}, message, nil
 }
 
 // interruptedMachineCallTx settles the machine_tool or machine_control call
@@ -380,38 +297,4 @@ func interruptedMachineCallError(record string) (string, string, bool, error) {
 
 func outcomeUnknownMessage(message string) string {
 	return strings.TrimSuffix(message, ".") + ": the call may have run; check effects before retrying."
-}
-
-func requestSandboxExecutionCancellationTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, execution interruptedSandboxExecution, now time.Time) (queue.EnqueueRequest, error) {
-	result, err := tx.Exec(ctx,
-		`UPDATE session_runtime_tool_results
-		    SET cancel_requested_at = COALESCE(cancel_requested_at, $6),
-		        cancel_state = COALESCE(cancel_state, 'pending'), updated_at = $6
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND tool_use_event_id = $4 AND execution_attempt_generation = $5
-		    AND execution_state = 'running'
-		    AND provider_command_reference_json IS NOT NULL`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), execution.toolUseEventID,
-		execution.executionAttemptGeneration.Int64, now.UTC(),
-	)
-	if err != nil {
-		return queue.EnqueueRequest{}, err
-	}
-	if !runtimecontrol.RowsAffected(result) {
-		return queue.EnqueueRequest{}, status.Error(codes.Aborted, "sandbox execution changed during interrupt settlement")
-	}
-	payload, err := runtimecontrol.MarshalJSON(map[string]string{
-		"workspace_id": scope.GetWorkspaceId(), "session_id": scope.GetSessionId(),
-		"session_thread_id": scope.GetSessionThreadId(), "tool_use_event_id": execution.toolUseEventID,
-	})
-	if err != nil {
-		return queue.EnqueueRequest{}, err
-	}
-	workspaceID := workspace.ID(scope.GetWorkspaceId())
-	return queue.EnqueueRequest{
-		ID: queue.NewJobID(), WorkspaceID: workspaceID, Kind: queue.KindSandboxToolCancel,
-		PartitionKey:   queue.FormatSandboxCancelPartitionKey(workspaceID, scope.GetSessionId(), scope.GetSessionThreadId(), execution.toolUseEventID),
-		DedupeKey:      queue.FormatSandboxToolCancelDedupeKey(workspaceID, scope.GetSessionId(), scope.GetSessionThreadId(), execution.toolUseEventID),
-		PayloadVersion: 1, PayloadJSON: []byte(payload), MaxAttempts: sandboxToolCancelMaxAttempts, Now: now,
-	}, nil
 }

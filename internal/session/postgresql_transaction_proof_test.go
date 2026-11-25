@@ -58,7 +58,6 @@ func TestPostgreSQLSessionCreateCommitsSessionThreadAndResources(t *testing.T) {
 
 func TestPostgreSQLSessionCreateRollsBackAfterSessionFileIdentityInsert(t *testing.T) {
 	env := newSessionPostgreSQLProofEnv(t)
-	seedEnvironmentArtifact(t, env.admin, workspace.DefaultID, "env_test", 1, "ready")
 	seedSessionSourceFile(t, env.admin, workspace.DefaultID, "file_session_rollback_a", 5)
 	seedSessionSourceFile(t, env.admin, workspace.DefaultID, "file_session_rollback_b", 6)
 	service := env.newService(time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC))
@@ -97,7 +96,6 @@ func TestPostgreSQLSessionCreateRollsBackAfterSessionFileIdentityInsert(t *testi
 
 func TestPostgreSQLSessionActiveFileResourcesRequireSessionScopedIdentity(t *testing.T) {
 	env := newSessionPostgreSQLProofEnv(t)
-	seedEnvironmentArtifact(t, env.admin, workspace.DefaultID, "env_test", 1, "ready")
 	seedSessionSourceFile(t, env.admin, workspace.DefaultID, "file_identity_source", 5)
 	service := env.newService(time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC))
 	service.sessionIDStrategy = fixedSessionIDs("sesn_identity_scope")
@@ -135,7 +133,6 @@ func TestPostgreSQLSessionActiveFileResourcesRequireSessionScopedIdentity(t *tes
 
 func TestPostgreSQLSessionUpdateApprovalModeAdvancesConfigGenerationAndQueuesPatch(t *testing.T) {
 	env := newSessionPostgreSQLProofEnv(t)
-	seedEnvironmentArtifact(t, env.admin, workspace.DefaultID, "env_test", 1, "ready")
 	createTime := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	service := env.newService(createTime)
 	service.sessionIDStrategy = fixedSessionIDs("sesn_approval_update")
@@ -188,7 +185,6 @@ func TestPostgreSQLSessionUpdateApprovalModeAdvancesConfigGenerationAndQueuesPat
 
 func TestPostgreSQLSessionUpdateAgentToolsWritesInstalledConfigAndRuntimePatch(t *testing.T) {
 	env := newSessionPostgreSQLProofEnv(t)
-	seedEnvironmentArtifact(t, env.admin, workspace.DefaultID, "env_test", 1, "ready")
 	createTime := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	service := env.newService(createTime)
 	service.sessionIDStrategy = fixedSessionIDs("sesn_agent_config_update")
@@ -259,7 +255,6 @@ func TestPostgreSQLSessionUpdateApprovalModeRejectsActiveRuntimeQueueWork(t *tes
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newSessionPostgreSQLProofEnv(t)
-			seedEnvironmentArtifact(t, env.admin, workspace.DefaultID, "env_test", 1, "ready")
 			createTime := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 			service := env.newService(createTime)
 			sessionID := "sesn_approval_block_" + tc.name
@@ -294,7 +289,6 @@ func TestPostgreSQLSessionUpdateApprovalModeRejectsUnsettledRuntimeInbox(t *test
 	for _, inboxStatus := range []string{"accepted", "delivering", "parked"} {
 		t.Run(inboxStatus, func(t *testing.T) {
 			env := newSessionPostgreSQLProofEnv(t)
-			seedEnvironmentArtifact(t, env.admin, workspace.DefaultID, "env_test", 1, "ready")
 			createTime := time.Date(2026, 5, 11, 12, 30, 0, 0, time.UTC)
 			service := env.newService(createTime)
 			sessionID := "sesn_approval_inbox_" + inboxStatus
@@ -339,7 +333,6 @@ func TestPostgreSQLSessionUpdateApprovalModeRejectsUnsettledRuntimeInbox(t *test
 
 func TestPostgreSQLSessionUpdateApprovalModeRejectsMissingRuntimeStatus(t *testing.T) {
 	env := newSessionPostgreSQLProofEnv(t)
-	seedEnvironmentArtifact(t, env.admin, workspace.DefaultID, "env_test", 1, "ready")
 	createTime := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	service := env.newService(createTime)
 	service.sessionIDStrategy = fixedSessionIDs("sesn_approval_missing_status")
@@ -453,24 +446,6 @@ func seedSessionReferences(t *testing.T, db *sql.DB, workspaceID workspace.ID) {
 		string(workspaceID),
 	); err != nil {
 		t.Fatalf("seed environment: %v", err)
-	}
-}
-
-func seedEnvironmentArtifact(t *testing.T, db *sql.DB, workspaceID workspace.ID, environmentID string, generation int64, status string) {
-	t.Helper()
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO environment_artifacts (
-			workspace_id, environment_id, generation, status, provider,
-			provider_artifact_ref, normalized_config_hash, artifact_input_hash,
-			runtime_network_policy_json, packages_json, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, 'daytona', $5, 'hash-config', 'hash-artifact', '{"type":"unrestricted"}', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
-		ON CONFLICT (workspace_id, environment_id, generation) DO UPDATE SET
-			status = EXCLUDED.status,
-			provider_artifact_ref = EXCLUDED.provider_artifact_ref,
-			updated_at = EXCLUDED.updated_at`,
-		string(workspaceID), environmentID, generation, status, "artifact_"+environmentID,
-	); err != nil {
-		t.Fatalf("seed environment artifact: %v", err)
 	}
 }
 
@@ -688,18 +663,6 @@ func TestPostgreSQLSessionSkillAdmissionSerializesDeletion(t *testing.T) {
 	saved, err := service.store.Get(ctx, workspace.DefaultID, got.session.ID)
 	if err != nil || len(saved.ResolvedSkills) != 1 || saved.ResolvedSkills[0].Version != parent.LatestVersionID {
 		t.Fatalf("saved binding = %+v, %v", saved, err)
-	}
-	if err := service.store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx Transaction) error {
-		mounts, err := tx.(*postgresqlTransaction).loadMaterializationSkills(ctx, saved.ID)
-		if err != nil {
-			return err
-		}
-		if len(mounts) != 1 || mounts[0].Version != parent.LatestVersionID {
-			t.Fatalf("retained mounts = %+v", mounts)
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("created-first Session lost deleted content: %v", err)
 	}
 }
 

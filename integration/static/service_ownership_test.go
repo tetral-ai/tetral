@@ -107,7 +107,7 @@ func TestSeparatedServiceDependencyDirectionRejectsForbiddenGraphs(t *testing.T)
 		{"indirect service dependency", map[string][]string{"services/bridge": {"internal/adapter"}, "internal/adapter": {"services/job-runner"}}, true},
 		{"shared upward dependency", map[string][]string{"internal/runtimeconfig": {"services/bridge"}}, true},
 		{"shared indirect upward dependency", map[string][]string{"internal/mcpmanifest": {"internal/adapter"}, "internal/adapter": {"services/job-runner"}}, true},
-		{"shared to other service", map[string][]string{"internal/runtimecontrol": {"services/sandbox"}}, true},
+		{"shared to other service", map[string][]string{"internal/runtimecontrol": {"services/queue"}}, true},
 		{"generated protocol boundary", map[string][]string{"services/job-runner": {"services/bridge/gen/tetral/bridge/v1"}, "internal/mcpmanifest": {"services/gateway/gen/tetral/gateway/v1"}}, false},
 		{"protocol cannot hide business dependency", map[string][]string{"services/job-runner": {"services/bridge/gen/tetral/bridge/v1"}, "services/bridge/gen/tetral/bridge/v1": {"services/bridge"}}, true},
 		{"protocol cannot hide shared upward dependency", map[string][]string{"internal/mcpmanifest": {"services/gateway/gen/tetral/gateway/v1"}, "services/gateway/gen/tetral/gateway/v1": {"services/gateway"}}, true},

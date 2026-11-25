@@ -3,15 +3,10 @@
   "workspace_tables": [
     "sessions",
     "session_threads",
-    "session_sandbox_bindings",
-    "sandbox_lifecycle_operations",
-    "environment_artifacts",
     "session_resources",
     "session_file_resources",
     "session_memory_store_resources",
     "session_github_repository_resources",
-    "session_git_tickets",
-    "session_resource_prefix_gc",
     "session_events",
     "session_event_stream_changes",
     "session_event_idempotency_keys",
@@ -28,9 +23,6 @@
     "session_runtime_bindings",
     "session_bridge_operations",
     "session_runtime_tool_results",
-    "session_output_captures",
-    "sandbox_output_capture_operations",
-    "sandbox_output_capture_blobs",
     "request_usage_details",
     "session_provider_auth",
     "queue_partition_counters",
@@ -101,13 +93,6 @@
   "special_policies": [
     {
       "table": "computer_git_tickets",
-      "name": "git_ticket_lookup",
-      "command": "SELECT",
-      "using": "(current_setting('tetral.git_ticket_lookup'::text, true) = 'true'::text)",
-      "check": ""
-    },
-    {
-      "table": "session_git_tickets",
       "name": "git_ticket_lookup",
       "command": "SELECT",
       "using": "(current_setting('tetral.git_ticket_lookup'::text, true) = 'true'::text)",

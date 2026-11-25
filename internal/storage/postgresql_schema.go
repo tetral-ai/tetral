@@ -67,7 +67,6 @@ const (
 		status TEXT NOT NULL,
 		lifecycle_state TEXT NOT NULL DEFAULT 'admitted',
 		config_generation BIGINT NOT NULL DEFAULT 1,
-		sandbox_resource_revision BIGINT NOT NULL DEFAULT 1,
 		approval_mode TEXT NOT NULL DEFAULT 'ask_for_approval',
 		usage_json TEXT NOT NULL DEFAULT '{}',
 		archived_at TIMESTAMPTZ,
@@ -75,7 +74,6 @@ const (
 		agent_version_id TEXT NOT NULL,
 		agent_version INTEGER NOT NULL,
 		agent_config_hash TEXT NOT NULL DEFAULT '',
-		environment_id TEXT NOT NULL,
 		vault_ids_json TEXT NOT NULL DEFAULT '[]',
 		provider_access_json TEXT NOT NULL DEFAULT '{}',
 		installed_tools_json TEXT NOT NULL DEFAULT '[]',
@@ -91,12 +89,9 @@ const (
 			FOREIGN KEY (workspace_id, agent_id, agent_version) REFERENCES agent_versions(workspace_id, agent_id, version) ON DELETE RESTRICT,
 		CONSTRAINT sessions_workspace_agent_version_id_fk
 			FOREIGN KEY (workspace_id, agent_id, agent_version, agent_version_id) REFERENCES agent_versions(workspace_id, agent_id, version, id) ON DELETE RESTRICT,
-		CONSTRAINT sessions_workspace_environment_fk
-			FOREIGN KEY (workspace_id, environment_id) REFERENCES environments(workspace_id, id) ON DELETE RESTRICT,
 		CONSTRAINT sessions_status_shape CHECK (status IN ('idle', 'running', 'rescheduling', 'terminated')),
 		CONSTRAINT sessions_lifecycle_state_shape CHECK (lifecycle_state IN ('admitted', 'active', 'archiving', 'archived', 'deleted')),
 		CONSTRAINT sessions_config_generation_shape CHECK (config_generation > 0),
-		CONSTRAINT sessions_sandbox_resource_revision_shape CHECK (sandbox_resource_revision > 0),
 		CONSTRAINT sessions_approval_mode_shape CHECK (approval_mode IN ('full_access', 'ask_for_approval', 'approve_for_me'))
 	)`
 
@@ -170,143 +165,6 @@ const (
 		)
 	)`
 
-	createPostgreSQLSessionSandboxBindingsTable = `CREATE TABLE IF NOT EXISTS session_sandbox_bindings (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		logical_sandbox_id TEXT NOT NULL,
-		environment_id TEXT NOT NULL,
-		environment_generation BIGINT NOT NULL,
-		provider TEXT NOT NULL,
-		provider_resource_id TEXT,
-		binding_revision BIGINT NOT NULL,
-		release_requested_at TIMESTAMPTZ,
-		materialized_resource_revision BIGINT NOT NULL DEFAULT 0,
-		resource_credential_expires_at TIMESTAMPTZ,
-		resource_roots_json TEXT NOT NULL DEFAULT '[]',
-		helper_verified_at TIMESTAMPTZ,
-		provider_metadata_json TEXT NOT NULL DEFAULT '{}',
-		release_reason TEXT,
-		released_at TIMESTAMPTZ,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		PRIMARY KEY (workspace_id, session_id),
-		UNIQUE (workspace_id, logical_sandbox_id),
-		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
-		FOREIGN KEY (workspace_id, environment_id) REFERENCES environments(workspace_id, id) ON DELETE RESTRICT,
-		CONSTRAINT session_sandbox_bindings_provider_shape CHECK (provider = 'daytona'),
-		CONSTRAINT session_sandbox_bindings_generation_shape CHECK (environment_generation > 0),
-		CONSTRAINT session_sandbox_bindings_revision_shape CHECK (binding_revision > 0),
-		CONSTRAINT session_sandbox_bindings_resource_revision_shape CHECK (materialized_resource_revision >= 0),
-		CONSTRAINT session_sandbox_bindings_roots_shape CHECK (jsonb_typeof(resource_roots_json::jsonb) = 'array'),
-		CONSTRAINT session_sandbox_bindings_metadata_shape CHECK (jsonb_typeof(provider_metadata_json::jsonb) = 'object'),
-		CONSTRAINT session_sandbox_bindings_release_shape CHECK (
-			(release_requested_at IS NULL AND release_reason IS NULL)
-			OR (release_requested_at IS NOT NULL AND release_reason = 'session_delete')
-		)
-	)`
-
-	createPostgreSQLSandboxLifecycleOperationsTable = `CREATE TABLE IF NOT EXISTS sandbox_lifecycle_operations (
-		workspace_id TEXT NOT NULL,
-		operation_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		logical_sandbox_id TEXT NOT NULL,
-		kind TEXT NOT NULL,
-		state TEXT NOT NULL,
-		observed_binding_revision BIGINT,
-		target_environment_generation BIGINT,
-		target_resource_revision BIGINT,
-		target_provider_resource_id TEXT,
-		materialization_resources_json TEXT,
-		waiting_activation_operation_id TEXT,
-		provider_create_name TEXT,
-		provider_request_labels_json TEXT,
-		adopted_provider_resource_id TEXT,
-		release_reason TEXT,
-		superseded_by_operation_id TEXT,
-		outcome_effect_boundary TEXT,
-		outcome_disposition TEXT,
-		error_kind TEXT,
-		safe_message TEXT,
-		queue_job_id TEXT,
-		queue_kind TEXT,
-		queue_partition_key TEXT,
-		queue_dedupe_key TEXT,
-		lease_owner TEXT,
-		lease_token TEXT,
-		lease_expires_at TIMESTAMPTZ,
-		attempt_count INTEGER NOT NULL DEFAULT 0,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		completed_at TIMESTAMPTZ,
-		PRIMARY KEY (workspace_id, operation_id),
-		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
-		FOREIGN KEY (workspace_id, session_id) REFERENCES session_sandbox_bindings(workspace_id, session_id) ON DELETE CASCADE,
-		CONSTRAINT sandbox_lifecycle_operations_kind_shape CHECK (kind IN ('create', 'start', 'replace', 'materialize', 'release')),
-		CONSTRAINT sandbox_lifecycle_operations_state_shape CHECK (state IN ('pending', 'waiting_artifact', 'waiting_activation', 'running', 'completed', 'failed', 'skipped_cold', 'abandoned')),
-		CONSTRAINT sandbox_lifecycle_operations_kind_state_shape CHECK (
-			(kind IN ('create', 'start', 'replace') AND state IN ('pending', 'waiting_artifact', 'running', 'completed', 'failed', 'abandoned'))
-			OR (kind = 'materialize' AND state IN ('pending', 'waiting_activation', 'running', 'completed', 'failed', 'skipped_cold', 'abandoned'))
-			OR (kind = 'release' AND state IN ('pending', 'running', 'completed', 'failed'))
-		),
-		CONSTRAINT sandbox_lifecycle_operations_attempt_shape CHECK (attempt_count >= 0),
-		CONSTRAINT sandbox_lifecycle_operations_queue_shape CHECK (
-			(queue_job_id IS NULL AND queue_kind IS NULL AND queue_partition_key IS NULL AND queue_dedupe_key IS NULL)
-			OR (
-				queue_job_id IS NOT NULL AND queue_job_id <> ''
-				AND queue_partition_key IS NOT NULL AND queue_partition_key <> ''
-				AND queue_dedupe_key IS NOT NULL AND queue_dedupe_key <> ''
-				AND (
-				(kind IN ('create', 'start', 'replace') AND queue_kind = 'sandbox_activate')
-				OR (kind = 'materialize' AND queue_kind = 'sandbox_materialize')
-				OR (kind = 'release' AND queue_kind = 'sandbox_release')
-				)
-			)
-		),
-		CONSTRAINT sandbox_lifecycle_operations_target_shape CHECK (
-			(kind IN ('create', 'replace')
-				AND observed_binding_revision > 0
-				AND target_environment_generation > 0
-				AND provider_create_name IS NOT NULL AND provider_create_name <> ''
-				AND provider_request_labels_json IS NOT NULL
-				AND jsonb_typeof(provider_request_labels_json::jsonb) = 'object'
-				AND materialization_resources_json IS NULL
-				AND target_resource_revision IS NULL
-				AND release_reason IS NULL)
-			OR (kind = 'start'
-				AND observed_binding_revision > 0
-				AND target_provider_resource_id IS NOT NULL AND target_provider_resource_id <> ''
-				AND target_environment_generation IS NULL
-				AND target_resource_revision IS NULL
-				AND materialization_resources_json IS NULL
-				AND release_reason IS NULL)
-			OR (kind = 'materialize'
-				AND observed_binding_revision > 0
-				AND target_provider_resource_id IS NOT NULL AND target_provider_resource_id <> ''
-				AND target_environment_generation > 0
-				AND target_resource_revision >= 0
-				AND materialization_resources_json IS NOT NULL
-				AND jsonb_typeof(materialization_resources_json::jsonb) = 'object'
-				AND release_reason IS NULL)
-			OR (kind = 'release'
-				AND target_provider_resource_id IS NOT NULL AND target_provider_resource_id <> ''
-				AND release_reason IN ('session_delete', 'replaced_handle')
-				AND target_environment_generation IS NULL
-				AND target_resource_revision IS NULL
-				AND materialization_resources_json IS NULL)
-		),
-		CONSTRAINT sandbox_lifecycle_operations_outcome_shape CHECK (
-			(outcome_effect_boundary IS NULL AND outcome_disposition IS NULL)
-			OR (
-				outcome_effect_boundary IN ('proved_not_started', 'submitted', 'outcome_unknown')
-				AND outcome_disposition IN ('retryable', 'terminal')
-			)
-		),
-		CONSTRAINT sandbox_lifecycle_operations_lease_shape CHECK (
-			(lease_owner IS NULL AND lease_token IS NULL AND lease_expires_at IS NULL)
-			OR (lease_owner IS NOT NULL AND lease_owner <> '' AND lease_token IS NOT NULL AND lease_token <> '' AND lease_expires_at IS NOT NULL)
-		)
-	)`
-
 	// session_events column semantics the DDL does not carry:
 	//
 	// processed_at is set only when Runtime has actually processed that input
@@ -320,7 +178,7 @@ const (
 	// after taking its Session serialization and stores it in both stream
 	// positions with the event's one INSERT, then inserts the change at the
 	// same value; a later revision moves only latest_stream_position. It is the
-	// session-level list cursor. The no-feed Sandbox task notification keeps 0.
+	// session-level list cursor.
 	// Thread-level list paging uses the per-thread sequence column instead.
 	//
 	// model_tool_call_id and tool_use_event_id are the Tool relation. A Tool
@@ -643,27 +501,12 @@ const (
 
 	// session_background_tasks is the durable recovery record for background
 	// commands that already returned a model-visible running result but may
-	// finish after the owning Runtime Pod hot state is gone: a Sandbox
-	// command (its provider columns set) or a command on a computer (provider
-	// 'computer', with the computer, connection and tool.execute message that
-	// run it). Recovery identity the DDL cannot describe:
+	// finish after the owning Runtime Pod hot state is gone: a command on a
+	// computer, with the computer, connection and tool.execute message that
+	// run it.
 	//
-	//   - provider_command_metadata_json is driver-written and never
-	//     model-visible; it is a JSON object bounded to 4096 bytes (4 KiB) of
-	//     UTF-8. The provider_metadata_shape CHECK enforces both the object
-	//     shape and the byte cap, and Sandbox Service validates the same before write.
-	//   - The active driver's recovery identity lives in provider_session_id and
-	//     provider_command_id: for the Daytona helper driver these hold the
-	//     provider sandbox id and the helper task_id, and that helper task
-	//     directory keyed by task_id is the detached-process source of truth.
-	//   - The model-visible task_id alone cannot recover the provider process,
-	//     and Daytona's own launch-command ids recover nothing for a detached
-	//     child and are not persisted.
-	//   - None of these identifiers appear in model-visible tool output, public
-	//     events, or provider requests.
-	//
-	// UPDATE-WITH: services/sandbox background-task settlement and recovery;
-	// the provider_metadata_shape CHECK below.
+	// UPDATE-WITH: internal/runtimecontrol/tool_reports.go (startMachineTaskTx,
+	// endMachineTaskTx).
 	createPostgreSQLSessionBackgroundTasksTable = `CREATE TABLE IF NOT EXISTS session_background_tasks (
 		workspace_id TEXT NOT NULL,
 		session_id TEXT NOT NULL,
@@ -671,44 +514,23 @@ const (
 		task_id TEXT NOT NULL,
 		source_tool_use_event_id TEXT NOT NULL,
 		binding_id TEXT,
-		sandbox_id TEXT,
-		provider TEXT NOT NULL DEFAULT 'daytona',
-		binding_revision BIGINT NOT NULL DEFAULT 1,
-		provider_session_id TEXT,
-		provider_command_id TEXT,
 		computer_id TEXT,
 		connection_id TEXT,
 		dispatch_message_id TEXT,
-		provider_command_metadata_json TEXT NOT NULL DEFAULT '{}',
-		resource_roots_json TEXT NOT NULL DEFAULT '[]',
-		stdin_write_sequence BIGINT NOT NULL DEFAULT 0,
 		status TEXT NOT NULL,
 		terminal_result_json TEXT,
 		terminal_result_digest TEXT,
 		terminal_event_id TEXT,
-		reconcile_generation BIGINT NOT NULL DEFAULT 1,
-		next_poll_at TIMESTAMPTZ,
-		release_operation_id TEXT,
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
 		terminal_at TIMESTAMPTZ,
 		PRIMARY KEY (workspace_id, session_id, task_id),
 		UNIQUE (workspace_id, session_id, source_tool_use_event_id),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_background_tasks_owner_shape CHECK (CASE WHEN provider = 'computer'
-			THEN computer_id IS NOT NULL AND connection_id IS NOT NULL AND dispatch_message_id IS NOT NULL
-				AND sandbox_id IS NULL AND provider_session_id IS NULL AND provider_command_id IS NULL
-			ELSE sandbox_id IS NOT NULL AND provider_session_id IS NOT NULL AND provider_command_id IS NOT NULL
-				AND computer_id IS NULL AND connection_id IS NULL AND dispatch_message_id IS NULL END),
-		CONSTRAINT session_background_tasks_status_shape CHECK (status IN ('running', 'completed', 'failed', 'cancelled', 'expired', 'unknown_outcome')),
-		CONSTRAINT session_background_tasks_stdin_write_sequence_shape CHECK (stdin_write_sequence >= 0),
-		CONSTRAINT session_background_tasks_binding_revision_shape CHECK (binding_revision > 0),
-		CONSTRAINT session_background_tasks_reconcile_generation_shape CHECK (reconcile_generation > 0),
-		CONSTRAINT session_background_tasks_resource_roots_shape CHECK (jsonb_typeof(resource_roots_json::jsonb) = 'array'),
-		CONSTRAINT session_background_tasks_provider_metadata_shape CHECK (
-			jsonb_typeof(provider_command_metadata_json::jsonb) = 'object'
-			AND octet_length(convert_to(provider_command_metadata_json, 'UTF8')) <= 4096
-		)
+		CONSTRAINT session_background_tasks_owner_shape CHECK (
+			computer_id IS NOT NULL AND connection_id IS NOT NULL AND dispatch_message_id IS NOT NULL
+		),
+		CONSTRAINT session_background_tasks_status_shape CHECK (status IN ('running', 'completed', 'failed', 'cancelled', 'expired', 'unknown_outcome'))
 	)`
 
 	createPostgreSQLSessionRuntimeInboxTable = `CREATE TABLE IF NOT EXISTS session_runtime_inbox (
@@ -1003,29 +825,9 @@ const (
 		result_json TEXT,
 		model_tool_call_id TEXT,
 		execution_state TEXT,
-		execution_attempt_generation BIGINT,
-		waiting_activation_operation_id TEXT,
-		waiting_materialization_operation_id TEXT,
-		authorized_binding_revision BIGINT,
-		authorized_provider_resource_id TEXT,
-		preparation_deadline TIMESTAMPTZ,
-		result_digest TEXT,
-		provider_command_reference_json TEXT,
-		cancel_requested_at TIMESTAMPTZ,
-		cancel_state TEXT,
-		cancel_submitted_at TIMESTAMPTZ,
 		consumed_by_terminal_event_id TEXT,
 		consumption_reason TEXT,
-		helper_recovery_count INTEGER NOT NULL DEFAULT 0,
-		background_task_started BOOLEAN NOT NULL DEFAULT FALSE,
 		task_id TEXT,
-		background_operation_kind TEXT,
-		background_operation_state TEXT,
-		background_request_id TEXT,
-		background_task_id TEXT,
-		background_max_output_tokens INTEGER,
-		background_write_sequence BIGINT,
-		memory_projection_state TEXT,
 		mcp_claim_status TEXT,
 		mcp_claim_id TEXT,
 		mcp_claim_lease_expires_at TIMESTAMPTZ,
@@ -1034,49 +836,16 @@ const (
 		PRIMARY KEY (workspace_id, session_id, session_thread_id, tool_use_event_id),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
 		FOREIGN KEY (workspace_id, consumed_by_terminal_event_id) REFERENCES session_events(workspace_id, event_id),
-		CONSTRAINT session_runtime_tool_results_kind_shape CHECK (tool_kind IN ('sandbox_tool', 'sandbox_background', 'memory', 'mcp', 'machine_tool', 'machine_control')),
+		CONSTRAINT session_runtime_tool_results_kind_shape CHECK (tool_kind IN ('memory', 'mcp', 'machine_tool', 'machine_control')),
 		CONSTRAINT session_runtime_tool_results_ack_shape CHECK (ack_status IN ('committed', 'rejected')),
 		CONSTRAINT session_runtime_tool_results_execution_state_shape CHECK (
-			execution_state IS NULL OR execution_state IN (
-				'pending', 'preparing', 'running', 'waiting_activation',
-				'waiting_materialization', 'terminal_unconsumed', 'consumed'
-			)
+			execution_state IS NULL OR execution_state IN ('pending', 'terminal_unconsumed', 'consumed')
 		),
-		CONSTRAINT session_runtime_tool_results_execution_generation_shape CHECK (
-			execution_attempt_generation IS NULL OR execution_attempt_generation > 0
-		),
-		CONSTRAINT session_runtime_tool_results_sandbox_execution_shape CHECK (
-			(tool_kind = 'sandbox_tool'
-				AND model_tool_call_id IS NOT NULL AND model_tool_call_id <> ''
-				AND execution_state IS NOT NULL
-				AND execution_attempt_generation IS NOT NULL)
-			OR (tool_kind = 'sandbox_background'
-				AND model_tool_call_id IS NULL
-				AND execution_state IS NULL
-				AND execution_attempt_generation IS NULL
-				AND waiting_activation_operation_id IS NULL
-				AND waiting_materialization_operation_id IS NULL
-				AND authorized_binding_revision IS NULL
-				AND authorized_provider_resource_id IS NULL
-				AND preparation_deadline IS NULL
-				AND provider_command_reference_json IS NULL
-				AND helper_recovery_count = 0
-				AND background_task_started = FALSE
-				AND task_id IS NULL)
-			OR (tool_kind IN ('machine_tool', 'machine_control')
+		CONSTRAINT session_runtime_tool_results_execution_shape CHECK (
+			(tool_kind IN ('machine_tool', 'machine_control')
 				AND model_tool_call_id IS NOT NULL AND model_tool_call_id <> ''
 				AND execution_state IN ('pending', 'terminal_unconsumed', 'consumed')
 				AND task_id IS NOT NULL AND task_id <> ''
-				AND execution_attempt_generation IS NULL
-				AND waiting_activation_operation_id IS NULL
-				AND waiting_materialization_operation_id IS NULL
-				AND authorized_binding_revision IS NULL
-				AND authorized_provider_resource_id IS NULL
-				AND preparation_deadline IS NULL
-				AND result_digest IS NULL
-				AND provider_command_reference_json IS NULL
-				AND helper_recovery_count = 0
-				AND background_task_started = FALSE
 				AND ((execution_state = 'pending' AND result_json IS NULL)
 					OR (execution_state <> 'pending' AND result_json IS NOT NULL))
 				AND ((execution_state = 'consumed') = (consumed_by_terminal_event_id IS NOT NULL))
@@ -1085,83 +854,9 @@ const (
 				AND result_json IS NOT NULL
 				AND model_tool_call_id IS NULL
 				AND execution_state IS NULL
-				AND execution_attempt_generation IS NULL
-				AND waiting_activation_operation_id IS NULL
-				AND waiting_materialization_operation_id IS NULL
-				AND authorized_binding_revision IS NULL
-				AND authorized_provider_resource_id IS NULL
-				AND preparation_deadline IS NULL
-				AND result_digest IS NULL
-				AND provider_command_reference_json IS NULL
-				AND cancel_requested_at IS NULL
-				AND cancel_state IS NULL
-				AND cancel_submitted_at IS NULL
 				AND consumed_by_terminal_event_id IS NULL
 				AND consumption_reason IS NULL
-				AND helper_recovery_count = 0
-				AND background_task_started = FALSE
 				AND task_id IS NULL)
-		),
-		CONSTRAINT session_runtime_tool_results_background_operation_shape CHECK (
-			(tool_kind = 'sandbox_background'
-				AND background_operation_kind IN ('poll', 'stdin', 'cancel')
-				AND background_operation_state IN ('pending', 'submitted', 'terminal')
-				AND background_request_id IS NOT NULL AND background_request_id <> ''
-				AND background_task_id IS NOT NULL AND background_task_id <> ''
-				AND background_max_output_tokens IS NOT NULL AND background_max_output_tokens >= 0
-				AND (background_write_sequence IS NULL OR background_write_sequence > 0))
-			OR (tool_kind <> 'sandbox_background'
-				AND background_operation_kind IS NULL
-				AND background_operation_state IS NULL
-				AND background_request_id IS NULL
-				AND background_task_id IS NULL
-				AND background_max_output_tokens IS NULL
-				AND background_write_sequence IS NULL)
-		),
-		CONSTRAINT session_runtime_tool_results_cancellation_shape CHECK (
-			(cancel_requested_at IS NULL AND cancel_state IS NULL AND cancel_submitted_at IS NULL)
-			OR (tool_kind = 'sandbox_tool' AND cancel_requested_at IS NOT NULL
-				AND cancel_state = 'pending' AND cancel_submitted_at IS NULL)
-			OR (tool_kind = 'sandbox_tool' AND cancel_requested_at IS NOT NULL
-				AND cancel_state = 'submitted' AND cancel_submitted_at IS NOT NULL)
-		),
-		CONSTRAINT session_runtime_tool_results_consumption_shape CHECK (
-			(tool_kind NOT IN ('sandbox_tool', 'sandbox_background')) OR (
-			tool_kind = 'sandbox_tool' AND (
-				(execution_state IN ('pending', 'preparing', 'running', 'waiting_activation', 'waiting_materialization')
-					AND result_json IS NULL AND result_digest IS NULL
-					AND consumed_by_terminal_event_id IS NULL AND consumption_reason IS NULL)
-				OR (execution_state = 'terminal_unconsumed'
-					AND result_json IS NOT NULL AND result_digest IS NOT NULL AND result_digest <> ''
-					AND consumed_by_terminal_event_id IS NULL AND consumption_reason IS NULL)
-				OR (execution_state = 'consumed'
-					AND result_json IS NULL AND result_digest IS NOT NULL AND result_digest <> ''
-					AND consumed_by_terminal_event_id IS NOT NULL
-					AND consumption_reason IN (
-						'conversation_tool_result', 'pod_lost', 'runtime_terminated', 'cleanup_wait_expired'
-					))
-			)) OR (tool_kind = 'sandbox_background' AND (
-				(background_operation_state IN ('pending', 'submitted')
-					AND result_json IS NULL AND result_digest IS NULL
-					AND consumed_by_terminal_event_id IS NULL AND consumption_reason IS NULL)
-				OR (background_operation_state = 'terminal' AND result_json IS NOT NULL
-					AND result_digest IS NOT NULL
-					AND consumed_by_terminal_event_id IS NULL AND consumption_reason IS NULL)
-				OR (background_operation_state = 'terminal' AND result_json IS NULL
-					AND result_digest IS NOT NULL
-					AND consumed_by_terminal_event_id IS NOT NULL
-					AND consumption_reason IN (
-						'conversation_tool_result', 'pod_lost', 'runtime_terminated', 'cleanup_wait_expired'
-					))
-			))
-		),
-		CONSTRAINT session_runtime_tool_results_helper_recovery_shape CHECK (helper_recovery_count >= 0 AND helper_recovery_count <= 1),
-		CONSTRAINT session_runtime_tool_results_memory_projection_state_shape CHECK (
-			(tool_kind = 'memory' AND (
-				memory_projection_state IS NULL
-				OR memory_projection_state IN ('pending', 'refreshed', 'skipped_cold', 'failed')
-			))
-			OR (tool_kind <> 'memory' AND memory_projection_state IS NULL)
 		),
 		CONSTRAINT session_runtime_tool_results_mcp_claim_status_shape CHECK (
 			mcp_claim_status IS NULL OR mcp_claim_status IN ('stored', 'in_flight', 'consumed')
@@ -1175,84 +870,6 @@ const (
 			))
 		),
 		CONSTRAINT session_runtime_tool_results_input_shape CHECK (normalized_input_hash <> '' AND tool_name <> '' AND input_json <> '')
-	)`
-
-	createPostgreSQLSessionOutputCapturesTable = `CREATE TABLE IF NOT EXISTS session_output_captures (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		source_path TEXT NOT NULL,
-		last_file_id TEXT,
-		last_size_bytes BIGINT,
-		last_sha256 TEXT,
-		last_captured_at TIMESTAMPTZ,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		PRIMARY KEY (workspace_id, session_id, source_path),
-		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
-		FOREIGN KEY (workspace_id, last_file_id) REFERENCES files(workspace_id, file_id)
-	)`
-
-	createPostgreSQLSandboxOutputCaptureOperationsTable = `CREATE TABLE IF NOT EXISTS sandbox_output_capture_operations (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		session_thread_id TEXT NOT NULL,
-		finish_idle_write_id TEXT NOT NULL,
-		capture_generation BIGINT NOT NULL,
-		state TEXT NOT NULL,
-		binding_id TEXT NOT NULL,
-		binding_generation BIGINT NOT NULL,
-		logical_sandbox_id TEXT,
-		provider TEXT,
-		provider_resource_id TEXT,
-		sandbox_binding_revision BIGINT,
-		manifest_json TEXT NOT NULL DEFAULT '[]',
-		skipped_json TEXT NOT NULL DEFAULT '[]',
-		scan_records_json TEXT NOT NULL DEFAULT '[]',
-		failure_kind TEXT,
-		failure_detail TEXT,
-		outcome_state TEXT,
-		outcome_digest TEXT,
-		retain_until TIMESTAMPTZ NOT NULL,
-		cleanup_generation BIGINT NOT NULL DEFAULT 0,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		staged_at TIMESTAMPTZ,
-		adopted_at TIMESTAMPTZ,
-		cleaned_at TIMESTAMPTZ,
-		PRIMARY KEY (workspace_id, session_id, finish_idle_write_id, capture_generation),
-		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
-		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
-		CONSTRAINT sandbox_output_capture_generation_shape CHECK (capture_generation > 0 AND binding_generation > 0 AND cleanup_generation >= 0 AND (sandbox_binding_revision IS NULL OR sandbox_binding_revision > 0)),
-		CONSTRAINT sandbox_output_capture_state_shape CHECK (state IN ('pending', 'running', 'staged', 'skipped_unavailable', 'failed', 'cleanup_pending', 'cleaned', 'adopted')),
-		CONSTRAINT sandbox_output_capture_outcome_shape CHECK (
-			(outcome_state IS NULL AND outcome_digest IS NULL)
-			OR (outcome_state IN ('staged', 'skipped_unavailable', 'failed') AND outcome_digest IS NOT NULL AND outcome_digest <> '')
-		),
-		CONSTRAINT sandbox_output_capture_provider_shape CHECK ((provider IS NULL) = (provider_resource_id IS NULL) AND (provider IS NULL) = (logical_sandbox_id IS NULL) AND (provider IS NULL) = (sandbox_binding_revision IS NULL))
-	)`
-
-	createPostgreSQLSandboxOutputCaptureBlobsTable = `CREATE TABLE IF NOT EXISTS sandbox_output_capture_blobs (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		finish_idle_write_id TEXT NOT NULL,
-		capture_generation BIGINT NOT NULL,
-		source_path TEXT NOT NULL,
-		blob_pointer TEXT NOT NULL,
-		size_bytes BIGINT NOT NULL,
-		sha256 TEXT NOT NULL,
-		state TEXT NOT NULL,
-		file_id TEXT,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		uploaded_at TIMESTAMPTZ,
-		adopted_at TIMESTAMPTZ,
-		PRIMARY KEY (workspace_id, session_id, finish_idle_write_id, capture_generation, source_path),
-		UNIQUE (blob_pointer),
-		FOREIGN KEY (workspace_id, session_id, finish_idle_write_id, capture_generation)
-			REFERENCES sandbox_output_capture_operations(workspace_id, session_id, finish_idle_write_id, capture_generation) ON DELETE CASCADE,
-		FOREIGN KEY (workspace_id, file_id) REFERENCES files(workspace_id, file_id),
-		CONSTRAINT sandbox_output_capture_blob_size_shape CHECK (size_bytes >= 0),
-		CONSTRAINT sandbox_output_capture_blob_state_shape CHECK (state IN ('pending', 'uploaded', 'adopted'))
 	)`
 
 	createPostgreSQLSessionTransientAttachmentsTable = `CREATE TABLE IF NOT EXISTS session_transient_attachments (
@@ -1414,7 +1031,7 @@ const (
 		trace_context TEXT,
 		PRIMARY KEY (id),
 		UNIQUE (workspace_id, id),
-		CONSTRAINT queue_jobs_kind_shape CHECK (kind IN ('runtime_input', 'runtime_recovery', 'runtime_config_update', 'cleanup_session', 'session_delete_cleanup', 'environment_build', 'environment_ready_fanout', 'sandbox_tool_execute', 'sandbox_activate', 'sandbox_materialize', 'sandbox_release', 'sandbox_tool_cancel', 'sandbox_output_capture', 'sandbox_output_capture_cleanup', 'sandbox_memory_projection', 'sandbox_background_command', 'sandbox_background_reconcile')),
+		CONSTRAINT queue_jobs_kind_shape CHECK (kind IN ('runtime_input', 'runtime_recovery', 'runtime_config_update', 'cleanup_session', 'session_delete_cleanup')),
 		CONSTRAINT queue_jobs_status_shape CHECK (status IN ('pending', 'leased', 'acknowledged', 'cancelled', 'dead_lettered')),
 		CONSTRAINT queue_jobs_payload_version_shape CHECK (payload_version > 0),
 		CONSTRAINT queue_jobs_partition_sequence_shape CHECK (queue_partition_sequence > 0),
@@ -1463,25 +1080,6 @@ const (
 		PRIMARY KEY (workspace_id, session_id, resource_id),
 		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
 		CONSTRAINT session_resources_type_shape CHECK (type IN ('file', 'memory_store', 'github_repository'))
-	)`
-
-	createPostgreSQLSessionResourcePrefixGCTable = `CREATE TABLE IF NOT EXISTS session_resource_prefix_gc (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		prefix TEXT NOT NULL,
-		status TEXT NOT NULL DEFAULT 'pending',
-		attempt_count INTEGER NOT NULL DEFAULT 0,
-		last_attempt_at TIMESTAMPTZ,
-		next_attempt_at TIMESTAMPTZ,
-		completed_at TIMESTAMPTZ,
-		last_error_kind TEXT,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		PRIMARY KEY (workspace_id, session_id),
-		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_resource_prefix_gc_prefix_shape CHECK (prefix <> ''),
-		CONSTRAINT session_resource_prefix_gc_status_shape CHECK (status IN ('pending', 'retryable_failed', 'deleted')),
-		CONSTRAINT session_resource_prefix_gc_attempt_count_nonnegative CHECK (attempt_count >= 0)
 	)`
 
 	createPostgreSQLSessionFileResourcesTable = `CREATE TABLE IF NOT EXISTS session_file_resources (
@@ -1541,25 +1139,6 @@ const (
 		)
 	)`
 
-	createPostgreSQLSessionGitTicketsTable = `CREATE TABLE IF NOT EXISTS session_git_tickets (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		ticket_id TEXT NOT NULL,
-		token_hash BYTEA NOT NULL,
-		status TEXT NOT NULL,
-		created_at TIMESTAMPTZ NOT NULL,
-		rotated_at TIMESTAMPTZ,
-		PRIMARY KEY (workspace_id, session_id, ticket_id),
-		UNIQUE (token_hash),
-		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_git_tickets_token_hash_shape CHECK (octet_length(token_hash) = 32),
-		CONSTRAINT session_git_tickets_status_shape CHECK (status IN ('pending', 'live', 'rotated')),
-		CONSTRAINT session_git_tickets_rotation_shape CHECK (
-			(status IN ('pending', 'live') AND rotated_at IS NULL)
-			OR (status = 'rotated' AND rotated_at IS NOT NULL)
-		)
-	)`
-
 	createPostgreSQLAgentsTable = `CREATE TABLE IF NOT EXISTS agents (
 		storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
 		workspace_id TEXT NOT NULL,
@@ -1605,53 +1184,6 @@ const (
 		UNIQUE (workspace_id, id),
 		UNIQUE (workspace_id, name),
 		CONSTRAINT environments_current_generation_shape CHECK (current_generation > 0)
-	)`
-
-	createPostgreSQLEnvironmentArtifactsTable = `CREATE TABLE IF NOT EXISTS environment_artifacts (
-		workspace_id TEXT NOT NULL,
-		environment_id TEXT NOT NULL,
-		generation BIGINT NOT NULL,
-		status TEXT NOT NULL,
-		provider TEXT NOT NULL,
-		provider_artifact_ref TEXT,
-		provider_create_submitted_at TIMESTAMPTZ,
-		lease_job_id TEXT,
-		lease_token TEXT,
-		lease_attempt_count BIGINT,
-		normalized_config_hash TEXT NOT NULL,
-		artifact_input_hash TEXT NOT NULL,
-		runtime_network_policy_json TEXT NOT NULL,
-		packages_json TEXT NOT NULL,
-		failure_stage TEXT,
-		last_error_kind TEXT,
-		failure_reason TEXT,
-		retryable BOOLEAN,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		PRIMARY KEY (workspace_id, environment_id, generation),
-		FOREIGN KEY (workspace_id, environment_id) REFERENCES environments(workspace_id, id) ON DELETE CASCADE,
-		CONSTRAINT environment_artifacts_generation_shape CHECK (generation > 0),
-		CONSTRAINT environment_artifacts_status_shape CHECK (status IN ('pending', 'building', 'ready', 'failed')),
-		CONSTRAINT environment_artifacts_lease_shape CHECK (
-			(status = 'building' AND lease_job_id IS NOT NULL AND lease_token IS NOT NULL AND lease_attempt_count > 0)
-			OR (status <> 'building' AND lease_job_id IS NULL AND lease_token IS NULL AND lease_attempt_count IS NULL)
-		),
-		CONSTRAINT environment_artifacts_provider_shape CHECK (provider = 'daytona'),
-		build_started_at TIMESTAMPTZ,
-		build_warn_at TIMESTAMPTZ,
-		build_deadline_at TIMESTAMPTZ,
-		build_warned_at TIMESTAMPTZ,
-		provider_build_ref TEXT,
-		provider_build_state TEXT,
-		CONSTRAINT environment_artifacts_build_timing_shape CHECK (
-			(build_started_at IS NULL AND build_warn_at IS NULL AND build_deadline_at IS NULL AND build_warned_at IS NULL)
-			OR (build_started_at IS NOT NULL AND build_warn_at IS NOT NULL AND build_deadline_at IS NOT NULL
-				AND build_warn_at > build_started_at AND build_deadline_at > build_warn_at)
-		),
-		CONSTRAINT environment_artifacts_build_ref_shape CHECK (length(provider_build_ref) BETWEEN 1 AND 128),
-		CONSTRAINT environment_artifacts_build_state_shape CHECK (
-			provider_build_state IN ('awaiting_visibility', 'pending', 'building', 'pulling', 'active', 'error', 'build_failed')
-		)
 	)`
 
 	//nolint:gosec // Schema credential identity constraint, not a secret value.
@@ -1989,14 +1521,10 @@ END $$`
 	createPostgreSQLSessionsWorkspaceSeqIndex               = `CREATE INDEX IF NOT EXISTS idx_sessions_workspace_seq ON sessions(workspace_id, storage_sequence)`
 	createPostgreSQLSessionsWorkspaceCreatedIndex           = `CREATE INDEX IF NOT EXISTS idx_sessions_workspace_created_id ON sessions(workspace_id, created_at, id)`
 	createPostgreSQLSessionsWorkspaceAgentIndex             = `CREATE INDEX IF NOT EXISTS idx_sessions_workspace_agent ON sessions(workspace_id, agent_id, agent_version)`
-	createPostgreSQLSessionsWorkspaceEnvIndex               = `CREATE INDEX IF NOT EXISTS idx_sessions_workspace_environment ON sessions(workspace_id, environment_id)`
 	createPostgreSQLSessionThreadsPrimaryIndex              = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_threads_main_unique ON session_threads(workspace_id, session_id) WHERE role = 'main'`
 	createPostgreSQLSessionThreadsParentIndex               = `CREATE INDEX IF NOT EXISTS idx_session_threads_parent ON session_threads(workspace_id, session_id, parent_thread_id)`
 	createPostgreSQLSessionThreadsSubAgentTaskIndex         = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_threads_subagent_task_unique ON session_threads(workspace_id, session_id, parent_thread_id, task_name) WHERE role = 'subagent'`
 	createPostgreSQLSessionThreadsReviewerTrunkIndex        = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_threads_reviewer_trunk_unique ON session_threads(workspace_id, session_id, parent_thread_id) WHERE role = 'approval_reviewer' AND is_trunk`
-	createPostgreSQLSandboxBindingsProviderResourceIndex    = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_sandbox_bindings_provider_resource_unique ON session_sandbox_bindings(provider, provider_resource_id) WHERE provider_resource_id IS NOT NULL`
-	createPostgreSQLSandboxActivationUnfinishedIndex        = `CREATE UNIQUE INDEX IF NOT EXISTS idx_sandbox_lifecycle_activation_unfinished ON sandbox_lifecycle_operations(workspace_id, logical_sandbox_id) WHERE kind IN ('create', 'start', 'replace') AND state IN ('pending', 'waiting_artifact', 'running')`
-	createPostgreSQLSandboxMaterializationUnfinishedIndex   = `CREATE UNIQUE INDEX IF NOT EXISTS idx_sandbox_lifecycle_materialization_unfinished ON sandbox_lifecycle_operations(workspace_id, logical_sandbox_id) WHERE kind = 'materialize' AND state IN ('pending', 'waiting_activation', 'running')`
 	createPostgreSQLSessionEventsSessionSequenceIndex       = `CREATE INDEX IF NOT EXISTS idx_session_events_session_sequence ON session_events(workspace_id, session_id, sequence)`
 	createPostgreSQLSessionEventsInsertStreamPositionIndex  = `CREATE INDEX IF NOT EXISTS idx_session_events_insert_stream_position ON session_events(workspace_id, session_id, insert_stream_position)`
 	createPostgreSQLSessionEventsPendingClientIndex         = `CREATE INDEX IF NOT EXISTS idx_session_events_pending_client ON session_events(workspace_id, session_id, sequence) WHERE processed_at IS NULL`
@@ -2021,10 +1549,6 @@ END $$`
 	createPostgreSQLSessionMCPManifestsGenerationIndex      = `CREATE INDEX IF NOT EXISTS idx_session_mcp_manifests_session_generation ON session_mcp_manifests(workspace_id, session_id, manifest_generation)`
 	createPostgreSQLBridgeOperationsRuntimeWriteIndex       = `CREATE INDEX IF NOT EXISTS idx_session_bridge_operations_runtime_write ON session_bridge_operations(workspace_id, session_id, runtime_write_id) WHERE runtime_write_id IS NOT NULL`
 	createPostgreSQLRuntimeToolResultsKindIndex             = `CREATE INDEX IF NOT EXISTS idx_session_runtime_tool_results_kind ON session_runtime_tool_results(workspace_id, session_id, tool_kind, updated_at)`
-	createPostgreSQLSessionResourcePrefixGCDueIndex         = `CREATE INDEX IF NOT EXISTS idx_session_resource_prefix_gc_due ON session_resource_prefix_gc(workspace_id, next_attempt_at, created_at) WHERE status IN ('pending', 'retryable_failed')`
-	createPostgreSQLSessionOutputCapturesIndex              = `CREATE INDEX IF NOT EXISTS idx_session_output_captures_session ON session_output_captures(workspace_id, session_id, updated_at)`
-	createPostgreSQLSandboxOutputCaptureOpenIndex           = `CREATE UNIQUE INDEX IF NOT EXISTS idx_sandbox_output_capture_open ON sandbox_output_capture_operations(workspace_id, session_id, finish_idle_write_id) WHERE state IN ('pending', 'running', 'staged', 'skipped_unavailable')`
-	createPostgreSQLSandboxOutputCaptureExpiryIndex         = `CREATE INDEX IF NOT EXISTS idx_sandbox_output_capture_expiry ON sandbox_output_capture_operations(workspace_id, retain_until) WHERE state IN ('staged', 'skipped_unavailable', 'failed')`
 	createPostgreSQLRequestUsageDetailsThreadIndex          = `CREATE INDEX IF NOT EXISTS idx_request_usage_details_thread ON request_usage_details(workspace_id, session_id, session_thread_id, created_at)`
 	createPostgreSQLSessionProviderAuthCredentialIndex      = `CREATE INDEX IF NOT EXISTS idx_session_provider_auth_credential ON session_provider_auth(workspace_id, vault_id, credential_id) WHERE deleted_at IS NULL` //nolint:gosec // Credential id index name, not a secret value.
 	createPostgreSQLSessionProviderAuthActiveSessionIndex   = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_provider_auth_active_session ON session_provider_auth(workspace_id, session_id) WHERE deleted_at IS NULL`
@@ -2035,15 +1559,11 @@ END $$`
 	createPostgreSQLQueueJobsLeasedSessionIndex             = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_leased_session ON queue_jobs(workspace_id, causal_session_id) WHERE status = 'leased' AND delivery_scope = 'session'`
 	createPostgreSQLQueueJobsPartitionSequenceIndex         = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_partition_sequence ON queue_jobs(workspace_id, partition_key, queue_partition_sequence)`
 	createPostgreSQLQueueJobsAvailableIndex                 = `CREATE INDEX IF NOT EXISTS idx_queue_jobs_available ON queue_jobs(workspace_id, kind, status, causal_session_id, delivery_scope, delivery_thread_id, control_class, priority DESC, available_at, queue_partition_sequence) WHERE status = 'pending'`
-	createPostgreSQLQueueJobsSandboxTerminalRetentionIndex  = `CREATE INDEX IF NOT EXISTS idx_queue_jobs_sandbox_terminal_retention ON queue_jobs(COALESCE(acknowledged_at, cancelled_at, dead_lettered_at), id) WHERE kind IN ('sandbox_tool_execute', 'sandbox_activate', 'sandbox_materialize', 'sandbox_release', 'sandbox_tool_cancel', 'sandbox_output_capture', 'sandbox_output_capture_cleanup', 'sandbox_memory_projection', 'sandbox_background_command', 'sandbox_background_reconcile') AND status IN ('acknowledged', 'cancelled', 'dead_lettered')`
-	createPostgreSQLQueueJobsSandboxSessionCleanupIndex     = `CREATE INDEX IF NOT EXISTS idx_queue_jobs_sandbox_session_cleanup ON queue_jobs(workspace_id, (payload_json::jsonb ->> 'session_id'), status) WHERE kind IN ('sandbox_tool_execute', 'sandbox_activate', 'sandbox_materialize', 'sandbox_release', 'sandbox_tool_cancel', 'sandbox_output_capture', 'sandbox_output_capture_cleanup', 'sandbox_memory_projection', 'sandbox_background_command', 'sandbox_background_reconcile')`
 	createPostgreSQLSessionResourcesSessionSeqIndex         = `CREATE INDEX IF NOT EXISTS idx_session_resources_session_seq ON session_resources(workspace_id, session_id, storage_sequence)`
 	createPostgreSQLSessionResourcesTypeIndex               = `CREATE INDEX IF NOT EXISTS idx_session_resources_type ON session_resources(workspace_id, session_id, type, detached_at)`
-	createPostgreSQLSessionGitTicketsLiveIndex              = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_git_tickets_live ON session_git_tickets(workspace_id, session_id) WHERE status = 'live'`
 	createPostgreSQLSessionMemoryStoreFilterIndex           = `CREATE INDEX IF NOT EXISTS idx_session_memory_store_resources_store ON session_memory_store_resources(workspace_id, memory_store_id, session_id)`
 	createPostgreSQLAgentsWorkspaceSeqIndex                 = `CREATE INDEX IF NOT EXISTS idx_agents_workspace_seq ON agents(workspace_id, storage_sequence)`
 	createPostgreSQLEnvironmentsWorkspaceSeqIndex           = `CREATE INDEX IF NOT EXISTS idx_environments_workspace_seq ON environments(workspace_id, storage_sequence)`
-	createPostgreSQLEnvironmentArtifactsStatusIndex         = `CREATE INDEX IF NOT EXISTS idx_environment_artifacts_status ON environment_artifacts(workspace_id, status, updated_at)`
 	createPostgreSQLVaultsWorkspaceSeqIndex                 = `CREATE INDEX IF NOT EXISTS idx_vaults_workspace_seq ON vaults(workspace_id, storage_sequence)`
 	createPostgreSQLCredentialsVaultSeqIndex                = `CREATE INDEX IF NOT EXISTS idx_credentials_vault_seq ON credentials(workspace_id, vault_id, storage_sequence)` //nolint:gosec // G101: schema DDL, not a secret
 	createPostgreSQLApiKeysWorkspaceSeqIndex                = `CREATE INDEX IF NOT EXISTS idx_api_keys_workspace_seq ON api_keys(workspace_id, storage_sequence)`             //nolint:gosec // G101: schema DDL, not a secret
@@ -2159,7 +1679,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 	steps = append(steps, postgresqlAuthTableSteps()...)
 	steps = append(steps, []postgresqlSchemaStep{
 		{"create_environments", createPostgreSQLEnvironmentsTable},
-		{"create_environment_artifacts", createPostgreSQLEnvironmentArtifactsTable},
 		{"create_agents", createPostgreSQLAgentsTable},
 		{"create_agent_versions", createPostgreSQLAgentVersionsTable},
 		{"create_vaults", createPostgreSQLVaultsTable},
@@ -2172,8 +1691,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_memory_stores", createPostgreSQLMemoryStoresTable},
 		{"create_sessions", createPostgreSQLSessionsTable},
 		{"create_session_threads", createPostgreSQLSessionThreadsTable},
-		{"create_session_sandbox_bindings", createPostgreSQLSessionSandboxBindingsTable},
-		{"create_sandbox_lifecycle_operations", createPostgreSQLSandboxLifecycleOperationsTable},
 		{"create_session_events", createPostgreSQLSessionEventsTable},
 		{"create_session_event_stream_changes", createPostgreSQLSessionEventStreamChangesTable},
 		{"create_session_event_idempotency_keys", createPostgreSQLSessionEventIdempotencyKeysTable},
@@ -2202,9 +1719,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_session_runtime_status", createPostgreSQLSessionRuntimeStatusTable},
 		{"create_session_bridge_operations", createPostgreSQLSessionBridgeOperationsTable},
 		{"create_session_runtime_tool_results", createPostgreSQLSessionRuntimeToolResultsTable},
-		{"create_session_output_captures", createPostgreSQLSessionOutputCapturesTable},
-		{"create_sandbox_output_capture_operations", createPostgreSQLSandboxOutputCaptureOperationsTable},
-		{"create_sandbox_output_capture_blobs", createPostgreSQLSandboxOutputCaptureBlobsTable},
 		{"create_session_transient_attachments", createPostgreSQLSessionTransientAttachmentsTable},
 		{"create_session_attachments", createPostgreSQLSessionAttachmentsTable},
 		{"index_session_attachments_content", "CREATE INDEX IF NOT EXISTS idx_session_attachments_content ON session_attachments(workspace_id, content_sha256)"},
@@ -2214,11 +1728,9 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_attachment_uploads_content", "CREATE INDEX IF NOT EXISTS idx_session_attachment_uploads_content ON session_attachment_uploads(workspace_id, content_sha256)"},
 		{"index_session_attachment_uploads_check_after", "CREATE INDEX IF NOT EXISTS idx_session_attachment_uploads_check_after ON session_attachment_uploads(check_after)"},
 		{"create_session_resources", createPostgreSQLSessionResourcesTable},
-		{"create_session_resource_prefix_gc", createPostgreSQLSessionResourcePrefixGCTable},
 		{"create_session_file_resources", createPostgreSQLSessionFileResourcesTable},
 		{"create_session_memory_store_resources", createPostgreSQLSessionMemoryStoreResourcesTable},
 		{"create_session_github_repository_resources", createPostgreSQLSessionGitHubRepositoryResourcesTable},
-		{"create_session_git_tickets", createPostgreSQLSessionGitTicketsTable},
 		{"create_memories", createPostgreSQLMemoriesTable},
 		{"create_memory_versions", createPostgreSQLMemoryVersionsTable},
 		{"constraint_memories_current_version_fk", deferredPostgreSQLMemoriesCurrentVersionFK},
@@ -2244,14 +1756,10 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_sessions_workspace_seq", createPostgreSQLSessionsWorkspaceSeqIndex},
 		{"index_sessions_workspace_created_id", createPostgreSQLSessionsWorkspaceCreatedIndex},
 		{"index_sessions_workspace_agent", createPostgreSQLSessionsWorkspaceAgentIndex},
-		{"index_sessions_workspace_environment", createPostgreSQLSessionsWorkspaceEnvIndex},
 		{"index_session_threads_primary_unique", createPostgreSQLSessionThreadsPrimaryIndex},
 		{"index_session_threads_parent", createPostgreSQLSessionThreadsParentIndex},
 		{"index_session_threads_subagent_task_unique", createPostgreSQLSessionThreadsSubAgentTaskIndex},
 		{"index_session_threads_reviewer_trunk_unique", createPostgreSQLSessionThreadsReviewerTrunkIndex},
-		{"index_session_sandbox_bindings_provider_resource_unique", createPostgreSQLSandboxBindingsProviderResourceIndex},
-		{"index_sandbox_lifecycle_activation_unfinished", createPostgreSQLSandboxActivationUnfinishedIndex},
-		{"index_sandbox_lifecycle_materialization_unfinished", createPostgreSQLSandboxMaterializationUnfinishedIndex},
 		{"index_session_events_session_sequence", createPostgreSQLSessionEventsSessionSequenceIndex},
 		{"index_session_events_insert_stream_position", createPostgreSQLSessionEventsInsertStreamPositionIndex},
 		{"index_session_events_pending_client", createPostgreSQLSessionEventsPendingClientIndex},
@@ -2278,9 +1786,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_runtime_status_cleanup_global_due", createPostgreSQLRuntimeStatusCleanupGlobalDueIndex},
 		{"index_session_bridge_operations_runtime_write", createPostgreSQLBridgeOperationsRuntimeWriteIndex},
 		{"index_session_runtime_tool_results_kind", createPostgreSQLRuntimeToolResultsKindIndex},
-		{"index_session_output_captures_session", createPostgreSQLSessionOutputCapturesIndex},
-		{"index_sandbox_output_capture_open", createPostgreSQLSandboxOutputCaptureOpenIndex},
-		{"index_sandbox_output_capture_expiry", createPostgreSQLSandboxOutputCaptureExpiryIndex},
 		{"index_request_usage_details_thread", createPostgreSQLRequestUsageDetailsThreadIndex},
 		{"index_session_provider_auth_credential", createPostgreSQLSessionProviderAuthCredentialIndex},
 		{"index_session_provider_auth_active_session", createPostgreSQLSessionProviderAuthActiveSessionIndex},
@@ -2293,16 +1798,11 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_queue_jobs_available", createPostgreSQLQueueJobsAvailableIndex},
 		{"index_queue_job_runner_scan", createPostgreSQLQueueJobsJobRunnerScanIndex},
 		{"index_queue_job_runner_due", createPostgreSQLQueueJobsJobRunnerDueIndex},
-		{"index_queue_jobs_sandbox_terminal_retention", createPostgreSQLQueueJobsSandboxTerminalRetentionIndex},
-		{"index_queue_jobs_sandbox_session_cleanup", createPostgreSQLQueueJobsSandboxSessionCleanupIndex},
 		{"index_session_resources_session_seq", createPostgreSQLSessionResourcesSessionSeqIndex},
 		{"index_session_resources_type", createPostgreSQLSessionResourcesTypeIndex},
-		{"index_session_resource_prefix_gc_due", createPostgreSQLSessionResourcePrefixGCDueIndex},
-		{"index_session_git_tickets_live", createPostgreSQLSessionGitTicketsLiveIndex},
 		{"index_session_memory_store_resources_store", createPostgreSQLSessionMemoryStoreFilterIndex},
 		{"index_agents_workspace_seq", createPostgreSQLAgentsWorkspaceSeqIndex},
 		{"index_environments_workspace_seq", createPostgreSQLEnvironmentsWorkspaceSeqIndex},
-		{"index_environment_artifacts_status", createPostgreSQLEnvironmentArtifactsStatusIndex},
 		{"index_vaults_workspace_seq", createPostgreSQLVaultsWorkspaceSeqIndex},
 		{"index_credentials_vault_seq", createPostgreSQLCredentialsVaultSeqIndex},
 		{"index_credentials_active_mcp_url_unique", createPostgreSQLCredentialsActiveMCPURLIndex},
@@ -2388,22 +1888,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 	steps = append(steps, postgresqlCleanupDiscoverySteps()...)
 	steps = append(steps, postgresqlRetentionMaintenanceSteps()...)
 
-	// Narrow git-ticket lookup policy on session_git_tickets: the git
-	// proxy validates a capability ticket before it knows the workspace.
-	// This SELECT-only policy is enabled only inside that lookup
-	// transaction, which then yields the workspace/session bound to the
-	// ticket row.
 	steps = append(steps,
-		postgresqlSchemaStep{
-			name: "rls_policy_git_ticket_lookup_drop",
-			ddl:  "DROP POLICY IF EXISTS git_ticket_lookup ON session_git_tickets",
-		},
-		postgresqlSchemaStep{
-			name: "rls_policy_git_ticket_lookup",
-			ddl: `CREATE POLICY git_ticket_lookup ON session_git_tickets
-			FOR SELECT
-			USING (current_setting('tetral.git_ticket_lookup', true) = 'true')`,
-		},
 		postgresqlSchemaStep{
 			name: "rls_policy_queue_maintenance_drop",
 			ddl:  "DROP POLICY IF EXISTS queue_maintenance ON queue_jobs",

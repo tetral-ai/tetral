@@ -47,7 +47,7 @@ CREATE EVENT TRIGGER reject_migration ON ddl_command_end WHEN TAG IN ('CREATE IN
 	if err := db.QueryRow(`SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace AND relname='tetral_schema_migrations'`).Scan(&stamps); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM information_schema.columns WHERE table_name='environment_artifacts' AND column_name LIKE 'build_%'`).Scan(&columns); err != nil {
+	if err := db.QueryRow(`SELECT count(*) FROM information_schema.columns WHERE table_name='sessions' AND column_name LIKE 'agent_%'`).Scan(&columns); err != nil {
 		t.Fatal(err)
 	}
 	if stamps != 0 || columns != 0 {

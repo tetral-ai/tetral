@@ -16,7 +16,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
-	tetralsandbox "github.com/tetral-ai/tetral/services/sandbox"
 )
 
 func newControlPlaneSessionStoreTestDB(t *testing.T) (runtime *sql.DB, admin *sql.DB) {
@@ -32,10 +31,6 @@ func newControlPlaneSessionStore(t *testing.T, runtime *sql.DB) *session.Postgre
 	return session.NewPostgreSQLSessionStore(
 		dbconnect.NewClientForTesting(runtime),
 		session.WithPageTokenSecret([]byte("0123456789abcdef0123456789abcdef")),
-		session.WithSessionDeleteSandboxRelease(func(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, now time.Time) error {
-			_, _, err := tetralsandbox.EnsureSandboxReleaseTx(ctx, tx, string(workspaceID), sessionID, tetralsandbox.SandboxReleaseSessionDelete, "", now)
-			return err
-		}),
 	)
 }
 
@@ -53,112 +48,6 @@ func TestPostgreSQLSessionRuntimeMutationUsesOnePoolConnection(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Runtime mutation with one pooled connection: %v", err)
-	}
-}
-
-func TestPostgreSQLSessionStoreDeleteRecordsSandboxReleaseBeforeCommit(t *testing.T) {
-	_, admin := newControlPlaneSessionStoreTestDB(t)
-	workload := storagetest.OpenWorkloadDB(t, admin, "api")
-	runtime := workload.DB
-	ctx := context.Background()
-	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_delete_release", 1, "env_delete_release")
-	now := time.Date(2026, 8, 1, 9, 0, 0, 0, time.UTC)
-	sessionID := "sesn_delete_release"
-	threadID := "thr_delete_release"
-	createStoreSessionWithPrimaryThread(t, store, sessionID, threadID, "agent_delete_release", "env_delete_release", now)
-
-	if _, err := admin.ExecContext(ctx, `INSERT INTO session_sandbox_bindings (
-		workspace_id, session_id, logical_sandbox_id, environment_id,
-		environment_generation, provider, provider_resource_id, binding_revision,
-		created_at, updated_at
-	) VALUES ($1,$2,'sbox_delete_release','env_delete_release',1,'daytona','provider_delete_release',1,$3,$3)`,
-		string(workspace.DefaultID), sessionID, now); err != nil {
-		t.Fatalf("seed sandbox binding: %v", err)
-	}
-	if _, err := admin.ExecContext(ctx, `INSERT INTO session_background_tasks (
-		workspace_id, session_id, session_thread_id, task_id, source_tool_use_event_id,
-		sandbox_id, provider, binding_revision, provider_session_id, provider_command_id,
-		provider_command_metadata_json, resource_roots_json, status, reconcile_generation,
-		next_poll_at, created_at, updated_at
-	) VALUES ($1,$2,$3,'task_delete_release','evt_delete_release','sbox_delete_release',
-		'daytona',1,'provider_delete_release','provider_command','{}','[]','running',1,$4,$4,$4)`,
-		string(workspace.DefaultID), sessionID, threadID, now); err != nil {
-		t.Fatalf("seed background task: %v", err)
-	}
-
-	for _, grant := range []struct{ table, privilege string }{
-		{"session_runtime_tool_results", "SELECT"}, {"session_runtime_tool_results", "INSERT"}, {"session_runtime_tool_results", "UPDATE"},
-		{"session_background_tasks", "SELECT"}, {"session_background_tasks", "UPDATE"},
-	} {
-		workload.RequirePrivilege(t, grant.table, grant.privilege, func() error {
-			return store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error { return tx.DeleteSession(ctx, sessionID) })
-		})
-		if got := sessionStoreRowCount(t, admin, `SELECT count(*) FROM sessions WHERE id=$1 AND lifecycle_state='active'`, sessionID); got != 1 {
-			t.Fatal("failed delete changed lifecycle")
-		}
-		if got := sessionStoreRowCount(t, admin, `SELECT count(*) FROM session_sandbox_bindings WHERE session_id=$1 AND release_requested_at IS NOT NULL`, sessionID); got != 0 {
-			t.Fatal("failed delete retained release fence")
-		}
-		if got := sessionStoreRowCount(t, admin, `SELECT count(*) FROM session_runtime_tool_results WHERE session_id=$1`, sessionID); got != 0 {
-			t.Fatal("failed delete retained cancellation receipt")
-		}
-	}
-	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		return tx.DeleteSession(ctx, sessionID)
-	}); err != nil {
-		t.Fatalf("DeleteSession: %v", err)
-	}
-
-	checks := []struct {
-		name  string
-		query string
-		want  int
-	}{
-		{
-			name:  "deleted session",
-			query: `SELECT count(*) FROM sessions WHERE workspace_id='default' AND id='sesn_delete_release' AND lifecycle_state='deleted'`,
-			want:  1,
-		},
-		{
-			name: "release fence",
-			query: `SELECT count(*) FROM session_sandbox_bindings
-				WHERE workspace_id = 'default' AND session_id = 'sesn_delete_release'
-				  AND release_requested_at IS NOT NULL AND release_reason = 'session_delete'`,
-			want: 1,
-		},
-		{
-			name: "release operation",
-			query: `SELECT count(*) FROM sandbox_lifecycle_operations
-				WHERE workspace_id = 'default' AND session_id = 'sesn_delete_release'
-				  AND kind = 'release' AND state = 'pending' AND release_reason = 'session_delete'`,
-			want: 1,
-		},
-		{
-			name: "release queue job",
-			query: `SELECT count(*) FROM queue_jobs
-				WHERE workspace_id = 'default' AND kind = 'sandbox_release' AND status = 'pending'`,
-			want: 1,
-		},
-		{
-			name: "background cancel receipt",
-			query: `SELECT count(*) FROM session_runtime_tool_results
-				WHERE workspace_id = 'default' AND session_id = 'sesn_delete_release'
-				  AND tool_kind = 'sandbox_background' AND background_operation_kind = 'cancel'
-				  AND background_operation_state = 'pending'`,
-			want: 1,
-		},
-		{
-			name: "background cancel queue job",
-			query: `SELECT count(*) FROM queue_jobs
-				WHERE workspace_id = 'default' AND kind = 'sandbox_background_command' AND status = 'pending'`,
-			want: 1,
-		},
-	}
-	for _, check := range checks {
-		if got := sessionStoreRowCount(t, admin, check.query); got != check.want {
-			t.Fatalf("%s count = %d; want %d", check.name, got, check.want)
-		}
 	}
 }
 
@@ -491,9 +380,6 @@ func TestPostgreSQLSessionStoreArchiveAndDeleteRejectRuntimeRunningSessions(t *t
 				if got := sessionStoreRowCount(t, admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id = $1 AND kind = 'session_delete_cleanup'`, string(workspace.DefaultID)); got != 0 {
 					t.Fatalf("delete cleanup jobs after rejected delete = %d; want 0", got)
 				}
-				if got := sessionStoreRowCount(t, admin, `SELECT count(*) FROM session_resource_prefix_gc WHERE workspace_id = $1 AND session_id = $2`, string(workspace.DefaultID), sessionID); got != 0 {
-					t.Fatalf("prefix GC markers after rejected delete = %d; want 0", got)
-				}
 			}
 		})
 	}
@@ -582,9 +468,6 @@ func TestPostgreSQLSessionStoreDeleteRejectsReschedulingSession(t *testing.T) {
 	}
 	if got := sessionStoreRowCount(t, admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id = $1 AND kind = 'session_delete_cleanup'`, string(workspace.DefaultID)); got != 0 {
 		t.Fatalf("delete cleanup jobs after rejected delete = %d; want 0", got)
-	}
-	if got := sessionStoreRowCount(t, admin, `SELECT count(*) FROM session_resource_prefix_gc WHERE workspace_id = $1 AND session_id = $2`, string(workspace.DefaultID), sessionID); got != 0 {
-		t.Fatalf("prefix GC markers after rejected delete = %d; want 0", got)
 	}
 }
 
@@ -1130,23 +1013,6 @@ func TestPostgreSQLSessionStoreDeleteRemovesIdleSession(t *testing.T) {
 	if payload["workspace_id"] != string(workspace.DefaultID) || payload["session_id"] != sessionID || payload["delete_cleanup_id"] != deleteCleanupID {
 		t.Fatalf("delete cleanup payload = %+v; want durable workspace/session/delete identity", payload)
 	}
-	var gcPrefix string
-	var gcStatus string
-	if err := admin.QueryRowContext(ctx,
-		`SELECT prefix, status
-		   FROM session_resource_prefix_gc
-		  WHERE workspace_id = $1
-		    AND session_id = $2`,
-		string(workspace.DefaultID),
-		sessionID,
-	).Scan(&gcPrefix, &gcStatus); err != nil {
-		t.Fatalf("read resource prefix gc marker: %v", err)
-	}
-	wantPrefix := "workspaces/" + string(workspace.DefaultID) + "/sessions/" + sessionID + "/"
-	if gcPrefix != wantPrefix || gcStatus != "pending" {
-		t.Fatalf("resource prefix gc marker = %q/%q; want %q/pending", gcPrefix, gcStatus, wantPrefix)
-	}
-
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
 		return tx.DeleteSession(ctx, sessionID)
 	}); err != nil {
@@ -1157,9 +1023,6 @@ func TestPostgreSQLSessionStoreDeleteRemovesIdleSession(t *testing.T) {
 	}
 	if got := sessionStoreRowCount(t, admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id = $1 AND kind = 'session_delete_cleanup'`, string(workspace.DefaultID)); got != 1 {
 		t.Fatalf("delete cleanup jobs after duplicate delete = %d; want 1", got)
-	}
-	if got := sessionStoreRowCount(t, admin, `SELECT count(*) FROM session_resource_prefix_gc WHERE workspace_id = $1 AND session_id = $2`, string(workspace.DefaultID), sessionID); got != 1 {
-		t.Fatalf("prefix GC markers after duplicate delete = %d; want 1", got)
 	}
 	var replayedDeleteCleanupID string
 	if err := admin.QueryRowContext(ctx,
@@ -1204,9 +1067,6 @@ func TestPostgreSQLSessionStoreDeleteRollbackExposesNoPartialArtifacts(t *testin
 	}
 	if got := sessionStoreRowCount(t, admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id = $1 AND kind = 'session_delete_cleanup'`, string(workspace.DefaultID)); got != 0 {
 		t.Fatalf("delete cleanup jobs after rollback = %d; want 0", got)
-	}
-	if got := sessionStoreRowCount(t, admin, `SELECT count(*) FROM session_resource_prefix_gc WHERE workspace_id = $1 AND session_id = $2`, string(workspace.DefaultID), sessionID); got != 0 {
-		t.Fatalf("prefix GC markers after rollback = %d; want 0", got)
 	}
 }
 
@@ -1464,7 +1324,6 @@ func minimalStoreSession(id string, agentID string, agentVersion int, environmen
 		Metadata:       map[string]string{},
 		AgentID:        agentID,
 		AgentVersion:   agentVersion,
-		EnvironmentID:  environmentID,
 		VaultIDs:       []string{},
 		CreatedAt:      now,
 		UpdatedAt:      now,

@@ -75,7 +75,7 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 			t.Fatalf("install Tool Use rewrite guard: %v", err)
 		}
 		toolUse := declareToolForRelationTest(t, f, f.scope, "relation-tool", "request",
-			sessionfixture.BridgeToolDeclarationForTest("call_relation_tool", "Read", `{"path":"a.txt"}`, "allow", "sandbox_execute"))
+			sessionfixture.BridgeToolDeclarationForTest("call_relation_tool", "Read", `{"path":"a.txt"}`, "allow", "machine_tool"))
 		mcpUse := declareToolForRelationTest(t, f, f.scope, "relation-mcp", "request",
 			bridgeMCPToolDeclarationForTest("call_relation_mcp", "search", "github", `{"q":"x"}`, "allow"))
 		repairRequest := contentRepairRequest(f.scope)
@@ -134,7 +134,7 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 		seedBridgeAPIOpenDurableTurn(t, f.admin, f.scope, "evt_relation_interrupt_run")
 		f.start(t)
 		toolUse := declareToolForRelationTest(t, f, f.scope, "relation-interrupt-tool", "request",
-			sessionfixture.BridgeToolDeclarationForTest("call_relation_interrupt", "Read", `{"path":"a.txt"}`, "allow", "sandbox_execute"))
+			sessionfixture.BridgeToolDeclarationForTest("call_relation_interrupt", "Read", `{"path":"a.txt"}`, "allow", "machine_tool"))
 		sequence := sessionfixture.NextBridgeAPIEventSequenceForTest(t, f.admin, f.scope.SessionId, f.scope.SessionThreadId)
 		seedBridgeAPIEvent(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, "evt_relation_interrupt", sequence, "user.interrupt", `{}`)
 		sessionfixture.SeedBridgeAPIRuntimeInbox(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, "rin_relation_interrupt",
@@ -171,7 +171,7 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 		seedBridgeAPIOpenDurableTurn(t, f.admin, childScope, "evt_relation_child_run")
 		seedBridgeAPIRequestStart(t, f.store, childScope, "relation-child-start", "child-request", runtimecontrol.RequestKindAgentProviderRequest, 0)
 		childUse := declareToolForRelationTest(t, f, childScope, "relation-child-tool", "child-request",
-			sessionfixture.BridgeToolDeclarationForTest("call_relation_child", "Read", `{"path":"child.txt"}`, "allow", "sandbox_execute"))
+			sessionfixture.BridgeToolDeclarationForTest("call_relation_child", "Read", `{"path":"child.txt"}`, "allow", "machine_tool"))
 		seedBridgeAPIOpenDurableTurn(t, f.admin, f.scope, "relation-termination")
 		if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO session_runtime_status (
 			workspace_id,session_id,status,running_since,active_seconds_total,binding_id,binding_generation,created_at,updated_at
@@ -182,7 +182,7 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 		}
 		f.start(t)
 		mainUse := declareToolForRelationTest(t, f, f.scope, "relation-main-tool", "request",
-			sessionfixture.BridgeToolDeclarationForTest("call_relation_main", "Read", `{"path":"main.txt"}`, "allow", "sandbox_execute"))
+			sessionfixture.BridgeToolDeclarationForTest("call_relation_main", "Read", `{"path":"main.txt"}`, "allow", "machine_tool"))
 		if _, err := f.store.CommitRuntimeTermination(f.ctx, &bridgev1.CommitRuntimeTerminationRequest{
 			Scope: f.scope, RuntimeWriteId: "relation-termination",
 			FailureJson: `{"type":"provider","code":"provider_invalid_request","message":"Main failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"}}`,
@@ -226,17 +226,17 @@ func TestPostgreSQLWriteEventToolUseStorabilityAndMessageIndependence(t *testing
 	if err != nil || text.GetCommitted() == nil {
 		t.Fatalf("assistant text with escaped U+0000 = %#v/%v; want committed", text, err)
 	}
-	distinct := sessionfixture.BridgeToolDeclarationForTest("call_storable_distinct", "Read", `{"q":"\ud800"}`, "allow", "sandbox_execute")
+	distinct := sessionfixture.BridgeToolDeclarationForTest("call_storable_distinct", "Read", `{"q":"\ud800"}`, "allow", "machine_tool")
 	distinct.DistinctProviderInputJson = bridgeString(`{"q":"provider"}`)
 	for _, tc := range []struct {
 		name        string
 		declaration *bridgev1.RuntimeToolDeclaration
 	}{
-		{"ordinary input U+0000", sessionfixture.BridgeToolDeclarationForTest("call_storable_nul", "Read", `{"q":"a\u0000b"}`, "allow", "sandbox_execute")},
+		{"ordinary input U+0000", sessionfixture.BridgeToolDeclarationForTest("call_storable_nul", "Read", `{"q":"a\u0000b"}`, "allow", "machine_tool")},
 		{"execution input only", distinct},
 		{"MCP server name U+0000", bridgeMCPToolDeclarationForTest("call_storable_server", "search", "git"+nul+"hub", `{"q":"x"}`, "allow")},
-		{"unpaired surrogate", sessionfixture.BridgeToolDeclarationForTest("call_storable_surrogate", "Read", `{"q":"\udc00"}`, "allow", "sandbox_execute")},
-		{"numeric range", sessionfixture.BridgeToolDeclarationForTest("call_storable_number", "Read", `{"n":1e-16384}`, "allow", "sandbox_execute")},
+		{"unpaired surrogate", sessionfixture.BridgeToolDeclarationForTest("call_storable_surrogate", "Read", `{"q":"\udc00"}`, "allow", "machine_tool")},
+		{"numeric range", sessionfixture.BridgeToolDeclarationForTest("call_storable_number", "Read", `{"n":1e-16384}`, "allow", "machine_tool")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := f.snapshot(t)
@@ -255,7 +255,7 @@ func TestPostgreSQLWriteEventToolUseStorabilityAndMessageIndependence(t *testing
 	f.end(t, &sequence)
 	seedBridgeAPIRequestStart(t, f.store, f.scope, "after-nul-start", "after-nul", runtimecontrol.RequestKindAgentProviderRequest, sequence)
 	toolUse := declareToolForRelationTest(t, f, f.scope, "after-nul-tool", "after-nul",
-		sessionfixture.BridgeToolDeclarationForTest("call_after_nul", "Read", `{"q":"ok"}`, "allow", "sandbox_execute"))
+		sessionfixture.BridgeToolDeclarationForTest("call_after_nul", "Read", `{"q":"ok"}`, "allow", "machine_tool"))
 	errorJSON := `{"type":"tool_error","message":"partial a\u0000b","retryable":false}`
 	settled, err := f.store.SettleToolResult(f.ctx, sessionfixture.BridgeToolSettlementRequestForTest(f.scope, &bridgev1.RuntimeToolSettlement{
 		ToolUseEventId: toolUse,
@@ -285,7 +285,7 @@ func TestPostgreSQLToolCallIdentityIsThreadScopedAcrossCompaction(t *testing.T) 
 	f.start(t)
 	original := &bridgev1.WriteEventRequest{
 		Scope: f.scope, RuntimeWriteId: "identity-c1", ModelRequestId: "request",
-		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("c1", "Read", `{"n":1}`, "allow", "sandbox_execute"),
+		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("c1", "Read", `{"n":1}`, "allow", "machine_tool"),
 	}
 	first, err := f.store.WriteEvent(f.ctx, original)
 	if err != nil || first.GetCommitted() == nil {
@@ -319,7 +319,7 @@ func TestPostgreSQLToolCallIdentityIsThreadScopedAcrossCompaction(t *testing.T) 
 	before := f.snapshot(t)
 	reused, err := f.store.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{
 		Scope: f.scope, RuntimeWriteId: "identity-c1-again", ModelRequestId: "later",
-		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("c1", "Read", `{"n":2}`, "allow", "sandbox_execute"),
+		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("c1", "Read", `{"n":2}`, "allow", "machine_tool"),
 	})
 	if status.Code(err) != codes.AlreadyExists || reused != nil {
 		t.Fatalf("reuse c1 after compaction = %#v/%v; want AlreadyExists", reused, err)
@@ -342,7 +342,7 @@ func TestPostgreSQLToolCallIdentityIsThreadScopedAcrossCompaction(t *testing.T) 
 	sibling := runtimecontrol.ScopeForThread(f.scope, siblingID)
 	seedBridgeAPIRequestStart(t, f.store, sibling, "identity-sibling-start", "sibling", runtimecontrol.RequestKindAgentProviderRequest, 0)
 	siblingUse := declareToolForRelationTest(t, f, sibling, "identity-sibling-c1", "sibling",
-		sessionfixture.BridgeToolDeclarationForTest("c1", "Read", `{"n":1}`, "allow", "sandbox_execute"))
+		sessionfixture.BridgeToolDeclarationForTest("c1", "Read", `{"n":1}`, "allow", "machine_tool"))
 	facts := sessionfixture.RequireToolRelationFactsForTest(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId)
 	if facts[siblingUse].ModelToolCallID != "c1" || facts[siblingUse].ThreadID != siblingID || facts[toolUse].ModelToolCallID != "c1" {
 		t.Fatalf("Thread-scoped c1 declarations = %+v / %+v", facts[toolUse], facts[siblingUse])
@@ -356,7 +356,7 @@ func TestPostgreSQLToolRelationConstraintsRejectMalformedRows(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	f.start(t)
 	toolUse := declareToolForRelationTest(t, f, f.scope, "constraint-tool", "request",
-		sessionfixture.BridgeToolDeclarationForTest("call_constraint", "Read", `{"path":"a.txt"}`, "allow", "sandbox_execute"))
+		sessionfixture.BridgeToolDeclarationForTest("call_constraint", "Read", `{"path":"a.txt"}`, "allow", "machine_tool"))
 	settled, err := f.store.SettleToolResult(f.ctx, sessionfixture.BridgeToolSettlementRequestForTest(f.scope, sessionfixture.BridgeCompletedToolSettlementForTest(toolUse, "done")))
 	if err != nil {
 		t.Fatal(err)
@@ -444,7 +444,7 @@ func TestPostgreSQLToolRelationUniqueViolationsMapByConstraint(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	f.start(t)
 	toolUse := declareToolForRelationTest(t, f, f.scope, "mapping-tool", "request",
-		sessionfixture.BridgeToolDeclarationForTest("call_mapping", "Read", `{"path":"a.txt"}`, "allow", "sandbox_execute"))
+		sessionfixture.BridgeToolDeclarationForTest("call_mapping", "Read", `{"path":"a.txt"}`, "allow", "machine_tool"))
 	if _, err := f.admin.ExecContext(f.ctx, `CREATE SEQUENCE forced_result_conflicts;
 		CREATE FUNCTION force_result_conflict() RETURNS trigger SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 		BEGIN
@@ -585,47 +585,28 @@ func TestPostgreSQLCompactionAdmitsOnlyTextParts(t *testing.T) {
 	}
 }
 
-// seedTerminalSandboxExecutionForRelationTest records a finished, unconsumed
-// Sandbox execution of the Tool Use, as Sandbox Service leaves it.
-func seedTerminalSandboxExecutionForRelationTest(t *testing.T, f contentDeclarationFixture, toolUseEventID, modelToolCallID, inputJSON string) {
+// toolResultCustody reads, for one Tool Use, its referencing results and the
+// stored result parts of its call.
+func toolResultCustody(t *testing.T, f contentDeclarationFixture, toolUseEventID, modelToolCallID string) (results int, resultParts int, resultEventID string) {
 	t.Helper()
-	const resultJSON = `{"status":"success","stdout":"done"}`
-	if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO session_runtime_tool_results (
-		workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-		normalized_input_hash, tool_name, input_json, ack_status, result_json,
-		model_tool_call_id, execution_state, execution_attempt_generation,
-		result_digest, created_at, updated_at
-	) VALUES ($1, $2, $3, $4, 'sandbox_tool', $5, 'Read', $6, 'committed', $7, $8, 'terminal_unconsumed', 1, $9, now(), now())`,
-		f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, toolUseEventID,
-		runtimecontrol.Sha256Hex(inputJSON), inputJSON, resultJSON, modelToolCallID, runtimecontrol.Sha256Hex(resultJSON)); err != nil {
-		t.Fatalf("seed terminal Sandbox execution: %v", err)
-	}
-}
-
-// toolResultCustody reads, for one Tool Use, its referencing results, the
-// stored result parts of its call, and its Sandbox execution consumption.
-func toolResultCustody(t *testing.T, f contentDeclarationFixture, toolUseEventID, modelToolCallID string) (results int, resultParts int, executionState string, consumedBy string, resultEventID string) {
-	t.Helper()
-	var consumed, result sql.NullString
+	var result sql.NullString
 	if err := f.admin.QueryRowContext(f.ctx, `SELECT
 		(SELECT count(*) FROM session_events WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3),
 		(SELECT count(*) FROM session_message_parts part
 		  WHERE part.workspace_id=$1 AND part.session_id=$2 AND part.part_kind='tool_result' AND part.model_tool_call_id=$4),
-		(SELECT execution_state FROM session_runtime_tool_results WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3),
-		(SELECT consumed_by_terminal_event_id FROM session_runtime_tool_results WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3),
 		(SELECT MAX(event_id) FROM session_events WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3)`,
-		f.scope.WorkspaceId, f.scope.SessionId, toolUseEventID, modelToolCallID).Scan(&results, &resultParts, &executionState, &consumed, &result); err != nil {
+		f.scope.WorkspaceId, f.scope.SessionId, toolUseEventID, modelToolCallID).Scan(&results, &resultParts, &result); err != nil {
 		t.Fatalf("read Tool result custody: %v", err)
 	}
-	return results, resultParts, executionState, consumed.String, result.String
+	return results, resultParts, result.String
 }
 
 // Terminal writers for one Tool Use serialize on the Session fence. Whichever
-// commits first writes the one referenced result, the one result part and the
-// one consumption of its Sandbox execution; a later settlement is stale unless
-// it replays its own receipt, and a later interrupt finds nothing unfinished.
-// A failure after the result part and event are written but before the
-// settlement receipt rolls every new fact and the consumption back.
+// commits first writes the one referenced result and the one result part; a
+// later settlement is stale unless it replays its own receipt, and a later
+// interrupt finds nothing unfinished. A failure after the result part and
+// event are written but before the settlement receipt rolls every new fact
+// back.
 func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing.T) {
 	setup := func(t *testing.T, callID string) (contentDeclarationFixture, string, func() *bridgev1.SettleToolResultResponse, func() *bridgev1.WriteRequestEndCommitted) {
 		t.Helper()
@@ -633,8 +614,7 @@ func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing
 		seedBridgeAPIOpenDurableTurn(t, f.admin, f.scope, "evt_race_run")
 		f.start(t)
 		toolUse := declareToolForRelationTest(t, f, f.scope, "race-tool", "request",
-			sessionfixture.BridgeToolDeclarationForTest(callID, "Read", `{"path":"a.txt"}`, "allow", "sandbox_execute"))
-		seedTerminalSandboxExecutionForRelationTest(t, f, toolUse, callID, `{"path":"a.txt"}`)
+			sessionfixture.BridgeToolDeclarationForTest(callID, "Read", `{"path":"a.txt"}`, "allow", "machine_tool"))
 		queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "queue", nil)))
 		settle := func() *bridgev1.SettleToolResultResponse {
 			t.Helper()
@@ -673,9 +653,9 @@ func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing
 	}
 	requireOneConsumedResult := func(t *testing.T, f contentDeclarationFixture, toolUse, callID string) string {
 		t.Helper()
-		results, parts, state, consumedBy, resultID := toolResultCustody(t, f, toolUse, callID)
-		if results != 1 || parts != 1 || state != "consumed" || consumedBy != resultID {
-			t.Fatalf("Tool custody = results %d parts %d execution %s consumed by %q (result %q)", results, parts, state, consumedBy, resultID)
+		results, parts, resultID := toolResultCustody(t, f, toolUse, callID)
+		if results != 1 || parts != 1 {
+			t.Fatalf("Tool custody = results %d parts %d (result %q)", results, parts, resultID)
 		}
 		sessionfixture.RequireToolRelationFactsForTest(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId)
 		return resultID
@@ -712,8 +692,7 @@ func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing
 		f := newContentDeclarationFixture(t)
 		f.start(t)
 		toolUse := declareToolForRelationTest(t, f, f.scope, "rollback-tool", "request",
-			sessionfixture.BridgeToolDeclarationForTest("call_rollback", "Read", `{"path":"a.txt"}`, "allow", "sandbox_execute"))
-		seedTerminalSandboxExecutionForRelationTest(t, f, toolUse, "call_rollback", `{"path":"a.txt"}`)
+			sessionfixture.BridgeToolDeclarationForTest("call_rollback", "Read", `{"path":"a.txt"}`, "allow", "machine_tool"))
 		if _, err := f.admin.ExecContext(f.ctx, `CREATE FUNCTION fail_settlement_receipt() RETURNS trigger AS $$
 			BEGIN RAISE EXCEPTION 'settlement receipt failed' USING ERRCODE = 'P0001'; END; $$ LANGUAGE plpgsql;
 			CREATE TRIGGER fail_settlement_receipt BEFORE INSERT ON session_bridge_operations
@@ -726,14 +705,14 @@ func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing
 		if !errors.As(err, &pgError) || pgError.Code != "P0001" || response != nil {
 			t.Fatalf("settlement with failing receipt = %#v/%v; want the receipt failure", response, err)
 		}
-		results, parts, state, consumedBy, _ := toolResultCustody(t, f, toolUse, "call_rollback")
+		results, parts, _ := toolResultCustody(t, f, toolUse, "call_rollback")
 		var routeStatus string
 		if err := f.admin.QueryRowContext(f.ctx, `SELECT status FROM session_pending_tool_uses WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3`,
 			f.scope.WorkspaceId, f.scope.SessionId, toolUse).Scan(&routeStatus); err != nil {
 			t.Fatal(err)
 		}
-		if results != 0 || parts != 0 || state != "terminal_unconsumed" || consumedBy != "" || routeStatus != "resolving" || f.snapshot(t) != before {
-			t.Fatalf("failed settlement left results %d parts %d execution %s consumed by %q route %s", results, parts, state, consumedBy, routeStatus)
+		if results != 0 || parts != 0 || routeStatus != "resolving" || f.snapshot(t) != before {
+			t.Fatalf("failed settlement left results %d parts %d route %s", results, parts, routeStatus)
 		}
 	})
 }
@@ -747,53 +726,20 @@ func answerToolUseForRelationTest(t *testing.T, admin *sql.DB, scope *bridgev1.R
 		"agent.tool_result", `{"tool_use_id":"`+toolUseEventID+`","content":[{"type":"text","text":"answered"}],"is_error":false}`)
 }
 
-// The Sandbox-serving entrypoints share the result relation through
-// ToolResultForToolUseExistsTx and lockExecutableToolRouteTx. Under the real
-// Bridge role, a Tool Use with an allowed route but a recorded result admits no
-// Sandbox execution, background command or memory effect.
+// RunMemory shares the result relation through ToolResultForToolUseExistsTx
+// and lockExecutableToolRouteTx. Under the real Bridge role, a Tool Use with an
+// allowed route but a recorded result admits no memory effect.
 func TestPostgreSQLSandboxEntrypointsTreatAnsweredToolUseAsSettled(t *testing.T) {
-	effects := func(t *testing.T, f contentDeclarationFixture, toolUseEventID string) (receipts, jobs, memories int) {
+	effects := func(t *testing.T, f contentDeclarationFixture, toolUseEventID string) (receipts, memories int) {
 		t.Helper()
 		if err := f.admin.QueryRowContext(f.ctx, `SELECT
 			(SELECT count(*) FROM session_runtime_tool_results WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3),
-			(SELECT count(*) FROM queue_jobs WHERE workspace_id=$1 AND kind IN ('sandbox_tool_execute','sandbox_background_command')),
 			(SELECT count(*) FROM memories WHERE workspace_id=$1)`,
-			f.scope.WorkspaceId, f.scope.SessionId, toolUseEventID).Scan(&receipts, &jobs, &memories); err != nil {
-			t.Fatalf("read Sandbox effects: %v", err)
+			f.scope.WorkspaceId, f.scope.SessionId, toolUseEventID).Scan(&receipts, &memories); err != nil {
+			t.Fatalf("read effects: %v", err)
 		}
-		return receipts, jobs, memories
+		return receipts, memories
 	}
-	t.Run("AcceptSandboxExecution", func(t *testing.T) {
-		f := newContentDeclarationFixture(t)
-		scope := f.scope
-		sessionfixture.SeedReadySandboxForSharedToolExecution(t, f.admin, scope.WorkspaceId, scope.SessionId)
-		toolUse := writeDurableOrdinaryToolUseForTest(t, f.store, scope, "mreq_answered_sandbox", "call_answered_sandbox", "Read", `{"path":"a.txt"}`)
-		answerToolUseForRelationTest(t, f.admin, scope, toolUse)
-		response, err := f.store.AcceptSandboxExecution(f.ctx, &bridgev1.AcceptSandboxExecutionRequest{Scope: scope, ToolUseEventId: toolUse})
-		if status.Code(err) != codes.FailedPrecondition || response != nil {
-			t.Fatalf("answered Sandbox execution = %#v/%v; want FailedPrecondition", response, err)
-		}
-		if receipts, jobs, _ := effects(t, f, toolUse); receipts != 0 || jobs != 0 {
-			t.Fatalf("answered Sandbox execution effects = receipts %d jobs %d", receipts, jobs)
-		}
-	})
-	t.Run("SendCommandInput", func(t *testing.T) {
-		f := newContentDeclarationFixture(t)
-		scope := f.scope
-		toolUse := writeDurableOrdinaryToolUseForTest(t, f.store, scope, "mreq_answered_stdin", "call_answered_stdin", "write_stdin",
-			`{"session_id":"task_answered_stdin","chars":"hello"}`)
-		seedBridgeAPIBackgroundTask(t, f.admin, scope.WorkspaceId, scope.SessionId, scope.SessionThreadId, scope.Binding.BindingId, "task_answered_stdin", "evt_answered_stdin_source")
-		answerToolUseForRelationTest(t, f.admin, scope, toolUse)
-		response, err := f.store.SendCommandInput(f.ctx, &bridgev1.SendCommandInputRequest{
-			Scope: scope, TaskId: "task_answered_stdin", ToolUseEventId: toolUse, OperationId: "cmdop_answered_stdin",
-		})
-		if status.Code(err) != codes.FailedPrecondition || response != nil {
-			t.Fatalf("answered background command = %#v/%v; want FailedPrecondition", response, err)
-		}
-		if receipts, jobs, _ := effects(t, f, toolUse); receipts != 0 || jobs != 0 {
-			t.Fatalf("answered background command effects = receipts %d jobs %d", receipts, jobs)
-		}
-	})
 	t.Run("RunMemory", func(t *testing.T) {
 		f := newContentDeclarationFixture(t)
 		scope := f.scope
@@ -805,7 +751,7 @@ func TestPostgreSQLSandboxEntrypointsTreatAnsweredToolUseAsSettled(t *testing.T)
 		if status.Code(err) != codes.FailedPrecondition || response != nil {
 			t.Fatalf("answered memory effect = %#v/%v; want FailedPrecondition", response, err)
 		}
-		if receipts, _, memories := effects(t, f, toolUse); receipts != 0 || memories != 0 {
+		if receipts, memories := effects(t, f, toolUse); receipts != 0 || memories != 0 {
 			t.Fatalf("answered memory effects = receipts %d memories %d", receipts, memories)
 		}
 	})

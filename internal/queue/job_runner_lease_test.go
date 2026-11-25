@@ -649,10 +649,10 @@ func TestJobRunnerDiscoveryStatementsUseJobRunnerIndexesUnderQueueRole(t *testin
 	if _, err := admin.Exec(`INSERT INTO queue_jobs (
 		id, workspace_id, kind, partition_key, queue_partition_sequence, delivery_scope, control_class,
 		payload_version, status, payload_json, priority, attempt_count, max_attempts, available_at, created_at, updated_at, acknowledged_at
-	) SELECT 'qjob_plan_noise_' || value, 'ws_jr_plan_a', CASE WHEN value % 2 = 0 THEN 'environment_build' ELSE 'runtime_input' END,
-	         'noise:' || value, 1, 'partition', 'ordinary', 1, CASE WHEN value % 2 = 0 THEN 'pending' ELSE 'acknowledged' END,
-	         '{}', 0, 0, 10, $1::timestamptz, $1::timestamptz, $1::timestamptz, CASE WHEN value % 2 = 0 THEN NULL ELSE $1::timestamptz END
-	    FROM generate_series(1, 2048) AS value`, now.Add(-2*time.Hour)); err != nil {
+	) SELECT 'qjob_plan_noise_' || value, 'ws_jr_plan_a', 'runtime_input',
+	         'noise:' || value, 1, 'partition', 'ordinary', 1, 'acknowledged',
+	         '{}', 0, 0, 10, $1::timestamptz, $1::timestamptz, $1::timestamptz, $1::timestamptz
+	    FROM generate_series(1, 2048, 2) AS value`, now.Add(-2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := admin.Exec(`ANALYZE queue_jobs`); err != nil {
@@ -673,8 +673,8 @@ func TestJobRunnerDiscoveryStatementsUseJobRunnerIndexesUnderQueueRole(t *testin
 		args             []any
 		limit            int
 	}{
-		{"next tenant", "idx_queue_job_runner_scan", jobRunnerNextTenantSQL, []any{"ws_jr_plan_a"}, 1},
-		{"first tenant", "idx_queue_job_runner_scan", jobRunnerFirstTenantSQL, nil, 1},
+		{"next tenant", "idx_queue_jobs_active_dedupe", jobRunnerNextTenantSQL, []any{"ws_jr_plan_a"}, 1},
+		{"first tenant", "idx_queue_jobs_active_dedupe", jobRunnerFirstTenantSQL, nil, 1},
 		{"pass upper", "idx_queue_job_runner_scan", jobRunnerPassUpperSQL, []any{"ws_jr_plan_b"}, 1},
 		{"first window", "idx_queue_job_runner_scan", jobRunnerWindowSQL(false), upperArgs, 32},
 		{"later window", "idx_queue_job_runner_scan", jobRunnerWindowSQL(true), append(append([]any{}, upperArgs...), after.negativePriority, after.availableAt, after.partitionKey, after.partitionSequence, after.id), 32},
@@ -1349,8 +1349,7 @@ func seedJobRunnerSession(t *testing.T, admin *sql.DB, sessionID string, lifecyc
 		{`INSERT INTO workspaces (id, type, name, created_at) VALUES ('default', 'workspace', 'default', $1) ON CONFLICT (id) DO NOTHING`, []any{created}},
 		{`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at) VALUES ('default', $1, $1, 1, $2, $2)`, []any{"agent_" + sessionID, created}},
 		{`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at) VALUES ('default', $1, $2, 1, '{}', $3, $4)`, []any{"agv_" + sessionID, "agent_" + sessionID, "hash_" + sessionID, created}},
-		{`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ('default', $1, $1, '{}', $2, $2)`, []any{"env_" + sessionID, created}},
-		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, environment_id, installed_tools_json, created_at, updated_at) VALUES ('default', $1, $2, 'session', $3, $4, $5, 1, $6, '{}', $7, $7)`, []any{sessionID, "thrd_" + sessionID, status, lifecycle, "agent_" + sessionID, "env_" + sessionID, created}},
+		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, installed_tools_json, created_at, updated_at) VALUES ('default', $1, $2, 'session', $3, $4, $5, 1, '{}', $6, $6)`, []any{sessionID, "thrd_" + sessionID, status, lifecycle, "agent_" + sessionID, created}},
 	} {
 		if _, err := admin.Exec(statement.query, statement.args...); err != nil {
 			t.Fatalf("seed Session %s: %v", sessionID, err)

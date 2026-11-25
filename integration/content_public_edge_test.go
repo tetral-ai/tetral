@@ -62,7 +62,7 @@ func startContentPublicEdgeWithEvents(t *testing.T, pools *storagetest.WorkloadD
 	if err := os.Chmod(dataDirectory, 0700); err != nil {
 		t.Fatal(err)
 	}
-	apiRouter, err := tetralapi.BuildRouter(ctx, tetralapi.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(apiPool), RawDatabase: apiPool, VaultKey: publicEdgeVaultKey, DataDir: dataDirectory, Env: publicEdgeEnv{"TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF": "artifact_content"}, BlobStore: objects, PrincipalVerifier: verifier})
+	apiRouter, err := tetralapi.BuildRouter(ctx, tetralapi.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(apiPool), RawDatabase: apiPool, VaultKey: publicEdgeVaultKey, DataDir: dataDirectory, Env: publicEdgeEnv{}, BlobStore: objects, PrincipalVerifier: verifier})
 	if err != nil {
 		t.Fatal(err)
 	}

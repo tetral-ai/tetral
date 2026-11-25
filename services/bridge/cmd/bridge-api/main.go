@@ -124,7 +124,7 @@ func run(ctx context.Context, env envReader) error {
 		}
 	}()
 	coldStart.Advance(ctx)
-	// One process-local LISTEN connection feeds AwaitSandboxExecution waiters
+	// One process-local LISTEN connection feeds AwaitToolCall waiters
 	// their wake hints; initial readiness and reconnect trigger catch-up reads.
 	executionResultListenerCtx, cancelExecutionResultListener := context.WithCancel(resourceCtx)
 	executionResultListenerDone := make(chan struct{})

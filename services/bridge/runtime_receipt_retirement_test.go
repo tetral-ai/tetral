@@ -56,7 +56,7 @@ func receiptTenantSnapshot(t *testing.T, db *sql.DB) map[string]string {
 func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	scope, sandboxTool := seedAwaitExecutionNotificationFixture(t, store, admin, "retiredreceipts")
+	scope, _ := seedAwaitExecutionNotificationFixture(t, store, admin, "retiredreceipts")
 	podUID := scope.GetBinding().GetTargetPodUid()
 	sessionfixture.SeedBridgeAPIWritableMemoryStore(t, admin, "default", scope.GetSessionId(), "memory_retired_receipts")
 	memoryRequest := durableMemoryRequestForTest(t, admin, scope, "evt_retired_memory", `{"action":"create","path":"notes/replay.md","content":"original"}`)
@@ -66,38 +66,6 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 		t.Fatalf("memory admission=%v/%v", memoryFirst, err)
 	}
 	memoryBytes := memoryFirst.GetCommitted().GetResultJson()
-	const sandboxBytes = `{"status":"success","result":{"stdout":"original"}}`
-	commitAwaitExecutionSettlement(t, admin, scope, sandboxTool, sandboxBytes, false)
-	sandboxRequest := &bridgev1.AcceptSandboxExecutionRequest{Scope: scope, ToolUseEventId: sandboxTool}
-	// Prove committed stdin custody before losing the real caller's response.
-	// Its existing 5s fixture guard exceeds the unchanged 3s admission phase
-	// and precedes the 30s result wait; deadline expiry alone is not admission.
-	const task = "task_retired_stdin"
-	const stdinTool = "evt_retired_stdin"
-	seedBridgeAPIEvent(t, admin, "default", scope.GetSessionId(), scope.GetSessionThreadId(), stdinTool, sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, scope.GetSessionId(), scope.GetSessionThreadId()), "agent.tool_use", `{"name":"write_stdin","input":{"session_id":"task_retired_stdin","chars":"once"},"evaluated_permission":"allow"}`)
-	seedBridgeAPIToolDeclarationProjection(t, admin, "default", scope.GetSessionId(), scope.GetSessionThreadId(), stdinTool, "call_retired_stdin", "write_stdin", `{"session_id":"task_retired_stdin","chars":"once"}`, "background_command")
-	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", scope.GetSessionId(), scope.GetSessionThreadId(), stdinTool)
-	seedBridgeAPIBackgroundTask(t, admin, "default", scope.GetSessionId(), scope.GetSessionThreadId(), scope.GetBinding().GetBindingId(), task, "evt_retired_stdin_source")
-	stdinRequest := &bridgev1.SendCommandInputRequest{Scope: scope, TaskId: task, ToolUseEventId: stdinTool, OperationId: "op_retired_stdin"}
-	tracer := &bridgeExecutionQueryTracer{}
-	traced := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, runtime, tracer)))
-	stdinClient, stdinReturned := receiptJoinedRPC(t, traced, podUID)
-	admitPendingBackgroundReceipt(t, admin, tracer, stdinReturned, backgroundReceiptAdmission{
-		scope: scope, receiptID: stdinTool, taskID: task, requestID: stdinRequest.OperationId, kind: "stdin", totalJobs: 1,
-		call: func(ctx context.Context) error {
-			_, err := stdinClient.SendCommandInput(ctx, stdinRequest)
-			return err
-		},
-	})
-	const stdinBytes = `{"status":"accepted","original":true}`
-	updated, err := admin.Exec(`UPDATE session_runtime_tool_results SET background_operation_state='terminal',result_json=$1,result_digest='fixture_terminal_digest' WHERE workspace_id='default' AND tool_use_event_id=$2`, stdinBytes, stdinTool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if count, err := updated.RowsAffected(); err != nil || count != 1 {
-		t.Fatalf("terminal stdin receipt=%d/%v; want 1", count, err)
-	}
-
 	newMemory := durableMemoryRequestForTest(t, admin, scope, "evt_retired_memory_unseen", `{"action":"create","path":"notes/unseen.md","content":"forbidden"}`)
 	repairRequest := &bridgev1.CommitInternalToolRepairRequest{Scope: scope, ModelRequestId: "mreq_exec_notify_retiredreceipts", ModelToolCallId: "call_retired_repair", ToolName: "unknown", RepairKey: internalToolRepairKey("mreq_exec_notify_retiredreceipts", "call_retired_repair", "unknown"), CanonicalInputJson: `{"q":"original"}`, Error: &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"invalid tool","retryable":false}`}}
 	repairFirst, err := client.CommitInternalToolRepair(context.Background(), repairRequest)
@@ -163,18 +131,6 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 		if err != nil || got.GetDuplicate().GetResultJson() != memoryBytes {
 			t.Fatalf("retired memory receipt=%v/%v", got, err)
 		}
-		accepted, err := client.AcceptSandboxExecution(context.Background(), sandboxRequest)
-		if err != nil || accepted.GetDuplicate() == nil {
-			t.Fatalf("retired Sandbox receipt=%v/%v", accepted, err)
-		}
-		awaited, err := client.AwaitSandboxExecution(context.Background(), &bridgev1.AwaitSandboxExecutionRequest{Scope: scope, ToolUseEventId: sandboxTool})
-		if err != nil || awaited.GetCompleted().GetResultJson() != sandboxBytes {
-			t.Fatalf("retired result=%v/%v", awaited, err)
-		}
-		stdin, err := client.SendCommandInput(context.Background(), stdinRequest)
-		if err != nil || stdin.GetDuplicate().GetResultJson() != stdinBytes {
-			t.Fatalf("retired stdin=%v/%v", stdin, err)
-		}
 	}
 	newDenied, err := client.RunMemory(context.Background(), newMemory)
 	if err != nil || newDenied.GetStale() == nil {
@@ -184,11 +140,6 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 	changedMCP.ResultJson = `{"response":{"status":1,"result_text":"changed","attachments":[]},"content_items":1,"refresh_triggered":false}`
 	if _, err := mcp.CommitMcpToolResult(context.Background(), changedMCP); status.Code(err) != codes.AlreadyExists {
 		t.Fatalf("changed MCP payload=%v", err)
-	}
-	changed := proto.Clone(stdinRequest).(*bridgev1.SendCommandInputRequest)
-	changed.OperationId = "conflicting_operation"
-	if _, err := client.SendCommandInput(context.Background(), changed); status.Code(err) != codes.AlreadyExists {
-		t.Fatalf("changed receipt identity=%v", err)
 	}
 	forged := proto.Clone(memoryRequest).(*bridgev1.RunMemoryRequest)
 	forged.Scope.Binding.RuntimeProcessId = registered.RuntimeProcessId
@@ -219,18 +170,6 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 	memoryDenied, err := client.RunMemory(context.Background(), memoryRequest)
 	if err == nil && memoryDenied.GetStale() == nil {
 		t.Fatal("ordinary memory replay disclosed after unbind")
-	}
-	sandboxDenied, err := client.AcceptSandboxExecution(context.Background(), sandboxRequest)
-	if err == nil && sandboxDenied.GetStale() == nil {
-		t.Fatal("ordinary Sandbox replay disclosed after unbind")
-	}
-	awaitDenied, err := client.AwaitSandboxExecution(context.Background(), &bridgev1.AwaitSandboxExecutionRequest{Scope: scope, ToolUseEventId: sandboxTool})
-	if err == nil && awaitDenied.GetStale() == nil {
-		t.Fatal("ordinary wait disclosed after unbind")
-	}
-	stdinDenied, err := client.SendCommandInput(context.Background(), stdinRequest)
-	if err == nil && stdinDenied.GetStale() == nil {
-		t.Fatal("ordinary stdin replay disclosed after unbind")
 	}
 	if after := receiptTenantSnapshot(t, admin); !reflect.DeepEqual(afterRelease, after) {
 		t.Fatal("denied receipt mutated tenant data")

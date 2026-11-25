@@ -15,7 +15,6 @@ import (
 	fileErrors "github.com/tetral-ai/tetral/internal/files"
 	instanceErrors "github.com/tetral-ai/tetral/internal/instance"
 	memoryErrors "github.com/tetral-ai/tetral/internal/memory"
-	sandboxErrors "github.com/tetral-ai/tetral/internal/sandbox"
 	sessionErrors "github.com/tetral-ai/tetral/internal/session"
 	sessionEventErrors "github.com/tetral-ai/tetral/internal/sessionevent"
 	skillErrors "github.com/tetral-ai/tetral/internal/skill"
@@ -244,11 +243,6 @@ func classifyError(err error) errorClassification {
 	var driveRefused *driveErrors.UploadRefusedError
 	var skillInvalid *skillpackage.ValidationError
 
-	// Sandbox-layer error types are internal classifications only; HTTP
-	// responses must use existing public Engine error types and fixed safe
-	// messages so provider details never leak to callers.
-	var sandboxError *sandboxErrors.SandboxError
-
 	switch {
 	case errors.As(err, &auth):
 		return classified(http.StatusUnauthorized, "authentication_error", auth.Message)
@@ -411,8 +405,6 @@ func classifyError(err error) errorClassification {
 		return classified(http.StatusRequestEntityTooLarge, "request_too_large", driveErrors.ErrSkillArchiveTooLarge.Error())
 	case errors.As(err, &skillInvalid):
 		return classified(http.StatusBadRequest, "invalid_request_error", skillInvalid.Message)
-	case errors.As(err, &sandboxError):
-		return classifySandboxError(sandboxError)
 	default:
 		return classified(http.StatusInternalServerError, "api_error", "internal error")
 	}
@@ -428,22 +420,6 @@ func classifyDriveRejection(err *driveErrors.CommitRejectedError) errorClassific
 		return classified(http.StatusConflict, "invalid_request_error", "precondition failed: the current content of "+err.Path+" does not match")
 	case driveErrors.ReasonLimit:
 		return classified(http.StatusRequestEntityTooLarge, "request_too_large", "the write exceeds "+err.Result.Rule)
-	default:
-		return classified(http.StatusInternalServerError, "api_error", "internal error")
-	}
-}
-
-func classifySandboxError(err *sandboxErrors.SandboxError) errorClassification {
-	switch err.Code {
-	case sandboxErrors.SandboxErrorProviderUnconfigured, sandboxErrors.SandboxErrorProviderConfigInvalid:
-		return classified(http.StatusInternalServerError, "api_error", "session sandbox setup failed")
-	case sandboxErrors.SandboxErrorReleaseFailed:
-		return classified(http.StatusBadGateway, "api_error", "session sandbox release failed")
-	case sandboxErrors.SandboxErrorCreateFailed,
-		sandboxErrors.SandboxErrorBaseTemplateFailed,
-		sandboxErrors.SandboxErrorNetworkFailed,
-		sandboxErrors.SandboxErrorMountFailed:
-		return classified(http.StatusBadGateway, "api_error", "session sandbox setup failed")
 	default:
 		return classified(http.StatusInternalServerError, "api_error", "internal error")
 	}

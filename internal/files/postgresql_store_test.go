@@ -95,9 +95,9 @@ func seedFilesSession(t *testing.T, db *sql.DB, workspaceID workspace.ID, sessio
 		archivedAt = "2026-01-01T00:00:01Z"
 	}
 	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO sessions (workspace_id, id, type, metadata_json, status, lifecycle_state, archived_at, agent_id, agent_version, environment_id, vault_ids_json, created_at, updated_at)
-		 VALUES ($1, $2, 'session', '{}', 'idle', 'active', $3, $4, 1, $5, '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		string(workspaceID), sessionID, archivedAt, agentID, envID); err != nil {
+		`INSERT INTO sessions (workspace_id, id, type, metadata_json, status, lifecycle_state, archived_at, agent_id, agent_version, vault_ids_json, created_at, updated_at)
+		 VALUES ($1, $2, 'session', '{}', 'idle', 'active', $3, $4, 1, '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		string(workspaceID), sessionID, archivedAt, agentID); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
 }

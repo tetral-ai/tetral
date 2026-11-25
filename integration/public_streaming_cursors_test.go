@@ -236,7 +236,7 @@ func publicProjectionForeignKey(t *testing.T, f *publicProjectionFixture) string
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := environment.NewPostgreSQLEnvironmentStore(dbconnect.NewClientForTesting(f.pools.OpenWorkload(t, "api", nil)), environment.WithDefaultArtifactRef("artifact_foreign_projection")).Create(f.callContext(t), ws, environment.CreateEnvironmentRequest{Name: "foreign projection"})
+	env, err := environment.NewPostgreSQLEnvironmentStore(dbconnect.NewClientForTesting(f.pools.OpenWorkload(t, "api", nil))).Create(f.callContext(t), ws, environment.CreateEnvironmentRequest{Name: "foreign projection"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,7 +19,7 @@ describe("provider-gateway schema verification", () => {
 				{
 					version: 1,
 					checksum:
-						"912fd05e7bef3c1b3014a73522f67bae4be93d6759e2a598868dec384427492c",
+						"e1acd7670735f556d17d572f57fb08bc9f184d6433f80ee67097fbbba5f097db",
 				},
 			],
 		]);
@@ -58,12 +58,12 @@ describe("provider-gateway schema verification", () => {
 					{
 						version: 1,
 						checksum:
-							"912fd05e7bef3c1b3014a73522f67bae4be93d6759e2a598868dec384427492c",
+							"e1acd7670735f556d17d572f57fb08bc9f184d6433f80ee67097fbbba5f097db",
 					},
 					{
 						version: 1,
 						checksum:
-							"912fd05e7bef3c1b3014a73522f67bae4be93d6759e2a598868dec384427492c",
+							"e1acd7670735f556d17d572f57fb08bc9f184d6433f80ee67097fbbba5f097db",
 					},
 				],
 			],
@@ -85,7 +85,7 @@ describe("provider-gateway schema verification", () => {
 					{
 						version: 1,
 						checksum:
-							"912fd05e7bef3c1b3014a73522f67bae4be93d6759e2a598868dec384427492c",
+							"e1acd7670735f556d17d572f57fb08bc9f184d6433f80ee67097fbbba5f097db",
 					},
 					{
 						version: 2,

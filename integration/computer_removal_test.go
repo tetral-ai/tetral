@@ -25,10 +25,8 @@ import (
 	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/queue"
-	sandboxrelease "github.com/tetral-ai/tetral/internal/sandbox/release"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/workload"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
 )
@@ -65,11 +63,7 @@ func (f *machineTools) buildAPI() {
 		if f.budgetClock != nil {
 			budget = budget.WithClock(f.budgetClock)
 		}
-		store := session.NewPostgreSQLSessionStore(client, session.WithSessionDeleteSandboxRelease(
-			func(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID string, now time.Time) error {
-				_, _, err := sandboxrelease.EnsureTx(ctx, tx, string(ws), sessionID, sandboxrelease.SessionDelete, "", now)
-				return err
-			}))
+		store := session.NewPostgreSQLSessionStore(client)
 		sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client), nil), nil, nil, nil, store, nil)
 		events := eventstream.NewListHandler(eventstream.NewPostgreSQLReader(client))
 		f.api = enginetest.NewDeveloper(f.t).Handler(httpapi.NewRouter(httpapi.NewSessionHandler(sessions), "", httpapi.WithAuthenticator(auth.AuthenticatorFunc(

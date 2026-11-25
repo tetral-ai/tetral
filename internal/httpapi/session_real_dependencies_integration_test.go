@@ -67,7 +67,6 @@ func newSessionRealDependenciesIntegrationEnv(t *testing.T) *sessionRealDependen
 	agentService := agent.NewService(agent.NewPostgreSQLAgentStore(runtimeClient), nil)
 	environmentService := environment.NewService(environment.NewPostgreSQLEnvironmentStore(
 		runtimeClient,
-		environment.WithDefaultArtifactRef("artifact_default_test"),
 	))
 	memoryService := memory.NewService(memory.NewPostgreSQLStore(runtimeClient))
 	vaultService := vault.NewService(

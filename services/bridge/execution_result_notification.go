@@ -16,7 +16,7 @@ var errExecutionResultListenerUnavailable = errors.New("bridge execution result 
 
 // This file owns Bridge's tool-result wake-up path.
 //
-// AwaitSandboxExecution and AwaitToolCall waiters register on a process-local
+// AwaitToolCall waiters register on a process-local
 // hub keyed by the call's workspace-qualified durable identity. One LISTEN
 // connection per Bridge API process receives the refs-only notices
 // (internal/runtimecontrol/resultnotify) of every writer that settles a call
@@ -24,9 +24,8 @@ var errExecutionResultListenerUnavailable = errors.New("bridge execution result 
 // every reconnect broadcast a catch-up to all local waiters. A hint is never a
 // result: every wake leads through the durable verification read. There is no
 // periodic result query within a wait; listener recovery broadcasts catch-up,
-// and the Runtime rejoins after AwaitSandboxExecution's deadline, or after an
-// AwaitToolCall RPC breaks, if a result remains unobserved while the listener
-// is unavailable.
+// and the Runtime rejoins after an AwaitToolCall RPC breaks, if a result
+// remains unobserved while the listener is unavailable.
 
 // executionResultWakeHub routes result notices to the local waiters of one
 // Bridge API store.

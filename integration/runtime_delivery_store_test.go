@@ -807,7 +807,7 @@ func TestPostgreSQLRuntimeDeliveryStoreBuildsTaskNotificationFromBackgroundTask(
 	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_task_delivery", "bind_bridge_task_delivery", 1, "pod_uid_task_delivery")
 	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", "sesn_bridge_task_delivery", "thr_bridge_task_delivery", "bind_bridge_task_delivery", "task_bridge_delivery", "sevt_tool_delivery")
 	storedResult := fmt.Sprintf(
-		`{"status":"completed","stdout":{"text":%q,"truncated":false,"total_bytes":51200,"total_lines":5000},"stderr":{"text":%q,"truncated":false,"total_bytes":51200,"total_lines":6000},"provider_command_id":"must_not_escape"}`,
+		`{"status":"completed","stdout":{"text":%q,"truncated":false,"total_bytes":51200,"total_lines":5000},"stderr":{"text":%q,"truncated":false,"total_bytes":51200,"total_lines":6000},"dispatch_message_id":"must_not_escape"}`,
 		strings.Repeat("out-", 12800),
 		strings.Repeat("err-", 12800),
 	)
@@ -857,7 +857,7 @@ func TestPostgreSQLRuntimeDeliveryStoreBuildsTaskNotificationFromBackgroundTask(
 	if len(resolver.jobs) != 1 || resolver.jobs[0].RuntimeInputID != job.RuntimeInputID || resolver.jobs[0].SessionThreadID != "thr_bridge_task_delivery" {
 		t.Fatalf("target resolver jobs = %+v; want task notification delivery resolved through runtime target", resolver.jobs)
 	}
-	if plan.AcceptTask == nil || strings.Contains(plan.AcceptTask.GetNotificationJson(), "provider_command_id") {
+	if plan.AcceptTask == nil || strings.Contains(plan.AcceptTask.GetNotificationJson(), "dispatch_message_id") {
 		t.Fatalf("runtime task notification leaked provider metadata: %#v", plan.AcceptTask)
 	}
 	var payload struct {

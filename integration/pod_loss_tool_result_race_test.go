@@ -17,8 +17,7 @@ import (
 // the shared terminal writer, while its allowed route stays settleable by the
 // Runtime. Both owners run under their installed roles and queue behind one
 // held Session row lock; PostgreSQL's lock queue, not elapsed time, selects
-// the first committer. Exactly one result references the Tool Use, the
-// Sandbox execution recorded on it is consumed once by that winner, and the
+// the first committer. Exactly one result references the Tool Use, and the
 // loser is a typed stale settlement or a repair that writes no second result.
 func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 	for _, first := range []string{"settlement", "recovery"} {
@@ -36,19 +35,6 @@ func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 				t.Fatalf("declare send_message = %v/%v", declared, err)
 			}
 			toolID := declared.GetCommitted().GetEventId()
-			// A finished, unconsumed Sandbox execution recorded on the Tool Use
-			// observes the one consumption step both terminal writers share.
-			const resultJSON = `{"status":"success","stdout":"done"}`
-			f.sql(t, `INSERT INTO session_runtime_tool_results (
-				workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-				normalized_input_hash, tool_name, input_json, ack_status, result_json,
-				model_tool_call_id, execution_state, execution_attempt_generation,
-				result_digest, created_at, updated_at
-			) VALUES ('default', $1, $2, $3, 'sandbox_tool', $4, 'send_message', $5, 'committed', $6,
-				'call_race_delivery', 'terminal_unconsumed', 1, $7, now(), now())`,
-				f.sessionID, scope.SessionThreadId, toolID, runtimecontrol.Sha256Hex(`{"message":"hello","task_name":"worker"}`),
-				`{"message":"hello","task_name":"worker"}`, resultJSON, runtimecontrol.Sha256Hex(resultJSON))
-
 			confirmationStarted, allowConfirmation := make(chan struct{}), make(chan struct{})
 			var confirmationOnce sync.Once
 			releaseConfirmation := func() { confirmationOnce.Do(func() { close(allowConfirmation) }) }
@@ -137,24 +123,21 @@ func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 				}
 			}
 			var referencing int
-			var resultID, payload, consumedBy, consumptionReason, executionState string
+			var resultID, payload string
 			if err := f.admin.QueryRowContext(f.ctx, `SELECT
 				(SELECT count(*) FROM session_events WHERE session_id=$1 AND tool_use_event_id=$2),
 				(SELECT event_id FROM session_events WHERE session_id=$1 AND tool_use_event_id=$2),
-				(SELECT payload_json FROM session_events WHERE session_id=$1 AND tool_use_event_id=$2),
-				(SELECT COALESCE(consumed_by_terminal_event_id,'') FROM session_runtime_tool_results WHERE session_id=$1 AND tool_use_event_id=$2),
-				(SELECT COALESCE(consumption_reason,'') FROM session_runtime_tool_results WHERE session_id=$1 AND tool_use_event_id=$2),
-				(SELECT execution_state FROM session_runtime_tool_results WHERE session_id=$1 AND tool_use_event_id=$2)`,
-				f.sessionID, toolID).Scan(&referencing, &resultID, &payload, &consumedBy, &consumptionReason, &executionState); err != nil {
+				(SELECT payload_json FROM session_events WHERE session_id=$1 AND tool_use_event_id=$2)`,
+				f.sessionID, toolID).Scan(&referencing, &resultID, &payload); err != nil {
 				t.Fatalf("read one Tool result for %s: %v", toolID, err)
 			}
-			wantReason, wantPayload := "conversation_tool_result", `"delivered-by-runtime"`
+			wantPayload := `"delivered-by-runtime"`
 			if first == "recovery" {
-				wantReason, wantPayload = "pod_lost", `"runtime_pod_lost_delivery_failed"`
+				wantPayload = `"runtime_pod_lost_delivery_failed"`
 			}
-			if referencing != 1 || !strings.Contains(payload, wantPayload) || executionState != "consumed" || consumedBy != resultID || consumptionReason != wantReason {
-				t.Fatalf("after %s first: results %d payload %s execution %s consumed by %q (%s), result %s",
-					first, referencing, payload, executionState, consumedBy, consumptionReason, resultID)
+			if referencing != 1 || !strings.Contains(payload, wantPayload) {
+				t.Fatalf("after %s first: results %d payload %s, result %s",
+					first, referencing, payload, resultID)
 			}
 			sessionfixture.RequireToolRelationFactsForTest(t, f.admin, "default", f.sessionID)
 			if first == "recovery" {
@@ -173,7 +156,7 @@ func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 			if parts := f.count(t, `SELECT count(*) FROM session_message_parts WHERE session_id=$1 AND part_kind='tool_result' AND model_tool_call_id='call_race_delivery'`, f.sessionID); parts != 1 {
 				t.Fatalf("after %s first: stored result parts = %d; want exactly one", first, parts)
 			}
-			t.Logf("winner=%s result=%s consumption=%s", first, resultID, consumptionReason)
+			t.Logf("winner=%s result=%s", first, resultID)
 		})
 	}
 }

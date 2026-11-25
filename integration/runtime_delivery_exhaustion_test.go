@@ -133,7 +133,7 @@ func TestPostgreSQLCompletionMailProducerAndJobRunnerTerminalizeQueuedInbox(t *t
 	seedBridgeAPIChildFinishIdleFailureFixture(t, admin, suffix)
 	producer := completionMailTestStore(t, runtime)
 	request := bridgeAPIChildFinishIdleFailureRequest(suffix)
-	if _, err := finishIdleWithStagedCaptureForTest(t, admin, producer, request); err != nil {
+	if _, err := producer.FinishIdle(context.Background(), request); err != nil {
 		t.Fatalf("produce completion mail custody: %v", err)
 	}
 	sessionID := completionTestSessionID(suffix)

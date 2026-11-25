@@ -212,7 +212,7 @@ func TestPostgreSQLSeparatedOwnersTransactionRollback(t *testing.T) {
 	t.Run("cleanup_queue_and_marker", func(t *testing.T) {
 		f := newSeparatedOwners(t, "rollback_cleanup", false)
 		scope := f.declare(t)
-		if _, err := finishIdleWithStagedCaptureForTest(t, f.admin, f.bridge, bridgeAPIFinishIdleRequest(t, f.admin, scope, "evt_cleanup_running", `{"type":"end_turn"}`)); err != nil {
+		if _, err := f.bridge.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(t, f.admin, scope, "evt_cleanup_running", `{"type":"end_turn"}`)); err != nil {
 			t.Fatalf("actual Bridge idle fence: %v", err)
 		}
 		// Seed a claimed idle cleanup marker, using the actual declared binding.

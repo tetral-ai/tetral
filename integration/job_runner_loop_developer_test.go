@@ -146,7 +146,7 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	environments := environment.NewPostgreSQLEnvironmentStore(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "api", nil)), environment.WithDefaultArtifactRef("artifact_runner_loop"))
+	environments := environment.NewPostgreSQLEnvironmentStore(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "api", nil)))
 	developers := map[workspace.ID]*publicDeveloper{
 		workspace.DefaultID: newPublicDeveloper(t, base, defaultKey),
 		other:               newPublicDeveloper(t, base, otherKey.APIKey),

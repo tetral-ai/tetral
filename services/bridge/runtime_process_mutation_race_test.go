@@ -78,9 +78,6 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 					seedBridgeAPIEvent(t, admin, "default", scope.SessionId, scope.SessionThreadId, "event-race-input", seq, "user.message", `{"content":[{"type":"text","text":"input"}]}`)
 					sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", scope.SessionId, scope.SessionThreadId, "input-race", "messages", `["event-race-input"]`, "accepted", scope.Binding.BindingId, scope.Binding.TargetPodUid, seq, seq)
 				}
-				if operation == "tool settlement" {
-					commitAwaitExecutionSettlement(t, admin, scope, tool, `{"status":"success","result":{"stdout":"original"}}`, false)
-				}
 				var sequence int64
 				if err := admin.QueryRow(`SELECT sequence FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$2`, scope.SessionId, modelRequest).Scan(&sequence); err != nil {
 					t.Fatal(err)
@@ -406,7 +403,7 @@ func assertServingMutationEffects(t *testing.T, admin *sql.DB, scope *bridgev1.R
 		query = `SELECT EXISTS(SELECT 1 FROM session_events e JOIN session_messages m ON m.session_id=e.session_id AND m.model_request_id=e.model_request_id WHERE e.session_id=$1 AND e.runtime_write_id='end-race' AND e.type='span.model_request_end' AND e.payload_json::jsonb #>> '{provider_context_retention,disposition}'='completed' AND e.payload_json::jsonb #>> '{provider_context_retention,assistant_message_sequence}'=$2 AND e.payload_json::jsonb #> '{provider_context_retention,tool_use_event_ids}'=jsonb_build_array($3::text) AND m.sequence=$2::bigint AND m.model_request_id=$4)`
 		args = []any{scope.SessionId, fmt.Sprint(sequence), tool, modelRequest}
 	case "tool settlement":
-		query = `SELECT EXISTS(SELECT 1 FROM session_events e JOIN session_messages m ON m.session_id=e.session_id AND m.model_request_id=e.model_request_id JOIN session_runtime_tool_results r ON r.session_id=e.session_id AND r.tool_use_event_id=$2 WHERE e.session_id=$1 AND e.type='agent.tool_result' AND e.payload_json::jsonb->>'tool_use_id'=$2 AND ` + sessionfixture.MessageContentSQL + ` LIKE '%tool_result%' AND ` + sessionfixture.MessageContentSQL + ` LIKE '%original%' AND r.execution_state='consumed')`
+		query = `SELECT EXISTS(SELECT 1 FROM session_events e JOIN session_messages m ON m.session_id=e.session_id AND m.model_request_id=e.model_request_id WHERE e.session_id=$1 AND e.type='agent.tool_result' AND e.payload_json::jsonb->>'tool_use_id'=$2 AND ` + sessionfixture.MessageContentSQL + ` LIKE '%tool_result%' AND ` + sessionfixture.MessageContentSQL + ` LIKE '%original%')`
 		args = []any{scope.SessionId, tool}
 	}
 	if err := admin.QueryRow(query, args...).Scan(&correct); err != nil || !correct {
@@ -515,10 +512,8 @@ func (tr *scopeLockTracer) take() []scopeLocks {
 	return done
 }
 
-// Each non-Sandbox scope-verified transaction locks its binding and process
-// once: the receipt-scope proof's process SHARE lock also authorizes new
-// work. FinishIdle's final adoption transaction follows the unchanged
-// Sandbox-serving output-capture transaction, which still locks twice. After a
+// Each scope-verified transaction locks its binding and process once: the
+// receipt-scope proof's process SHARE lock also authorizes new work. After a
 // same-Pod promotion the unchanged binding still replays exact receipts under
 // one lock and rejects new work.
 func TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce(t *testing.T) {
@@ -674,15 +669,14 @@ func TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce(t *testing.
 		return outcome(len(response.GetCompleted().GetChildren()) > 0, response)
 	})
 
-	// FinishIdle in its own Session: the Sandbox-serving output-capture
-	// admission keeps its two locks; the final adoption transaction takes one.
+	// FinishIdle in its own Session.
 	const idleSessionID, idleThreadID, idleBindingID, idlePodUID, idleTurn = "sesn_single_lock_idle", "thr_single_lock_idle", "bind_single_lock_idle", "pod_single_lock_idle", "evt_single_lock_idle_turn"
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", idleSessionID, idleThreadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", idleSessionID, idleBindingID, 1, idlePodUID)
 	idleScope := sessionfixture.BridgeAPIScope(idleSessionID, idleThreadID, idleBindingID, 1, idlePodUID)
 	seedBridgeAPIOpenDurableTurn(t, admin, idleScope, idleTurn)
-	verified("FinishIdle", []scopeLocks{{2, 2}, {1, 1}}, func() error {
-		response, err := finishIdleWithStagedCaptureForTest(t, admin, store, &bridgev1.FinishIdleRequest{Scope: idleScope, DurableTurnId: idleTurn, StopReasonJson: `{"type":"end_turn"}`})
+	verified("FinishIdle", []scopeLocks{{1, 1}}, func() error {
+		response, err := store.FinishIdle(context.Background(), &bridgev1.FinishIdleRequest{Scope: idleScope, DurableTurnId: idleTurn, StopReasonJson: `{"type":"end_turn"}`})
 		if err != nil {
 			return err
 		}

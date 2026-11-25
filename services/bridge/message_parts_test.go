@@ -240,7 +240,7 @@ func TestPostgreSQLAssistantPartsAppendInCommitOrder(t *testing.T) {
 	tracer := &partsStatementTracer{}
 	traced := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "bridge", tracer)))
 
-	declarationA := sessionfixture.BridgeToolDeclarationForTest("call_parts_a", "Read", `{"path":"a.txt"}`, "allow", "sandbox_execute")
+	declarationA := sessionfixture.BridgeToolDeclarationForTest("call_parts_a", "Read", `{"path":"a.txt"}`, "allow", "machine_tool")
 	declarationA.LeadingReasoning = []*bridgev1.RuntimeContextReasoning{{Text: "r"}}
 	toolA := declareToolForRelationTest(t, f, f.scope, "parts-a", "request", declarationA)
 	header, parts := readStoredAssistant(t, f, f.scope, "request")
@@ -254,7 +254,7 @@ func TestPostgreSQLAssistantPartsAppendInCommitOrder(t *testing.T) {
 	statements := tracer.record(t, func() {
 		response, err := traced.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{
 			Scope: f.scope, RuntimeWriteId: "parts-b", ModelRequestId: "request",
-			ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("call_parts_b", "Read", `{"path":"b.txt"}`, "allow", "sandbox_execute"),
+			ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("call_parts_b", "Read", `{"path":"b.txt"}`, "allow", "machine_tool"),
 		})
 		if err != nil || response.GetCommitted() == nil {
 			t.Fatalf("declare Tool B = %#v/%v", response, err)
@@ -335,7 +335,7 @@ func TestPostgreSQLAssistantPartsAppendInCommitOrder(t *testing.T) {
 
 	seedBridgeAPIRequestStart(t, f.store, f.scope, "start-2", "request-2", runtimecontrol.RequestKindAgentProviderRequest, 1)
 	source := declareToolForRelationTest(t, f, f.scope, "parts-source", "request-2",
-		sessionfixture.BridgeToolDeclarationForTest("call_parts_source", "Read", `{"path":"c.txt"}`, "allow", "sandbox_execute"))
+		sessionfixture.BridgeToolDeclarationForTest("call_parts_source", "Read", `{"path":"c.txt"}`, "allow", "machine_tool"))
 	want := "reasoning:r,tool_call:call_parts_a,tool_call:call_parts_b,tool_result:call_parts_b,tool_result:call_parts_a,reasoning:z"
 	declared, durable := prefixMessageParts(t, f.store, f.scope, source, sequence)
 	for name, reconstructed := range map[string][]json.RawMessage{
@@ -479,7 +479,7 @@ func TestPostgreSQLNoncontiguousAssistantPartsFailContextReads(t *testing.T) {
 	f.end(t, &sequence)
 	seedBridgeAPIRequestStart(t, f.store, f.scope, "start-2", "request-2", runtimecontrol.RequestKindAgentProviderRequest, 1)
 	source := declareToolForRelationTest(t, f, f.scope, "gap-source", "request-2",
-		sessionfixture.BridgeToolDeclarationForTest("call_gap_source", "Read", `{"path":"c.txt"}`, "allow", "sandbox_execute"))
+		sessionfixture.BridgeToolDeclarationForTest("call_gap_source", "Read", `{"path":"c.txt"}`, "allow", "machine_tool"))
 	if _, err := f.admin.ExecContext(f.ctx, `DELETE FROM session_message_parts WHERE workspace_id=$1 AND message_id=$2 AND part_index=1`,
 		f.scope.WorkspaceId, header.messageID); err != nil {
 		t.Fatalf("remove middle part: %v", err)
@@ -538,11 +538,11 @@ func TestPostgreSQLRawAssistantPartsSurviveSettlementAndReads(t *testing.T) {
 		t.Fatalf("assistant text with escaped U+0000 = %#v/%v", response, err)
 	}
 	const numericInput = `{"n":9007199254740993,"z":-0,"e":1e+21}`
-	completed := sessionfixture.BridgeToolDeclarationForTest("call_raw_completed", "Read", numericInput, "allow", "sandbox_execute")
+	completed := sessionfixture.BridgeToolDeclarationForTest("call_raw_completed", "Read", numericInput, "allow", "machine_tool")
 	completed.LeadingReasoning = []*bridgev1.RuntimeContextReasoning{{Text: "why", ProviderMetadataJson: bridgeString(`{"k":"<v>"}`)}}
 	completedUse := declareToolForRelationTest(t, f, f.scope, "raw-completed", "request", completed)
 	failedUse := declareToolForRelationTest(t, f, f.scope, "raw-failed", "request",
-		sessionfixture.BridgeToolDeclarationForTest("call_raw_failed", "Read", `{"path":"x"}`, "allow", "sandbox_execute"))
+		sessionfixture.BridgeToolDeclarationForTest("call_raw_failed", "Read", `{"path":"x"}`, "allow", "machine_tool"))
 	header, _ := readStoredAssistant(t, f, f.scope, "request")
 	admittedCharge := int64(len("why") + len(`{"k":"<v>"}`))
 	sequence := header.sequence

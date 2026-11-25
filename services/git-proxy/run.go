@@ -44,11 +44,7 @@ func Run(ctx context.Context, cfg Config, client *dbconnect.Client, encryptor va
 	readiness := workload.NewReadiness()
 	metrics := NewGitProxyMetrics()
 	proxyHandler := BuildHTTPHandler(readiness, NewHTTPHandler(
-		TicketValidator{
-			Store:         gitticket.NewPostgreSQLStore(client),
-			ComputerStore: gitticket.NewPostgreSQLComputerTicketStore(client),
-			RotationGrace: cfg.DrainGrace,
-		},
+		TicketValidator{ComputerStore: gitticket.NewPostgreSQLComputerTicketStore(client)},
 		NewRepositoryPolicyAuthorizer(
 			NewPostgreSQLRepositoryTokenResolver(client, encryptor),
 		),

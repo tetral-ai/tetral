@@ -23,7 +23,6 @@ import (
 	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
-	sandboxrelease "github.com/tetral-ai/tetral/internal/sandbox/release"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -540,12 +539,7 @@ func TestPostgreSQLRuntimePodLossSweepTreatsDeletedFrozenCandidateAsInactiveAndC
 	deleted := seedRuntimePodLossSweepSession(t, admin, 311, "running")
 	later := seedRuntimePodLossSweepSession(t, admin, 312, "running")
 	client := dbconnect.NewClientForTesting(runtime)
-	deleteStore := session.NewPostgreSQLSessionStore(client, session.WithSessionDeleteSandboxRelease(
-		func(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID string, now time.Time) error {
-			_, _, err := sandboxrelease.EnsureTx(ctx, tx, string(ws), sessionID, sandboxrelease.SessionDelete, "", now)
-			return err
-		},
-	))
+	deleteStore := session.NewPostgreSQLSessionStore(client)
 	var deletedAfterCensus atomic.Bool
 	var logs bytes.Buffer
 	store := runtimePodLossSweepStore(t, runtime, &logs, func() enginekubernetes.BindingVisibilitySnapshot {

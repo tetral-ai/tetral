@@ -146,9 +146,9 @@ func TestATerminalReportAfterRunningEndsTheBackgroundTaskOnce(t *testing.T) {
 	if state != "terminal_unconsumed" || record["settlement"] != "report" || record["phase"] != "running" || !reflect.DeepEqual(result["drive_sync"], sync) {
 		t.Fatalf("call = %s %v; want settled by the running report with its drive_sync", state, record)
 	}
-	running := f.row(`SELECT status, provider, computer_id, connection_id, dispatch_message_id, sandbox_id FROM session_background_tasks WHERE task_id=$1`, task)
-	if running["status"] != "running" || running["provider"] != "computer" || running["computer_id"] != computerID ||
-		running["connection_id"] != stream.connectionID || running["dispatch_message_id"] != instruction.Envelope.MessageID || running["sandbox_id"] != nil {
+	running := f.row(`SELECT status, computer_id, connection_id, dispatch_message_id FROM session_background_tasks WHERE task_id=$1`, task)
+	if running["status"] != "running" || running["computer_id"] != computerID ||
+		running["connection_id"] != stream.connectionID || running["dispatch_message_id"] != instruction.Envelope.MessageID {
 		t.Fatalf("background task = %v; want running on the computer's connection", running)
 	}
 

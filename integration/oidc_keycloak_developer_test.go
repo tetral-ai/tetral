@@ -97,7 +97,7 @@ func TestOIDCKeycloakDeveloper(t *testing.T) {
 		if err := os.Chmod(dataDirectory, 0700); err != nil {
 			t.Fatal(err)
 		}
-		api, err := tetralapi.BuildRouter(ctx, tetralapi.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(apiPool), RawDatabase: apiPool, VaultKey: publicEdgeVaultKey, DataDir: dataDirectory, Env: publicEdgeEnv{"TETRAL_DEFAULT_ENVIRONMENT_ARTIFACT_REF": "artifact_oidc"}, PrincipalVerifier: verifier})
+		api, err := tetralapi.BuildRouter(ctx, tetralapi.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(apiPool), RawDatabase: apiPool, VaultKey: publicEdgeVaultKey, DataDir: dataDirectory, Env: publicEdgeEnv{}, PrincipalVerifier: verifier})
 		if err != nil {
 			t.Fatal(err)
 		}

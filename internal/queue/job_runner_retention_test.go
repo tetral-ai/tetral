@@ -21,19 +21,11 @@ import (
 
 var jobRunnerRetentionKinds = []string{KindRuntimeInput, KindRuntimeRecovery, KindRuntimeConfigUpdate, KindCleanupSession, KindSessionDeleteCleanup}
 
-var nonRunnerRetentionKinds = []string{
-	KindEnvironmentBuild, KindEnvironmentReadyFanout,
-	KindSandboxToolExecute, KindSandboxActivate, KindSandboxMaterialize, KindSandboxRelease, KindSandboxToolCancel,
-	KindSandboxOutputCapture, KindSandboxOutputCaptureCleanup, KindSandboxMemoryProjection,
-	KindSandboxBackgroundCommand, KindSandboxBackgroundReconcile,
-}
-
 // Under the real Queue role, each Runner kind's acknowledged and cancelled rows
 // are deleted exactly 24 hours after their terminal timestamp and dead-lettered
-// rows exactly 7 days after; a microsecond younger they stay. Sandbox and
-// Environment kinds, nonterminal Runner rows and partition counters are never
-// touched, and a Runner row whose terminal timestamp is NULL stays and is
-// counted.
+// rows exactly 7 days after; a microsecond younger they stay. Nonterminal
+// Runner rows and partition counters are never touched, and a Runner row whose
+// terminal timestamp is NULL stays and is counted.
 func TestJobRunnerTerminalRetentionBoundariesAndAllowlist(t *testing.T) {
 	admin, store, _ := newJobRunnerRetentionFixture(t)
 	now := jobRunnerRetentionNow(t, admin)
@@ -48,12 +40,6 @@ func TestJobRunnerTerminalRetentionBoundariesAndAllowlist(t *testing.T) {
 		}
 		seedRetentionJob(t, admin, kind, StatusPending, nil)
 		seedRetentionJob(t, admin, kind, StatusLeased, nil)
-	}
-	ancient := now.Add(-30 * 24 * time.Hour)
-	for _, kind := range nonRunnerRetentionKinds {
-		for status := range ages {
-			seedRetentionJob(t, admin, kind, status, &ancient)
-		}
 	}
 	for status := range ages {
 		seedRetentionJob(t, admin, KindRuntimeInput, status, nil)
@@ -95,10 +81,9 @@ func TestJobRunnerTerminalRetentionCapsEachStateAndContinuesAfterAStateError(t *
 	for range JobRunnerRetentionStateLimit {
 		seedRetentionJob(t, admin, KindRuntimeInput, StatusAcknowledged, &old)
 	}
-	// A younger acknowledged row and an old Sandbox row are not eligible.
-	younger, ancient := now.Add(-time.Hour), now.Add(-30*24*time.Hour)
+	// A younger acknowledged row is not eligible.
+	younger := now.Add(-time.Hour)
 	seedRetentionJob(t, admin, KindRuntimeInput, StatusAcknowledged, &younger)
-	seedRetentionJob(t, admin, KindSandboxToolExecute, StatusAcknowledged, &ancient)
 	result, err := store.PruneJobRunnerTerminalJobs(context.Background(), JobRunnerTerminalRetentionRequest{Now: now})
 	if err != nil || result.Deleted != JobRunnerRetentionStateLimit || result.ExhaustedStates != 0 {
 		t.Fatalf("exactly one full page = %+v/%v; want 256 deleted and no exhausted state", result, err)
@@ -207,8 +192,8 @@ func TestJobRunnerRetentionFunctionBoundary(t *testing.T) {
 	}
 	_ = tx.Rollback()
 
-	var sandboxRole string
-	if err := w.OpenWorkload(t, "sandbox", nil).QueryRow(`SELECT current_user`).Scan(&sandboxRole); err != nil {
+	var apiRole string
+	if err := w.OpenWorkload(t, "api", nil).QueryRow(`SELECT current_user`).Scan(&apiRole); err != nil {
 		t.Fatal(err)
 	}
 	//nolint:gosec // G202: only the quoted installer-owned role identifier is concatenated.
@@ -244,7 +229,7 @@ func TestJobRunnerRetentionFunctionBoundary(t *testing.T) {
 		t.Fatalf("owner=table owner %t definer %t fixed path %t public %t", ownerMatches, definer, fixedPath, publicExecute)
 	}
 	//nolint:gosec // G202: only the quoted installer-owned role identifier is concatenated.
-	if _, err := admin.Exec(`ALTER FUNCTION public.tetral_prune_job_runner_jobs(text,timestamptz,integer) OWNER TO ` + pgx.Identifier{sandboxRole}.Sanitize()); err != nil {
+	if _, err := admin.Exec(`ALTER FUNCTION public.tetral_prune_job_runner_jobs(text,timestamptz,integer) OWNER TO ` + pgx.Identifier{apiRole}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
 	if deleted, err := call(w.DB, StatusAcknowledged, cutoff, 256); err != nil || deleted != 0 {

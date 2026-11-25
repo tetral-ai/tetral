@@ -95,7 +95,7 @@ func testIncompleteToolRetention(t *testing.T, disposition string) {
 	for index, suffix := range []string{"a", "b"} {
 		written, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 			Scope: scope, RuntimeWriteId: "rwrite_incomplete_retention_tool_" + suffix, ModelRequestId: "mreq_incomplete_retention",
-			ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("call_incomplete_retention_"+suffix, "Read", `{}`, "allow", "sandbox_execute"),
+			ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("call_incomplete_retention_"+suffix, "Read", `{}`, "allow", "machine_tool"),
 		})
 		if err != nil || written.GetCommitted() == nil {
 			t.Fatalf("write Tool Use %d = %#v/%v", index, written, err)

@@ -34,8 +34,8 @@ func TestQueueServerLogsSuccessfulLeaseWaitAndDurableIdentity(t *testing.T) {
 	// The database clock runs an hour ahead of the producer's and the Queue's.
 	leasedAt := now.Add(time.Hour)
 	store := &recordingStore{leaseJobs: []*queue.Job{{
-		ID: "qjob_observed", WorkspaceID: "ws_observed", Kind: queue.KindSandboxToolExecute,
-		PartitionKey: "sandbox:ws_observed:sesn_observed", CreatedAt: now.Add(-time.Hour),
+		ID: "qjob_observed", WorkspaceID: "ws_observed", Kind: queue.KindRuntimeInput,
+		PartitionKey: "session:ws_observed:sesn_observed", CreatedAt: now.Add(-time.Hour),
 		AvailableAt: now.Add(-2 * time.Second), ReadyAt: leasedAt.Add(-500 * time.Millisecond), LeasedAt: &leasedAt, AttemptCount: 2,
 	}}}
 	var logs bytes.Buffer
@@ -49,14 +49,14 @@ func TestQueueServerLogsSuccessfulLeaseWaitAndDurableIdentity(t *testing.T) {
 		return now.Add(25 * time.Millisecond)
 	}
 	if _, err := server.Lease(context.Background(), &queuev1.LeaseRequest{
-		WorkspaceId: "ws_observed", Kinds: []string{queue.KindSandboxToolExecute},
-		LeaseOwner: "sandbox", MaxJobs: 1, LeaseDurationMs: 1000,
+		WorkspaceId: "ws_observed", Kinds: []string{queue.KindRuntimeInput},
+		LeaseOwner: "job-runner", MaxJobs: 1, LeaseDurationMs: 1000,
 	}); err != nil {
 		t.Fatalf("Lease: %v", err)
 	}
 	for _, want := range []string{
 		`"msg":"queue.job.leased"`, `"workspace.id":"ws_observed"`,
-		`"queue.job.id":"qjob_observed"`, `"queue.job.kind":"sandbox_tool_execute"`,
+		`"queue.job.id":"qjob_observed"`, `"queue.job.kind":"runtime_input"`,
 		`"duration.ms":25`, `"queue.ready_wait.ms":500`,
 	} {
 		if !strings.Contains(logs.String(), want) {
@@ -179,7 +179,7 @@ func TestQueueLeaseCarriesMaximumLegalBatchWithinScopedFuse(t *testing.T) {
 		jobs = append(jobs, &queue.Job{
 			ID:             queue.JobIDPrefix + suffix,
 			WorkspaceID:    workspace.ID(strings.Repeat("w", workspace.MaxWorkspaceIDBytes)),
-			Kind:           queue.KindSandboxToolExecute,
+			Kind:           queue.KindRuntimeInput,
 			PartitionKey:   strings.Repeat("p", queue.MaxQueuePartitionKeyBytes-len(suffix)) + suffix,
 			DedupeKey:      strings.Repeat("d", queue.MaxQueueDedupeKeyBytes-len(suffix)) + suffix,
 			PayloadVersion: int(^uint32(0) >> 1),
@@ -201,7 +201,7 @@ func TestQueueLeaseCarriesMaximumLegalBatchWithinScopedFuse(t *testing.T) {
 	defer cleanup()
 
 	response, err := queuev1.NewQueueServiceClient(conn).Lease(context.Background(), &queuev1.LeaseRequest{
-		WorkspaceId: strings.Repeat("w", workspace.MaxWorkspaceIDBytes), Kinds: []string{queue.KindSandboxToolExecute},
+		WorkspaceId: strings.Repeat("w", workspace.MaxWorkspaceIDBytes), Kinds: []string{queue.KindRuntimeInput},
 		LeaseOwner: strings.Repeat("l", queue.MaxQueueLeaseOwnerBytes), MaxJobs: int32(queue.MaxQueueLeaseJobs()), LeaseDurationMs: 60000,
 	})
 	if err != nil {
@@ -530,7 +530,7 @@ func TestHealthyEmptyLeasePollingIsQuietAtDefaultLevel(t *testing.T) {
 	store := &recordingStore{}
 	server := NewServer(store, workload.NewLogger(&output, "queue", "test", "unit"))
 	for n := 0; n < 1000; n++ {
-		response, err := server.Lease(context.Background(), &queuev1.LeaseRequest{WorkspaceId: "ws_observed", Kinds: []string{queue.KindSandboxToolExecute}, LeaseOwner: "sandbox", MaxJobs: 1, LeaseDurationMs: 1000})
+		response, err := server.Lease(context.Background(), &queuev1.LeaseRequest{WorkspaceId: "ws_observed", Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "job-runner", MaxJobs: 1, LeaseDurationMs: 1000})
 		if err != nil || len(response.GetJobs()) != 0 {
 			t.Fatalf("empty poll %d: %v %+v", n, err, response)
 		}

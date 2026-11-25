@@ -22,14 +22,10 @@ func TestConsumerClassForKindCoversEveryKnownKind(t *testing.T) {
 	}
 	kinds := []string{
 		KindRuntimeInput, KindRuntimeConfigUpdate, KindCleanupSession, KindSessionDeleteCleanup,
-		KindEnvironmentBuild, KindEnvironmentReadyFanout, KindSandboxToolExecute,
-		KindSandboxActivate, KindSandboxMaterialize, KindSandboxRelease,
-		KindSandboxToolCancel, KindSandboxOutputCapture, KindSandboxOutputCaptureCleanup,
-		KindSandboxMemoryProjection, KindSandboxBackgroundCommand, KindSandboxBackgroundReconcile,
 	}
 	for _, kind := range kinds {
 		consumerClass, ok := ConsumerClassForKind(kind)
-		if !ok || (consumerClass != ConsumerClassJobRunner && consumerClass != ConsumerClassSandbox) {
+		if !ok || consumerClass != ConsumerClassJobRunner {
 			t.Fatalf("ConsumerClassForKind(%q) = %q,%t; want a known class", kind, consumerClass, ok)
 		}
 	}
@@ -154,7 +150,7 @@ func TestRunNotificationListenerBroadcastsCatchupAndRelevantPayloadAfterReconnec
 	waitForGeneration(reconnect)
 
 	payload := wake.Snapshot()
-	listener.notify(ConsumerClassSandbox)
+	listener.notify(NotificationClassRuntimeProcess)
 	unchangedCtx, unchangedCancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	if err := wake.Wait(unchangedCtx, time.Hour, payload); !errors.Is(err, context.DeadlineExceeded) {
 		unchangedCancel()

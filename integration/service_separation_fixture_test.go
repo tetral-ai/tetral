@@ -29,8 +29,8 @@ import (
 
 // Job Runner and Bridge each run on an independent pool authenticated as their
 // installed production role, so a missing or over-broad grant on either side of
-// the separation fails these compositions. Queue, public event admission and
-// Sandbox execution are not the owners under test; their stores keep the shared
+// the separation fails these compositions. Queue and public event admission
+// are not the owners under test; their stores keep the shared
 // restricted test role (no superuser or BYPASSRLS). The admin pool only supplies
 // initial state, fault injection and an independent SQL oracle.
 type separatedOwners struct {
