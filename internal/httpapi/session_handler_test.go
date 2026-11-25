@@ -832,6 +832,43 @@ func TestCreateSessionRejectsMalformedGitIdentityBeforeService(t *testing.T) {
 	}
 }
 
+func TestCreateSessionRejectsResourceFieldsOutsideSelectedTypeBeforeService(t *testing.T) {
+	tests := []struct {
+		name      string
+		body      string
+		forbidden string
+	}{
+		{
+			name:      "github rejects a field outside its type",
+			body:      `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","no_such_field":"forbidden_field_value"}]}`,
+			forbidden: "forbidden_field_value",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			service := &recordingCreateSessionService{}
+			router := newSessionHTTPTestRouterWithCreateService(service)
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "/v1/sessions?beta=true", strings.NewReader(tc.body))
+			request.Header.Set("Content-Type", "application/json")
+			setAuthHeader(request)
+
+			router.ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d; want 400 body=%s", recorder.Code, recorder.Body.String())
+			}
+			assertErrorType(t, recorder, "invalid_request_error")
+			if service.calls != 0 {
+				t.Fatalf("Create calls = %d; want 0", service.calls)
+			}
+			if strings.Contains(recorder.Body.String(), tc.forbidden) {
+				t.Fatalf("error response echoed rejected field value: %s", recorder.Body.String())
+			}
+		})
+	}
+}
+
 func TestUpdateSessionRejectsImmutableFields(t *testing.T) {
 	router := newSessionHTTPTestRouter()
 	recorder := httptest.NewRecorder()

@@ -146,6 +146,17 @@ func TestSessionIntegrationReadUpdateArchiveDeleteAndResourcePolicies(t *testing
 		t.Fatalf("updated metadata retained deleted key: %#v", updated.Metadata)
 	}
 
+	for _, resource := range []sessionIntegrationResourceResponse{githubResource} {
+		recorder := env.outside().request(http.MethodPost, "/v1/sessions/"+created.ID+"/resources/"+resource.ID, `{"field":"removed_route_value"}`)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("update %s resource status = %d; want 400 body=%s", resource.Type, recorder.Code, recorder.Body.String())
+		}
+		assertErrorType(t, recorder, "invalid_request_error")
+		if strings.Contains(recorder.Body.String(), "removed_route_value") {
+			t.Fatalf("removed resource update echoed request body value: %s", recorder.Body.String())
+		}
+	}
+
 	rotateRecorder := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"/resources/"+githubResource.ID+"?beta=true", `{"authorization_token":"github_token_rotated"}`)
 	assertHTTPStatus(t, rotateRecorder, http.StatusOK)
 	if strings.Contains(rotateRecorder.Body.String(), "github_token_rotated") {
