@@ -321,8 +321,7 @@ ListRequestFinalMessages(ctx, scope, endEventID, afterSequence, 1) ([]RequestFin
   `TestDeletedSessionReadsUseThePermanentDeletionEvent`,
   `TestFeedHeadsReadTheHeadIndexes` and
   `TestEndGroupCompletesBeforeAPrunedSuffixClosesTheStream`. The
-  `TestPostgreSQLPublicStreamingIdentity` and
-  `TestPostgreSQLPublicStreamingVisibility` integration cases keep private
+  `TestPostgreSQLPublicStreamingVisibility` integration case keeps private
   reasoning and tool-input markers out of preview frames and thinking events.
 
 ### Shared idle checks (`IdleCoalescer`, `idle_checks.go`)

@@ -668,16 +668,7 @@ changes provider-context eligibility while retaining the original audit events.
   be split from commit by a crash. Persisted results carry text, metadata, and
   `attachment_ref` capabilities only, never raw or base64 media.
 - **Conformance.** `bridge_api_mcp_test.go`, `mcp_connector_production_composition_test.go`,
-  plus the cross-owner compositions under `integration/`. The actual SDK HTTP compositions in
-  `mcp_server_resolution_test.go`, `mcp_output_validation_test.go`,
-  `mcp_oauth_refresh_test.go`, `mcp_oauth_concurrency_test.go`,
-  `mcp_adapter_execution_test.go`, `mcp_client_recovery_test.go`
-  and `mcp_execution_budget_test.go`
-  run against private PostgreSQL clones with installed Bridge and Gateway
-  roles. They prove encrypted
-  credential scope and rotation, and compare original Runtime outcomes with
-  durable receipts and replay. Held external responses prove cancellation of
-  transport work; an already accepted external effect remains counted.
+  plus the cross-owner compositions under `integration/`.
 
 ## What it owns
 

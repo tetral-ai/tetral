@@ -35,7 +35,7 @@ observation on stdout. The exported TypeScript `DriverRequest` and
 fixture, operation, remaining time and remaining external-call/token/discovery
 budgets. Reads also contain cold/warm/refresh phase, fresh Tool Use identity and
 complete call JSON. The adapter must enforce those bounds before external
-traffic, including SDK authentication retries and Bridge acceptance verification;
+traffic, including SDK authentication retries;
 it cannot return a verdict in place of observations.
 
 The runner invokes:
