@@ -60,6 +60,7 @@ other logger.
 | The span queue and its exporter thread `tetral-span-export` | `SpanQueue` |
 | Each `tracing` span's fields and trace context | `SpanState`, kept in the span's extensions by `RecordLayer` |
 | Metric series | `MetricRegistry` |
+| The process's `service.instance.id`, one random ID drawn once and shared by every `Telemetry` of the process, as Go and TypeScript draw it once | `process_instance_id` in `telemetry.rs` |
 
 ## Threads, clocks and timers
 

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use opentelemetry_sdk::trace::{IdGenerator, RandomIdGenerator, SdkTracer, SdkTracerProvider};
@@ -76,6 +76,13 @@ impl Shared {
     }
 }
 
+fn process_instance_id() -> String {
+    static INSTANCE_ID: OnceLock<String> = OnceLock::new();
+    INSTANCE_ID
+        .get_or_init(|| RandomIdGenerator::default().new_trace_id().to_string())
+        .clone()
+}
+
 pub(crate) fn current_shared() -> Option<Arc<Shared>> {
     tracing::dispatcher::get_default(|dispatch| {
         dispatch
@@ -96,7 +103,7 @@ impl Telemetry {
             service: options.service,
             environment: options.environment,
             version: options.version,
-            instance_id: RandomIdGenerator::default().new_trace_id().to_string(),
+            instance_id: process_instance_id(),
         };
         let span_export = options
             .span_export
