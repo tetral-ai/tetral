@@ -1,0 +1,135 @@
+package testinfra
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tetral-ai/tetral/internal/release"
+)
+
+func TestRuntimeProgramIsBuiltOnceBeforeTheTestsThatDeclareIt(t *testing.T) {
+	declaring := []Selection{
+		{Group: "go", Packages: []string{"example.com/first"}, Dependencies: []string{"docker", runtimeProgramDependency}},
+		{Group: "go", Packages: []string{"example.com/second"}, Dependencies: []string{runtimeProgramDependency}},
+		{Group: "go", Packages: []string{"example.com/third"}},
+	}
+	for _, tc := range []struct {
+		name       string
+		selections []Selection
+		builds     int
+	}{
+		{name: "a plan whose tests declare the program holds one build", selections: declaring, builds: 1},
+		{name: "a plan whose tests declare no program holds none", selections: declaring[2:], builds: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := Plan{Profile: ProfileFull, Selections: tc.selections, Dependencies: selectedDependencies(tc.selections)}
+			if got := countOf(plan.Dependencies, runtimeProgramDependency); got != tc.builds {
+				t.Fatalf("plan dependencies %v hold %d Runtime program builds; want %d", plan.Dependencies, got, tc.builds)
+			}
+			builds := 0
+			starters := dependencyStarters{
+				docker: func(context.Context) error { return nil },
+				program: func(_ context.Context, m *dependencyManager) error {
+					builds++
+					m.environment = append(m.environment, EnvTestRuntimeProgram+"=/built/"+runtimeProgramName)
+					m.evidence = append(m.evidence, DependencyEvidence{Name: runtimeProgramDependency, Source: "runner-build"})
+					return nil
+				},
+			}
+			manager, err := startDependenciesWith(t.Context(), plan.Dependencies, nil, starters)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if builds != tc.builds {
+				t.Fatalf("dependency startup built the Runtime program %d times; want %d", builds, tc.builds)
+			}
+			exported := slices.Contains(manager.environment, EnvTestRuntimeProgram+"=/built/"+runtimeProgramName)
+			if exported != (tc.builds == 1) {
+				t.Fatalf("test environment %v exports the program = %t; want %t", manager.environment, exported, tc.builds == 1)
+			}
+			for _, selection := range plan.Selections {
+				commands, err := commandsForSelection(plan, selection, "", t.TempDir(), DependencyAuditChanged)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, command := range commands {
+					if slices.Contains(command.Arguments, "cargo") || !slices.ContainsFunc(command.Arguments, func(argument string) bool { return strings.HasPrefix(argument, "-timeout=") }) {
+						t.Fatalf("go test command %v builds the program or runs without its time limit", command.Arguments)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRuntimeProgramBuildRunsTheLockedReleaseBuildInTheImagesRustImage(t *testing.T) {
+	root := repositoryRootForTest(t)
+	build, err := newRuntimeProgramBuild(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockerfile, err := os.ReadFile(filepath.Join(root, "services", "agent-runtime", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := release.LoadBaseInventory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fromLine string
+	for line := range strings.Lines(string(dockerfile)) {
+		if strings.HasPrefix(line, "FROM ") && strings.HasSuffix(strings.TrimSpace(line), " AS build") {
+			fromLine = strings.TrimSpace(line)
+		}
+	}
+	if fromLine != "FROM "+build.image+" AS build" {
+		t.Fatalf("program build image %q is not the Dockerfile's build stage %q", build.image, fromLine)
+	}
+	if !slices.ContainsFunc(inventory.Entries, func(entry release.BaseInventoryEntry) bool { return entry.Reference == build.image }) {
+		t.Fatalf("program build image %q is absent from the base inventory", build.image)
+	}
+	command := strings.Join(build.command(), " ")
+	for _, want := range []string{
+		"--user " + strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()),
+		"--env RUSTUP_TOOLCHAIN=1.100.0",
+		"--workdir " + filepath.Join(root, "services", "agent-runtime"),
+		build.image + " cargo build --locked --release --bin tetral-agent-runtime",
+	} {
+		if !strings.Contains(command, want) {
+			t.Fatalf("program build command %q lacks %q", command, want)
+		}
+	}
+	if want := filepath.Join(root, "services", "agent-runtime", "target", "release", "tetral-agent-runtime"); build.program() != want {
+		t.Fatalf("program path = %q; want %q", build.program(), want)
+	}
+}
+
+func TestRuntimeProgramFromTheRunnerStartsAndEndsWithoutError(t *testing.T) {
+	program := os.Getenv(EnvTestRuntimeProgram)
+	if program == "" {
+		t.Skip("requires the runner-built Runtime program")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, program).CombinedOutput()
+	if err != nil {
+		t.Fatalf("Runtime program %s ended with %v and output %q", program, err, output)
+	}
+}
+
+func countOf(values []string, value string) int {
+	count := 0
+	for _, candidate := range values {
+		if candidate == value {
+			count++
+		}
+	}
+	return count
+}

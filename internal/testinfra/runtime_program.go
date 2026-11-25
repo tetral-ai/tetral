@@ -1,0 +1,132 @@
+package testinfra
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/tetral-ai/tetral/internal/release"
+)
+
+const (
+	runtimeProgramDependency = "runtime-program"
+	EnvTestRuntimeProgram    = "TETRAL_TEST_RUNTIME_PROGRAM"
+	runtimeProgramName       = "tetral-agent-runtime"
+	runtimeProgramCargoHome  = "/cargo-home"
+)
+
+type runtimeProgramBuild struct {
+	root      string
+	cargoHome string
+	image     string
+	toolchain string
+	user      string
+}
+
+func (build runtimeProgramBuild) workspace() string {
+	return filepath.Join(build.root, "services", "agent-runtime")
+}
+
+func (build runtimeProgramBuild) program() string {
+	return filepath.Join(build.workspace(), "target", "release", runtimeProgramName)
+}
+
+func (build runtimeProgramBuild) command() []string {
+	return []string{
+		"docker", "run", "--rm", "--platform", "linux/amd64",
+		"--user", build.user,
+		"--mount", "type=tmpfs,destination=" + runtimeProgramCargoHome + ",tmpfs-mode=1777",
+		"--volume", filepath.Join(build.cargoHome, "registry") + ":" + runtimeProgramCargoHome + "/registry",
+		"--volume", filepath.Join(build.cargoHome, "git") + ":" + runtimeProgramCargoHome + "/git",
+		"--volume", build.root + ":" + build.root,
+		"--workdir", build.workspace(),
+		"--env", "CARGO_HOME=" + runtimeProgramCargoHome,
+		"--env", "RUSTUP_TOOLCHAIN=" + build.toolchain,
+		build.image,
+		"cargo", "build", "--locked", "--release", "--bin", runtimeProgramName,
+	}
+}
+
+func newRuntimeProgramBuild(root string) (runtimeProgramBuild, error) {
+	if root == "" {
+		return runtimeProgramBuild{}, errors.New("the Runtime program build requires a repository root")
+	}
+	image, err := runtimeBuildImage()
+	if err != nil {
+		return runtimeProgramBuild{}, err
+	}
+	toolchain, err := runtimeToolchain(root)
+	if err != nil {
+		return runtimeProgramBuild{}, err
+	}
+	cargoHome := os.Getenv("CARGO_HOME")
+	if cargoHome == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return runtimeProgramBuild{}, err
+		}
+		cargoHome = filepath.Join(home, ".cargo")
+	}
+	return runtimeProgramBuild{
+		root: root, cargoHome: cargoHome, image: image, toolchain: toolchain,
+		user: strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()),
+	}, nil
+}
+
+func runtimeBuildImage() (string, error) {
+	inventory, err := release.LoadBaseInventory()
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range inventory.Entries {
+		if entry.Dockerfile == "services/agent-runtime/Dockerfile" && entry.Stage == "build" {
+			return entry.Reference, nil
+		}
+	}
+	return "", errors.New("the Runtime's Rust build image is absent from the base inventory")
+}
+
+func runtimeToolchain(root string) (string, error) {
+	//nolint:gosec
+	body, err := os.ReadFile(filepath.Join(root, "services", "agent-runtime", "rust-toolchain.toml"))
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(string(body)) {
+		if value, found := strings.CutPrefix(strings.TrimSpace(line), "channel = "); found {
+			if channel, err := strconv.Unquote(value); err == nil && channel != "" {
+				return channel, nil
+			}
+		}
+	}
+	return "", errors.New("rust-toolchain.toml names no channel")
+}
+
+func (m *dependencyManager) buildRuntimeProgram(ctx context.Context) error {
+	if err := dockerAvailable(ctx); err != nil {
+		return err
+	}
+	build, err := newRuntimeProgramBuild(m.root)
+	if err != nil {
+		return err
+	}
+	for _, directory := range []string{"registry", "git"} {
+		if err := os.MkdirAll(filepath.Join(build.cargoHome, directory), 0o750); err != nil {
+			return err
+		}
+	}
+	command := build.command()
+	if err := runQuiet(ctx, command[0], command[1:]...); err != nil {
+		return fmt.Errorf("build the Runtime program: %w", err)
+	}
+	if _, err := os.Stat(build.program()); err != nil {
+		return fmt.Errorf("the Runtime program build left no program: %w", err)
+	}
+	m.environment = append(withoutEnvironmentVariable(m.environment, EnvTestRuntimeProgram), EnvTestRuntimeProgram+"="+build.program())
+	m.evidence = append(m.evidence, DependencyEvidence{Name: runtimeProgramDependency, Source: "runner-build", Identity: build.image, Version: build.toolchain})
+	return nil
+}

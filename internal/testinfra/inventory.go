@@ -68,7 +68,7 @@ func LoadInventory() (Inventory, error) {
 		seenTests[key] = true
 		for _, dependency := range test.Dependencies {
 			switch dependency {
-			case "postgresql", "minio", "nats", "keycloak", "docker", "bun-workspaces", "envoy", "edge-envoy", "egctl", "bun-image":
+			case "postgresql", "minio", "nats", "keycloak", "docker", "bun-workspaces", "envoy", "edge-envoy", "egctl", "bun-image", runtimeProgramDependency:
 			default:
 				return Inventory{}, fmt.Errorf("go test %q declares unknown dependency %q", test.Name, dependency)
 			}

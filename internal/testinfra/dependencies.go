@@ -57,6 +57,7 @@ type dependencyStarters struct {
 	docker     func(context.Context) error
 	image      func(context.Context, *dependencyManager, string) error
 	tool       func(context.Context, *dependencyManager) error
+	program    func(context.Context, *dependencyManager) error
 }
 
 var productionDependencyStarters = dependencyStarters{
@@ -69,6 +70,7 @@ var productionDependencyStarters = dependencyStarters{
 	image: func(ctx context.Context, manager *dependencyManager, name string) error {
 		return manager.preparePinnedImage(ctx, name)
 	},
+	program: func(ctx context.Context, manager *dependencyManager) error { return manager.buildRuntimeProgram(ctx) },
 }
 
 func (m *dependencyManager) environmentForProcess() ([]string, string, error) {
@@ -225,6 +227,13 @@ func (m *dependencyManager) startSerialDependency(ctx context.Context, dependenc
 			return fmt.Errorf("pinned image dependency starter is unavailable")
 		}
 		if err := starters.image(ctx, m, dependency); err != nil {
+			return err
+		}
+	case runtimeProgramDependency:
+		if starters.program == nil {
+			return fmt.Errorf("runtime program dependency starter is unavailable")
+		}
+		if err := starters.program(ctx, m); err != nil {
 			return err
 		}
 	case "bun-workspaces":
