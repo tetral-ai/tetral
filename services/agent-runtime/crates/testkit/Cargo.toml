@@ -16,7 +16,10 @@ tetral-runtime-protocol = { workspace = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "test-util"] }
 
 [dev-dependencies]
+opentelemetry-proto = { workspace = true }
+rcgen = { workspace = true }
 serde_json = { workspace = true }
+tonic = { workspace = true }
 
 [lints.rust]
 unsafe_code = "forbid"

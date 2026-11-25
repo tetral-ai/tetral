@@ -28,12 +28,13 @@ tetral-runtime-protocol = { path = "crates/protocol" }
 tetral-runtime-testkit = { path = "crates/testkit" }
 
 http = { version = "=1.5.0" }
+rcgen = { version = "=0.14.10" }
 prost = { version = "=0.14.6", default-features = false, features = ["std", "derive"] }
 tokio = { version = "=1.54.1", default-features = false }
 tonic = { version = "=0.14.9", default-features = false, features = ["codegen", "transport"] }
 tonic-prost = { version = "=0.14.9", default-features = false }
 opentelemetry = { version = "=0.33.1", default-features = false, features = ["trace"] }
-opentelemetry-otlp = { version = "=0.33.1", default-features = false, features = ["grpc-tonic", "trace"] }
+opentelemetry-otlp = { version = "=0.33.1", default-features = false, features = ["grpc-tonic", "trace", "tls-ring", "tls-roots"] }
 opentelemetry-proto = { version = "=0.33.1", default-features = false, features = ["gen-tonic", "trace"] }
 opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace"] }
 regex = { version = "=1.13.2" }

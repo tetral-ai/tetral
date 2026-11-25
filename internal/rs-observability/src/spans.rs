@@ -9,7 +9,8 @@ use opentelemetry::trace::{
     SpanContext, SpanId, TraceContextExt, TraceFlags, TraceId, TraceState, TracerProvider as _,
 };
 use opentelemetry::{Context, KeyValue};
-use opentelemetry_otlp::WithExportConfig;
+use opentelemetry_otlp::tonic_types::transport::ClientTlsConfig;
+use opentelemetry_otlp::{WithExportConfig, WithTonicConfig};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 use opentelemetry_sdk::trace::{
@@ -24,6 +25,7 @@ const SPAN_EXPORT_BATCH: usize = 256;
 const SPAN_EXPORT_INTERVAL: Duration = Duration::from_secs(1);
 const SPAN_EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
 const TRACER_NAME: &str = "tetral-observability";
+const HTTPS_SCHEME: &str = "https://";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Traceparent {
@@ -148,8 +150,16 @@ impl SpanExport {
         let endpoint = endpoint.into();
         SpanExport {
             factory: Box::new(move |resource| {
-                let mut exporter = opentelemetry_otlp::SpanExporter::builder()
-                    .with_tonic()
+                let secure = endpoint
+                    .get(..HTTPS_SCHEME.len())
+                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case(HTTPS_SCHEME));
+                let builder = opentelemetry_otlp::SpanExporter::builder().with_tonic();
+                let builder = if secure {
+                    builder.with_tls_config(ClientTlsConfig::new().with_native_roots())
+                } else {
+                    builder
+                };
+                let mut exporter = builder
                     .with_endpoint(endpoint)
                     .with_timeout(SPAN_EXPORT_TIMEOUT)
                     .build()
