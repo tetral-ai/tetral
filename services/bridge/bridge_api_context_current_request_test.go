@@ -11,7 +11,7 @@ import (
 )
 
 func TestCurrentRequestMessageSelectionSharedLiteralCases(t *testing.T) {
-	data, err := os.ReadFile("../agent-runtime/packages/protocol/testdata/current-request-selection.json")
+	data, err := os.ReadFile("../agent-runtime/testdata/current-request-selection.json")
 	if err != nil {
 		t.Fatal(err)
 	}

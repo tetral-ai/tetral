@@ -24,18 +24,6 @@ plugins:
       - --package=ts-proto@2.11.8
       - --
       - protoc-gen-ts_proto
-    out: services/agent-runtime/packages/protocol/src/gen-bridge
-    opt:
-      - outputServices=grpc-js
-      - importSuffix=.js
-      - forceLong=number
-  - local:
-      - npm
-      - exec
-      - -y
-      - --package=ts-proto@2.11.8
-      - --
-      - protoc-gen-ts_proto
     out: services/gateway/packages/protocol/src/gen-bridge
     opt:
       - outputServices=grpc-js

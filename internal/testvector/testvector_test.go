@@ -15,8 +15,8 @@ func TestPinnedVectorFoldersMatchProducerManifests(t *testing.T) {
 	root := RepositoryRoot(t)
 	producers := []string{"services/bridge", "integration", "internal/runtimecontrol"}
 	folders := []string{
-		"services/agent-runtime/packages/protocol/testdata/bridge-context",
-		"services/agent-runtime/packages/protocol/testdata/mcp-manifest-commands",
+		"services/agent-runtime/testdata/bridge-context",
+		"services/agent-runtime/testdata/mcp-manifest-commands",
 		"testdata/task-notifications",
 	}
 	declared := map[string]string{}

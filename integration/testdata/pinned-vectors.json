@@ -1,22 +1,22 @@
 [
   {
-    "path": "services/agent-runtime/packages/protocol/testdata/bridge-context/attachment-consumed.json",
+    "path": "services/agent-runtime/testdata/bridge-context/attachment-consumed.json",
     "test": "TestPostgreSQLJobRunnerDeliversProducerQueuedMessageInput"
   },
   {
-    "path": "services/agent-runtime/packages/protocol/testdata/bridge-context/attachment-only-input.json",
+    "path": "services/agent-runtime/testdata/bridge-context/attachment-only-input.json",
     "test": "TestPostgreSQLJobRunnerDeliversProducerQueuedMessageInput"
   },
   {
-    "path": "services/agent-runtime/packages/protocol/testdata/bridge-context/cleanup-expired-tool-error.json",
+    "path": "services/agent-runtime/testdata/bridge-context/cleanup-expired-tool-error.json",
     "test": "TestCleanupExpiredSandboxToolAppendsNarrowResultToOriginalAssistantContext"
   },
   {
-    "path": "services/agent-runtime/packages/protocol/testdata/mcp-manifest-commands/ready-generation-installs-tool.json",
+    "path": "services/agent-runtime/testdata/mcp-manifest-commands/ready-generation-installs-tool.json",
     "test": "TestMCPInputRecoveryInstallsTheReadyGenerationBeforeTheInput"
   },
   {
-    "path": "services/agent-runtime/packages/protocol/testdata/mcp-manifest-commands/unready-generation-removes-tool.json",
+    "path": "services/agent-runtime/testdata/mcp-manifest-commands/unready-generation-removes-tool.json",
     "test": "TestMCPManifestOverCapGenerationReachesTheRuntimeAsACommand"
   }
 ]

@@ -77,7 +77,7 @@ func TestRuntimePodServiceLocalBufGenerationFreshness(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("runtime pod buf generate failed: %v\n%s", err, output)
 	}
-	assertGeneratedOutputClean(t, root, "services/agent-runtime/gen", "services/agent-runtime/packages/protocol/src/gen", "services/agent-runtime/crates/protocol/src/agent_runtime", "services/agent-runtime/crates/grpc/src/agent_runtime")
+	assertGeneratedOutputClean(t, root, "services/agent-runtime/gen", "services/agent-runtime/crates/protocol/src/agent_runtime", "services/agent-runtime/crates/grpc/src/agent_runtime")
 }
 
 func TestGatewayServiceLocalBufGenerationFreshness(t *testing.T) {
@@ -97,7 +97,7 @@ func TestBridgeServiceLocalBufGenerationFreshness(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bridge buf generate failed: %v\n%s", err, output)
 	}
-	assertGeneratedOutputClean(t, root, "services/bridge/gen", "services/agent-runtime/packages/protocol/src/gen-bridge", "services/gateway/packages/protocol/src/gen-bridge", "services/agent-runtime/crates/protocol/src/bridge", "services/agent-runtime/crates/grpc/src/bridge")
+	assertGeneratedOutputClean(t, root, "services/bridge/gen", "services/gateway/packages/protocol/src/gen-bridge", "services/agent-runtime/crates/protocol/src/bridge", "services/agent-runtime/crates/grpc/src/bridge")
 }
 
 func assertGeneratedOutputClean(t *testing.T, root string, paths ...string) {

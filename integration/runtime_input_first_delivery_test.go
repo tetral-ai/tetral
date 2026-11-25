@@ -165,7 +165,7 @@ func TestPostgreSQLJobRunnerDeliversProducerQueuedMessageInput(t *testing.T) {
 	}
 	// The Runtime's tests run the next request from this envelope; its hot
 	// request comes from the attachment-only Runtime input vector.
-	testvector.PinJSON(t, "services/agent-runtime/packages/protocol/testdata/bridge-context/attachment-only-input.json", []byte(loaded.GetContextJson()))
+	testvector.PinJSON(t, "services/agent-runtime/testdata/bridge-context/attachment-only-input.json", []byte(loaded.GetContextJson()))
 	assertAttachmentOnlyRuntimeInputFixture(t, accepted, committed)
 
 	consumedFiles := make([]*bridgev1.FileAttachmentPair, 0, len(application.GetPendingAttachmentJson()))
@@ -198,7 +198,7 @@ func TestPostgreSQLJobRunnerDeliversProducerQueuedMessageInput(t *testing.T) {
 	if len(consumedContext.PendingAttachments) != 0 {
 		t.Fatalf("consumed attachment cold load = %#v; want no pending media", consumedContext.PendingAttachments)
 	}
-	testvector.PinJSON(t, "services/agent-runtime/packages/protocol/testdata/bridge-context/attachment-consumed.json", []byte(consumedLoad.GetContextJson()))
+	testvector.PinJSON(t, "services/agent-runtime/testdata/bridge-context/attachment-consumed.json", []byte(consumedLoad.GetContextJson()))
 }
 
 func assertAttachmentOnlyRuntimeInputFixture(t *testing.T, accepted *agentruntimev1.AcceptInputRequest, committed *bridgev1.CommitInputsResponse) {

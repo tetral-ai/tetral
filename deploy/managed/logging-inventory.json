@@ -372,9 +372,7 @@
       "id": "runtime-core-and-pod",
       "owner": "services/agent-runtime",
       "sources": [
-        "services/agent-runtime/packages/runtime-pod/src/logger.ts",
-        "services/agent-runtime/packages/runtime-pod/src/lifecycle.ts",
-        "services/agent-runtime/packages/runtime-pod/src/runtime-service.ts"
+        "services/agent-runtime/observability.json"
       ],
       "optional_fields": [
         "workspace.id",
@@ -388,9 +386,7 @@
         "settlement.outcome"
       ],
       "emission_policy": "Admission/provider/reviewer/closeout/settlement facts with safe optional context. Completed business disposition comes from owning durable boundary; diagnostic sink is contained.",
-      "proofs": [
-        "services/agent-runtime/packages/runtime-pod/test/unit/logger.test.ts"
-      ],
+      "proofs": [],
       "field_presence": "Only names backed by the listed owning emitters/builders are mapped here. Shared failure/resource fields may be added by the common diagnostic sink; canonical permission alone does not imply emission."
     },
     {
@@ -496,7 +492,7 @@
   ],
   "service_events": {
     "agent-runtime": {
-      "source": "services/agent-runtime/packages/runtime-pod/observability.json",
+      "source": "services/agent-runtime/observability.json",
       "events": {
         "approval_review_failure": {
           "audience": "operators",

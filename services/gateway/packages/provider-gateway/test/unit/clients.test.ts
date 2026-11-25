@@ -37,7 +37,7 @@ import type {
 import type { ResolvedProviderCredential } from "../../src/providers/credentials.js";
 
 const approvalReviewerOutputSchemaJson = await readFile(
-  new URL("../../../../../agent-runtime/packages/runtime-pod/src/assets/approval-reviewer-output-schema.json", import.meta.url),
+  new URL("../../../../../agent-runtime/assets/approval-reviewer-output-schema.json", import.meta.url),
   "utf8",
 );
 

@@ -694,7 +694,7 @@ func pinMCPManifestCommandVector(t *testing.T, name, runtimeConfigContentJSON st
 	if err != nil {
 		t.Fatal(err)
 	}
-	testvector.PinJSON(t, "services/agent-runtime/packages/protocol/testdata/mcp-manifest-commands/"+name+".json", vector)
+	testvector.PinJSON(t, "services/agent-runtime/testdata/mcp-manifest-commands/"+name+".json", vector)
 }
 
 type failingMCPManifestTransportServer struct {

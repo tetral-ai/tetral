@@ -63,7 +63,7 @@ func TestInternalTransportDeploymentContracts(t *testing.T) {
 	root := engineRoot(t)
 	helm := requireHelm(t)
 	chart := filepath.Join(root, "deploy/helm/tetral")
-	for _, pair := range [][2]string{{"deploy/dependencies.lock.json", "deploy/helm/tetral/files/dependencies.lock.json"}, {"services/agent-runtime/packages/runtime-pod/src/bridge-method-policy.json", "deploy/helm/tetral/files/bridge-method-policy.json"}} {
+	for _, pair := range [][2]string{{"deploy/dependencies.lock.json", "deploy/helm/tetral/files/dependencies.lock.json"}, {"services/agent-runtime/bridge-method-policy.json", "deploy/helm/tetral/files/bridge-method-policy.json"}} {
 		original, err := os.ReadFile(filepath.Join(root, pair[0]))
 		if err != nil {
 			t.Fatal(err)
@@ -99,7 +99,7 @@ func TestInternalTransportDeploymentContracts(t *testing.T) {
 	if lock.Istio.Version != "1.31.1" || !strings.Contains(proxy, ":1.31.1@sha256:") {
 		t.Fatal("routing dependency is not immutable and aligned")
 	}
-	methodsData, _ := os.ReadFile(filepath.Join(root, "services/agent-runtime/packages/runtime-pod/src/bridge-method-policy.json"))
+	methodsData, _ := os.ReadFile(filepath.Join(root, "services/agent-runtime/bridge-method-policy.json"))
 	var methods []struct{ Method, Path string }
 	if err = json.Unmarshal(methodsData, &methods); err != nil || len(methods) == 0 {
 		t.Fatalf("method inventory %d: %v", len(methods), err)

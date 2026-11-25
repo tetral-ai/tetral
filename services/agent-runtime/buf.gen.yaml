@@ -17,18 +17,6 @@ plugins:
     out: services/agent-runtime/gen
     opt:
       - paths=source_relative
-  - local:
-      - npm
-      - exec
-      - -y
-      - --package=ts-proto@2.11.8
-      - --
-      - protoc-gen-ts_proto
-    out: services/agent-runtime/packages/protocol/src/gen
-    opt:
-      - outputServices=grpc-js
-      - importSuffix=.js
-      - forceLong=number
   - local: protoc-gen-prost
     out: services/agent-runtime/crates/protocol/src/agent_runtime
   - local: protoc-gen-tonic

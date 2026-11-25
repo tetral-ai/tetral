@@ -22,7 +22,7 @@ import (
 // Runtime composition tests, not inferred from this transport projection.
 func TestPostgreSQLContentColdContext(t *testing.T) {
 	t.Run("authoritative-installed-builtin-policy", func(t *testing.T) {
-		raw, err := os.ReadFile("../agent-runtime/packages/protocol/testdata/installed-builtin-policy.json")
+		raw, err := os.ReadFile("../agent-runtime/testdata/installed-builtin-policy.json")
 		if err != nil {
 			t.Fatal(err)
 		}

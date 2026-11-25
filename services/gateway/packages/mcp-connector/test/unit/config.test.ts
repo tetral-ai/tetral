@@ -14,7 +14,7 @@ describe("MCP connector config", () => {
   });
 
   test("Bridge policy defaults match the owning Runtime descriptor and preserve discovery", async () => {
-    const descriptor = await Bun.file(new URL("../../../../../agent-runtime/packages/runtime-pod/src/bridge-method-policy.json", import.meta.url)).json() as Array<{method:string;timeoutMs:number}>;
+    const descriptor = await Bun.file(new URL("../../../../../agent-runtime/bridge-method-policy.json", import.meta.url)).json() as Array<{method:string;timeoutMs:number}>;
     for (const [method, timeout] of Object.entries(McpBridgePolicyDefaults)) {
       expect(descriptor.find(entry => entry.method === method[0]!.toUpperCase()+method.slice(1))?.timeoutMs).toBe(timeout);
     }

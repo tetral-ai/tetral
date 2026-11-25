@@ -37,7 +37,7 @@ const RuntimePodUid = "pod_uid_gateway_service";
 const BindingTokenKey = "gateway-runtime-binding-token-test-key-32";
 const CredentialMasterKeyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const approvalReviewerOutputSchemaJson = await readFile(
-  new URL("../../../../../agent-runtime/packages/runtime-pod/src/assets/approval-reviewer-output-schema.json", import.meta.url),
+  new URL("../../../../../agent-runtime/assets/approval-reviewer-output-schema.json", import.meta.url),
   "utf8",
 );
 

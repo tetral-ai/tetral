@@ -150,7 +150,7 @@ func TestCleanupExpiredSandboxToolAppendsNarrowResultToOriginalAssistantContext(
 		t.Fatalf("LoadContext after cleanup Tool settlement: %v", err)
 	}
 	// The Runtime's tests restore this envelope to the next provider request.
-	testvector.PinJSON(t, "services/agent-runtime/packages/protocol/testdata/bridge-context/cleanup-expired-tool-error.json", []byte(loaded.GetContextJson()))
+	testvector.PinJSON(t, "services/agent-runtime/testdata/bridge-context/cleanup-expired-tool-error.json", []byte(loaded.GetContextJson()))
 }
 
 func TestSessionDeleteCleanupCompletesAfterConsumedAttachmentGC(t *testing.T) {

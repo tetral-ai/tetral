@@ -110,7 +110,7 @@ const ZaiHttpErrorFixtureUrl = new URL(
 const AnthropicBetaHeader =
 	"structured-outputs-2025-11-13,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14";
 const ApprovalReviewerOutputSchemaUrl = new URL(
-	"../../../../../agent-runtime/packages/runtime-pod/src/assets/approval-reviewer-output-schema.json",
+	"../../../../../agent-runtime/assets/approval-reviewer-output-schema.json",
 	import.meta.url,
 );
 
@@ -1738,7 +1738,7 @@ describe("Session provider golden wire path", () => {
 		const [policyPrompt, outputSchemaJson] = await Promise.all([
 			readFile(
 				new URL(
-					"../../../../../agent-runtime/packages/runtime-pod/src/assets/approval-reviewer-policy.md",
+					"../../../../../agent-runtime/assets/approval-reviewer-policy.md",
 					import.meta.url,
 				),
 				"utf8",
