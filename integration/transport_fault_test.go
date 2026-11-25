@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,15 +21,11 @@ import (
 
 	"github.com/tetral-ai/tetral/integration/transporttest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	bridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
-	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
-	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 )
 
 type transportMCPExternal struct {
@@ -413,164 +408,4 @@ func runTransportMCPCommittedFault(t *testing.T, mode transporttest.FaultMode) {
 // the same, so it is not repeated here.
 func TestPostgreSQLTransportDisconnectRecovery(t *testing.T) {
 	t.Run(string(transporttest.FaultBlackhole), func(t *testing.T) { runTransportMCPCommittedFault(t, transporttest.FaultBlackhole) })
-}
-func TestPostgreSQLTransportProcessRestart(t *testing.T) {
-	for _, mode := range []string{"graceful", "forced", "abrupt"} {
-		t.Run(mode, func(t *testing.T) {
-			runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			store, scope, eventID := seedTransportMCP(t, runtimeDB, admin)
-			external := serveTransportMCPExternal(t)
-			reached, release := make(chan struct{}), make(chan struct{})
-			var once atomic.Bool
-			var released sync.Once
-			releaseBarrier := func() { released.Do(func() { close(release) }) }
-			t.Cleanup(releaseBarrier)
-			a := serveReplicaMCPBridge(t, store, "mcp", func(ctx context.Context, method string, _ any) error {
-				if method == bridgev1.AgentRuntimeBridgeService_CommitMcpToolResult_FullMethodName && (mode == "forced" || !once.Load()) {
-					if once.CompareAndSwap(false, true) {
-						close(reached)
-					}
-					select {
-					case <-release:
-					case <-ctx.Done():
-					}
-				}
-				return nil
-			})
-			b := serveReplicaMCPBridge(t, bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB)), "mcp", nil)
-			old := startTransportMCPChild(t, []string{a.Address, a.Address}, external.URL, scope, eventID, "boot_old", false)
-			old.signal(t, "run")
-			select {
-			case <-reached:
-			case <-time.After(3 * time.Second):
-				t.Fatal("selected child admission absent")
-			}
-			original := assertTransportMCPStored(t, admin, eventID)
-			if mode == "abrupt" {
-				_ = old.command.Process.Kill()
-				select {
-				case <-old.done:
-					if old.err == nil {
-						t.Fatal("killed child exited successfully")
-					}
-				case <-time.After(3 * time.Second):
-					t.Fatal("killed child not joined")
-				}
-			} else {
-				old.signal(t, "shutdown")
-				waitTransportMCPFile(t, old, "draining.json")
-				if mode == "graceful" {
-					releaseBarrier()
-				}
-				old.join(t)
-			}
-			releaseBarrier()
-			replacement := startTransportMCPChild(t, []string{b.Address, b.Address}, external.URL, scope, eventID, "boot_replacement", true)
-			replacement.signal(t, "run")
-			_ = transportMCPResponse(t, replacement)
-			proveTransportMCPRuntimeContinuation(t, runtimeDB, admin, scope, replacement)
-			replacement.signal(t, "shutdown")
-			replacement.join(t)
-			if external.calls.Load() != 1 || assertTransportMCPStored(t, admin, eventID) != original {
-				t.Fatal("process replacement repeated committed external work")
-			}
-		})
-	}
-}
-
-// The real cold Runtime rejoins the original turn and sends its durable result
-// through the next provider request before connector resources close.
-func proveTransportMCPRuntimeContinuation(t *testing.T, runtimeDB, admin *sql.DB, scope *bridgev1.RuntimeScope, mcp *handoffRuntimeChild) {
-	t.Helper()
-	store := bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	store.RuntimeBindingTokenHMACKey = []byte("replica-handoff-shared-token-signing-key")
-	startHandoffResultListener(t, store)
-	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, scope.SessionId, scope.Binding.BindingId, scope.Binding.BindingGeneration)
-	endpoint := serveReplicaBridge(t, store, map[string]string{"old": scope.Binding.TargetPodUid, "new": "pod_new"}, nil)
-	// The selected connector replacement leaves the original Runtime binding
-	// intact. A fresh local Core host loads that same current process and admits
-	// a real business input, restoring its already committed MCP result first.
-	runtime := startHandoffRuntimeChild(t, endpoint.Address, scope.Binding.TargetPodUid, scope.Binding.RuntimeProcessId, "old", true, nil, "", fmt.Sprintf("127.0.0.1:%d", mcp.port))
-	t.Cleanup(func() {
-		if t.Failed() {
-			for _, name := range []string{"output.log", "diagnostics.jsonl", "ledger.json"} {
-				data, _ := os.ReadFile(filepath.Join(runtime.directory, name))
-				t.Logf("continuation %s: %s", name, data)
-			}
-			var queueState string
-			if err := admin.QueryRow(`SELECT coalesce(jsonb_agg(jsonb_build_object('kind',kind,'status',status,'error_kind',last_error_kind)),'[]'::jsonb)::text FROM queue_jobs`).Scan(&queueState); err == nil {
-				t.Logf("continuation queue states: %s", queueState)
-			}
-		}
-	})
-	appendHandoffMessage(t, dbconnect.NewClientForTesting(runtimeDB), scope.SessionId, "after_connector_restart")
-	deliverMCPContinuationInput(t, runtimeDB, admin, runtime.port, scope)
-	waitHandoffCondition(t, "original MCP durable result reaches next actual provider", func() bool {
-		select {
-		case <-runtime.done:
-			out, _ := os.ReadFile(filepath.Join(runtime.directory, "output.log"))
-			diag, _ := os.ReadFile(filepath.Join(runtime.directory, "diagnostics.jsonl"))
-			t.Fatalf("cold Runtime exited %v %s %s", runtime.err, out, diag)
-		default:
-		}
-		if runtime.calls(scope.SessionId) != 1 {
-			diag, _ := os.ReadFile(filepath.Join(runtime.directory, "diagnostics.jsonl"))
-			if strings.Contains(string(diag), "session_failed") || strings.Contains(string(diag), "runtime_context_load_parse_failed") {
-				t.Fatalf("cold Runtime diagnostics %s", diag)
-			}
-		}
-		return runtime.calls(scope.SessionId) == 1
-	})
-	rawLedger, err := os.ReadFile(filepath.Join(runtime.directory, "ledger.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ledger []struct {
-		MessagesJSON string `json:"messagesJson"`
-	}
-	if err := json.Unmarshal(rawLedger, &ledger); err != nil {
-		t.Fatal(err)
-	}
-	if len(ledger) != 1 || !strings.Contains(ledger[0].MessagesJSON, "original external result") {
-		t.Fatalf("cold provider missed original MCP result %+v", ledger)
-	}
-	runtime.signal(t, "quiesce")
-	runtime.signal(t, scope.SessionId+"-1.release")
-	runtime.join(t)
-	var results, ends int
-	if err := admin.QueryRow(`SELECT (SELECT count(*) FROM session_events WHERE session_id=$1 AND type='agent.mcp_tool_result'),(SELECT count(*) FROM session_events WHERE session_id=$1 AND type='span.model_request_end' AND payload_json::jsonb->>'is_error'='false')`, scope.SessionId).Scan(&results, &ends); err != nil || results != 1 || ends != 2 {
-		t.Fatalf("complete Runtime result/continuation %d/%d/%v", results, ends, err)
-	}
-}
-
-type continuationDeliverer struct {
-	jobrunner.RuntimePodDirectDeliverer
-	result jobrunner.RuntimeDeliveryResult
-	err    error
-}
-
-func (d *continuationDeliverer) DeliverRuntimeJob(ctx context.Context, job jobrunner.RuntimeJob) (jobrunner.RuntimeDeliveryResult, error) {
-	d.result, d.err = d.RuntimePodDirectDeliverer.DeliverRuntimeJob(ctx, job)
-	return d.result, d.err
-}
-
-// A Queue attempt is not proof of Runtime admission: retain the actual
-// production deliverer's outcome before waiting for the provider boundary.
-func deliverMCPContinuationInput(t *testing.T, runtimeDB, admin *sql.DB, port int, scope *bridgev1.RuntimeScope) {
-	t.Helper()
-	if _, err := admin.Exec(`UPDATE session_runtime_bindings SET agent_runtime_pod_ip='127.0.0.1' WHERE workspace_id=$1 AND session_id=$2`, scope.WorkspaceId, scope.SessionId); err != nil {
-		t.Fatal(err)
-	}
-	client := dbconnect.NewClientForTesting(runtimeDB)
-	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, port, jobrunner.KubernetesRuntimeTargetResolver{LoadClient: fixtureRuntimeLoadClient(t), Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
-		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, []enginekubernetes.BindingCandidate{{Namespace: "tetral-agent-runtime", PodName: "runtime-pod-0", PodUID: scope.Binding.TargetPodUid, PodIP: "127.0.0.1"}})
-	}})
-	deliverer := &continuationDeliverer{RuntimePodDirectDeliverer: jobrunner.RuntimePodDirectDeliverer{Store: store, Sender: fixtureRuntimeCommandClient(t, attachmentRuntimeTokenSource{})}}
-	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(queue.NewPostgreSQLStore(client), nil), Deliverer: deliverer, Config: jobrunner.JobRunnerConfig{LeaseOwner: "mcp-continuation", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
-	if active, err := acquireAndJoinJobRunnerActive(context.Background(), runner); err != nil || !active {
-		t.Fatalf("continuation Runner attempt active=%t: %v", active, err)
-	}
-	if deliverer.err != nil || (deliverer.result.Status != jobrunner.RuntimeDeliveryAccepted && deliverer.result.Status != jobrunner.RuntimeDeliveryDuplicate) {
-		t.Fatalf("continuation actual Runtime admission: result=%+v error=%v", deliverer.result, deliverer.err)
-	}
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol/resultnotify"
-	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
 )
 
 const awaitTraceListen = "LISTEN " + resultnotify.ExecutionResultNotificationChannel
@@ -66,32 +65,4 @@ func (tr *bridgeExecutionQueryTracer) waitForSQLCount(t *testing.T, match string
 		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatalf("statements containing %q = %d; want at least %d", match, tr.countSQL(match), want)
-}
-
-// startAwaitExecutionResultListener runs the production listener for store and
-// waits for its initial readiness broadcast after LISTEN succeeds.
-func startAwaitExecutionResultListener(t *testing.T, store *agentruntimebridge.PostgreSQLBridgeAPIStore, tracer *bridgeExecutionQueryTracer) {
-	startAwaitExecutionResultListenerRun(t, store, tracer, store.RunExecutionResultListener)
-}
-
-func startAwaitExecutionResultListenerRun(t *testing.T, store *agentruntimebridge.PostgreSQLBridgeAPIStore, tracer *bridgeExecutionQueryTracer, run func(context.Context) error) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- run(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("RunExecutionResultListener: %v", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Error("execution result listener did not stop")
-		}
-	})
-	if tracer == nil {
-		t.Fatal("listener readiness requires actual completed LISTEN trace")
-	}
-	tracer.waitForSQLCount(t, awaitTraceListen, 1)
 }

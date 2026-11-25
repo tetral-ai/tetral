@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/grpc"
-
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/mcpmanifest"
@@ -260,17 +258,6 @@ func acquireAndJoinJobRunnerActive(ctx context.Context, runner *jobrunner.JobRun
 	return dispatched > 0, err
 }
 
-// acquireAndJoinJobRunnerWorker is acquireAndJoinJobRunnerActive for a
-// long-running worker, whose own loop asks again after Queue kept cutting an
-// acquisition short, as the production loop does, instead of failing on it.
-func acquireAndJoinJobRunnerWorker(ctx context.Context, runner *jobrunner.JobRunner) (bool, error) {
-	active, err := acquireAndJoinJobRunnerActive(ctx, runner)
-	if !active && errors.Is(err, errJobRunnerFixtureCutShort) {
-		return false, nil
-	}
-	return active, err
-}
-
 // acquireAndJoinJobRunnerJobs performs acquireJobRunnerJobs, then joins every
 // dispatched job. A job error from the join is wrapped so that a log tells it
 // apart from an acquisition error.
@@ -341,58 +328,6 @@ func acquireJobRunnerJobs(ctx context.Context, runner *jobrunner.JobRunner, want
 		}
 	}
 	return dispatched, nil
-}
-
-// bridgeAdmissionGate holds a test Bridge server's unary calls at admission.
-// close returns once every admitted call has returned, so no Bridge
-// transaction holds a Session lock until open. A fixture closes it across an
-// acquisition when its Runtime keeps calling the Bridge until the acquired job
-// settles. It does not fit a Runtime whose admitted call waits for later
-// fixture work, such as FinishIdle waiting for output capture: close would
-// wait for that call.
-type bridgeAdmissionGate struct {
-	mu     sync.Mutex
-	change *sync.Cond
-	closed bool
-	active int
-}
-
-func newBridgeAdmissionGate() *bridgeAdmissionGate {
-	gate := &bridgeAdmissionGate{}
-	gate.change = sync.NewCond(&gate.mu)
-	return gate
-}
-
-func (g *bridgeAdmissionGate) unary(ctx context.Context, request any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	g.mu.Lock()
-	for g.closed {
-		g.change.Wait()
-	}
-	g.active++
-	g.mu.Unlock()
-	defer func() {
-		g.mu.Lock()
-		g.active--
-		g.change.Broadcast()
-		g.mu.Unlock()
-	}()
-	return handler(ctx, request)
-}
-
-func (g *bridgeAdmissionGate) close() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.closed = true
-	for g.active > 0 {
-		g.change.Wait()
-	}
-}
-
-func (g *bridgeAdmissionGate) open() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.closed = false
-	g.change.Broadcast()
 }
 
 // repairRuntimePodLoss performs one production Pod-loss repair run from a new

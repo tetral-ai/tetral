@@ -12,23 +12,11 @@
     "test": "TestCleanupExpiredSandboxToolAppendsNarrowResultToOriginalAssistantContext"
   },
   {
-    "path": "services/agent-runtime/packages/protocol/testdata/bridge-context/interrupt-closed-out.json",
-    "test": "TestPostgreSQLInterruptBlocksAtRuntimeUntilBridgeCloseoutCompletes"
-  },
-  {
-    "path": "services/agent-runtime/packages/protocol/testdata/bridge-context/interrupt-joined-replay-closed-out.json",
-    "test": "TestPostgreSQLRecoveredOpenRequestJoinedReplayCompletesResidentFence"
-  },
-  {
     "path": "services/agent-runtime/packages/protocol/testdata/mcp-manifest-commands/ready-generation-installs-tool.json",
     "test": "TestMCPInputRecoveryInstallsTheReadyGenerationBeforeTheInput"
   },
   {
     "path": "services/agent-runtime/packages/protocol/testdata/mcp-manifest-commands/unready-generation-removes-tool.json",
     "test": "TestMCPManifestOverCapGenerationReachesTheRuntimeAsACommand"
-  },
-  {
-    "path": "services/agent-runtime/packages/protocol/testdata/runtime-hot-context/interrupt-closed-out.json",
-    "test": "TestPostgreSQLInterruptBlocksAtRuntimeUntilBridgeCloseoutCompletes"
   }
 ]

@@ -44,16 +44,3 @@ func runIssuedLeaseThroughRunner(ctx context.Context, runner *jobrunner.JobRunne
 	}
 	return acquireAndJoinJobRunner(ctx, consumer)
 }
-
-// observedRuntimeDeliverer records the result of one actual delivery while the
-// production Runner owns heartbeat, finalization and Queue settlement.
-type observedRuntimeDeliverer struct {
-	jobrunner.RuntimePodDirectDeliverer
-	result jobrunner.RuntimeDeliveryResult
-	err    error
-}
-
-func (d *observedRuntimeDeliverer) DeliverRuntimeJob(ctx context.Context, job jobrunner.RuntimeJob) (jobrunner.RuntimeDeliveryResult, error) {
-	d.result, d.err = d.RuntimePodDirectDeliverer.DeliverRuntimeJob(ctx, job)
-	return d.result, d.err
-}

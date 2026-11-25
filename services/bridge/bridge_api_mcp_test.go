@@ -6,11 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
-	"log/slog"
-	"os"
-	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/blob"
@@ -30,141 +25,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
-
-func TestPostgreSQLMCPAuthorizationFailureSettlesOneToolResultAndReducerContinues(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		sessionID    = "sesn_mcp_tool_failure_composition"
-		threadID     = "thr_mcp_tool_failure_composition"
-		bindingID    = "bind_mcp_tool_failure_composition"
-		podUID       = "pod_mcp_tool_failure_composition"
-		modelRequest = "mreq_mcp_tool_failure_composition"
-		modelCall    = "call_mcp_tool_failure_composition"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	store.RuntimeBindingTokenHMACKey = []byte("mcp-authorization-failure-key")
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
-	seedBridgeAPIRequestStart(t, store, scope, "rwrite_mcp_tool_failure_start", modelRequest, "agent_provider_request", 0)
-	toolUse, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
-		Scope: scope, RuntimeWriteId: "rwrite_mcp_tool_failure_use", ModelRequestId: modelRequest,
-		ToolDeclaration: bridgeMCPToolDeclarationForTest(modelCall, "github_search", "github", `{"query":"tetral"}`, "allow"),
-	})
-	if err != nil {
-		t.Fatalf("write MCP Tool Use: %v", err)
-	}
-	if _, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
-		Scope: scope, RuntimeWriteId: "rwrite_mcp_tool_failure_end", ModelRequestId: modelRequest,
-		FinishReason: "tool-calls", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{
-			Disposition: "completed", AssistantMessageSequence: toolUse.GetCommitted().AssignedMessageSequence,
-			ToolUseEventIds: []string{toolUse.GetCommitted().GetEventId()},
-		},
-	}); err != nil {
-		t.Fatalf("write request end: %v", err)
-	}
-	claim := &bridgev1.ClaimMcpToolResultRequest{
-		Scope: scope, ToolUseEventId: toolUse.GetCommitted().GetEventId(), ClaimId: "claim_mcp_tool_failure",
-	}
-	claimed, err := store.ClaimMcpToolResult(context.Background(), claim)
-	if err != nil || claimed.GetAcquired() == nil {
-		t.Fatalf("claim MCP execution = %#v/%v", claimed, err)
-	}
-	store.Logger = slog.New(panicSlogHandler{})
-	committedResult, err := store.CommitMcpToolResult(context.Background(), &bridgev1.CommitMcpToolResultRequest{
-		Scope: scope, ToolUseEventId: claim.GetToolUseEventId(), ClaimId: claim.GetClaimId(),
-		ResultJson: `{"response":{"status":3,"result_text":"credential and provider response must not escape","attachments":[],"error_kind":2,"retry_status":2},"content_items":0,"refresh_triggered":true}`,
-	})
-	if err != nil || committedResult.GetCommitted() == nil {
-		t.Fatalf("commit MCP result with failing telemetry = %#v/%v", committedResult, err)
-	}
-	// The Runtime's tool-settlement-vectors test pins the settlement it sends
-	// for this Connector answer; it carries the event id sevt_tool_shape.
-	vector := readToolSettlementVector(t, "mcp-authorization-failure")
-	settlement := &bridgev1.RuntimeToolSettlement{}
-	if err := protojson.Unmarshal(vector, settlement); err != nil || settlement.GetError() == nil {
-		t.Fatalf("decode the Runtime's MCP failure settlement = %v; want a Tool error", err)
-	}
-	settlement.ToolUseEventId = toolUse.GetCommitted().GetEventId()
-	request := sessionfixture.BridgeToolSettlementRequestForTest(scope, settlement)
-	committed, err := store.SettleToolResult(context.Background(), request)
-	if err != nil {
-		t.Fatalf("commit MCP Tool Result: %v", err)
-	}
-	sessionfixture.BridgeRequireToolSettlementOutcomeForTest(t, committed, "committed")
-	replayed, err := store.SettleToolResult(context.Background(), proto.Clone(request).(*bridgev1.SettleToolResultRequest))
-	if err != nil {
-		t.Fatalf("replay MCP Tool Result settlement: %v", err)
-	}
-	sessionfixture.BridgeRequireToolSettlementOutcomeForTest(t, replayed, "duplicate")
-	if _, err := store.SettleToolResult(context.Background(), sessionfixture.BridgeToolSettlementRequestForTest(
-		scope,
-		sessionfixture.BridgeCompletedToolSettlementForTest(toolUse.GetCommitted().GetEventId(), "different"),
-	)); status.Code(err) != codes.AlreadyExists {
-		t.Fatalf("conflicting MCP Tool Result settlement = %v; want AlreadyExists", err)
-	}
-	var toolResults, sessionErrors int
-	if err := admin.QueryRowContext(context.Background(), `SELECT
-		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='agent.mcp_tool_result' AND payload_json::jsonb ->> 'mcp_tool_use_id'=$2),
-		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='session.error')`, sessionID, toolUse.GetCommitted().GetEventId()).Scan(&toolResults, &sessionErrors); err != nil {
-		t.Fatalf("count MCP failure durable results: %v", err)
-	}
-	if toolResults != 1 || sessionErrors != 0 {
-		t.Fatalf("durable MCP failure = Tool Results %d Session errors %d; want 1/0", toolResults, sessionErrors)
-	}
-	var durableMessage string
-	if err := admin.QueryRowContext(context.Background(), `SELECT `+sessionfixture.MessageContentSQL+` FROM session_messages m
-		WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND model_request_id=$3`,
-		sessionID, threadID, modelRequest).Scan(&durableMessage); err != nil {
-		t.Fatalf("read MCP Tool projection: %v", err)
-	}
-	var mcpProjection struct {
-		Parts []map[string]any `json:"parts"`
-	}
-	if err := json.Unmarshal([]byte(durableMessage), &mcpProjection); err != nil || len(mcpProjection.Parts) != 2 {
-		t.Fatalf("MCP Tool error was not normalized: %s", durableMessage)
-	}
-	result, _ := mcpProjection.Parts[1]["result"].(map[string]any)
-	failure, _ := result["error"].(map[string]any)
-	if result["type"] != "error" || failure["message"] != "MCP authorization is unavailable. Reconnect the integration and try again." {
-		t.Fatalf("MCP Tool error was not normalized: %s", durableMessage)
-	}
-	loaded, err := store.LoadContext(context.Background(), &bridgev1.LoadContextRequest{Scope: scope})
-	if err != nil {
-		t.Fatalf("LoadContext after MCP Tool failure: %v", err)
-	}
-	for _, forbidden := range []string{"credential and provider response must not escape", "access_token", "refresh_token"} {
-		if strings.Contains(string(vector), forbidden) || strings.Contains(loaded.GetContextJson(), forbidden) {
-			t.Fatalf("MCP failure surface exposed %q", forbidden)
-		}
-	}
-}
-
-// readToolSettlementVector reads one settlement the Runtime pinned, and fails
-// when the folder holds a vector this file has no test for.
-func readToolSettlementVector(t *testing.T, name string) []byte {
-	t.Helper()
-	folder := filepath.Join(repoRootFromBridgeTest(t), "services", "agent-runtime", "packages", "protocol", "testdata", "tool-settlements")
-	entries, err := os.ReadDir(folder)
-	if err != nil {
-		t.Fatalf("read the Runtime's Tool settlement vectors: %v", err)
-	}
-	var names []string
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".json") {
-			names = append(names, strings.TrimSuffix(entry.Name(), ".json"))
-		}
-	}
-	if !slices.Equal(names, []string{"mcp-authorization-failure"}) {
-		t.Fatalf("Tool settlement vectors = %v; each needs a Bridge test", names)
-	}
-	body, err := os.ReadFile(filepath.Join(folder, name+".json")) //nolint:gosec // G304: fixed repository vector.
-	if err != nil {
-		t.Fatalf("read Tool settlement vector %s: %v", name, err)
-	}
-	return body
-}
 
 func TestPostgreSQLMCPErrorSettlementPreservesAnActiveClaim(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)

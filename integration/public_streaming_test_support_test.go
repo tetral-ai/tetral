@@ -2,24 +2,17 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/auth"
-	"github.com/tetral-ai/tetral/internal/blob"
-	internaleventstream "github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/eventwire"
-	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/testinfra"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	eventstream "github.com/tetral-ai/tetral/services/event-stream"
-	tetralsandbox "github.com/tetral-ai/tetral/services/sandbox"
 )
 
 // Only this adapter controls frame delivery, immediately before the real hub.
@@ -120,78 +113,7 @@ type publicStreamingHarness struct {
 	reader  *publicReadObserver
 	config  eventstream.StreamConfig
 }
-type publicStreamingOptions struct {
-	provider          tetralsandbox.ProviderAdapter
-	eventsFactory     func(*testing.T, *storagetest.WorkloadDB, eventstream.Reader, *auth.InternalPrincipalVerifier, string) http.Handler
-	broker            *testinfra.NATSFixture
-	subscriberServers []string
-	gateway           map[string]any
-	approval          string
-	transform         func(eventwire.PreviewFrame, string, []byte) [][]byte
-	wrapWriter        func(http.Handler) http.Handler
-	config            func(*eventstream.StreamConfig)
-}
 
-func newPublicStreamingHarness(t *testing.T, scenario string, options publicStreamingOptions) *publicStreamingHarness {
-	t.Helper()
-	var broker testinfra.NATSFixture
-	var err error
-	if options.broker != nil {
-		broker = *options.broker
-	} else {
-		broker, err = testinfra.LoadNATSFixture()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	h := &publicStreamingHarness{broker: broker, metrics: eventstream.NewPreviewMetrics(), config: eventstream.DefaultStreamConfig()}
-	h.config.PollInterval = 5 * time.Millisecond
-	if options.config != nil {
-		options.config(&h.config)
-	}
-	subscriberServers := broker.Servers
-	if options.subscriberServers != nil {
-		subscriberServers = options.subscriberServers
-	}
-	transport, err := eventstream.NewNATSPreviewTransport(context.Background(), eventstream.NATSConfig{Servers: subscriberServers, UserPath: broker.Subscriber.UserPath, PasswordPath: broker.Subscriber.PasswordPath, CAPath: broker.Subscriber.TLS.CAPath, CertPath: broker.Subscriber.TLS.CertPath, KeyPath: broker.Subscriber.TLS.KeyPath}, h.config, h.metrics, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(transport.Close)
-	h.tap = &publicFrameTap{transport: transport, transform: options.transform}
-	hub, err := eventstream.NewPreviewHub(h.tap, h.config, h.metrics)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(hub.Close)
-	gateway := map[string]any{"holdFinish": true, "holdPreviewFragments": true, "followupScenario": "done", "previewNats": publicPublisherConfig(broker)}
-	for key, value := range options.gateway {
-		gateway[key] = value
-	}
-	runtime := map[string]any{}
-	if options.approval != "" {
-		runtime["approvalMode"] = options.approval
-	}
-	h.contentE2E = startContentE2EWithOptions(t, scenario, false, false, contentE2EOptions{Budget: 300 * time.Second, Gateway: gateway, Runtime: runtime, Provider: options.provider, ApprovalMode: options.approval, PublicEdge: func(t *testing.T, pools *storagetest.WorkloadDB, objects blob.BlobStore) (string, string) {
-		return startContentPublicEdgeWithEvents(t, pools, objects, func(reader *internaleventstream.PostgreSQLReader, verifier *auth.InternalPrincipalVerifier, publicKey string) http.Handler {
-			if options.eventsFactory != nil {
-				return options.eventsFactory(t, pools, reader, verifier, publicKey)
-			}
-			h.reader = &publicReadObserver{Reader: reader}
-			idle := eventstream.NewIdleCoalescer(reader, h.config.PollInterval, nil)
-			t.Cleanup(idle.Close)
-			handler := eventstream.NewRouter(h.reader, verifier, eventstream.WithIdleCoalescer(idle), eventstream.WithPreviewHub(hub), eventstream.WithPreviewMetrics(h.metrics), eventstream.WithStreamConfig(h.config))
-			if options.wrapWriter != nil {
-				handler = options.wrapWriter(handler)
-			}
-			return handler
-		})
-	}})
-	// Created last, the developer closes its streams before httptest waits
-	// for the handlers that serve them.
-	h.client = newPublicDeveloper(t, h.baseURL, h.apiKey)
-	return h
-}
 func publicPublisherConfig(b testinfra.NATSFixture) map[string]any {
 	result := map[string]any{"servers": b.Servers, "userPath": b.Publisher.UserPath, "passwordPath": b.Publisher.PasswordPath, "policy": map[string]any{"queueBytes": 4 * 1024 * 1024, "queueFrames": 1024, "batchBytes": 256 * 1024, "batchFrames": 64, "connectTimeoutMs": 1000, "flushTimeoutMs": 1000, "retryMaxMs": 5000, "credentialPollMs": 250, "pingIntervalMs": 1000, "maxPingOut": 1}}
 	if b.Publisher.TLS.CAPath != "" {
@@ -210,10 +132,6 @@ func (h *publicStreamingHarness) snapshot(t *testing.T, name string) publicSnaps
 func (h *publicStreamingHarness) waitEvent(t *testing.T, name, eventType string, count int) publicSnapshot {
 	t.Helper()
 	return h.client.waitEvent(t, name, eventType, count)
-}
-func (h *publicStreamingHarness) send(t *testing.T) {
-	t.Helper()
-	h.client.send(t, h.session, "fixed public streaming input")
 }
 func (h *publicStreamingHarness) releaseFragments(t *testing.T, count int) {
 	t.Helper()
@@ -241,15 +159,6 @@ func publicWait(t *testing.T, description string, predicate func() bool) {
 		case <-tick.C:
 		}
 	}
-}
-func (h *publicStreamingHarness) waitFragments(t *testing.T) {
-	t.Helper()
-	publicWait(t, "external provider fragment barrier", func() bool {
-		raw := h.gateway.control(t, map[string]any{"kind": "observe"}, "observation")
-		var count int
-		_ = json.Unmarshal(raw["fragmentWaiting"], &count)
-		return count > 0
-	})
 }
 func (h *publicStreamingHarness) thread(t *testing.T) string {
 	t.Helper()

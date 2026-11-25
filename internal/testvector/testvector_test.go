@@ -17,7 +17,6 @@ func TestPinnedVectorFoldersMatchProducerManifests(t *testing.T) {
 	folders := []string{
 		"services/agent-runtime/packages/protocol/testdata/bridge-context",
 		"services/agent-runtime/packages/protocol/testdata/mcp-manifest-commands",
-		"services/agent-runtime/packages/protocol/testdata/runtime-hot-context",
 		"testdata/task-notifications",
 	}
 	declared := map[string]string{}

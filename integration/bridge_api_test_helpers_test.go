@@ -133,15 +133,6 @@ func bridgeAgentMailCommitRequestForTest(
 	}
 }
 
-func bridgeSignedReasoningToolDeclarationForTest(modelToolCallID, toolName, inputJSON, permission string) *bridgev1.RuntimeToolDeclaration {
-	declaration := sessionfixture.BridgeToolDeclarationWithRouteForTest(modelToolCallID, toolName, inputJSON, permission)
-	declaration.LeadingReasoning = []*bridgev1.RuntimeContextReasoning{{
-		Text:                 "provider-declared reasoning",
-		ProviderMetadataJson: bridgeString(`{"anthropic":{"signature":"sig_provider_context"}}`),
-	}}
-	return declaration
-}
-
 // Seed an attachment and bytes as fixture input; the assertions exercise real
 // Bridge resolution and Runner cleanup through their supported operations.
 func createBridgeTransientAttachmentForTest(t *testing.T, admin *sql.DB, store *agentruntimebridge.PostgreSQLBridgeAPIStore, scope *bridgev1.RuntimeScope, runtimeWriteID string, sourceToolUseEventID string, data []byte) *bridgev1.TransientAttachmentRef {
@@ -652,17 +643,6 @@ func (l *recordingMCPManifestLister) ListMCPTools(_ context.Context, request mcp
 }
 
 func bridgeString(value string) *string { return &value }
-
-func walkPostgreSQLPlan(node map[string]any, visit func(map[string]any)) {
-	visit(node)
-	children, _ := node["Plans"].([]any)
-	for _, child := range children {
-		childNode, _ := child.(map[string]any)
-		if childNode != nil {
-			walkPostgreSQLPlan(childNode, visit)
-		}
-	}
-}
 
 func seedBridgeAPIFileAttachment(t *testing.T, db *sql.DB, blobStore blob.BlobStore, fileID, filename, mime, body string) {
 	t.Helper()

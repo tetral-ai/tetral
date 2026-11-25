@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -227,17 +226,6 @@ func (d *publicDeveloper) send(t *testing.T, sessionID, text string, fileIDs ...
 	return d.sendEvent(t, sessionID, map[string]any{"type": "user.message", "content": content})
 }
 
-// confirm answers the tool call with allow or deny.
-func (d *publicDeveloper) confirm(t *testing.T, sessionID, toolUseEventID, result string) json.RawMessage {
-	t.Helper()
-	return d.sendEvent(t, sessionID, map[string]any{"type": "user.tool_confirmation", "tool_use_id": toolUseEventID, "result": result})
-}
-
-func (d *publicDeveloper) interrupt(t *testing.T, sessionID string) json.RawMessage {
-	t.Helper()
-	return d.sendEvent(t, sessionID, map[string]any{"type": "user.interrupt"})
-}
-
 func (d *publicDeveloper) session(t *testing.T, sessionID string) json.RawMessage {
 	t.Helper()
 	return d.request(t, http.MethodGet, "/v1/sessions/"+sessionID+"?beta=true", nil)
@@ -263,41 +251,6 @@ func (d *publicDeveloper) list(t *testing.T, sessionID, threadID string, limit i
 		t.Fatal(err)
 	}
 	return result
-}
-
-// events reads every event of the Session, page by page, as one JSON array.
-func (d *publicDeveloper) events(t *testing.T, sessionID string) json.RawMessage {
-	t.Helper()
-	events := []map[string]any{}
-	for page := ""; ; {
-		listed := d.list(t, sessionID, "", 100, "", page)
-		if events = append(events, listed.Data...); len(events) > 1000 {
-			t.Fatalf("Session %s lists more than 1000 events", sessionID)
-		}
-		if listed.Next == nil {
-			break
-		}
-		page = *listed.Next
-	}
-	encoded, err := json.Marshal(events)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return encoded
-}
-
-// uploadPNG uploads a 1x1 PNG as a file and returns the file object.
-func (d *publicDeveloper) uploadPNG(t *testing.T) json.RawMessage {
-	t.Helper()
-	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==")
-	if err != nil {
-		t.Fatal(err)
-	}
-	file, err := json.Marshal(d.form(t, "/v1/files?beta=true", formPart{"file", "content-lifecycle-pixel.png", "image/png", string(png)}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return file
 }
 
 // publicViewer is one open event stream and what it has carried.
