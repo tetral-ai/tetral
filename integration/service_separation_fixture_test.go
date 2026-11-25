@@ -137,8 +137,8 @@ func separatedEqual(t *testing.T, got, want any) {
 	}
 }
 
-// The receiver records production wire commands; it makes no claim about the
-// TypeScript Runtime catalog. Its accepted reply is only a transport fixture.
+// The receiver records production wire commands. Its accepted reply is only a
+// transport fixture.
 func separatedSender() *recordingRuntimeCommandSender {
 	return &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 }

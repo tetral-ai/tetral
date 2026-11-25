@@ -340,7 +340,7 @@ func affectedSelections(ctx context.Context, root string, inventory Inventory, r
 			selected[group.ID] = group
 		}
 	}
-	// These owners share durable configuration, manifest and control contracts.
+	// These owners share durable configuration and control contracts.
 	// Go import traversal cannot see RPC edges or the Bun children in their
 	// composition tests. Keep that evidence relation explicit after separation.
 	serviceContract := separatedServiceContractChange(revision.ChangedPaths)

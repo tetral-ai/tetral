@@ -178,7 +178,7 @@ func (f *FakeBlobStore) HeadObject(ctx context.Context, key string) (ObjectMetad
 
 // CopyObject copies an existing key to a new key with create-only
 // semantics. It mirrors the S3-compatible provider-side copy contract
-// used by resource-materialization tests without exposing bytes to callers.
+// without exposing bytes to callers.
 func (f *FakeBlobStore) CopyObject(ctx context.Context, sourceKey string, destinationKey string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -224,8 +224,7 @@ func (f *FakeBlobStore) Delete(ctx context.Context, key string) error {
 
 // DeletePrefix removes every object whose key starts with prefix.
 // Records each removed key in the deletes log so tests can assert the
-// exact set. Public Skill delete is soft and never calls DeletePrefix; bounded
-// resource/session cleanup may use it for deterministic prefix removal.
+// exact set.
 func (f *FakeBlobStore) DeletePrefix(ctx context.Context, prefix string) error {
 	if err := ctx.Err(); err != nil {
 		return err

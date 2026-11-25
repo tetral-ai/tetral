@@ -303,7 +303,6 @@ export class McpConnectorServiceShell {
   /**
    * Lists one configured server's enabled tools, removes platform tool
    * collisions, and validates the candidate response. Listing is capture only.
-   * Family-specific collision filtering remains downstream of this service.
    */
   private async listMcpToolsCore(
     request: ListMcpToolsRequest,
@@ -334,9 +333,8 @@ export class McpConnectorServiceShell {
       }
       throw error;
     }
-    // The connector does not own the session's pinned builtin family, so those
-    // names pass through for the caller to filter. Platform tool names are
-    // family-independent and can be omitted here.
+    // The connector does not own the session's pinned builtin family, so only
+    // platform tool names, which are family-independent, are omitted here.
     const { tools, omittedTools } = filterManifestTools(listed, PlatformBuiltinToolNames);
     const response: ListMcpToolsResponse = {
       tools,
@@ -906,7 +904,7 @@ function resolvedMcpRequest(
  * Produces the connector-owned manifest subset from discovered tools.
  *
  * Disabled tools are absent, platform-name collisions are reported as
- * omissions, and family-specific names pass through for downstream filtering.
+ * omissions, and family-specific names pass through.
  */
 export function filterManifestTools(
   tools: readonly McpClientTool[],

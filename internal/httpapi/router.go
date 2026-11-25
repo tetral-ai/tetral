@@ -277,7 +277,6 @@ func registerRoutes(router chi.Router, sessionHandler *SessionHandler, authentic
 			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials/{credential_id}/archive", stubHandler, sessionHandler, opts, true)
 		}
 
-		// Drives
 		if opts.driveHandler != nil {
 			registerDriveRoutes(r, opts.driveHandler, sessionHandler, opts)
 		}

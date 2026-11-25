@@ -1653,10 +1653,10 @@ func WithWorkspaceTx(ctx context.Context, db *sql.DB, workspaceID string, fn fun
 	return nil
 }
 
-// SessionRuntimeMutationAdvisoryLockCategory serializes runtime
-// session resource materialization across Engine instances. It is
-// session-scoped, not workspace-scoped, so two sessions in the same
-// workspace can still add/delete resources concurrently.
+// SessionRuntimeMutationAdvisoryLockCategory serializes the runtime
+// mutations of one session across Engine instances. It is session-scoped,
+// not workspace-scoped, so two sessions in the same workspace can still
+// change concurrently.
 const SessionRuntimeMutationAdvisoryLockCategory int32 = 0x7365_7372 // "sesr"
 
 type transactionExecutor interface {

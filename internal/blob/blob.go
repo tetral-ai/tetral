@@ -20,8 +20,7 @@
 //     separately whether those bytes are exposed.
 //   - HeadObject reads an object's metadata, and CopyObject performs a
 //     create-only provider-side copy.
-//   - DeletePrefix exists for bounded GC/resource-cleanup pipelines and MUST
-//     NOT be used by public Skill delete paths, which are soft deletes.
+//   - DeletePrefix deletes every object whose key begins with a prefix.
 //
 // All methods take a context and return errors that map to typed
 // values defined here so the HTTP error layer can translate them
@@ -43,8 +42,7 @@ import (
 //   - Get/HeadObject/Delete operate on a single key.
 //   - CopyObject copies sourceKey to destinationKey with create-only
 //     destination semantics.
-//   - DeletePrefix exists only for bounded GC/resource cleanup; public delete
-//     paths are soft deletes and do not call it.
+//   - DeletePrefix deletes every object whose key begins with prefix.
 type BlobStore interface {
 	Put(ctx context.Context, key string, content io.Reader, size int64) error
 	Get(ctx context.Context, key string) (io.ReadCloser, error)
@@ -55,8 +53,7 @@ type BlobStore interface {
 }
 
 // ObjectMetadata is the comparable provider metadata returned by
-// HeadObject. Resource projection uses it to distinguish an already
-// materialized matching copy from a stale/mismatched session object.
+// HeadObject.
 type ObjectMetadata struct {
 	ETag      string
 	SizeBytes int64

@@ -307,7 +307,7 @@ func TestInternalTransportDeploymentContracts(t *testing.T) {
 				}
 				env := transportEnv(t, runtime)
 				if strings.Contains(fmt.Sprint(env), "TLS_KEY_PATH") {
-					t.Fatal("Bun Runtime received TLS privatekey")
+					t.Fatal("Runtime received TLS privatekey")
 				}
 			}
 		})

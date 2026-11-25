@@ -18,7 +18,7 @@ const (
 )
 
 // BridgeAPIMethodAuthorizer admits Provider only to attachment reads and MCP only
-// to manifest/result custody. Runtime write methods stay Runtime Pod only.
+// to result custody. Runtime write methods stay Runtime Pod only.
 func BridgeAPIMethodAuthorizer(identity auth.Identity, method string) error {
 	switch identity.ServiceAccount.String() {
 	case runtimePodServiceAccount:

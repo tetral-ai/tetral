@@ -249,8 +249,7 @@ func (s *S3BlobStore) HeadObject(ctx context.Context, key string) (ObjectMetadat
 }
 
 // CopyObject copies an existing object to a new key using provider-side
-// S3-compatible copy semantics. The destination is create-only so resource
-// materialization cannot silently overwrite another projected file.
+// S3-compatible copy semantics. The destination is create-only.
 func (s *S3BlobStore) CopyObject(ctx context.Context, sourceKey string, destinationKey string) error {
 	_, err := s.client.CopyObject(ctx, &s3.CopyObjectInput{
 		Bucket:            aws.String(s.bucket),
@@ -294,8 +293,7 @@ func (s *S3BlobStore) Delete(ctx context.Context, key string) error {
 }
 
 // DeletePrefix lists and deletes every object whose key begins with
-// prefix. Public Skill delete is soft and never invokes this; the
-// method exists for the future GC seam.
+// prefix.
 func (s *S3BlobStore) DeletePrefix(ctx context.Context, prefix string) error {
 	paginator := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(s.bucket),
@@ -338,9 +336,9 @@ func mapPutErr(err error) error {
 	return mapProviderErr("put", err)
 }
 
-// mapCopyErr converts CopyObject failures. A missing copy source is
-// the resource-projection canonical_missing path, while destination
-// create-only conflicts remain DuplicateKeyError.
+// mapCopyErr converts CopyObject failures. A missing copy source is a
+// NotFoundError, while destination create-only conflicts remain
+// DuplicateKeyError.
 func mapCopyErr(err error, sourceKey string) error {
 	if err == nil {
 		return nil
