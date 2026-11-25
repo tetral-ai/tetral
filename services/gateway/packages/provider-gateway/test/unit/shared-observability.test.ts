@@ -1,8 +1,9 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { Writable } from "node:stream";
-import { causeOf, createDiagnosticStreamSink, createTelemetry, createTetralJsonLogger, diagnosticDefaults, FailureRecordError, noCause, parseDiagnosticConfig, parseDiagnosticConfigResult, parseWorkloadResourceConfig, semanticErrorFields, serviceDeclarations } from "@tetral/ts-observability";
+import { causeOf, createDiagnosticStreamSink, createTelemetry, createTetralJsonLogger, diagnosticDefaults, FailureRecordError, noCause, parseDiagnosticConfig, parseDiagnosticConfigResult, parseWorkloadResourceConfig, redactLogRecord, semanticErrorFields, serviceDeclarations } from "@tetral/ts-observability";
 import type { TetralLogRecord } from "@tetral/ts-observability";
 import causeShaping from "@tetral/ts-observability/test-support/cause-shaping.json";
+import redaction from "@tetral/ts-observability/test-support/redaction.json";
 
 const failureFields = { "error.class": "string", "error.code": "string", "error.message_safe": "string", "error.message": "string", "session.id": "string", phase: "string", component: "string", reason: "string" };
 // The Go library's failure_test.go declares the same events and codes.
@@ -158,18 +159,10 @@ describe("shared process diagnostics", () => {
     } finally { logger.close(); }
   });
 
-  test("a token prefix redacts a value only where a token starts, so identifiers containing one stay readable", () => {
-    const lines: string[] = [];
-    const logger = createTetralJsonLogger({ write: (line) => lines.push(line), serviceName: "test" });
-    const values: Record<string, boolean> = {
-      "sk-private-secret": true, "key sk_live_0123456789": true, "x_sk_live_0123456789": true, "ghp_0123456789abcdef": true,
-      "github_pat_0123456789": true, "ant-api03-0123456789": true,
-      "task_0123456789abcdef": false, "grant_0123456789abcdef": false, "desk_0123456789abcdef": false,
-    };
-    for (const [value, redacted] of Object.entries(values)) {
-      lines.length = 0;
-      logger.info({ event: "safe", operation: "safe", "session.id": value });
-      expect(JSON.parse(lines[0]!)["session.id"]).toBe(redacted ? "[REDACTED]" : value);
+  test("each row of the shared redaction table gives the field the Rust library also gives", () => {
+    expect(redaction.rows.length).toBeGreaterThan(0);
+    for (const row of redaction.rows) {
+      expect(redactLogRecord({ [row.key]: row.value }), row.name).toEqual(row.want === null ? {} : { [row.key]: row.want });
     }
   });
   test("content sentinel, CRLF, oversize and structured values cannot expand or inject records", () => {

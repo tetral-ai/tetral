@@ -11,7 +11,8 @@
     "./test-support/cause-shaping.json": "./test-support/cause-shaping.json",
     "./test-support/go-typescript-rules.json": "./test-support/go-typescript-rules.json",
     "./test-support/handled-failure-record.json": "./test-support/handled-failure-record.json",
-    "./test-support/recording-telemetry": "./test-support/recording-telemetry.ts"
+    "./test-support/recording-telemetry": "./test-support/recording-telemetry.ts",
+    "./test-support/redaction.json": "./test-support/redaction.json"
   },
   "dependencies": {
     "@opentelemetry/api": "1.9.1",

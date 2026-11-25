@@ -18,6 +18,7 @@ import (
 var observabilityTablePatterns = []string{
 	"internal/workload/observability.json",
 	"internal/ts-observability/observability.json",
+	"internal/rs-observability/observability.json",
 	"services/*/observability.json",
 	"services/*/packages/*/observability.json",
 	"cmd/*/observability.json",

@@ -70,6 +70,11 @@
     "mcp-connector": {},
     "provider-gateway": {},
     "queue": {},
+    "rs-observability": {
+      "{operation}": {
+        "attributes": []
+      }
+    },
     "sandbox": {},
     "ts-observability": {
       "{grpc.method}": {

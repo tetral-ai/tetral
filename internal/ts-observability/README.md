@@ -19,9 +19,10 @@ Entry points:
 | `@tetral/ts-observability/effect` | `ObservabilityLive` and `observabilityLayer(telemetry)` for Effect programs |
 | `@tetral/ts-observability/test-support/recording-telemetry` | Test-only telemetry that keeps records and ended spans in memory |
 | `@tetral/ts-observability/test-support/executable-shutdown` | Test-only executable shutdown driver |
-| `@tetral/ts-observability/test-support/handled-failure-record.json` | The field names of one handled failure record, which the Go and TypeScript library tests both compare their records with |
-| `@tetral/ts-observability/test-support/cause-shaping.json` | Causes and their shaped form, which the Go and TypeScript entries are both tested with |
-| `@tetral/ts-observability/test-support/go-typescript-rules.json` | One row per rule the two libraries once applied differently, with the result both must give |
+| `@tetral/ts-observability/test-support/handled-failure-record.json` | The field names of one handled failure record, which the Go, TypeScript and Rust library tests all compare their records with |
+| `@tetral/ts-observability/test-support/cause-shaping.json` | Causes and their shaped form, which the Go, TypeScript and Rust entries are all tested with |
+| `@tetral/ts-observability/test-support/go-typescript-rules.json` | One row per rule the Go and TypeScript libraries once applied differently, with the result both, and the Rust library, must give |
+| `@tetral/ts-observability/test-support/redaction.json` | One field per row and the field the record then carries, which the TypeScript and Rust field rules are both tested with |
 
 `parseWorkloadResourceConfig` preserves each service's existing required
 environment/version validation and maximum length; it reads only its supplied

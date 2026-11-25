@@ -8164,6 +8164,44 @@
         }
       }
     },
+    "rs-observability": {
+      "source": "internal/rs-observability/observability.json",
+      "events": {
+        "diagnostic.invalid_event": {
+          "audience": "operators",
+          "fields": {
+            "component": "string",
+            "event.original": "string",
+            "reason": "string"
+          },
+          "level": "WARN",
+          "log_type": "app"
+        },
+        "diagnostic.suppressed": {
+          "audience": "operators",
+          "fields": {
+            "component": "string",
+            "error.class": "string",
+            "error.code": "string",
+            "error.message_safe": "string",
+            "event.original": "string",
+            "first_seen": "string",
+            "last_seen": "string",
+            "operation": "string",
+            "operation.id": "string",
+            "phase": "string",
+            "reason": "string",
+            "request.id": "string",
+            "session.id": "string",
+            "suppressed.count": "integer",
+            "thread.id": "string",
+            "workspace.id": "string"
+          },
+          "level": "WARN",
+          "log_type": "app"
+        }
+      }
+    },
     "sandbox": {
       "source": "services/sandbox/observability.json",
       "events": {

@@ -1128,6 +1128,68 @@
         }
       }
     },
+    "rs-observability": {
+      "tetral_diagnostic_dropped_total": {
+        "type": "counter",
+        "audience": "operators",
+        "labels": {}
+      },
+      "tetral_diagnostic_emitted_total": {
+        "type": "counter",
+        "audience": "operators",
+        "labels": {}
+      },
+      "tetral_diagnostic_filtered_total": {
+        "type": "counter",
+        "audience": "operators",
+        "labels": {}
+      },
+      "tetral_diagnostic_limiter_entries": {
+        "type": "gauge",
+        "audience": "operators",
+        "labels": {}
+      },
+      "tetral_diagnostic_queue_records": {
+        "type": "gauge",
+        "audience": "operators",
+        "labels": {}
+      },
+      "tetral_diagnostic_sink_failures_total": {
+        "type": "counter",
+        "audience": "operators",
+        "labels": {}
+      },
+      "tetral_diagnostic_spans_dropped_total": {
+        "type": "counter",
+        "audience": "operators",
+        "labels": {}
+      },
+      "tetral_diagnostic_suppressed_total": {
+        "type": "counter",
+        "audience": "operators",
+        "labels": {}
+      },
+      "tetral_long_operation_duration_seconds": {
+        "type": "histogram",
+        "audience": "operators",
+        "labels": {
+          "operation": "long operations declared in the service's table",
+          "outcome": "ok, error or a declared error code",
+          "service": "service names"
+        },
+        "buckets": "long"
+      },
+      "tetral_operation_duration_seconds": {
+        "type": "histogram",
+        "audience": "operators",
+        "labels": {
+          "operation": "operations declared in the service's table",
+          "outcome": "ok, error or a declared error code",
+          "service": "service names"
+        },
+        "buckets": "request"
+      }
+    },
     "sandbox": {},
     "ts-observability": {
       "cold_start_phase_seconds": {

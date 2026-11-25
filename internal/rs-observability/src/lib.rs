@@ -1,1 +1,34 @@
+#![doc = include_str!("../README.md")]
 
+mod config;
+mod declarations;
+mod failure;
+mod fields;
+mod layer;
+mod metrics;
+mod observe;
+mod record;
+mod sink;
+mod spans;
+mod telemetry;
+mod time;
+
+pub use config::{ConfigError, DIAGNOSTIC_VARIABLES, DiagnosticConfig, Level};
+pub use declarations::{
+    Audience, Buckets, DeclarationError, Declarations, DeclaredLevel, ErrorDeclaration,
+    EventDeclaration, FieldType, LabelValues, LogType, MetricDeclaration, MetricKind,
+    NoCauseSource, OperationDeclaration, SpanDeclaration, UndeclaredPolicy,
+};
+pub use failure::{Cause, NO_CAUSE};
+pub use fields::{FieldValue, redact_fields};
+pub use metrics::{
+    Counter, Gauge, Histogram, LONG_OPERATION_DURATION_BUCKETS, MetricRegistry, MetricSample,
+    REQUEST_DURATION_BUCKETS, render_metrics,
+};
+pub use observe::{
+    CodedError, Observation, current_traceparent, observe, observe_continuing, write_failure,
+};
+pub use record::DiagnosticStats;
+pub use sink::{RecordSink, RecordedLines};
+pub use spans::{SpanExport, Traceparent};
+pub use telemetry::{InstallError, Telemetry, TelemetryOptions};

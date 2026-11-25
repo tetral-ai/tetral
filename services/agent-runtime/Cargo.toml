@@ -19,11 +19,22 @@ publish = false
 
 [workspace.dependencies]
 tetral-runtime-protocol = { path = "crates/protocol" }
+tetral-runtime-testkit = { path = "crates/testkit" }
 
 prost = { version = "=0.14.6", default-features = false, features = ["std", "derive"] }
 tokio = { version = "=1.54.1", default-features = false }
 tonic = { version = "=0.14.9", default-features = false, features = ["codegen", "transport"] }
 tonic-prost = { version = "=0.14.9", default-features = false }
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "=0.33.1", default-features = false, features = ["grpc-tonic", "trace"] }
+opentelemetry-proto = { version = "=0.33.1", default-features = false, features = ["gen-tonic", "trace"] }
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace"] }
+regex = { version = "=1.13.2" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+thiserror = { version = "=2.0.21" }
+tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["std", "registry"] }
 
 [profile.release]
 panic = "unwind"

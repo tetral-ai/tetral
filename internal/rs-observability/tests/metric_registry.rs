@@ -1,0 +1,89 @@
+#![cfg(test)]
+
+mod support;
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use support::{options, recording};
+use tetral_observability::{MetricRegistry, UndeclaredPolicy};
+
+const OBSERVE_TEST_TABLE: &str = r#"{
+  "service": "observe-test",
+  "events": {},
+  "operations": {},
+  "metrics": {
+    "observe_test_rejected_total": {"type": "counter", "audience": "operators", "labels": {"cause": ["capacity"]}},
+    "observe_test_wait_seconds": {"type": "histogram", "audience": "operators", "labels": {"kind": ["lease"], "service": "service names"}, "buckets": [1, 2]}
+  },
+  "spans": {}
+}"#;
+
+fn refused_creations(registry: &MetricRegistry) -> Vec<(&'static str, bool)> {
+    let creations: [(&str, &dyn Fn()); 4] = [
+        ("undeclared name", &|| {
+            registry.counter("observe_test_undeclared_total", "Undeclared.", &["cause"]);
+        }),
+        ("another type", &|| {
+            registry.gauge("observe_test_rejected_total", "Wrong type.", &["cause"]);
+        }),
+        ("other label name", &|| {
+            registry.counter("observe_test_rejected_total", "Wrong label.", &["reason"]);
+        }),
+        ("a missing label", &|| {
+            registry.histogram("observe_test_wait_seconds", "Missing label.", &["kind"]);
+        }),
+    ];
+    creations
+        .into_iter()
+        .map(|(name, create)| (name, catch_unwind(AssertUnwindSafe(create)).is_err()))
+        .collect()
+}
+
+#[test]
+fn the_registry_creates_only_declared_families_with_their_declared_shape() {
+    let (strict, _) = recording(options(
+        "observe-test",
+        OBSERVE_TEST_TABLE,
+        UndeclaredPolicy::Panic,
+    ));
+    let refused = refused_creations(strict.registry());
+    let (lenient, _) = recording(options(
+        "observe-test",
+        OBSERVE_TEST_TABLE,
+        UndeclaredPolicy::Record,
+    ));
+    let registry = lenient.registry();
+    registry
+        .counter("observe_test_undeclared_total", "Undeclared.", &["cause"])
+        .add(1.0, &["capacity"]);
+    let wait = registry.histogram(
+        "observe_test_wait_seconds",
+        "Declared.",
+        &["service", "kind"],
+    );
+    wait.observe(1.5, &["observe-test", "lease"]);
+    wait.observe(1.5, &["observe-test", "renew"]);
+    let want = [
+        "# HELP observe_test_wait_seconds Declared.",
+        "# TYPE observe_test_wait_seconds histogram",
+        r#"observe_test_wait_seconds_bucket{kind="lease",le="1",service="observe-test"} 0"#,
+        r#"observe_test_wait_seconds_bucket{kind="lease",le="2",service="observe-test"} 1"#,
+        r#"observe_test_wait_seconds_bucket{kind="lease",le="+Inf",service="observe-test"} 1"#,
+        r#"observe_test_wait_seconds_count{kind="lease",service="observe-test"} 1"#,
+        r#"observe_test_wait_seconds_sum{kind="lease",service="observe-test"} 1.5"#,
+    ]
+    .join("\n")
+        + "\n";
+    assert_eq!(
+        (refused, registry.text()),
+        (
+            vec![
+                ("undeclared name", true),
+                ("another type", true),
+                ("other label name", true),
+                ("a missing label", true),
+            ],
+            want
+        )
+    );
+}
