@@ -286,7 +286,10 @@ scripts, workflows, Runtime Dockerfile and runner for it. Outside Fast the
 group's last command is `scripts/run-runtime-image-smoke.sh`: it builds the
 image from `services/agent-runtime/Dockerfile` for `linux/amd64`, checks its
 entry and user and starts one container with no setting, so the group
-declares the dependency `docker`.
+declares the dependency `docker`. The image's build shares only cargo's
+downloads between builds, never compiled output, so no binary of another
+checkout can enter the image; `TestRuntimeImageBuildSharesOnlyTheCargoDownloads`
+reads the Dockerfile for it.
 
 On the 12-CPU workstation above, the group took 83 seconds with an empty
 cargo cache, of which the Rust commands and the image took 25, against 59

@@ -6,7 +6,6 @@ COPY services/agent-runtime/crates ./crates
 COPY internal/rs-observability /app/internal/rs-observability
 COPY internal/ts-observability/src/fields.json /app/internal/ts-observability/src/fields.json
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/app/services/agent-runtime/target \
     cargo build --locked --release --bin tetral-agent-runtime \
     && install -D -m 0755 target/release/tetral-agent-runtime /out/tetral-agent-runtime
 
