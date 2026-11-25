@@ -1,16 +1,7 @@
-.PHONY: build build-sandbox-helper install-sandbox-helper test-runner test test-affected test-full lint vulncheck integration-test run run-api run-bridge-api run-job-runner run-sandbox run-git-proxy run-cleanup run-event-stream run-computer-hub
-
-SANDBOX_HELPER_OUT ?= bin/sandbox
-SANDBOX_HELPER_INSTALL_PATH ?= /usr/local/bin/sandbox
+.PHONY: build test-runner test test-affected test-full lint vulncheck integration-test run run-api run-bridge-api run-job-runner run-git-proxy run-cleanup run-event-stream run-computer-hub
 
 build:
 	go build ./...
-
-build-sandbox-helper:
-	CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o $(SANDBOX_HELPER_OUT) ./internal/sandbox/helper/cmd/sandbox
-
-install-sandbox-helper: build-sandbox-helper
-	install -D -m 0755 $(SANDBOX_HELPER_OUT) $(DESTDIR)$(SANDBOX_HELPER_INSTALL_PATH)
 
 # The runner is built first and run as the recipe's own command, so the
 # SIGTERM that make passes on reaches it; go run does not pass it on.
@@ -33,14 +24,10 @@ lint:
 	golangci-lint run ./...
 	cd services/agent-runtime && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
 
-# vulncheck is the full symbol-level vulnerability gate. It needs roughly
-# 24 GiB of free memory (the sandbox service's kubernetes/AWS import closure
-# dominates the analysis), so CI runs a split instead: symbol-level per tree
-# except the sandbox closure, which a module-level scan covers as a
-# detection superset. A module-level CI finding is triaged by running this
-# target locally for the reachability verdict; prefer fixing by bumping the
-# dependency. The scanner binary is run directly because go tool exits 0
-# when the tool it runs dies of a signal, which would pass a killed scan.
+# vulncheck is the full symbol-level vulnerability gate; CI runs the same scan
+# one package tree per process. The scanner binary is run directly because go
+# tool exits 0 when the tool it runs dies of a signal, which would pass a
+# killed scan.
 vulncheck:
 	"$$(go tool -n govulncheck)" ./...
 	python3 scripts/check-envoy-secret-helper.py
@@ -56,9 +43,6 @@ run-bridge-api:
 
 run-job-runner:
 	go run ./services/job-runner/cmd/job-runner
-
-run-sandbox:
-	go run ./services/sandbox/cmd/tetral-sandbox
 
 run-git-proxy:
 	go run ./services/git-proxy/cmd/git-proxy

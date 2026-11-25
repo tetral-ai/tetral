@@ -59,7 +59,7 @@ func VerifyBaseInventory(root string) error {
 		return err
 	}
 	actual := map[string]DockerBase{}
-	for _, path := range []string{"Dockerfile", "Dockerfile.sandbox", "services/gateway/Dockerfile", "services/agent-runtime/Dockerfile"} {
+	for _, path := range []string{"Dockerfile", "services/gateway/Dockerfile", "services/agent-runtime/Dockerfile"} {
 		bases, err := parseDockerfileBases(filepath.Join(root, path), path)
 		if err != nil {
 			return err

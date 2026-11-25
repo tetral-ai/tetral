@@ -198,19 +198,9 @@
       "dependencies": ["postgresql", "minio", "nats", "bun-workspaces"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLAbnormalContentRetentionCold",
-      "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
       "package": "github.com/tetral-ai/tetral/integration",
       "name": "TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces",
       "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/job-runner",
-      "name": "TestPostgreSQLInstalledJobRunnerDeletesOutputCaptureCustody",
-      "dependencies": ["postgresql"]
     },
     {
       "package": "github.com/tetral-ai/tetral/services/job-runner",
@@ -263,21 +253,6 @@
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLMemoryProjectionMissingReceiptKeepsBoundScopeError",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLMemoryProjectionReceiptBindingRace",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLReplicaSandboxProcessTakeover",
-      "dependencies": ["postgresql"]
-    },
-    {
       "package": "github.com/tetral-ai/tetral/integration",
       "name": "TestPostgreSQLReplicaPlacementPromotionRaces",
       "dependencies": ["postgresql"]
@@ -304,21 +279,6 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLBackgroundReceiptBindingCut",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLMemoryReceiptBindingCut",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLBackgroundReceiptConsumersBindingRace",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
       "name": "TestPostgreSQLRuntimeHandoffDiagnosticsReachProcessSink",
       "dependencies": ["postgresql"]
     },
@@ -330,11 +290,6 @@
     {
       "package": "github.com/tetral-ai/tetral/services/bridge",
       "name": "TestPostgreSQLRuntimeProcessReportDeadlineFencesPromotion",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLRuntimeHandoffPreservesSandboxExecutionCustody",
       "dependencies": ["postgresql"]
     },
     {
@@ -356,11 +311,6 @@
       "package": "github.com/tetral-ai/tetral/integration",
       "name": "TestPostgreSQLTransportDisconnectRecovery",
       "dependencies": ["postgresql", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLReplicaSandboxTakeover",
-      "dependencies": ["postgresql"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
@@ -529,14 +479,6 @@
       "profiles": ["affected", "full"],
       "dependencies": ["bun-workspaces"],
       "paths": ["deploy/**", "services/*/k8s/**", "integration/envoy-gateway-secret-helper/**"]
-    },
-    {
-      "id": "sandbox-image",
-      "owner": "services/sandbox",
-      "kind": "sandbox-image",
-      "profiles": ["affected", "full"],
-      "dependencies": ["docker"],
-      "paths": ["Dockerfile.sandbox", "services/sandbox/**", "internal/sandbox/**", "scripts/run-sandbox-local-image-smoke.sh", "scripts/run-helper-privilege-container.sh"]
     },
     {
       "id": "security",

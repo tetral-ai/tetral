@@ -85,7 +85,6 @@
         "TestBehaviourCases": 73801,
         "TestCallWaitsForPreparationAndRunsOnThePreparedReport": 2691,
         "TestCallsOutsideTheCapabilityAreNotSent": 2374,
-        "TestCleanupExpiredSandboxToolAppendsNarrowResultToOriginalAssistantContext": 437,
         "TestCloudCallsShareOneRequest": 1766,
         "TestComputerHubProcessesKeepAConnectionThroughAKilledPod": 14193,
         "TestComputerHubSeparatesConnectionKeysFromWorkspaceCredentials": 2742,
@@ -172,8 +171,6 @@
         "TestPostgreSQLReplicaPublicControlPlane": 5746,
         "TestPostgreSQLReplicaQueueMaintenanceCancellation": 926,
         "TestPostgreSQLReplicaQueueReceipts": 1141,
-        "TestPostgreSQLReplicaSandboxProcessTakeover": 6987,
-        "TestPostgreSQLReplicaSandboxTakeover": 7526,
         "TestPostgreSQLRuntimeDeliveryStoreBuildsTaskNotificationFromBackgroundTask": 372,
         "TestPostgreSQLRuntimeDeliveryStoreCleanupSessionFinalizesWhenRuntimePodProvenGone": 447,
         "TestPostgreSQLRuntimeDeliveryStoreCleanupSessionIgnoresPreIdleUnprocessedInputByStreamFence": 416,
@@ -210,7 +207,6 @@
         "TestPostgreSQLThreadInterruptBarrierRejectsInternalToolRepair": 222,
         "TestPostgreSQLThreadInterruptBarrierRejectsLateMessageCommit": 257,
         "TestPostgreSQLThreadInterruptBarrierRejectsSuccessorStartAndChildLifecycle": 234,
-        "TestPostgreSQLToolSettlementAndInterruptBirthConvergeBothWinnerOrders": 896,
         "TestPostgreSQLTransportCommittedResponseLoss": 4687,
         "TestPostgreSQLTransportDisconnectRecovery": 1744,
         "TestPublicEdgeAuthenticatesSanitizesAndRoutesPublicRequests": 25,
@@ -233,12 +229,10 @@
         "TestScenarioReportsStoreOnceAndSettleOnce": 14967,
         "TestSeparatedServiceWorkloadAuthentication": 1106,
         "TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM": 128694,
-        "TestSessionDeleteCleanupCompletesAfterConsumedAttachmentGC": 286,
         "TestSessionDriveRoutesAnswerTheirTable": 2431,
         "TestSkillUploadAgentReferenceLifecycleEndToEnd": 697,
         "TestSlowReportUploadsAreBoundByProgress": 38886,
         "TestStartingStreamSendsItsDrivesBeforeItsInstructions": 1479,
-        "TestSubagentOutputCaptureObserverStopsAtQueryBoundary": 2,
         "TestTerminalInputSettlementRestoresIdleCleanup": 8848,
         "TestTheComputerPhaseEndsAConnectionNeverReadyAndKeepsARenewedOne": 1173,
         "TestTheComputerPhaseEndsARunningCommandOnce": 1641,
@@ -412,7 +406,6 @@
         "TestCreateSessionRejectsResourceFieldsOutsideSelectedTypeBeforeService": 7,
         "TestCreateSessionRequiresExplicitVaultIDsBeforeService": 6,
         "TestCreateSessionResponseIncludesNullDeploymentID": 2,
-        "TestCreateSessionSandboxFailureReturnsSafeAPIErrorWithRequestID": 3,
         "TestCreateVaultValid": 334,
         "TestCredentialArchiveMissingCredentialIsNotFound": 378,
         "TestCredentialCreateStrictBodyAndConflict": 368,
@@ -422,8 +415,6 @@
         "TestCredentialUpdateRejectsImmutableArchivedAndDisplayNameThroughHTTP": 494,
         "TestCredentialUpdateRotatesMutableAuthFieldsWithoutTypeThroughHTTP": 443,
         "TestDeleteCredential": 441,
-        "TestDeleteEnvironmentRejectsDurableSessionReferences": 440,
-        "TestDeleteEnvironmentRejectsReferencedEnvironment": 410,
         "TestDeleteEnvironmentReturnsDeletedObject": 371,
         "TestDeleteVault": 445,
         "TestDriveChangeStreamEndsOnHeartbeatWriteFailure": 239,
@@ -589,7 +580,6 @@
         "TestSessionEventPackageDependencyBoundaries": 1,
         "TestSessionHTTPCompatibilityPinsToolFamilyAndRejectsPreLawAgent": 383,
         "TestSessionIntegrationAcceptsDocumentedCommitCheckoutSHA": 243,
-        "TestSessionIntegrationAdmittedSessionRemainsPublicBeforeSandboxUse": 322,
         "TestSessionIntegrationArchiveDeleteRunningSessionUsesPublicConflictEnvelope": 529,
         "TestSessionIntegrationArchivedSessionRejectsResourceMutations": 290,
         "TestSessionIntegrationCreateListResourcePathUsesServiceStoreAndFiles": 321,
@@ -689,7 +679,6 @@
         "TestWriteErrorNotFound": 0,
         "TestWriteErrorNotImplemented": 0,
         "TestWriteErrorRequestTooLarge": 0,
-        "TestWriteErrorSandboxFailuresUseSafePublicEnvelope": 3,
         "TestWriteErrorSessionEventRequestTooLarge": 0,
         "TestWriteErrorSkillQuotaErrorsMapByKind": 1,
         "TestWriteErrorUnknown": 0,
@@ -779,86 +768,6 @@
     "github.com/tetral-ai/tetral/internal/runtimecontrol/resultnotify": {
       "elapsed_ms": 990,
       "overhead_ms": 963
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox": {
-      "elapsed_ms": 6874,
-      "overhead_ms": 1076
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/driver": {
-      "elapsed_ms": 22416,
-      "overhead_ms": 4000
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper": {
-      "elapsed_ms": 7301,
-      "overhead_ms": 320
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/cmd/sandbox": {
-      "elapsed_ms": 0,
-      "overhead_ms": 127
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/bound": {
-      "elapsed_ms": 1464,
-      "overhead_ms": 255
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/capture": {
-      "elapsed_ms": 880,
-      "overhead_ms": 421
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/cli": {
-      "elapsed_ms": 15686,
-      "overhead_ms": 716
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/execute": {
-      "elapsed_ms": 0,
-      "overhead_ms": 75
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/filetool": {
-      "elapsed_ms": 4351,
-      "overhead_ms": 590
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/health": {
-      "elapsed_ms": 1064,
-      "overhead_ms": 301
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/media": {
-      "elapsed_ms": 1027,
-      "overhead_ms": 614
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/patch": {
-      "elapsed_ms": 2145,
-      "overhead_ms": 271
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/pathsafe": {
-      "elapsed_ms": 876,
-      "overhead_ms": 235
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/runtimepath": {
-      "elapsed_ms": 0,
-      "overhead_ms": 40
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/search": {
-      "elapsed_ms": 2663,
-      "overhead_ms": 281
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/task": {
-      "elapsed_ms": 42357,
-      "overhead_ms": 477
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/internal/testfixture": {
-      "elapsed_ms": 0,
-      "overhead_ms": 46
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/helper/protocol": {
-      "elapsed_ms": 1114,
-      "overhead_ms": 245
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/release": {
-      "elapsed_ms": 0,
-      "overhead_ms": 190
-    },
-    "github.com/tetral-ai/tetral/internal/sandbox/runtimeidentity": {
-      "elapsed_ms": 0,
-      "overhead_ms": 42
     },
     "github.com/tetral-ai/tetral/internal/schemaidentity": {
       "elapsed_ms": 0,
@@ -1018,7 +927,6 @@
         "TestBridgeAPIServerMapsInputSettlementScopeSupersessionToTypedStale": 1474,
         "TestBridgeAPIServerReturnsClosedStaleResultsForSupersededCloseouts": 239,
         "TestBridgeAttachmentResolveTransportCarriesContractSizedPayloads": 282,
-        "TestBridgeBackgroundTaskProcessTerminalStatusFactsRemainDistinct": 0,
         "TestBridgeContentLimitsMatchCanonicalProviderPolicy": 0,
         "TestBridgeLifecycleConfigFitsPodApplicationAllocation": 0,
         "TestBridgeLifecyclePolicyConfiguration": 0,
@@ -1055,7 +963,6 @@
         "TestManifestServerSetIsSubsetOfColdToolPolicyMCPToolsets": 185,
         "TestModelContentDeclarationDigestPreservesSuppliedIdentity": 1,
         "TestPendingFileAttachmentQueryUsesMediaBoundedCommittedCustodyLookups": 1308,
-        "TestPostgreSQLAbnormalContentRetentionCold": 4150,
         "TestPostgreSQLActorEffectsRejectExecutableCapabilitySubstitution": 1020,
         "TestPostgreSQLActorEffectsUseExecutableRouteGate": 837,
         "TestPostgreSQLAdmitApprovalReviewInputRejectsInterruptFirstWithoutCustody": 298,
@@ -1065,31 +972,9 @@
         "TestPostgreSQLAssistantReasoningBudgetIsChargedAtAdmission": 4379,
         "TestPostgreSQLAtomicSubagentCreationCommitsAndReplaysWholeInitialLineage": 294,
         "TestPostgreSQLAtomicSubagentCreationRollsBackEveryOwnedFact": 313,
-        "TestPostgreSQLBackgroundReceiptBindingCut": 5706,
-        "TestPostgreSQLBackgroundReceiptConsumersBindingRace": 13575,
-        "TestPostgreSQLBridgeAPIStoreAcceptAndAwaitSandboxExecutionByDurableTarget": 367,
-        "TestPostgreSQLBridgeAPIStoreAcceptSandboxExecutionCommitsBeforeIndependentWait": 335,
-        "TestPostgreSQLBridgeAPIStoreAcceptSandboxExecutionEnforcesDurablePermission": 1769,
-        "TestPostgreSQLBridgeAPIStoreAcceptSandboxExecutionRejectsNewWorkAfterReleaseFence": 250,
-        "TestPostgreSQLBridgeAPIStoreAcceptSandboxExecutionRejectsSettledToolUse": 244,
-        "TestPostgreSQLBridgeAPIStoreAcceptSandboxExecutionReplayIsIdentityFenced": 268,
-        "TestPostgreSQLBridgeAPIStoreAcceptSandboxExecutionReplayUsesDurableIdentityFence": 251,
         "TestPostgreSQLBridgeAPIStoreApplyPatchInputSplitRoundTrips": 323,
         "TestPostgreSQLBridgeAPIStoreAttachmentResolversClassifyStaleScopeAsInvalidArgument": 706,
         "TestPostgreSQLBridgeAPIStoreAuthorizesOnlyExecutableWebRoute": 216,
-        "TestPostgreSQLBridgeAPIStoreAwaitSandboxExecutionBoundedIdleLoad": 25923,
-        "TestPostgreSQLBridgeAPIStoreAwaitSandboxExecutionCommitBetweenReadAndWait": 395,
-        "TestPostgreSQLBridgeAPIStoreAwaitSandboxExecutionCommitDuringInitialRead": 332,
-        "TestPostgreSQLBridgeAPIStoreAwaitSandboxExecutionFanOutAcrossAndWithinBridgeInstances": 927,
-        "TestPostgreSQLBridgeAPIStoreAwaitSandboxExecutionIgnoresUnrelatedAndMalformedHints": 647,
-        "TestPostgreSQLBridgeAPIStoreAwaitSandboxExecutionMissedNotificationRecoversOnRejoin": 1836,
-        "TestPostgreSQLBridgeAPIStoreAwaitSandboxExecutionReconnectTriggersCatchUp": 1978,
-        "TestPostgreSQLBridgeAPIStoreAwaitSandboxExecutionRejectsInvalidResultDespiteHint": 351,
-        "TestPostgreSQLBridgeAPIStoreAwaitSandboxExecutionRepeatedCyclesVerifyDurably": 483,
-        "TestPostgreSQLBridgeAPIStoreAwaitSandboxExecutionWakesOnResultNotification": 451,
-        "TestPostgreSQLBridgeAPIStoreAwaitSandboxExecutionWithMinimumConnectionPool": 324,
-        "TestPostgreSQLBridgeAPIStoreBackgroundCommandsRejectUnrelatedSameThreadAuthority": 248,
-        "TestPostgreSQLBridgeAPIStoreCancelCommandKeepsAnIndependentReceipt": 304,
         "TestPostgreSQLBridgeAPIStoreCommitInputsFencesRuntimeInboxBinding": 242,
         "TestPostgreSQLBridgeAPIStoreCommitInputsKeepsTextAndAttachmentFromOneInput": 300,
         "TestPostgreSQLBridgeAPIStoreCommitInputsProjectsAcceptedMessage": 330,
@@ -1133,9 +1018,6 @@
         "TestPostgreSQLBridgeAPIStoreMcpManifestChangedUsesSessionRuntimeAgentConfig": 210,
         "TestPostgreSQLBridgeAPIStoreMcpManifestCommitAndAckLossReplayKeepOneQueueGeneration": 295,
         "TestPostgreSQLBridgeAPIStoreMemoryInputsRoundTripThroughWriteAndLoadContext": 409,
-        "TestPostgreSQLBridgeAPIStoreReadCommandResultRejectsReceiptWithoutTask": 183,
-        "TestPostgreSQLBridgeAPIStoreReadCommandResultReplaysConsumedTerminalReceipt": 246,
-        "TestPostgreSQLBridgeAPIStoreReadCommandResultSurvivesConsumptionWhileWaiting": 290,
         "TestPostgreSQLBridgeAPIStoreReadsBoundedOffsetFileAttachmentChunks": 229,
         "TestPostgreSQLBridgeAPIStoreReconcileTransientAttachmentsDeletesExpiredAndConsumedAfterStateCommit": 207,
         "TestPostgreSQLBridgeAPIStoreReconcileTransientAttachmentsRetriesDeleteFailures": 198,
@@ -1160,14 +1042,11 @@
         "TestPostgreSQLBridgeAPIStoreRunMemorySkipsRefreshForValidationErrors": 2867,
         "TestPostgreSQLBridgeAPIStoreRunMemoryUsesDeclaredRouteWithoutToolNameAllowlist": 277,
         "TestPostgreSQLBridgeAPIStoreRunMemoryUsesDurableInputAndReplays": 304,
-        "TestPostgreSQLBridgeAPIStoreRunMemoryWaitsForDurableSandboxProjection": 405,
-        "TestPostgreSQLBridgeAPIStoreSendCommandInputReplayReusesWriteSequence": 276,
         "TestPostgreSQLBridgeAPIStoreStoredETagDuplicatePathsRestoreReadyAndEnqueue": 341,
         "TestPostgreSQLBridgeAPIStoreTaskNotificationRejectsEveryRuntimeScopeMismatch": 254,
         "TestPostgreSQLBridgeAPIStoreTaskNotificationStaleSettlementHasStableEvidence": 244,
         "TestPostgreSQLBridgeAdmissionPhaseDeadlineRollsBack": 3557,
         "TestPostgreSQLBridgeCompactionRoleCommitsCheckpointAndConsumesPrefix": 2890,
-        "TestPostgreSQLBridgeConfiguredWaitAndCallerCancellation": 444,
         "TestPostgreSQLBridgeFileAttachmentScopeCannotBypassHotColdOrBlobBoundaries": 296,
         "TestPostgreSQLBridgeRejectsNonDurableToolErrorBeforeMutation": 293,
         "TestPostgreSQLBridgeToolRelationWritersDeriveOneFact": 2995,
@@ -1190,9 +1069,6 @@
         "TestPostgreSQLDeclaredChildControlOwnsExactTargetActionAndExpansion": 290,
         "TestPostgreSQLDeliverInterAgentMailIsAtomicAcrossGeneratedGRPCAndConcurrentReplay": 336,
         "TestPostgreSQLDeliverInterAgentMailQueueFailureRollsBackAllMailState": 347,
-        "TestPostgreSQLDurableToolCancellationKeepsInternalErrorOutOfConversation": 611,
-        "TestPostgreSQLDurableToolCompletionStoresOnlyFinalProviderVisibleText": 562,
-        "TestPostgreSQLDurableToolErrorSettlesIntoNarrowColdContext": 581,
         "TestPostgreSQLFeedPositionsFollowTheSessionFence": 1231,
         "TestPostgreSQLInputCommitAndRuntimeTerminationSerializeAtSessionBoundary": 749,
         "TestPostgreSQLInternalToolRepairReasoningPrefix": 6840,
@@ -1209,9 +1085,6 @@
         "TestPostgreSQLMCPUncertaintySettlesWithoutResultAlias": 255,
         "TestPostgreSQLMarkChildThreadActiveUsesRuntimeDeclaredTarget": 274,
         "TestPostgreSQLMemoryEffectRequiresExactExecutableRoute": 438,
-        "TestPostgreSQLMemoryProjectionMissingReceiptKeepsBoundScopeError": 525,
-        "TestPostgreSQLMemoryProjectionReceiptBindingRace": 5619,
-        "TestPostgreSQLMemoryReceiptBindingCut": 543,
         "TestPostgreSQLMultiToolOutOfOrderSettlementContext": 436,
         "TestPostgreSQLNoncontiguousAssistantPartsFailContextReads": 1098,
         "TestPostgreSQLPodLostPrefixEligibilityFollowsToolRelation": 901,
@@ -1226,7 +1099,6 @@
         "TestPostgreSQLRuntimeHandoffCheckpoint": 1347,
         "TestPostgreSQLRuntimeHandoffDiagnosticsReachProcessSink": 313,
         "TestPostgreSQLRuntimeHandoffOrdinaryInputCustody": 1109,
-        "TestPostgreSQLRuntimeHandoffPreservesSandboxExecutionCustody": 2222,
         "TestPostgreSQLRuntimeHandoffResponseLossReplacementReplay": 255,
         "TestPostgreSQLRuntimeProcessLifecycleAndLivenessCommitTogether": 204,
         "TestPostgreSQLRuntimeProcessLiveness": 286,
@@ -1241,7 +1113,6 @@
         "TestPostgreSQLRuntimeTerminationRejectsAbsentResidencyRowAtomically": 310,
         "TestPostgreSQLRuntimeUnchangedReportCommitsPastHeldMutationFence": 341,
         "TestPostgreSQLRuntimeUnseenRegistrationCrossesPromotion": 1408,
-        "TestPostgreSQLSandboxEffectRejectsExecutableCapabilitySubstitution": 1267,
         "TestPostgreSQLSandboxEntrypointsTreatAnsweredToolUseAsSettled": 3259,
         "TestPostgreSQLSubagentPrefixExcludesSourceAssistantBeforeAndAfterRequestEnd": 863,
         "TestPostgreSQLTargetedInterruptCancelsOnlyItsReviewerCustody": 286,
@@ -1279,7 +1150,6 @@
         "TestRuntimeDurableContextChannelFailsWhenEitherEndpointUsesNarrowFuse": 395,
         "TestRuntimePodChildInterruptRPCsCrossAuthorizedGRPCSurface": 6,
         "TestRuntimeToolProjectionEnforcesCanonicalExecutionInputBound": 1170,
-        "TestSandboxSettlementAndBridgeConsumptionConvergeUnderSessionLockRace": 349,
         "TestSessionStatusFollowsEveryThread": 1705,
         "TestSessionStatusOfAMainThreadOnly": 745,
         "TestStableReasoningBudgetCountsJSONStringifyMetadata": 8,
@@ -1359,7 +1229,6 @@
         "TestBindingReleaseLeavesAcceptedMessages": 1113,
         "TestDecodeRuntimeInputJobAcceptsEventlessAgentMail": 0,
         "TestDriveSyncReportsWaitForTheNextRuntime": 1251,
-        "TestHasOpenSessionSandboxQueueJobsUsesOnlyOpenStatusesInTheTargetSession": 223,
         "TestIdleCleanupHandsBackMachineMessages": 4284,
         "TestIdleCleanupTheRuntimeAcceptsLeavesDeliveredAgentMail": 1014,
         "TestInitialMCPManifestListUsesFreshRPCOnlyDeadline": 214,
@@ -1427,7 +1296,6 @@
         "TestPodLossPreservesFinishedMainTurnWhileChildRuns": 2533,
         "TestPostgreSQLCompletionMailFinalizationRechecksTerminalRecipientFences": 1669,
         "TestPostgreSQLCompletionMailWakeAcceptsEveryStaleRecipientArm": 1093,
-        "TestPostgreSQLInstalledJobRunnerDeletesOutputCaptureCustody": 6058,
         "TestPostgreSQLInstalledJobRunnerPodLossRecordsTerminalUsage": 2847,
         "TestPostgreSQLInterruptFinalizerLosingLeaseAfterReclaimWritesNothing": 280,
         "TestPostgreSQLInterruptLeaseLossAfterReplayStopsBeforePreparationAndSend": 291,
@@ -1553,11 +1421,7 @@
         "TestRuntimeRecoveryRevalidatesReclaimedLeaseBeforeBindingAndRuntime": 321,
         "TestRuntimeRepairOpenRequestDetectionScopesEndsToTheirThread": 271,
         "TestRuntimeTaskNotificationPayloadAcceptsSandboxFailureEnvelope": 1,
-        "TestSessionDeleteCleanupDrainsUnadoptedOutputCaptureBeforeRemovingReceipt": 248,
-        "TestSessionDeleteCleanupFinalAttemptDoesNotCreateReleaseSuccessor": 243,
         "TestSessionDeleteCleanupReleasesOnlyUnsharedAttachmentBytes": 941,
-        "TestSessionDeleteCleanupRetainsUnresolvedHandleCreation": 245,
-        "TestSessionDeleteCleanupSupersedesFailedDisplacedSandboxRelease": 250,
         "TestTheCommandsRunnerListsMCPToolsBeforeASessionsFirstInput": 251
       }
     },
@@ -1580,18 +1444,6 @@
     "github.com/tetral-ai/tetral/services/queue/gen/tetral/queue/v1": {
       "elapsed_ms": 0,
       "overhead_ms": 152
-    },
-    "github.com/tetral-ai/tetral/services/sandbox": {
-      "elapsed_ms": 91522,
-      "overhead_ms": 5453
-    },
-    "github.com/tetral-ai/tetral/services/sandbox/cmd/tetral-sandbox": {
-      "elapsed_ms": 8754,
-      "overhead_ms": 4725
-    },
-    "github.com/tetral-ai/tetral/services/sandbox/internal/resourceprojection": {
-      "elapsed_ms": 1014,
-      "overhead_ms": 2917
     },
     "github.com/tetral-ai/tetral/services/web-connector": {
       "elapsed_ms": 6500,

@@ -424,7 +424,7 @@ func separatedServiceContractChange(paths []string) bool {
 			"internal/runtimeconfig", "internal/mcpmanifest", "internal/runtimecontrol",
 			"internal/schemaidentity",
 			"internal/internalgrpc", "internal/transportsecurity", "internal/dbconnect", "internal/blob", "internal/ts-dbconnect",
-			"services/queue", "services/sandbox", "internal/kubernetes",
+			"services/queue", "internal/kubernetes",
 			"deploy/istio",
 			"services/bridge", "services/job-runner",
 			"services/web-connector",

@@ -21,7 +21,6 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/ \
       ./services/computer-hub/cmd/tetral-computer-hub \
       ./services/git-proxy/cmd/git-proxy \
       ./services/queue/cmd/tetral-queue \
-      ./services/sandbox/cmd/tetral-sandbox \
       ./services/web-connector/cmd/web-connector
 
 # Static binaries need no distribution: this base carries CA certificates for

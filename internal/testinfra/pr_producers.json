@@ -12,7 +12,6 @@
     "gateway",
     "protocol",
     "deployment",
-    "sandbox-image",
     "security"
   ],
   "go_shards": [

@@ -49,7 +49,6 @@ func TestInventoryMapsRepresentativeOwnersAndCrossBoundaryRelations(t *testing.T
 		"services/gateway/packages/schema/src/verify.ts": {"gateway", "repository"},
 		"proto/tetral/bridge/v1/bridge.proto":            {"gateway", "protocol", "runtime"},
 		"deploy/helm/tetral/Chart.yaml":                  {"deployment"},
-		"Dockerfile.sandbox":                             {"sandbox-image"},
 		"cli/Cargo.lock":                                 {},
 		"cli/crates/protocol/src/lib.rs":                 {},
 		"cli/README.md":                                  {},
@@ -95,7 +94,6 @@ func TestCLIChangesSelectNoEngineGroup(t *testing.T) {
 		want  []string
 	}{
 		{[]string{"cli/README.md", "cli/crates/protocol/src/lib.rs"}, nil},
-		{[]string{"cli/Cargo.lock", "Dockerfile.sandbox"}, []string{"sandbox-image"}},
 	} {
 		revision := Revision{ChangedPaths: test.paths}
 		selections, err := affectedSelections(t.Context(), repositoryRootForTest(t), inventory, &revision)

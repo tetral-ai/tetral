@@ -455,7 +455,7 @@ func validCandidate(t *testing.T) CandidateManifest {
 	t.Helper()
 	version := mustVersion(t, "v0.1.0-alpha.1")
 	images := map[string]ImageIdentity{}
-	for _, name := range []string{"tetral", "gateway", "agent-runtime", "sandbox"} {
+	for _, name := range []string{"tetral", "gateway", "agent-runtime"} {
 		images[name] = ImageIdentity{
 			Repository: "ghcr.io/tetral-ai/" + name, TopLevelDigest: testDigest(name + "-top"),
 			TopLevelMedia: OCIManifestMediaType, ChildDigest: testDigest(name + "-child"),

@@ -182,7 +182,7 @@ jobs:
             ./scripts/release-oci-record.sh fetch reservation "$RELEASE_METADATA_REPOSITORY@$reservation_digest" reservation.json >/dev/null
             test "$(jq -r .version.git reservation.json)" = "$VERSION"
             test "$(jq -r .source_commit reservation.json)" = "$SOURCE_COMMIT"
-            for image in tetral gateway agent-runtime sandbox; do
+            for image in tetral gateway agent-runtime; do
               expected="$(jq -r --arg image "$image" '.images[$image].top_level_digest' candidate.json)"
               actual="$(oras manifest fetch --format go-template --template '{{ .digest }}' "ghcr.io/tetral-ai/$image:candidate-$ARTIFACT_VERSION-$image")"
               test "$actual" = "$expected"
@@ -249,8 +249,6 @@ jobs:
             dockerfile: services/gateway/Dockerfile
           - image: agent-runtime
             dockerfile: services/agent-runtime/Dockerfile
-          - image: sandbox
-            dockerfile: Dockerfile.sandbox
     steps:
       - name: Check out exact candidate source
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
@@ -562,7 +560,7 @@ jobs:
               exit 1
             fi
           done
-          for image in tetral gateway agent-runtime sandbox; do
+          for image in tetral gateway agent-runtime; do
             ! oras manifest fetch "ghcr.io/tetral-ai/$image:$ARTIFACT_VERSION" >/dev/null 2>&1 || { echo "final image reference already exists" >&2; exit 1; }
           done
           ! oras manifest fetch "ghcr.io/tetral-ai/charts/tetral:$ARTIFACT_VERSION" >/dev/null 2>&1 || { echo "final Chart reference already exists" >&2; exit 1; }
@@ -636,7 +634,7 @@ jobs:
           fi
 
           : > deletion-set.txt
-          for image in tetral gateway agent-runtime sandbox; do
+          for image in tetral gateway agent-runtime; do
             digest="$(jq -r --arg image "$image" '.images[$image].top_level_digest' candidate.json)"
             if docker buildx imagetools inspect "ghcr.io/tetral-ai/$image:$VERSION" >/dev/null 2>&1; then
               echo "candidate has a final image reference" >&2
@@ -672,7 +670,7 @@ jobs:
           for later in rehearsal authorization; do
             ! oras manifest fetch "$RELEASE_METADATA_REPOSITORY:$later-$VERSION" >/dev/null 2>&1 || { echo "candidate state changed before cleanup" >&2; exit 1; }
           done
-          for image in tetral gateway agent-runtime sandbox; do
+          for image in tetral gateway agent-runtime; do
             ! docker buildx imagetools inspect "ghcr.io/tetral-ai/$image:$VERSION" >/dev/null 2>&1 || { echo "final image appeared before cleanup" >&2; exit 1; }
             digest="$(jq -r --arg image "$image" '.images[$image].top_level_digest' candidate.json)"
             ./scripts/release-require-exclusive-tag.sh "ghcr.io/tetral-ai/$image" "$digest" "candidate-$VERSION-$image"

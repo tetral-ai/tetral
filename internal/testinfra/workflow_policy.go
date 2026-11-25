@@ -248,24 +248,6 @@ func goPositionals(arguments []string) []int {
 	return positionals
 }
 
-// goFlagValue reads a flag's value as Go's flag package does: -name value,
-// --name value, -name=value or --name=value.
-func goFlagValue(arguments []string, name string) (string, bool) {
-	for index, argument := range arguments {
-		flag := strings.TrimPrefix(strings.TrimPrefix(argument, "-"), "-")
-		if flag == argument {
-			continue
-		}
-		if value, found := strings.CutPrefix(flag, name+"="); found {
-			return value, true
-		}
-		if flag == name && index+1 < len(arguments) {
-			return arguments[index+1], true
-		}
-	}
-	return "", false
-}
-
 func mergeGateDownloadsAllRunAttempts(job *workflowYAMLNode) bool {
 	for _, step := range sequenceNodes(mappingValue(job, "steps")) {
 		if !strings.HasPrefix(scalar(mappingValue(step, "uses")), "actions/download-artifact@") {

@@ -9,7 +9,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 images='{}'
-for image in tetral gateway agent-runtime sandbox; do
+for image in tetral gateway agent-runtime; do
   if digest="$(oras manifest fetch --format go-template --template '{{ .digest }}' "ghcr.io/tetral-ai/$image:$version" 2>/dev/null)"; then
     images="$(jq -c --arg name "$image" --arg digest "$digest" '. + {($name):$digest}' <<<"$images")"
   fi

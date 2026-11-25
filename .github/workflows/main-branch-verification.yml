@@ -114,14 +114,6 @@ jobs:
             needs_rust: 'false'
             needs_helm: 'true'
             needs_lint: 'false'
-          - name: Sandbox Image
-            group: sandbox-image
-            producer: sandbox-image
-            needs_bun: 'false'
-            needs_buf: 'false'
-            needs_rust: 'false'
-            needs_helm: 'false'
-            needs_lint: 'false'
           - name: Dependency Security
             group: security
             producer: security

@@ -53,7 +53,7 @@ fi
 
 # Initial discovery rejected conflicting targets. Reuse matching targets and
 # publish only missing ones; the final read verifies the actual remote results.
-for image in tetral gateway agent-runtime sandbox; do
+for image in tetral gateway agent-runtime; do
   if [[ -z "$(jq -r --arg image "$image" '.final.images[$image] // empty' "$work/facts.json")" ]]; then
     digest="$(jq -r --arg image "$image" '.images[$image].top_level_digest' "$work/candidate.json")"
     docker buildx imagetools create --tag "ghcr.io/tetral-ai/$image:$VERSION" "ghcr.io/tetral-ai/$image@$digest"

@@ -50,7 +50,7 @@ func LoadPRProducers() (PRProducerInventory, error) {
 func PRProducerJobs(inventory PRProducerInventory) map[string]string {
 	jobs := map[string]string{
 		"repository": "repository-security-runtime", "security": "repository-security-runtime",
-		"runtime": "repository-security-runtime", "sandbox-image": "sandbox-image",
+		"runtime":   "repository-security-runtime",
 		"go-static": "go-static-analysis", "gateway": "provider-gateway",
 		"deployment": "deployment-protocol", "protocol": "deployment-protocol",
 	}

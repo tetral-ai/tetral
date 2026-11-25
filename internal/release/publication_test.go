@@ -178,7 +178,7 @@ func TestPublicationScriptsResumeAfterRemoteWrites(t *testing.T) {
 			if string(after) != string(writes) {
 				t.Fatalf("completed rerun wrote again:\n%s", after)
 			}
-			for _, event := range []string{"authorization", "image:tetral", "image:gateway", "image:agent-runtime", "image:sandbox", "chart", "tag", "draft", "asset:candidate.json", "asset:evidence.json", "asset:authorization.json", "published"} {
+			for _, event := range []string{"authorization", "image:tetral", "image:gateway", "image:agent-runtime", "chart", "tag", "draft", "asset:candidate.json", "asset:evidence.json", "asset:authorization.json", "published"} {
 				if strings.Count("\n"+string(writes), "\n"+event+"\n") != 1 {
 					t.Fatalf("expected one %s write:\n%s", event, writes)
 				}

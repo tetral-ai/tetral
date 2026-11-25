@@ -104,29 +104,6 @@ jobs:
           time-limit-minutes: 11
           go-cache: none
 
-  # Its own job: the image build's limit does not fit beside other steps under
-  # the job timeout, and its build context holds no node_modules of a Bun
-  # install.
-  sandbox-image:
-    name: Sandbox Image
-    needs: decide
-    if: needs.decide.outputs.engine == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - name: Check out the exact test revision
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify the local Sandbox image
-        uses: ./.github/actions/run-test-evidence
-        with:
-          group: sandbox-image
-          producer: sandbox-image
-          artifact-prefix: pr-evidence
-          time-limit-minutes: 20
-
   go-static-analysis:
     name: Go Static Analysis
     needs: decide
@@ -238,7 +215,6 @@ jobs:
     needs:
       - decide
       - repository-security-runtime
-      - sandbox-image
       - go-static-analysis
       - go-race
       - provider-gateway

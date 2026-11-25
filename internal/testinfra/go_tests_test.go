@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -98,81 +97,6 @@ func TestGatewayProfilesReconcileOneCompleteTestUniverse(t *testing.T) {
 			}
 		}
 	}
-}
-
-// The Full plan leaves to the sandbox image's root stage exactly the tests that
-// stage runs: its RUN instructions, run under bash with a stub go, call go
-// test with each delegated package and test.
-func TestFullPlanDelegatesExactlyTheTestsTheRootImageStageRuns(t *testing.T) {
-	root := repositoryRootForTest(t)
-	plan, err := BuildPlan(t.Context(), root, ProfileFull, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var delegated []string
-	for _, exclusion := range plan.Excluded {
-		if exclusion.Disposition == "delegated" {
-			delegated = append(delegated, exclusion.Package+"."+exclusion.Runnable)
-		}
-	}
-	dockerfile, err := os.ReadFile(filepath.Join(root, "Dockerfile.sandbox"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var run []string
-	for _, script := range dockerfileStageRuns(string(dockerfile), "helper-privilege-test") {
-		calls, err := recordGoCalls(script, []string{"TETRAL_HELPER_PRIVILEGE_TEST_NONCE=check"})
-		if err != nil {
-			t.Fatalf("RUN %s: %v", script, err)
-		}
-		for _, call := range calls {
-			pattern, ok := goFlagValue(call[min(1, len(call)):], "run")
-			test, anchored := strings.CutSuffix(strings.TrimPrefix(pattern, "^"), "$")
-			packages := goPositionals(call[min(1, len(call)):])
-			if len(call) < 2 || call[0] != "test" || len(packages) != 1 || !ok || !anchored || !regexp.MustCompile(`^\w+$`).MatchString(test) {
-				t.Fatalf("the root image stage calls go %q; want go test <package> -run '^<Test>$'", call)
-			}
-			pkg := strings.TrimPrefix(strings.TrimPrefix(call[1+packages[0]], "./"), "github.com/tetral-ai/tetral/")
-			run = append(run, "github.com/tetral-ai/tetral/"+pkg+"."+test)
-		}
-	}
-	slices.Sort(delegated)
-	slices.Sort(run)
-	if len(delegated) == 0 || !slices.Equal(delegated, run) {
-		t.Fatalf("delegated Full evidence = %v; the root image stage runs %v", delegated, run)
-	}
-}
-
-// dockerfileStageRuns returns the shell form of each RUN instruction of the
-// named stage, or of an unnamed one for "", continuation lines joined and
-// comment lines dropped, as Docker reads them.
-func dockerfileStageRuns(dockerfile, stage string) []string {
-	var instructions []string
-	var current string
-	for _, line := range strings.Split(dockerfile, "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		if body, continued := strings.CutSuffix(strings.TrimRight(line, " \t"), "\\"); continued {
-			current += body + " "
-			continue
-		}
-		instructions = append(instructions, current+line)
-		current = ""
-	}
-	var runs []string
-	inside := false
-	for _, instruction := range instructions {
-		fields := strings.Fields(instruction)
-		switch {
-		case len(fields) == 0:
-		case strings.EqualFold(fields[0], "FROM"):
-			inside = (stage == "" && len(fields) == 2) || (len(fields) == 4 && strings.EqualFold(fields[2], "AS") && fields[3] == stage)
-		case inside && strings.EqualFold(fields[0], "RUN"):
-			runs = append(runs, strings.TrimSpace(strings.TrimSpace(instruction)[len(fields[0]):]))
-		}
-	}
-	return runs
 }
 
 // The Bun workspaces dependency installs what these packages' tests start.

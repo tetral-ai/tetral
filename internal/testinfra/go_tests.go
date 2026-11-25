@@ -83,7 +83,6 @@ func fullGoSelections(ctx context.Context, root, reason string) ([]Selection, []
 		return nil, nil, err
 	}
 	selections := make([]Selection, 0, len(packages))
-	var exclusions []Exclusion
 	for _, pkg := range packages {
 		runnables, err := allGoRunnables(pkg)
 		if err != nil {
@@ -94,38 +93,12 @@ func fullGoSelections(ctx context.Context, root, reason string) ([]Selection, []
 			return nil, nil, err
 		}
 		dependencies := dependenciesForCapabilities(classified)
-		excluded := map[string]bool{}
-		for _, item := range classified {
-			switch item.Capability {
-			case "root-linux":
-				item.Disposition = "delegated"
-				item.Reason = "executed by the sandbox-image root proof"
-			default:
-				continue
-			}
-			item.Group = "go"
-			item.Package = pkg.ImportPath
-			exclusions = append(exclusions, item)
-			excluded[item.Runnable] = true
-		}
-		selected := runnables[:0]
-		for _, runnable := range runnables {
-			if !excluded[runnable] {
-				selected = append(selected, runnable)
-			}
-		}
 		selections = append(selections, Selection{
-			Group: "go", Reason: reason, Packages: []string{pkg.ImportPath}, Tests: selected, Mode: "race",
+			Group: "go", Reason: reason, Packages: []string{pkg.ImportPath}, Tests: runnables, Mode: "race",
 			Dependencies: dependencies,
 		})
 	}
-	sort.Slice(exclusions, func(a, b int) bool {
-		if exclusions[a].Package != exclusions[b].Package {
-			return exclusions[a].Package < exclusions[b].Package
-		}
-		return exclusions[a].Runnable < exclusions[b].Runnable
-	})
-	return selections, exclusions, nil
+	return selections, nil, nil
 }
 
 func goPackageDependencies(pkg listedPackage) ([]string, error) {
@@ -403,11 +376,8 @@ func (function *testFunction) requireCapability(capability, reason string) bool 
 	}
 	function.capabilities[capability] = true
 	function.infrastructure = true
-	// Root requirements govern delegation; all capabilities contribute dependencies.
+	// All capabilities contribute dependencies.
 	primary := function.sortedCapabilities()[0]
-	if function.capabilities["root-linux"] {
-		primary = "root-linux"
-	}
 	if primary == capability {
 		function.capability = primary
 		function.reason = reason
@@ -433,8 +403,6 @@ func markInfrastructureCapability(function *testFunction, value string) {
 		capability = "minio"
 	case strings.Contains(value, "TETRAL_TEST_DOCKER_AVAILABLE"):
 		capability = "docker"
-	case strings.Contains(strings.ToLower(value), "root ci lane"), strings.Contains(strings.ToLower(value), "production root helper"):
-		capability = "root-linux"
 	}
 	if capability != "" {
 		function.requireCapability(capability, "requires "+capability)

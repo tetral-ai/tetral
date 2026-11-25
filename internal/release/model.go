@@ -170,7 +170,7 @@ func ValidateCandidate(candidate CandidateManifest) error {
 	if !registeredDatabaseIdentity(candidate.SchemaVersion, candidate.SchemaChecksum) {
 		return fmt.Errorf("candidate database identity is invalid")
 	}
-	for _, name := range []string{"tetral", "gateway", "agent-runtime", "sandbox"} {
+	for _, name := range []string{"tetral", "gateway", "agent-runtime"} {
 		image, ok := candidate.Images[name]
 		if !ok {
 			return fmt.Errorf("candidate is missing image %q", name)
@@ -183,7 +183,7 @@ func ValidateCandidate(candidate CandidateManifest) error {
 		}
 	}
 	expectedRenderCommand := "helm template tetral dist/tetral-" + candidate.Version.Artifact + ".tgz -f release-values.json"
-	if len(candidate.Images) != 4 || !digestPattern.MatchString(candidate.Chart.CandidateManifestDigest) || !digestPattern.MatchString(candidate.Chart.PackageDigest) || !digestPattern.MatchString(candidate.Chart.RenderDigest) || !digestPattern.MatchString(candidate.Chart.ValuesDigest) || candidate.Chart.RenderCommand != expectedRenderCommand {
+	if len(candidate.Images) != 3 || !digestPattern.MatchString(candidate.Chart.CandidateManifestDigest) || !digestPattern.MatchString(candidate.Chart.PackageDigest) || !digestPattern.MatchString(candidate.Chart.RenderDigest) || !digestPattern.MatchString(candidate.Chart.ValuesDigest) || candidate.Chart.RenderCommand != expectedRenderCommand {
 		return fmt.Errorf("candidate Chart identity is invalid")
 	}
 	if len(candidate.Bases) == 0 {
