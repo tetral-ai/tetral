@@ -182,11 +182,9 @@ export class FailureRecordError extends Error {
 /**
  * The file and line of the first frame the stack holds that is neither this
  * library's nor the runtime's own (`node:`, `native:`), or "an unknown site"
- * when there is none. That frame is the call that wrote the record, with two
- * exceptions: a write in tail position leaves no frame, so its caller is
- * named, if the stack holds one outside the runtime; and a record written
- * through the Effect logger names the Effect runtime, whose fiber holds no
- * frame of the call.
+ * when there is none. That frame is the call that wrote the record, with one
+ * exception: a write in tail position leaves no frame, so its caller is
+ * named, if the stack holds one outside the runtime.
  */
 function writingSite(stack: string | undefined): string {
   for (const frame of stack?.split("\n").slice(1) ?? []) {
