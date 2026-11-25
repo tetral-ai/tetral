@@ -15,7 +15,7 @@ import (
 // T-COMPAT-SESS-3
 func TestSDKCompatibilityTCOMPATSession3ToolsFullReplaceKeepsPinnedFamily(t *testing.T) {
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, time.Now().UTC())
+	service := newTestService(store, &recordingVaultValidator{}, time.Now().UTC())
 	store.sessions["sesn_test"] = testStoredSession(time.Now().UTC())
 	tools := agent.RawArray{
 		json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`),
@@ -43,7 +43,7 @@ func TestSDKCompatibilityTCOMPATSession15ToolsReplacementRejectsMissingOrChanged
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, time.Now().UTC())
+			service := newTestService(store, &recordingVaultValidator{}, time.Now().UTC())
 			store.sessions["sesn_test"] = testStoredSession(time.Now().UTC())
 			_, err := service.Update(context.Background(), workspace.DefaultID, "sesn_test", UpdateRequest{ToolsPatch: &tc.tools})
 			assertSessionValidationMessage(t, err, tc.want)
@@ -55,7 +55,7 @@ func TestSDKCompatibilityTCOMPATSession15ToolsReplacementRejectsMissingOrChanged
 func TestSDKCompatibilityTCOMPATSession16CreateRejectsPreLawAgent(t *testing.T) {
 	preLaw := testAgent(1)
 	preLaw.Tools = agent.RawArray{}
-	service := NewService(staticAgentReader{agent: preLaw}, &recordingFileIdentities{}, testMemories{}, &recordingVaultValidator{}, newRecordingSessionStore(), testSessionEncryptor{})
+	service := NewService(staticAgentReader{agent: preLaw}, &recordingVaultValidator{}, newRecordingSessionStore(), testSessionEncryptor{})
 	_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent: AgentReference{ID: preLaw.ID}, EnvironmentID: "env_test",
 	})
@@ -66,7 +66,7 @@ func TestSDKCompatibilityTCOMPATSession16CreateRejectsPreLawAgent(t *testing.T) 
 func TestSDKCompatibilityTCOMPATSession17RotatesOnlyGitHubResourceTokenWithoutEcho(t *testing.T) {
 	fixed := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	stored := testStoredSession(fixed)
 	stored.Resources = []*Resource{
 		{
@@ -79,13 +79,6 @@ func TestSDKCompatibilityTCOMPATSession17RotatesOnlyGitHubResourceTokenWithoutEc
 				MountPath:                   "/workspace/tetral",
 				AuthorizationTokenEncrypted: []byte("encrypted:old"),
 			},
-		},
-		{
-			ID:          "sesrsc_file",
-			SessionID:   stored.ID,
-			WorkspaceID: workspace.DefaultID,
-			Type:        ResourceTypeFile,
-			File:        &FileResource{FileID: "file_test", MountPath: "/workspace/file.txt"},
 		},
 	}
 	store.sessions[stored.ID] = stored
@@ -112,22 +105,13 @@ func TestSDKCompatibilityTCOMPATSession17RotatesOnlyGitHubResourceTokenWithoutEc
 	if got := string(store.sessions[stored.ID].Resources[0].GitHubRepository.AuthorizationTokenEncrypted); got != "encrypted:github_resource_token_rotated" {
 		t.Fatalf("stored token = %q; want encrypted rotated token", got)
 	}
-
-	_, err = service.UpdateResource(
-		context.Background(),
-		workspace.DefaultID,
-		stored.ID,
-		"sesrsc_file",
-		"must-not-encrypt",
-	)
-	assertSessionValidationMessage(t, err, "only github_repository authorization_token can be updated")
 }
 
 // T-COMPAT-SESS-18
 func TestSDKCompatibilityTCOMPATSession18RejectsDuplicateGitHubRepositoryComparisonKeys(t *testing.T) {
 	fixed := time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	firstMount := "/workspace/first"
 	secondMount := "/workspace/second"
 

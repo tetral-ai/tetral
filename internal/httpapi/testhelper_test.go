@@ -35,11 +35,8 @@ func addSDKBetaQueryMarker(r *http.Request) {
 	path := r.URL.Path
 	mapped := path == "/v1/agents" || strings.HasPrefix(path, "/v1/agents/") ||
 		path == "/v1/environments" || strings.HasPrefix(path, "/v1/environments/") ||
-		path == "/v1/memory_stores" || strings.HasPrefix(path, "/v1/memory_stores/") ||
 		path == "/v1/sessions" || strings.HasPrefix(path, "/v1/sessions/") ||
-		path == "/v1/files" || strings.HasPrefix(path, "/v1/files/") ||
-		path == "/v1/vaults" || strings.HasPrefix(path, "/v1/vaults/") ||
-		path == "/v1/skills" || strings.HasPrefix(path, "/v1/skills/")
+		path == "/v1/vaults" || strings.HasPrefix(path, "/v1/vaults/")
 	if !mapped {
 		return
 	}

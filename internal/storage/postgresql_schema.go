@@ -77,7 +77,6 @@ const (
 		vault_ids_json TEXT NOT NULL DEFAULT '[]',
 		provider_access_json TEXT NOT NULL DEFAULT '{}',
 		installed_tools_json TEXT NOT NULL DEFAULT '[]',
-		resolved_skills_json TEXT NOT NULL DEFAULT '[]',
 		delete_cleanup_id TEXT,
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
@@ -412,31 +411,6 @@ const (
 		)
 	)`
 
-	createPostgreSQLSessionFileAttachmentConsumptionsTable = `CREATE TABLE IF NOT EXISTS session_file_attachment_consumptions (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		session_thread_id TEXT NOT NULL,
-		request_start_event_id TEXT NOT NULL,
-		source_event_id TEXT NOT NULL,
-		file_id TEXT NOT NULL,
-		CONSTRAINT session_file_attachment_consumptions_source_file_key
-			UNIQUE (workspace_id, source_event_id, file_id),
-		FOREIGN KEY (workspace_id, session_id)
-			REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
-		FOREIGN KEY (workspace_id, session_id, session_thread_id)
-			REFERENCES session_threads(workspace_id, session_id, id),
-		FOREIGN KEY (
-			workspace_id, session_id, session_thread_id, request_start_event_id
-		) REFERENCES session_events(
-			workspace_id, session_id, session_thread_id, event_id
-		),
-		FOREIGN KEY (
-			workspace_id, session_id, session_thread_id, source_event_id
-		) REFERENCES session_events(
-			workspace_id, session_id, session_thread_id, event_id
-		)
-	)`
-
 	// A child thread's parent transcript is durable context material, not a
 	// child message. It remains outside child message sequencing until a
 	// successful compaction checkpoint atomically consumes it.
@@ -746,7 +720,6 @@ const (
 			'read_command_result',
 			'send_command_input',
 			'cancel_command',
-			'run_memory',
 			'create_transient_attachment',
 			'commit_mcp_tool_result',
 			'relinquish_mcp_tool_result',
@@ -782,7 +755,7 @@ const (
 		PRIMARY KEY (workspace_id, session_id, session_thread_id, tool_use_event_id),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
 		FOREIGN KEY (workspace_id, consumed_by_terminal_event_id) REFERENCES session_events(workspace_id, event_id),
-		CONSTRAINT session_runtime_tool_results_kind_shape CHECK (tool_kind IN ('memory', 'mcp', 'machine_tool', 'machine_control')),
+		CONSTRAINT session_runtime_tool_results_kind_shape CHECK (tool_kind IN ('mcp', 'machine_tool', 'machine_control')),
 		CONSTRAINT session_runtime_tool_results_ack_shape CHECK (ack_status IN ('committed', 'rejected')),
 		CONSTRAINT session_runtime_tool_results_execution_state_shape CHECK (
 			execution_state IS NULL OR execution_state IN ('pending', 'terminal_unconsumed', 'consumed')
@@ -796,7 +769,7 @@ const (
 					OR (execution_state <> 'pending' AND result_json IS NOT NULL))
 				AND ((execution_state = 'consumed') = (consumed_by_terminal_event_id IS NOT NULL))
 				AND ((execution_state = 'consumed') = (consumption_reason IS NOT NULL)))
-			OR (tool_kind IN ('memory', 'mcp')
+			OR (tool_kind = 'mcp'
 				AND result_json IS NOT NULL
 				AND model_tool_call_id IS NULL
 				AND execution_state IS NULL
@@ -1025,36 +998,7 @@ const (
 		detached_at TIMESTAMPTZ,
 		PRIMARY KEY (workspace_id, session_id, resource_id),
 		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_resources_type_shape CHECK (type IN ('file', 'memory_store', 'github_repository'))
-	)`
-
-	createPostgreSQLSessionFileResourcesTable = `CREATE TABLE IF NOT EXISTS session_file_resources (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		resource_id TEXT NOT NULL,
-		source_file_id TEXT NOT NULL,
-		file_id TEXT NOT NULL,
-		mount_path TEXT NOT NULL,
-		PRIMARY KEY (workspace_id, session_id, resource_id),
-		FOREIGN KEY (workspace_id, session_id, resource_id) REFERENCES session_resources(workspace_id, session_id, resource_id) ON DELETE CASCADE,
-		FOREIGN KEY (workspace_id, source_file_id) REFERENCES files(workspace_id, file_id) ON DELETE RESTRICT,
-		FOREIGN KEY (workspace_id, file_id) REFERENCES files(workspace_id, file_id) ON DELETE RESTRICT
-	)`
-
-	createPostgreSQLSessionMemoryStoreResourcesTable = `CREATE TABLE IF NOT EXISTS session_memory_store_resources (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		resource_id TEXT NOT NULL,
-		memory_store_id TEXT NOT NULL,
-		access TEXT NOT NULL,
-		instructions TEXT NOT NULL DEFAULT '',
-		name TEXT NOT NULL,
-		description TEXT NOT NULL DEFAULT '',
-		mount_path TEXT NOT NULL,
-		PRIMARY KEY (workspace_id, session_id, resource_id),
-		FOREIGN KEY (workspace_id, session_id, resource_id) REFERENCES session_resources(workspace_id, session_id, resource_id) ON DELETE CASCADE,
-		FOREIGN KEY (workspace_id, memory_store_id) REFERENCES memory_stores(workspace_id, memory_store_id) ON DELETE RESTRICT,
-		CONSTRAINT session_memory_store_access_shape CHECK (access IN ('read_write', 'read_only'))
+		CONSTRAINT session_resources_type_shape CHECK (type = 'github_repository')
 	)`
 
 	createPostgreSQLSessionGitHubRepositoryResourcesTable = `CREATE TABLE IF NOT EXISTS session_github_repository_resources (
@@ -1205,199 +1149,6 @@ END $$`
 		)
 	)`
 
-	createPostgreSQLSkillsTable = `CREATE TABLE IF NOT EXISTS skills (
-		storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
-		workspace_id TEXT NOT NULL,
-		skill_id TEXT NOT NULL,
-		display_title TEXT,
-		latest_version TEXT NOT NULL,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		deleted_at TIMESTAMPTZ,
-		PRIMARY KEY (skill_id),
-		UNIQUE (workspace_id, skill_id)
-	)`
-
-	createPostgreSQLSkillVersionsTable = `CREATE TABLE IF NOT EXISTS skill_versions (
-		storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
-		workspace_id TEXT NOT NULL,
-		skill_id TEXT NOT NULL,
-		skill_version_id TEXT NOT NULL,
-		version TEXT NOT NULL,
-		name TEXT NOT NULL,
-		description TEXT NOT NULL,
-		directory TEXT NOT NULL,
-		blob_key TEXT NOT NULL,
-		size_bytes BIGINT NOT NULL,
-		sha256 TEXT NOT NULL,
-		created_at TIMESTAMPTZ NOT NULL,
-		deleted_at TIMESTAMPTZ,
-		PRIMARY KEY (skill_version_id),
-		UNIQUE (workspace_id, skill_id, version),
-		UNIQUE (workspace_id, skill_version_id),
-		UNIQUE (blob_key),
-		FOREIGN KEY (workspace_id, skill_id) REFERENCES skills(workspace_id, skill_id)
-	)`
-
-	// file_objects stores the unique committed bytes that back one or
-	// more public Files identities. blob_key is server-generated and
-	// globally unique so object storage writes cannot collide across
-	// workspaces. The workspace/object composite uniqueness supports a
-	// workspace-aligned FK from files below.
-	createPostgreSQLFileObjectsTable = `CREATE TABLE IF NOT EXISTS file_objects (
-		object_id TEXT NOT NULL,
-		workspace_id TEXT NOT NULL,
-		blob_key TEXT NOT NULL,
-		size_bytes BIGINT NOT NULL CHECK (size_bytes >= 0),
-		sha256 TEXT NOT NULL,
-		pdf_page_count BIGINT,
-		created_at TIMESTAMPTZ NOT NULL,
-		PRIMARY KEY (object_id),
-		UNIQUE (workspace_id, object_id),
-		UNIQUE (blob_key),
-		CONSTRAINT file_objects_pdf_page_count_shape CHECK (
-			pdf_page_count IS NULL OR pdf_page_count >= -1
-		)
-	)`
-
-	// files is the API-visible Files identity. Multiple files rows may
-	// point at the same file_objects row so future session-scoped
-	// logical copies can share the same stored bytes. The composite FK
-	// stops a row in one workspace from referencing bytes owned by
-	// another workspace even if application code forgets its explicit
-	// workspace predicate.
-	createPostgreSQLFilesTable = `CREATE TABLE IF NOT EXISTS files (
-		storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
-		file_id TEXT NOT NULL,
-		workspace_id TEXT NOT NULL,
-		object_id TEXT NOT NULL,
-		filename TEXT NOT NULL,
-		mime_type TEXT NOT NULL,
-		downloadable BOOLEAN NOT NULL,
-		scope_type TEXT,
-		scope_id TEXT,
-		created_at TIMESTAMPTZ NOT NULL,
-		deleted_at TIMESTAMPTZ,
-		PRIMARY KEY (file_id),
-		UNIQUE (workspace_id, file_id),
-		FOREIGN KEY (workspace_id, object_id) REFERENCES file_objects(workspace_id, object_id),
-		CONSTRAINT files_scope_shape CHECK (
-			(scope_type IS NULL AND scope_id IS NULL)
-			OR (scope_type = 'session' AND scope_id IS NOT NULL)
-		)
-	)`
-
-	createPostgreSQLMemoryStoresTable = `CREATE TABLE IF NOT EXISTS memory_stores (
-		storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
-		workspace_id TEXT NOT NULL,
-		memory_store_id TEXT NOT NULL,
-		name TEXT NOT NULL,
-		description TEXT NOT NULL DEFAULT '',
-		metadata_json TEXT NOT NULL DEFAULT '{}',
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		archived_at TIMESTAMPTZ,
-		PRIMARY KEY (memory_store_id),
-		UNIQUE (workspace_id, memory_store_id)
-	)`
-
-	createPostgreSQLMemoriesTable = `CREATE TABLE IF NOT EXISTS memories (
-		storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
-		workspace_id TEXT NOT NULL,
-		memory_store_id TEXT NOT NULL,
-		memory_id TEXT NOT NULL,
-		current_version_id TEXT NOT NULL,
-		path TEXT NOT NULL,
-		content_sha256 TEXT,
-		content_size_bytes BIGINT,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		deleted_at TIMESTAMPTZ,
-		PRIMARY KEY (memory_id),
-		UNIQUE (workspace_id, memory_store_id, memory_id),
-		FOREIGN KEY (workspace_id, memory_store_id) REFERENCES memory_stores(workspace_id, memory_store_id) ON DELETE CASCADE,
-		CONSTRAINT memories_active_cache_shape CHECK (
-			(
-				deleted_at IS NULL
-				AND content_sha256 IS NOT NULL
-				AND content_size_bytes IS NOT NULL
-				AND content_size_bytes >= 0
-			)
-			OR (
-				deleted_at IS NOT NULL
-				AND content_sha256 IS NULL
-				AND content_size_bytes IS NULL
-			)
-		)
-	)`
-
-	createPostgreSQLMemoryVersionsTable = `CREATE TABLE IF NOT EXISTS memory_versions (
-		storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
-		workspace_id TEXT NOT NULL,
-		memory_store_id TEXT NOT NULL,
-		memory_id TEXT NOT NULL,
-		memory_version_id TEXT NOT NULL,
-		operation TEXT NOT NULL,
-		path TEXT,
-		content TEXT,
-		content_sha256 TEXT,
-		content_size_bytes BIGINT,
-		created_at TIMESTAMPTZ NOT NULL,
-		created_actor_type TEXT NOT NULL,
-		created_api_key_id TEXT,
-		created_session_id TEXT,
-		created_user_id TEXT,
-		created_service_id TEXT,
-		redacted_at TIMESTAMPTZ,
-		redacted_actor_type TEXT,
-		redacted_api_key_id TEXT,
-		redacted_session_id TEXT,
-		redacted_user_id TEXT,
-		redacted_service_id TEXT,
-		PRIMARY KEY (memory_version_id),
-		UNIQUE (workspace_id, memory_store_id, memory_id, memory_version_id),
-		FOREIGN KEY (workspace_id, memory_store_id, memory_id) REFERENCES memories(workspace_id, memory_store_id, memory_id) ON DELETE CASCADE,
-		FOREIGN KEY (workspace_id, created_api_key_id) REFERENCES api_keys(workspace_id, id),
-		FOREIGN KEY (workspace_id, redacted_api_key_id) REFERENCES api_keys(workspace_id, id),
-		CONSTRAINT memory_versions_operation_shape CHECK (operation IN ('created', 'modified', 'deleted')),
-		CONSTRAINT memory_versions_created_actor_shape CHECK (
-			(created_actor_type = 'api_actor' AND created_api_key_id IS NOT NULL AND created_session_id IS NULL AND created_user_id IS NULL AND created_service_id IS NULL)
-			OR (created_actor_type = 'session_actor' AND created_api_key_id IS NULL AND created_session_id IS NOT NULL AND created_user_id IS NULL AND created_service_id IS NULL)
-			OR (created_actor_type = 'service_actor' AND created_api_key_id IS NULL AND created_session_id IS NULL AND created_user_id IS NULL AND created_service_id IS NOT NULL)
-			OR (created_actor_type = 'user_actor' AND created_api_key_id IS NULL AND created_session_id IS NULL AND created_user_id IS NOT NULL AND created_service_id IS NULL)
-		),
-		CONSTRAINT memory_versions_redacted_actor_shape CHECK ((
-			(redacted_at IS NULL AND redacted_actor_type IS NULL AND redacted_api_key_id IS NULL AND redacted_session_id IS NULL AND redacted_user_id IS NULL AND redacted_service_id IS NULL)
-			OR (redacted_at IS NOT NULL AND redacted_actor_type = 'api_actor' AND redacted_api_key_id IS NOT NULL AND redacted_session_id IS NULL AND redacted_user_id IS NULL AND redacted_service_id IS NULL)
-			OR (redacted_at IS NOT NULL AND redacted_actor_type = 'session_actor' AND redacted_api_key_id IS NULL AND redacted_session_id IS NOT NULL AND redacted_user_id IS NULL AND redacted_service_id IS NULL)
-			OR (redacted_at IS NOT NULL AND redacted_actor_type = 'service_actor' AND redacted_api_key_id IS NULL AND redacted_session_id IS NULL AND redacted_user_id IS NULL AND redacted_service_id IS NOT NULL)
-			OR (redacted_at IS NOT NULL AND redacted_actor_type = 'user_actor' AND redacted_api_key_id IS NULL AND redacted_session_id IS NULL AND redacted_user_id IS NOT NULL AND redacted_service_id IS NULL)
-		) IS TRUE),
-		CONSTRAINT memory_versions_payload_shape CHECK (
-			(
-				redacted_at IS NOT NULL
-				AND path IS NULL
-				AND content IS NULL
-				AND content_sha256 IS NULL
-				AND content_size_bytes IS NULL
-			)
-			OR (
-				redacted_at IS NULL
-				AND path IS NOT NULL
-				AND (
-					(operation = 'deleted' AND content IS NULL AND content_sha256 IS NULL AND content_size_bytes IS NULL)
-					OR (
-						operation IN ('created', 'modified')
-						AND content IS NOT NULL
-						AND content_sha256 IS NOT NULL
-						AND content_size_bytes IS NOT NULL
-						AND content_size_bytes >= 0
-					)
-				)
-			)
-		)
-	)`
-
 	// workspaces is the system/catalog table that lists every isolation
 	// scope. This stage exposes no public workspace lifecycle API; rows
 	// are supplied by deployment/bootstrap data and never chosen by the
@@ -1486,8 +1237,6 @@ END $$`
 	createPostgreSQLSessionMessagesRepairKeyIndex           = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_messages_repair_key_unique ON session_messages(workspace_id, session_id, session_thread_id, repair_key) WHERE repair_key IS NOT NULL`
 	createPostgreSQLSessionMessagesModelRequestIndex        = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_messages_model_request_unique ON session_messages(workspace_id, session_id, session_thread_id, model_request_id) WHERE model_request_id IS NOT NULL`
 	createPostgreSQLSessionMessagePartsToolIdentityIndex    = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_message_parts_tool_identity ON session_message_parts(workspace_id, message_id, part_kind, model_tool_call_id) WHERE model_tool_call_id IS NOT NULL`
-	createPostgreSQLSessionEventsPendingMediaIndex          = `CREATE INDEX IF NOT EXISTS session_events_pending_media_lookup ON session_events(workspace_id, session_id, session_thread_id, sequence, event_id) WHERE type = 'user.message' AND payload_json::jsonb @? '$.content[*] ? (@.type == "image" || @.type == "document")'`
-	createPostgreSQLSessionFileAttachmentPendingIndex       = `CREATE INDEX IF NOT EXISTS session_file_attachment_consumptions_pending_lookup ON session_file_attachment_consumptions(workspace_id, session_id, session_thread_id, source_event_id, file_id)`
 	createPostgreSQLSessionRuntimeInboxAttachmentIndex      = `CREATE INDEX IF NOT EXISTS session_runtime_inbox_attachment_authority_lookup ON session_runtime_inbox(workspace_id, session_id, session_thread_id, runtime_input_id) INCLUDE (input_kind, status)`
 	createPostgreSQLSessionEventsAgentMailDeliveryIndex     = `CREATE INDEX IF NOT EXISTS idx_session_events_agent_mail_delivery ON session_events(workspace_id, session_id, agent_mail_delivery_id) WHERE agent_mail_delivery_id IS NOT NULL`
 	createPostgreSQLPendingToolUsesStatusIndex              = `CREATE INDEX IF NOT EXISTS idx_session_pending_tool_uses_status ON session_pending_tool_uses(workspace_id, session_id, session_thread_id, status)`
@@ -1506,7 +1255,6 @@ END $$`
 	createPostgreSQLQueueJobsAvailableIndex                 = `CREATE INDEX IF NOT EXISTS idx_queue_jobs_available ON queue_jobs(workspace_id, kind, status, causal_session_id, delivery_scope, delivery_thread_id, control_class, priority DESC, available_at, queue_partition_sequence) WHERE status = 'pending'`
 	createPostgreSQLSessionResourcesSessionSeqIndex         = `CREATE INDEX IF NOT EXISTS idx_session_resources_session_seq ON session_resources(workspace_id, session_id, storage_sequence)`
 	createPostgreSQLSessionResourcesTypeIndex               = `CREATE INDEX IF NOT EXISTS idx_session_resources_type ON session_resources(workspace_id, session_id, type, detached_at)`
-	createPostgreSQLSessionMemoryStoreFilterIndex           = `CREATE INDEX IF NOT EXISTS idx_session_memory_store_resources_store ON session_memory_store_resources(workspace_id, memory_store_id, session_id)`
 	createPostgreSQLAgentsWorkspaceSeqIndex                 = `CREATE INDEX IF NOT EXISTS idx_agents_workspace_seq ON agents(workspace_id, storage_sequence)`
 	createPostgreSQLEnvironmentsWorkspaceSeqIndex           = `CREATE INDEX IF NOT EXISTS idx_environments_workspace_seq ON environments(workspace_id, storage_sequence)`
 	createPostgreSQLVaultsWorkspaceSeqIndex                 = `CREATE INDEX IF NOT EXISTS idx_vaults_workspace_seq ON vaults(workspace_id, storage_sequence)`
@@ -1518,38 +1266,6 @@ END $$`
 	// Standard rows are unconstrained, so a workspace can have many
 	// active API keys created through POST /v1/api_keys.
 	createPostgreSQLApiKeysBootstrapUniqueIndex = `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_bootstrap_unique ON api_keys(workspace_id) WHERE key_kind = 'bootstrap'` //nolint:gosec // G101: schema DDL, not a secret
-
-	//nolint:gosec // G101: schema DDL for api_keys table, not a secret
-	deferredPostgreSQLMemoriesCurrentVersionFK = `DO $$
-BEGIN
-	IF NOT EXISTS (
-		SELECT 1 FROM pg_constraint
-		 WHERE conname = 'memories_current_version_fk'
-		   AND conrelid = 'memories'::regclass
-	) THEN
-		ALTER TABLE memories
-			ADD CONSTRAINT memories_current_version_fk
-			FOREIGN KEY (workspace_id, memory_store_id, memory_id, current_version_id)
-			REFERENCES memory_versions(workspace_id, memory_store_id, memory_id, memory_version_id)
-			DEFERRABLE INITIALLY DEFERRED;
-	END IF;
-END $$`
-
-	// Skill list pagination: ordered by storage_sequence within a
-	// workspace mirrors the agents/sessions/api_keys list path.
-	createPostgreSQLSkillsWorkspaceSeqIndex      = `CREATE INDEX IF NOT EXISTS idx_skills_workspace_seq ON skills(workspace_id, storage_sequence)`
-	createPostgreSQLSkillVersionsSkillSeqIndex   = `CREATE INDEX IF NOT EXISTS idx_skill_versions_skill_seq ON skill_versions(workspace_id, skill_id, storage_sequence)`
-	createPostgreSQLFilesWorkspaceSeqIndex       = `CREATE INDEX IF NOT EXISTS idx_files_workspace_seq ON files(workspace_id, storage_sequence)`
-	createPostgreSQLFilesWorkspaceScopeSeqIndex  = `CREATE INDEX IF NOT EXISTS idx_files_workspace_scope_seq ON files(workspace_id, scope_id, storage_sequence)`
-	createPostgreSQLMemoryStoresCreatedIndex     = `CREATE INDEX IF NOT EXISTS idx_memory_stores_workspace_created_id ON memory_stores(workspace_id, created_at, memory_store_id)`
-	createPostgreSQLMemoryStoresSeqIndex         = `CREATE INDEX IF NOT EXISTS idx_memory_stores_workspace_seq ON memory_stores(workspace_id, storage_sequence)`
-	createPostgreSQLMemoriesActivePathIndex      = `CREATE UNIQUE INDEX IF NOT EXISTS idx_memories_active_path ON memories(workspace_id, memory_store_id, path) WHERE deleted_at IS NULL`
-	createPostgreSQLMemoriesCreatedIndex         = `CREATE INDEX IF NOT EXISTS idx_memories_created ON memories(workspace_id, memory_store_id, created_at, memory_id)`
-	createPostgreSQLMemoriesUpdatedIndex         = `CREATE INDEX IF NOT EXISTS idx_memories_updated ON memories(workspace_id, memory_store_id, updated_at, memory_id)`
-	createPostgreSQLMemoryVersionsCreatedIndex   = `CREATE INDEX IF NOT EXISTS idx_memory_versions_created ON memory_versions(workspace_id, memory_store_id, created_at, memory_version_id)`
-	createPostgreSQLMemoryVersionsMemoryIndex    = `CREATE INDEX IF NOT EXISTS idx_memory_versions_memory ON memory_versions(workspace_id, memory_store_id, memory_id, created_at, memory_version_id)`
-	createPostgreSQLMemoryVersionsOperationIndex = `CREATE INDEX IF NOT EXISTS idx_memory_versions_operation ON memory_versions(workspace_id, memory_store_id, operation, created_at, memory_version_id)`
-	createPostgreSQLMemoryVersionsAPIKeyIndex    = `CREATE INDEX IF NOT EXISTS idx_memory_versions_api_key ON memory_versions(workspace_id, memory_store_id, created_api_key_id, created_at, memory_version_id)` //nolint:gosec // G101: schema DDL for api-key actor index, not a secret
 
 )
 
@@ -1617,8 +1333,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 	steps := []postgresqlSchemaStep{
 		// Tables. Order follows foreign-key ownership: workspaces before
 		// api_keys, agents before agent_versions, environments and agent_versions
-		// before sessions, files/memory stores before Session resource details,
-		// and vaults before credentials.
+		// before sessions, and vaults before credentials.
 		{"create_workspaces", createPostgreSQLWorkspacesTable},
 	}
 	steps = append(steps, postgresqlAuthTableSteps()...)
@@ -1629,11 +1344,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_vaults", createPostgreSQLVaultsTable},
 		{"create_credentials", createPostgreSQLCredentialsTable},
 		{"create_api_keys", createPostgreSQLApiKeysTable},
-		{"create_skills", createPostgreSQLSkillsTable},
-		{"create_skill_versions", createPostgreSQLSkillVersionsTable},
-		{"create_file_objects", createPostgreSQLFileObjectsTable},
-		{"create_files", createPostgreSQLFilesTable},
-		{"create_memory_stores", createPostgreSQLMemoryStoresTable},
 		{"create_sessions", createPostgreSQLSessionsTable},
 		{"create_session_threads", createPostgreSQLSessionThreadsTable},
 		{"create_session_events", createPostgreSQLSessionEventsTable},
@@ -1642,7 +1352,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_session_event_feed_retention", createPostgreSQLSessionEventFeedRetentionTable},
 		{"create_session_messages", createPostgreSQLSessionMessagesTable},
 		{"create_session_message_parts", createPostgreSQLSessionMessagePartsTable},
-		{"create_session_file_attachment_consumptions", createPostgreSQLSessionFileAttachmentConsumptionsTable},
 		{"create_session_thread_context_prefixes", createPostgreSQLSessionThreadContextPrefixesTable},
 		{"create_session_turn_retries", createPostgreSQLSessionTurnRetriesTable},
 		{"create_session_pending_tool_uses", createPostgreSQLSessionPendingToolUsesTable},
@@ -1672,12 +1381,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_attachment_uploads_content", "CREATE INDEX IF NOT EXISTS idx_session_attachment_uploads_content ON session_attachment_uploads(workspace_id, content_sha256)"},
 		{"index_session_attachment_uploads_check_after", "CREATE INDEX IF NOT EXISTS idx_session_attachment_uploads_check_after ON session_attachment_uploads(check_after)"},
 		{"create_session_resources", createPostgreSQLSessionResourcesTable},
-		{"create_session_file_resources", createPostgreSQLSessionFileResourcesTable},
-		{"create_session_memory_store_resources", createPostgreSQLSessionMemoryStoreResourcesTable},
 		{"create_session_github_repository_resources", createPostgreSQLSessionGitHubRepositoryResourcesTable},
-		{"create_memories", createPostgreSQLMemoriesTable},
-		{"create_memory_versions", createPostgreSQLMemoryVersionsTable},
-		{"constraint_memories_current_version_fk", deferredPostgreSQLMemoriesCurrentVersionFK},
 		{"create_request_usage_details", createPostgreSQLRequestUsageDetailsTable},
 		{"create_session_provider_auth", createPostgreSQLSessionProviderAuthTable},
 		{"create_platform_provider_keys", createPostgreSQLPlatformProviderKeysTable},
@@ -1719,8 +1423,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_messages_repair_key", createPostgreSQLSessionMessagesRepairKeyIndex},
 		{"index_session_messages_model_request_unique", createPostgreSQLSessionMessagesModelRequestIndex},
 		{"index_session_message_parts_tool_identity", createPostgreSQLSessionMessagePartsToolIdentityIndex},
-		{"index_session_events_pending_media", createPostgreSQLSessionEventsPendingMediaIndex},
-		{"index_session_file_attachment_consumptions_pending", createPostgreSQLSessionFileAttachmentPendingIndex},
 		{"index_session_runtime_inbox_attachment_authority", createPostgreSQLSessionRuntimeInboxAttachmentIndex},
 		{"index_session_runtime_inbox_accepted_binding", createPostgreSQLSessionRuntimeInboxAcceptedBindingIndex},
 		{"index_session_events_agent_mail_delivery", createPostgreSQLSessionEventsAgentMailDeliveryIndex},
@@ -1743,7 +1445,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_queue_job_runner_due", createPostgreSQLQueueJobsJobRunnerDueIndex},
 		{"index_session_resources_session_seq", createPostgreSQLSessionResourcesSessionSeqIndex},
 		{"index_session_resources_type", createPostgreSQLSessionResourcesTypeIndex},
-		{"index_session_memory_store_resources_store", createPostgreSQLSessionMemoryStoreFilterIndex},
 		{"index_agents_workspace_seq", createPostgreSQLAgentsWorkspaceSeqIndex},
 		{"index_environments_workspace_seq", createPostgreSQLEnvironmentsWorkspaceSeqIndex},
 		{"index_vaults_workspace_seq", createPostgreSQLVaultsWorkspaceSeqIndex},
@@ -1751,19 +1452,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_credentials_active_mcp_url_unique", createPostgreSQLCredentialsActiveMCPURLIndex},
 		{"index_api_keys_workspace_seq", createPostgreSQLApiKeysWorkspaceSeqIndex},
 		{"index_api_keys_bootstrap_unique", createPostgreSQLApiKeysBootstrapUniqueIndex},
-		{"index_skills_workspace_seq", createPostgreSQLSkillsWorkspaceSeqIndex},
-		{"index_skill_versions_skill_seq", createPostgreSQLSkillVersionsSkillSeqIndex},
-		{"index_files_workspace_seq", createPostgreSQLFilesWorkspaceSeqIndex},
-		{"index_files_workspace_scope_seq", createPostgreSQLFilesWorkspaceScopeSeqIndex},
-		{"index_memory_stores_workspace_created_id", createPostgreSQLMemoryStoresCreatedIndex},
-		{"index_memory_stores_workspace_seq", createPostgreSQLMemoryStoresSeqIndex},
-		{"index_memories_active_path", createPostgreSQLMemoriesActivePathIndex},
-		{"index_memories_created", createPostgreSQLMemoriesCreatedIndex},
-		{"index_memories_updated", createPostgreSQLMemoriesUpdatedIndex},
-		{"index_memory_versions_created", createPostgreSQLMemoryVersionsCreatedIndex},
-		{"index_memory_versions_memory", createPostgreSQLMemoryVersionsMemoryIndex},
-		{"index_memory_versions_operation", createPostgreSQLMemoryVersionsOperationIndex},
-		{"index_memory_versions_api_key", createPostgreSQLMemoryVersionsAPIKeyIndex},
 	}...)
 	steps = append(steps, postgresqlRetentionIndexSteps()...)
 
@@ -1965,35 +1653,6 @@ func WithWorkspaceTx(ctx context.Context, db *sql.DB, workspaceID string, fn fun
 	return nil
 }
 
-// skillRegistryAdvisoryLockCategory partitions Engine's transaction-
-// scoped advisory lock keyspace. PostgreSQL's two-int4 advisory lock
-// form (`pg_advisory_xact_lock(int4, int4)`) gives us a stable
-// (category, resource_hash) pair: the category int identifies which
-// resource family is locked, and the resource_hash is derived from
-// the workspace identifier. Two different lock helpers using
-// distinct categories cannot collide even when their resource_hash
-// values coincide. The literal value is a stable arbitrary int32
-// scoped to Skill-registry serialization.
-const skillRegistryAdvisoryLockCategory int32 = 0x736B_696C // "skil"
-
-// filesAdvisoryLockCategory partitions the Files quota/mutation
-// advisory-lock keyspace away from Skills. The literal is stable and
-// arbitrary; only category distinctness and workspace-derived resource
-// hashing matter.
-const filesAdvisoryLockCategory int32 = 0x6669_6C65 // "file"
-
-// memoryStoreCreateAdvisoryLockCategory serializes Memory Store count
-// quota checks for store creation. It is intentionally separate from
-// per-store mutation locking because a new store does not have an id
-// until the create transaction allocates one.
-const memoryStoreCreateAdvisoryLockCategory int32 = 0x6D65_6D63 // "memc"
-
-// memoryStoreMutationAdvisoryLockCategory serializes mutations within
-// one Memory Store. The resource hash includes both workspace id and
-// memory_store_id, so different stores in one workspace can mutate
-// concurrently.
-const memoryStoreMutationAdvisoryLockCategory int32 = 0x6D65_6D73 // "mems"
-
 // SessionRuntimeMutationAdvisoryLockCategory serializes runtime
 // session resource materialization across Engine instances. It is
 // session-scoped, not workspace-scoped, so two sessions in the same
@@ -2002,158 +1661,6 @@ const SessionRuntimeMutationAdvisoryLockCategory int32 = 0x7365_7372 // "sesr"
 
 type transactionExecutor interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
-type sessionFileTransactionExecutor interface {
-	ExecContext(ctx context.Context, query string, args ...any) (interface {
-		RowsAffected() (int64, error)
-	}, error)
-}
-
-// AcquireWorkspaceSkillRegistryLock takes a transaction-scoped
-// PostgreSQL advisory lock keyed deterministically by workspaceID.
-// The exclusive lock serializes Skill registry mutations (new Skill
-// upload, new version upload, soft-delete) for the same workspace, so
-// quota checks, active name uniqueness checks, and version generation
-// see a consistent registry view per workspace. Transactions that only
-// read references take the shared form
-// (AcquireWorkspaceSkillRegistryLockShared).
-//
-// Lock release is automatic on COMMIT or ROLLBACK because the call
-// uses pg_advisory_xact_lock; callers do not need an explicit
-// unlock path. Different workspace ids hash to distinct lock slots
-// so unrelated workspaces never serialize against each other.
-func AcquireWorkspaceSkillRegistryLock(ctx context.Context, tx transactionExecutor, workspaceID string) error {
-	if workspaceID == "" {
-		return errors.New("storage: workspace skill registry lock requires a non-empty workspace_id")
-	}
-	resource := workspaceSkillRegistryLockResource(workspaceID)
-	if _, err := tx.ExecContext(ctx,
-		"SELECT pg_advisory_xact_lock($1, $2)",
-		skillRegistryAdvisoryLockCategory, resource,
-	); err != nil {
-		return err
-	}
-	return nil
-}
-
-// AcquireWorkspaceSkillRegistryLockShared takes the shared form of the
-// workspace Skill registry lock. Agent writes and Session creation that
-// resolve skills[] hold it until commit: they run concurrently with each
-// other but never interleave with a Skill registry mutation.
-func AcquireWorkspaceSkillRegistryLockShared(ctx context.Context, tx transactionExecutor, workspaceID string) error {
-	if workspaceID == "" {
-		return errors.New("storage: workspace skill registry lock requires a non-empty workspace_id")
-	}
-	resource := workspaceSkillRegistryLockResource(workspaceID)
-	if _, err := tx.ExecContext(ctx,
-		"SELECT pg_advisory_xact_lock_shared($1, $2)",
-		skillRegistryAdvisoryLockCategory, resource,
-	); err != nil {
-		return err
-	}
-	return nil
-}
-
-// AcquireWorkspaceFilesLock takes a transaction-scoped PostgreSQL
-// advisory lock keyed deterministically by workspaceID. The lock
-// serializes Files quota reads and quota-counted mutations within one
-// workspace while using a distinct category from Skills, so unrelated
-// resource families do not block each other.
-func AcquireWorkspaceFilesLock(ctx context.Context, tx transactionExecutor, workspaceID string) error {
-	if workspaceID == "" {
-		return errors.New("storage: workspace files lock requires a non-empty workspace_id")
-	}
-	resource := workspaceAdvisoryLockResource(workspaceID)
-	if _, err := tx.ExecContext(ctx,
-		"SELECT pg_advisory_xact_lock($1, $2)",
-		filesAdvisoryLockCategory, resource,
-	); err != nil {
-		return err
-	}
-	return nil
-}
-
-func AcquireWorkspaceFilesLockForSession(ctx context.Context, tx sessionFileTransactionExecutor, workspaceID string) error {
-	if workspaceID == "" {
-		return errors.New("storage: workspace files lock requires a non-empty workspace_id")
-	}
-	resource := workspaceAdvisoryLockResource(workspaceID)
-	if _, err := tx.ExecContext(ctx,
-		"SELECT pg_advisory_xact_lock($1, $2)",
-		filesAdvisoryLockCategory, resource,
-	); err != nil {
-		return err
-	}
-	return nil
-}
-
-// AcquireWorkspaceMemoryStoreCreateLock takes a transaction-scoped
-// PostgreSQL advisory lock keyed by workspaceID. Memory Store create
-// uses this lock for race-safe workspace store-count quota checks
-// before a concrete memory_store_id exists.
-func AcquireWorkspaceMemoryStoreCreateLock(ctx context.Context, tx transactionExecutor, workspaceID string) error {
-	if workspaceID == "" {
-		return errors.New("storage: workspace memory store create lock requires a non-empty workspace_id")
-	}
-	resource := workspaceAdvisoryLockResource(workspaceID)
-	if _, err := tx.ExecContext(ctx,
-		"SELECT pg_advisory_xact_lock($1, $2)",
-		memoryStoreCreateAdvisoryLockCategory, resource,
-	); err != nil {
-		return err
-	}
-	return nil
-}
-
-// AcquireMemoryStoreMutationLock takes a transaction-scoped
-// PostgreSQL advisory lock keyed by workspaceID and memoryStoreID.
-// It serializes store update/archive/delete, memory mutations, and
-// version redaction for exactly one Memory Store.
-func AcquireMemoryStoreMutationLock(ctx context.Context, tx transactionExecutor, workspaceID string, memoryStoreID string) error {
-	category, resource, err := MemoryStoreMutationAdvisoryLockKey(workspaceID, memoryStoreID)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		"SELECT pg_advisory_xact_lock($1, $2)",
-		category, resource,
-	); err != nil {
-		return err
-	}
-	return nil
-}
-
-// MemoryStoreMutationAdvisoryLockKey returns the stable PostgreSQL advisory
-// lock key shared by transaction-scoped memory mutations and the connection-
-// scoped live projection push lock.
-func MemoryStoreMutationAdvisoryLockKey(workspaceID string, memoryStoreID string) (int32, int32, error) {
-	if workspaceID == "" {
-		return 0, 0, errors.New("storage: memory store mutation lock requires a non-empty workspace_id")
-	}
-	if memoryStoreID == "" {
-		return 0, 0, errors.New("storage: memory store mutation lock requires a non-empty memory_store_id")
-	}
-	return memoryStoreMutationAdvisoryLockCategory, memoryStoreAdvisoryLockResource(workspaceID, memoryStoreID), nil
-}
-
-// workspaceSkillRegistryLockResource maps a workspace identifier to
-// the stable int32 resource id used as the second argument of the
-// two-int4 advisory lock form. SHA-256 keeps the mapping
-// distribution-free and avoids accidental collisions for workspace
-// ids drawn from the application namespace.
-func workspaceSkillRegistryLockResource(workspaceID string) int32 {
-	return workspaceAdvisoryLockResource(workspaceID)
-}
-
-func workspaceAdvisoryLockResource(workspaceID string) int32 {
-	sum := sha256.Sum256([]byte(workspaceID))
-	return int32(binary.BigEndian.Uint32(sum[:4]))
-}
-
-func memoryStoreAdvisoryLockResource(workspaceID string, memoryStoreID string) int32 {
-	sum := sha256.Sum256([]byte(workspaceID + "\x00" + memoryStoreID))
-	return int32(binary.BigEndian.Uint32(sum[:4]))
 }
 
 // SessionRuntimeMutationAdvisoryLockResource maps a workspace/session pair to

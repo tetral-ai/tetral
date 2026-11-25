@@ -242,7 +242,6 @@ func TestPostgreSQLBridgeAPIStoreAttachmentResolversClassifyStaleScopeAsInvalidA
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	blobs := &countingGetBlobStore{inner: blob.NewFakeBlobStore()}
 	store.AttachmentBlobStore = blobs
-	store.FileBlobStore = blobs
 	upload, err := imagestore.Upload(t.Context(), store.Client, blobs, workspace.DefaultID, "image/png", []byte("readable image"))
 	if err != nil {
 		t.Fatal(err)
@@ -262,10 +261,6 @@ func TestPostgreSQLBridgeAPIStoreAttachmentResolversClassifyStaleScopeAsInvalidA
 	}
 	blobs.getCalls = 0
 	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_stale_scope", "thr_bridge_attachment_stale_scope", "bind_bridge_attachment_stale_scope", 2, "pod_uid_attachment_stale_scope")
-	pair := &bridgev1.FileAttachmentPair{
-		SourceEventId: "sevt_attachment_stale_scope",
-		FileId:        "file_attachment_stale_scope",
-	}
 
 	for name, call := range map[string]func() error{
 		"image store": func() error {
@@ -275,18 +270,6 @@ func TestPostgreSQLBridgeAPIStoreAttachmentResolversClassifyStaleScopeAsInvalidA
 		"transient": func() error {
 			_, err := store.ResolveTransientAttachment(context.Background(), &bridgev1.ResolveTransientAttachmentRequest{
 				Scope: scope, AttachmentRef: "att_stale_scope",
-			})
-			return err
-		},
-		"file metadata": func() error {
-			_, err := store.ResolveFileAttachmentMetadata(context.Background(), &bridgev1.ResolveFileAttachmentMetadataRequest{
-				Scope: scope, Attachments: []*bridgev1.FileAttachmentPair{pair},
-			})
-			return err
-		},
-		"file chunk": func() error {
-			_, err := store.ReadFileAttachmentChunk(context.Background(), &bridgev1.ReadFileAttachmentChunkRequest{
-				Scope: scope, Attachment: pair, Offset: 0, Length: 1,
 			})
 			return err
 		},

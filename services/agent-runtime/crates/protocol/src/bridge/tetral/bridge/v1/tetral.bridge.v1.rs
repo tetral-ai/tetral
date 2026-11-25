@@ -654,84 +654,6 @@ pub mod resolve_attachment_response {
         Unavailable(super::AttachmentUnavailable),
     }
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct FileAttachmentPair {
-    #[prost(string, tag="1")]
-    pub source_event_id: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub file_id: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ResolveFileAttachmentMetadataRequest {
-    #[prost(message, optional, tag="1")]
-    pub scope: ::core::option::Option<RuntimeScope>,
-    #[prost(message, repeated, tag="2")]
-    pub attachments: ::prost::alloc::vec::Vec<FileAttachmentPair>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct FileAttachmentMetadata {
-    #[prost(message, optional, tag="1")]
-    pub attachment: ::core::option::Option<FileAttachmentPair>,
-    #[prost(string, tag="2")]
-    pub mime: ::prost::alloc::string::String,
-    #[prost(int64, tag="3")]
-    pub size_bytes: i64,
-    #[prost(string, tag="4")]
-    pub filename: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct FileAttachmentRejection {
-    #[prost(message, optional, tag="1")]
-    pub attachment: ::core::option::Option<FileAttachmentPair>,
-    #[prost(enumeration="FileAttachmentRejectionReason", tag="2")]
-    pub reason: i32,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct FileAttachmentMetadataResult {
-    #[prost(oneof="file_attachment_metadata_result::Outcome", tags="1, 2")]
-    pub outcome: ::core::option::Option<file_attachment_metadata_result::Outcome>,
-}
-/// Nested message and enum types in `FileAttachmentMetadataResult`.
-pub mod file_attachment_metadata_result {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(message, tag="1")]
-        Metadata(super::FileAttachmentMetadata),
-        #[prost(message, tag="2")]
-        Rejected(super::FileAttachmentRejection),
-    }
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ResolveFileAttachmentMetadataResponse {
-    #[prost(message, repeated, tag="1")]
-    pub attachments: ::prost::alloc::vec::Vec<FileAttachmentMetadataResult>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ReadFileAttachmentChunkRequest {
-    #[prost(message, optional, tag="1")]
-    pub scope: ::core::option::Option<RuntimeScope>,
-    #[prost(message, optional, tag="2")]
-    pub attachment: ::core::option::Option<FileAttachmentPair>,
-    #[prost(int64, tag="3")]
-    pub offset: i64,
-    #[prost(int64, tag="4")]
-    pub length: i64,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ReadFileAttachmentChunkResponse {
-    #[prost(oneof="read_file_attachment_chunk_response::Outcome", tags="1, 2")]
-    pub outcome: ::core::option::Option<read_file_attachment_chunk_response::Outcome>,
-}
-/// Nested message and enum types in `ReadFileAttachmentChunkResponse`.
-pub mod read_file_attachment_chunk_response {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(bytes, tag="1")]
-        Data(::prost::alloc::vec::Vec<u8>),
-        #[prost(message, tag="2")]
-        Rejected(super::FileAttachmentRejection),
-    }
-}
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct WriteEventRequest {
     #[prost(message, optional, tag="1")]
@@ -750,8 +672,6 @@ pub struct WriteEventRequest {
     pub context_through_message_sequence: ::core::option::Option<i64>,
     #[prost(string, tag="14")]
     pub request_kind: ::prost::alloc::string::String,
-    #[prost(message, repeated, tag="16")]
-    pub consumed_file_attachments: ::prost::alloc::vec::Vec<FileAttachmentPair>,
     #[prost(message, optional, tag="18")]
     pub tool_declaration: ::core::option::Option<RuntimeToolDeclaration>,
     /// Gateway identity for agent.message and agent.thinking only. Required for
@@ -1719,43 +1639,6 @@ pub struct WebToolExecutionAuthorized {
 pub struct WebToolExecutionStale {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RunMemoryRequest {
-    #[prost(message, optional, tag="1")]
-    pub scope: ::core::option::Option<RuntimeScope>,
-    #[prost(string, tag="2")]
-    pub tool_use_event_id: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RunMemoryResponse {
-    #[prost(oneof="run_memory_response::Outcome", tags="1, 2, 3")]
-    pub outcome: ::core::option::Option<run_memory_response::Outcome>,
-}
-/// Nested message and enum types in `RunMemoryResponse`.
-pub mod run_memory_response {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(message, tag="1")]
-        Committed(super::MemoryRunCommitted),
-        #[prost(message, tag="2")]
-        Duplicate(super::MemoryRunDuplicate),
-        #[prost(message, tag="3")]
-        Stale(super::MemoryRunStale),
-    }
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct MemoryRunCommitted {
-    #[prost(string, tag="1")]
-    pub result_json: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct MemoryRunDuplicate {
-    #[prost(string, tag="1")]
-    pub result_json: ::prost::alloc::string::String,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct MemoryRunStale {
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RegisterRuntimeProcessRequest {
     #[prost(string, tag="1")]
     pub runtime_process_id: ::prost::alloc::string::String,
@@ -1990,32 +1873,6 @@ impl TaskNotificationRejectionReason {
             "TASK_NOTIFICATION_REJECTION_REASON_UNSPECIFIED" => Some(Self::Unspecified),
             "TASK_NOTIFICATION_REJECTION_REASON_DURABLE_RESULT_INVALID" => Some(Self::DurableResultInvalid),
             "TASK_NOTIFICATION_REJECTION_REASON_TARGET_INVALID" => Some(Self::TargetInvalid),
-            _ => None,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
-#[repr(i32)]
-pub enum FileAttachmentRejectionReason {
-    Unspecified = 0,
-    Deleted = 1,
-}
-impl FileAttachmentRejectionReason {
-    /// String value of the enum field names used in the ProtoBuf definition.
-    ///
-    /// The values are not transformed in any way and thus are considered stable
-    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
-    pub fn as_str_name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "FILE_ATTACHMENT_REJECTION_REASON_UNSPECIFIED",
-            Self::Deleted => "FILE_ATTACHMENT_REJECTION_REASON_DELETED",
-        }
-    }
-    /// Creates an enum from field names used in the ProtoBuf definition.
-    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
-        match value {
-            "FILE_ATTACHMENT_REJECTION_REASON_UNSPECIFIED" => Some(Self::Unspecified),
-            "FILE_ATTACHMENT_REJECTION_REASON_DELETED" => Some(Self::Deleted),
             _ => None,
         }
     }

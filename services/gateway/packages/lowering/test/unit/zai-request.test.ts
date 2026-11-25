@@ -28,7 +28,6 @@ describe("zai GLM request lowering", () => {
             pageRange: "",
             detail: "auto",
           },
-          fileBacked: undefined,
           mime: "image/png",
           filename: "image.png",
         }],
@@ -57,8 +56,6 @@ describe("zai GLM request lowering", () => {
 
   test("zai-unsupported-media lowers plain text as one provenance-bearing text part", () => {
     const attachment = resolvedAttachment({
-      transient: undefined,
-      fileBacked: { sourceEventId: "sevt_text", fileId: "file_text" },
       mime: "text/plain",
       filename: "notes.txt",
       data: new TextEncoder().encode("hello"),
@@ -275,7 +272,6 @@ function resolvedAttachment(
 ): ResolvedProviderRequestAttachment {
   return {
     transient: transientOrigin("att_1"),
-    fileBacked: undefined,
     mime: "image/png",
     filename: "image.png",
     data: new Uint8Array([1, 2, 3]),

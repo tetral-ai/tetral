@@ -377,14 +377,6 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	if err != nil {
 		return err
 	}
-	resolvedSkills := sess.ResolvedSkills
-	if resolvedSkills == nil {
-		resolvedSkills = []ResolvedSkillReference{}
-	}
-	resolvedSkillsJSON, err := json.Marshal(resolvedSkills)
-	if err != nil {
-		return err
-	}
 	if sess.AgentVersionID == "" {
 		versionID, err := lookupAgentVersionID(ctx, t.tx, t.workspaceID, sess.AgentID, sess.AgentVersion)
 		if err != nil {
@@ -395,8 +387,8 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	if _, err := t.tx.Exec(ctx,
 		`INSERT INTO sessions (
 			workspace_id, id, type, title, metadata_json, status, lifecycle_state, archived_at,
-			config_generation, approval_mode, installed_tools_json, resolved_skills_json, agent_id, agent_version_id, agent_version, vault_ids_json, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+			config_generation, approval_mode, installed_tools_json, agent_id, agent_version_id, agent_version, vault_ids_json, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 		string(t.workspaceID),
 		sess.ID,
 		sess.Type,
@@ -408,7 +400,6 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 		sess.ConfigGeneration,
 		string(sess.ApprovalMode),
 		runtimeAgentConfigJSON,
-		string(resolvedSkillsJSON),
 		sess.AgentID,
 		sess.AgentVersionID,
 		sess.AgentVersion,
@@ -1673,31 +1664,6 @@ func (t *postgresqlTransaction) CreateResource(ctx context.Context, resource *Re
 		return mapPostgreSQLSessionError(err)
 	}
 	switch resource.Type {
-	case ResourceTypeFile:
-		if resource.File == nil {
-			return &ValidationError{Message: "file resource detail is required"}
-		}
-		_, err := t.tx.Exec(ctx,
-			`INSERT INTO session_file_resources (
-				workspace_id, session_id, resource_id, source_file_id, file_id, mount_path
-			) VALUES ($1, $2, $3, $4, $5, $6)`,
-			string(t.workspaceID), resource.SessionID, resource.ID,
-			resource.File.SourceFileID, resource.File.FileID, resource.File.MountPath,
-		)
-		return mapPostgreSQLSessionError(err)
-	case ResourceTypeMemoryStore:
-		if resource.MemoryStore == nil {
-			return &ValidationError{Message: "memory_store resource detail is required"}
-		}
-		_, err := t.tx.Exec(ctx,
-			`INSERT INTO session_memory_store_resources (
-				workspace_id, session_id, resource_id, memory_store_id, access, instructions, name, description, mount_path
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			string(t.workspaceID), resource.SessionID, resource.ID,
-			resource.MemoryStore.MemoryStoreID, resource.MemoryStore.Access, resource.MemoryStore.Instructions,
-			resource.MemoryStore.Name, resource.MemoryStore.Description, resource.MemoryStore.MountPath,
-		)
-		return mapPostgreSQLSessionError(err)
 	case ResourceTypeGitHubRepository:
 		if resource.GitHubRepository == nil {
 			return &ValidationError{Message: "github_repository resource detail is required"}
@@ -1791,18 +1757,6 @@ func (t *postgresqlTransaction) ListResources(ctx context.Context, sessionID str
 		    AND sr.session_id = $2
 		    AND sr.detached_at IS NULL
 		    AND sr.delete_requested_at IS NULL
-		    AND (
-		      sr.type <> 'file'
-		      OR EXISTS (
-		        SELECT 1
-		          FROM files f
-		         WHERE f.workspace_id = sr.workspace_id
-		           AND f.file_id = sfr.file_id
-		           AND f.scope_type = 'session'
-		           AND f.scope_id = sr.session_id
-		           AND f.deleted_at IS NULL
-		      )
-		    )
 		    AND ($3::bigint = 0 OR (sr.storage_sequence, sr.resource_id) > ($3::bigint, $4))
 		  ORDER BY sr.storage_sequence ASC, sr.resource_id ASC
 		  LIMIT $5`,
@@ -1875,18 +1829,6 @@ func (t *postgresqlTransaction) GetResource(ctx context.Context, sessionID strin
 		    AND sr.resource_id = $3
 		    AND sr.detached_at IS NULL
 		    AND sr.delete_requested_at IS NULL
-		    AND (
-		      sr.type <> 'file'
-		      OR EXISTS (
-		        SELECT 1
-		          FROM files f
-		         WHERE f.workspace_id = sr.workspace_id
-		           AND f.file_id = sfr.file_id
-		           AND f.scope_type = 'session'
-		           AND f.scope_id = sr.session_id
-		           AND f.deleted_at IS NULL
-		      )
-		    )
 		    AND EXISTS (
 			SELECT 1 FROM sessions s
 			 WHERE s.workspace_id = sr.workspace_id
@@ -1907,18 +1849,7 @@ func (t *postgresqlTransaction) RequestResourceDelete(ctx context.Context, sessi
 		  WHERE sr.workspace_id = $1
 		    AND sr.session_id = $2
 		    AND sr.resource_id = $3
-		    AND sr.detached_at IS NULL
-		    AND (
-		      sr.type <> 'file'
-		      OR EXISTS (
-		        SELECT 1
-		          FROM files f
-		         WHERE f.workspace_id = sr.workspace_id
-		           AND f.file_id = sfr.file_id
-		           AND f.scope_type = 'session'
-		           AND f.scope_id = sr.session_id
-		      )
-		    )`,
+		    AND sr.detached_at IS NULL`,
 		string(t.workspaceID), sessionID, resourceID,
 	)
 	resource, err := scanResourceRow(row, t.workspaceID)
@@ -2111,18 +2042,6 @@ func (t *postgresqlTransaction) loadActiveResources(ctx context.Context, session
 	rows, err := t.tx.QueryRows(ctx,
 		resourceSelectSQL+`
 		  WHERE sr.workspace_id = $1 AND sr.session_id = $2 AND sr.detached_at IS NULL AND sr.delete_requested_at IS NULL
-		    AND (
-		      sr.type <> 'file'
-		      OR EXISTS (
-		        SELECT 1
-		          FROM files f
-		         WHERE f.workspace_id = sr.workspace_id
-		           AND f.file_id = sfr.file_id
-		           AND f.scope_type = 'session'
-		           AND f.scope_id = sr.session_id
-		           AND f.deleted_at IS NULL
-		      )
-		    )
 		  ORDER BY sr.storage_sequence ASC, sr.resource_id ASC`,
 		string(t.workspaceID), sessionID,
 	)
@@ -2141,7 +2060,7 @@ func sessionSelectSQL(alias string) string {
 		ELSE COALESCE(srs.status, %[1]s.status)
 	END AS status,
 	%[1]s.lifecycle_state, %[1]s.archived_at,
-	%[1]s.config_generation, %[1]s.approval_mode, %[1]s.installed_tools_json, %[1]s.resolved_skills_json,
+	%[1]s.config_generation, %[1]s.approval_mode, %[1]s.installed_tools_json,
 	%[1]s.agent_id, %[1]s.agent_version_id, %[1]s.agent_version, %[1]s.vault_ids_json, %[1]s.usage_json,
 	srs.running_since, COALESCE(srs.active_seconds_total, 0), main_thread.closed_at,
 	%[1]s.created_at, %[1]s.updated_at
@@ -2154,14 +2073,8 @@ func sessionSelectSQL(alias string) string {
 
 const resourceSelectSQL = `SELECT
 	sr.session_id, sr.resource_id, sr.type, sr.created_at, sr.updated_at, sr.detached_at, sr.delete_requested_at, sr.storage_sequence,
-	sfr.source_file_id, sfr.file_id, sfr.mount_path,
-	smr.memory_store_id, smr.access, smr.instructions, smr.name, smr.description, smr.mount_path,
 	sgr.url, sgr.path, sgr.checkout_type, sgr.checkout_ref, sgr.git_identity_name, sgr.git_identity_email
 	FROM session_resources sr
-	LEFT JOIN session_file_resources sfr
-	  ON sfr.workspace_id = sr.workspace_id AND sfr.session_id = sr.session_id AND sfr.resource_id = sr.resource_id
-	LEFT JOIN session_memory_store_resources smr
-	  ON smr.workspace_id = sr.workspace_id AND smr.session_id = sr.session_id AND smr.resource_id = sr.resource_id
 	LEFT JOIN session_github_repository_resources sgr
 	  ON sgr.workspace_id = sr.workspace_id AND sgr.session_id = sr.session_id AND sgr.resource_id = sr.resource_id`
 
@@ -2191,19 +2104,6 @@ func buildListSessionsQuery(ws workspace.ID, options ListOptions, limit int) (st
 	}
 	if options.AgentVersion > 0 {
 		add(fmt.Sprintf("s.agent_version = $%d", len(args)+1), options.AgentVersion)
-	}
-	if options.MemoryStoreID != "" {
-		add(fmt.Sprintf(`EXISTS (
-			SELECT 1
-			  FROM session_resources sr
-			  JOIN session_memory_store_resources smr
-			    ON smr.workspace_id = sr.workspace_id AND smr.session_id = sr.session_id AND smr.resource_id = sr.resource_id
-			 WHERE sr.workspace_id = s.workspace_id
-			   AND sr.session_id = s.id
-			   AND sr.detached_at IS NULL
-			   AND sr.delete_requested_at IS NULL
-			   AND smr.memory_store_id = $%d
-		)`, len(args)+1), options.MemoryStoreID)
 	}
 	if options.DeploymentID != "" {
 		clauses = append(clauses, "FALSE")
@@ -2255,32 +2155,31 @@ func scanSessionRows(rows QueryRows) (*Session, error) {
 
 func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error) {
 	var (
-		workspaceIDValue   string
-		sessionID          string
-		typeValue          string
-		title              nullableString
-		metadataJSON       string
-		status             string
-		lifecycleState     string
-		archivedAt         sql.NullTime
-		configGeneration   int64
-		approvalMode       string
-		runtimeConfigJSON  string
-		resolvedSkillsJSON string
-		agentID            string
-		agentVersionID     string
-		agentVersion       int
-		vaultIDsJSON       string
-		usageJSON          string
-		runningSince       sql.NullTime
-		activeSeconds      float64
-		terminatedAt       sql.NullTime
-		createdAt          time.Time
-		updatedAt          time.Time
+		workspaceIDValue  string
+		sessionID         string
+		typeValue         string
+		title             nullableString
+		metadataJSON      string
+		status            string
+		lifecycleState    string
+		archivedAt        sql.NullTime
+		configGeneration  int64
+		approvalMode      string
+		runtimeConfigJSON string
+		agentID           string
+		agentVersionID    string
+		agentVersion      int
+		vaultIDsJSON      string
+		usageJSON         string
+		runningSince      sql.NullTime
+		activeSeconds     float64
+		terminatedAt      sql.NullTime
+		createdAt         time.Time
+		updatedAt         time.Time
 	)
 	err := scanner.Scan(
 		&workspaceIDValue, &sessionID, &typeValue, &title, &metadataJSON, &status, &lifecycleState, &archivedAt,
-		&configGeneration, &approvalMode, &runtimeConfigJSON, &resolvedSkillsJSON,
+		&configGeneration, &approvalMode, &runtimeConfigJSON,
 		&agentID, &agentVersionID, &agentVersion, &vaultIDsJSON, &usageJSON,
 		&runningSince, &activeSeconds, &terminatedAt, &createdAt, &updatedAt,
 	)
@@ -2288,10 +2187,6 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 		return nil, &NotFoundError{Message: "session not found"}
 	}
 	if err != nil {
-		return nil, err
-	}
-	resolvedSkills := []ResolvedSkillReference{}
-	if err := json.Unmarshal([]byte(resolvedSkillsJSON), &resolvedSkills); err != nil {
 		return nil, err
 	}
 	metadata := map[string]string{}
@@ -2361,7 +2256,6 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 		ConfigGeneration:   configGeneration,
 		ApprovalMode:       normalizedApprovalMode,
 		RuntimeAgentConfig: runtimeAgentConfig,
-		ResolvedSkills:     resolvedSkills,
 		ArchivedAt:         archived,
 		AgentID:            agentID,
 		AgentVersionID:     agentVersionID,
@@ -2522,15 +2416,6 @@ func scanResource(scanner interface{ Scan(dest ...any) error }, ws workspace.ID)
 		detachedAt    sql.NullTime
 		deleteAt      sql.NullTime
 		sequence      int64
-		sourceFileID  nullableString
-		fileID        nullableString
-		fileMount     nullableString
-		memoryID      nullableString
-		access        nullableString
-		instructions  nullableString
-		memoryName    nullableString
-		description   nullableString
-		memoryMount   nullableString
 		githubURL     nullableString
 		githubMount   nullableString
 		checkoutType  nullableString
@@ -2540,8 +2425,6 @@ func scanResource(scanner interface{ Scan(dest ...any) error }, ws workspace.ID)
 	)
 	err := scanner.Scan(
 		&sessionID, &resourceID, &typeValue, &createdAt, &updatedAt, &detachedAt, &deleteAt, &sequence,
-		&sourceFileID, &fileID, &fileMount,
-		&memoryID, &access, &instructions, &memoryName, &description, &memoryMount,
 		&githubURL, &githubMount, &checkoutType, &checkoutRef, &identityName, &identityEmail,
 	)
 	if dbconnect.IsNoRows(err) {
@@ -2574,17 +2457,6 @@ func scanResource(scanner interface{ Scan(dest ...any) error }, ws workspace.ID)
 		DeleteRequestedAt: deleteRequested,
 	}
 	switch resource.Type {
-	case ResourceTypeFile:
-		resource.File = &FileResource{SourceFileID: sourceFileID.String, FileID: fileID.String, MountPath: fileMount.String}
-	case ResourceTypeMemoryStore:
-		resource.MemoryStore = &MemoryStoreResource{
-			MemoryStoreID: memoryID.String,
-			Access:        access.String,
-			Instructions:  instructions.String,
-			Name:          memoryName.String,
-			Description:   description.String,
-			MountPath:     memoryMount.String,
-		}
 	case ResourceTypeGitHubRepository:
 		resource.GitHubRepository = &GitHubRepositoryResource{
 			URL:          githubURL.String,
@@ -2759,16 +2631,13 @@ func (s *PostgreSQLSessionStore) LookupThread(ctx context.Context, ws workspace.
 }
 
 // LookupResource applies GetResource's visibility relation without assembling
-// the resource. Unlike LookupResourceDeletion it rejects a pending delete and a
-// tombstoned file.
+// the resource. Unlike LookupResourceDeletion it rejects a pending delete.
 func (s *PostgreSQLSessionStore) LookupResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
 	var resolved string
 	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup_resource", func(tx *dbconnect.Tx) error {
 		err := tx.QueryRow(ctx,
 			`SELECT sr.resource_id
 			   FROM session_resources sr
-			   LEFT JOIN session_file_resources sfr
-			     ON sfr.workspace_id = sr.workspace_id AND sfr.session_id = sr.session_id AND sfr.resource_id = sr.resource_id
 			  WHERE sr.workspace_id = $1
 			    AND sr.session_id = $2
 			    AND sr.resource_id = $3
@@ -2780,18 +2649,6 @@ func (s *PostgreSQLSessionStore) LookupResource(ctx context.Context, ws workspac
 			       WHERE s.workspace_id = sr.workspace_id
 			         AND s.id = sr.session_id
 			         AND s.lifecycle_state <> 'deleted'
-			    )
-			    AND (
-			      sr.type <> 'file'
-			      OR EXISTS (
-			        SELECT 1
-			          FROM files f
-			         WHERE f.workspace_id = sr.workspace_id
-			           AND f.file_id = sfr.file_id
-			           AND f.scope_type = 'session'
-			           AND f.scope_id = sr.session_id
-			           AND f.deleted_at IS NULL
-			      )
 			    )`,
 			string(ws), sessionID, resourceID,
 		).Scan(&resolved)
@@ -2819,12 +2676,10 @@ func (s *PostgreSQLSessionStore) LookupResourceDeletion(ctx context.Context, ws 
 	var resolved string
 	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup_resource_deletion", func(tx *dbconnect.Tx) error {
 		// Match RequestResourceDelete's retained row relation, including a pending
-		// delete and its tombstoned file; detached resources remain unavailable.
+		// delete; detached resources remain unavailable.
 		err := tx.QueryRow(ctx, `SELECT sr.resource_id FROM session_resources sr
-   LEFT JOIN session_file_resources sfr ON sfr.workspace_id=sr.workspace_id AND sfr.session_id=sr.session_id AND sfr.resource_id=sr.resource_id
    WHERE sr.workspace_id=$1 AND sr.session_id=$2 AND sr.resource_id=$3 AND sr.detached_at IS NULL
-   AND EXISTS (SELECT 1 FROM sessions s WHERE s.workspace_id=sr.workspace_id AND s.id=sr.session_id AND s.lifecycle_state<>'deleted')
-   AND (sr.type<>'file' OR EXISTS (SELECT 1 FROM files f WHERE f.workspace_id=sr.workspace_id AND f.file_id=sfr.file_id AND f.scope_type='session' AND f.scope_id=sr.session_id))`, string(ws), sessionID, resourceID).Scan(&resolved)
+   AND EXISTS (SELECT 1 FROM sessions s WHERE s.workspace_id=sr.workspace_id AND s.id=sr.session_id AND s.lifecycle_state<>'deleted')`, string(ws), sessionID, resourceID).Scan(&resolved)
 		if err == sql.ErrNoRows {
 			return &NotFoundError{Message: "session resource not found"}
 		}

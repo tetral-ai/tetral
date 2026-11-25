@@ -1,11 +1,9 @@
 package httpapi_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,17 +14,13 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/tetral-ai/tetral/internal/auth"
-	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/httpapi/httpapitest"
-	"github.com/tetral-ai/tetral/internal/memory"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
-	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -39,9 +33,6 @@ func TestPublicOperationRouteCoverage(t *testing.T) {
 			httpapi.WithAgentHandler(httpapi.NewAgentHandler(nil)),
 			httpapi.WithEnvironmentHandler(httpapi.NewEnvironmentHandler(nil)),
 			httpapi.WithVaultHandler(httpapi.NewVaultHandler(nil)),
-			httpapi.WithSkillHandler(httpapi.NewSkillHandler(nil, "")),
-			httpapi.WithFileHandler(httpapi.NewFileHandler(nil, "", httpapi.FileHandlerLimits{})),
-			httpapi.WithMemoryHandler(httpapi.NewMemoryHandler(nil)),
 			httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(nil)),
 			httpapi.WithSessionEventListHandler(eventstream.NewListHandler(nil))),
 	}
@@ -71,24 +62,6 @@ func identityAdmissionFixture(kind string) auth.Principal {
 	return auth.Principal{Workspace: ws, Identity: &auth.Identity{ID: "identity_" + kind, Kind: kind}, Credential: auth.Credential{Kind: auth.CredentialAccessToken, ID: "token_fixture_" + kind}, Authority: auth.Authority{Kind: auth.AuthorityIdentityGrant, RuleID: "rule_fixture", IdentityID: "identity_" + kind, GrantID: "grant_fixture", RuleRevision: 1, IdentityRevision: 1, GrantRevision: 1, PolicyVersion: auth.PolicyVersion, Operations: auth.RegisteredOperations(), Scope: auth.ResourceReference{WorkspaceID: ws.ID, Type: "workspace"}}}
 }
 
-func signedMemoryRouter(t *testing.T, service *memory.Service, options ...httpapi.RouterOption) (http.Handler, *auth.InternalPrincipalSigner) {
-	t.Helper()
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := auth.NewInternalPrincipalSigner(private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := auth.NewInternalPrincipalVerifier(public)
-	if err != nil {
-		t.Fatal(err)
-	}
-	options = append(options, httpapi.WithMemoryHandler(httpapi.NewMemoryHandler(service)), httpapi.WithInternalPrincipalVerifier(verifier))
-	return newRouter(t, nil, options...), signer
-}
-
 func signedPublicCall(t *testing.T, router http.Handler, signer *auth.InternalPrincipalSigner, principal auth.Principal, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -103,284 +76,6 @@ func signedPublicCall(t *testing.T, router http.Handler, signer *auth.InternalPr
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	return response
-}
-
-func decodeHTTPResult[T any](t *testing.T, response *httptest.ResponseRecorder) T {
-	t.Helper()
-	if response.Code != http.StatusOK {
-		t.Fatalf("status %d body=%s", response.Code, response.Body.String())
-	}
-	var result T
-	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
-	return result
-}
-
-func TestPostgreSQLPublicMemoryTypedActors(t *testing.T) {
-	env := newAuthTestEnv(t)
-	service := memory.NewService(memory.NewPostgreSQLStore(dbconnect.NewClientForTesting(env.runtime)))
-	router, signer := signedMemoryRouter(t, service)
-	key, err := auth.NewAuthorityResolver(env.runtime, "", nil).AuthenticateKey(context.Background(), env.envKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	derived := identityAdmissionFixture(auth.IdentityService)
-	derived.Credential = auth.Credential{Kind: auth.CredentialAPIKey, ID: key.APIKeyID}
-	derived.APIKeyID = key.APIKeyID
-	actors := []struct {
-		name      string
-		principal auth.Principal
-		want      memory.Actor
-	}{
-		{"key", key, memory.Actor{Type: memory.ActorAPI, APIKeyID: key.APIKeyID}},
-		{"derived key", derived, memory.Actor{Type: memory.ActorAPI, APIKeyID: key.APIKeyID}},
-		{"human", identityAdmissionFixture(auth.IdentityHuman), memory.Actor{Type: memory.ActorUser, UserID: "identity_human"}},
-		{"service", identityAdmissionFixture(auth.IdentityService), memory.Actor{Type: memory.ActorService, ServiceID: "identity_service"}},
-	}
-	for _, actor := range actors {
-		t.Run(actor.name, func(t *testing.T) {
-			call := func(method, path, body string) *httptest.ResponseRecorder {
-				return signedPublicCall(t, router, signer, actor.principal, method, path, body)
-			}
-			store := decodeHTTPResult[memory.Store](t, call(http.MethodPost, "/v1/memory_stores?beta=true", `{"name":"actor fixture"}`))
-			base := "/v1/memory_stores/" + store.ID
-			decodeHTTPResult[memory.Store](t, call(http.MethodGet, base+"?beta=true", ""))
-			decodeHTTPResult[memory.StoreListResult](t, call(http.MethodGet, "/v1/memory_stores?beta=true", ""))
-			created := decodeHTTPResult[memory.Memory](t, call(http.MethodPost, base+"/memories?beta=true&view=full", `{"path":"/actor.txt","content":"before"}`))
-			updated := decodeHTTPResult[memory.Memory](t, call(http.MethodPost, base+"/memories/"+created.ID+"?beta=true&view=full", `{"content":"after"}`))
-			decodeHTTPResult[memory.Memory](t, call(http.MethodGet, base+"/memories/"+created.ID+"?beta=true", ""))
-			decodeHTTPResult[memory.MemoryListResult](t, call(http.MethodGet, base+"/memories?beta=true", ""))
-			versionResponse := call(http.MethodGet, base+"/memory_versions/"+created.MemoryVersionID+"?beta=true", "")
-			if actor.name == "service" {
-				if !strings.Contains(versionResponse.Body.String(), `"created_by":{"type":"service_account_actor","service_account_id":"identity_service"}`) {
-					t.Fatalf("public service actor = %s", versionResponse.Body.String())
-				}
-			}
-			wireWant := actor.want
-			if wireWant.Type == memory.ActorService {
-				wireWant.Type = "service_account_actor"
-			}
-			first := decodeHTTPResult[memory.MemoryVersion](t, versionResponse)
-			if first.CreatedBy != wireWant {
-				t.Fatalf("created actor=%+v want=%+v", first.CreatedBy, wireWant)
-			}
-			redacted := decodeHTTPResult[memory.MemoryVersion](t, call(http.MethodPost, base+"/memory_versions/"+created.MemoryVersionID+"/redact?beta=true", ""))
-			if redacted.RedactedBy == nil || *redacted.RedactedBy != wireWant {
-				t.Fatalf("redacted actor=%+v want=%+v", redacted.RedactedBy, wireWant)
-			}
-			decodeHTTPResult[memory.DeleteMemoryResult](t, call(http.MethodDelete, base+"/memories/"+created.ID+"?beta=true", ""))
-			versions := decodeHTTPResult[memory.MemoryVersionListResult](t, call(http.MethodGet, base+"/memory_versions?beta=true", ""))
-			if len(versions.Data) != 3 {
-				t.Fatalf("versions=%d want 3", len(versions.Data))
-			}
-			for _, version := range versions.Data {
-				if version.CreatedBy != wireWant {
-					t.Fatalf("persisted actor=%+v want=%+v", version.CreatedBy, wireWant)
-				}
-			}
-			var createdType string
-			var api, user, serviceID *string
-			if err := env.admin.QueryRowContext(t.Context(), `SELECT created_actor_type,created_api_key_id,created_user_id,created_service_id FROM memory_versions WHERE memory_version_id=$1`, updated.MemoryVersionID).Scan(&createdType, &api, &user, &serviceID); err != nil {
-				t.Fatal(err)
-			}
-			got := memory.Actor{Type: createdType}
-			if api != nil {
-				got.APIKeyID = *api
-			}
-			if user != nil {
-				got.UserID = *user
-			}
-			if serviceID != nil {
-				got.ServiceID = *serviceID
-			}
-			if got != actor.want {
-				t.Fatalf("SQL actor=%+v want=%+v", got, actor.want)
-			}
-			// The database independently enforces exclusive attribution on both
-			// creation and redaction, even when HTTP validation is bypassed.
-			createdAssignment := "UPDATE memory_versions SET created_service_id='forged_service' WHERE memory_version_id=$1"
-			redactedAssignment := "UPDATE memory_versions SET redacted_service_id='forged_service' WHERE memory_version_id=$1"
-			if actor.want.Type == memory.ActorService {
-				createdAssignment = "UPDATE memory_versions SET created_service_id=NULL WHERE memory_version_id=$1"
-				redactedAssignment = "UPDATE memory_versions SET redacted_service_id=NULL WHERE memory_version_id=$1"
-			}
-			for _, rejected := range []struct{ statement, versionID string }{
-				{createdAssignment, updated.MemoryVersionID},
-				{redactedAssignment, created.MemoryVersionID},
-				{"UPDATE memory_versions SET redacted_actor_type=NULL,redacted_api_key_id=NULL,redacted_session_id=NULL,redacted_user_id=NULL,redacted_service_id='forged_service' WHERE memory_version_id=$1", created.MemoryVersionID},
-				{"UPDATE memory_versions SET created_actor_type='unknown_actor' WHERE memory_version_id=$1", updated.MemoryVersionID},
-				{"UPDATE memory_versions SET redacted_actor_type='unknown_actor' WHERE memory_version_id=$1", created.MemoryVersionID},
-				{"UPDATE memory_versions SET created_actor_type='service_actor',created_api_key_id=NULL,created_session_id=NULL,created_user_id=NULL,created_service_id=NULL WHERE memory_version_id=$1", updated.MemoryVersionID},
-				{"UPDATE memory_versions SET redacted_actor_type='service_actor',redacted_api_key_id=NULL,redacted_session_id=NULL,redacted_user_id=NULL,redacted_service_id=NULL WHERE memory_version_id=$1", created.MemoryVersionID},
-				{"UPDATE memory_versions SET created_actor_type='service_actor',created_api_key_id=NULL,created_session_id=NULL,created_user_id='extra_user',created_service_id='forged_service' WHERE memory_version_id=$1", updated.MemoryVersionID},
-				{"UPDATE memory_versions SET redacted_actor_type='service_actor',redacted_api_key_id=NULL,redacted_session_id=NULL,redacted_user_id='extra_user',redacted_service_id='forged_service' WHERE memory_version_id=$1", created.MemoryVersionID},
-			} {
-				_, err := env.admin.ExecContext(t.Context(), rejected.statement, rejected.versionID)
-				var constraint *pgconn.PgError
-				if !errors.As(err, &constraint) || constraint.Code != "23514" {
-					t.Fatalf("actor constraint result=%v; want check violation", err)
-				}
-			}
-		})
-	}
-	// Runtime Session attribution remains its own unchanged actor variant.
-	store, err := service.CreateStore(t.Context(), workspace.DefaultID, memory.CreateStoreRequest{Name: "session actor"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	expected := memory.Actor{Type: memory.ActorSession, SessionID: "sesn_actor_control"}
-	created, err := service.CreateMemory(t.Context(), workspace.DefaultID, store.ID, memory.CreateMemoryRequest{Path: "/session.txt", Content: "session", ContentSet: true}, expected)
-	if err != nil {
-		t.Fatal(err)
-	}
-	version, err := service.GetMemoryVersion(t.Context(), workspace.DefaultID, store.ID, created.MemoryVersionID, memory.ViewFull)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if version.CreatedBy != expected {
-		t.Fatalf("session actor=%+v", version.CreatedBy)
-	}
-}
-
-func TestPublicAuthorizationMemoryDeniesBeforeDurableEffects(t *testing.T) {
-	env := newAuthTestEnv(t)
-	service := memory.NewService(memory.NewPostgreSQLStore(dbconnect.NewClientForTesting(env.runtime)))
-	var diagnosticOutput bytes.Buffer
-	processLogger := workload.NewProcessLogger(&diagnosticOutput, "api", "test", "unit", workload.DefaultDiagnosticConfig())
-	defer processLogger.CloseWithBudget()
-	router, signer := signedMemoryRouter(t, service, httpapi.WithLogger(processLogger.Logger))
-	full := identityAdmissionFixture(auth.IdentityHuman)
-	call := func(principal auth.Principal, method, path, body string) *httptest.ResponseRecorder {
-		return signedPublicCall(t, router, signer, principal, method, path, body)
-	}
-	store := decodeHTTPResult[memory.Store](t, call(full, http.MethodPost, "/v1/memory_stores?beta=true", `{"name":"restricted fixture"}`))
-	base := "/v1/memory_stores/" + store.ID
-	created := decodeHTTPResult[memory.Memory](t, call(full, http.MethodPost, base+"/memories?beta=true", `{"path":"/restricted.txt","content":"before"}`))
-	decodeHTTPResult[memory.Memory](t, call(full, http.MethodPost, base+"/memories/"+created.ID+"?beta=true", `{"content":"current"}`))
-	// This is a signed bounded admission fixture, not an assignable product role.
-	restricted := identityAdmissionFixture(auth.IdentityHuman)
-	restricted.Authority.Operations = []auth.Operation{auth.OperationModelsList}
-	before, err := service.ListMemoryVersions(t.Context(), workspace.DefaultID, store.ID, memory.ListMemoryVersionsOptions{View: memory.ViewFull})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var storesBefore int
-	if err := env.admin.QueryRowContext(t.Context(), `SELECT count(*) FROM memory_stores`).Scan(&storesBefore); err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range []struct{ method, path, body string }{
-		{http.MethodPost, "/v1/memory_stores?beta=true", `{"name":"denied store"}`},
-		{http.MethodGet, "/v1/memory_stores?beta=true", ""},
-		{http.MethodGet, base + "?beta=true", ""},
-		{http.MethodPost, base + "?beta=true", `{"name":"denied update"}`},
-		{http.MethodPost, base + "/archive?beta=true", ""},
-		{http.MethodDelete, base + "?beta=true", ""},
-		{http.MethodPost, base + "/memories?beta=true", `{"path":"/denied.txt","content":"denied"}`},
-		{http.MethodGet, base + "/memories?beta=true", ""},
-		{http.MethodGet, base + "/memories/" + created.ID + "?beta=true", ""},
-		{http.MethodPost, base + "/memories/" + created.ID + "?beta=true", `{"content":"denied"}`},
-		{http.MethodDelete, base + "/memories/" + created.ID + "?beta=true", ""},
-		{http.MethodGet, base + "/memory_versions?beta=true", ""},
-		{http.MethodGet, base + "/memory_versions/" + created.MemoryVersionID + "?beta=true", ""},
-		{http.MethodPost, base + "/memory_versions/" + created.MemoryVersionID + "/redact?beta=true", ""},
-	} {
-		t.Run(test.method+" "+test.path, func(t *testing.T) {
-			response := call(restricted, test.method, test.path, test.body)
-			if response.Code != http.StatusForbidden {
-				t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
-			}
-			assertErrorType(t, response, "permission_error")
-			if strings.Contains(response.Body.String(), "before") || strings.Contains(response.Body.String(), "current") {
-				t.Fatal("denial disclosed stored content")
-			}
-		})
-	}
-	for _, missing := range []struct{ method, path, body string }{
-		{http.MethodGet, "/v1/memory_stores/memstore_absent?beta=true", ""},
-		{http.MethodGet, base + "/memories/mem_absent?beta=true", ""},
-		{http.MethodPost, base + "/memories/mem_absent?beta=true", `{"content":"denied"}`},
-		{http.MethodDelete, base + "/memories/mem_absent?beta=true", ""},
-		{http.MethodGet, base + "/memory_versions/memver_absent?beta=true", ""},
-		{http.MethodPost, base + "/memory_versions/memver_absent/redact?beta=true", ""},
-	} {
-		response := call(restricted, missing.method, missing.path, missing.body)
-		if response.Code != http.StatusForbidden {
-			t.Fatalf("absent denial status=%d body=%s", response.Code, response.Body.String())
-		}
-	}
-	after, err := service.ListMemoryVersions(t.Context(), workspace.DefaultID, store.ID, memory.ListMemoryVersionsOptions{View: memory.ViewFull})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("denied operations changed durable memory versions")
-	}
-	var storesAfter int
-	if err := env.admin.QueryRowContext(t.Context(), `SELECT count(*) FROM memory_stores`).Scan(&storesAfter); err != nil {
-		t.Fatal(err)
-	}
-	if storesBefore != storesAfter {
-		t.Fatal("denied store operation changed durable count")
-	}
-	env.seedWorkspace(t, "workspace_b", "foreign")
-	foreign, err := service.CreateStore(t.Context(), "workspace_b", memory.CreateStoreRequest{Name: "foreign"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, principal := range []auth.Principal{full, restricted} {
-		response := call(principal, http.MethodGet, "/v1/memory_stores/"+foreign.ID+"?beta=true", "")
-		want := http.StatusNotFound
-		if len(principal.Authority.Operations) == 1 {
-			want = http.StatusForbidden
-		}
-		if response.Code != want {
-			t.Fatalf("foreign status=%d body=%s", response.Code, response.Body.String())
-		}
-	}
-	other, err := service.CreateStore(t.Context(), workspace.DefaultID, memory.CreateStoreRequest{Name: "other parent"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	response := call(full, http.MethodGet, "/v1/memory_stores/"+other.ID+"/memories/"+created.ID+"?beta=true", "")
-	if response.Code != http.StatusNotFound {
-		t.Fatalf("wrong parent status=%d body=%s", response.Code, response.Body.String())
-	}
-	processLogger.CloseWithBudget()
-	found := false
-	for _, line := range bytes.Split(bytes.TrimSpace(diagnosticOutput.Bytes()), []byte("\n")) {
-		var event map[string]any
-		if err := json.Unmarshal(line, &event); err != nil {
-			t.Fatal(err)
-		}
-		if event["event"] != "auth.operation.denied" {
-			continue
-		}
-		found = true
-		if value, ok := event["auth.operation"].(string); !ok || auth.Operation(value) != auth.OperationMemoryStoresCreate {
-			t.Fatal("operation denial omitted actual registered action")
-		}
-		if event["auth.stage"] != "operation" || event["auth.result"] != "denied" || event["auth.identity.kind"] != auth.IdentityHuman {
-			t.Fatal("signed operation denial lost trusted classification")
-		}
-		if event["error.message"] != "permission denied" {
-			t.Fatalf("operation denial error.message = %v; want the gate's refusal", event["error.message"])
-		}
-		for _, field := range []string{"auth.rule.revision", "auth.identity.revision", "auth.grant.revision"} {
-			if event[field] != float64(1) {
-				t.Fatalf("signed operation missing trusted %s", field)
-			}
-		}
-	}
-	if !found {
-		t.Fatal("restricted production gate denied silently")
-	}
-	for _, forbidden := range []string{"identity_human", "token_fixture_", "rule_fixture", "grant_fixture", created.ID, store.ID, "workspace_forged", "ak_forged"} {
-		if strings.Contains(diagnosticOutput.String(), forbidden) {
-			t.Fatal("operation diagnostic leaked identities/selectors")
-		}
-	}
-
 }
 
 func TestPublicAuthorizationPreservesIngressValidationBeforeLookup(t *testing.T) {
@@ -400,7 +95,6 @@ func TestPublicAuthorizationPreservesIngressValidationBeforeLookup(t *testing.T)
 	service := &recordingSessionEventHTTPService{}
 	router := httpapi.NewRouter(httpapi.NewSessionHandler(facts), "",
 		httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(service)),
-		httpapi.WithSkillHandler(httpapi.NewSkillHandler(nil, t.TempDir())),
 		httpapi.WithInternalPrincipalVerifier(verifier))
 	full := identityAdmissionFixture(auth.IdentityHuman)
 	restricted := identityAdmissionFixture(auth.IdentityHuman)
@@ -408,7 +102,6 @@ func TestPublicAuthorizationPreservesIngressValidationBeforeLookup(t *testing.T)
 	for _, test := range []struct{ name, path, body, idempotency string }{
 		{"event body", "/v1/sessions/sesn_fixture/events?beta=true", "{", ""},
 		{"event header", "/v1/sessions/sesn_fixture/events?beta=true", `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}]}]}`, " "},
-		{"skill multipart", "/v1/skills/skill_fixture/versions?beta=true", "malformed upload", ""},
 	} {
 		for _, principal := range []auth.Principal{full, restricted} {
 			t.Run(test.name+"/"+fmt.Sprint(len(principal.Authority.Operations)), func(t *testing.T) {
@@ -692,7 +385,7 @@ func TestPublicAuthorizationSessionRoutesResolveIdentityOnly(t *testing.T) {
 		{"retrieve thread", http.MethodGet, threadPath, "", router, "", call("GetThread", threadIDs...), http.StatusOK},
 		{"list thread events", http.MethodGet, threadPath + "/events", "", router, "", call("ListThreadEvents", threadIDs...), http.StatusOK},
 		{"archive thread", http.MethodPost, threadPath + "/archive", "", router, call("LookupThread", threadIDs...), call("ArchiveThread", threadIDs...), http.StatusOK},
-		{"add resource", http.MethodPost, sessionPath + "/resources", `{"type":"file","file_id":"file_gate","mount_path":"/workspace/gate.txt"}`, router, call("LookupSession", sessionOnly...), call("AddResource", sessionOnly...), http.StatusOK},
+		{"add resource", http.MethodPost, sessionPath + "/resources", `{"type":"github_repository"}`, router, call("LookupSession", sessionOnly...), call("AddResource", sessionOnly...), http.StatusOK},
 		{"list resources", http.MethodGet, sessionPath + "/resources", "", router, "", call("ListResources", sessionOnly...), http.StatusOK},
 		{"retrieve resource", http.MethodGet, resourcePath, "", router, "", call("GetResource", resourceIDs...), http.StatusOK},
 		{"update resource", http.MethodPost, resourcePath, `{"authorization_token":"gate_token"}`, router, call("LookupResource", resourceIDs...), call("UpdateResource", resourceIDs...), http.StatusOK},

@@ -78,11 +78,7 @@ type agentReferenceHTTPRequest struct {
 
 type resourceHTTPRequest struct {
 	Type               strictSessionJSONString `json:"type"`
-	FileID             strictSessionJSONString `json:"file_id"`
 	MountPath          *string                 `json:"mount_path"`
-	MemoryStoreID      strictSessionJSONString `json:"memory_store_id"`
-	Access             strictSessionJSONString `json:"access"`
-	Instructions       strictSessionJSONString `json:"instructions"`
 	URL                strictSessionJSONString `json:"url"`
 	AuthorizationToken strictSessionJSONString `json:"authorization_token"`
 	Checkout           *session.GitHubCheckout `json:"checkout"`
@@ -113,22 +109,6 @@ func (r *resourceHTTPRequest) UnmarshalJSON(raw []byte) error {
 	}
 	if err := rejectSessionHTTPResourceTypeClosure(string(r.Type), fields); err != nil {
 		return err
-	}
-	if err := unmarshalSessionResourceStringField(fields, "file_id", &r.FileID); err != nil {
-		return err
-	}
-	if err := unmarshalSessionResourceStringField(fields, "memory_store_id", &r.MemoryStoreID); err != nil {
-		return err
-	}
-	if rawAccess, ok := fields["access"]; ok && !bytes.Equal(bytes.TrimSpace(rawAccess), []byte("null")) {
-		if err := json.Unmarshal(rawAccess, &r.Access); err != nil {
-			return err
-		}
-	}
-	if rawInstructions, ok := fields["instructions"]; ok && !bytes.Equal(bytes.TrimSpace(rawInstructions), []byte("null")) {
-		if err := json.Unmarshal(rawInstructions, &r.Instructions); err != nil {
-			return err
-		}
 	}
 	if err := unmarshalSessionResourceStringField(fields, "url", &r.URL); err != nil {
 		return err
@@ -164,7 +144,7 @@ func (r *resourceHTTPRequest) UnmarshalJSON(raw []byte) error {
 
 func knownSessionResourceHTTPField(field string) bool {
 	switch field {
-	case "type", "file_id", "mount_path", "memory_store_id", "access", "instructions", "url", "authorization_token", "checkout", "git_identity":
+	case "type", "mount_path", "url", "authorization_token", "checkout", "git_identity":
 		return true
 	default:
 		return false
@@ -193,16 +173,6 @@ func rejectSessionHTTPResourceTypeClosure(resourceType string, fields map[string
 
 func sessionHTTPResourceFieldAllowed(resourceType string, field string) bool {
 	switch resourceType {
-	case string(session.ResourceTypeFile):
-		switch field {
-		case "type", "file_id", "mount_path":
-			return true
-		}
-	case string(session.ResourceTypeMemoryStore):
-		switch field {
-		case "type", "memory_store_id", "access", "instructions":
-			return true
-		}
 	case string(session.ResourceTypeGitHubRepository):
 		switch field {
 		case "type", "url", "authorization_token", "mount_path", "checkout", "git_identity":
@@ -822,11 +792,7 @@ func (h *SessionHandler) deleteResource(w http.ResponseWriter, r *http.Request) 
 func (r resourceHTTPRequest) toServiceRequest() session.ResourceRequest {
 	return session.ResourceRequest{
 		Type:               string(r.Type),
-		FileID:             string(r.FileID),
 		MountPath:          r.MountPath,
-		MemoryStoreID:      string(r.MemoryStoreID),
-		Access:             string(r.Access),
-		Instructions:       string(r.Instructions),
 		GitHubURL:          string(r.URL),
 		AuthorizationToken: string(r.AuthorizationToken),
 		Checkout:           cloneSessionGitHubCheckout(r.Checkout),
@@ -1041,7 +1007,6 @@ func parseSessionListOptions(r *http.Request) (session.ListOptions, error) {
 		"include_archived",
 		"agent_id",
 		"agent_version",
-		"memory_store_id",
 		"deployment_id",
 		"statuses[]",
 		"created_at[gt]",
@@ -1081,9 +1046,6 @@ func parseSessionListOptions(r *http.Request) (session.ListOptions, error) {
 	}
 	if rawValues, ok := values["agent_id"]; ok {
 		options.AgentID = rawValues[0]
-	}
-	if rawValues, ok := values["memory_store_id"]; ok {
-		options.MemoryStoreID = rawValues[0]
 	}
 	if rawValues, ok := values["deployment_id"]; ok {
 		options.DeploymentID = rawValues[0]

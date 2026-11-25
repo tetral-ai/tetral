@@ -60,7 +60,7 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 	if toolDeclaration != nil {
 		if request.GetModelRequestId() == "" || request.GetEventType() != "" || request.GetPayloadJson() != "" ||
 			request.GetAssistantContextDelta() != nil || request.ContextThroughMessageSequence != nil ||
-			request.GetRequestKind() != "" || len(request.GetConsumedFileAttachments()) != 0 {
+			request.GetRequestKind() != "" {
 			return nil, status.Error(codes.InvalidArgument, "Tool declaration carries unrelated write event fields")
 		}
 		var err error
@@ -82,13 +82,6 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 	requestStart, err := normalizeRequestStartFact(request)
 	if err != nil {
 		return nil, err
-	}
-	consumedFileAttachments, err := normalizeConsumedFileAttachments(request.GetConsumedFileAttachments())
-	if err != nil {
-		return nil, err
-	}
-	if requestStart == nil && len(consumedFileAttachments.Pairs) > 0 {
-		return nil, status.Error(codes.InvalidArgument, "file attachment consumption requires a model request start")
 	}
 	if toolDeclaration == nil && !json.Valid([]byte(request.GetPayloadJson())) {
 		return nil, status.Error(codes.InvalidArgument, "event payload must be JSON")
@@ -123,7 +116,7 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 	if toolDeclaration != nil {
 		declarationDigest, err = writeToolDeclarationDigest(request, *preparedTool)
 	} else {
-		declarationDigest, err = writeEventDeclarationDigest(request, payloadJSON, consumedFileAttachments.CanonicalJSON)
+		declarationDigest, err = writeEventDeclarationDigest(request, payloadJSON)
 	}
 	if err != nil {
 		return nil, err
@@ -205,9 +198,6 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 			if err := verifyRequestStartMessageBoundaryTx(ctx, tx, request.GetScope(), requestStart.ContextThroughMessageSequence); err != nil {
 				return err
 			}
-			if err := validateFileAttachmentConsumptionsTx(ctx, tx, request.GetScope(), consumedFileAttachments.Pairs); err != nil {
-				return err
-			}
 		}
 		durableEventType := eventType
 		if toolDeclaration == nil {
@@ -271,11 +261,6 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 				return status.Error(codes.InvalidArgument, "Tool declaration is not storable")
 			}
 			return runtimecontrol.ToolRelationInsertError(err)
-		}
-		if requestStart != nil && len(consumedFileAttachments.Pairs) > 0 {
-			if err := insertFileAttachmentConsumptionsTx(ctx, tx, request.GetScope(), eventID, consumedFileAttachments.Pairs); err != nil {
-				return err
-			}
 		}
 		facts, err = commitWriteEventContextTx(
 			ctx,

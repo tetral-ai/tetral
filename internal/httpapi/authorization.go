@@ -8,7 +8,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/tetral-ai/tetral/internal/auth"
-	"github.com/tetral-ai/tetral/internal/memory"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -216,27 +215,6 @@ func resolvePublicResource(r *http.Request, ws workspace.ID, sessions *SessionHa
 		}
 		return resourceReference(ws, "vault", value.ID, nil)
 	}
-	if id := chi.URLParam(r, "file_id"); id != "" && opts.fileHandler != nil {
-		value, err := opts.fileHandler.service.GetFile(ctx, ws, id)
-		if err != nil {
-			return auth.ResourceReference{}, err
-		}
-		return resourceReference(ws, "file", value.ID, nil)
-	}
-	if id := chi.URLParam(r, "skill_id"); id != "" && opts.skillHandler != nil {
-		if version := chi.URLParam(r, "version"); version != "" {
-			value, err := opts.skillHandler.service.GetVersion(ctx, ws, id, version)
-			if err != nil {
-				return auth.ResourceReference{}, err
-			}
-			return resourceReference(ws, "skill_version", value.ID, nil)
-		}
-		value, err := opts.skillHandler.service.GetSkill(ctx, ws, id)
-		if err != nil {
-			return auth.ResourceReference{}, err
-		}
-		return resourceReference(ws, "skill", value.ID, nil)
-	}
 	if id := chi.URLParam(r, "drive_id"); id != "" && opts.driveHandler != nil {
 		if versionID := chi.URLParam(r, "version_id"); versionID != "" {
 			value, err := opts.driveHandler.drives.GetVersion(ctx, ws, id, versionID)
@@ -250,27 +228,6 @@ func resolvePublicResource(r *http.Request, ws workspace.ID, sessions *SessionHa
 			return auth.ResourceReference{}, err
 		}
 		return resourceReference(ws, "drive", value.ID, nil)
-	}
-	if id := chi.URLParam(r, "memory_store_id"); id != "" && opts.memoryHandler != nil {
-		if memoryID := chi.URLParam(r, "memory_id"); memoryID != "" {
-			value, err := opts.memoryHandler.service.GetMemory(ctx, ws, id, memoryID, memory.ViewBasic)
-			if err != nil {
-				return auth.ResourceReference{}, err
-			}
-			return resourceReference(ws, "memory", value.ID, nil)
-		}
-		if versionID := chi.URLParam(r, "memory_version_id"); versionID != "" {
-			value, err := opts.memoryHandler.service.GetMemoryVersion(ctx, ws, id, versionID, memory.ViewBasic)
-			if err != nil {
-				return auth.ResourceReference{}, err
-			}
-			return resourceReference(ws, "memory_version", value.ID, nil)
-		}
-		value, err := opts.memoryHandler.service.GetStore(ctx, ws, id)
-		if err != nil {
-			return auth.ResourceReference{}, err
-		}
-		return resourceReference(ws, "memory_store", value.ID, nil)
 	}
 	return workspaceReference(ws), nil
 }

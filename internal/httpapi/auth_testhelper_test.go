@@ -3,8 +3,6 @@ package httpapi_test
 import (
 	"database/sql"
 	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
@@ -70,24 +68,4 @@ func (e *authTestEnv) seedWorkspace(t *testing.T, id, name string) {
 	if err != nil {
 		t.Fatalf("seed workspace %s: %v", id, err)
 	}
-}
-
-// performJSONRequest issues req with the given key, returns the
-// recorded response, and decodes the body as JSON.
-func performJSONRequest(t *testing.T, h http.Handler, method, path, key, body string) (int, string) {
-	t.Helper()
-	var rdr *strings.Reader
-	if body != "" {
-		rdr = strings.NewReader(body)
-	} else {
-		rdr = strings.NewReader("")
-	}
-	req := httptest.NewRequest(method, path, rdr)
-	if key != "" {
-		req.Header.Set("x-api-key", key)
-		addSDKBetaQueryMarker(req)
-	}
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	return w.Code, w.Body.String()
 }

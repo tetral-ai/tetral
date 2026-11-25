@@ -1,4 +1,4 @@
-// Package pdfcount owns bounded PDF page counting for the Files domain.
+// Package pdfcount owns bounded PDF page counting.
 package pdfcount
 
 import (

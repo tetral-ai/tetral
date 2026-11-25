@@ -34,11 +34,8 @@ service AgentRuntimeBridgeService {
   rpc CancelToolCall(CancelToolCallRequest) returns (CancelToolCallResponse);
   rpc AwaitToolCall(AwaitToolCallRequest) returns (AwaitToolCallResponse);
   rpc AuthorizeWebToolExecution(AuthorizeWebToolExecutionRequest) returns (AuthorizeWebToolExecutionResponse);
-  rpc RunMemory(RunMemoryRequest) returns (RunMemoryResponse);
   rpc ResolveTransientAttachment(ResolveTransientAttachmentRequest) returns (ResolveTransientAttachmentResponse);
   rpc ResolveAttachment(ResolveAttachmentRequest) returns (ResolveAttachmentResponse);
-  rpc ResolveFileAttachmentMetadata(ResolveFileAttachmentMetadataRequest) returns (ResolveFileAttachmentMetadataResponse);
-  rpc ReadFileAttachmentChunk(ReadFileAttachmentChunkRequest) returns (ReadFileAttachmentChunkResponse);
   rpc ClaimMcpToolResult(ClaimMcpToolResultRequest) returns (ClaimMcpToolResultResponse);
   rpc CommitMcpToolResult(CommitMcpToolResultRequest) returns (CommitMcpToolResultResponse);
   rpc RelinquishMcpToolResult(RelinquishMcpToolResultRequest) returns (RelinquishMcpToolResultResponse);
@@ -491,58 +488,6 @@ message ResolveAttachmentResponse {
   }
 }
 
-message FileAttachmentPair {
-  string source_event_id = 1;
-  string file_id = 2;
-}
-
-message ResolveFileAttachmentMetadataRequest {
-  RuntimeScope scope = 1;
-  repeated FileAttachmentPair attachments = 2;
-}
-
-message FileAttachmentMetadata {
-  FileAttachmentPair attachment = 1;
-  string mime = 2;
-  int64 size_bytes = 3;
-  string filename = 4;
-}
-
-enum FileAttachmentRejectionReason {
-  FILE_ATTACHMENT_REJECTION_REASON_UNSPECIFIED = 0;
-  FILE_ATTACHMENT_REJECTION_REASON_DELETED = 1;
-}
-
-message FileAttachmentRejection {
-  FileAttachmentPair attachment = 1;
-  FileAttachmentRejectionReason reason = 2;
-}
-
-message FileAttachmentMetadataResult {
-  oneof outcome {
-    FileAttachmentMetadata metadata = 1;
-    FileAttachmentRejection rejected = 2;
-  }
-}
-
-message ResolveFileAttachmentMetadataResponse {
-  repeated FileAttachmentMetadataResult attachments = 1;
-}
-
-message ReadFileAttachmentChunkRequest {
-  RuntimeScope scope = 1;
-  FileAttachmentPair attachment = 2;
-  int64 offset = 3;
-  int64 length = 4;
-}
-
-message ReadFileAttachmentChunkResponse {
-  oneof outcome {
-    bytes data = 1;
-    FileAttachmentRejection rejected = 2;
-  }
-}
-
 message WriteEventRequest {
   RuntimeScope scope = 1;
   string runtime_write_id = 2;
@@ -561,7 +506,8 @@ message WriteEventRequest {
   string request_kind = 14;
   reserved 15;
   reserved "tool_settlement";
-  repeated FileAttachmentPair consumed_file_attachments = 16;
+  reserved 16;
+  reserved "consumed_file_attachments";
   reserved 17;
   reserved "canonical_execution_input_json";
   RuntimeToolDeclaration tool_declaration = 18;
@@ -1130,30 +1076,6 @@ message AuthorizeWebToolExecutionResponse {
 
 message WebToolExecutionAuthorized {}
 message WebToolExecutionStale {}
-
-message RunMemoryRequest {
-  reserved 3, 4, 5, 6;
-  reserved "normalized_input_hash", "operation", "input_json";
-
-  RuntimeScope scope = 1;
-  string tool_use_event_id = 2;
-}
-
-message RunMemoryResponse {
-  oneof outcome {
-    MemoryRunCommitted committed = 1;
-    MemoryRunDuplicate duplicate = 2;
-    MemoryRunStale stale = 3;
-  }
-}
-
-message MemoryRunCommitted {
-  string result_json = 1;
-}
-message MemoryRunDuplicate {
-  string result_json = 1;
-}
-message MemoryRunStale {}
 
 // Process identity comes from one boot; Pod authority comes from authentication.
 enum RuntimeProcessPhase {

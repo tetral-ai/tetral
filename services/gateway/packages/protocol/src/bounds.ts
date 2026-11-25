@@ -85,12 +85,10 @@ export const MaxMetadataBytes = ContentLimits.MaxMetadataBytes;
 /** Maximum UTF-8 size of descriptive attachment page-range and detail hints. */
 export const MaxAttachmentHintBytes = 128;
 // MaxProviderRequestAttachments: bound on the number of attachments in one provider
-// request (validateProviderRequest); transient-origin and file-backed-origin refs share
-// this single budget, since both occupy the one request.attachments array. The same cap
-// also bounds the attachment-rejection list carried on a stream event
-// (validAttachmentRejections). This is a count bound only. Transient and file-backed
-// byte envelopes are enforced separately by their resolver paths, so resident-byte
-// bounds must not be inferred from this constant alone.
+// request (validateProviderRequest). The same cap also bounds the attachment-rejection
+// list carried on a stream event (validAttachmentRejections). This is a count bound
+// only. Transient byte limits are enforced separately by the resolver path, so
+// resident-byte bounds must not be inferred from this constant alone.
 // UPDATE-WITH: validateProviderRequest (request.attachments), validAttachmentRejections
 //   (both in this file).
 /** Maximum attachment count on one provider request or attachment-rejections event. */
@@ -130,10 +128,6 @@ const AllowedProviderRequestAttachmentMimes = new Set([
 	"image/jpeg",
 	"image/gif",
 	"image/webp",
-]);
-const AllowedFileBackedProviderRequestAttachmentMimes = new Set([
-	...AllowedProviderRequestAttachmentMimes,
-	"text/plain",
 ]);
 
 /**
@@ -232,8 +226,6 @@ export function validateProviderRequest(
 				SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE,
 				SystemSegmentKind.SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE,
 				SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT,
-				SystemSegmentKind.SYSTEM_SEGMENT_KIND_MEMORY,
-				SystemSegmentKind.SYSTEM_SEGMENT_KIND_SKILL,
 				SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY,
 			) ||
 			!validEnumValue(
@@ -304,40 +296,20 @@ export function validateProviderRequest(
 	if (request.attachments.length > MaxProviderRequestAttachments) {
 		return invalidRequest("too_many_attachments", "attachments");
 	}
-	const fileAttachmentOrigins = new Set<string>();
 	for (const attachment of request.attachments) {
 		if (invalidBytes(attachment.filename, MaxIdBytes)) {
 			return invalidRequest("invalid_attachment", "attachments.filename");
 		}
-		if (attachment.transient !== undefined) {
-			if (
-				attachment.fileBacked !== undefined ||
-				!AllowedProviderRequestAttachmentMimes.has(attachment.mime) ||
-				invalidBytes(attachment.transient.attachmentRef, MaxIdBytes) ||
-				invalidBytes(attachment.transient.sourcePath, MaxTextBytes) ||
-				!validAttachmentPageRange(attachment.transient.pageRange) ||
-				invalidBytes(attachment.transient.detail, MaxAttachmentHintBytes)
-			) {
-				return invalidRequest("invalid_attachment", "attachments.transient");
-			}
-			continue;
-		}
 		if (
-			attachment.fileBacked === undefined ||
-			!AllowedFileBackedProviderRequestAttachmentMimes.has(attachment.mime) ||
-			invalidBytes(attachment.fileBacked.sourceEventId, MaxIdBytes) ||
-			invalidBytes(attachment.fileBacked.fileId, MaxIdBytes)
+			attachment.transient === undefined ||
+			!AllowedProviderRequestAttachmentMimes.has(attachment.mime) ||
+			invalidBytes(attachment.transient.attachmentRef, MaxIdBytes) ||
+			invalidBytes(attachment.transient.sourcePath, MaxTextBytes) ||
+			!validAttachmentPageRange(attachment.transient.pageRange) ||
+			invalidBytes(attachment.transient.detail, MaxAttachmentHintBytes)
 		) {
-			return invalidRequest("invalid_attachment", "attachments.file_backed");
+			return invalidRequest("invalid_attachment", "attachments.transient");
 		}
-		const originKey = JSON.stringify([
-			attachment.fileBacked.sourceEventId,
-			attachment.fileBacked.fileId,
-		]);
-		if (fileAttachmentOrigins.has(originKey)) {
-			return invalidRequest("duplicate_attachment", "attachments.file_backed");
-		}
-		fileAttachmentOrigins.add(originKey);
 	}
 	// maxOutputTokens zero is "unset": the provider's documented model output
 	// limit governs at lowering. Only negative values are malformed.
@@ -455,25 +427,12 @@ function validAttachmentRejections(
 		}
 		let originKey: string;
 		if (rejection.transientAttachmentRef !== undefined) {
-			if (
-				rejection.fileBacked !== undefined ||
-				invalidBytes(rejection.transientAttachmentRef, MaxIdBytes)
-			) {
+			if (invalidBytes(rejection.transientAttachmentRef, MaxIdBytes)) {
 				return false;
 			}
 			originKey = JSON.stringify([
 				"transient",
 				rejection.transientAttachmentRef,
-			]);
-		} else if (
-			rejection.fileBacked !== undefined &&
-			!invalidBytes(rejection.fileBacked.sourceEventId, MaxIdBytes) &&
-			!invalidBytes(rejection.fileBacked.fileId, MaxIdBytes)
-		) {
-			originKey = JSON.stringify([
-				"file",
-				rejection.fileBacked.sourceEventId,
-				rejection.fileBacked.fileId,
 			]);
 		} else {
 			return false;

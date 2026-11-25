@@ -180,7 +180,7 @@ pub struct ProviderRequestAttachment {
     pub mime: ::prost::alloc::string::String,
     #[prost(string, tag="4")]
     pub filename: ::prost::alloc::string::String,
-    #[prost(oneof="provider_request_attachment::Origin", tags="1, 2")]
+    #[prost(oneof="provider_request_attachment::Origin", tags="1")]
     pub origin: ::core::option::Option<provider_request_attachment::Origin>,
 }
 /// Nested message and enum types in `ProviderRequestAttachment`.
@@ -189,8 +189,6 @@ pub mod provider_request_attachment {
     pub enum Origin {
         #[prost(message, tag="1")]
         Transient(super::ProviderRequestTransientAttachment),
-        #[prost(message, tag="2")]
-        FileBacked(super::ProviderRequestFileAttachment),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -203,13 +201,6 @@ pub struct ProviderRequestTransientAttachment {
     pub page_range: ::prost::alloc::string::String,
     #[prost(string, tag="4")]
     pub detail: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ProviderRequestFileAttachment {
-    #[prost(string, tag="1")]
-    pub source_event_id: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub file_id: ::prost::alloc::string::String,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProviderRequestLimits {
@@ -252,7 +243,7 @@ pub mod provider_stream_event {
 pub struct ProviderAttachmentRejection {
     #[prost(enumeration="ProviderAttachmentRejectionReason", tag="3")]
     pub reason: i32,
-    #[prost(oneof="provider_attachment_rejection::Origin", tags="1, 2")]
+    #[prost(oneof="provider_attachment_rejection::Origin", tags="1")]
     pub origin: ::core::option::Option<provider_attachment_rejection::Origin>,
 }
 /// Nested message and enum types in `ProviderAttachmentRejection`.
@@ -261,8 +252,6 @@ pub mod provider_attachment_rejection {
     pub enum Origin {
         #[prost(string, tag="1")]
         TransientAttachmentRef(::prost::alloc::string::String),
-        #[prost(message, tag="2")]
-        FileBacked(super::ProviderRequestFileAttachment),
     }
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -586,9 +575,7 @@ pub enum SystemSegmentKind {
     Base = 1,
     ToolGuidance = 2,
     Agent = 3,
-    Skill = 4,
     ApprovalReviewerPolicy = 5,
-    Memory = 6,
 }
 impl SystemSegmentKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -601,9 +588,7 @@ impl SystemSegmentKind {
             Self::Base => "SYSTEM_SEGMENT_KIND_BASE",
             Self::ToolGuidance => "SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE",
             Self::Agent => "SYSTEM_SEGMENT_KIND_AGENT",
-            Self::Skill => "SYSTEM_SEGMENT_KIND_SKILL",
             Self::ApprovalReviewerPolicy => "SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY",
-            Self::Memory => "SYSTEM_SEGMENT_KIND_MEMORY",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -613,9 +598,7 @@ impl SystemSegmentKind {
             "SYSTEM_SEGMENT_KIND_BASE" => Some(Self::Base),
             "SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE" => Some(Self::ToolGuidance),
             "SYSTEM_SEGMENT_KIND_AGENT" => Some(Self::Agent),
-            "SYSTEM_SEGMENT_KIND_SKILL" => Some(Self::Skill),
             "SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY" => Some(Self::ApprovalReviewerPolicy),
-            "SYSTEM_SEGMENT_KIND_MEMORY" => Some(Self::Memory),
             _ => None,
         }
     }

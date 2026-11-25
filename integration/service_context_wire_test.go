@@ -2,8 +2,6 @@ package integration
 
 import (
 	"encoding/json"
-
-	"github.com/tetral-ai/tetral/internal/runtimeconfig"
 )
 
 // These observation types decode the published cold-context wire. They contain
@@ -21,18 +19,12 @@ type bridgeLoadContextAgentMail struct {
 }
 
 type bridgeLoadContextAttachmentOrigin struct {
-	Transient  *bridgeLoadContextTransientAttachment `json:"transient,omitempty"`
-	FileBacked *bridgeLoadContextFileAttachment      `json:"fileBacked,omitempty"`
+	Transient *bridgeLoadContextTransientAttachment `json:"transient,omitempty"`
 }
 
 type bridgeLoadContextFailure struct {
 	ErrorType   string `json:"errorType"`
 	RetryStatus string `json:"retryStatus"`
-}
-
-type bridgeLoadContextFileAttachment struct {
-	SourceEventID string `json:"sourceEventId"`
-	FileID        string `json:"fileId"`
 }
 
 type bridgeLoadContextIdle struct {
@@ -105,18 +97,15 @@ type bridgeLoadContextRequestStart struct {
 }
 
 type bridgeLoadContextRuntimeConfig struct {
-	ConfigGeneration           int64                       `json:"configGeneration"`
-	ApprovalMode               string                      `json:"approvalMode"`
-	System                     *string                     `json:"system"`
-	MemoryStores               []runtimeconfig.MemoryStore `json:"memoryStores"`
-	Agent                      bridgeLoadAgent             `json:"agent"`
-	Environment                bridgeLoadEnv               `json:"environment"`
-	ToolPolicy                 map[string]any              `json:"toolPolicy"`
-	Skills                     json.RawMessage             `json:"skills"`
-	SkillsIndex                json.RawMessage             `json:"skillsIndex"`
-	InstalledTools             json.RawMessage             `json:"installedTools"`
-	ProviderRescheduleBudget   int64                       `json:"providerRescheduleBudget"`
-	CompactionRescheduleBudget int64                       `json:"compactionRescheduleBudget"`
+	ConfigGeneration           int64           `json:"configGeneration"`
+	ApprovalMode               string          `json:"approvalMode"`
+	System                     *string         `json:"system"`
+	Agent                      bridgeLoadAgent `json:"agent"`
+	Environment                bridgeLoadEnv   `json:"environment"`
+	ToolPolicy                 map[string]any  `json:"toolPolicy"`
+	InstalledTools             json.RawMessage `json:"installedTools"`
+	ProviderRescheduleBudget   int64           `json:"providerRescheduleBudget"`
+	CompactionRescheduleBudget int64           `json:"compactionRescheduleBudget"`
 }
 
 type bridgeLoadContextThread struct {

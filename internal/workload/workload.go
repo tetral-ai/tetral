@@ -702,13 +702,10 @@ func ForbiddenImportPrefixes() []string {
 		"github.com/tetral-ai/tetral/internal/encryption",
 		"github.com/tetral-ai/tetral/internal/environment",
 		"github.com/tetral-ai/tetral/internal/eventstream",
-		"github.com/tetral-ai/tetral/internal/files",
 		"github.com/tetral-ai/tetral/internal/httpapi",
 		"github.com/tetral-ai/tetral/internal/imagestore",
-		"github.com/tetral-ai/tetral/internal/memory",
 		"github.com/tetral-ai/tetral/internal/session",
 		"github.com/tetral-ai/tetral/internal/sessionevent",
-		"github.com/tetral-ai/tetral/internal/skill",
 		"github.com/tetral-ai/tetral/internal/vault",
 		"github.com/tetral-ai/tetral/internal/workspace",
 		// Workload-specific / control-plane packages.

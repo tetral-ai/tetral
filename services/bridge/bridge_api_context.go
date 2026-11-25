@@ -236,8 +236,7 @@ type bridgeLoadContextPendingAttachment struct {
 }
 
 type bridgeLoadContextAttachmentOrigin struct {
-	Transient  *bridgeLoadContextTransientAttachment `json:"transient,omitempty"`
-	FileBacked *bridgeLoadContextFileAttachment      `json:"fileBacked,omitempty"`
+	Transient *bridgeLoadContextTransientAttachment `json:"transient,omitempty"`
 }
 
 type bridgeLoadContextTransientAttachment struct {
@@ -247,24 +246,16 @@ type bridgeLoadContextTransientAttachment struct {
 	Detail        string `json:"detail,omitempty"`
 }
 
-type bridgeLoadContextFileAttachment struct {
-	SourceEventID string `json:"sourceEventId"`
-	FileID        string `json:"fileId"`
-}
-
 type bridgeLoadContextRuntimeConfig struct {
-	ConfigGeneration           int64                       `json:"configGeneration"`
-	ApprovalMode               string                      `json:"approvalMode"`
-	System                     *string                     `json:"system"`
-	MemoryStores               []runtimeconfig.MemoryStore `json:"memoryStores"`
-	Agent                      bridgeLoadAgent             `json:"agent"`
-	Environment                bridgeLoadEnv               `json:"environment"`
-	ToolPolicy                 map[string]any              `json:"toolPolicy"`
-	Skills                     json.RawMessage             `json:"skills"`
-	SkillsIndex                json.RawMessage             `json:"skillsIndex"`
-	InstalledTools             json.RawMessage             `json:"installedTools"`
-	ProviderRescheduleBudget   int64                       `json:"providerRescheduleBudget"`
-	CompactionRescheduleBudget int64                       `json:"compactionRescheduleBudget"`
+	ConfigGeneration           int64           `json:"configGeneration"`
+	ApprovalMode               string          `json:"approvalMode"`
+	System                     *string         `json:"system"`
+	Agent                      bridgeLoadAgent `json:"agent"`
+	Environment                bridgeLoadEnv   `json:"environment"`
+	ToolPolicy                 map[string]any  `json:"toolPolicy"`
+	InstalledTools             json.RawMessage `json:"installedTools"`
+	ProviderRescheduleBudget   int64           `json:"providerRescheduleBudget"`
+	CompactionRescheduleBudget int64           `json:"compactionRescheduleBudget"`
 }
 
 type bridgeLoadAgent struct {
@@ -681,84 +672,6 @@ func loadThreadPendingAgentMailTx(
 	return pending, rows.Err()
 }
 
-// A file-backed attachment becomes cold-load eligible only through one
-// committed messages Inbox row. Event processing alone is not authority: the
-// delivery-exhaustion path also marks its source events processed. Request
-// Start consumption is the independent terminal relation that removes
-// eligibility before Provider work begins.
-// The thread-scoped covering index feeds one materialized Inbox pass; media
-// event count must not multiply authority-history scans.
-const loadThreadPendingFileAttachmentsSQL = `WITH scoped_inbox_events AS MATERIALIZED (
-		SELECT DISTINCT inbox.runtime_input_id,
-		       event_ref.event_id,
-		       inbox.input_kind,
-		       inbox.status
-		  FROM session_runtime_inbox inbox
-		 CROSS JOIN LATERAL jsonb_array_elements_text(inbox.event_ids_json::jsonb)
-		      AS event_ref(event_id)
-		 WHERE inbox.workspace_id = $1
-		   AND inbox.session_id = $2
-		   AND inbox.session_thread_id = $3
-	),
-	attachment_authority AS MATERIALIZED (
-		SELECT event_id
-		  FROM scoped_inbox_events
-		 GROUP BY event_id
-		HAVING COUNT(*) = 1
-		   AND COUNT(*) FILTER (
-		           WHERE input_kind = 'messages'
-		             AND status = 'committed'
-		       ) = 1
-	),
-	media_events AS MATERIALIZED (
-		SELECT event.event_id, event.sequence AS event_sequence, event.payload_json
-		  FROM session_events event
-		 WHERE event.workspace_id = $1
-		   AND event.session_id = $2
-		   AND event.session_thread_id = $3
-		   AND event.type = 'user.message'
-		   AND event.payload_json::jsonb @? '$.content[*] ? (@.type == "image" || @.type == "document")'
-	),
-	ordered_pairs AS (
-		SELECT e.event_id,
-		       block.value->'source'->>'file_id' AS file_id,
-		       f.mime_type,
-		       f.filename,
-		       e.event_sequence,
-		       block.position,
-		       ROW_NUMBER() OVER (
-		           PARTITION BY e.event_id, block.value->'source'->>'file_id'
-		           ORDER BY block.position ASC
-		       ) AS pair_rank
-		  FROM media_events e
-		  JOIN attachment_authority authority
-		    ON authority.event_id = e.event_id
-		  CROSS JOIN LATERAL jsonb_array_elements(e.payload_json::jsonb->'content')
-		       WITH ORDINALITY AS block(value, position)
-		   JOIN files f
-		     ON f.workspace_id = $1
-		    AND f.file_id = block.value->'source'->>'file_id'
-		  WHERE block.value->>'type' IN ('image', 'document')
-		    AND block.value->'source'->>'type' = 'file'
-		    AND (
-		      (f.scope_type IS NULL AND f.scope_id IS NULL)
-		      OR (f.scope_type = 'session' AND f.scope_id = $2)
-		    )
-	)
-	SELECT p.event_id, p.file_id, p.mime_type, p.filename
-	  FROM ordered_pairs p
-	 WHERE p.pair_rank = 1
-	   AND NOT EXISTS (
-	       SELECT 1
-	         FROM session_file_attachment_consumptions c
-	        WHERE c.workspace_id = $1
-	          AND c.session_id = $2
-	          AND c.session_thread_id = $3
-	          AND c.source_event_id = p.event_id
-	          AND c.file_id = p.file_id
-	   )
-	 ORDER BY p.event_sequence ASC, p.position ASC`
-
 func loadThreadPendingAttachmentsTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -809,35 +722,6 @@ func loadThreadPendingAttachmentsTx(
 	if err := transientRows.Close(); err != nil {
 		return nil, err
 	}
-
-	fileRows, err := tx.Query(ctx,
-		loadThreadPendingFileAttachmentsSQL,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = fileRows.Close() }()
-	for fileRows.Next() {
-		var sourceEventID, fileID string
-		var mime, filename sql.NullString
-		if err := fileRows.Scan(&sourceEventID, &fileID, &mime, &filename); err != nil {
-			return nil, err
-		}
-		pending = append(pending, bridgeLoadContextPendingAttachment{
-			Origin: bridgeLoadContextAttachmentOrigin{FileBacked: &bridgeLoadContextFileAttachment{
-				SourceEventID: sourceEventID,
-				FileID:        fileID,
-			}},
-			Mime:     mime.String,
-			Filename: filename.String,
-		})
-	}
-	if err := fileRows.Err(); err != nil {
-		return nil, err
-	}
 	return pending, nil
 }
 
@@ -850,7 +734,6 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		configGeneration int64
 		approvalMode     string
 		installedTools   string
-		resolvedSkills   string
 		agentConfig      string
 		envGeneration    int64
 		envConfig        string
@@ -863,7 +746,6 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		        s.config_generation,
 		        s.approval_mode,
 		        s.installed_tools_json,
-		        s.resolved_skills_json,
 		        av.config_json,
 		        e.current_generation,
 		        e.config_json
@@ -894,7 +776,6 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		&configGeneration,
 		&approvalMode,
 		&installedTools,
-		&resolvedSkills,
 		&agentConfig,
 		&envGeneration,
 		&envConfig,
@@ -902,13 +783,8 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 	if err != nil {
 		return bridgeLoadContextRuntimeConfig{}, err
 	}
-	skillsIndex := json.RawMessage(`[]`)
 	agentConfigRaw := bridgeRawJSON(agentConfig, "{}")
-	memoryStores, err := runtimeconfig.ReadMemoryStoresTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId())
-	if err != nil {
-		return bridgeLoadContextRuntimeConfig{}, err
-	}
-	settings, err := runtimeconfig.InterpretSessionSettings(approvalMode, agentConfig, installedTools, memoryStores)
+	settings, err := runtimeconfig.InterpretSessionSettings(approvalMode, agentConfig, installedTools)
 	if err != nil {
 		return bridgeLoadContextRuntimeConfig{}, status.Error(codes.Internal, "api_error")
 	}
@@ -923,7 +799,6 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		ConfigGeneration: configGeneration,
 		ApprovalMode:     approvalMode,
 		System:           settings.System,
-		MemoryStores:     settings.MemoryStores,
 		Agent: bridgeLoadAgent{
 			ID:         agentID,
 			Version:    agentVersion,
@@ -936,8 +811,6 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 			Config:            bridgeRawJSON(envConfig, "{}"),
 		},
 		ToolPolicy:     settings.ToolPolicy,
-		Skills:         bridgeRawJSON(resolvedSkills, "[]"),
-		SkillsIndex:    skillsIndex,
 		InstalledTools: json.RawMessage(installedToolDeclarations),
 	}, nil
 }

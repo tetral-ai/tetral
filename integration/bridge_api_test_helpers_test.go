@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -276,7 +275,6 @@ func seedBridgeAPIRequestStart(
 	modelRequestID string,
 	requestKind string,
 	messageBoundary int64,
-	consumedFileAttachments ...*bridgev1.FileAttachmentPair,
 ) *bridgev1.WriteEventResponse {
 	t.Helper()
 	response, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
@@ -287,7 +285,6 @@ func seedBridgeAPIRequestStart(
 		PayloadJson:                   fmt.Sprintf(`{"type":"span.model_request_start","model_request_id":%q}`, modelRequestID),
 		ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(messageBoundary),
 		RequestKind:                   requestKind,
-		ConsumedFileAttachments:       consumedFileAttachments,
 	})
 	if err != nil {
 		t.Fatalf("seed request start: %v", err)
@@ -623,27 +620,6 @@ func (r *recordingRuntimeTargetResolver) ResolveRuntimeTarget(_ context.Context,
 }
 
 func bridgeString(value string) *string { return &value }
-
-func seedBridgeAPIFileAttachment(t *testing.T, db *sql.DB, blobStore blob.BlobStore, fileID, filename, mime, body string) {
-	t.Helper()
-	objectID := "fobj_" + fileID
-	blobKey := "files/default/" + objectID
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO file_objects (workspace_id, object_id, blob_key, size_bytes, sha256, created_at)
-		 VALUES ('default', $1, $2, $3, $4, '2026-01-01T00:00:00Z')`,
-		objectID, blobKey, len(body), strings.Repeat("a", 64)); err != nil {
-		t.Fatalf("seed file object %s: %v", fileID, err)
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO files (workspace_id, file_id, object_id, filename, mime_type, downloadable, created_at)
-		 VALUES ('default', $1, $2, $3, $4, TRUE, '2026-01-01T00:00:00Z')`,
-		fileID, objectID, filename, mime); err != nil {
-		t.Fatalf("seed file %s: %v", fileID, err)
-	}
-	if err := blobStore.Put(context.Background(), blobKey, strings.NewReader(body), int64(len(body))); err != nil {
-		t.Fatalf("seed file blob %s: %v", fileID, err)
-	}
-}
 
 func seedBridgeAPIProjectedUserMessage(t *testing.T, db *sql.DB, sessionID, threadID, messageID, sourceEventID string, sequence int64) {
 	t.Helper()

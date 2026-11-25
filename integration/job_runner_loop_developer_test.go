@@ -162,7 +162,7 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 	sessionWorkspace := map[string]workspace.ID{}
 	provision := func(ws workspace.ID, name string) string {
 		t.Helper()
-		raw := developers[ws].provision(t, environmentIDs[ws], map[string]any{"name": name, "model": "anthropic/claude-opus-4-8", "approval_mode": "full_access", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "family": "claude"}}, "skills": []any{}, "metadata": map[string]any{}})
+		raw := developers[ws].provision(t, environmentIDs[ws], map[string]any{"name": name, "model": "anthropic/claude-opus-4-8", "approval_mode": "full_access", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "family": "claude"}}, "metadata": map[string]any{}})
 		var provisioned struct {
 			Session struct {
 				ID string `json:"id"`

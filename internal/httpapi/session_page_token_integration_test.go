@@ -123,22 +123,19 @@ func TestSessionIntegrationRejectsSessionPageTokenReplayWhenHTTPFiltersChange(t 
 		"agent":"agent_http_session",
 		"environment_id":"env_http_session",
 		"title":"first filtered",
-		"vault_ids":[],
-		"resources":[{"type":"memory_store","memory_store_id":"memstore_http_session","access":"read_only"}]
+		"vault_ids":[]
 	}`)
 	env.clock = base.Add(time.Minute)
 	second := env.createSession(t, `{
 		"agent":"agent_http_session",
 		"environment_id":"env_http_session",
 		"title":"second filtered",
-		"vault_ids":[],
-		"resources":[{"type":"memory_store","memory_store_id":"memstore_http_session","access":"read_only"}]
+		"vault_ids":[]
 	}`)
 
 	filters := url.Values{}
 	filters.Set("limit", "1")
 	filters.Set("order", "asc")
-	filters.Set("memory_store_id", sessionIntegrationMemoryStore)
 	filters.Set("created_at[gt]", base.Add(-time.Hour).Format(time.RFC3339))
 	filters.Set("created_at[gte]", base.Add(-30*time.Minute).Format(time.RFC3339))
 	filters.Set("created_at[lt]", base.Add(time.Hour).Format(time.RFC3339))
@@ -167,7 +164,6 @@ func TestSessionIntegrationRejectsSessionPageTokenReplayWhenHTTPFiltersChange(t 
 		key   string
 		value string
 	}{
-		{name: "memory_store_id", key: "memory_store_id", value: "memstore_http_session_other"},
 		{name: "created_at_gt", key: "created_at[gt]", value: base.Add(-2 * time.Hour).Format(time.RFC3339)},
 		{name: "created_at_gte", key: "created_at[gte]", value: base.Add(-15 * time.Minute).Format(time.RFC3339)},
 		{name: "created_at_lt", key: "created_at[lt]", value: base.Add(2 * time.Hour).Format(time.RFC3339)},
@@ -196,8 +192,8 @@ func TestSessionIntegrationRejectsInvalidResourcePageTokens(t *testing.T) {
 		"environment_id":"env_http_session",
 		"vault_ids":[],
 		"resources":[
-			{"type":"file","file_id":"file_http_source_a","mount_path":"/workspace/input.txt"},
-			{"type":"memory_store","memory_store_id":"memstore_http_session","access":"read_only","instructions":"use the stable snapshot"}
+			{"type":"github_repository","url":"https://github.com/tetral-ai/tetral.git","authorization_token":"github_token_page_a","checkout":{"type":"branch","name":"main"}},
+			{"type":"github_repository","url":"https://github.com/tetral-ai/tetral-sdk.git","authorization_token":"github_token_page_b","checkout":{"type":"branch","name":"main"}}
 		]
 	}`)
 
@@ -305,7 +301,6 @@ type sessionPageTokenAssociatedData struct {
 	IncludeArchived bool   `json:"include_archived,omitempty"`
 	AgentID         string `json:"agent_id,omitempty"`
 	AgentVersion    int    `json:"agent_version,omitempty"`
-	MemoryStoreID   string `json:"memory_store_id,omitempty"`
 	CreatedAtGT     string `json:"created_at_gt,omitempty"`
 	CreatedAtGTE    string `json:"created_at_gte,omitempty"`
 	CreatedAtLT     string `json:"created_at_lt,omitempty"`

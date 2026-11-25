@@ -8,9 +8,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-
-	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
 func TestBridgeLifecyclePolicyConfiguration(t *testing.T) {
@@ -51,24 +48,15 @@ func TestBridgeLifecyclePolicyFailsClosed(t *testing.T) {
 			t.Fatalf("%s policy accepted", name)
 		}
 	}
-	// A partially configured in-process store rejects admission before any phase deadline
-	// or database work instead of running with a zero admission budget.
-	store := NewPostgreSQLBridgeAPIStore(nil)
-	store.LifecyclePolicy = BridgeLifecyclePolicy{DrainTimeout: 40 * time.Second}
-	_, err := store.RunMemory(context.Background(), &bridgev1.RunMemoryRequest{Scope: sessionfixture.BridgeAPIScope("sesn_policy", "thr_policy", "bind_policy", 1, "pod_policy"), ToolUseEventId: "tool_policy"})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("partial policy admission=%v", err)
-	}
 }
 
 func TestPostgreSQLBridgeAdmissionPhaseDeadlineRollsBack(t *testing.T) {
-	for _, method := range []string{"RunMemory", "ReleaseRuntimeBinding"} {
+	for _, method := range []string{"ReleaseRuntimeBinding"} {
 		t.Run(method, func(t *testing.T) {
 			store, admin, rpc, release := handoffFixture(t)
 			store.LifecyclePolicy = DefaultBridgeLifecyclePolicy()
 			store.LifecyclePolicy.AdmissionTimeout = 40 * time.Millisecond
 			store.LifecyclePolicy.ReleaseTimeout = 40 * time.Millisecond
-			scope := sessionfixture.BridgeAPIScope("sesn_handoff", "thr_handoff", "bind_handoff", 1, "pod_handoff")
 			ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 			defer stop()
 			before := receiptTenantSnapshot(t, admin)
@@ -82,8 +70,6 @@ func TestPostgreSQLBridgeAdmissionPhaseDeadlineRollsBack(t *testing.T) {
 			}
 			start := time.Now()
 			switch method {
-			case "RunMemory":
-				_, err = rpc.RunMemory(ctx, &bridgev1.RunMemoryRequest{Scope: scope, ToolUseEventId: "tool_admission"})
 			case "ReleaseRuntimeBinding":
 				_, err = rpc.ReleaseRuntimeBinding(ctx, release)
 			}

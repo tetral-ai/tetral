@@ -30,9 +30,7 @@ package session
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -41,16 +39,12 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
-	"github.com/tetral-ai/tetral/internal/files"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 type Service struct {
-	skills    SkillResolver
 	agents    AgentReader
-	files     FileIdentityService
-	memories  MemoryStoreReader
 	vaults    VaultReferenceValidator
 	store     Store
 	encryptor Encryptor
@@ -59,30 +53,17 @@ type Service struct {
 	sessionIDStrategy  func() string
 	threadIDStrategy   func() string
 	resourceIDStrategy func() string
-	fileIDStrategy     func() string
-}
-
-// SkillResolver shares the registry's validation and locking rules with Agent
-// writes, but returns concrete versions for durable Session binding.
-type SkillResolver interface {
-	ResolveSkillReferences(context.Context, agent.Transaction, string, []agent.SkillReference) ([]agent.SkillReference, error)
 }
 
 type Option func(*Service)
-
-func WithSkillResolver(resolver SkillResolver) Option {
-	return func(s *Service) { s.skills = resolver }
-}
 
 func WithClock(clock func() time.Time) Option {
 	return func(s *Service) { s.clock = clock }
 }
 
-func NewService(agents AgentReader, fileIdentities FileIdentityService, memories MemoryStoreReader, vaults VaultReferenceValidator, store Store, encryptor Encryptor, options ...Option) *Service {
+func NewService(agents AgentReader, vaults VaultReferenceValidator, store Store, encryptor Encryptor, options ...Option) *Service {
 	service := &Service{
 		agents:             agents,
-		files:              fileIdentities,
-		memories:           memories,
 		vaults:             vaults,
 		store:              store,
 		encryptor:          encryptor,
@@ -90,7 +71,6 @@ func NewService(agents AgentReader, fileIdentities FileIdentityService, memories
 		sessionIDStrategy:  func() string { return id.New("sesn_") },
 		threadIDStrategy:   func() string { return id.New("thread_") },
 		resourceIDStrategy: func() string { return id.New("sesrsc_") },
-		fileIDStrategy:     func() string { return id.New(files.IDPrefix) },
 	}
 	for _, option := range options {
 		option(service)
@@ -156,14 +136,8 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 	if err != nil {
 		return nil, err
 	}
-	prepared, err := s.prepareCreateResources(ctx, ws, resources)
-	if err != nil {
-		return nil, err
-	}
-	if !request.ComputersPresent {
-		if err := rejectSandboxMountOverlap(prepared, computers[0].Repositories); err != nil {
-			return nil, err
-		}
+	if len(resources) > 0 {
+		return nil, &ValidationError{Message: "invalid session resource type"}
 	}
 	now := s.clock().UTC()
 	sessionID := s.sessionIDStrategy()
@@ -202,10 +176,6 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 		if err != nil {
 			return err
 		}
-		stored.ResolvedSkills, err = s.resolveSkillsForCreate(ctx, tx, ws, resolvedAgent.Skills)
-		if err != nil {
-			return err
-		}
 		if err := tx.CreateSession(ctx, stored); err != nil {
 			return err
 		}
@@ -221,29 +191,6 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 		}
 		if createProviderSelector != nil {
 			if err := s.upsertSessionProviderAuth(ctx, tx, sessionID, request.VaultIDs, *createProviderSelector, now); err != nil {
-				return err
-			}
-		}
-		for _, resource := range prepared {
-			resource.stored.SessionID = sessionID
-			resource.stored.WorkspaceID = ws
-			resource.stored.CreatedAt = now
-			resource.stored.UpdatedAt = now
-			if resource.fileSourceID != "" {
-				metadata, err := s.files.CreateSessionFileIdentity(ctx, filesTx{tx: tx}, ws, files.SessionFileIdentityRequest{
-					SourceFileID:  resource.fileSourceID,
-					SessionID:     sessionID,
-					SessionFileID: resource.stored.File.FileID,
-					CreatedAt:     now,
-				})
-				if err != nil {
-					return err
-				}
-				if resource.stored.File.MountPath == "" {
-					resource.stored.File.MountPath = "/mnt/session/uploads/" + metadata.ID
-				}
-			}
-			if err := tx.CreateResource(ctx, resource.stored); err != nil {
 				return err
 			}
 		}
@@ -317,7 +264,7 @@ func (s *Service) GetThread(ctx context.Context, ws workspace.ID, sessionID stri
 	if err != nil {
 		return nil, err
 	}
-	return assembleThreadResponse(thread, withSessionSkills(agentSnapshot, sess.ResolvedSkills), sess.RuntimeAgentConfig, sess.ApprovalMode)
+	return assembleThreadResponse(thread, agentSnapshot, sess.RuntimeAgentConfig, sess.ApprovalMode)
 }
 
 func (s *Service) ArchiveThread(ctx context.Context, ws workspace.ID, sessionID string, threadID string) (*ThreadResponse, error) {
@@ -333,7 +280,7 @@ func (s *Service) ArchiveThread(ctx context.Context, ws workspace.ID, sessionID 
 	if err != nil {
 		return nil, err
 	}
-	return assembleThreadResponse(thread, withSessionSkills(agentSnapshot, sess.ResolvedSkills), sess.RuntimeAgentConfig, sess.ApprovalMode)
+	return assembleThreadResponse(thread, agentSnapshot, sess.RuntimeAgentConfig, sess.ApprovalMode)
 }
 
 func (s *Service) Update(ctx context.Context, ws workspace.ID, sessionID string, request UpdateRequest) (*Response, error) {
@@ -502,7 +449,6 @@ func overlayAgentRuntimeConfig(snapshot *agent.Agent, override *RuntimeAgentConf
 	config := effectiveRuntimeAgentConfig(snapshot, override)
 	overlaid.Tools = cloneRawArray(agent.RawArray(config.Tools))
 	overlaid.MCPServers = cloneRawArray(agent.RawArray(config.MCPServers))
-	overlaid.Skills = cloneRawArray(snapshot.Skills)
 	if snapshot.Metadata != nil {
 		overlaid.Metadata = agent.StringMap{}
 		for key, value := range snapshot.Metadata {
@@ -630,16 +576,8 @@ func (s *Service) Archive(ctx context.Context, ws workspace.ID, sessionID string
 // (computer.DetachAll).
 func (s *Service) Delete(ctx context.Context, ws workspace.ID, sessionID string) (*DeleteResponse, error) {
 	err := s.store.WithRuntimeMutationTx(ctx, ws, sessionID, func(tx Transaction) error {
-		stored, err := tx.LockSessionForDelete(ctx, sessionID)
-		if err != nil {
+		if _, err := tx.LockSessionForDelete(ctx, sessionID); err != nil {
 			return err
-		}
-		for _, resource := range stored.Resources {
-			if resource.File != nil {
-				if err := s.files.TombstoneSessionFileIdentity(ctx, filesTx{tx: tx}, ws, sessionID, resource.File.FileID); err != nil {
-					return err
-				}
-			}
 		}
 		if err := tx.DeleteSession(ctx, sessionID); err != nil {
 			return err
@@ -653,75 +591,10 @@ func (s *Service) Delete(ctx context.Context, ws workspace.ID, sessionID string)
 }
 
 func (s *Service) AddResource(ctx context.Context, ws workspace.ID, sessionID string, request ResourceRequest) (*ResourceResponse, error) {
-	if err := validateResourceRequestTypeClosure(request); err != nil {
-		return nil, err
+	if request.Type == string(ResourceTypeGitHubRepository) {
+		return nil, &ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
 	}
-	if request.Type != string(ResourceTypeFile) {
-		return nil, &ValidationError{Message: "only file resources can be added after session creation"}
-	}
-	if request.FileID == "" {
-		return nil, &ValidationError{Message: "file_id is required"}
-	}
-	normalizedMountPath := ""
-	if request.MountPath != nil {
-		var err error
-		normalizedMountPath, err = normalizeFileMountPath(*request.MountPath)
-		if err != nil {
-			return nil, err
-		}
-	}
-	var response *ResourceResponse
-	err := s.store.WithRuntimeMutationTx(ctx, ws, sessionID, func(tx Transaction) error {
-		var mutationErr error
-		response, mutationErr = s.addResourceLocked(ctx, tx, ws, sessionID, request, normalizedMountPath)
-		return mutationErr
-	})
-	return response, err
-}
-
-func (s *Service) addResourceLocked(ctx context.Context, tx Transaction, ws workspace.ID, sessionID string, request ResourceRequest, normalizedMountPath string) (*ResourceResponse, error) {
-	resourceID := s.resourceIDStrategy()
-	sessionFileID := s.fileIDStrategy()
-	mountPath := "/mnt/session/uploads/" + sessionFileID
-	if request.MountPath != nil {
-		mountPath = normalizedMountPath
-	}
-	now := s.clock().UTC()
-	resource := &Resource{
-		ID:          resourceID,
-		SessionID:   sessionID,
-		WorkspaceID: ws,
-		Type:        ResourceTypeFile,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-		File: &FileResource{
-			SourceFileID: request.FileID,
-			FileID:       sessionFileID,
-			MountPath:    mountPath,
-		},
-	}
-	storedSession, err := s.lockMutableSession(ctx, tx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if activeFileResourceCount(storedSession.Resources) >= maxFileResources {
-		return nil, &ValidationError{Message: "too many file resources"}
-	}
-	if err := rejectMountOverlap(resourceMounts(storedSession.Resources), mountPath); err != nil {
-		return nil, err
-	}
-	if _, err := s.files.CreateSessionFileIdentity(ctx, filesTx{tx: tx}, ws, files.SessionFileIdentityRequest{
-		SourceFileID: request.FileID, SessionID: sessionID, SessionFileID: sessionFileID, CreatedAt: now,
-	}); err != nil {
-		return nil, err
-	}
-	if err := tx.CreateResource(ctx, resource); err != nil {
-		return nil, err
-	}
-	if err := tx.RecordSessionResourceMutation(ctx, sessionID, now); err != nil {
-		return nil, err
-	}
-	return resourceResponse(resource), nil
+	return nil, &ValidationError{Message: "invalid session resource type"}
 }
 
 func (s *Service) ListResources(ctx context.Context, ws workspace.ID, sessionID string, options ResourceListOptions) (*ResourceListResult, error) {
@@ -770,14 +643,8 @@ func (s *Service) deleteResourceLocked(ctx context.Context, tx Transaction, ws w
 	if current, err := tx.GetResource(ctx, sessionID, resourceID); err == nil && current.Type == ResourceTypeGitHubRepository {
 		return nil, &ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
 	}
-	deleted, err := tx.RequestResourceDelete(ctx, sessionID, resourceID, now)
-	if err != nil {
+	if _, err := tx.RequestResourceDelete(ctx, sessionID, resourceID, now); err != nil {
 		return nil, err
-	}
-	if deleted.DetachedAt != nil && deleted.File != nil {
-		if err := s.files.TombstoneSessionFileIdentity(ctx, filesTx{tx: tx}, ws, sessionID, deleted.File.FileID); err != nil {
-			return nil, err
-		}
 	}
 	if err := tx.RecordSessionResourceMutation(ctx, sessionID, now); err != nil {
 		return nil, err
@@ -816,109 +683,6 @@ func (s *Service) resolveAgentForCreate(ctx context.Context, ws workspace.ID, re
 		return nil, &ValidationError{Message: "agent is archived"}
 	}
 	return resolved, nil
-}
-
-type preparedResource struct {
-	stored       *Resource
-	fileSourceID string
-}
-
-func (s *Service) prepareCreateResources(ctx context.Context, ws workspace.ID, requests []ResourceRequest) ([]preparedResource, error) {
-	fileCount := 0
-	memoryCount := 0
-	mounts := []string{}
-	prepared := make([]preparedResource, 0, len(requests))
-	for _, request := range requests {
-		if err := validateResourceRequestTypeClosure(request); err != nil {
-			return nil, err
-		}
-		switch request.Type {
-		case string(ResourceTypeFile):
-			fileCount++
-			if fileCount > maxFileResources {
-				return nil, &ValidationError{Message: "too many file resources"}
-			}
-			if request.FileID == "" {
-				return nil, &ValidationError{Message: "file_id is required"}
-			}
-			resourceID := s.resourceIDStrategy()
-			sessionFileID := s.fileIDStrategy()
-			mount := "/mnt/session/uploads/" + sessionFileID
-			if request.MountPath != nil {
-				var err error
-				mount, err = normalizeFileMountPath(*request.MountPath)
-				if err != nil {
-					return nil, err
-				}
-			}
-			if err := rejectMountOverlap(mounts, mount); err != nil {
-				return nil, err
-			}
-			if err := s.files.ValidateSessionFileSource(ctx, ws, request.FileID); err != nil {
-				return nil, err
-			}
-			mounts = append(mounts, mount)
-			prepared = append(prepared, preparedResource{
-				fileSourceID: request.FileID,
-				stored: &Resource{
-					ID:   resourceID,
-					Type: ResourceTypeFile,
-					File: &FileResource{SourceFileID: request.FileID, FileID: sessionFileID, MountPath: mount},
-				},
-			})
-		case string(ResourceTypeMemoryStore):
-			memoryCount++
-			if memoryCount > maxMemoryResources {
-				return nil, &ValidationError{Message: "too many memory_store resources"}
-			}
-			if request.MemoryStoreID == "" {
-				return nil, &ValidationError{Message: "memory_store_id is required"}
-			}
-			store, err := s.memories.GetStore(ctx, ws, request.MemoryStoreID)
-			if err != nil {
-				return nil, err
-			}
-			if store.ArchivedAt != nil {
-				return nil, &ValidationError{Message: "memory_store is archived"}
-			}
-			if len([]rune(request.Instructions)) > maxMemoryInstructions {
-				return nil, &ValidationError{Message: "memory_store instructions are too long"}
-			}
-			access := request.Access
-			if access == "" {
-				access = "read_only"
-			}
-			if access != "read_write" && access != "read_only" {
-				return nil, &ValidationError{Message: "memory_store access is invalid"}
-			}
-			slug := memorySlug(store.Name, request.MemoryStoreID)
-			mount := "/mnt/memory/" + slug
-			if err := rejectMountOverlap(mounts, mount); err != nil {
-				mount = "/mnt/memory/" + slug + "-" + request.MemoryStoreID
-				if err := rejectMountOverlap(mounts, mount); err != nil {
-					return nil, err
-				}
-			}
-			mounts = append(mounts, mount)
-			prepared = append(prepared, preparedResource{stored: &Resource{
-				ID:   s.resourceIDStrategy(),
-				Type: ResourceTypeMemoryStore,
-				MemoryStore: &MemoryStoreResource{
-					MemoryStoreID: request.MemoryStoreID,
-					Access:        access,
-					Instructions:  request.Instructions,
-					Name:          store.Name,
-					Description:   store.Description,
-					MountPath:     mount,
-				},
-			}})
-		case "skills":
-			return nil, &ValidationError{Message: "skills is not a session resource"}
-		default:
-			return nil, &ValidationError{Message: "invalid session resource type"}
-		}
-	}
-	return prepared, nil
 }
 
 func (s *Service) UpdateResource(ctx context.Context, ws workspace.ID, sessionID string, resourceID string, token string) (*ResourceResponse, error) {
@@ -977,7 +741,7 @@ func (s *Service) assemble(ctx context.Context, ws workspace.ID, stored *Session
 	if err != nil {
 		return nil, err
 	}
-	resolvedAgent = overlayAgentRuntimeConfig(withSessionSkills(resolvedAgent, stored.ResolvedSkills), stored.RuntimeAgentConfig)
+	resolvedAgent = overlayAgentRuntimeConfig(resolvedAgent, stored.RuntimeAgentConfig)
 	resolvedAgent.ApprovalMode = agent.ApprovalMode(stored.ApprovalMode)
 	providers, err := s.store.ListSessionProviderAuth(ctx, ws, stored.ID)
 	if err != nil {
@@ -1046,7 +810,6 @@ func sessionAgentResponse(snapshot *agent.Agent) *SessionAgentResponse {
 		Description:  cloneStringPointer(snapshot.Description),
 		Tools:        cloneRawArray(snapshot.Tools),
 		MCPServers:   cloneRawArray(snapshot.MCPServers),
-		Skills:       cloneRawArray(snapshot.Skills),
 		Multiagent:   nil,
 	}
 }
@@ -1065,7 +828,7 @@ func (s *Service) assembleThreads(ctx context.Context, ws workspace.ID, sessionI
 	}
 	responses := make([]*ThreadResponse, 0, len(threads))
 	for _, thread := range threads {
-		response, err := assembleThreadResponse(thread, withSessionSkills(agentSnapshot, sess.ResolvedSkills), sess.RuntimeAgentConfig, sess.ApprovalMode)
+		response, err := assembleThreadResponse(thread, agentSnapshot, sess.RuntimeAgentConfig, sess.ApprovalMode)
 		if err != nil {
 			return nil, err
 		}
@@ -1112,7 +875,6 @@ func threadAgentResponse(agentSnapshot *agent.Agent, runtimeAgentConfig *Runtime
 		Description:  cloneStringPointer(agentSnapshot.Description),
 		Tools:        cloneRawArray(agent.RawArray(effectiveConfig.Tools)),
 		MCPServers:   cloneRawArray(agent.RawArray(effectiveConfig.MCPServers)),
-		Skills:       cloneRawArray(agentSnapshot.Skills),
 	}
 }
 
@@ -1152,16 +914,6 @@ func resourceResponse(resource *Resource) *ResourceResponse {
 		UpdatedAt: resource.UpdatedAt,
 	}
 	switch resource.Type {
-	case ResourceTypeFile:
-		response.FileID = resource.File.FileID
-		response.MountPath = resource.File.MountPath
-	case ResourceTypeMemoryStore:
-		response.MemoryStoreID = resource.MemoryStore.MemoryStoreID
-		response.Access = resource.MemoryStore.Access
-		response.Instructions = resource.MemoryStore.Instructions
-		response.Name = resource.MemoryStore.Name
-		response.Description = resource.MemoryStore.Description
-		response.MountPath = resource.MemoryStore.MountPath
 	case ResourceTypeGitHubRepository:
 		response.URL = resource.GitHubRepository.URL
 		response.MountPath = resource.GitHubRepository.MountPath
@@ -1185,52 +937,6 @@ func cloneMetadata(metadata map[string]string) map[string]string {
 	return out
 }
 
-func activeFileResourceCount(resources []*Resource) int {
-	count := 0
-	for _, resource := range resources {
-		if resource.Type == ResourceTypeFile && resource.DetachedAt == nil && resource.DeleteRequestedAt == nil {
-			count++
-		}
-	}
-	return count
-}
-
-func resourceMounts(resources []*Resource) []string {
-	mounts := []string{}
-	for _, resource := range resources {
-		if resource.DetachedAt != nil || resource.DeleteRequestedAt != nil {
-			continue
-		}
-		switch resource.Type {
-		case ResourceTypeFile:
-			mounts = append(mounts, resource.File.MountPath)
-		case ResourceTypeMemoryStore:
-			mounts = append(mounts, resource.MemoryStore.MountPath)
-		case ResourceTypeGitHubRepository:
-			mounts = append(mounts, resource.GitHubRepository.MountPath)
-		}
-	}
-	return mounts
-}
-
-type filesTx struct {
-	tx Transaction
-}
-
-func (t filesTx) ExecContext(ctx context.Context, query string, args ...any) (interface {
-	RowsAffected() (int64, error)
-}, error) {
-	return t.tx.Exec(ctx, query, args...)
-}
-
-func (t filesTx) Query(ctx context.Context, query string, args ...any) (files.Rows, error) {
-	return t.tx.QueryRows(ctx, query, args...)
-}
-
-func (t filesTx) QueryRow(ctx context.Context, query string, args ...any) files.Row {
-	return t.tx.QueryRowScanner(ctx, query, args...)
-}
-
 // LookupSession, LookupThread and LookupResource resolve only the canonical
 // identity a public mutation authorizes; they assemble no response and load no
 // usage, agent version or provider authentication. A lookup is not a lock: the
@@ -1249,8 +955,8 @@ func (s *Service) LookupThread(ctx context.Context, ws workspace.ID, sessionID, 
 }
 
 // LookupResource admits an attached Resource of the named nondeleted Session
-// whose deletion has not been requested; a file Resource also requires its
-// live Session-scoped file. Deletion resolves through LookupResourceDeletion.
+// whose deletion has not been requested. Deletion resolves through
+// LookupResourceDeletion.
 func (s *Service) LookupResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
 	return s.store.LookupResource(ctx, ws, sessionID, resourceID)
 }
@@ -1266,78 +972,4 @@ func (s *Service) LookupSessionDeletion(ctx context.Context, ws workspace.ID, se
 // repeated deletion while proving its actual session/workspace relationship.
 func (s *Service) LookupResourceDeletion(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
 	return s.store.LookupResourceDeletion(ctx, ws, sessionID, resourceID)
-}
-
-func (s *Service) resolveSkillsForCreate(ctx context.Context, tx Transaction, ws workspace.ID, raw agent.RawArray) ([]ResolvedSkillReference, error) {
-	resolved := make([]ResolvedSkillReference, 0, len(raw))
-	if len(raw) == 0 {
-		return resolved, nil
-	}
-	if s.skills == nil {
-		return nil, errors.New("session: skill reference resolver is not configured")
-	}
-	refs := make([]agent.SkillReference, 0, len(raw))
-	for _, value := range raw {
-		var ref ResolvedSkillReference
-		if err := json.Unmarshal(value, &ref); err != nil || ref.Type != "custom" {
-			return nil, &ValidationError{Message: "agent skill reference is invalid"}
-		}
-		refs = append(refs, agent.SkillReference{SkillID: ref.SkillID, Version: ref.Version})
-	}
-	versions, err := s.skills.ResolveSkillReferences(ctx, skillReferenceTx{tx}, string(ws), refs)
-	if err != nil {
-		var invalid *agent.ValidationError
-		if errors.As(err, &invalid) {
-			return nil, &ValidationError{Message: invalid.Message}
-		}
-		return nil, err
-	}
-	for _, ref := range versions {
-		resolved = append(resolved, ResolvedSkillReference{Type: "custom", SkillID: ref.SkillID, Version: ref.Version})
-	}
-	return resolved, nil
-}
-
-func withSessionSkills(snapshot *agent.Agent, refs []ResolvedSkillReference) *agent.Agent {
-	if snapshot == nil {
-		return nil
-	}
-	result := *snapshot
-	result.Skills = make(agent.RawArray, 0, len(refs))
-	for _, ref := range refs {
-		// The binding contains only strings, so JSON encoding cannot fail.
-		value, _ := json.Marshal(ref)
-		result.Skills = append(result.Skills, value)
-	}
-	return &result
-}
-
-// Adapt the Session-owned transaction capabilities without exposing database
-// handles or opening a second transaction for Skill resolution.
-type skillReferenceTx struct{ tx Transaction }
-type skillReferenceResult struct{ ExecResult }
-
-func (r skillReferenceResult) LastInsertId() (int64, error) {
-	return 0, fmt.Errorf("LastInsertId is unsupported")
-}
-func (t skillReferenceTx) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	result, err := t.tx.Exec(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	return skillReferenceResult{result}, nil
-}
-func (t skillReferenceTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return t.Exec(ctx, query, args...)
-}
-func (t skillReferenceTx) QueryRows(ctx context.Context, query string, args ...any) (interface {
-	Next() bool
-	Scan(...any) error
-	Err() error
-	Close() error
-}, error) {
-	return t.tx.QueryRows(ctx, query, args...)
-}
-func (t skillReferenceTx) QueryRowScanner(ctx context.Context, query string, args ...any) interface{ Scan(...any) error } {
-	return t.tx.QueryRowScanner(ctx, query, args...)
 }

@@ -45,7 +45,6 @@ const request: ProviderRequest = {
       pageRange: "",
       detail: "auto",
     },
-    fileBacked: undefined,
     mime: "image/png",
     filename,
   }],

@@ -11,39 +11,20 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/files"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-type FileAttachmentValidator interface {
-	ValidateEventAttachments(context.Context, files.SessionTransaction, workspace.ID, string, []files.EventAttachmentReference) error
-	PrimeEventAttachmentPDFCounts(context.Context, workspace.ID, string, []files.EventAttachmentReference) error
-}
-
 type PostgreSQLSessionEventStore struct {
 	client                  *dbconnect.Client
-	fileAttachmentValidator FileAttachmentValidator
 	beforeIdempotencyInsert func() error
 	beforeQueueJobInsert    func() error
 }
 
-type PostgreSQLStoreOption func(*PostgreSQLSessionEventStore)
-
-func WithFileAttachmentValidator(validator FileAttachmentValidator) PostgreSQLStoreOption {
-	return func(store *PostgreSQLSessionEventStore) {
-		store.fileAttachmentValidator = validator
-	}
-}
-
-func NewPostgreSQLStore(client *dbconnect.Client, options ...PostgreSQLStoreOption) *PostgreSQLSessionEventStore {
-	store := &PostgreSQLSessionEventStore{client: client}
-	for _, option := range options {
-		option(store)
-	}
-	return store
+func NewPostgreSQLStore(client *dbconnect.Client) *PostgreSQLSessionEventStore {
+	return &PostgreSQLSessionEventStore{client: client}
 }
 
 // AppendClientEvents joins the short Session arbitration boundary, resolves
@@ -70,228 +51,166 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 	if s == nil || s.client == nil {
 		return nil, &ValidationError{Message: "session event store is required"}
 	}
-	fileReferences := fileAttachmentReferences(events)
 	var outcome *appendOutcome
-	for attempt := 0; attempt < 2; attempt++ {
-		outcome = nil
-		err := s.client.WithWorkspaceTx(ctx, string(workspaceID), "sessionevent.append_client_events", func(tx *dbconnect.Tx) error {
-			if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(workspaceID), sessionID); err != nil {
-				return err
-			}
-			admission, err := lockOpenSession(ctx, tx, workspaceID, sessionID)
+	err := s.client.WithWorkspaceTx(ctx, string(workspaceID), "sessionevent.append_client_events", func(tx *dbconnect.Tx) error {
+		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(workspaceID), sessionID); err != nil {
+			return err
+		}
+		admission, err := lockOpenSession(ctx, tx, workspaceID, sessionID)
+		if err != nil {
+			return err
+		}
+		runtimeStatus, err := lockSessionRuntimeStatus(ctx, tx, workspaceID, sessionID)
+		if err != nil {
+			return err
+		}
+		var canonicalRequestHash []byte
+		var admissionTime time.Time
+		if idempotency.supplied {
+			canonicalRequestHash, err = canonicalRequestHashForPreparedEvents(events)
 			if err != nil {
 				return err
 			}
-			runtimeStatus, err := lockSessionRuntimeStatus(ctx, tx, workspaceID, sessionID)
+			existing, found, err := readSessionEventIdempotency(ctx, tx, workspaceID, sessionID, idempotency.keyDigest)
 			if err != nil {
 				return err
 			}
-			var canonicalRequestHash []byte
-			var admissionTime time.Time
-			if idempotency.supplied {
-				canonicalRequestHash, err = canonicalRequestHashForPreparedEvents(events)
-				if err != nil {
-					return err
-				}
-				existing, found, err := readSessionEventIdempotency(ctx, tx, workspaceID, sessionID, idempotency.keyDigest)
-				if err != nil {
-					return err
-				}
-				// The admission time is read only after the receipt lock is held,
-				// so a pruner or replacement that wins the lock is observed and a
-				// boundary crossed during the wait counts as expired.
-				if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&admissionTime); err != nil {
-					return err
-				}
-				if found && admissionTime.Before(existing.createdAt.Add(idempotencyReceiptLifetime)) {
-					if !bytes.Equal(existing.canonicalRequestHash, canonicalRequestHash) {
-						return &ConflictError{Message: "idempotency key was used with a different request"}
-					}
-					replayedEvents, err := decodeSessionEventIdempotencyResponse(workspaceID, sessionID, existing.responseEventsJSON)
-					if err != nil {
-						return err
-					}
-					outcome = &appendOutcome{events: replayedEvents, replayed: true}
-					return nil
-				}
-				if found {
-					// An expired receipt no longer deduplicates, whether or not
-					// retention has deleted it yet. This admission replaces it.
-					if _, err := tx.Exec(ctx,
-						`DELETE FROM session_event_idempotency_keys
-						  WHERE workspace_id = $1 AND session_id = $2 AND idempotency_key_digest = $3`,
-						string(workspaceID), sessionID, idempotency.keyDigest,
-					); err != nil {
-						return err
-					}
-				}
-			}
-			if admission.mainThreadArchived && preparedEventsContainType(events, EventTypeUserMessage) {
-				return &ConflictError{Message: "session primary thread is archived"}
-			}
-			if len(fileReferences) > 0 {
-				if s.fileAttachmentValidator == nil {
-					return errors.New("sessionevent: file attachment validator is required")
-				}
-				if err := s.fileAttachmentValidator.ValidateEventAttachments(
-					ctx,
-					sessionEventFilesTransaction{tx: tx},
-					workspaceID,
-					sessionID,
-					fileReferences,
-				); err != nil {
-					return err
-				}
-			}
-			targetThreadIDsByEvent, err := resolveEventTargetThreadIDsForIdempotency(ctx, tx, workspaceID, sessionID, admission, events, settings.now)
-			if err != nil {
+			// The admission time is read only after the receipt lock is held,
+			// so a pruner or replacement that wins the lock is observed and a
+			// boundary crossed during the wait counts as expired.
+			if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&admissionTime); err != nil {
 				return err
 			}
-			for index, event := range events {
-				if event.eventType == EventTypeUserInterrupt {
-					continue
+			if found && admissionTime.Before(existing.createdAt.Add(idempotencyReceiptLifetime)) {
+				if !bytes.Equal(existing.canonicalRequestHash, canonicalRequestHash) {
+					return &ConflictError{Message: "idempotency key was used with a different request"}
 				}
-				for _, targetThreadID := range targetThreadIDsByEvent[index] {
-					closing, err := childcontrol.ThreadOrAncestorClosingTx(ctx, tx, string(workspaceID), sessionID, targetThreadID)
-					if err != nil {
-						return err
-					}
-					if closing {
-						return &ConflictError{Message: "session thread is closing"}
-					}
-				}
-			}
-			if err := rejectMessageWhileApprovalPending(ctx, tx, workspaceID, sessionID, runtimeStatus, events); err != nil {
-				return err
-			}
-			appended := make([]*Event, 0, len(events))
-			nextSequences := make(map[string]int64)
-			for eventIndex, event := range events {
-				sessionThreadIDs := targetThreadIDsByEvent[eventIndex]
-				if event.eventType == EventTypeUserToolConfirmation {
-					sessionThreadID, err := resolvePendingToolConfirmation(ctx, tx, workspaceID, sessionID, event.toolUseEventID, event.toolResult, event.denyMessage, settings.now)
-					if err != nil {
-						return err
-					}
-					if len(sessionThreadIDs) != 1 || sessionThreadIDs[0] != sessionThreadID {
-						return errors.New("sessionevent: resolved tool confirmation target changed during admission")
-					}
-					sessionThreadIDs = []string{sessionThreadID}
-				}
-				for targetIndex, sessionThreadID := range sessionThreadIDs {
-					eventID := event.id
-					if targetIndex > 0 {
-						eventID = NewEventID()
-					}
-					nextSequence, err := nextEventSequence(ctx, tx, workspaceID, sessionID, sessionThreadID, nextSequences)
-					if err != nil {
-						return err
-					}
-					sessionVisible := publicEventSessionVisible(event.eventType, sessionThreadID, admission.mainThreadID)
-					// An admitted input stays unprocessed until Runtime commits it.
-					if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
-						WorkspaceID: string(workspaceID), SessionID: sessionID, SessionThreadID: sessionThreadID,
-						EventID: eventID, Sequence: nextSequence, Type: event.eventType, PayloadJSON: string(event.payload),
-						Visibility: "public", SessionVisible: sessionVisible, CreatedAt: settings.now,
-					}); err != nil {
-						return err
-					}
-					appended = append(appended, &Event{
-						ID:          eventID,
-						WorkspaceID: workspaceID,
-						SessionID:   sessionID,
-						ThreadID:    sessionThreadID,
-						Sequence:    nextSequence,
-						Type:        event.eventType,
-						Payload:     cloneRawMessage(event.payload),
-						CreatedAt:   settings.now,
-					})
-				}
-			}
-			if idempotency.supplied {
-				responseEventsJSON, err := encodeSessionEventIdempotencyResponse(appended)
+				replayedEvents, err := decodeSessionEventIdempotencyResponse(workspaceID, sessionID, existing.responseEventsJSON)
 				if err != nil {
 					return err
 				}
-				if s.beforeIdempotencyInsert != nil {
-					if err := s.beforeIdempotencyInsert(); err != nil {
-						return err
-					}
-				}
+				outcome = &appendOutcome{events: replayedEvents, replayed: true}
+				return nil
+			}
+			if found {
+				// An expired receipt no longer deduplicates, whether or not
+				// retention has deleted it yet. This admission replaces it.
 				if _, err := tx.Exec(ctx,
-					`INSERT INTO session_event_idempotency_keys (
-					workspace_id, session_id, idempotency_key_digest, canonical_request_hash, response_events_json, created_at, updated_at
-				) VALUES ($1, $2, $3, $4, $5, $6, $6)`,
-					string(workspaceID),
-					sessionID,
-					idempotency.keyDigest,
-					canonicalRequestHash,
-					responseEventsJSON,
-					admissionTime,
+					`DELETE FROM session_event_idempotency_keys
+					  WHERE workspace_id = $1 AND session_id = $2 AND idempotency_key_digest = $3`,
+					string(workspaceID), sessionID, idempotency.keyDigest,
 				); err != nil {
 					return err
 				}
 			}
-			if err := s.enqueueRuntimeInputJobs(ctx, tx, workspaceID, sessionID, appended, settings.now); err != nil {
+		}
+		if admission.mainThreadArchived && preparedEventsContainType(events, EventTypeUserMessage) {
+			return &ConflictError{Message: "session primary thread is archived"}
+		}
+		targetThreadIDsByEvent, err := resolveEventTargetThreadIDsForIdempotency(ctx, tx, workspaceID, sessionID, admission, events, settings.now)
+		if err != nil {
+			return err
+		}
+		for index, event := range events {
+			if event.eventType == EventTypeUserInterrupt {
+				continue
+			}
+			for _, targetThreadID := range targetThreadIDsByEvent[index] {
+				closing, err := childcontrol.ThreadOrAncestorClosingTx(ctx, tx, string(workspaceID), sessionID, targetThreadID)
+				if err != nil {
+					return err
+				}
+				if closing {
+					return &ConflictError{Message: "session thread is closing"}
+				}
+			}
+		}
+		if err := rejectMessageWhileApprovalPending(ctx, tx, workspaceID, sessionID, runtimeStatus, events); err != nil {
+			return err
+		}
+		appended := make([]*Event, 0, len(events))
+		nextSequences := make(map[string]int64)
+		for eventIndex, event := range events {
+			sessionThreadIDs := targetThreadIDsByEvent[eventIndex]
+			if event.eventType == EventTypeUserToolConfirmation {
+				sessionThreadID, err := resolvePendingToolConfirmation(ctx, tx, workspaceID, sessionID, event.toolUseEventID, event.toolResult, event.denyMessage, settings.now)
+				if err != nil {
+					return err
+				}
+				if len(sessionThreadIDs) != 1 || sessionThreadIDs[0] != sessionThreadID {
+					return errors.New("sessionevent: resolved tool confirmation target changed during admission")
+				}
+				sessionThreadIDs = []string{sessionThreadID}
+			}
+			for targetIndex, sessionThreadID := range sessionThreadIDs {
+				eventID := event.id
+				if targetIndex > 0 {
+					eventID = NewEventID()
+				}
+				nextSequence, err := nextEventSequence(ctx, tx, workspaceID, sessionID, sessionThreadID, nextSequences)
+				if err != nil {
+					return err
+				}
+				sessionVisible := publicEventSessionVisible(event.eventType, sessionThreadID, admission.mainThreadID)
+				// An admitted input stays unprocessed until Runtime commits it.
+				if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
+					WorkspaceID: string(workspaceID), SessionID: sessionID, SessionThreadID: sessionThreadID,
+					EventID: eventID, Sequence: nextSequence, Type: event.eventType, PayloadJSON: string(event.payload),
+					Visibility: "public", SessionVisible: sessionVisible, CreatedAt: settings.now,
+				}); err != nil {
+					return err
+				}
+				appended = append(appended, &Event{
+					ID:          eventID,
+					WorkspaceID: workspaceID,
+					SessionID:   sessionID,
+					ThreadID:    sessionThreadID,
+					Sequence:    nextSequence,
+					Type:        event.eventType,
+					Payload:     cloneRawMessage(event.payload),
+					CreatedAt:   settings.now,
+				})
+			}
+		}
+		if idempotency.supplied {
+			responseEventsJSON, err := encodeSessionEventIdempotencyResponse(appended)
+			if err != nil {
 				return err
 			}
-			if !runtimeStatus.cleanupClaimed {
-				if err := clearStaleCleanupMarkers(ctx, tx, workspaceID, sessionID, settings.now); err != nil {
+			if s.beforeIdempotencyInsert != nil {
+				if err := s.beforeIdempotencyInsert(); err != nil {
 					return err
 				}
 			}
-			outcome = &appendOutcome{events: appended}
-			return nil
-		})
-		if err == nil {
-			return outcome, nil
-		}
-		var pageCountRequired *files.EventAttachmentPageCountRequiredError
-		if attempt == 0 && errors.As(err, &pageCountRequired) {
-			if primeErr := s.fileAttachmentValidator.PrimeEventAttachmentPDFCounts(
-				ctx,
-				workspaceID,
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO session_event_idempotency_keys (
+				workspace_id, session_id, idempotency_key_digest, canonical_request_hash, response_events_json, created_at, updated_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $6)`,
+				string(workspaceID),
 				sessionID,
-				fileReferences,
-			); primeErr != nil {
-				return nil, primeErr
+				idempotency.keyDigest,
+				canonicalRequestHash,
+				responseEventsJSON,
+				admissionTime,
+			); err != nil {
+				return err
 			}
-			continue
 		}
+		if err := s.enqueueRuntimeInputJobs(ctx, tx, workspaceID, sessionID, appended, settings.now); err != nil {
+			return err
+		}
+		if !runtimeStatus.cleanupClaimed {
+			if err := clearStaleCleanupMarkers(ctx, tx, workspaceID, sessionID, settings.now); err != nil {
+				return err
+			}
+		}
+		outcome = &appendOutcome{events: appended}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	return nil, errors.New("sessionevent: legacy PDF page count initialization did not converge")
-}
-
-type sessionEventFilesTransaction struct {
-	tx *dbconnect.Tx
-}
-
-func (t sessionEventFilesTransaction) ExecContext(ctx context.Context, query string, args ...any) (interface {
-	RowsAffected() (int64, error)
-}, error) {
-	return t.tx.ExecContext(ctx, query, args...)
-}
-
-func (t sessionEventFilesTransaction) Query(ctx context.Context, query string, args ...any) (files.Rows, error) {
-	return t.tx.Query(ctx, query, args...)
-}
-
-func (t sessionEventFilesTransaction) QueryRow(ctx context.Context, query string, args ...any) files.Row {
-	return t.tx.QueryRow(ctx, query, args...)
-}
-
-func fileAttachmentReferences(events []preparedEvent) []files.EventAttachmentReference {
-	var references []files.EventAttachmentReference
-	for _, event := range events {
-		for _, reference := range event.fileReferences {
-			references = append(references, files.EventAttachmentReference{
-				BlockType: reference.blockType,
-				FileID:    reference.fileID,
-			})
-		}
-	}
-	return references
+	return outcome, nil
 }
 
 func (s *PostgreSQLSessionEventStore) enqueueRuntimeInputJobs(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, events []*Event, now time.Time) error {

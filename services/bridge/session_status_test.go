@@ -56,7 +56,7 @@ func newSessionStatusFixture(t *testing.T, sessionID, mainID string) *sessionSta
 	client := dbconnect.NewClientForTesting(runtimeDB)
 	f.store = NewPostgreSQLBridgeAPIStore(client)
 	f.store.Clock = func() time.Time { return f.now }
-	service := session.NewService(nil, nil, nil, nil,
+	service := session.NewService(nil, nil,
 		session.NewPostgreSQLSessionStore(client, session.WithPageTokenSecret([]byte("session-status-secret-123456789"))), nil)
 	authenticator := auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
 		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_session_status"), nil //nolint:gosec // G101: synthetic test API key id

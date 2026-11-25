@@ -15,7 +15,6 @@ func TestPostgreSQLGitHubRepositoryGitIdentitySurvivesPersistenceSnapshotAndRota
 	service.sessionIDStrategy = fixedSessionIDs("sesn_github_identity")
 	service.threadIDStrategy = fixedSessionIDs("thread_github_identity")
 	service.resourceIDStrategy = fixedSessionIDs("sesrsc_github_identity", "sesrsc_identity_file")
-	service.fileIDStrategy = fixedSessionIDs("file_identity_session")
 	const authorizationToken = "github_resource_token_identity_proof"
 	if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent: AgentReference{ID: "agent_test"}, EnvironmentID: "env_test",

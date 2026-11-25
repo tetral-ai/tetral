@@ -382,9 +382,9 @@ func affectedSelections(ctx context.Context, root string, inventory Inventory, r
 				paths = append(paths, "internal/testinfra")
 			}
 			if authContract {
-				// Signed identity/authority and Memory actor persistence cross
-				// process/HTTP boundaries that Go imports do not fully describe.
-				paths = append(paths, "internal/auth", "services/auth", "internal/httpapi", "internal/memory", "internal/eventstream", "services/event-stream", "integration")
+				// Signed identity and authority cross process/HTTP boundaries
+				// that Go imports do not fully describe.
+				paths = append(paths, "internal/auth", "services/auth", "internal/httpapi", "internal/eventstream", "services/event-stream", "integration")
 			}
 			packages, err := affectedGoPackages(ctx, root, paths)
 			if err != nil || len(packages) == 0 {

@@ -123,12 +123,6 @@ type preparedEvent struct {
 	toolUseEventID string
 	toolResult     string
 	denyMessage    string
-	fileReferences []fileAttachmentReference
-}
-
-type fileAttachmentReference struct {
-	blockType string
-	fileID    string
 }
 
 type appendSettings struct {
@@ -168,34 +162,22 @@ func prepareIncomingEvents(request AppendRequest, limits Limits) ([]preparedEven
 		return nil, &ValidationError{Message: "events exceeds the per-request limit"}
 	}
 	prepared := make([]preparedEvent, 0, len(request.Events))
-	fileReferenceCount := 0
 	for _, event := range request.Events {
 		switch event.Type {
 		case EventTypeUserMessage:
 			if len(event.Content) == 0 {
 				return nil, &ValidationError{Message: "user.message content must be a non-empty array"}
 			}
-			fileReferences := make([]fileAttachmentReference, 0)
 			for _, block := range event.Content {
 				if err := validateContentBlock(block); err != nil {
 					return nil, err
 				}
-				if block.Source != nil {
-					fileReferences = append(fileReferences, fileAttachmentReference{
-						blockType: block.Type,
-						fileID:    block.Source.FileID,
-					})
-				}
-			}
-			fileReferenceCount += len(fileReferences)
-			if fileReferenceCount > MaxProviderRequestAttachments {
-				return nil, &ValidationError{Message: "events request exceeds the file attachment limit"}
 			}
 			payload, err := json.Marshal(messagePayload{Content: event.Content})
 			if err != nil {
 				return nil, err
 			}
-			prepared = append(prepared, preparedEvent{eventType: EventTypeUserMessage, payload: payload, fileReferences: fileReferences})
+			prepared = append(prepared, preparedEvent{eventType: EventTypeUserMessage, payload: payload})
 		case EventTypeUserInterrupt:
 			if len(event.Content) != 0 {
 				return nil, &ValidationError{Message: "user.interrupt must not include content"}
@@ -242,26 +224,9 @@ func prepareIncomingEvents(request AppendRequest, limits Limits) ([]preparedEven
 func validateContentBlock(block ContentBlock) error {
 	switch block.Type {
 	case ContentBlockTypeText:
-		if block.Source != nil {
-			return &ValidationError{Message: "unknown content block field"}
-		}
-		return nil
-	case ContentBlockTypeImage, ContentBlockTypeDocument:
-		if block.Source == nil {
-			return &ValidationError{Message: "content block source is required"}
-		}
-		if block.Text != "" {
-			return &ValidationError{Message: "unknown content block field"}
-		}
-		if block.Source.Type != ContentSourceTypeFile {
-			return &ValidationError{Message: block.Source.Type + " source is not supported; upload the bytes via /v1/files and reference the file_id"}
-		}
-		if strings.TrimSpace(block.Source.FileID) == "" {
-			return &ValidationError{Message: "content block source file_id must be a non-empty string"}
-		}
 		return nil
 	default:
-		return &ValidationError{Message: "content block type must be text, image, or document"}
+		return &ValidationError{Message: "content block type must be text"}
 	}
 }
 
@@ -485,54 +450,7 @@ func decodeContentBlock(raw json.RawMessage) (ContentBlock, error) {
 			return ContentBlock{}, &ValidationError{Message: "content block text must be a string"}
 		}
 		return ContentBlock{Type: blockType, Text: text}, nil
-	case ContentBlockTypeImage, ContentBlockTypeDocument:
-		for field := range fields {
-			if field != "type" && field != "source" {
-				return ContentBlock{}, &ValidationError{Message: "unknown content block field"}
-			}
-		}
-		rawSource, ok := fields["source"]
-		if !ok {
-			return ContentBlock{}, &ValidationError{Message: "content block source is required"}
-		}
-		source, err := decodeFileContentSource(rawSource)
-		if err != nil {
-			return ContentBlock{}, err
-		}
-		return ContentBlock{Type: blockType, Source: source}, nil
 	default:
-		return ContentBlock{}, &ValidationError{Message: "content block type must be text, image, or document"}
+		return ContentBlock{}, &ValidationError{Message: "content block type must be text"}
 	}
-}
-
-func decodeFileContentSource(raw json.RawMessage) (*ContentSource, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return nil, &ValidationError{Message: "content block source must be an object"}
-	}
-	rawType, ok := fields["type"]
-	if !ok {
-		return nil, &ValidationError{Message: "content block source type is required"}
-	}
-	var sourceType string
-	if err := json.Unmarshal(rawType, &sourceType); err != nil {
-		return nil, &ValidationError{Message: "content block source type must be a string"}
-	}
-	if sourceType != ContentSourceTypeFile {
-		return nil, &ValidationError{Message: sourceType + " source is not supported; upload the bytes via /v1/files and reference the file_id"}
-	}
-	for field := range fields {
-		if field != "type" && field != "file_id" {
-			return nil, &ValidationError{Message: "unknown content block source field"}
-		}
-	}
-	rawFileID, ok := fields["file_id"]
-	if !ok {
-		return nil, &ValidationError{Message: "content block source file_id is required"}
-	}
-	var fileID string
-	if err := json.Unmarshal(rawFileID, &fileID); err != nil || strings.TrimSpace(fileID) == "" {
-		return nil, &ValidationError{Message: "content block source file_id must be a non-empty string"}
-	}
-	return &ContentSource{Type: sourceType, FileID: fileID}, nil
 }

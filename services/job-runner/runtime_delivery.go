@@ -3057,11 +3057,7 @@ func runtimeSessionConfigCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx,
 	if err != nil {
 		return "", "", err
 	}
-	memoryStores, err := runtimeconfig.ReadMemoryStoresTx(ctx, tx, string(job.WorkspaceID), job.SessionID)
-	if err != nil {
-		return "", "", err
-	}
-	settings, err := runtimeconfig.InterpretSessionSettings(approvalMode, agentConfigJSON, installedToolsJSON, memoryStores)
+	settings, err := runtimeconfig.InterpretSessionSettings(approvalMode, agentConfigJSON, installedToolsJSON)
 	if err != nil {
 		return "", "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "runtime config durable row is invalid", Retryable: false}
 	}
@@ -3071,7 +3067,6 @@ func runtimeSessionConfigCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx,
 		"config_generation": configGeneration,
 		"approval_mode":     approvalMode,
 		"system":            settings.System,
-		"memory_stores":     settings.MemoryStores,
 		"tool_policy":       settings.ToolPolicy,
 	})
 	if err != nil {

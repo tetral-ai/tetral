@@ -32,8 +32,7 @@ func TestInstalledSessionSettingsLiteralVectors(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			memory := []MemoryStore{{MemoryStoreID: "memstore_runtime_config", Name: "Project notes", Access: "read_write", Instructions: stringPointer("Preserve this guidance.")}}
-			settings, err := InterpretSessionSettings("approve_for_me", test.agent, test.installed, memory)
+			settings, err := InterpretSessionSettings("approve_for_me", test.agent, test.installed)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -43,9 +42,6 @@ func TestInstalledSessionSettingsLiteralVectors(t *testing.T) {
 			}
 			if !reflect.DeepEqual(settings.System, test.system) {
 				t.Fatalf("system = %#v; want %#v", settings.System, test.system)
-			}
-			if !reflect.DeepEqual(settings.MemoryStores, []MemoryStore{{MemoryStoreID: "memstore_runtime_config", Name: "Project notes", Access: "read_write", Instructions: stringPointer("Preserve this guidance.")}}) {
-				t.Fatalf("memory stores = %#v", settings.MemoryStores)
 			}
 			actual, err := json.Marshal(settings.ToolPolicy)
 			if err != nil {
@@ -70,7 +66,7 @@ func TestInstalledSnapshotRejectsMissingOrConflictingBuiltinAuthority(t *testing
 		`{"tools":[]}`,
 		`{"tools":[{"type":"tetral_agent_toolset","family":"claude"},{"type":"tetral_agent_toolset","family":"gpt"}]}`,
 	} {
-		if _, err := InterpretSessionSettings("approve_for_me", `{"tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`, installed, []MemoryStore{}); err == nil {
+		if _, err := InterpretSessionSettings("approve_for_me", `{"tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`, installed); err == nil {
 			t.Fatalf("installed snapshot %s inherited original-agent authority", installed)
 		}
 	}

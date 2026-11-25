@@ -9,7 +9,7 @@
 // as the event append, so Runtime never receives input that lacks durable
 // custody and a replayable source identity.
 //
-// The package also owns the public admission bounds for event count and file
-// attachments. Invalid input is rejected before any ledger, idempotency, or
+// The package also owns the public admission bound for event count. Invalid
+// input is rejected before any ledger, idempotency, or
 // Queue row is written.
 package sessionevent

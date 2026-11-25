@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,9 +15,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
-	"github.com/tetral-ai/tetral/internal/files"
 	"github.com/tetral-ai/tetral/internal/instance"
-	"github.com/tetral-ai/tetral/internal/memory"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -26,12 +23,10 @@ func TestCreatePersistsDurableResourcesAndNeverReturnsGitHubToken(t *testing.T) 
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	const authorizationToken = "github_resource_token_create"
 	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
 	vaults := &recordingVaultValidator{}
-	service := newTestService(store, fileIdentities, vaults, fixed)
+	service := newTestService(store, vaults, fixed)
 
 	title := "control plane"
-	fileMount := "/workspace/input.txt"
 	checkout := &GitHubCheckout{Type: "branch", Name: "main"}
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent:         AgentReference{ID: "agent_test", Version: intPtr(2)},
@@ -40,8 +35,6 @@ func TestCreatePersistsDurableResourcesAndNeverReturnsGitHubToken(t *testing.T) 
 		Metadata:      map[string]string{"team": "infra"},
 		VaultIDs:      []string{"vlt_test"},
 		Resources: []ResourceRequest{
-			{Type: string(ResourceTypeFile), FileID: "file_source", MountPath: &fileMount},
-			{Type: string(ResourceTypeMemoryStore), MemoryStoreID: "memstore_test", Access: "read_only", Instructions: "use carefully"},
 			{
 				Type:               string(ResourceTypeGitHubRepository),
 				GitHubURL:          "https://github.com/tetral-ai/tetral.git",
@@ -57,20 +50,14 @@ func TestCreatePersistsDurableResourcesAndNeverReturnsGitHubToken(t *testing.T) 
 	if response.ID != "sesn_test" || response.Status != StatusIdle {
 		t.Fatalf("response id/status = %s/%s; want sesn_test/idle", response.ID, response.Status)
 	}
-	if len(response.Resources) != 3 {
-		t.Fatalf("resources = %d; want 3", len(response.Resources))
+	if len(response.Resources) != 1 {
+		t.Fatalf("resources = %d; want 1", len(response.Resources))
 	}
-	if response.Resources[0].ID != "sesrsc_1" || response.Resources[0].FileID != "file_session_1" || response.Resources[0].MountPath != fileMount {
-		t.Fatalf("file resource = %+v", response.Resources[0])
+	if response.Resources[0].URL != "https://github.com/tetral-ai/tetral" || response.Resources[0].MountPath != "/workspace/tetral" {
+		t.Fatalf("github resource = %+v", response.Resources[0])
 	}
-	if response.Resources[1].MemoryStoreID != "memstore_test" || response.Resources[1].Access != "read_only" || response.Resources[1].MountPath != "/mnt/memory/project-memory" {
-		t.Fatalf("memory resource = %+v", response.Resources[1])
-	}
-	if response.Resources[2].URL != "https://github.com/tetral-ai/tetral" || response.Resources[2].MountPath != "/workspace/tetral" {
-		t.Fatalf("github resource = %+v", response.Resources[2])
-	}
-	if response.Resources[2].CheckoutType != "branch" || response.Resources[2].CheckoutRef != "main" {
-		t.Fatalf("checkout = %s/%s; want branch/main", response.Resources[2].CheckoutType, response.Resources[2].CheckoutRef)
+	if response.Resources[0].CheckoutType != "branch" || response.Resources[0].CheckoutRef != "main" {
+		t.Fatalf("checkout = %s/%s; want branch/main", response.Resources[0].CheckoutType, response.Resources[0].CheckoutRef)
 	}
 
 	encoded, err := json.Marshal(response)
@@ -88,20 +75,13 @@ func TestCreatePersistsDurableResourcesAndNeverReturnsGitHubToken(t *testing.T) 
 	if stored.AgentID != "agent_test" || stored.AgentVersion != 2 {
 		t.Fatalf("stored session = %+v", stored)
 	}
-	if len(fileIdentities.created) != 1 {
-		t.Fatalf("file identities created = %d; want 1", len(fileIdentities.created))
-	}
-	createdFile := fileIdentities.created[0]
-	if createdFile.SourceFileID != "file_source" || createdFile.SessionID != "sesn_test" || createdFile.SessionFileID != "file_session_1" {
-		t.Fatalf("file identity request = %+v", createdFile)
-	}
 	if len(vaults.validated) != 1 || vaults.validated[0] != "vlt_test" {
 		t.Fatalf("validated vault ids = %v", vaults.validated)
 	}
-	if stored.Resources[2].GitHubRepository == nil {
-		t.Fatalf("stored github resource = %+v", stored.Resources[2])
+	if stored.Resources[0].GitHubRepository == nil {
+		t.Fatalf("stored github resource = %+v", stored.Resources[0])
 	}
-	if got := string(stored.Resources[2].GitHubRepository.AuthorizationTokenEncrypted); got != "encrypted:"+authorizationToken {
+	if got := string(stored.Resources[0].GitHubRepository.AuthorizationTokenEncrypted); got != "encrypted:"+authorizationToken {
 		t.Fatalf("stored encrypted github token = %q; want encrypted token", got)
 	}
 }
@@ -110,7 +90,7 @@ func TestCreateAdmitsConfiguredGitIdentityWithoutEchoingToken(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	const authorizationToken = "github_resource_token_identity"
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent:         AgentReference{ID: "agent_test", Version: intPtr(2)},
@@ -173,7 +153,7 @@ func TestCreateRejectsInvalidGitIdentityBeforePersistingSession(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+			service := newTestService(store, &recordingVaultValidator{}, fixed)
 
 			_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 				Agent:         AgentReference{ID: "agent_test"},
@@ -196,29 +176,10 @@ func TestCreateRejectsInvalidGitIdentityBeforePersistingSession(t *testing.T) {
 	}
 }
 
-func TestCreateRejectsGitIdentityOnNonGitHubResource(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
-
-	_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{{
-			Type:        string(ResourceTypeMemoryStore),
-			GitIdentity: &GitIdentity{Name: "Bot", Email: "bot@users.noreply.github.com"},
-		}},
-	})
-	var validation *ValidationError
-	if !errors.As(err, &validation) || validation.Message != "resource field is not allowed for type" {
-		t.Fatalf("Create err = %T %v; want type closure rejection", err, err)
-	}
-}
-
 func TestCreateRejectsGitHubResourceWithoutAuthorizationToken(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 
 	_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent:         AgentReference{ID: "agent_test"},
@@ -240,7 +201,7 @@ func TestCreateRejectsGitHubResourceWithoutAuthorizationToken(t *testing.T) {
 func TestUpdateGitHubResourceTokenNeverReturnsToken(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	session := testStoredSession(fixed)
 	session.Status = StatusIdle
 	session.Resources = []*Resource{{
@@ -295,7 +256,7 @@ func TestUpdateGitHubResourceTokenDuringActiveWork(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+			service := newTestService(store, &recordingVaultValidator{}, fixed)
 			stored := testStoredSession(fixed)
 			stored.Status = test.status
 			stored.Resources = []*Resource{{ID: "sesrsc_github", SessionID: stored.ID, WorkspaceID: workspace.DefaultID,
@@ -327,7 +288,7 @@ func TestUpdateGitHubResourceTokenRejectsInactiveSession(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+			service := newTestService(store, &recordingVaultValidator{}, fixed)
 			stored := testStoredSession(fixed)
 			stored.Status, stored.LifecycleState = test.status, test.state
 			store.sessions[stored.ID] = stored
@@ -345,7 +306,7 @@ func TestUpdateGitHubResourceTokenRejectsArchivingAndArchivedSessions(t *testing
 		t.Run(string(lifecycleState), func(t *testing.T) {
 			fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+			service := newTestService(store, &recordingVaultValidator{}, fixed)
 			session := testStoredSession(fixed)
 			session.Resources = []*Resource{{
 				ID:          "sesrsc_github",
@@ -386,7 +347,7 @@ func TestUpdateGitHubResourceTokenRejectsArchivingAndArchivedSessions(t *testing
 func TestUpdateGitHubResourceTokenHidesDeletedArchivedSession(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	session := testStoredSession(fixed)
 	archivedAt := fixed
 	session.ArchivedAt = &archivedAt
@@ -424,7 +385,7 @@ func TestCreateAdmitsProviderCredentialSelector(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
 	store.providerCredentials["cred_anthropic"] = providerCredentialForSessionTest("cred_anthropic", "vlt_test", "provider_api_key", "anthropic", "user_api_key")
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent:         AgentReference{ID: "agent_test"},
@@ -469,7 +430,7 @@ func TestCreateTreatsOmittedAndEmptyProvidersAsPlatformAccess(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+			service := newTestService(store, &recordingVaultValidator{}, fixed)
 
 			if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 				Agent:         AgentReference{ID: "agent_test"},
@@ -574,7 +535,7 @@ func TestCreateRejectsInvalidProviderSelectorsBeforeCommit(t *testing.T) {
 			for id, credential := range tc.credentials {
 				store.providerCredentials[id] = credential
 			}
-			service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+			service := newTestService(store, &recordingVaultValidator{}, fixed)
 
 			_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 				Agent:         AgentReference{ID: "agent_test"},
@@ -598,7 +559,7 @@ func TestCreateRejectsInvalidProviderSelectorsBeforeCommit(t *testing.T) {
 func TestGetProjectsPublicSessionUsageDTO(t *testing.T) {
 	createdAt := time.Date(2026, 5, 11, 12, 30, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, createdAt)
+	service := newTestService(store, &recordingVaultValidator{}, createdAt)
 	ephemeral1h := int64(2)
 	ephemeral5m := int64(0)
 	stored := testStoredSession(createdAt)
@@ -784,11 +745,8 @@ func TestThreadResponseStatsAreNullThisStage(t *testing.T) {
 func TestCreatePersistsSessionPrimaryThreadAndResources(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
 	service := NewService(
 		testAgents{},
-		fileIdentities,
-		testMemories{},
 		&recordingVaultValidator{},
 		store,
 		testSessionEncryptor{},
@@ -801,20 +759,12 @@ func TestCreatePersistsSessionPrimaryThreadAndResources(t *testing.T) {
 		resourceCount++
 		return "sesrsc_" + strconv.Itoa(resourceCount)
 	}
-	fileCount := 0
-	service.fileIDStrategy = func() string {
-		fileCount++
-		return "file_session_" + strconv.Itoa(fileCount)
-	}
 
-	fileMount := "/workspace/input.txt"
 	checkout := &GitHubCheckout{Type: "branch", Name: "main"}
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent:         AgentReference{ID: "agent_test"},
 		EnvironmentID: "env_test",
 		Resources: []ResourceRequest{
-			{Type: string(ResourceTypeFile), FileID: "file_source", MountPath: &fileMount},
-			{Type: string(ResourceTypeMemoryStore), MemoryStoreID: "memstore_test", Access: "read_only", Instructions: "use carefully"},
 			{Type: string(ResourceTypeGitHubRepository), GitHubURL: "https://github.com/tetral-ai/tetral", AuthorizationToken: "github_resource_token", Checkout: checkout},
 		},
 	})
@@ -848,40 +798,15 @@ func TestCreatePersistsSessionPrimaryThreadAndResources(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal session resources: %v", err)
 	}
-	if strings.Contains(string(encodedResources), "encrypted:") || strings.Contains(string(encodedResources), "skill") {
-		t.Fatalf("session resource admission leaked credential material or skills: %s", encodedResources)
-	}
-}
-
-func TestCreateDefaultsOmittedFileMountPathBeforePersistence(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
-
-	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{{
-			Type:   string(ResourceTypeFile),
-			FileID: "file_source",
-		}},
-	})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	wantMountPath := "/mnt/session/uploads/file_session_1"
-	if len(response.Resources) != 1 || response.Resources[0].MountPath != wantMountPath || response.Resources[0].FileID != "file_session_1" {
-		t.Fatalf("response resources = %+v; want default session upload mount path", response.Resources)
-	}
-	if got := store.sessions["sesn_test"].Resources[0].File.MountPath; got != wantMountPath {
-		t.Fatalf("stored mount_path = %q; want %q", got, wantMountPath)
+	if strings.Contains(string(encodedResources), "encrypted:") {
+		t.Fatalf("session resource admission leaked credential material: %s", encodedResources)
 	}
 }
 
 func TestCreateCommitsSessionAndPrimaryThreadTogether(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	service.sessionIDStrategy = func() string { return "sesn_boundary" }
 	service.threadIDStrategy = func() string { return "thread_boundary" }
 
@@ -921,8 +846,6 @@ func TestCreateWithMCPConfigurationCommitsIdleSession(t *testing.T) {
 	}}
 	service := NewService(
 		agents,
-		&recordingFileIdentities{},
-		testMemories{},
 		&recordingVaultValidator{},
 		store,
 		testSessionEncryptor{},
@@ -953,8 +876,6 @@ func TestCreateRollsBackSessionAndThreadWhenBaselineCommitFails(t *testing.T) {
 	store.commitErr = durableErr
 	service := NewService(
 		testAgents{},
-		&recordingFileIdentities{},
-		testMemories{},
 		&recordingVaultValidator{},
 		store,
 		testSessionEncryptor{},
@@ -996,7 +917,7 @@ func TestSessionStatusSurfaceRejectsInternalSandboxStatuses(t *testing.T) {
 func TestCreatePersistsGitHubCommitCheckoutAsCanonicalSHA(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	rawSHA := "ABCDEF0123456789ABCDEF0123456789ABCDEF01"
 
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
@@ -1028,7 +949,7 @@ func TestCreatePersistsGitHubCommitCheckoutAsCanonicalSHA(t *testing.T) {
 func TestCreatePreservesExplicitGitHubMountPathUnderWorkspace(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	mountPath := "/workspace/repos/tetral"
 
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
@@ -1055,182 +976,13 @@ func TestCreatePreservesExplicitGitHubMountPathUnderWorkspace(t *testing.T) {
 	}
 }
 
-func TestCreateEnforcesDocumentedResourceCountBoundaries(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-
-	t.Run("accepts exactly one hundred file resources", func(t *testing.T) {
-		store := newRecordingSessionStore()
-		fileIdentities := &recordingFileIdentities{}
-		service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-		resources := make([]ResourceRequest, 0, maxFileResources)
-		for index := 0; index < maxFileResources; index++ {
-			resources = append(resources, ResourceRequest{
-				Type:   string(ResourceTypeFile),
-				FileID: "file_source_" + strconv.Itoa(index),
-			})
-		}
-
-		response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-			Agent:         AgentReference{ID: "agent_test"},
-			EnvironmentID: "env_test",
-			Resources:     resources,
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		if len(response.Resources) != maxFileResources {
-			t.Fatalf("resources = %d; want %d", len(response.Resources), maxFileResources)
-		}
-		if len(fileIdentities.created) != maxFileResources {
-			t.Fatalf("created file identities = %d; want %d", len(fileIdentities.created), maxFileResources)
-		}
-	})
-
-	t.Run("rejects the 101st file resource", func(t *testing.T) {
-		store := newRecordingSessionStore()
-		fileIdentities := &recordingFileIdentities{}
-		service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-		resources := make([]ResourceRequest, 0, maxFileResources+1)
-		for index := 0; index <= maxFileResources; index++ {
-			resources = append(resources, ResourceRequest{
-				Type:   string(ResourceTypeFile),
-				FileID: "file_source_" + strconv.Itoa(index),
-			})
-		}
-
-		_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-			Agent:         AgentReference{ID: "agent_test"},
-			EnvironmentID: "env_test",
-			Resources:     resources,
-		})
-		if err == nil {
-			t.Fatal("Create succeeded; want too many file resources")
-		}
-		var validation *ValidationError
-		if !errors.As(err, &validation) {
-			t.Fatalf("err = %T %v; want ValidationError", err, err)
-		}
-		if validation.Message != "too many file resources" {
-			t.Fatalf("validation message = %q; want file count rejection", validation.Message)
-		}
-		if len(store.sessions) != 0 || len(fileIdentities.created) != 0 {
-			t.Fatalf("state persisted after rejected file count: sessions=%d created=%d", len(store.sessions), len(fileIdentities.created))
-		}
-	})
-
-	t.Run("accepts exactly eight memory store resources", func(t *testing.T) {
-		store := newRecordingSessionStore()
-		service := NewService(
-			testAgents{},
-			&recordingFileIdentities{},
-			memoryReaderByID{},
-			&recordingVaultValidator{},
-			store,
-			testSessionEncryptor{},
-			WithClock(func() time.Time { return fixed }),
-		)
-		service.sessionIDStrategy = func() string { return "sesn_test" }
-		resourceCount := 0
-		service.resourceIDStrategy = func() string {
-			resourceCount++
-			return "sesrsc_" + strconv.Itoa(resourceCount)
-		}
-		resources := make([]ResourceRequest, 0, maxMemoryResources)
-		for index := 0; index < maxMemoryResources; index++ {
-			resources = append(resources, ResourceRequest{
-				Type:          string(ResourceTypeMemoryStore),
-				MemoryStoreID: "memstore_" + strconv.Itoa(index),
-			})
-		}
-
-		response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-			Agent:         AgentReference{ID: "agent_test"},
-			EnvironmentID: "env_test",
-			Resources:     resources,
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		if len(response.Resources) != maxMemoryResources {
-			t.Fatalf("resources = %d; want %d", len(response.Resources), maxMemoryResources)
-		}
-		for _, resource := range response.Resources {
-			if resource.Access != "read_only" {
-				t.Fatalf("omitted memory_store access = %q; want read_only", resource.Access)
-			}
-		}
-	})
-
-	t.Run("accepts explicit read_write memory store access", func(t *testing.T) {
-		store := newRecordingSessionStore()
-		service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
-		response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-			Agent:         AgentReference{ID: "agent_test"},
-			EnvironmentID: "env_test",
-			Resources: []ResourceRequest{{
-				Type:          string(ResourceTypeMemoryStore),
-				MemoryStoreID: "memstore_test",
-				Access:        "read_write",
-			}},
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		if len(response.Resources) != 1 || response.Resources[0].Access != "read_write" {
-			t.Fatalf("memory_store access = %+v; want explicit read_write", response.Resources)
-		}
-		if stored := store.sessions["sesn_test"].Resources[0]; stored.MemoryStore == nil || stored.MemoryStore.Access != "read_write" {
-			t.Fatalf("stored memory_store access = %+v; want explicit read_write", stored)
-		}
-	})
-
-	t.Run("rejects the ninth memory store resource", func(t *testing.T) {
-		store := newRecordingSessionStore()
-		service := NewService(
-			testAgents{},
-			&recordingFileIdentities{},
-			memoryReaderByID{},
-			&recordingVaultValidator{},
-			store,
-			testSessionEncryptor{},
-			WithClock(func() time.Time { return fixed }),
-		)
-		resources := make([]ResourceRequest, 0, maxMemoryResources+1)
-		for index := 0; index <= maxMemoryResources; index++ {
-			resources = append(resources, ResourceRequest{
-				Type:          string(ResourceTypeMemoryStore),
-				MemoryStoreID: "memstore_" + strconv.Itoa(index),
-			})
-		}
-
-		_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-			Agent:         AgentReference{ID: "agent_test"},
-			EnvironmentID: "env_test",
-			Resources:     resources,
-		})
-		if err == nil {
-			t.Fatal("Create succeeded; want too many memory_store resources")
-		}
-		var validation *ValidationError
-		if !errors.As(err, &validation) {
-			t.Fatalf("err = %T %v; want ValidationError", err, err)
-		}
-		if validation.Message != "too many memory_store resources" {
-			t.Fatalf("validation message = %q; want memory count rejection", validation.Message)
-		}
-		if len(store.sessions) != 0 {
-			t.Fatalf("sessions persisted after rejected memory count: %v", store.sessions)
-		}
-	})
-}
-
 func TestCreateEnforcesUnicodeCodePointBoundaries(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	validKey := strings.Repeat("\u754c", maxMetadataKeyRunes)
 	validValue := strings.Repeat("\u754c", maxMetadataValueRunes)
 
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent:         AgentReference{ID: "agent_test"},
 		EnvironmentID: "env_test",
@@ -1258,7 +1010,7 @@ func TestCreateEnforcesUnicodeCodePointBoundaries(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+			service := newTestService(store, &recordingVaultValidator{}, fixed)
 
 			_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 				Agent:         AgentReference{ID: "agent_test"},
@@ -1280,46 +1032,6 @@ func TestCreateEnforcesUnicodeCodePointBoundaries(t *testing.T) {
 			}
 		})
 	}
-
-	validInstructions := strings.Repeat("\u754c", maxMemoryInstructions)
-	store = newRecordingSessionStore()
-	service = newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
-	if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{{
-			Type:          string(ResourceTypeMemoryStore),
-			MemoryStoreID: "memstore_test",
-			Instructions:  validInstructions,
-		}},
-	}); err != nil {
-		t.Fatalf("Create with multibyte memory instructions at limit: %v", err)
-	}
-
-	store = newRecordingSessionStore()
-	service = newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
-	_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{{
-			Type:          string(ResourceTypeMemoryStore),
-			MemoryStoreID: "memstore_test",
-			Instructions:  strings.Repeat("\u754c", maxMemoryInstructions+1),
-		}},
-	})
-	if err == nil {
-		t.Fatal("Create succeeded; want memory instructions length validation")
-	}
-	var validation *ValidationError
-	if !errors.As(err, &validation) {
-		t.Fatalf("err = %T %v; want ValidationError", err, err)
-	}
-	if validation.Message != "memory_store instructions are too long" {
-		t.Fatalf("validation message = %q; want memory instructions rejection", validation.Message)
-	}
-	if len(store.sessions) != 0 {
-		t.Fatalf("sessions persisted after rejected memory instructions: %v", store.sessions)
-	}
 }
 
 func TestCreateRejectsDependencyFailuresBeforePersistence(t *testing.T) {
@@ -1329,9 +1041,7 @@ func TestCreateRejectsDependencyFailuresBeforePersistence(t *testing.T) {
 	tests := []struct {
 		name              string
 		agents            AgentReader
-		memories          MemoryStoreReader
 		vaults            VaultReferenceValidator
-		fileIdentities    *recordingFileIdentities
 		request           CreateRequest
 		wantErr           error
 		wantValidationMsg string
@@ -1348,26 +1058,6 @@ func TestCreateRejectsDependencyFailuresBeforePersistence(t *testing.T) {
 			request: CreateRequest{Agent: AgentReference{ID: "agent_test"}, EnvironmentID: "env_test", VaultIDs: []string{"vlt_missing"}},
 			wantErr: dependencyErr,
 		},
-		{
-			name:     "memory lookup",
-			memories: &recordingMemoryReader{err: dependencyErr},
-			request: CreateRequest{
-				Agent:         AgentReference{ID: "agent_test"},
-				EnvironmentID: "env_test",
-				Resources:     []ResourceRequest{{Type: string(ResourceTypeMemoryStore), MemoryStoreID: "memstore_missing"}},
-			},
-			wantErr: dependencyErr,
-		},
-		{
-			name:           "file lookup",
-			fileIdentities: &recordingFileIdentities{validateErr: dependencyErr},
-			request: CreateRequest{
-				Agent:         AgentReference{ID: "agent_test"},
-				EnvironmentID: "env_test",
-				Resources:     []ResourceRequest{{Type: string(ResourceTypeFile), FileID: "file_missing"}},
-			},
-			wantErr: dependencyErr,
-		},
 	}
 
 	for _, testCase := range tests {
@@ -1377,22 +1067,12 @@ func TestCreateRejectsDependencyFailuresBeforePersistence(t *testing.T) {
 			if agents == nil {
 				agents = testAgents{}
 			}
-			memories := testCase.memories
-			if memories == nil {
-				memories = testMemories{}
-			}
 			vaults := testCase.vaults
 			if vaults == nil {
 				vaults = &recordingVaultValidator{}
 			}
-			fileIdentities := testCase.fileIdentities
-			if fileIdentities == nil {
-				fileIdentities = &recordingFileIdentities{}
-			}
 			service := NewService(
 				agents,
-				fileIdentities,
-				memories,
 				vaults,
 				store,
 				testSessionEncryptor{},
@@ -1415,8 +1095,8 @@ func TestCreateRejectsDependencyFailuresBeforePersistence(t *testing.T) {
 					t.Fatalf("validation message = %q; want %q", validation.Message, testCase.wantValidationMsg)
 				}
 			}
-			if len(store.sessions) != 0 || len(fileIdentities.created) != 0 {
-				t.Fatalf("state persisted after rejected dependency: sessions=%d file identities=%d", len(store.sessions), len(fileIdentities.created))
+			if len(store.sessions) != 0 {
+				t.Fatalf("state persisted after rejected dependency: sessions=%d", len(store.sessions))
 			}
 		})
 	}
@@ -1427,13 +1107,9 @@ func TestCreatePropagatesWorkspaceToDependencyBoundaries(t *testing.T) {
 	workspaceID := workspace.ID("workspace_dependency_proof")
 	store := newRecordingSessionStore()
 	agents := &recordingAgentReader{}
-	memories := &recordingMemoryReader{}
 	vaults := &recordingVaultValidator{}
-	fileIdentities := &recordingFileIdentities{}
 	service := NewService(
 		agents,
-		fileIdentities,
-		memories,
 		vaults,
 		store,
 		testSessionEncryptor{},
@@ -1441,17 +1117,11 @@ func TestCreatePropagatesWorkspaceToDependencyBoundaries(t *testing.T) {
 	)
 	service.sessionIDStrategy = func() string { return "sesn_workspace_dependency" }
 	service.resourceIDStrategy = func() string { return "sesrsc_workspace_dependency" }
-	service.fileIDStrategy = func() string { return "file_workspace_dependency" }
 
-	fileMount := "/workspace/input.txt"
 	_, err := service.Create(context.Background(), workspaceID, CreateRequest{
 		Agent:         AgentReference{ID: "agent_workspace", Version: intPtr(2)},
 		EnvironmentID: "env_workspace",
 		VaultIDs:      []string{"vlt_workspace"},
-		Resources: []ResourceRequest{
-			{Type: string(ResourceTypeMemoryStore), MemoryStoreID: "memstore_workspace"},
-			{Type: string(ResourceTypeFile), FileID: "file_source_workspace", MountPath: &fileMount},
-		},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -1460,264 +1130,15 @@ func TestCreatePropagatesWorkspaceToDependencyBoundaries(t *testing.T) {
 	if agents.versionWorkspaces[0] != workspaceID {
 		t.Fatalf("agent workspace = %s; want %s", agents.versionWorkspaces[0], workspaceID)
 	}
-	if memories.workspaces[0] != workspaceID {
-		t.Fatalf("memory workspace = %s; want %s", memories.workspaces[0], workspaceID)
-	}
 	if vaults.workspaces[0] != workspaceID {
 		t.Fatalf("vault workspace = %s; want %s", vaults.workspaces[0], workspaceID)
-	}
-	if fileIdentities.validateWorkspaces[0] != workspaceID {
-		t.Fatalf("file validate workspace = %s; want %s", fileIdentities.validateWorkspaces[0], workspaceID)
-	}
-	if fileIdentities.createWorkspaces[0] != workspaceID {
-		t.Fatalf("file create workspace = %s; want %s", fileIdentities.createWorkspaces[0], workspaceID)
-	}
-}
-
-func TestCreateRejectsOverlappingResourceMountsBeforePersistence(t *testing.T) {
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, time.Now().UTC())
-
-	fileMount := "/workspace/tetral"
-	_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{
-			{Type: string(ResourceTypeFile), FileID: "file_source", MountPath: &fileMount},
-			{Type: string(ResourceTypeGitHubRepository), GitHubURL: "https://github.com/tetral-ai/tetral", AuthorizationToken: "github_resource_token"},
-		},
-	})
-	if err == nil {
-		t.Fatal("Create must reject overlapping mounts")
-	}
-	var validation *ValidationError
-	if !errors.As(err, &validation) {
-		t.Fatalf("err = %T %v; want ValidationError", err, err)
-	}
-	if len(store.sessions) != 0 {
-		t.Fatalf("sessions persisted despite validation failure: %v", store.sessions)
-	}
-}
-
-func TestCreateRejectsMemoryStoreResourceWithoutIDBeforeLookupOrPersistence(t *testing.T) {
-	store := newRecordingSessionStore()
-	memories := &recordingMemoryReader{}
-	service := NewService(
-		testAgents{},
-		&recordingFileIdentities{},
-		memories,
-		&recordingVaultValidator{},
-		store,
-		testSessionEncryptor{},
-	)
-
-	_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{{
-			Type: string(ResourceTypeMemoryStore),
-		}},
-	})
-	if err == nil {
-		t.Fatal("Create must reject memory_store resources without memory_store_id")
-	}
-	var validation *ValidationError
-	if !errors.As(err, &validation) {
-		t.Fatalf("err = %T %v; want ValidationError", err, err)
-	}
-	if validation.Message != "memory_store_id is required" {
-		t.Fatalf("validation message = %q; want missing memory_store_id", validation.Message)
-	}
-	if memories.getStoreCalls != 0 {
-		t.Fatalf("memory store lookups = %d; want 0", memories.getStoreCalls)
-	}
-	if len(store.sessions) != 0 {
-		t.Fatalf("sessions persisted despite validation failure: %v", store.sessions)
-	}
-}
-
-func TestCreateValidatesFileResourceInRequestOrderBeforeLaterMemoryLookup(t *testing.T) {
-	store := newRecordingSessionStore()
-	fileErr := &files.NotFoundError{Message: "file not found"}
-	fileIdentities := &recordingFileIdentities{validateErr: fileErr}
-	memories := &recordingMemoryReader{err: &memory.NotFoundError{Message: "memory store not found"}}
-	service := NewService(
-		testAgents{},
-		fileIdentities,
-		memories,
-		&recordingVaultValidator{},
-		store,
-		testSessionEncryptor{},
-	)
-
-	_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{
-			{Type: string(ResourceTypeFile), FileID: "file_missing"},
-			{Type: string(ResourceTypeMemoryStore), MemoryStoreID: "memstore_missing"},
-		},
-	})
-	if !errors.Is(err, fileErr) {
-		t.Fatalf("Create error = %T %v; want file validation error", err, err)
-	}
-	if fileIdentities.validateCalls != 1 || fileIdentities.validated[0] != "file_missing" {
-		t.Fatalf("validated files = %v (%d calls); want file_missing once", fileIdentities.validated, fileIdentities.validateCalls)
-	}
-	if memories.getStoreCalls != 0 {
-		t.Fatalf("memory store lookups = %d; want 0", memories.getStoreCalls)
-	}
-	if len(store.sessions) != 0 {
-		t.Fatalf("sessions persisted despite validation failure: %v", store.sessions)
-	}
-}
-
-func TestCreateValidatesFileResourceInRequestOrderBeforeLaterGitHubValidation(t *testing.T) {
-	store := newRecordingSessionStore()
-	fileErr := &files.NotFoundError{Message: "file not found"}
-	fileIdentities := &recordingFileIdentities{validateErr: fileErr}
-	service := NewService(
-		testAgents{},
-		fileIdentities,
-		testMemories{},
-		&recordingVaultValidator{},
-		store,
-		testSessionEncryptor{},
-	)
-
-	_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{
-			{Type: string(ResourceTypeFile), FileID: "file_missing"},
-			{Type: string(ResourceTypeGitHubRepository), GitHubURL: "not a github url"},
-		},
-	})
-	if !errors.Is(err, fileErr) {
-		t.Fatalf("Create error = %T %v; want file validation error", err, err)
-	}
-	if fileIdentities.validateCalls != 1 || fileIdentities.validated[0] != "file_missing" {
-		t.Fatalf("validated files = %v (%d calls); want file_missing once", fileIdentities.validated, fileIdentities.validateCalls)
-	}
-	if len(store.sessions) != 0 {
-		t.Fatalf("sessions persisted despite validation failure: %v", store.sessions)
-	}
-}
-
-func TestCreateRejectsResourceFieldsOutsideSelectedTypeBeforePersistence(t *testing.T) {
-	fileMount := "/workspace/input.txt"
-	tests := []struct {
-		name      string
-		resource  ResourceRequest
-		forbidden string
-	}{
-		{
-			name: "file rejects github url field",
-			resource: ResourceRequest{
-				Type:      string(ResourceTypeFile),
-				FileID:    "file_source",
-				GitHubURL: "https://github.com/tetral-ai/forbidden-file-field",
-			},
-			forbidden: "forbidden-file-field",
-		},
-		{
-			name: "memory rejects file fields",
-			resource: ResourceRequest{
-				Type:          string(ResourceTypeMemoryStore),
-				MemoryStoreID: "memstore_test",
-				FileID:        "file_source",
-				MountPath:     &fileMount,
-			},
-			forbidden: "file_source",
-		},
-		{
-			name: "github rejects memory fields",
-			resource: ResourceRequest{
-				Type:          string(ResourceTypeGitHubRepository),
-				GitHubURL:     "https://github.com/tetral-ai/tetral",
-				MemoryStoreID: "memstore_test",
-				Access:        "read_only",
-			},
-			forbidden: "memstore_test",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			store := newRecordingSessionStore()
-			fileIdentities := &recordingFileIdentities{}
-			memories := &recordingMemoryReader{}
-			service := NewService(
-				testAgents{},
-				fileIdentities,
-				memories,
-				&recordingVaultValidator{},
-				store,
-				testSessionEncryptor{},
-			)
-
-			_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-				Agent:         AgentReference{ID: "agent_test"},
-				EnvironmentID: "env_test",
-				Resources:     []ResourceRequest{tc.resource},
-			})
-			if err == nil {
-				t.Fatal("Create must reject resource fields outside the selected type")
-			}
-			var validation *ValidationError
-			if !errors.As(err, &validation) {
-				t.Fatalf("err = %T %v; want ValidationError", err, err)
-			}
-			if strings.Contains(err.Error(), tc.forbidden) {
-				t.Fatalf("validation error echoed rejected field value: %q", err.Error())
-			}
-			if fileIdentities.validateCalls != 0 || len(fileIdentities.created) != 0 {
-				t.Fatalf("file validation/create ran before type closure: validate=%d created=%+v", fileIdentities.validateCalls, fileIdentities.created)
-			}
-			if memories.getStoreCalls != 0 {
-				t.Fatalf("memory lookups = %d; want 0", memories.getStoreCalls)
-			}
-			if len(store.sessions) != 0 {
-				t.Fatalf("sessions persisted despite validation failure: %v", store.sessions)
-			}
-		})
-	}
-}
-
-func TestAddResourceRejectsResourceFieldsOutsideFileTypeBeforeMutation(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
-	service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-	store.sessions["sesn_test"] = testStoredSession(fixed)
-
-	request := ResourceRequest{
-		Type:      string(ResourceTypeFile),
-		FileID:    "file_source",
-		GitHubURL: "https://github.com/tetral-ai/forbidden-add-field",
-	}
-	_, err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", request)
-	if err == nil {
-		t.Fatal("AddResource must reject fields outside the selected file type")
-	}
-	var validation *ValidationError
-	if !errors.As(err, &validation) {
-		t.Fatalf("err = %T %v; want ValidationError", err, err)
-	}
-	if strings.Contains(err.Error(), "forbidden-add-field") {
-		t.Fatalf("validation error echoed rejected field value: %q", err.Error())
-	}
-	if len(fileIdentities.created) != 0 {
-		t.Fatalf("session file identity created despite type-closure failure: %+v", fileIdentities.created)
-	}
-	if got := len(store.sessions["sesn_test"].Resources); got != 0 {
-		t.Fatalf("resources created after type-closure failure = %d; want 0", got)
 	}
 }
 
 func TestAddResourceRejectsGitHubRepositoryWithoutMutation(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	store.sessions["sesn_test"] = testStoredSession(fixed)
 
 	_, err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", ResourceRequest{
@@ -1726,8 +1147,8 @@ func TestAddResourceRejectsGitHubRepositoryWithoutMutation(t *testing.T) {
 		AuthorizationToken: "github-token",
 	})
 	var validation *ValidationError
-	if !errors.As(err, &validation) || validation.Message != "only file resources can be added after session creation" {
-		t.Fatalf("AddResource err = %T %v; want file-only admission rejection", err, err)
+	if !errors.As(err, &validation) || validation.Message != "a computer's repositories are fixed once it is added; only the authorization_token can be updated" {
+		t.Fatalf("AddResource err = %T %v; want fixed repositories rejection", err, err)
 	}
 	if got := len(store.sessions["sesn_test"].Resources); got != 0 {
 		t.Fatalf("resources created after GitHub add rejection = %d; want 0", got)
@@ -1797,7 +1218,7 @@ func TestResolveAgentForCreateRequiresPositiveExplicitVersion(t *testing.T) {
 func TestUpdateValidatesMetadataAfterLockingSession(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	stored := testStoredSession(fixed)
 	stored.Metadata = metadataWithPairs(15)
 	store.sessions["sesn_test"] = stored
@@ -1829,7 +1250,7 @@ func TestMutableSessionMutationsDoNotRequireSandboxReadiness(t *testing.T) {
 	cases := []struct {
 		name   string
 		mutate func(*testing.T, *Service) error
-		assert func(*testing.T, *recordingSessionStore, *recordingFileIdentities)
+		assert func(*testing.T, *recordingSessionStore)
 	}{
 		{
 			name: "update session",
@@ -1839,52 +1260,10 @@ func TestMutableSessionMutationsDoNotRequireSandboxReadiness(t *testing.T) {
 				_, err := service.Update(context.Background(), workspace.DefaultID, "sesn_test", UpdateRequest{Title: &title})
 				return err
 			},
-			assert: func(t *testing.T, store *recordingSessionStore, _ *recordingFileIdentities) {
+			assert: func(t *testing.T, store *recordingSessionStore) {
 				t.Helper()
 				if store.sessions["sesn_test"].Title == nil || *store.sessions["sesn_test"].Title != "Updated" {
 					t.Fatalf("title = %v; want durable update", store.sessions["sesn_test"].Title)
-				}
-			},
-		},
-		{
-			name: "add resource",
-			mutate: func(t *testing.T, service *Service) error {
-				t.Helper()
-				mount := "/workspace/new.csv"
-				_, err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", ResourceRequest{
-					Type:      string(ResourceTypeFile),
-					FileID:    "file_source_new",
-					MountPath: &mount,
-				})
-				return err
-			},
-			assert: func(t *testing.T, store *recordingSessionStore, fileIdentities *recordingFileIdentities) {
-				t.Helper()
-				if len(fileIdentities.created) != 1 || fileIdentities.created[0].SessionFileID == "" {
-					t.Fatalf("file identities = %+v; want one durable session file identity", fileIdentities.created)
-				}
-				if got := len(store.sessions["sesn_test"].Resources); got != 3 {
-					t.Fatalf("resource count = %d; want added file resource", got)
-				}
-			},
-		},
-		{
-			name: "delete resource",
-			mutate: func(t *testing.T, service *Service) error {
-				t.Helper()
-				_, err := service.DeleteResource(context.Background(), workspace.DefaultID, "sesn_test", "sesrsc_file")
-				return err
-			},
-			assert: func(t *testing.T, store *recordingSessionStore, fileIdentities *recordingFileIdentities) {
-				t.Helper()
-				if len(fileIdentities.tombstoned) != 1 || fileIdentities.tombstoned[0] != "sesn_test:file_session" {
-					t.Fatalf("file identities tombstoned = %+v; want immediate session file tombstone", fileIdentities.tombstoned)
-				}
-				if store.sessions["sesn_test"].Resources[0].DeleteRequestedAt != nil {
-					t.Fatal("file resource delete requested for unmaterialized resource")
-				}
-				if store.sessions["sesn_test"].Resources[0].DetachedAt == nil {
-					t.Fatal("file resource was not detached immediately")
 				}
 			},
 		},
@@ -1892,44 +1271,14 @@ func TestMutableSessionMutationsDoNotRequireSandboxReadiness(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newRecordingSessionStore()
-			fileIdentities := &recordingFileIdentities{}
-			service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-			store.sessions["sesn_test"] = sessionWithFileAndGitHubResources(fixed)
+			service := newTestService(store, &recordingVaultValidator{}, fixed)
+			store.sessions["sesn_test"] = sessionWithGitHubResources(fixed)
 
 			if err := tc.mutate(t, service); err != nil {
 				t.Fatalf("mutation: %v", err)
 			}
-			tc.assert(t, store, fileIdentities)
+			tc.assert(t, store)
 		})
-	}
-}
-
-func TestAddResourceInvalidMountPathDoesNotEnterMutationBoundary(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
-	service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-	store.sessions["sesn_test"] = testStoredSession(fixed)
-	invalidMountPath := "relative/path.txt"
-
-	_, err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", ResourceRequest{
-		Type:      string(ResourceTypeFile),
-		FileID:    "file_source_new",
-		MountPath: &invalidMountPath,
-	})
-
-	var validation *ValidationError
-	if !errors.As(err, &validation) {
-		t.Fatalf("AddResource err = %T %v; want ValidationError", err, err)
-	}
-	if store.runtimeLockCalls != 0 {
-		t.Fatalf("runtime mutation lock calls = %d; want none for invalid mount_path", store.runtimeLockCalls)
-	}
-	if store.txCalls != 0 {
-		t.Fatalf("transaction calls = %d; want none for invalid mount_path", store.txCalls)
-	}
-	if len(fileIdentities.created) != 0 {
-		t.Fatalf("file identities created for invalid mount_path: %+v", fileIdentities.created)
 	}
 }
 
@@ -1948,34 +1297,12 @@ func TestMutableSessionMutationsUseDurableBoundary(t *testing.T) {
 				return err
 			},
 		},
-		{
-			name: "add resource",
-			mutate: func(t *testing.T, service *Service) error {
-				t.Helper()
-				mount := "/workspace/new.csv"
-				_, err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", ResourceRequest{
-					Type:      string(ResourceTypeFile),
-					FileID:    "file_source_new",
-					MountPath: &mount,
-				})
-				return err
-			},
-		},
-		{
-			name: "delete resource",
-			mutate: func(t *testing.T, service *Service) error {
-				t.Helper()
-				_, err := service.DeleteResource(context.Background(), workspace.DefaultID, "sesn_test", "sesrsc_file")
-				return err
-			},
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newRecordingSessionStore()
-			fileIdentities := &recordingFileIdentities{}
-			service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-			store.sessions["sesn_test"] = sessionWithFileAndGitHubResources(fixed)
+			service := newTestService(store, &recordingVaultValidator{}, fixed)
+			store.sessions["sesn_test"] = sessionWithGitHubResources(fixed)
 
 			if err := tc.mutate(t, service); err != nil {
 				t.Fatalf("mutation: %v", err)
@@ -1990,7 +1317,7 @@ func TestMutableSessionMutationsUseDurableBoundary(t *testing.T) {
 func TestUpdateReturnsTitleAndMetadataAfterTransactionValidation(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	stored := testStoredSession(fixed)
 	stored.Metadata = map[string]string{"remove": "old", "team": "infra"}
 	store.sessions["sesn_test"] = stored
@@ -2058,7 +1385,7 @@ func TestUpdateSkipsDurableMutationForNoEffectiveChange(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, updateTime)
+			service := newTestService(store, &recordingVaultValidator{}, updateTime)
 			stored := testStoredSession(createdAt)
 			stored.Title = stringPtr("existing title")
 			stored.Metadata = map[string]string{"team": "infra"}
@@ -2092,7 +1419,7 @@ func TestUpdateOmittedProviderSelectorLeavesCreateTimeBindingUnchanged(t *testin
 	createdAt := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	updateTime := createdAt.Add(time.Hour)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, updateTime)
+	service := newTestService(store, &recordingVaultValidator{}, updateTime)
 	stored := testStoredSession(createdAt)
 	stored.VaultIDs = []string{"vlt_test"}
 	store.sessions["sesn_test"] = stored
@@ -2119,7 +1446,7 @@ func TestUpdateApprovalModeQueuesRuntimeConfigPatch(t *testing.T) {
 	createdAt := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	updateTime := createdAt.Add(time.Hour)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, updateTime)
+	service := newTestService(store, &recordingVaultValidator{}, updateTime)
 	stored := testStoredSession(createdAt)
 	stored.ConfigGeneration = 4
 	store.sessions["sesn_test"] = stored
@@ -2153,7 +1480,7 @@ func TestUpdateAgentToolsAndMCPServersQueuesRuntimeConfigPatch(t *testing.T) {
 	createdAt := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	updateTime := createdAt.Add(time.Hour)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, updateTime)
+	service := newTestService(store, &recordingVaultValidator{}, updateTime)
 	stored := testStoredSession(createdAt)
 	stored.ConfigGeneration = 2
 	store.sessions["sesn_test"] = stored
@@ -2222,7 +1549,7 @@ func TestUpdateApprovalModeRejectsConflictingRuntimeWork(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+			service := newTestService(store, &recordingVaultValidator{}, fixed)
 			store.sessions["sesn_test"] = testStoredSession(fixed)
 			tc.configure(store)
 
@@ -2247,7 +1574,7 @@ func TestUpdateMetadataNullDeletionMutatesDurableState(t *testing.T) {
 	createdAt := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	updateTime := createdAt.Add(time.Hour)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, updateTime)
+	service := newTestService(store, &recordingVaultValidator{}, updateTime)
 	stored := testStoredSession(createdAt)
 	stored.Metadata = map[string]string{"drop": "old", "team": "infra"}
 	store.sessions["sesn_test"] = stored
@@ -2276,7 +1603,7 @@ func TestUpdateMetadataNullDeletionMutatesDurableState(t *testing.T) {
 func TestUpdateRejectsSessionArchivedInsideWriteTransaction(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	stored := testStoredSession(fixed)
 	store.sessions["sesn_test"] = stored
 	archivedAt := fixed.Add(time.Minute)
@@ -2298,352 +1625,31 @@ func TestUpdateRejectsSessionArchivedInsideWriteTransaction(t *testing.T) {
 	}
 }
 
-func TestAddResourceRejectsSessionArchivedInsideWriteTransaction(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
-	service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-	store.sessions["sesn_test"] = testStoredSession(fixed)
-	archivedAt := fixed.Add(time.Minute)
-	store.beforeTx = func() {
-		store.sessions["sesn_test"].ArchivedAt = &archivedAt
-	}
-
-	_, err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", ResourceRequest{
-		Type:   string(ResourceTypeFile),
-		FileID: "file_source",
-	})
-	if err == nil {
-		t.Fatal("AddResource must reject a session archived before the write transaction mutates resources")
-	}
-	var conflict *ConflictError
-	if !errors.As(err, &conflict) {
-		t.Fatalf("err = %T %v; want ConflictError", err, err)
-	}
-	if len(fileIdentities.created) != 0 {
-		t.Fatalf("session file identities created after archive = %+v", fileIdentities.created)
-	}
-	if got := len(store.sessions["sesn_test"].Resources); got != 0 {
-		t.Fatalf("resources created after archive = %d; want 0", got)
-	}
-}
-
-func TestAddResourceDefaultsOmittedFileMountPath(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
-	service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-	store.sessions["sesn_test"] = testStoredSession(fixed)
-
-	response, err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", ResourceRequest{
-		Type:   string(ResourceTypeFile),
-		FileID: "file_source",
-	})
-	if err != nil {
-		t.Fatalf("AddResource: %v", err)
-	}
-	wantMountPath := "/mnt/session/uploads/file_session_1"
-	if response.FileID != "file_session_1" || response.MountPath != wantMountPath {
-		t.Fatalf("response = %+v; want default upload mount path", response)
-	}
-	if got := store.sessions["sesn_test"].Resources[0].File.MountPath; got != wantMountPath {
-		t.Fatalf("stored mount_path = %q; want %q", got, wantMountPath)
-	}
-	if len(fileIdentities.created) != 1 || fileIdentities.created[0].SessionFileID != "file_session_1" {
-		t.Fatalf("session file identities = %+v; want file_session_1 identity", fileIdentities.created)
-	}
-}
-
-func TestAddResourcePreservesExplicitNonWorkspaceMountPath(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
-	service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-	store.sessions["sesn_test"] = testStoredSession(fixed)
-	mountPath := "/project/input.csv"
-
-	response, err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", ResourceRequest{
-		Type:      string(ResourceTypeFile),
-		FileID:    "file_source",
-		MountPath: &mountPath,
-	})
-	if err != nil {
-		t.Fatalf("AddResource: %v", err)
-	}
-	if response.MountPath != mountPath {
-		t.Fatalf("response mount_path = %q; want %q", response.MountPath, mountPath)
-	}
-	if got := store.sessions["sesn_test"].Resources[0].File.MountPath; got != mountPath {
-		t.Fatalf("stored mount_path = %q; want %q", got, mountPath)
-	}
-}
-
-func TestDeleteResourceRequestsCleanupForMaterializedFile(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
-	service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-	stored := testStoredSession(fixed)
-	stored.Resources = []*Resource{{
-		ID:              "sesrsc_delete",
-		SessionID:       "sesn_test",
-		WorkspaceID:     workspace.DefaultID,
-		StorageSequence: 1,
-		Type:            ResourceTypeFile,
-		CreatedAt:       fixed,
-		UpdatedAt:       fixed,
-		File: &FileResource{
-			SourceFileID: "file_source_delete",
-			FileID:       "file_session_delete",
-			MountPath:    "/workspace/delete.csv",
-		},
-	}}
-	store.sessions["sesn_test"] = stored
-	store.materializedSessions["sesn_test"] = true
-
-	_, err := service.DeleteResource(context.Background(), workspace.DefaultID, "sesn_test", "sesrsc_delete")
-	if err != nil {
-		t.Fatalf("DeleteResource: %v", err)
-	}
-	if store.sessions["sesn_test"].Resources[0].DetachedAt != nil {
-		t.Fatalf("resource detached before sandbox cleanup finalized: %+v", store.sessions["sesn_test"].Resources[0].DetachedAt)
-	}
-	if store.sessions["sesn_test"].Resources[0].DeleteRequestedAt == nil {
-		t.Fatal("resource delete was not requested")
-	}
-	if len(fileIdentities.tombstoned) != 0 {
-		t.Fatalf("file identities tombstoned during API delete: %+v", fileIdentities.tombstoned)
-	}
-}
-
-func TestDeleteResourceRequestsCleanupForMaterializedMemoryResources(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	for _, resource := range []*Resource{
-		{
-			ID: "sesrsc_memory_delete", SessionID: "sesn_test", WorkspaceID: workspace.DefaultID,
-			StorageSequence: 1, Type: ResourceTypeMemoryStore, CreatedAt: fixed, UpdatedAt: fixed,
-			MemoryStore: &MemoryStoreResource{MemoryStoreID: "memstore_delete", Access: "read_write", MountPath: "/mnt/memory/delete"},
-		},
-	} {
-		store := newRecordingSessionStore()
-		fileIdentities := &recordingFileIdentities{}
-		service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-		stored := testStoredSession(fixed)
-		stored.Resources = []*Resource{resource}
-		store.sessions["sesn_test"] = stored
-		store.materializedSessions["sesn_test"] = true
-
-		if _, err := service.DeleteResource(context.Background(), workspace.DefaultID, "sesn_test", resource.ID); err != nil {
-			t.Fatalf("DeleteResource(%s): %v", resource.Type, err)
-		}
-		if resource.DetachedAt != nil || resource.DeleteRequestedAt == nil {
-			t.Fatalf("resource %s lifecycle = detached:%v delete_requested:%v", resource.Type, resource.DetachedAt, resource.DeleteRequestedAt)
-		}
-		if len(fileIdentities.tombstoned) != 0 {
-			t.Fatalf("resource %s tombstoned file identity: %+v", resource.Type, fileIdentities.tombstoned)
-		}
-	}
-}
-
-func TestDeleteResourceRejectsRepeatedDeleteWhileCleanupPending(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
-	stored := testStoredSession(fixed)
-	stored.Resources = []*Resource{{
-		ID:              "sesrsc_delete",
-		SessionID:       "sesn_test",
-		WorkspaceID:     workspace.DefaultID,
-		StorageSequence: 1,
-		Type:            ResourceTypeFile,
-		CreatedAt:       fixed,
-		UpdatedAt:       fixed,
-		File: &FileResource{
-			SourceFileID: "file_source_delete",
-			FileID:       "file_session_delete",
-			MountPath:    "/workspace/delete.csv",
-		},
-	}}
-	store.sessions["sesn_test"] = stored
-	store.materializedSessions["sesn_test"] = true
-
-	if _, err := service.DeleteResource(context.Background(), workspace.DefaultID, "sesn_test", "sesrsc_delete"); err != nil {
-		t.Fatalf("first DeleteResource: %v", err)
-	}
-	_, err := service.DeleteResource(context.Background(), workspace.DefaultID, "sesn_test", "sesrsc_delete")
-	var conflict *ConflictError
-	if !errors.As(err, &conflict) || !conflict.InvalidRequest {
-		t.Fatalf("second DeleteResource err = %T %v; want invalid_request conflict", err, err)
-	}
-}
-
-func TestDeleteResourceTombstonesUnmaterializedFileImmediately(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
-	service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-	stored := testStoredSession(fixed)
-	stored.Resources = []*Resource{{
-		ID:              "sesrsc_delete",
-		SessionID:       "sesn_test",
-		WorkspaceID:     workspace.DefaultID,
-		StorageSequence: 1,
-		Type:            ResourceTypeFile,
-		CreatedAt:       fixed,
-		UpdatedAt:       fixed,
-		File: &FileResource{
-			SourceFileID: "file_source_delete",
-			FileID:       "file_session_delete",
-			MountPath:    "/workspace/delete.csv",
-		},
-	}}
-	store.sessions["sesn_test"] = stored
-
-	_, err := service.DeleteResource(context.Background(), workspace.DefaultID, "sesn_test", "sesrsc_delete")
-	if err != nil {
-		t.Fatalf("DeleteResource: %v", err)
-	}
-	if store.sessions["sesn_test"].Resources[0].DetachedAt == nil {
-		t.Fatal("resource was not detached immediately")
-	}
-	if store.sessions["sesn_test"].Resources[0].DeleteRequestedAt != nil {
-		t.Fatalf("resource delete requested for unmaterialized file: %+v", store.sessions["sesn_test"].Resources[0].DeleteRequestedAt)
-	}
-	if len(fileIdentities.tombstoned) != 1 || fileIdentities.tombstoned[0] != "sesn_test:file_session_delete" {
-		t.Fatalf("file identities tombstoned = %+v; want file_session_delete", fileIdentities.tombstoned)
-	}
-	if store.resourceMutationCalls != 1 {
-		t.Fatalf("resourceMutationCalls = %d; want the detached declaration to advance the resource revision", store.resourceMutationCalls)
-	}
-}
-
-func TestAddResourceRecomputesMountsInsideWriteTransaction(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
-	service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-	store.sessions["sesn_test"] = testStoredSession(fixed)
-	mountPath := "/workspace/data.csv"
-	addedConcurrentResource := false
-	store.beforeTx = func() {
-		if addedConcurrentResource {
-			return
-		}
-		addedConcurrentResource = true
-		store.sessions["sesn_test"].Resources = append(store.sessions["sesn_test"].Resources, &Resource{
-			ID:          "sesrsc_existing",
-			SessionID:   "sesn_test",
-			WorkspaceID: workspace.DefaultID,
-			Type:        ResourceTypeFile,
-			CreatedAt:   fixed,
-			UpdatedAt:   fixed,
-			File: &FileResource{
-				SourceFileID: "file_source_existing",
-				FileID:       "file_session_existing",
-				MountPath:    mountPath,
-			},
-		})
-	}
-
-	_, err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", ResourceRequest{
-		Type:      string(ResourceTypeFile),
-		FileID:    "file_source",
-		MountPath: &mountPath,
-	})
-	if err == nil {
-		t.Fatal("AddResource must reject a mount path that appears before the write transaction mutates resources")
-	}
-	var validation *ValidationError
-	if !errors.As(err, &validation) {
-		t.Fatalf("err = %T %v; want ValidationError", err, err)
-	}
-	if len(fileIdentities.created) != 0 {
-		t.Fatalf("session file identities created after mount validation failure = %+v", fileIdentities.created)
-	}
-	if got := len(store.sessions["sesn_test"].Resources); got != 1 {
-		t.Fatalf("resources after rejected add = %d; want only the concurrent resource", got)
-	}
-}
-
-func TestAddResourceRecomputesFileCountInsideWriteTransaction(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
-	service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-	store.sessions["sesn_test"] = testStoredSession(fixed)
-	populatedConcurrentResources := false
-	store.beforeTx = func() {
-		if populatedConcurrentResources {
-			return
-		}
-		populatedConcurrentResources = true
-		for index := 0; index < maxFileResources; index++ {
-			suffix := strconv.Itoa(index)
-			store.sessions["sesn_test"].Resources = append(store.sessions["sesn_test"].Resources, &Resource{
-				ID:          "sesrsc_existing_count_" + suffix,
-				SessionID:   "sesn_test",
-				WorkspaceID: workspace.DefaultID,
-				Type:        ResourceTypeFile,
-				CreatedAt:   fixed,
-				UpdatedAt:   fixed,
-				File: &FileResource{
-					SourceFileID: "file_source_existing",
-					FileID:       "file_session_existing",
-					MountPath:    "/workspace/existing-" + suffix,
-				},
-			})
-		}
-	}
-
-	_, err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", ResourceRequest{
-		Type:   string(ResourceTypeFile),
-		FileID: "file_source",
-	})
-	if err == nil {
-		t.Fatal("AddResource must reject when the transaction-local file resource count is already at the limit")
-	}
-	var validation *ValidationError
-	if !errors.As(err, &validation) {
-		t.Fatalf("err = %T %v; want ValidationError", err, err)
-	}
-	if validation.Message != "too many file resources" {
-		t.Fatalf("validation message = %q; want file count rejection", validation.Message)
-	}
-	if len(fileIdentities.created) != 0 {
-		t.Fatalf("session file identities created after file count validation failure = %+v", fileIdentities.created)
-	}
-	if got := len(store.sessions["sesn_test"].Resources); got != maxFileResources {
-		t.Fatalf("resources after rejected add = %d; want existing limit %d", got, maxFileResources)
-	}
-}
-
 func TestResourceMutationsRejectArchivedParentInsideWriteTransaction(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	archivedAt := fixed.Add(time.Minute)
 
-	t.Run("delete file resource", func(t *testing.T) {
+	t.Run("delete github repository resource", func(t *testing.T) {
 		store := newRecordingSessionStore()
-		fileIdentities := &recordingFileIdentities{}
-		service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
+		service := newTestService(store, &recordingVaultValidator{}, fixed)
 		stored := testStoredSession(fixed)
 		stored.ArchivedAt = &archivedAt
 		stored.Resources = []*Resource{{
-			ID:              "sesrsc_file",
+			ID:              "sesrsc_repo",
 			SessionID:       "sesn_test",
 			WorkspaceID:     workspace.DefaultID,
 			StorageSequence: 1,
-			Type:            ResourceTypeFile,
+			Type:            ResourceTypeGitHubRepository,
 			CreatedAt:       fixed,
 			UpdatedAt:       fixed,
-			File: &FileResource{
-				SourceFileID: "file_source",
-				FileID:       "file_session",
-				MountPath:    "/workspace/data.csv",
+			GitHubRepository: &GitHubRepositoryResource{
+				URL:       "https://github.com/tetral-ai/tetral",
+				MountPath: "/workspace/tetral",
 			},
 		}}
 		store.sessions["sesn_test"] = stored
 
-		_, err := service.DeleteResource(context.Background(), workspace.DefaultID, "sesn_test", "sesrsc_file")
+		_, err := service.DeleteResource(context.Background(), workspace.DefaultID, "sesn_test", "sesrsc_repo")
 		if err == nil {
 			t.Fatal("DeleteResource must reject archived parent session")
 		}
@@ -2651,55 +1657,16 @@ func TestResourceMutationsRejectArchivedParentInsideWriteTransaction(t *testing.
 		if !errors.As(err, &conflict) {
 			t.Fatalf("err = %T %v; want ConflictError", err, err)
 		}
-		if len(fileIdentities.tombstoned) != 0 {
-			t.Fatalf("file identities tombstoned for archived session = %+v", fileIdentities.tombstoned)
-		}
 		if store.sessions["sesn_test"].Resources[0].DetachedAt != nil {
 			t.Fatalf("resource detached despite archived parent: %+v", store.sessions["sesn_test"].Resources[0].DetachedAt)
 		}
 	})
 }
 
-func TestDeleteTombstonesFileResourceAddedBeforeDeleteTransaction(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
-	service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-	store.sessions["sesn_test"] = testStoredSession(fixed)
-	addedConcurrentResource := false
-	store.beforeTx = func() {
-		if addedConcurrentResource {
-			return
-		}
-		addedConcurrentResource = true
-		store.sessions["sesn_test"].Resources = append(store.sessions["sesn_test"].Resources, &Resource{
-			ID:          "sesrsc_concurrent",
-			SessionID:   "sesn_test",
-			WorkspaceID: workspace.DefaultID,
-			Type:        ResourceTypeFile,
-			CreatedAt:   fixed,
-			UpdatedAt:   fixed,
-			File: &FileResource{
-				SourceFileID: "file_source_concurrent",
-				FileID:       "file_session_concurrent",
-				MountPath:    "/workspace/concurrent.csv",
-			},
-		})
-	}
-
-	_, err := service.Delete(context.Background(), workspace.DefaultID, "sesn_test")
-	if err != nil {
-		t.Fatalf("Delete: %v", err)
-	}
-	if len(fileIdentities.tombstoned) != 1 || fileIdentities.tombstoned[0] != "sesn_test:file_session_concurrent" {
-		t.Fatalf("tombstoned identities = %+v; want concurrent session file identity", fileIdentities.tombstoned)
-	}
-}
-
 func TestArchiveSoftArchivesDurableSession(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	store.sessions["sesn_test"] = testStoredSession(fixed)
 
 	response, err := service.Archive(context.Background(), workspace.DefaultID, "sesn_test")
@@ -2743,7 +1710,7 @@ func TestArchiveRejectsWithoutDurableMutation(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+			service := newTestService(store, &recordingVaultValidator{}, fixed)
 			if test.prepare != nil {
 				test.prepare(store)
 			}
@@ -2763,7 +1730,7 @@ func TestArchiveDurableFailureRollsBackSession(t *testing.T) {
 	archiveErr := errors.New("archive write failed")
 	store := newRecordingSessionStore()
 	store.archiveErr = archiveErr
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	store.sessions["sesn_test"] = testStoredSession(fixed)
 
 	response, err := service.Archive(context.Background(), workspace.DefaultID, "sesn_test")
@@ -2781,15 +1748,14 @@ func TestArchiveDurableFailureRollsBackSession(t *testing.T) {
 func TestDeleteTombstonesFileIdentitiesAndMarksSessionDeleted(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{}
-	service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	stored := testStoredSession(fixed)
 	stored.Resources = []*Resource{{
-		ID:          "sesrsc_file",
-		SessionID:   "sesn_test",
-		WorkspaceID: workspace.DefaultID,
-		Type:        ResourceTypeFile,
-		File:        &FileResource{SourceFileID: "file_source", FileID: "file_session", MountPath: "/workspace/data.csv"},
+		ID:               "sesrsc_repo",
+		SessionID:        "sesn_test",
+		WorkspaceID:      workspace.DefaultID,
+		Type:             ResourceTypeGitHubRepository,
+		GitHubRepository: &GitHubRepositoryResource{URL: "https://github.com/tetral-ai/tetral", MountPath: "/workspace/tetral"},
 	}}
 	store.sessions["sesn_test"] = stored
 
@@ -2799,9 +1765,6 @@ func TestDeleteTombstonesFileIdentitiesAndMarksSessionDeleted(t *testing.T) {
 	}
 	if response.ID != "sesn_test" || response.Type != "session_deleted" {
 		t.Fatalf("response = %+v; want session_deleted", response)
-	}
-	if len(fileIdentities.tombstoned) != 1 || fileIdentities.tombstoned[0] != "sesn_test:file_session" {
-		t.Fatalf("tombstones = %+v; want session file tombstone", fileIdentities.tombstoned)
 	}
 	if got := store.sessions["sesn_test"].LifecycleState; got != LifecycleStateDeleted {
 		t.Fatalf("session lifecycle = %s; want deleted", got)
@@ -2830,21 +1793,13 @@ func TestDeleteRejectsBeforeFileTombstone(t *testing.T) {
 			prepare: func(store *recordingSessionStore) {
 				store.sessions["sesn_test"] = testStoredSession(fixed)
 				store.sessions["sesn_test"].Status = StatusRunning
-				store.sessions["sesn_test"].Resources = []*Resource{{
-					ID:          "sesrsc_file",
-					SessionID:   "sesn_test",
-					WorkspaceID: workspace.DefaultID,
-					Type:        ResourceTypeFile,
-					File:        &FileResource{SourceFileID: "file_source", FileID: "file_session", MountPath: "/workspace/data.csv"},
-				}}
 			},
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			store := newRecordingSessionStore()
-			fileIdentities := &recordingFileIdentities{}
-			service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
+			service := newTestService(store, &recordingVaultValidator{}, fixed)
 			if test.prepare != nil {
 				test.prepare(store)
 			}
@@ -2852,41 +1807,7 @@ func TestDeleteRejectsBeforeFileTombstone(t *testing.T) {
 			if _, err := service.Delete(context.Background(), workspace.DefaultID, "sesn_test"); err == nil {
 				t.Fatal("Delete succeeded; want durable admission rejection")
 			}
-			if len(fileIdentities.tombstoned) != 0 {
-				t.Fatalf("tombstones = %+v; want none before delete admission", fileIdentities.tombstoned)
-			}
 		})
-	}
-}
-
-func TestDeleteTombstoneFailureRollsBackSessionLifecycle(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	tombstoneErr := errors.New("tombstone failed")
-	store := newRecordingSessionStore()
-	fileIdentities := &recordingFileIdentities{tombstoneErr: tombstoneErr}
-	service := newTestService(store, fileIdentities, &recordingVaultValidator{}, fixed)
-	stored := testStoredSession(fixed)
-	stored.Resources = []*Resource{{
-		ID:          "sesrsc_file",
-		SessionID:   "sesn_test",
-		WorkspaceID: workspace.DefaultID,
-		Type:        ResourceTypeFile,
-		File:        &FileResource{SourceFileID: "file_source", FileID: "file_session", MountPath: "/workspace/data.csv"},
-	}}
-	store.sessions["sesn_test"] = stored
-
-	response, err := service.Delete(context.Background(), workspace.DefaultID, "sesn_test")
-	if !errors.Is(err, tombstoneErr) {
-		t.Fatalf("Delete err = %T %v; want tombstoneErr", err, err)
-	}
-	if response != nil {
-		t.Fatalf("response = %+v; want nil after tombstone failure", response)
-	}
-	if got := store.sessions["sesn_test"].LifecycleState; got == LifecycleStateDeleted {
-		t.Fatalf("session lifecycle = %s; want rollback before deleted", got)
-	}
-	if len(fileIdentities.tombstoned) != 0 {
-		t.Fatalf("tombstones = %+v; want none when tombstone fails before durable mutation", fileIdentities.tombstoned)
 	}
 }
 
@@ -2895,7 +1816,7 @@ func TestDeleteDurableFailureRollsBackSessionLifecycle(t *testing.T) {
 	deleteErr := errors.New("delete write failed")
 	store := newRecordingSessionStore()
 	store.deleteErr = deleteErr
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed)
+	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	store.sessions["sesn_test"] = testStoredSession(fixed)
 
 	response, err := service.Delete(context.Background(), workspace.DefaultID, "sesn_test")
@@ -2914,7 +1835,7 @@ func TestListResourcesForwardsSignedNextPageFromStore(t *testing.T) {
 	store := newRecordingSessionStore()
 	nextPage := "signed-resource-page"
 	store.nextResourcePage = &nextPage
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, time.Now().UTC())
+	service := newTestService(store, &recordingVaultValidator{}, time.Now().UTC())
 	store.sessions["sesn_test"] = &Session{
 		ID:           "sesn_test",
 		Type:         "session",
@@ -2927,8 +1848,11 @@ func TestListResourcesForwardsSignedNextPageFromStore(t *testing.T) {
 			SessionID:       "sesn_test",
 			WorkspaceID:     workspace.DefaultID,
 			StorageSequence: 1,
-			Type:            ResourceTypeFile,
-			File:            &FileResource{SourceFileID: "file_source", FileID: "file_session", MountPath: "/workspace/a.txt"},
+			Type:            ResourceTypeGitHubRepository,
+			GitHubRepository: &GitHubRepositoryResource{
+				URL:       "https://github.com/tetral-ai/tetral",
+				MountPath: "/workspace/tetral",
+			},
 		}},
 	}
 
@@ -2991,7 +1915,7 @@ func TestPublicThreadAPIsProjectSDKShapeAndArchiveLifecycle(t *testing.T) {
 		LastActiveAt:    fixed,
 		UpdatedAt:       fixed,
 	}
-	service := newTestService(store, &recordingFileIdentities{}, &recordingVaultValidator{}, fixed.Add(2*time.Hour))
+	service := newTestService(store, &recordingVaultValidator{}, fixed.Add(2*time.Hour))
 
 	listed, err := service.ListThreads(context.Background(), workspace.DefaultID, "sesn_test", ThreadListOptions{})
 	if err != nil {
@@ -3045,11 +1969,9 @@ func TestPublicThreadAPIsProjectSDKShapeAndArchiveLifecycle(t *testing.T) {
 	}
 }
 
-func newTestService(store *recordingSessionStore, fileIdentities *recordingFileIdentities, vaults *recordingVaultValidator, now time.Time) *Service {
+func newTestService(store *recordingSessionStore, vaults *recordingVaultValidator, now time.Time) *Service {
 	service := NewService(
 		testAgents{},
-		fileIdentities,
-		testMemories{},
 		vaults,
 		store,
 		testSessionEncryptor{},
@@ -3060,11 +1982,6 @@ func newTestService(store *recordingSessionStore, fileIdentities *recordingFileI
 	service.resourceIDStrategy = func() string {
 		resourceCount++
 		return "sesrsc_" + strconv.Itoa(resourceCount)
-	}
-	fileCount := 0
-	service.fileIDStrategy = func() string {
-		fileCount++
-		return "file_session_" + strconv.Itoa(fileCount)
 	}
 	return service
 }
@@ -3114,23 +2031,9 @@ func providerCredentialForSessionTestWithLifecycle(id string, vaultID string, au
 	}
 }
 
-func sessionWithFileAndGitHubResources(createdAt time.Time) *Session {
+func sessionWithGitHubResources(createdAt time.Time) *Session {
 	stored := testStoredSession(createdAt)
 	stored.Resources = []*Resource{
-		{
-			ID:              "sesrsc_file",
-			SessionID:       "sesn_test",
-			WorkspaceID:     workspace.DefaultID,
-			StorageSequence: 1,
-			Type:            ResourceTypeFile,
-			CreatedAt:       createdAt,
-			UpdatedAt:       createdAt,
-			File: &FileResource{
-				SourceFileID: "file_source",
-				FileID:       "file_session",
-				MountPath:    "/workspace/data.csv",
-			},
-		},
 		{
 			ID:              "sesrsc_repo",
 			SessionID:       "sesn_test",
@@ -3253,33 +2156,6 @@ func testAgent(version int) *agent.Agent {
 	}
 }
 
-type testMemories struct{}
-
-func (testMemories) GetStore(context.Context, workspace.ID, string) (*memory.Store, error) {
-	return &memory.Store{ID: "memstore_test", Type: "memory_store", Name: "Project Memory", Description: "shared"}, nil
-}
-
-type memoryReaderByID struct{}
-
-func (memoryReaderByID) GetStore(_ context.Context, _ workspace.ID, memoryStoreID string) (*memory.Store, error) {
-	return &memory.Store{ID: memoryStoreID, Type: "memory_store", Name: memoryStoreID, Description: "shared"}, nil
-}
-
-type recordingMemoryReader struct {
-	getStoreCalls int
-	workspaces    []workspace.ID
-	err           error
-}
-
-func (r *recordingMemoryReader) GetStore(_ context.Context, ws workspace.ID, _ string) (*memory.Store, error) {
-	r.getStoreCalls++
-	r.workspaces = append(r.workspaces, ws)
-	if r.err != nil {
-		return nil, r.err
-	}
-	return &memory.Store{ID: "memstore_test", Type: "memory_store", Name: "Project Memory", Description: "shared"}, nil
-}
-
 type recordingVaultValidator struct {
 	validated  []string
 	workspaces []workspace.ID
@@ -3290,40 +2166,6 @@ func (v *recordingVaultValidator) ValidateVaultReferences(_ context.Context, ws 
 	v.workspaces = append(v.workspaces, ws)
 	v.validated = append(v.validated, vaultIDs...)
 	return v.err
-}
-
-type recordingFileIdentities struct {
-	validateCalls       int
-	validated           []string
-	validateWorkspaces  []workspace.ID
-	validateErr         error
-	created             []files.SessionFileIdentityRequest
-	createWorkspaces    []workspace.ID
-	tombstoned          []string
-	tombstoneWorkspaces []workspace.ID
-	tombstoneErr        error
-}
-
-func (r *recordingFileIdentities) ValidateSessionFileSource(_ context.Context, ws workspace.ID, fileID string) error {
-	r.validateCalls++
-	r.validateWorkspaces = append(r.validateWorkspaces, ws)
-	r.validated = append(r.validated, fileID)
-	return r.validateErr
-}
-
-func (r *recordingFileIdentities) CreateSessionFileIdentity(_ context.Context, _ files.SessionTransaction, ws workspace.ID, request files.SessionFileIdentityRequest) (*files.FileMetadata, error) {
-	r.createWorkspaces = append(r.createWorkspaces, ws)
-	r.created = append(r.created, request)
-	return &files.FileMetadata{ID: request.SessionFileID, Type: "file"}, nil
-}
-
-func (r *recordingFileIdentities) TombstoneSessionFileIdentity(_ context.Context, _ files.SessionTransaction, ws workspace.ID, sessionID string, fileID string) error {
-	if r.tombstoneErr != nil {
-		return r.tombstoneErr
-	}
-	r.tombstoneWorkspaces = append(r.tombstoneWorkspaces, ws)
-	r.tombstoned = append(r.tombstoned, sessionID+":"+fileID)
-	return nil
 }
 
 type recordingSessionStore struct {
@@ -4108,14 +2950,6 @@ func cloneResource(resource *Resource) *Resource {
 		return nil
 	}
 	clone := *resource
-	if resource.File != nil {
-		file := *resource.File
-		clone.File = &file
-	}
-	if resource.MemoryStore != nil {
-		store := *resource.MemoryStore
-		clone.MemoryStore = &store
-	}
 	if resource.GitHubRepository != nil {
 		repo := *resource.GitHubRepository
 		clone.GitHubRepository = &repo
@@ -4200,50 +3034,4 @@ func (s *recordingSessionStore) LookupResourceDeletion(ctx context.Context, ws w
 		}
 	}
 	return "", &NotFoundError{Message: "session resource not found"}
-}
-
-func TestCreateRejectsDeletedSkillReferencesWithoutPersisting(t *testing.T) {
-	env, service, skills, parent, configured := newSessionSkillProofEnv(t)
-	ctx := context.Background()
-	request := CreateRequest{Agent: AgentReference{ID: configured.ID}, EnvironmentID: "env_test"}
-	cfg := configured.AgentConfig
-	cfg.Skills = agent.RawArray{json.RawMessage(fmt.Sprintf(`{"type":"custom","skill_id":%q,"version":%q}`, parent.ID, parent.LatestVersionID))}
-	agents := service.agents.(*agent.Service)
-	pinned, err := agents.Update(ctx, workspace.DefaultID, configured.ID, agent.UpdateAgentRequest{Version: configured.Version, AgentConfig: cfg})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Agent.Version = &pinned.Version
-	if _, err := service.Create(ctx, workspace.DefaultID, request); err != nil {
-		t.Fatalf("active concrete baseline: %v", err)
-	}
-	uploadSessionProofSkill(t, skills, parent.ID, "second")
-	if err := skills.DeleteVersion(ctx, workspace.DefaultID, parent.ID, parent.LatestVersionID); err != nil {
-		t.Fatal(err)
-	}
-	before := sessionRowCount(t, env.admin, `SELECT count(*) FROM sessions`)
-	for _, tc := range []struct {
-		name   string
-		mutate func()
-	}{
-		{"deleted concrete version", func() {}},
-		{"deleted skill", func() {
-			if err := skills.DeleteSkill(ctx, workspace.DefaultID, parent.ID); err != nil {
-				t.Fatal(err)
-			}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tc.mutate()
-			request.Agent.Version = &pinned.Version
-			_, err := service.Create(ctx, workspace.DefaultID, request)
-			var invalid *ValidationError
-			if !errors.As(err, &invalid) || !strings.Contains(invalid.Message, "skill") {
-				t.Fatalf("rejected create = %T %v", err, err)
-			}
-			if after := sessionRowCount(t, env.admin, `SELECT count(*) FROM sessions`); after != before {
-				t.Fatalf("rejected admission changed Session count: %d -> %d", before, after)
-			}
-		})
-	}
 }

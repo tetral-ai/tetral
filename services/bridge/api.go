@@ -42,11 +42,8 @@ type BridgeAPIStore interface {
 	CancelToolCall(context.Context, *bridgev1.CancelToolCallRequest) (*bridgev1.CancelToolCallResponse, error)
 	AwaitToolCall(context.Context, *bridgev1.AwaitToolCallRequest) (*bridgev1.AwaitToolCallResponse, error)
 	AuthorizeWebToolExecution(context.Context, *bridgev1.AuthorizeWebToolExecutionRequest) (*bridgev1.AuthorizeWebToolExecutionResponse, error)
-	RunMemory(context.Context, *bridgev1.RunMemoryRequest) (*bridgev1.RunMemoryResponse, error)
 	ResolveTransientAttachment(context.Context, *bridgev1.ResolveTransientAttachmentRequest) (*bridgev1.ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(context.Context, *bridgev1.ResolveAttachmentRequest) (*bridgev1.ResolveAttachmentResponse, error)
-	ResolveFileAttachmentMetadata(context.Context, *bridgev1.ResolveFileAttachmentMetadataRequest) (*bridgev1.ResolveFileAttachmentMetadataResponse, error)
-	ReadFileAttachmentChunk(context.Context, *bridgev1.ReadFileAttachmentChunkRequest) (*bridgev1.ReadFileAttachmentChunkResponse, error)
 	ClaimMcpToolResult(context.Context, *bridgev1.ClaimMcpToolResultRequest) (*bridgev1.ClaimMcpToolResultResponse, error)
 	CommitMcpToolResult(context.Context, *bridgev1.CommitMcpToolResultRequest) (*bridgev1.CommitMcpToolResultResponse, error)
 	RelinquishMcpToolResult(context.Context, *bridgev1.RelinquishMcpToolResultRequest) (*bridgev1.RelinquishMcpToolResultResponse, error)
@@ -145,22 +142,6 @@ func (s BridgeAPIServer) WriteRequestEnd(ctx context.Context, request *bridgev1.
 		return &bridgev1.WriteRequestEndResponse{Outcome: &bridgev1.WriteRequestEndResponse_Stale{Stale: &bridgev1.WriteRequestEndStale{}}}, nil
 	}
 	return response, err
-}
-
-func (s BridgeAPIServer) ResolveFileAttachmentMetadata(ctx context.Context, request *bridgev1.ResolveFileAttachmentMetadataRequest) (*bridgev1.ResolveFileAttachmentMetadataResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.ResolveFileAttachmentMetadata(ctx, request)
-}
-
-func (s BridgeAPIServer) ReadFileAttachmentChunk(ctx context.Context, request *bridgev1.ReadFileAttachmentChunkRequest) (*bridgev1.ReadFileAttachmentChunkResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.ReadFileAttachmentChunk(ctx, request)
 }
 
 func (s BridgeAPIServer) FinishIdle(ctx context.Context, request *bridgev1.FinishIdleRequest) (*bridgev1.FinishIdleResponse, error) {
@@ -337,14 +318,6 @@ func (s BridgeAPIServer) AuthorizeWebToolExecution(ctx context.Context, request 
 		return nil, err
 	}
 	return store.AuthorizeWebToolExecution(ctx, request)
-}
-
-func (s BridgeAPIServer) RunMemory(ctx context.Context, request *bridgev1.RunMemoryRequest) (*bridgev1.RunMemoryResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.RunMemory(ctx, request)
 }
 
 func (s BridgeAPIServer) ResolveTransientAttachment(ctx context.Context, request *bridgev1.ResolveTransientAttachmentRequest) (*bridgev1.ResolveTransientAttachmentResponse, error) {

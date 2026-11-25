@@ -9,7 +9,7 @@ import (
 
 func TestAuthContractSelectionIncludesPublicActorConsumersWithoutImportEdges(t *testing.T) {
 	root := serviceSelectionFixture(t)
-	owners := []string{"internal/auth", "services/auth", "internal/httpapi", "internal/memory", "internal/eventstream", "services/event-stream", "integration"}
+	owners := []string{"internal/auth", "services/auth", "internal/httpapi", "internal/eventstream", "services/event-stream", "integration"}
 	for _, owner := range owners {
 		// Independent fake packages deliberately contain no Go import edges. The
 		// signed transport/actor contract must select its consumers explicitly.

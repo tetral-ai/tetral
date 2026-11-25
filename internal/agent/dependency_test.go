@@ -36,7 +36,6 @@ func TestAgentPackageDoesNotImportForbiddenControlPlanePackages(t *testing.T) {
 	forbidden := []string{
 		"github.com/tetral-ai/tetral/internal/session",
 		"github.com/tetral-ai/tetral/internal/vault",
-		"github.com/tetral-ai/tetral/internal/skill",
 	}
 	for dep := range visited {
 		for _, prefix := range forbidden {

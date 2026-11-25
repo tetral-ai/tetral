@@ -147,7 +147,7 @@ type ToolProjection struct {
 
 func RuntimeToolRouteCapabilityAllowed(value string) bool {
 	switch value {
-	case "web_execute", "mcp_execute", "memory_execute",
+	case "web_execute", "mcp_execute",
 		"machine_tool", "machine_control", "child_create", "child_message", "child_wait", "child_interrupt", "child_close", "child_resume", "child_list":
 		return true
 	default:
@@ -187,12 +187,9 @@ func ResolveSettledToolRouteTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 func UserMessageContextDraftJSON(payloadJSON string) (string, error) {
 	var payload struct {
 		Content []struct {
-			Type   string `json:"type"`
-			Text   string `json:"text"`
-			Source *struct {
-				Type   string `json:"type"`
-				FileID string `json:"file_id"`
-			} `json:"source"`
+			Type   string    `json:"type"`
+			Text   string    `json:"text"`
+			Source *struct{} `json:"source"`
 		} `json:"content"`
 	}
 	if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
@@ -208,11 +205,6 @@ func UserMessageContextDraftJSON(payloadJSON string) (string, error) {
 			if item.Text == "" || item.Source != nil {
 				return "", status.Error(codes.FailedPrecondition, "user message event payload is not projectable")
 			}
-		case "image", "document":
-			if item.Text != "" || item.Source == nil || item.Source.Type != "file" || item.Source.FileID == "" {
-				return "", status.Error(codes.FailedPrecondition, "user message event payload is not projectable")
-			}
-			continue
 		default:
 			return "", status.Error(codes.FailedPrecondition, "user message event payload is not projectable")
 		}

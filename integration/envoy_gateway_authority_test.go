@@ -21,7 +21,7 @@ import (
 )
 
 // This separate composition owns authorization denials and their effects through
-// real Auth, API and Event Stream. The accepted business root owns developer/Git/upload
+// real Auth, API and Event Stream. The accepted business root owns developer/Git
 // behavior; its unchanged assertions are not repeated here.
 func TestPostgreSQLEnvoyGatewayAuthority(t *testing.T) {
 	isolatedTLSPostgreSQLRoot(t, "envoy_gateway_authority_assertion=", envoyGatewayCompositionBudget, func(t *testing.T) {
@@ -59,8 +59,6 @@ func TestPostgreSQLEnvoyGatewayAuthority(t *testing.T) {
 					event              bool
 				}{
 					{"POST", "/v1/sessions?beta=true", `{"agent":"unreached","environment_id":"unreached","vault_ids":[]}`, false},
-					{"GET", "/v1/memory_stores?beta=true", "", false},
-					{"GET", "/v1/memory_stores/memstore_missing?beta=true", "", false},
 					{"GET", "/v1/sessions/" + f.session + "/events?beta=true", "", false},
 					{"GET", "/v1/sessions/" + f.session + "/events/stream?beta=true", "", true},
 					{"GET", "/v1/sessions/" + f.session + "/threads/" + f.thread(t) + "/stream?beta=true", "", true},

@@ -35,8 +35,8 @@
  * INVARIANTS:
  *   - Credential reads are read-only: `session_provider_auth` (with its joined
  *     `credentials` row) and `platform_provider_keys`. The other request-content
- *     reads are Bridge attachment RPCs: transient payload resolution plus file
- *     metadata and chunk reads. The sole durable write is OAuth rotation.
+ *     reads are Bridge attachment RPCs: transient payload resolution. The sole
+ *     durable write is OAuth rotation.
  *   - Dependency direction is strict: provider-gateway -> lowering -> protocol.
  *     A lowering-or-protocol import back into this package is a rejection.
  *   - Custom-fetch request representation changes at three as-built boundaries:

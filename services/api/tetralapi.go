@@ -26,12 +26,9 @@ import (
 	"github.com/tetral-ai/tetral/internal/encryption"
 	"github.com/tetral-ai/tetral/internal/environment"
 	"github.com/tetral-ai/tetral/internal/eventstream"
-	"github.com/tetral-ai/tetral/internal/files"
 	"github.com/tetral-ai/tetral/internal/httpapi"
-	"github.com/tetral-ai/tetral/internal/memory"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
-	"github.com/tetral-ai/tetral/internal/skill"
 	"github.com/tetral-ai/tetral/internal/vault"
 	"github.com/tetral-ai/tetral/internal/workload"
 )
@@ -236,31 +233,20 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 			_ = ownedBlob.Close()
 		}
 	}()
-	var fileStore *files.PostgreSQLFileStore
-	if blobStore != nil {
-		fileStore = files.NewPostgreSQLStore(cfg.RuntimeClient, blobStore)
-	}
 
 	agentStore := agent.NewPostgreSQLAgentStore(cfg.RuntimeClient)
 	environmentStore := environment.NewPostgreSQLEnvironmentStore(cfg.RuntimeClient)
 	vaultStore := vault.NewPostgreSQLVaultStore(cfg.RuntimeClient)
 	credentialStore := vault.NewPostgreSQLCredentialStore(cfg.RuntimeClient, encryptor)
-	memoryStore := memory.NewPostgreSQLStore(cfg.RuntimeClient)
 	sessionStore := session.NewPostgreSQLSessionStore(
 		cfg.RuntimeClient,
 		session.WithPageTokenSecret(eventPageTokenSecret),
 	)
 	environmentService := environment.NewService(environmentStore)
 	vaultService := vault.NewService(vaultStore, credentialStore)
-	memoryService := memory.NewService(memoryStore)
-	fileIdentityService := buildFileIdentityService(cfg.RuntimeClient)
 
-	sessionEventStoreOptions := make([]sessionevent.PostgreSQLStoreOption, 0, 1)
-	if fileStore != nil {
-		sessionEventStoreOptions = append(sessionEventStoreOptions, sessionevent.WithFileAttachmentValidator(fileStore))
-	}
 	sessionEventService := sessionevent.NewService(
-		sessionevent.NewPostgreSQLStore(cfg.RuntimeClient, sessionEventStoreOptions...),
+		sessionevent.NewPostgreSQLStore(cfg.RuntimeClient),
 		sessionevent.WithLimits(runtimeControlConfig.SessionEventLimits),
 	)
 	sessionEventHandler := httpapi.NewSessionEventHandler(
@@ -273,20 +259,15 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 		eventstream.WithPageTokenSecret(eventPageTokenSecret),
 	))
 
-	skillRefResolver := buildSkillReferenceResolver(cfg.RuntimeClient, eventPageTokenSecret)
 	agentService := agent.NewService(
 		agentStore,
-		skillRefResolver,
 		agent.WithPageTokenSecret(eventPageTokenSecret),
 	)
 	sessionService := session.NewService(
 		agentService,
-		fileIdentityService,
-		memoryService,
 		vaultService,
 		sessionStore,
 		encryptor,
-		session.WithSkillResolver(skillRefResolver),
 	)
 
 	routerOpts := []httpapi.RouterOption{
@@ -294,7 +275,6 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 		httpapi.WithAgentHandler(httpapi.NewAgentHandler(agentService)),
 		httpapi.WithEnvironmentHandler(httpapi.NewEnvironmentHandler(environmentService)),
 		httpapi.WithVaultHandler(httpapi.NewVaultHandler(vaultService)),
-		httpapi.WithMemoryHandler(httpapi.NewMemoryHandler(memoryService)),
 		httpapi.WithSessionEventHandler(sessionEventHandler),
 		httpapi.WithSessionEventListHandler(sessionEventListHandler),
 	}
@@ -303,18 +283,6 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 	}
 	if cfg.Logger != nil {
 		routerOpts = append(routerOpts, httpapi.WithLogger(cfg.Logger))
-	}
-	if skillHandler, err := buildSkillHandler(ctx, cfg.RuntimeClient, cfg.DataDir, blobStore, eventPageTokenSecret); err != nil {
-		return nil, err
-	} else if skillHandler != nil {
-		routerOpts = append(routerOpts, httpapi.WithSkillHandler(skillHandler))
-	}
-	fileHandler, _, err := buildFileHandler(cfg.DataDir, fileStore, eventPageTokenSecret)
-	if err != nil {
-		return nil, fmt.Errorf("files: %w", err)
-	}
-	if fileHandler != nil {
-		routerOpts = append(routerOpts, httpapi.WithFileHandler(fileHandler))
 	}
 	router := &ownedRouter{resources: ownedBlob}
 	if blobStore != nil {
@@ -420,16 +388,6 @@ func loadInternalPrincipalVerifierFromEnv(env Env) (*auth.InternalPrincipalVerif
 	return verifier, nil
 }
 
-func buildSkillReferenceResolver(runtimeClient *dbconnect.Client, pageTokenSecret []byte) *skill.Service {
-	skillStore := skill.NewPostgreSQLStore(runtimeClient, nil)
-	return skill.NewService(skillStore, skill.WithPageTokenSecret(pageTokenSecret))
-}
-
-func buildFileIdentityService(runtimeClient *dbconnect.Client) session.FileIdentityService {
-	fileStore := files.NewPostgreSQLStore(runtimeClient, nil)
-	return files.NewService(fileStore)
-}
-
 func buildOptionalBlobStore(ctx context.Context, suppliedBlobStore blob.BlobStore) (blob.BlobStore, error) {
 	if suppliedBlobStore != nil {
 		return suppliedBlobStore, nil
@@ -452,36 +410,6 @@ func buildOptionalBlobStore(ctx context.Context, suppliedBlobStore blob.BlobStor
 		return nil, fmt.Errorf("blob store: %w", err)
 	}
 	return blobStore, nil
-}
-
-func buildSkillHandler(ctx context.Context, runtimeClient *dbconnect.Client, dataDir string, suppliedBlobStore blob.BlobStore, pageTokenSecret []byte) (*httpapi.SkillHandler, error) {
-	blobStore := suppliedBlobStore
-	if blobStore == nil {
-		return nil, nil
-	}
-	stageDir, err := skill.NewStageDir(dataDir)
-	if err != nil {
-		return nil, fmt.Errorf("skill upload stage directory: %w", err)
-	}
-	skillStore := skill.NewPostgreSQLStore(runtimeClient, blobStore)
-	skillService := skill.NewService(
-		skillStore,
-		skill.WithPackageStageDir(stageDir),
-		skill.WithPageTokenSecret(pageTokenSecret),
-	)
-	return httpapi.NewSkillHandler(skillService, stageDir), nil
-}
-
-func buildFileHandler(dataDir string, fileStore *files.PostgreSQLFileStore, pageTokenSecret []byte) (*httpapi.FileHandler, *files.Service, error) {
-	if fileStore == nil {
-		return nil, nil, nil
-	}
-	stageDir, err := files.NewStageDir(dataDir)
-	if err != nil {
-		return nil, nil, fmt.Errorf("upload stage directory: %w", err)
-	}
-	fileService := files.NewService(fileStore, files.WithPageTokenSecret(pageTokenSecret))
-	return httpapi.NewFileHandler(fileService, stageDir, httpapi.FileHandlerLimits{}), fileService, nil
 }
 
 type runtimeControlConfig struct {

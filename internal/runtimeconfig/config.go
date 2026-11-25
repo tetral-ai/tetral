@@ -31,23 +31,20 @@ type AgentConfig struct {
 }
 
 type SessionSettings struct {
-	System       *string
-	MemoryStores []MemoryStore
-	ToolPolicy   map[string]any
-	Config       AgentConfig
+	System     *string
+	ToolPolicy map[string]any
+	Config     AgentConfig
 }
 
 // InterpretSessionSettings is the sole serializer input for cold LoadContext
 // and hot runtime_config_update delivery. The caller reads the Session-pinned
 // agent_version.config_json for system instructions, installed_tools_json for
-// the current family and MCP policy, and attached memory resources in its own
-// transaction. Neither delivery path substitutes the original agent's tools
-// for the installed policy.
+// the current family and MCP policy in its own transaction. Neither delivery
+// path substitutes the original agent's tools for the installed policy.
 func InterpretSessionSettings(
 	approvalMode string,
 	agentConfigJSON string,
 	installedToolsJSON string,
-	memoryStores []MemoryStore,
 ) (SessionSettings, error) {
 	config, err := InstalledConfig(installedToolsJSON)
 	if err != nil {
@@ -58,10 +55,9 @@ func InterpretSessionSettings(
 		return SessionSettings{}, err
 	}
 	return SessionSettings{
-		System:       system,
-		MemoryStores: memoryStores,
-		ToolPolicy:   ToolPolicy(approvalMode, config),
-		Config:       config,
+		System:     system,
+		ToolPolicy: ToolPolicy(approvalMode, config),
+		Config:     config,
 	}, nil
 }
 

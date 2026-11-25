@@ -10,7 +10,7 @@ func TestScheduledConcurrencyPlanSelectsOnlyNamedOwners(t *testing.T) {
 		{Group: "go", Packages: []string{"github.com/tetral-ai/tetral/internal/queue"}, Dependencies: []string{"postgresql"}},
 		{Group: "go", Packages: []string{"github.com/tetral-ai/tetral/internal/sessionevent"}, Dependencies: []string{"postgresql"}},
 		{Group: "go", Packages: []string{"github.com/tetral-ai/tetral/services/bridge"}, Dependencies: []string{"postgresql", "minio"}},
-		{Group: "go", Packages: []string{"github.com/tetral-ai/tetral/internal/files"}, Dependencies: []string{"postgresql"}},
+		{Group: "go", Packages: []string{"github.com/tetral-ai/tetral/internal/agent"}, Dependencies: []string{"postgresql"}},
 		{Group: "runtime"},
 	}}
 	selected, err := scheduledConcurrencyPlan(plan)
@@ -21,7 +21,7 @@ func TestScheduledConcurrencyPlanSelectsOnlyNamedOwners(t *testing.T) {
 		t.Fatalf("selected %d owners, want 3", len(selected.Selections))
 	}
 	for _, selection := range selected.Selections {
-		if selection.Group != "go" || selection.Packages[0] == "github.com/tetral-ai/tetral/internal/files" {
+		if selection.Group != "go" || selection.Packages[0] == "github.com/tetral-ai/tetral/internal/agent" {
 			t.Fatalf("unexpected scheduled selection: %+v", selection)
 		}
 	}

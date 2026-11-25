@@ -11,7 +11,7 @@ import (
 )
 
 func TestAgentSkillProductionTransactionBoundaryDoesNotExposeSQLTx(t *testing.T) {
-	for _, directory := range []string{".", "../skill"} {
+	for _, directory := range []string{"."} {
 		entries, err := os.ReadDir(directory)
 		if err != nil {
 			t.Fatalf("read %s: %v", directory, err)
@@ -30,7 +30,7 @@ func TestAgentSkillProductionTransactionBoundaryDoesNotExposeSQLTx(t *testing.T)
 			sqlAliases := databaseSQLImportAliasesForBoundaryTest(file)
 			ast.Inspect(file, func(node ast.Node) bool {
 				if isSQLTxPointerForBoundaryTest(node, sqlAliases) {
-					t.Fatalf("%s exposes *sql.Tx in production Agent/Skill transaction boundary at %s", path, fileSet.Position(node.Pos()))
+					t.Fatalf("%s exposes *sql.Tx in production Agent transaction boundary at %s", path, fileSet.Position(node.Pos()))
 				}
 				return true
 			})

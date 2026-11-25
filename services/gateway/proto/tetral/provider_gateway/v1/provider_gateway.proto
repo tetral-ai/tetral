@@ -27,9 +27,9 @@ enum SystemSegmentKind {
   SYSTEM_SEGMENT_KIND_BASE = 1;
   SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE = 2;
   SYSTEM_SEGMENT_KIND_AGENT = 3;
-  SYSTEM_SEGMENT_KIND_SKILL = 4;
   SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY = 5;
-  SYSTEM_SEGMENT_KIND_MEMORY = 6;
+  reserved 4, 6;
+  reserved "SYSTEM_SEGMENT_KIND_SKILL", "SYSTEM_SEGMENT_KIND_MEMORY";
 }
 
 enum SystemCacheHint {
@@ -231,9 +231,10 @@ message RuntimeFreeformToolDefinition {
 }
 
 message ProviderRequestAttachment {
+  reserved 2;
+  reserved "file_backed";
   oneof origin {
     ProviderRequestTransientAttachment transient = 1;
-    ProviderRequestFileAttachment file_backed = 2;
   }
   string mime = 3;
   string filename = 4;
@@ -244,11 +245,6 @@ message ProviderRequestTransientAttachment {
   string source_path = 2;
   string page_range = 3;
   string detail = 4;
-}
-
-message ProviderRequestFileAttachment {
-  string source_event_id = 1;
-  string file_id = 2;
 }
 
 message ProviderRequestLimits {
@@ -276,9 +272,10 @@ message ProviderStreamEvent {
 }
 
 message ProviderAttachmentRejection {
+  reserved 2;
+  reserved "file_backed";
   oneof origin {
     string transient_attachment_ref = 1;
-    ProviderRequestFileAttachment file_backed = 2;
   }
   ProviderAttachmentRejectionReason reason = 3;
 }

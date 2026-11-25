@@ -3,16 +3,12 @@ package integration
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
@@ -20,18 +16,15 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/tetral-ai/tetral/integration/enginetest"
 	"github.com/tetral-ai/tetral/integration/transporttest"
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	internalevents "github.com/tetral-ai/tetral/internal/eventstream"
-	"github.com/tetral-ai/tetral/internal/files"
 	"github.com/tetral-ai/tetral/internal/gitticket"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/testinfra"
@@ -51,14 +44,12 @@ type translatedPublicEdge struct {
 	lifecycle                            *edgeTLSLifecycle
 	client                               *http.Client
 	transport                            *http.Transport
-	baseURL, key, dataDirectory          string
-	objects                              blob.BlobStore
+	baseURL, key                         string
 	fixture                              *envoyGatewayTranslation
 	gitAuthorization                     atomic.Pointer[string]
 	apiRequests, eventRequests, gitCalls atomic.Int64
 	authExchanges                        atomic.Int64
-	// Production diagnostic sinks of the Check adapter and API router; the
-	// logging correlation assertion reads their structured records.
+	// Production diagnostic sinks of the Check adapter and API router.
 	checkRecords, apiRecords syncBuffer
 }
 
@@ -114,7 +105,6 @@ func (edge *translatedPublicEdge) factory(profile string) func(*testing.T, *stor
 		}))
 		apiDB := pools.OpenWorkload(t, "api", nil)
 		data := t.TempDir()
-		edge.dataDirectory = data
 		if err := os.Chmod(data, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +112,6 @@ func (edge *translatedPublicEdge) factory(profile string) func(*testing.T, *stor
 			stores, _ := replicaMinIOStoresWithConfig(t)
 			objects = stores()
 		}
-		edge.objects = objects
 		apiLog := workload.NewProcessLogger(&edge.apiRecords, "api", "test", "edge", workload.DefaultDiagnosticConfig())
 		t.Cleanup(apiLog.CloseWithBudget)
 		apiHandler := transporttest.Must(api.BuildRouter(ctx, api.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(apiDB), RawDatabase: apiDB, VaultKey: publicEdgeVaultKey, DataDir: data, Logger: apiLog.Logger, Env: publicEdgeEnv{}, BlobStore: objects, PrincipalVerifier: verifier}))
@@ -277,227 +266,12 @@ func TestPostgreSQLEnvoyGatewayPublicParity(t *testing.T) {
 					t.Fatal("the developer's list did not recover the exact original message and End content")
 				}
 				edge.assertChildVisibility(t, f, message, historicalEnd)
-				edge.assertStreamingUpload(t, f)
-				edge.assertCancelledUpload(t, f)
 				edge.assertCachedKeycloak(t, f)
 				t.Logf("envoy_gateway_business_assertion=actual_services profile=%s passed=true", profile)
 			})
 		}
 	})
 }
-
-// The producer holds after a partial body. API staging must advance before it
-// releases the suffix; a body-buffering proxy cannot satisfy that observation.
-func (edge *translatedPublicEdge) assertStreamingUpload(t *testing.T, f *publicProjectionFixture) {
-	t.Helper()
-	body := strings.Repeat("actual multipart bytes through production Envoy\n", 4096)
-	reader, writer := io.Pipe()
-	multipartWriter := multipart.NewWriter(writer)
-	ready, release, producerJoined := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-	var releaseOnce sync.Once
-	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	requestJoined := make(chan struct{})
-	t.Cleanup(func() {
-		unblock()
-		_ = reader.Close()
-		_ = writer.Close()
-		select {
-		case <-producerJoined:
-		case <-time.After(5 * time.Second):
-			t.Error("upload producer cleanup did not join")
-		}
-		select {
-		case <-requestJoined:
-		case <-time.After(5 * time.Second):
-			t.Error("upload request cleanup did not join")
-		}
-	})
-	go func() {
-		part, err := multipartWriter.CreateFormFile("file", "edge.txt")
-		if err == nil {
-			_, err = io.WriteString(part, body[:64*1024])
-		}
-		close(ready)
-		if err == nil {
-			<-release
-			_, err = io.WriteString(part, body[64*1024:])
-		}
-		if err == nil {
-			err = multipartWriter.Close()
-		}
-		_ = writer.CloseWithError(err)
-		producerJoined <- err
-		close(producerJoined)
-	}()
-	request := enginetest.StreamedRequest(transporttest.Must(http.NewRequestWithContext(edge.ctx, "POST", edge.baseURL+"/v1/files?beta=true", reader)))
-	request.Header.Set("Content-Type", multipartWriter.FormDataContentType())
-	request.Header.Set("X-Api-Key", edge.key)
-	responses := make(chan *http.Response, 1)
-	failures := make(chan error, 1)
-	go func() {
-		response, err := edge.client.Do(request)
-		responses <- response
-		failures <- err
-		close(requestJoined)
-	}()
-	select {
-	case <-ready:
-	case <-time.After(5 * time.Second):
-		t.Fatal("streaming upload producer did not start")
-	}
-	publicWait(t, "actual API staging advances before upload suffix", func() bool {
-		entries, _ := os.ReadDir(filepath.Join(edge.dataDirectory, "files-upload-stage"))
-		for _, entry := range entries {
-			info, _ := entry.Info()
-			if info != nil && info.Size() > 0 {
-				return true
-			}
-		}
-		return false
-	})
-	unblock()
-	if err := <-producerJoined; err != nil {
-		t.Fatal("upload producer did not join")
-	}
-	response := <-responses
-	if err := <-failures; err != nil {
-		t.Fatal("actual streamed upload failed")
-	}
-	defer func() { _ = response.Body.Close() }()
-	var result struct {
-		ID        string `json:"id"`
-		SHA256    string `json:"sha256"`
-		SizeBytes int64  `json:"size_bytes"`
-	}
-	digest := sha256.Sum256([]byte(body))
-	if response.StatusCode != 200 || json.NewDecoder(response.Body).Decode(&result) != nil || result.ID == "" {
-		t.Fatal("actual upload omitted committed file")
-	}
-	var storedHash, objectKey, mimeType, filename string
-	var storedBytes int64
-	if err := f.db.QueryRow(`SELECT o.sha256,o.size_bytes,o.blob_key,f.mime_type,f.filename FROM files f JOIN file_objects o ON o.workspace_id=f.workspace_id AND o.object_id=f.object_id WHERE f.workspace_id=$1 AND f.file_id=$2`, string(workspace.DefaultID), result.ID).Scan(&storedHash, &storedBytes, &objectKey, &mimeType, &filename); err != nil || storedHash != hex.EncodeToString(digest[:]) || storedBytes != int64(len(body)) || mimeType != "application/octet-stream" || filename != "edge.txt" {
-		t.Fatal("actual upload body hash/length changed")
-	}
-	object, err := edge.objects.Get(edge.callContext(t), objectKey)
-	if err != nil {
-		t.Fatal("actual committed upload object unavailable")
-	}
-	persisted, err := io.ReadAll(io.LimitReader(object, int64(len(body))+1))
-	_ = object.Close()
-	if err != nil || !bytes.Equal(persisted, []byte(body)) {
-		t.Fatal("multipart boundary or body changed in actual object store")
-	}
-	edge.assertEdgeRequestCorrelation(t, response.Header.Get("request-id"))
-	// Generate the real decimal limit plus one without allocating it. API owns
-	// 413 and temporary-file cleanup, not a proxy request-buffer filter.
-	edge.assertOverLimitUpload(t, files.MaxFileBytes+1)
-}
-
-// One edge request joins across services by structured fields: the API record
-// keeps the API request ID returned to the client as request.id and carries the
-// edge-generated ID as edge.request.id, which is the request.id of exactly one
-// Auth Check admission record.
-func (edge *translatedPublicEdge) assertEdgeRequestCorrelation(t *testing.T, apiRequestID string) {
-	t.Helper()
-	if !strings.HasPrefix(apiRequestID, "req_") {
-		t.Fatal("API response omitted its own request ID")
-	}
-	var apiRecord map[string]any
-	publicWait(t, "API boundary record for the held edge upload", func() bool {
-		for _, record := range edgeDiagnosticRecords(t, edge.apiRecords.Bytes()) {
-			if record["event"] == "http.request.completed" && record["request.id"] == apiRequestID {
-				apiRecord = record
-				return true
-			}
-		}
-		return false
-	})
-	edgeRequestID, _ := apiRecord["edge.request.id"].(string)
-	if apiRecord["http.route"] != "/v1/files" || edgeRequestID == "" || edgeRequestID == apiRequestID {
-		t.Fatalf("API boundary record lacks a distinct verified edge request ID: %v", apiRecord)
-	}
-	admissions := 0
-	for _, record := range edgeDiagnosticRecords(t, edge.checkRecords.Bytes()) {
-		if record["request.id"] == edgeRequestID {
-			if record["event"] != "auth.admission.success" {
-				t.Fatalf("edge request ID joined an unexpected Check record: %v", record)
-			}
-			admissions++
-		}
-	}
-	if admissions != 1 {
-		t.Fatalf("Check admission records for the edge request = %d; want 1", admissions)
-	}
-}
-
-func edgeDiagnosticRecords(t *testing.T, output []byte) []map[string]any {
-	t.Helper()
-	var records []map[string]any
-	for _, line := range bytes.Split(bytes.TrimSpace(output), []byte("\n")) {
-		if len(line) == 0 {
-			continue
-		}
-		var record map[string]any
-		if err := json.Unmarshal(line, &record); err != nil {
-			t.Fatalf("diagnostic record is not structured JSON: %v", err)
-		}
-		records = append(records, record)
-	}
-	return records
-}
-
-func (edge *translatedPublicEdge) assertOverLimitUpload(t *testing.T, size int64) {
-	t.Helper()
-	reader, writer := io.Pipe()
-	multipartWriter := multipart.NewWriter(writer)
-	joined := make(chan error, 1)
-	t.Cleanup(func() {
-		_ = reader.Close()
-		_ = writer.Close()
-		select {
-		case <-joined:
-		case <-time.After(5 * time.Second):
-			t.Error("over-limit producer cleanup did not join")
-		}
-	})
-	go func() {
-		part, err := multipartWriter.CreateFormFile("file", "over-limit.bin")
-		if err == nil {
-			_, err = io.CopyN(part, edgeZeroReader{}, size)
-		}
-		if err == nil {
-			err = multipartWriter.Close()
-		}
-		_ = writer.CloseWithError(err)
-		joined <- err
-		close(joined)
-	}()
-	request := enginetest.StreamedRequest(transporttest.Must(http.NewRequestWithContext(edge.ctx, "POST", edge.baseURL+"/v1/files?beta=true", reader)))
-	request.Header.Set("Content-Type", multipartWriter.FormDataContentType())
-	request.Header.Set("X-Api-Key", edge.key)
-	response, err := edge.client.Do(request)
-	_ = reader.Close()
-	if err != nil {
-		t.Fatal("generated real-limit upload failed before application status")
-	}
-	_ = response.Body.Close()
-	select {
-	case <-joined:
-	case <-time.After(5 * time.Second):
-		t.Fatal("over-limit producer did not join")
-	}
-	if response.StatusCode != 413 {
-		t.Fatalf("production file limit status=%d", response.StatusCode)
-	}
-	entries, err := os.ReadDir(filepath.Join(edge.dataDirectory, "files-upload-stage"))
-	if err != nil || len(entries) != 0 {
-		t.Fatal("rejected upload left API staging files")
-	}
-}
-
-type edgeZeroReader struct{}
-
-func (edgeZeroReader) Read(body []byte) (int, error) { clear(body); return len(body), nil }
 
 func (edge *translatedPublicEdge) assertChildVisibility(t *testing.T, f *publicProjectionFixture, historicalMessage, historicalEnd string) {
 	t.Helper()
@@ -581,100 +355,8 @@ func (edge *translatedPublicEdge) assertCachedKeycloak(t *testing.T, f *publicPr
 		developer := newOIDCDeveloper(t, edge.baseURL, path, map[string]string{"federation_rule_id": rule.ID, "organization_id": rule.OrganizationID,
 			"workspace_id": "default", "service_account_id": actor.selector}, filepath.Join(edge.fixture.Directory, "public-ca.crt"))
 		developer.exchange(t)
-		store := developer.store(t, "envoy-"+actor.name)
-		created := developer.create(t, store, "/envoy.md", "one exchanged bearer")
-		oidcAssertMemoryActor(edge.callContext(t), t, f.db, created.VersionID, actor.kind, identity, false)
-		oidcAssertWireActor(t, created.Version.CreatedBy, actor.kind, identity)
-		developer.read(t, store, created.MemoryID)
 		if edge.authExchanges.Load() != before+1 {
-			t.Fatal("the edge did not pass exactly one exchange to Auth for the developer's writes and reads")
+			t.Fatal("the edge did not pass exactly one exchange to Auth")
 		}
-	}
-}
-
-func (edge *translatedPublicEdge) assertCancelledUpload(t *testing.T, f *publicProjectionFixture) {
-	t.Helper()
-	var before int
-	if f.db.QueryRow(`SELECT count(*) FROM files`).Scan(&before) != nil {
-		t.Fatal("upload cancellation baseline unavailable")
-	}
-	ctx, cancel := context.WithTimeout(edge.ctx, 10*time.Second)
-	defer cancel()
-	reader, writer := io.Pipe()
-	multipartWriter := multipart.NewWriter(writer)
-	producer := make(chan struct{})
-	result := make(chan error, 1)
-	requestDone := make(chan struct{})
-	t.Cleanup(func() {
-		cancel()
-		_ = reader.Close()
-		_ = writer.Close()
-		select {
-		case <-producer:
-		case <-time.After(5 * time.Second):
-			t.Error("cancelled upload producer did not join")
-		}
-		select {
-		case <-requestDone:
-		case <-time.After(5 * time.Second):
-			t.Error("cancelled upload request cleanup did not join")
-		}
-	})
-	go func() {
-		defer close(producer)
-		part, err := multipartWriter.CreateFormFile("file", "cancelled.bin")
-		if err == nil {
-			_, err = io.CopyN(part, edgeZeroReader{}, 64*1024)
-		}
-		if err == nil {
-			<-ctx.Done()
-			err = ctx.Err()
-		}
-		_ = writer.CloseWithError(err)
-	}()
-	request := enginetest.StreamedRequest(transporttest.Must(http.NewRequestWithContext(ctx, "POST", edge.baseURL+"/v1/files?beta=true", reader)))
-	request.Header.Set("Content-Type", multipartWriter.FormDataContentType())
-	request.Header.Set("X-Api-Key", edge.key)
-	go func() {
-		response, err := edge.client.Do(request)
-		if response != nil {
-			_ = response.Body.Close()
-		}
-		result <- err
-		close(requestDone)
-	}()
-	publicWait(t, "cancelled upload entered real API staging", func() bool {
-		entries, _ := os.ReadDir(filepath.Join(edge.dataDirectory, "files-upload-stage"))
-		for _, entry := range entries {
-			info, _ := entry.Info()
-			if info != nil && info.Size() > 0 {
-				return true
-			}
-		}
-		return false
-	})
-	cancel()
-	_ = reader.Close()
-	_ = writer.Close()
-	select {
-	case err := <-result:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatal("shorter caller cancellation did not own upload termination")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("cancelled upload request did not join")
-	}
-	select {
-	case <-producer:
-	case <-time.After(5 * time.Second):
-		t.Fatal("cancelled upload producer did not join")
-	}
-	publicWait(t, "cancelled upload releases all API staging", func() bool {
-		entries, err := os.ReadDir(filepath.Join(edge.dataDirectory, "files-upload-stage"))
-		return err == nil && len(entries) == 0
-	})
-	var after int
-	if f.db.QueryRow(`SELECT count(*) FROM files`).Scan(&after) != nil || after != before {
-		t.Fatal("cancelled multipart upload committed a file identity")
 	}
 }

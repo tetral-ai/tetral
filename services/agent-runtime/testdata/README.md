@@ -7,7 +7,7 @@ the other side's tests without running the two together.
 |---|---|---|
 | `current-request-selection.json` | by hand: the truth table both sides implement | Bridge `bridge_api_context_current_request_test.go` |
 | `installed-builtin-policy.json` | by hand | Bridge `content_context_test.go` |
-| `bridge-context/*.json` | Bridge's tests and the integration tests: each is the envelope `LoadContext` returned for one stored state | no reader yet |
+| `bridge-context/*.json` | Bridge's tests: each is the envelope `LoadContext` returned for one stored state | no reader yet |
 
 A vector stays where its writer is. A vector written by hand or by a test
 that is kept stays here with its writer; a vector whose writer is removed is

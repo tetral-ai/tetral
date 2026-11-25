@@ -21,22 +21,6 @@ const RuntimeInputKindInterruptControl = "interrupt_control"
 const RuntimeInputKindToolConfirmation = "tool_confirmation"
 
 const ContentBlockTypeText = "text"
-const ContentBlockTypeImage = "image"
-const ContentBlockTypeDocument = "document"
-
-const ContentSourceTypeFile = "file"
-
-// MaxProviderRequestAttachments bounds the file-backed media references one
-// events request may admit. The front-door check rejects an over-limit request
-// at admission with a 400 invalid_request_error, never a silent later drop.
-// The literal 32 is one shared bound with three copies that must stay equal:
-// this events-admission front door, the provider-request assembly cap in the
-// gateway protocol, and the runtime pending-attachment window. At runtime
-// lowering, transient (tool-produced) and file-backed origins count toward that
-// shared bound together. 32 is narrower than the upstream per-request image
-// allowance of 600 images for this context class (100 for 200k-context models).
-// UPDATE-WITH: services/gateway/packages/protocol/src/bounds.ts.
-const MaxProviderRequestAttachments = 32
 
 const ToolConfirmationResultAllow = "allow"
 const ToolConfirmationResultDeny = "deny"
@@ -61,15 +45,9 @@ func NewRuntimeInputID() string {
 	return id.New(RuntimeInputIDPrefix)
 }
 
-type ContentSource struct {
-	Type   string `json:"type"`
-	FileID string `json:"file_id"`
-}
-
 type ContentBlock struct {
-	Type   string         `json:"type"`
-	Text   string         `json:"text,omitempty"`
-	Source *ContentSource `json:"source,omitempty"`
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
 }
 
 func (b ContentBlock) MarshalJSON() ([]byte, error) {
@@ -79,11 +57,6 @@ func (b ContentBlock) MarshalJSON() ([]byte, error) {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		}{Type: b.Type, Text: b.Text})
-	case ContentBlockTypeImage, ContentBlockTypeDocument:
-		return json.Marshal(struct {
-			Type   string         `json:"type"`
-			Source *ContentSource `json:"source"`
-		}{Type: b.Type, Source: b.Source})
 	default:
 		type contentBlockAlias ContentBlock
 		return json.Marshal(contentBlockAlias(b))

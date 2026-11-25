@@ -33,7 +33,7 @@ func RLSCatalogDrifts(t testing.TB) []CatalogDrift {
 		{"rls_disabled", `ALTER TABLE sessions DISABLE ROW LEVEL SECURITY`},
 		{"force_disabled", `ALTER TABLE sessions NO FORCE ROW LEVEL SECURITY`},
 		{"workspace_expression_broadened", `DROP POLICY workspace_isolation ON sessions; CREATE POLICY workspace_isolation ON sessions USING (true) WITH CHECK (true)`},
-		{"append_only_policy_missing", `DROP POLICY workspace_select ON session_file_attachment_consumptions`},
+		{"append_only_policy_missing", `DROP POLICY workspace_select ON session_message_parts`},
 		{"extra_permissive_policy", `CREATE POLICY accidental_access ON sessions USING (true)`},
 		{"policy_bound_to_the_runtime_role", `DROP POLICY workspace_isolation ON sessions;
 			CREATE POLICY workspace_isolation ON sessions TO ` + driftRuntimeRole + `

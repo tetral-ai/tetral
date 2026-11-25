@@ -8,16 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	enginefiles "github.com/tetral-ai/tetral/internal/files"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -62,27 +59,6 @@ func TestAppendClientEventsPersistsOrderedLedgerEvents(t *testing.T) {
 	})
 }
 
-func TestDecodeAppendRequestAcceptsFileBackedImageAndDocumentBlocks(t *testing.T) {
-	request, err := DecodeAppendRequest([]byte(`{
-		"events": [{
-			"type": "user.message",
-			"content": [
-				{"type":"text","text":"inspect these"},
-				{"type":"image","source":{"type":"file","file_id":"file_image"}},
-				{"type":"document","source":{"type":"file","file_id":"file_document"}}
-			]
-		}]
-	}`))
-	if err != nil {
-		t.Fatalf("DecodeAppendRequest: %v", err)
-	}
-	got, err := json.Marshal(request.Events[0].Content)
-	if err != nil {
-		t.Fatalf("marshal content: %v", err)
-	}
-	assertJSONEqual(t, got, `[{"type":"text","text":"inspect these"},{"type":"image","source":{"type":"file","file_id":"file_image"}},{"type":"document","source":{"type":"file","file_id":"file_document"}}]`)
-}
-
 func TestAppendClientEventsPreservesEmptyTextBlockField(t *testing.T) {
 	runtime, admin := newSessionEventStoreTestDB(t)
 	sessionID := "sesn_event_empty_text"
@@ -122,7 +98,7 @@ func TestDecodeAppendRequestRejectsNonFileMediaSourcesWithUploadFirstMessage(t *
 			if !errors.As(err, &validation) {
 				t.Fatalf("error = %T %v; want ValidationError", err, err)
 			}
-			want := sourceType + " source is not supported; upload the bytes via /v1/files and reference the file_id"
+			want := "content block type must be text"
 			if validation.Message != want {
 				t.Fatalf("message = %q; want %q", validation.Message, want)
 			}
@@ -130,440 +106,18 @@ func TestDecodeAppendRequestRejectsNonFileMediaSourcesWithUploadFirstMessage(t *
 	}
 }
 
-func TestPrepareIncomingEventsEnforcesFileAttachmentLimitAcrossBatch(t *testing.T) {
-	events := make([]IncomingEvent, 0, 2)
-	for eventIndex, count := range []int{16, 17} {
-		content := make([]ContentBlock, 0, count)
-		for blockIndex := 0; blockIndex < count; blockIndex++ {
-			content = append(content, ContentBlock{
-				Type: ContentBlockTypeImage,
-				Source: &ContentSource{
-					Type:   ContentSourceTypeFile,
-					FileID: fmt.Sprintf("file_%d_%d", eventIndex, blockIndex),
-				},
-			})
-		}
-		events = append(events, IncomingEvent{Type: EventTypeUserMessage, Content: content})
-	}
-	_, err := prepareIncomingEvents(AppendRequest{Events: events}, DefaultLimits())
-	var validation *ValidationError
-	if !errors.As(err, &validation) {
-		t.Fatalf("error = %T %v; want ValidationError", err, err)
-	}
-	if validation.Message != "events request exceeds the file attachment limit" {
-		t.Fatalf("message = %q; want file attachment limit", validation.Message)
-	}
-}
-
 func TestPrepareIncomingEventsRejectsMissingFileSourceWithoutPanicking(t *testing.T) {
 	_, err := prepareIncomingEvents(AppendRequest{Events: []IncomingEvent{{
 		Type:    EventTypeUserMessage,
-		Content: []ContentBlock{{Type: ContentBlockTypeImage}},
+		Content: []ContentBlock{{Type: "image"}},
 	}}}, DefaultLimits())
 	var validation *ValidationError
 	if !errors.As(err, &validation) {
 		t.Fatalf("error = %T %v; want ValidationError", err, err)
 	}
-	if validation.Message != "content block source is required" {
-		t.Fatalf("message = %q; want source required", validation.Message)
+	if validation.Message != "content block type must be text" {
+		t.Fatalf("message = %q; want text-only content block type", validation.Message)
 	}
-}
-
-func TestAppendClientEventsValidatesAndPersistsFileBackedBlocksAtomically(t *testing.T) {
-	runtime, admin := newSessionEventStoreTestDB(t)
-	sessionID := "sesn_event_multimodal"
-	seedSessionEventSession(t, admin, workspace.DefaultID, sessionID)
-	blobStore := blob.NewFakeBlobStore()
-	seedSessionEventFile(t, admin, blobStore, workspace.DefaultID, "file_image", "fobj_image", "image.png", "image/png", []byte("png"), 3, nil)
-	seedSessionEventFile(t, admin, blobStore, workspace.DefaultID, "file_document", "fobj_document", "document.pdf", "application/pdf", nil, 1024, int64(2))
-	service := newSessionEventServiceWithFilesForTest(runtime, blobStore)
-
-	result, err := service.AppendClientEvents(context.Background(), workspace.DefaultID, sessionID, "idem_multimodal", AppendRequest{
-		Events: []IncomingEvent{{
-			Type: EventTypeUserMessage,
-			Content: []ContentBlock{
-				{Type: ContentBlockTypeText, Text: "inspect"},
-				{Type: ContentBlockTypeImage, Source: &ContentSource{Type: ContentSourceTypeFile, FileID: "file_image"}},
-				{Type: ContentBlockTypeDocument, Source: &ContentSource{Type: ContentSourceTypeFile, FileID: "file_document"}},
-			},
-		}},
-	})
-	if err != nil {
-		t.Fatalf("AppendClientEvents: %v", err)
-	}
-	if len(result.Data) != 1 {
-		t.Fatalf("events = %d; want 1", len(result.Data))
-	}
-	assertSessionEventLedger(t, admin, sessionID, []storedSessionEvent{{
-		sequence:  1,
-		eventType: EventTypeUserMessage,
-		payload:   `{"content":[{"type":"text","text":"inspect"},{"type":"image","source":{"type":"file","file_id":"file_image"}},{"type":"document","source":{"type":"file","file_id":"file_document"}}]}`,
-	}})
-}
-
-func TestAppendClientEventsRejectsInvalidFileBackedBlocksWithoutSideEffects(t *testing.T) {
-	tests := []struct {
-		name          string
-		blockType     string
-		fileID        string
-		mimeType      string
-		sizeBytes     int64
-		pdfPageCount  any
-		seedWorkspace workspace.ID
-		wantMessage   string
-	}{
-		{
-			name:        "missing",
-			blockType:   ContentBlockTypeImage,
-			fileID:      "file_missing",
-			wantMessage: "file_id is invalid",
-		},
-		{
-			name:          "foreign workspace",
-			blockType:     ContentBlockTypeImage,
-			fileID:        "file_foreign",
-			mimeType:      "image/png",
-			sizeBytes:     1,
-			seedWorkspace: workspace.ID("wksp_foreign_media"),
-			wantMessage:   "file_id is invalid",
-		},
-		{
-			name:        "mime mismatch",
-			blockType:   ContentBlockTypeImage,
-			fileID:      "file_mismatch",
-			mimeType:    "text/plain",
-			sizeBytes:   1,
-			wantMessage: "file type does not match the content block type",
-		},
-		{
-			name:        "image too large",
-			blockType:   ContentBlockTypeImage,
-			fileID:      "file_large_image",
-			mimeType:    "image/png",
-			sizeBytes:   enginefiles.MaxEventImageBytes + 1,
-			wantMessage: "image file exceeds the 10 MB limit",
-		},
-		{
-			name:         "PDF bytes too large",
-			blockType:    ContentBlockTypeDocument,
-			fileID:       "file_large_pdf",
-			mimeType:     "application/pdf",
-			sizeBytes:    enginefiles.MaxEventPDFBytesPerRequest + 1,
-			pdfPageCount: int64(1),
-			wantMessage:  "PDF files exceed the 32 MB per-request limit",
-		},
-		{
-			name:         "PDF pages too large",
-			blockType:    ContentBlockTypeDocument,
-			fileID:       "file_long_pdf",
-			mimeType:     "application/pdf",
-			sizeBytes:    1,
-			pdfPageCount: enginefiles.MaxEventPDFPagesPerRequest + 1,
-			wantMessage:  "PDF files exceed the 600-page per-request limit",
-		},
-		{
-			name:         "unreadable PDF",
-			blockType:    ContentBlockTypeDocument,
-			fileID:       "file_bad_pdf",
-			mimeType:     "application/pdf",
-			sizeBytes:    1,
-			pdfPageCount: int64(-1),
-			wantMessage:  "referenced file is not a readable PDF",
-		},
-	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			runtime, admin := newSessionEventStoreTestDB(t)
-			sessionID := "sesn_invalid_media_" + strings.ReplaceAll(testCase.name, " ", "_")
-			seedSessionEventSession(t, admin, workspace.DefaultID, sessionID)
-			blobStore := blob.NewFakeBlobStore()
-			if testCase.mimeType != "" {
-				seedWorkspace := testCase.seedWorkspace
-				if seedWorkspace == "" {
-					seedWorkspace = workspace.DefaultID
-				} else {
-					seedSessionEventWorkspace(t, admin, seedWorkspace)
-				}
-				seedSessionEventFile(
-					t,
-					admin,
-					blobStore,
-					seedWorkspace,
-					testCase.fileID,
-					"fobj_"+strings.ReplaceAll(testCase.name, " ", "_"),
-					"media.bin",
-					testCase.mimeType,
-					nil,
-					testCase.sizeBytes,
-					testCase.pdfPageCount,
-				)
-			}
-			service := newSessionEventServiceWithFilesForTest(runtime, blobStore)
-			_, err := service.AppendClientEvents(context.Background(), workspace.DefaultID, sessionID, "idem_invalid_media", AppendRequest{
-				Events: []IncomingEvent{{
-					Type: EventTypeUserMessage,
-					Content: []ContentBlock{{
-						Type: testCase.blockType,
-						Source: &ContentSource{
-							Type:   ContentSourceTypeFile,
-							FileID: testCase.fileID,
-						},
-					}},
-				}},
-			})
-			var validation *enginefiles.ValidationError
-			if !errors.As(err, &validation) {
-				t.Fatalf("error = %T %v; want files.ValidationError", err, err)
-			}
-			if validation.Message != testCase.wantMessage {
-				t.Fatalf("message = %q; want %q", validation.Message, testCase.wantMessage)
-			}
-			assertSessionEventLedger(t, admin, sessionID, nil)
-			assertSessionEventIdempotencyRowCount(t, admin, sessionID, 0)
-			if got := len(readSessionEventQueueJobs(t, admin, sessionID)); got != 0 {
-				t.Fatalf("queue jobs = %d; want 0", got)
-			}
-		})
-	}
-}
-
-func TestAppendClientEventsRejectsFileOwnedByAnotherSessionBeforeBirth(t *testing.T) {
-	runtime, admin := newSessionEventStoreTestDB(t)
-	const (
-		sessionA = "sesn_event_attachment_scope_a"
-		sessionB = "sesn_event_attachment_scope_b"
-	)
-	seedSessionEventSession(t, admin, workspace.DefaultID, sessionA)
-	seedSessionEventSession(t, admin, workspace.DefaultID, sessionB)
-	blobStore := blob.NewFakeBlobStore()
-	for _, file := range []struct {
-		id      string
-		object  string
-		session string
-	}{
-		{id: "file_attachment_scope_global", object: "fobj_attachment_scope_global"},
-		{id: "file_attachment_scope_a", object: "fobj_attachment_scope_a", session: sessionA},
-		{id: "file_attachment_scope_b", object: "fobj_attachment_scope_b", session: sessionB},
-	} {
-		seedSessionEventFile(t, admin, blobStore, workspace.DefaultID, file.id, file.object, file.id+".png", "image/png", []byte("image"), 5, nil)
-		if file.session != "" {
-			if _, err := admin.ExecContext(context.Background(), `UPDATE files
-				SET scope_type = 'session', scope_id = $2
-				WHERE workspace_id = $1 AND file_id = $3`, string(workspace.DefaultID), file.session, file.id); err != nil {
-				t.Fatalf("scope file %s: %v", file.id, err)
-			}
-		}
-	}
-	service := newSessionEventServiceWithFilesForTest(runtime, blobStore)
-	appendFile := func(idempotencyKey, fileID string) error {
-		_, err := service.AppendClientEvents(context.Background(), workspace.DefaultID, sessionA, idempotencyKey, AppendRequest{
-			Events: []IncomingEvent{{
-				Type: EventTypeUserMessage,
-				Content: []ContentBlock{{
-					Type:   ContentBlockTypeImage,
-					Source: &ContentSource{Type: ContentSourceTypeFile, FileID: fileID},
-				}},
-			}},
-		})
-		return err
-	}
-
-	err := appendFile("idem_attachment_scope_cross_session", "file_attachment_scope_b")
-	var validation *enginefiles.ValidationError
-	if !errors.As(err, &validation) || validation.Message != "file_id is invalid" {
-		t.Fatalf("cross-Session attachment error = %T %v; want invalid file", err, err)
-	}
-	assertSessionEventLedger(t, admin, sessionA, nil)
-	assertSessionEventIdempotencyRowCount(t, admin, sessionA, 0)
-	if jobs := readSessionEventQueueJobs(t, admin, sessionA); len(jobs) != 0 {
-		t.Fatalf("cross-Session attachment Queue births = %d; want zero", len(jobs))
-	}
-	var inboxRows, consumptions int
-	if err := admin.QueryRowContext(context.Background(), `SELECT
-		(SELECT count(*) FROM session_runtime_inbox WHERE workspace_id = $1 AND session_id = $2),
-		(SELECT count(*) FROM session_file_attachment_consumptions WHERE workspace_id = $1 AND session_id = $2)`,
-		string(workspace.DefaultID), sessionA).Scan(&inboxRows, &consumptions); err != nil {
-		t.Fatalf("read rejected attachment custody: %v", err)
-	}
-	if inboxRows != 0 || consumptions != 0 {
-		t.Fatalf("rejected attachment custody = Inbox:%d consumptions:%d; want zero", inboxRows, consumptions)
-	}
-
-	if err := appendFile("idem_attachment_scope_global", "file_attachment_scope_global"); err != nil {
-		t.Fatalf("append Workspace-global attachment: %v", err)
-	}
-	if err := appendFile("idem_attachment_scope_owner", "file_attachment_scope_a"); err != nil {
-		t.Fatalf("append owning-Session attachment: %v", err)
-	}
-	assertSessionEventIdempotencyRowCount(t, admin, sessionA, 2)
-}
-
-func TestAppendClientEventsLazilyCountsLegacyPDFOnce(t *testing.T) {
-	runtime, admin := newSessionEventStoreTestDB(t)
-	sessionID := "sesn_event_legacy_pdf"
-	seedSessionEventSession(t, admin, workspace.DefaultID, sessionID)
-	blobStore := blob.NewFakeBlobStore()
-	pdf := minimalSessionEventPDF(2)
-	seedSessionEventFile(t, admin, blobStore, workspace.DefaultID, "file_legacy_pdf", "fobj_legacy_pdf", "legacy.pdf", "application/pdf", pdf, int64(len(pdf)), nil)
-	service := newSessionEventServiceWithFilesForTest(runtime, blobStore)
-
-	_, err := service.AppendClientEvents(context.Background(), workspace.DefaultID, sessionID, "idem_legacy_pdf", AppendRequest{
-		Events: []IncomingEvent{{
-			Type: EventTypeUserMessage,
-			Content: []ContentBlock{{
-				Type:   ContentBlockTypeDocument,
-				Source: &ContentSource{Type: ContentSourceTypeFile, FileID: "file_legacy_pdf"},
-			}},
-		}},
-	})
-	if err != nil {
-		t.Fatalf("AppendClientEvents: %v", err)
-	}
-	var pageCount sql.NullInt64
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT pdf_page_count FROM file_objects
-		  WHERE workspace_id=$1 AND object_id='fobj_legacy_pdf'`,
-		string(workspace.DefaultID),
-	).Scan(&pageCount); err != nil {
-		t.Fatalf("read lazy PDF page count: %v", err)
-	}
-	if !pageCount.Valid || pageCount.Int64 != 2 {
-		t.Fatalf("lazy PDF page count = %#v; want 2", pageCount)
-	}
-}
-
-func TestAppendClientEventsCountsSharedLegacyPDFObjectOncePerRequest(t *testing.T) {
-	runtime, admin := newSessionEventStoreTestDB(t)
-	sessionID := "sesn_event_shared_legacy_pdf"
-	seedSessionEventSession(t, admin, workspace.DefaultID, sessionID)
-	baseBlobStore := blob.NewFakeBlobStore()
-	countingStore := &countingGetBlobStore{BlobStore: baseBlobStore}
-	pdf := minimalSessionEventPDF(2)
-	seedSessionEventFile(
-		t,
-		admin,
-		countingStore,
-		workspace.DefaultID,
-		"file_shared_pdf_a",
-		"fobj_shared_pdf",
-		"shared-a.pdf",
-		"application/pdf",
-		pdf,
-		int64(len(pdf)),
-		nil,
-	)
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO files (
-			file_id, workspace_id, object_id, filename, mime_type, downloadable, created_at
-		) VALUES (
-			'file_shared_pdf_b', $1, 'fobj_shared_pdf', 'shared-b.pdf',
-			'application/pdf', false, '2026-01-01T00:00:00Z'
-		)`,
-		string(workspace.DefaultID),
-	); err != nil {
-		t.Fatalf("seed shared PDF alias: %v", err)
-	}
-	service := newSessionEventServiceWithFilesForTest(runtime, countingStore)
-
-	if _, err := service.AppendClientEvents(
-		context.Background(),
-		workspace.DefaultID,
-		sessionID,
-		"idem_shared_legacy_pdf",
-		AppendRequest{Events: []IncomingEvent{{
-			Type: EventTypeUserMessage,
-			Content: []ContentBlock{
-				{
-					Type:   ContentBlockTypeDocument,
-					Source: &ContentSource{Type: ContentSourceTypeFile, FileID: "file_shared_pdf_b"},
-				},
-				{
-					Type:   ContentBlockTypeDocument,
-					Source: &ContentSource{Type: ContentSourceTypeFile, FileID: "file_shared_pdf_a"},
-				},
-			},
-		}}},
-	); err != nil {
-		t.Fatalf("AppendClientEvents: %v", err)
-	}
-	if countingStore.getCalls != 1 {
-		t.Fatalf("shared PDF BlobStore.Get calls = %d; want 1", countingStore.getCalls)
-	}
-}
-
-func TestRejectedLegacyPDFReferencePersistsUnreadableSentinelOnce(t *testing.T) {
-	runtime, admin := newSessionEventStoreTestDB(t)
-	sessionID := "sesn_event_unreadable_legacy_pdf"
-	seedSessionEventSession(t, admin, workspace.DefaultID, sessionID)
-	baseBlobStore := blob.NewFakeBlobStore()
-	countingStore := &countingGetBlobStore{BlobStore: baseBlobStore}
-	body := []byte("not a PDF")
-	seedSessionEventFile(
-		t,
-		admin,
-		countingStore,
-		workspace.DefaultID,
-		"file_unreadable_legacy_pdf",
-		"fobj_unreadable_legacy_pdf",
-		"unreadable.pdf",
-		"application/pdf",
-		body,
-		int64(len(body)),
-		nil,
-	)
-	service := newSessionEventServiceWithFilesForTest(runtime, countingStore)
-	request := AppendRequest{Events: []IncomingEvent{{
-		Type: EventTypeUserMessage,
-		Content: []ContentBlock{{
-			Type: ContentBlockTypeDocument,
-			Source: &ContentSource{
-				Type:   ContentSourceTypeFile,
-				FileID: "file_unreadable_legacy_pdf",
-			},
-		}},
-	}}}
-
-	for attempt := 1; attempt <= 2; attempt++ {
-		_, err := service.AppendClientEvents(
-			context.Background(),
-			workspace.DefaultID,
-			sessionID,
-			fmt.Sprintf("idem_unreadable_legacy_pdf_%d", attempt),
-			request,
-		)
-		var validation *enginefiles.ValidationError
-		if !errors.As(err, &validation) {
-			t.Fatalf("attempt %d error = %T %v; want files.ValidationError", attempt, err, err)
-		}
-		if validation.Message != "referenced file is not a readable PDF" {
-			t.Fatalf("attempt %d message = %q; want unreadable PDF", attempt, validation.Message)
-		}
-	}
-	if countingStore.getCalls != 1 {
-		t.Fatalf("unreadable PDF BlobStore.Get calls = %d; want 1", countingStore.getCalls)
-	}
-	var pageCount sql.NullInt64
-	if err := admin.QueryRowContext(context.Background(), `SELECT pdf_page_count
-		FROM file_objects
-		WHERE workspace_id=$1 AND object_id='fobj_unreadable_legacy_pdf'`,
-		string(workspace.DefaultID),
-	).Scan(&pageCount); err != nil {
-		t.Fatalf("read unreadable PDF sentinel: %v", err)
-	}
-	if !pageCount.Valid || pageCount.Int64 != -1 {
-		t.Fatalf("unreadable PDF page count = %#v; want -1", pageCount)
-	}
-	assertSessionEventLedger(t, admin, sessionID, nil)
-}
-
-type countingGetBlobStore struct {
-	blob.BlobStore
-	getCalls int
-}
-
-func (s *countingGetBlobStore) Get(ctx context.Context, key string) (io.ReadCloser, error) {
-	s.getCalls++
-	return s.BlobStore.Get(ctx, key)
 }
 
 func TestAppendClientEventsAppendsUnboundedPendingEventsWithoutQuota(t *testing.T) {
@@ -1822,13 +1376,6 @@ func newSessionEventServiceForTest(db *sql.DB, options ...Option) *Service {
 	return NewService(store, options...)
 }
 
-func newSessionEventServiceWithFilesForTest(db *sql.DB, blobStore blob.BlobStore, options ...Option) *Service {
-	client := dbconnect.NewClientForTesting(db)
-	fileStore := enginefiles.NewPostgreSQLStore(client, blobStore)
-	store := NewPostgreSQLStore(client, WithFileAttachmentValidator(fileStore))
-	return NewService(store, options...)
-}
-
 func messageAppendRequest(text string) AppendRequest {
 	return AppendRequest{Events: []IncomingEvent{{Type: EventTypeUserMessage, Content: []TextContentBlock{{Type: ContentBlockTypeText, Text: text}}}}}
 }
@@ -2233,83 +1780,6 @@ func seedSessionEventSession(t *testing.T, db *sql.DB, workspaceID workspace.ID,
 		string(workspaceID), sessionID); err != nil {
 		t.Fatalf("seed runtime status: %v", err)
 	}
-}
-
-func seedSessionEventWorkspace(t *testing.T, db *sql.DB, workspaceID workspace.ID) {
-	t.Helper()
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO workspaces (id, type, name, created_at)
-		 VALUES ($1, 'workspace', $1, '2026-01-01T00:00:00Z')
-		 ON CONFLICT (id) DO NOTHING`,
-		string(workspaceID),
-	); err != nil {
-		t.Fatalf("seed media workspace: %v", err)
-	}
-}
-
-func seedSessionEventFile(
-	t *testing.T,
-	db *sql.DB,
-	blobStore blob.BlobStore,
-	workspaceID workspace.ID,
-	fileID string,
-	objectID string,
-	filename string,
-	mimeType string,
-	body []byte,
-	sizeBytes int64,
-	pdfPageCount any,
-) {
-	t.Helper()
-	blobKey := "files/" + string(workspaceID) + "/" + objectID
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO file_objects (
-			object_id, workspace_id, blob_key, size_bytes, sha256, pdf_page_count, created_at
-		) VALUES ($1, $2, $3, $4, 'sha', $5, '2026-01-01T00:00:00Z')`,
-		objectID, string(workspaceID), blobKey, sizeBytes, pdfPageCount,
-	); err != nil {
-		t.Fatalf("seed media file object: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO files (
-			file_id, workspace_id, object_id, filename, mime_type, downloadable, created_at
-		) VALUES ($1, $2, $3, $4, $5, false, '2026-01-01T00:00:00Z')`,
-		fileID, string(workspaceID), objectID, filename, mimeType,
-	); err != nil {
-		t.Fatalf("seed media file identity: %v", err)
-	}
-	if body != nil {
-		if err := blobStore.Put(context.Background(), blobKey, bytes.NewReader(body), int64(len(body))); err != nil {
-			t.Fatalf("seed media blob: %v", err)
-		}
-	}
-}
-
-func minimalSessionEventPDF(pageCount int) []byte {
-	var body strings.Builder
-	body.WriteString("%PDF-1.4\n")
-	offsets := make([]int, 3+pageCount)
-	writeObject := func(number int, value string) {
-		offsets[number] = body.Len()
-		fmt.Fprintf(&body, "%d 0 obj\n%s\nendobj\n", number, value)
-	}
-	writeObject(1, "<< /Type /Catalog /Pages 2 0 R >>")
-	kids := make([]string, 0, pageCount)
-	for index := 0; index < pageCount; index++ {
-		kids = append(kids, fmt.Sprintf("%d 0 R", 3+index))
-	}
-	writeObject(2, fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), pageCount))
-	for index := 0; index < pageCount; index++ {
-		writeObject(3+index, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")
-	}
-	xrefOffset := body.Len()
-	fmt.Fprintf(&body, "xref\n0 %d\n", len(offsets))
-	body.WriteString("0000000000 65535 f \n")
-	for number := 1; number < len(offsets); number++ {
-		fmt.Fprintf(&body, "%010d 00000 n \n", offsets[number])
-	}
-	fmt.Fprintf(&body, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets), xrefOffset)
-	return []byte(body.String())
 }
 
 func seedSessionEventThread(t *testing.T, db *sql.DB, workspaceID workspace.ID, sessionID string, threadID string, role string, visibility string, archived bool) {

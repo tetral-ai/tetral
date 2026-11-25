@@ -30,7 +30,7 @@ const routes = [
 ] as const;
 type Route = (typeof routes)[number];
 
-const systemMarkers = ["TETRAL_BOUND_BASE", "TETRAL_BOUND_AGENT", "TETRAL_BOUND_MEMORY", "TETRAL_BOUND_SKILL"] as const;
+const systemMarkers = ["TETRAL_BOUND_BASE", "TETRAL_BOUND_AGENT", "TETRAL_BOUND_TOOL_GUIDANCE", "TETRAL_BOUND_APPROVAL_REVIEWER_POLICY"] as const;
 const contentMarkers = ["TETRAL_BOUND_FIRST", "TETRAL_BOUND_TOOL_HEAD", "TETRAL_BOUND_TOOL_TAIL", "TETRAL_BOUND_LAST"] as const;
 
 describe("Gateway request bound", () => {
@@ -94,8 +94,8 @@ function boundedRequest(route: Route, encodedBytes: number): ProviderRequest {
       system: [
         [SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, systemMarkers[0]],
         [SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT, systemMarkers[1]],
-        [SystemSegmentKind.SYSTEM_SEGMENT_KIND_MEMORY, systemMarkers[2]],
-        [SystemSegmentKind.SYSTEM_SEGMENT_KIND_SKILL, systemMarkers[3]],
+        [SystemSegmentKind.SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE, systemMarkers[2]],
+        [SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY, systemMarkers[3]],
       ].map(([kind, text]) => ({ kind: kind as SystemSegmentKind, cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE, text: text as string })),
       context: [...fixed, ...items, user(`${contentMarkers[3]} end`)],
     });

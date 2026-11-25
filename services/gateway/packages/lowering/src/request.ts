@@ -440,28 +440,17 @@ function sameAttachmentMetadata(left: ProviderRequestAttachment, right: Provider
 }
 
 function sameAttachmentOrigin(left: ProviderRequestAttachment, right: ProviderRequestAttachment): boolean {
-  if (left.transient !== undefined || right.transient !== undefined) {
-    return left.transient !== undefined &&
-      right.transient !== undefined &&
-      left.fileBacked === undefined &&
-      right.fileBacked === undefined &&
-      left.transient.attachmentRef === right.transient.attachmentRef &&
-      left.transient.sourcePath === right.transient.sourcePath &&
-      left.transient.pageRange === right.transient.pageRange &&
-      left.transient.detail === right.transient.detail;
-  }
-  return left.fileBacked !== undefined &&
-    right.fileBacked !== undefined &&
-    left.fileBacked.sourceEventId === right.fileBacked.sourceEventId &&
-    left.fileBacked.fileId === right.fileBacked.fileId;
+  return left.transient !== undefined &&
+    right.transient !== undefined &&
+    left.transient.attachmentRef === right.transient.attachmentRef &&
+    left.transient.sourcePath === right.transient.sourcePath &&
+    left.transient.pageRange === right.transient.pageRange &&
+    left.transient.detail === right.transient.detail;
 }
 
 function attachmentOriginKey(attachment: ProviderRequestAttachment): string {
-  if (attachment.transient !== undefined && attachment.fileBacked === undefined) {
+  if (attachment.transient !== undefined) {
     return JSON.stringify(["transient", attachment.transient.attachmentRef]);
-  }
-  if (attachment.fileBacked !== undefined && attachment.transient === undefined) {
-    return JSON.stringify(["file", attachment.fileBacked.sourceEventId, attachment.fileBacked.fileId]);
   }
   throw invalidAttachmentResolution();
 }
@@ -472,7 +461,7 @@ function mediaSupported(mime: string, support: ProviderRules["supportedMedia"]):
 
 function unsupportedMediaPlaceholder(attachment: ProviderRequestAttachment, rules: ProviderRules): LoweredTextPart {
   const source = attachment.transient === undefined
-    ? attachment.fileBacked?.fileId ?? "unknown"
+    ? "unknown"
     : attachment.transient.sourcePath.length === 0
       ? attachment.transient.attachmentRef
       : attachment.transient.sourcePath;

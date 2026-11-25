@@ -46,7 +46,6 @@ type AgentConfig struct {
 	Description  *string      `json:"description"`
 	Tools        RawArray     `json:"tools"`
 	MCPServers   RawArray     `json:"mcp_servers"`
-	Skills       RawArray     `json:"skills"`
 	Metadata     StringMap    `json:"metadata"`
 }
 
@@ -59,9 +58,6 @@ func (config AgentConfig) Normalize() AgentConfig {
 	}
 	if config.MCPServers == nil {
 		config.MCPServers = RawArray{}
-	}
-	if config.Skills == nil {
-		config.Skills = RawArray{}
 	}
 	if config.Metadata == nil {
 		config.Metadata = StringMap{}
@@ -88,7 +84,6 @@ func (config *AgentConfig) UnmarshalJSON(data []byte) error {
 		Description:  decoded.Description,
 		Tools:        decoded.Tools,
 		MCPServers:   decoded.MCPServers,
-		Skills:       decoded.Skills,
 		Metadata:     decoded.Metadata,
 	}.Normalize()
 	return nil
@@ -129,7 +124,6 @@ func (value Agent) MarshalJSON() ([]byte, error) {
 		Description  *string          `json:"description"`
 		Tools        RawArray         `json:"tools"`
 		MCPServers   RawArray         `json:"mcp_servers"`
-		Skills       RawArray         `json:"skills"`
 		Metadata     StringMap        `json:"metadata"`
 		Multiagent   *json.RawMessage `json:"multiagent"`
 		CreatedAt    time.Time        `json:"created_at"`
@@ -146,7 +140,6 @@ func (value Agent) MarshalJSON() ([]byte, error) {
 		Description:  config.Description,
 		Tools:        tools,
 		MCPServers:   config.MCPServers,
-		Skills:       config.Skills,
 		Metadata:     config.Metadata,
 		Multiagent:   value.Multiagent,
 		CreatedAt:    value.CreatedAt,

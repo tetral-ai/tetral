@@ -1,10 +1,1 @@
-[
-  {
-    "path": "services/agent-runtime/testdata/bridge-context/attachment-consumed.json",
-    "test": "TestPostgreSQLJobRunnerDeliversProducerQueuedMessageInput"
-  },
-  {
-    "path": "services/agent-runtime/testdata/bridge-context/attachment-only-input.json",
-    "test": "TestPostgreSQLJobRunnerDeliversProducerQueuedMessageInput"
-  }
-]
+[]

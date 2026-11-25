@@ -152,7 +152,7 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		d.request(t, http.MethodDelete, path+"?beta=true", nil)
 	})
 
-	t.Run("a Session with its files, resources, events and threads", func(t *testing.T) {
+	t.Run("a Session with its events and threads", func(t *testing.T) {
 		environment, agent := environmentAndAgent(t)
 		path := "/v1/sessions/" + id(t, session(t, environment, agent, nil))
 		get(t, path+"?beta=true")
@@ -161,28 +161,6 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		}
 		first(t, "/v1/sessions?beta=true&limit=1")
 
-		file := id(t, d.form(t, "/v1/files?beta=true", formPart{"file", "surface.csv", "text/csv", "city,revenue\nSF,42\n"}))
-		get(t, "/v1/files/"+file+"?beta=true")
-		second := id(t, d.form(t, "/v1/files?beta=true", formPart{"file", "surface-page.csv", "text/csv", "city,revenue\nNYC,7\n"}))
-		listed := map[string]int{}
-		for page := ""; ; {
-			one := get(t, "/v1/files?beta=true&limit=1"+page)
-			for _, entry := range one["data"].([]any) {
-				listed[id(t, entry.(map[string]any))]++
-			}
-			next, more := one["next_page"].(string)
-			if !more {
-				break
-			}
-			page = "&page=" + url.QueryEscape(next)
-		}
-		if listed[file] != 1 || listed[second] != 1 {
-			t.Fatalf("paging the files one by one lists %v; want each uploaded file once", listed)
-		}
-		resource := path + "/resources/" + id(t, post(t, path+"/resources?beta=true", map[string]any{"type": "file", "file_id": file, "mount_path": "/uploads/surface.csv"})) + "?beta=true"
-		get(t, resource)
-		first(t, path+"/resources?beta=true&limit=1")
-		d.request(t, http.MethodDelete, resource, nil)
 		post(t, path+"/archive?beta=true", nil)
 		if deleted := d.object(t, http.MethodDelete, path+"?beta=true", nil); deleted["type"] != "session_deleted" {
 			t.Fatalf("deleted Session = %v", deleted)
@@ -200,78 +178,6 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		d.open(t, "session", spoken, nil, "")
 		d.open(t, "thread", spoken, nil, thread)
 		publicWait(t, "both streams end once idle", func() bool { return d.snapshot(t, "session").Ended && d.snapshot(t, "thread").Ended })
-	})
-
-	t.Run("a Skill and its versions", func(t *testing.T) {
-		manifest := func(body string) formPart {
-			return formPart{"files[]", "surface/SKILL.md", "text/markdown",
-				"---\nname: surface-skill\ndescription: Skill of the public surface test.\n---\n\n# Surface Skill\n\n" + body + "\n"}
-		}
-		skill := d.form(t, "/v1/skills?beta=true", formPart{name: "display_name", content: "surface skill"}, manifest("First version."))
-		path := "/v1/skills/" + id(t, skill)
-		get(t, path+"?beta=true")
-		first(t, "/v1/skills?beta=true&limit=1")
-		version := id(t, d.form(t, path+"/versions?beta=true", manifest("Second version.")))
-		get(t, path+"/versions/"+version+"?beta=true")
-		first(t, path+"/versions?beta=true&limit=1")
-		if latest := get(t, path+"/versions/latest?beta=true"); latest["id"] != version {
-			t.Fatalf("latest version = %v; want %s", latest["id"], version)
-		}
-		d.request(t, http.MethodDelete, path+"/versions/"+version+"?beta=true", nil)
-		original, _ := skill["latest_version_id"].(string)
-		if after := get(t, path+"?beta=true"); original == "" || after["latest_version_id"] != original {
-			t.Fatalf("after its second version's deletion the Skill's latest is %v; want its first, %q", after["latest_version_id"], original)
-		}
-		invalid(t, http.MethodDelete, path+"/versions/"+original+"?beta=true", nil, false, "last version")
-		if deleted := d.object(t, http.MethodDelete, path+"?beta=true", nil); deleted["type"] != "skill_deleted" {
-			t.Fatalf("deleted Skill = %v", deleted)
-		}
-		d.refusal(t, http.MethodGet, path+"/versions/"+original+"?beta=true", nil, false, http.StatusNotFound)
-	})
-
-	t.Run("a memory store, its memories and their versions", func(t *testing.T) {
-		store := "/v1/memory_stores/" + id(t, post(t, "/v1/memory_stores?beta=true", map[string]any{"name": "surface memory", "description": "Surface memory store",
-			"metadata": map[string]any{"purpose": "surface"}}))
-		get(t, store+"?beta=true")
-		if updated := post(t, store+"?beta=true", map[string]any{"description": "Updated surface store"}); updated["description"] != "Updated surface store" {
-			t.Fatalf("updated store = %v", updated)
-		}
-		first(t, "/v1/memory_stores?beta=true&limit=1")
-		memory := post(t, store+"/memories?beta=true&view=full", map[string]any{"path": "/notes/surface.md", "content": "hello memory"})
-		one := store + "/memories/" + id(t, memory) + "?beta=true"
-		get(t, one)
-		updated := post(t, one+"&view=full", map[string]any{"content": "updated memory"})
-		first(t, store+"/memories?beta=true&limit=1")
-		versions, _ := get(t, store+"/memory_versions?beta=true&limit=100&memory_id="+id(t, memory))["data"].([]any)
-		var head, earlier string
-		for _, version := range versions {
-			if versionID := id(t, version.(map[string]any)); versionID == updated["memory_version_id"] {
-				head = versionID
-			} else {
-				earlier = versionID
-			}
-		}
-		if len(versions) != 2 || head == "" || earlier == "" {
-			t.Fatalf("the memory lists versions %v; want its head %v and one earlier", versions, updated["memory_version_id"])
-		}
-		get(t, store+"/memory_versions/"+earlier+"?beta=true")
-		redacted := post(t, store+"/memory_versions/"+earlier+"/redact?beta=true", nil)
-		for _, field := range []string{"content", "content_sha256", "content_size_bytes", "path"} {
-			if value, present := redacted[field]; !present || value != nil {
-				t.Fatalf("redacted version = %v; want %s null", redacted, field)
-			}
-		}
-		invalid(t, http.MethodPost, store+"/memory_versions/"+head+"/redact?beta=true", nil, false, "cannot redact current live memory head")
-
-		invalid(t, http.MethodPost, store+"/memories?beta=true&view=full", map[string]any{"path": "/null-create.md", "content": nil}, true, "")
-		if empty := post(t, store+"/memories?beta=true&view=full", map[string]any{"path": "/empty-create.md", "content": ""}); empty["content"] != "" || empty["content_size_bytes"] != float64(0) {
-			t.Fatalf("memory created with empty content = %v", empty)
-		}
-		invalid(t, http.MethodPost, one, map[string]any{"content": nil}, true, "")
-		invalid(t, http.MethodPost, one, map[string]any{"path": nil}, true, "")
-		if unchanged := post(t, one+"&view=full", map[string]any{}); unchanged["content"] != "updated memory" || unchanged["path"] != "/notes/surface.md" {
-			t.Fatalf("memory after an update that names no field = %v; want its content and path unchanged", unchanged)
-		}
 	})
 
 	t.Run("an Environment from creation to deletion", func(t *testing.T) {

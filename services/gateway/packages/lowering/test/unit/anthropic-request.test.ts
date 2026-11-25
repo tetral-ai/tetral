@@ -234,8 +234,6 @@ describe("anthropic request lowering", () => {
       resolvedAttachment({ transient: transientOrigin("att_image"), mime: "image/png", filename: "image.png", data: new Uint8Array([1, 2]) }),
       resolvedAttachment({ transient: transientOrigin("att_pdf"), mime: "application/pdf", filename: "report.pdf", data: new Uint8Array([3, 4]) }),
       resolvedAttachment({
-        transient: undefined,
-        fileBacked: { sourceEventId: "sevt_text", fileId: "file_text" },
         mime: "text/plain",
         filename: "notes.txt",
         data: new TextEncoder().encode("hello"),
@@ -255,71 +253,12 @@ describe("anthropic request lowering", () => {
     expect(JSON.stringify(lowered)).not.toContain("ERROR: cannot read attachment");
   });
 
-  test("attachment lowering matches resolved bytes by origin identity", () => {
-    const transient = resolvedAttachment({
-      transient: transientOrigin("shared"),
-      mime: "image/png",
-      filename: "image.png",
-      data: new Uint8Array([1]),
-    });
-    const fileBacked: ResolvedProviderRequestAttachment = {
-      transient: undefined,
-      fileBacked: { sourceEventId: "sevt_user_1", fileId: "shared" },
-      mime: "application/pdf",
-      filename: "report.pdf",
-      data: new Uint8Array([2]),
-    };
-
-    const lowered = lowerAnthropicRequest(
-      anthropicRequest({ attachments: [transient, fileBacked] }),
-      { resolvedAttachments: [fileBacked, transient] },
-    );
-
-    expect(lowered.messages.at(-1)).toMatchObject({
-      role: "user",
-      content: [
-        { type: "image", image: new Uint8Array([1]), mediaType: "image/png" },
-        { type: "file", data: new Uint8Array([2]), filename: "report.pdf", mediaType: "application/pdf" },
-      ],
-    });
-  });
-
-  test("file attachment origin matching is collision-free for delimiter-bearing ids", () => {
-    const first: ResolvedProviderRequestAttachment = {
-      transient: undefined,
-      fileBacked: { sourceEventId: "sevt:a", fileId: "file" },
-      mime: "application/pdf",
-      filename: "first.pdf",
-      data: new Uint8Array([1]),
-    };
-    const second: ResolvedProviderRequestAttachment = {
-      transient: undefined,
-      fileBacked: { sourceEventId: "sevt", fileId: "a:file" },
-      mime: "application/pdf",
-      filename: "second.pdf",
-      data: new Uint8Array([2]),
-    };
-
-    const lowered = lowerAnthropicRequest(
-      anthropicRequest({ attachments: [first, second] }),
-      { resolvedAttachments: [second, first] },
-    );
-
-    expect(lowered.messages.at(-1)).toMatchObject({
-      role: "user",
-      content: [
-        { type: "file", data: new Uint8Array([1]), filename: "first.pdf" },
-        { type: "file", data: new Uint8Array([2]), filename: "second.pdf" },
-      ],
-    });
-  });
-
   test("anthropic-cache-placement places cache control at message level on first system and last non-system messages", () => {
     const lowered = lowerAnthropicRequest(anthropicRequest({
       system: [
         { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, text: "stable one", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
         { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT, text: "stable two", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_SESSION },
-        { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_SKILL, text: "stable three", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
+        { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE, text: "stable three", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
       ],
       context: [
         textMessage("first"),
@@ -543,7 +482,6 @@ describe("anthropic request lowering", () => {
             pageRange: "",
             detail: "auto",
           },
-          fileBacked: undefined,
           mime: "image/png",
           filename: "image.png",
         }],
@@ -624,7 +562,6 @@ function resolvedAttachment(
 ): ResolvedProviderRequestAttachment {
   return {
     transient: transientOrigin("att_1"),
-    fileBacked: undefined,
     mime: "image/png",
     filename: "image.png",
     data: new Uint8Array([1, 2, 3]),

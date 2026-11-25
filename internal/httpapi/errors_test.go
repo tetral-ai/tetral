@@ -10,8 +10,6 @@ import (
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/memory"
-	"github.com/tetral-ai/tetral/internal/skill"
 	"github.com/tetral-ai/tetral/internal/vault"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -118,31 +116,6 @@ func TestWriteErrorNonMemoryEnvelopeByteShape(t *testing.T) {
 	}
 }
 
-func TestWriteErrorMemoryPathConflictUsesSDKErrorType(t *testing.T) {
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
-
-	writeError(recorder, request, &memory.PathConflictError{
-		Message:             "memory path already exists",
-		ConflictingMemoryID: "mem_conflict",
-		ConflictingPath:     "/notes/a.md",
-	})
-
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("status = %d; want 409", recorder.Code)
-	}
-	var response errorResponse
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("invalid JSON: %v", err)
-	}
-	if response.Error.Type != "invalid_request_error" {
-		t.Fatalf("error type = %q; want invalid_request_error", response.Error.Type)
-	}
-	if strings.Contains(recorder.Body.String(), "conflicting_memory_id") || strings.Contains(recorder.Body.String(), "conflicting_path") {
-		t.Fatalf("memory conflict envelope leaked non-SDK fields: %s", recorder.Body.String())
-	}
-}
-
 func TestWriteErrorUnknown(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -177,7 +150,7 @@ func TestWriteErrorDiagnosticErrorStaysInternal(t *testing.T) {
 		Provider:  dbconnect.ProviderPlainDSN,
 		Phase:     dbconnect.PhaseRuntimeQuery,
 		Kind:      dbconnect.KindEndpointUnreachable,
-		Operation: "memory.transaction",
+		Operation: "vault.transaction",
 		Descriptor: dbconnect.Descriptor{
 			Host:     "private-db.internal",
 			Database: "tenant_database",
@@ -201,7 +174,7 @@ func TestWriteErrorDiagnosticErrorStaysInternal(t *testing.T) {
 		"plain_dsn",
 		"runtime_query",
 		"endpoint_unreachable",
-		"memory.transaction",
+		"vault.transaction",
 		"private-db.internal",
 		"tenant_database",
 		"sentinel-private-dsn",
@@ -210,70 +183,6 @@ func TestWriteErrorDiagnosticErrorStaysInternal(t *testing.T) {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("diagnostic response leaked %q in body %q", forbidden, body)
 		}
-	}
-}
-
-func TestWriteErrorWrappedDiagnosticErrorsStayInternal(t *testing.T) {
-	privateDSNSentinel := strings.Join([]string{"postgres://user", "sentinel-private-dsn", "private-db.internal/tetral"}, ":")
-	diagnostic := &dbconnect.DiagnosticError{
-		Provider:  dbconnect.ProviderPlainDSN,
-		Phase:     dbconnect.PhaseRuntimeQuery,
-		Kind:      dbconnect.KindEndpointUnreachable,
-		Operation: "memory.transaction",
-		Descriptor: dbconnect.Descriptor{
-			Host:     "private-db.internal",
-			Database: "tenant_database",
-		},
-		Message: privateDSNSentinel,
-		Cause:   errors.New("bind token credential leaked from driver"),
-	}
-	cases := []struct {
-		name string
-		err  error
-	}{
-		{
-			name: "memory",
-			err:  &memory.InternalError{Message: "memory operation failed", Cause: diagnostic},
-		},
-		{
-			name: "skill",
-			err:  &skill.InternalError{Message: "skill operation failed", Cause: diagnostic},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodGet, "/", nil)
-
-			writeError(recorder, request, tc.err)
-
-			if recorder.Code != http.StatusInternalServerError {
-				t.Fatalf("expected 500, got %d", recorder.Code)
-			}
-			body := recorder.Body.String()
-			var response errorResponse
-			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-				t.Fatalf("invalid JSON: %v", err)
-			}
-			if response.Error.Type != "api_error" || response.Error.Message != "internal error" {
-				t.Fatalf("diagnostic response = %+v; want api_error/internal error", response.Error)
-			}
-			for _, forbidden := range []string{
-				"plain_dsn",
-				"runtime_query",
-				"endpoint_unreachable",
-				"memory.transaction",
-				"private-db.internal",
-				"tenant_database",
-				"sentinel-private-dsn",
-				"bind token credential",
-				"operation failed",
-			} {
-				if strings.Contains(body, forbidden) {
-					t.Fatalf("wrapped diagnostic response leaked %q in body %q", forbidden, body)
-				}
-			}
-		})
 	}
 }
 
@@ -336,82 +245,6 @@ func TestWriteErrorSessionEventRequestTooLarge(t *testing.T) {
 	}
 	if response.Error.Type != "invalid_request_error" {
 		t.Errorf("expected error type invalid_request_error, got %s", response.Error.Type)
-	}
-}
-
-func TestWriteErrorMemoryRetainedPayloadRequestTooLarge(t *testing.T) {
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
-
-	writeError(recorder, request, &memory.RequestTooLargeError{Message: "memory retained payload quota exceeded"})
-
-	if recorder.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("expected 413, got %d", recorder.Code)
-	}
-
-	var response errorResponse
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("invalid JSON: %v", err)
-	}
-	if response.Error.Type != "request_too_large" {
-		t.Errorf("expected error type request_too_large, got %s", response.Error.Type)
-	}
-	if response.Error.Message != "memory retained payload quota exceeded" {
-		t.Errorf("expected retained payload message, got %s", response.Error.Message)
-	}
-}
-
-func TestWriteErrorSkillQuotaErrorsMapByKind(t *testing.T) {
-	tests := []struct {
-		name        string
-		err         error
-		wantStatus  int
-		wantType    string
-		wantMessage string
-	}{
-		{
-			name:        "count quota",
-			err:         &skill.QuotaError{Kind: skill.QuotaKindCount, Message: "skill count quota exceeded"},
-			wantStatus:  http.StatusBadRequest,
-			wantType:    "invalid_request_error",
-			wantMessage: "skill count quota exceeded",
-		},
-		{
-			name:        "retained byte quota",
-			err:         &skill.QuotaError{Kind: skill.QuotaKindRetainedBytes, Message: "skill retained bytes quota exceeded"},
-			wantStatus:  http.StatusRequestEntityTooLarge,
-			wantType:    "request_too_large",
-			wantMessage: "skill retained bytes quota exceeded",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodGet, "/", nil)
-			request = request.WithContext(context.WithValue(request.Context(), requestIDKey, "req_skill_quota"))
-
-			writeError(recorder, request, tt.err)
-
-			if recorder.Code != tt.wantStatus {
-				t.Fatalf("status = %d; want %d (body=%q)", recorder.Code, tt.wantStatus, recorder.Body.String())
-			}
-			var response errorResponse
-			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-				t.Fatalf("invalid JSON: %v", err)
-			}
-			if response.Type != "error" {
-				t.Errorf("response type = %q; want error", response.Type)
-			}
-			if response.Error.Type != tt.wantType {
-				t.Errorf("error type = %q; want %q", response.Error.Type, tt.wantType)
-			}
-			if response.Error.Message != tt.wantMessage {
-				t.Errorf("error message = %q; want %q", response.Error.Message, tt.wantMessage)
-			}
-			if response.RequestID != "req_skill_quota" {
-				t.Errorf("request_id = %q; want req_skill_quota", response.RequestID)
-			}
-		})
 	}
 }
 

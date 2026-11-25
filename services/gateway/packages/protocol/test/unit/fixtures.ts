@@ -62,7 +62,6 @@ export function validProviderRequest(overrides: Partial<ProviderRequest> = {}): 
           pageRange: "",
           detail: "auto",
         },
-        fileBacked: undefined,
         mime: "image/png",
         filename: "image.png",
       },

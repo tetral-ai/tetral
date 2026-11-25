@@ -10,9 +10,9 @@
 //     VerifySchema, PostgreSQLSchemaAdvisoryLockID).
 //   - PostgreSQL connection opening from the runtime DSN
 //     (OpenPostgreSQLDatabase, OpenPostgreSQLDatabaseFromEnv).
-//   - Workspace-scoped transaction entry and the row-family advisory locks
-//     (WithWorkspaceTx, the AcquireWorkspace*/AcquireMemoryStore* helpers,
-//     MemoryStoreMutationAdvisoryLockKey, SessionRuntimeMutationAdvisoryLockResource).
+//   - Workspace-scoped transaction entry and the Session runtime mutation
+//     advisory lock (WithWorkspaceTx, AcquireSessionRuntimeMutationLock,
+//     SessionRuntimeMutationAdvisoryLockResource).
 //   - The row-level-security workspace-isolation policies applied with the
 //     table DDL.
 //

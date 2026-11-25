@@ -58,15 +58,7 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	scope, _ := seedAwaitExecutionNotificationFixture(t, store, admin, "retiredreceipts")
 	podUID := scope.GetBinding().GetTargetPodUid()
-	sessionfixture.SeedBridgeAPIWritableMemoryStore(t, admin, "default", scope.GetSessionId(), "memory_retired_receipts")
-	memoryRequest := durableMemoryRequestForTest(t, admin, scope, "evt_retired_memory", `{"action":"create","path":"notes/replay.md","content":"original"}`)
 	client := processRegistryRPC(t, dbconnect.NewClientForTesting(runtime), podUID)
-	memoryFirst, err := client.RunMemory(context.Background(), memoryRequest)
-	if err != nil || memoryFirst.GetCommitted() == nil {
-		t.Fatalf("memory admission=%v/%v", memoryFirst, err)
-	}
-	memoryBytes := memoryFirst.GetCommitted().GetResultJson()
-	newMemory := durableMemoryRequestForTest(t, admin, scope, "evt_retired_memory_unseen", `{"action":"create","path":"notes/unseen.md","content":"forbidden"}`)
 	repairRequest := &bridgev1.CommitInternalToolRepairRequest{Scope: scope, ModelRequestId: "mreq_exec_notify_retiredreceipts", ModelToolCallId: "call_retired_repair", ToolName: "unknown", RepairKey: internalToolRepairKey("mreq_exec_notify_retiredreceipts", "call_retired_repair", "unknown"), CanonicalInputJson: `{"q":"original"}`, Error: &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"invalid tool","retryable":false}`}}
 	repairFirst, err := client.CommitInternalToolRepair(context.Background(), repairRequest)
 	if err != nil || repairFirst.GetCommitted() == nil {
@@ -127,25 +119,11 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 		if err != nil || mcpRenew.GetStale() == nil {
 			t.Fatalf("retired MCP renewed claim=%v/%v", mcpRenew, err)
 		}
-		got, err := client.RunMemory(context.Background(), memoryRequest)
-		if err != nil || got.GetDuplicate().GetResultJson() != memoryBytes {
-			t.Fatalf("retired memory receipt=%v/%v", got, err)
-		}
-	}
-	newDenied, err := client.RunMemory(context.Background(), newMemory)
-	if err != nil || newDenied.GetStale() == nil {
-		t.Fatalf("retired fresh memory mutation=%v/%v", newDenied, err)
 	}
 	changedMCP := proto.Clone(mcpCommit).(*bridgev1.CommitMcpToolResultRequest)
 	changedMCP.ResultJson = `{"response":{"status":1,"result_text":"changed","attachments":[]},"content_items":1,"refresh_triggered":false}`
 	if _, err := mcp.CommitMcpToolResult(context.Background(), changedMCP); status.Code(err) != codes.AlreadyExists {
 		t.Fatalf("changed MCP payload=%v", err)
-	}
-	forged := proto.Clone(memoryRequest).(*bridgev1.RunMemoryRequest)
-	forged.Scope.Binding.RuntimeProcessId = registered.RuntimeProcessId
-	denied, err := client.RunMemory(context.Background(), forged)
-	if err == nil && denied.GetStale() == nil {
-		t.Fatal("replacement used old binding receipt")
 	}
 	if after := receiptTenantSnapshot(t, admin); !reflect.DeepEqual(before, after) {
 		for table, rows := range before {
@@ -165,11 +143,6 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 	repairAfterUnbind, err := client.CommitInternalToolRepair(context.Background(), repairRequest)
 	if err == nil && repairAfterUnbind.GetStale() == nil {
 		t.Fatal("repair receipt disclosed afterunbind")
-	}
-
-	memoryDenied, err := client.RunMemory(context.Background(), memoryRequest)
-	if err == nil && memoryDenied.GetStale() == nil {
-		t.Fatal("ordinary memory replay disclosed after unbind")
 	}
 	if after := receiptTenantSnapshot(t, admin); !reflect.DeepEqual(afterRelease, after) {
 		t.Fatal("denied receipt mutated tenant data")

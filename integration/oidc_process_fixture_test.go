@@ -26,7 +26,6 @@ import (
 
 	"github.com/tetral-ai/tetral/integration/transporttest"
 	"github.com/tetral-ai/tetral/internal/auth"
-	"github.com/tetral-ai/tetral/internal/memory"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -50,8 +49,7 @@ func oidcIsolatedIdentityCases(t *testing.T, body func(*testing.T)) {
 			}
 			for _, required := range []string{
 				"--- PASS: " + root + "/" + actor + " (",
-				"oidc_assertion=" + actor + "_session_memory_one_exchange_one401_one_exchange_one_effect passed=true",
-				"oidc_assertion=" + actor + "_created_by_redacted_by_stable_identity passed=true",
+				"oidc_assertion=" + actor + "_session_one_exchange passed=true",
 			} {
 				if !strings.Contains(output, required) {
 					t.Fatalf("isolated TLS root %s lacks marker %q", t.Name(), required)
@@ -109,14 +107,6 @@ func (d *oidcDeveloper) exchange(t *testing.T) {
 	d.token = issued.AccessToken
 }
 
-// oidcMemory names what a memory step made: the memory, its version, and
-// the version as its read answers it.
-type oidcMemory struct {
-	MemoryID  string
-	VersionID string
-	Version   memory.MemoryVersion
-}
-
 // listed reports whether the list at path holds an object of id.
 func (d *oidcDeveloper) listed(t *testing.T, path, id string) bool {
 	t.Helper()
@@ -169,79 +159,6 @@ func (d *oidcDeveloper) session(t *testing.T, name string) string {
 		t.Fatalf("Session %s is not read back alone and in the list", session)
 	}
 	return session
-}
-
-// store creates a memory store, reads it back alone and in the list, and
-// returns its ID.
-func (d *oidcDeveloper) store(t *testing.T, name string) string {
-	t.Helper()
-	store := d.created(t, "/v1/memory_stores?beta=true", map[string]any{"name": name + "-memory"})
-	var read struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(d.request(t, http.MethodGet, "/v1/memory_stores/"+store+"?beta=true", nil), &read); err != nil || read.ID != store ||
-		!d.listed(t, "/v1/memory_stores?beta=true", store) {
-		t.Fatalf("memory store %s is not read back alone and in the list", store)
-	}
-	return store
-}
-
-// written decodes the memory a create or an update answered and reads its
-// version.
-func (d *oidcDeveloper) written(t *testing.T, storeID string, answer json.RawMessage) oidcMemory {
-	t.Helper()
-	var written struct {
-		ID        string `json:"id"`
-		VersionID string `json:"memory_version_id"`
-	}
-	if err := json.Unmarshal(answer, &written); err != nil || written.ID == "" || written.VersionID == "" {
-		t.Fatalf("memory write answered %s", answer)
-	}
-	result := oidcMemory{MemoryID: written.ID, VersionID: written.VersionID}
-	if err := json.Unmarshal(d.request(t, http.MethodGet, "/v1/memory_stores/"+storeID+"/memory_versions/"+written.VersionID+"?beta=true", nil), &result.Version); err != nil {
-		t.Fatal(err)
-	}
-	return result
-}
-
-func (d *oidcDeveloper) create(t *testing.T, storeID, path, content string) oidcMemory {
-	t.Helper()
-	return d.written(t, storeID, d.request(t, http.MethodPost, "/v1/memory_stores/"+storeID+"/memories?beta=true", map[string]any{"path": path, "content": content}))
-}
-
-func (d *oidcDeveloper) update(t *testing.T, storeID, memoryID, content string) oidcMemory {
-	t.Helper()
-	return d.written(t, storeID, d.request(t, http.MethodPost, "/v1/memory_stores/"+storeID+"/memories/"+memoryID+"?beta=true", map[string]any{"content": content}))
-}
-
-// read reads the memory alone, in the store's list, and its version in the
-// store's versions.
-func (d *oidcDeveloper) read(t *testing.T, storeID, memoryID string) {
-	t.Helper()
-	var read struct {
-		ID        string `json:"id"`
-		VersionID string `json:"memory_version_id"`
-	}
-	store := "/v1/memory_stores/" + storeID
-	if err := json.Unmarshal(d.request(t, http.MethodGet, store+"/memories/"+memoryID+"?beta=true", nil), &read); err != nil || read.ID != memoryID ||
-		!d.listed(t, store+"/memories?beta=true", memoryID) || !d.listed(t, store+"/memory_versions?beta=true", read.VersionID) {
-		t.Fatalf("memory %s is not read back alone, in the list and in the versions", memoryID)
-	}
-}
-
-func (d *oidcDeveloper) delete(t *testing.T, storeID, memoryID string) {
-	t.Helper()
-	d.request(t, http.MethodDelete, "/v1/memory_stores/"+storeID+"/memories/"+memoryID+"?beta=true", nil)
-}
-
-// redact redacts the version and returns it as the redaction answers it.
-func (d *oidcDeveloper) redact(t *testing.T, storeID, versionID string) memory.MemoryVersion {
-	t.Helper()
-	var redacted memory.MemoryVersion
-	if err := json.Unmarshal(d.request(t, http.MethodPost, "/v1/memory_stores/"+storeID+"/memory_versions/"+versionID+"/redact?beta=true", nil), &redacted); err != nil {
-		t.Fatal(err)
-	}
-	return redacted
 }
 
 // A child process must not inherit a workstation credential or profile; the

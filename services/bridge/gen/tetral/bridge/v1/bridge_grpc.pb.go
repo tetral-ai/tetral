@@ -48,11 +48,8 @@ const (
 	AgentRuntimeBridgeService_CancelToolCall_FullMethodName                = "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelToolCall"
 	AgentRuntimeBridgeService_AwaitToolCall_FullMethodName                 = "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall"
 	AgentRuntimeBridgeService_AuthorizeWebToolExecution_FullMethodName     = "/tetral.bridge.v1.AgentRuntimeBridgeService/AuthorizeWebToolExecution"
-	AgentRuntimeBridgeService_RunMemory_FullMethodName                     = "/tetral.bridge.v1.AgentRuntimeBridgeService/RunMemory"
 	AgentRuntimeBridgeService_ResolveTransientAttachment_FullMethodName    = "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveTransientAttachment"
 	AgentRuntimeBridgeService_ResolveAttachment_FullMethodName             = "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveAttachment"
-	AgentRuntimeBridgeService_ResolveFileAttachmentMetadata_FullMethodName = "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveFileAttachmentMetadata"
-	AgentRuntimeBridgeService_ReadFileAttachmentChunk_FullMethodName       = "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadFileAttachmentChunk"
 	AgentRuntimeBridgeService_ClaimMcpToolResult_FullMethodName            = "/tetral.bridge.v1.AgentRuntimeBridgeService/ClaimMcpToolResult"
 	AgentRuntimeBridgeService_CommitMcpToolResult_FullMethodName           = "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitMcpToolResult"
 	AgentRuntimeBridgeService_RelinquishMcpToolResult_FullMethodName       = "/tetral.bridge.v1.AgentRuntimeBridgeService/RelinquishMcpToolResult"
@@ -93,11 +90,8 @@ type AgentRuntimeBridgeServiceClient interface {
 	CancelToolCall(ctx context.Context, in *CancelToolCallRequest, opts ...grpc.CallOption) (*CancelToolCallResponse, error)
 	AwaitToolCall(ctx context.Context, in *AwaitToolCallRequest, opts ...grpc.CallOption) (*AwaitToolCallResponse, error)
 	AuthorizeWebToolExecution(ctx context.Context, in *AuthorizeWebToolExecutionRequest, opts ...grpc.CallOption) (*AuthorizeWebToolExecutionResponse, error)
-	RunMemory(ctx context.Context, in *RunMemoryRequest, opts ...grpc.CallOption) (*RunMemoryResponse, error)
 	ResolveTransientAttachment(ctx context.Context, in *ResolveTransientAttachmentRequest, opts ...grpc.CallOption) (*ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(ctx context.Context, in *ResolveAttachmentRequest, opts ...grpc.CallOption) (*ResolveAttachmentResponse, error)
-	ResolveFileAttachmentMetadata(ctx context.Context, in *ResolveFileAttachmentMetadataRequest, opts ...grpc.CallOption) (*ResolveFileAttachmentMetadataResponse, error)
-	ReadFileAttachmentChunk(ctx context.Context, in *ReadFileAttachmentChunkRequest, opts ...grpc.CallOption) (*ReadFileAttachmentChunkResponse, error)
 	ClaimMcpToolResult(ctx context.Context, in *ClaimMcpToolResultRequest, opts ...grpc.CallOption) (*ClaimMcpToolResultResponse, error)
 	CommitMcpToolResult(ctx context.Context, in *CommitMcpToolResultRequest, opts ...grpc.CallOption) (*CommitMcpToolResultResponse, error)
 	RelinquishMcpToolResult(ctx context.Context, in *RelinquishMcpToolResultRequest, opts ...grpc.CallOption) (*RelinquishMcpToolResultResponse, error)
@@ -403,16 +397,6 @@ func (c *agentRuntimeBridgeServiceClient) AuthorizeWebToolExecution(ctx context.
 	return out, nil
 }
 
-func (c *agentRuntimeBridgeServiceClient) RunMemory(ctx context.Context, in *RunMemoryRequest, opts ...grpc.CallOption) (*RunMemoryResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(RunMemoryResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_RunMemory_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *agentRuntimeBridgeServiceClient) ResolveTransientAttachment(ctx context.Context, in *ResolveTransientAttachmentRequest, opts ...grpc.CallOption) (*ResolveTransientAttachmentResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ResolveTransientAttachmentResponse)
@@ -427,26 +411,6 @@ func (c *agentRuntimeBridgeServiceClient) ResolveAttachment(ctx context.Context,
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ResolveAttachmentResponse)
 	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_ResolveAttachment_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *agentRuntimeBridgeServiceClient) ResolveFileAttachmentMetadata(ctx context.Context, in *ResolveFileAttachmentMetadataRequest, opts ...grpc.CallOption) (*ResolveFileAttachmentMetadataResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ResolveFileAttachmentMetadataResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_ResolveFileAttachmentMetadata_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *agentRuntimeBridgeServiceClient) ReadFileAttachmentChunk(ctx context.Context, in *ReadFileAttachmentChunkRequest, opts ...grpc.CallOption) (*ReadFileAttachmentChunkResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ReadFileAttachmentChunkResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_ReadFileAttachmentChunk_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -536,11 +500,8 @@ type AgentRuntimeBridgeServiceServer interface {
 	CancelToolCall(context.Context, *CancelToolCallRequest) (*CancelToolCallResponse, error)
 	AwaitToolCall(context.Context, *AwaitToolCallRequest) (*AwaitToolCallResponse, error)
 	AuthorizeWebToolExecution(context.Context, *AuthorizeWebToolExecutionRequest) (*AuthorizeWebToolExecutionResponse, error)
-	RunMemory(context.Context, *RunMemoryRequest) (*RunMemoryResponse, error)
 	ResolveTransientAttachment(context.Context, *ResolveTransientAttachmentRequest) (*ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(context.Context, *ResolveAttachmentRequest) (*ResolveAttachmentResponse, error)
-	ResolveFileAttachmentMetadata(context.Context, *ResolveFileAttachmentMetadataRequest) (*ResolveFileAttachmentMetadataResponse, error)
-	ReadFileAttachmentChunk(context.Context, *ReadFileAttachmentChunkRequest) (*ReadFileAttachmentChunkResponse, error)
 	ClaimMcpToolResult(context.Context, *ClaimMcpToolResultRequest) (*ClaimMcpToolResultResponse, error)
 	CommitMcpToolResult(context.Context, *CommitMcpToolResultRequest) (*CommitMcpToolResultResponse, error)
 	RelinquishMcpToolResult(context.Context, *RelinquishMcpToolResultRequest) (*RelinquishMcpToolResultResponse, error)
@@ -643,20 +604,11 @@ func (UnimplementedAgentRuntimeBridgeServiceServer) AwaitToolCall(context.Contex
 func (UnimplementedAgentRuntimeBridgeServiceServer) AuthorizeWebToolExecution(context.Context, *AuthorizeWebToolExecutionRequest) (*AuthorizeWebToolExecutionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AuthorizeWebToolExecution not implemented")
 }
-func (UnimplementedAgentRuntimeBridgeServiceServer) RunMemory(context.Context, *RunMemoryRequest) (*RunMemoryResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method RunMemory not implemented")
-}
 func (UnimplementedAgentRuntimeBridgeServiceServer) ResolveTransientAttachment(context.Context, *ResolveTransientAttachmentRequest) (*ResolveTransientAttachmentResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveTransientAttachment not implemented")
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) ResolveAttachment(context.Context, *ResolveAttachmentRequest) (*ResolveAttachmentResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveAttachment not implemented")
-}
-func (UnimplementedAgentRuntimeBridgeServiceServer) ResolveFileAttachmentMetadata(context.Context, *ResolveFileAttachmentMetadataRequest) (*ResolveFileAttachmentMetadataResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ResolveFileAttachmentMetadata not implemented")
-}
-func (UnimplementedAgentRuntimeBridgeServiceServer) ReadFileAttachmentChunk(context.Context, *ReadFileAttachmentChunkRequest) (*ReadFileAttachmentChunkResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ReadFileAttachmentChunk not implemented")
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) ClaimMcpToolResult(context.Context, *ClaimMcpToolResultRequest) (*ClaimMcpToolResultResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ClaimMcpToolResult not implemented")
@@ -1217,24 +1169,6 @@ func _AgentRuntimeBridgeService_AuthorizeWebToolExecution_Handler(srv interface{
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimeBridgeService_RunMemory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RunMemoryRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentRuntimeBridgeServiceServer).RunMemory(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentRuntimeBridgeService_RunMemory_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimeBridgeServiceServer).RunMemory(ctx, req.(*RunMemoryRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _AgentRuntimeBridgeService_ResolveTransientAttachment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ResolveTransientAttachmentRequest)
 	if err := dec(in); err != nil {
@@ -1267,42 +1201,6 @@ func _AgentRuntimeBridgeService_ResolveAttachment_Handler(srv interface{}, ctx c
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentRuntimeBridgeServiceServer).ResolveAttachment(ctx, req.(*ResolveAttachmentRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _AgentRuntimeBridgeService_ResolveFileAttachmentMetadata_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ResolveFileAttachmentMetadataRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentRuntimeBridgeServiceServer).ResolveFileAttachmentMetadata(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentRuntimeBridgeService_ResolveFileAttachmentMetadata_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimeBridgeServiceServer).ResolveFileAttachmentMetadata(ctx, req.(*ResolveFileAttachmentMetadataRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _AgentRuntimeBridgeService_ReadFileAttachmentChunk_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ReadFileAttachmentChunkRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentRuntimeBridgeServiceServer).ReadFileAttachmentChunk(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentRuntimeBridgeService_ReadFileAttachmentChunk_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimeBridgeServiceServer).ReadFileAttachmentChunk(ctx, req.(*ReadFileAttachmentChunkRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1521,24 +1419,12 @@ var AgentRuntimeBridgeService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _AgentRuntimeBridgeService_AuthorizeWebToolExecution_Handler,
 		},
 		{
-			MethodName: "RunMemory",
-			Handler:    _AgentRuntimeBridgeService_RunMemory_Handler,
-		},
-		{
 			MethodName: "ResolveTransientAttachment",
 			Handler:    _AgentRuntimeBridgeService_ResolveTransientAttachment_Handler,
 		},
 		{
 			MethodName: "ResolveAttachment",
 			Handler:    _AgentRuntimeBridgeService_ResolveAttachment_Handler,
-		},
-		{
-			MethodName: "ResolveFileAttachmentMetadata",
-			Handler:    _AgentRuntimeBridgeService_ResolveFileAttachmentMetadata_Handler,
-		},
-		{
-			MethodName: "ReadFileAttachmentChunk",
-			Handler:    _AgentRuntimeBridgeService_ReadFileAttachmentChunk_Handler,
 		},
 		{
 			MethodName: "ClaimMcpToolResult",

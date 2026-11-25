@@ -79,9 +79,7 @@ export enum SystemSegmentKind {
   SYSTEM_SEGMENT_KIND_BASE = 1,
   SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE = 2,
   SYSTEM_SEGMENT_KIND_AGENT = 3,
-  SYSTEM_SEGMENT_KIND_SKILL = 4,
   SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY = 5,
-  SYSTEM_SEGMENT_KIND_MEMORY = 6,
   UNRECOGNIZED = -1,
 }
 
@@ -99,15 +97,9 @@ export function systemSegmentKindFromJSON(object: any): SystemSegmentKind {
     case 3:
     case "SYSTEM_SEGMENT_KIND_AGENT":
       return SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT;
-    case 4:
-    case "SYSTEM_SEGMENT_KIND_SKILL":
-      return SystemSegmentKind.SYSTEM_SEGMENT_KIND_SKILL;
     case 5:
     case "SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY":
       return SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY;
-    case 6:
-    case "SYSTEM_SEGMENT_KIND_MEMORY":
-      return SystemSegmentKind.SYSTEM_SEGMENT_KIND_MEMORY;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -125,12 +117,8 @@ export function systemSegmentKindToJSON(object: SystemSegmentKind): string {
       return "SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE";
     case SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT:
       return "SYSTEM_SEGMENT_KIND_AGENT";
-    case SystemSegmentKind.SYSTEM_SEGMENT_KIND_SKILL:
-      return "SYSTEM_SEGMENT_KIND_SKILL";
     case SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY:
       return "SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY";
-    case SystemSegmentKind.SYSTEM_SEGMENT_KIND_MEMORY:
-      return "SYSTEM_SEGMENT_KIND_MEMORY";
     case SystemSegmentKind.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -811,7 +799,6 @@ export interface RuntimeFreeformToolDefinition {
 
 export interface ProviderRequestAttachment {
   transient?: ProviderRequestTransientAttachment | undefined;
-  fileBacked?: ProviderRequestFileAttachment | undefined;
   mime: string;
   filename: string;
 }
@@ -821,11 +808,6 @@ export interface ProviderRequestTransientAttachment {
   sourcePath: string;
   pageRange: string;
   detail: string;
-}
-
-export interface ProviderRequestFileAttachment {
-  sourceEventId: string;
-  fileId: string;
 }
 
 export interface ProviderRequestLimits {
@@ -848,7 +830,6 @@ export interface ProviderStreamEvent {
 
 export interface ProviderAttachmentRejection {
   transientAttachmentRef?: string | undefined;
-  fileBacked?: ProviderRequestFileAttachment | undefined;
   reason: ProviderAttachmentRejectionReason;
 }
 
@@ -2692,16 +2673,13 @@ export const RuntimeFreeformToolDefinition: MessageFns<RuntimeFreeformToolDefini
 };
 
 function createBaseProviderRequestAttachment(): ProviderRequestAttachment {
-  return { transient: undefined, fileBacked: undefined, mime: "", filename: "" };
+  return { transient: undefined, mime: "", filename: "" };
 }
 
 export const ProviderRequestAttachment: MessageFns<ProviderRequestAttachment> = {
   encode(message: ProviderRequestAttachment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.transient !== undefined) {
       ProviderRequestTransientAttachment.encode(message.transient, writer.uint32(10).fork()).join();
-    }
-    if (message.fileBacked !== undefined) {
-      ProviderRequestFileAttachment.encode(message.fileBacked, writer.uint32(18).fork()).join();
     }
     if (message.mime !== "") {
       writer.uint32(26).string(message.mime);
@@ -2725,14 +2703,6 @@ export const ProviderRequestAttachment: MessageFns<ProviderRequestAttachment> = 
           }
 
           message.transient = ProviderRequestTransientAttachment.decode(reader, reader.uint32());
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.fileBacked = ProviderRequestFileAttachment.decode(reader, reader.uint32());
           continue;
         }
         case 3: {
@@ -2763,11 +2733,6 @@ export const ProviderRequestAttachment: MessageFns<ProviderRequestAttachment> = 
   fromJSON(object: any): ProviderRequestAttachment {
     return {
       transient: isSet(object.transient) ? ProviderRequestTransientAttachment.fromJSON(object.transient) : undefined,
-      fileBacked: isSet(object.fileBacked)
-        ? ProviderRequestFileAttachment.fromJSON(object.fileBacked)
-        : isSet(object.file_backed)
-        ? ProviderRequestFileAttachment.fromJSON(object.file_backed)
-        : undefined,
       mime: isSet(object.mime) ? globalThis.String(object.mime) : "",
       filename: isSet(object.filename) ? globalThis.String(object.filename) : "",
     };
@@ -2777,9 +2742,6 @@ export const ProviderRequestAttachment: MessageFns<ProviderRequestAttachment> = 
     const obj: any = {};
     if (message.transient !== undefined) {
       obj.transient = ProviderRequestTransientAttachment.toJSON(message.transient);
-    }
-    if (message.fileBacked !== undefined) {
-      obj.fileBacked = ProviderRequestFileAttachment.toJSON(message.fileBacked);
     }
     if (message.mime !== "") {
       obj.mime = message.mime;
@@ -2797,9 +2759,6 @@ export const ProviderRequestAttachment: MessageFns<ProviderRequestAttachment> = 
     const message = createBaseProviderRequestAttachment();
     message.transient = (object.transient !== undefined && object.transient !== null)
       ? ProviderRequestTransientAttachment.fromPartial(object.transient)
-      : undefined;
-    message.fileBacked = (object.fileBacked !== undefined && object.fileBacked !== null)
-      ? ProviderRequestFileAttachment.fromPartial(object.fileBacked)
       : undefined;
     message.mime = object.mime ?? "";
     message.filename = object.filename ?? "";
@@ -2927,92 +2886,6 @@ export const ProviderRequestTransientAttachment: MessageFns<ProviderRequestTrans
     message.sourcePath = object.sourcePath ?? "";
     message.pageRange = object.pageRange ?? "";
     message.detail = object.detail ?? "";
-    return message;
-  },
-};
-
-function createBaseProviderRequestFileAttachment(): ProviderRequestFileAttachment {
-  return { sourceEventId: "", fileId: "" };
-}
-
-export const ProviderRequestFileAttachment: MessageFns<ProviderRequestFileAttachment> = {
-  encode(message: ProviderRequestFileAttachment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.sourceEventId !== "") {
-      writer.uint32(10).string(message.sourceEventId);
-    }
-    if (message.fileId !== "") {
-      writer.uint32(18).string(message.fileId);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderRequestFileAttachment {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderRequestFileAttachment();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.sourceEventId = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.fileId = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ProviderRequestFileAttachment {
-    return {
-      sourceEventId: isSet(object.sourceEventId)
-        ? globalThis.String(object.sourceEventId)
-        : isSet(object.source_event_id)
-        ? globalThis.String(object.source_event_id)
-        : "",
-      fileId: isSet(object.fileId)
-        ? globalThis.String(object.fileId)
-        : isSet(object.file_id)
-        ? globalThis.String(object.file_id)
-        : "",
-    };
-  },
-
-  toJSON(message: ProviderRequestFileAttachment): unknown {
-    const obj: any = {};
-    if (message.sourceEventId !== "") {
-      obj.sourceEventId = message.sourceEventId;
-    }
-    if (message.fileId !== "") {
-      obj.fileId = message.fileId;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderRequestFileAttachment>, I>>(base?: I): ProviderRequestFileAttachment {
-    return ProviderRequestFileAttachment.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderRequestFileAttachment>, I>>(
-    object: I,
-  ): ProviderRequestFileAttachment {
-    const message = createBaseProviderRequestFileAttachment();
-    message.sourceEventId = object.sourceEventId ?? "";
-    message.fileId = object.fileId ?? "";
     return message;
   },
 };
@@ -3342,16 +3215,13 @@ export const ProviderStreamEvent: MessageFns<ProviderStreamEvent> = {
 };
 
 function createBaseProviderAttachmentRejection(): ProviderAttachmentRejection {
-  return { transientAttachmentRef: undefined, fileBacked: undefined, reason: 0 };
+  return { transientAttachmentRef: undefined, reason: 0 };
 }
 
 export const ProviderAttachmentRejection: MessageFns<ProviderAttachmentRejection> = {
   encode(message: ProviderAttachmentRejection, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.transientAttachmentRef !== undefined) {
       writer.uint32(10).string(message.transientAttachmentRef);
-    }
-    if (message.fileBacked !== undefined) {
-      ProviderRequestFileAttachment.encode(message.fileBacked, writer.uint32(18).fork()).join();
     }
     if (message.reason !== 0) {
       writer.uint32(24).int32(message.reason);
@@ -3372,14 +3242,6 @@ export const ProviderAttachmentRejection: MessageFns<ProviderAttachmentRejection
           }
 
           message.transientAttachmentRef = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.fileBacked = ProviderRequestFileAttachment.decode(reader, reader.uint32());
           continue;
         }
         case 3: {
@@ -3406,11 +3268,6 @@ export const ProviderAttachmentRejection: MessageFns<ProviderAttachmentRejection
         : isSet(object.transient_attachment_ref)
         ? globalThis.String(object.transient_attachment_ref)
         : undefined,
-      fileBacked: isSet(object.fileBacked)
-        ? ProviderRequestFileAttachment.fromJSON(object.fileBacked)
-        : isSet(object.file_backed)
-        ? ProviderRequestFileAttachment.fromJSON(object.file_backed)
-        : undefined,
       reason: isSet(object.reason) ? providerAttachmentRejectionReasonFromJSON(object.reason) : 0,
     };
   },
@@ -3419,9 +3276,6 @@ export const ProviderAttachmentRejection: MessageFns<ProviderAttachmentRejection
     const obj: any = {};
     if (message.transientAttachmentRef !== undefined) {
       obj.transientAttachmentRef = message.transientAttachmentRef;
-    }
-    if (message.fileBacked !== undefined) {
-      obj.fileBacked = ProviderRequestFileAttachment.toJSON(message.fileBacked);
     }
     if (message.reason !== 0) {
       obj.reason = providerAttachmentRejectionReasonToJSON(message.reason);
@@ -3435,9 +3289,6 @@ export const ProviderAttachmentRejection: MessageFns<ProviderAttachmentRejection
   fromPartial<I extends Exact<DeepPartial<ProviderAttachmentRejection>, I>>(object: I): ProviderAttachmentRejection {
     const message = createBaseProviderAttachmentRejection();
     message.transientAttachmentRef = object.transientAttachmentRef ?? undefined;
-    message.fileBacked = (object.fileBacked !== undefined && object.fileBacked !== null)
-      ? ProviderRequestFileAttachment.fromPartial(object.fileBacked)
-      : undefined;
     message.reason = object.reason ?? 0;
     return message;
   },

@@ -6976,11 +6976,6 @@
               "message_safe": "provider request failed",
               "cause": true
             },
-            "duplicate_attachment": {
-              "class": "request_validation",
-              "message_safe": "provider request failed",
-              "cause": true
-            },
             "invalid_argument": {
               "class": "grpc_status",
               "message_safe": "provider request failed",

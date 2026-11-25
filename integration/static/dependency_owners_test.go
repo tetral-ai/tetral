@@ -93,8 +93,8 @@ var dependencyOwners = []dependencyOwner{
 	{dependency: "github.com/aws/aws-sdk-go", owners: []string{"internal/blob"}, testsToo: true},
 	{dependency: "github.com/aws/smithy-go", owners: []string{"internal/blob"}, testsToo: true},
 	{dependency: "golang.org/x/text/unicode/norm", owners: []string{"internal/pathvalidation"}, testsToo: true},
-	{dependency: "gopkg.in/yaml.v3", owners: []string{"internal/skill", "internal/drive/skillpackage", "internal/testinfra", "integration/transporttest"}},
-	{dependency: "github.com/pdfcpu/pdfcpu", owners: []string{"internal/files/pdfcount"}},
+	{dependency: "gopkg.in/yaml.v3", owners: []string{"internal/drive/skillpackage", "internal/testinfra", "integration/transporttest"}},
+	{dependency: "github.com/pdfcpu/pdfcpu", owners: []string{"internal/imagestore/pdfcount"}},
 	// The Envoy translator test builds one extension policy input.
 	{dependency: "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured", exact: true, owners: []string{"internal/kubernetes", "internal/internalgrpc/auth"},
 		testsToo: true, testOwners: []string{"integration/envoy-gateway-secret-helper"}},
@@ -208,7 +208,7 @@ func TestDependencyOwnerRulesNameEachImportOutsideItsOwners(t *testing.T) {
 		{dependency: "example.com/storage", owners: []string{"internal/blob"}, testsToo: true},
 		{dependency: "example.com/kube/unstructured", exact: true, owners: []string{"internal/kube"}, testsToo: true, testOwners: []string{"tools/translator"}},
 		{dependency: "example.com/kube/", owners: []string{"internal/kube"}, testsToo: true},
-		{dependency: "example.com/yaml", owners: []string{"internal/skill"}},
+		{dependency: "example.com/yaml", owners: []string{"internal/drive/skillpackage"}},
 		{dependency: "log", exact: true},
 	}
 	boundaries := map[string][]dependencyOwner{"internal/admission": {{dependency: "log/slog", exact: true}}}
@@ -216,7 +216,7 @@ func TestDependencyOwnerRulesNameEachImportOutsideItsOwners(t *testing.T) {
 		{Directory: "internal/blob", Production: []string{"example.com/storage/s3"}},
 		{Directory: "internal/blob/blobtest", Production: []string{"example.com/storage"}, Tests: []string{"example.com/storage/s3"}},
 		{Directory: "internal/blobber", Production: []string{"example.com/storage/s3"}},
-		{Directory: "internal/files", Tests: []string{"example.com/storage"}},
+		{Directory: "internal/drive", Tests: []string{"example.com/storage"}},
 		{Directory: "tools/translator", Production: []string{"example.com/kube/unstructured"}, Tests: []string{"example.com/kube/unstructured", "example.com/kube/client"}},
 		{Directory: "deploy", Production: []string{"log/slog"}, Tests: []string{"example.com/yaml", "log"}},
 		{Directory: "internal/api", Production: []string{"example.com/yaml", "log"}},
@@ -227,7 +227,7 @@ func TestDependencyOwnerRulesNameEachImportOutsideItsOwners(t *testing.T) {
 		"internal/api imports example.com/yaml",
 		"internal/api imports log",
 		"internal/blobber imports example.com/storage/s3",
-		"the tests of internal/files import example.com/storage",
+		"the tests of internal/drive import example.com/storage",
 		"the tests of tools/translator import example.com/kube/client",
 		"tools/translator imports example.com/kube/unstructured",
 	}

@@ -108,7 +108,6 @@ type ListOptions struct {
 	IncludeArchived bool
 	AgentID         string
 	AgentVersion    int
-	MemoryStoreID   string
 	DeploymentID    string
 	Statuses        []Status
 	CreatedAtGT     *time.Time

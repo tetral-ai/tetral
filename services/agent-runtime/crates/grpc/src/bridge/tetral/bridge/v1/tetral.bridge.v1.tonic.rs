@@ -1049,39 +1049,6 @@ pub mod agent_runtime_bridge_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
-        pub async fn run_memory(
-            &mut self,
-            request: impl tonic::IntoRequest<
-                ::tetral_runtime_protocol::tetral::bridge::v1::RunMemoryRequest,
-            >,
-        ) -> std::result::Result<
-            tonic::Response<
-                ::tetral_runtime_protocol::tetral::bridge::v1::RunMemoryResponse,
-            >,
-            tonic::Status,
-        > {
-            self.inner
-                .ready()
-                .await
-                .map_err(|e| {
-                    tonic::Status::unknown(
-                        format!("Service was not ready: {}", e.into()),
-                    )
-                })?;
-            let codec = tonic_prost::ProstCodec::default();
-            let path = http::uri::PathAndQuery::from_static(
-                "/tetral.bridge.v1.AgentRuntimeBridgeService/RunMemory",
-            );
-            let mut req = request.into_request();
-            req.extensions_mut()
-                .insert(
-                    GrpcMethod::new(
-                        "tetral.bridge.v1.AgentRuntimeBridgeService",
-                        "RunMemory",
-                    ),
-                );
-            self.inner.unary(req, path, codec).await
-        }
         pub async fn resolve_transient_attachment(
             &mut self,
             request: impl tonic::IntoRequest<
@@ -1144,72 +1111,6 @@ pub mod agent_runtime_bridge_service_client {
                     GrpcMethod::new(
                         "tetral.bridge.v1.AgentRuntimeBridgeService",
                         "ResolveAttachment",
-                    ),
-                );
-            self.inner.unary(req, path, codec).await
-        }
-        pub async fn resolve_file_attachment_metadata(
-            &mut self,
-            request: impl tonic::IntoRequest<
-                ::tetral_runtime_protocol::tetral::bridge::v1::ResolveFileAttachmentMetadataRequest,
-            >,
-        ) -> std::result::Result<
-            tonic::Response<
-                ::tetral_runtime_protocol::tetral::bridge::v1::ResolveFileAttachmentMetadataResponse,
-            >,
-            tonic::Status,
-        > {
-            self.inner
-                .ready()
-                .await
-                .map_err(|e| {
-                    tonic::Status::unknown(
-                        format!("Service was not ready: {}", e.into()),
-                    )
-                })?;
-            let codec = tonic_prost::ProstCodec::default();
-            let path = http::uri::PathAndQuery::from_static(
-                "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveFileAttachmentMetadata",
-            );
-            let mut req = request.into_request();
-            req.extensions_mut()
-                .insert(
-                    GrpcMethod::new(
-                        "tetral.bridge.v1.AgentRuntimeBridgeService",
-                        "ResolveFileAttachmentMetadata",
-                    ),
-                );
-            self.inner.unary(req, path, codec).await
-        }
-        pub async fn read_file_attachment_chunk(
-            &mut self,
-            request: impl tonic::IntoRequest<
-                ::tetral_runtime_protocol::tetral::bridge::v1::ReadFileAttachmentChunkRequest,
-            >,
-        ) -> std::result::Result<
-            tonic::Response<
-                ::tetral_runtime_protocol::tetral::bridge::v1::ReadFileAttachmentChunkResponse,
-            >,
-            tonic::Status,
-        > {
-            self.inner
-                .ready()
-                .await
-                .map_err(|e| {
-                    tonic::Status::unknown(
-                        format!("Service was not ready: {}", e.into()),
-                    )
-                })?;
-            let codec = tonic_prost::ProstCodec::default();
-            let path = http::uri::PathAndQuery::from_static(
-                "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadFileAttachmentChunk",
-            );
-            let mut req = request.into_request();
-            req.extensions_mut()
-                .insert(
-                    GrpcMethod::new(
-                        "tetral.bridge.v1.AgentRuntimeBridgeService",
-                        "ReadFileAttachmentChunk",
                     ),
                 );
             self.inner.unary(req, path, codec).await
@@ -1713,17 +1614,6 @@ pub mod agent_runtime_bridge_service_server {
             >,
             tonic::Status,
         >;
-        async fn run_memory(
-            &self,
-            request: tonic::Request<
-                ::tetral_runtime_protocol::tetral::bridge::v1::RunMemoryRequest,
-            >,
-        ) -> std::result::Result<
-            tonic::Response<
-                ::tetral_runtime_protocol::tetral::bridge::v1::RunMemoryResponse,
-            >,
-            tonic::Status,
-        >;
         async fn resolve_transient_attachment(
             &self,
             request: tonic::Request<
@@ -1743,28 +1633,6 @@ pub mod agent_runtime_bridge_service_server {
         ) -> std::result::Result<
             tonic::Response<
                 ::tetral_runtime_protocol::tetral::bridge::v1::ResolveAttachmentResponse,
-            >,
-            tonic::Status,
-        >;
-        async fn resolve_file_attachment_metadata(
-            &self,
-            request: tonic::Request<
-                ::tetral_runtime_protocol::tetral::bridge::v1::ResolveFileAttachmentMetadataRequest,
-            >,
-        ) -> std::result::Result<
-            tonic::Response<
-                ::tetral_runtime_protocol::tetral::bridge::v1::ResolveFileAttachmentMetadataResponse,
-            >,
-            tonic::Status,
-        >;
-        async fn read_file_attachment_chunk(
-            &self,
-            request: tonic::Request<
-                ::tetral_runtime_protocol::tetral::bridge::v1::ReadFileAttachmentChunkRequest,
-            >,
-        ) -> std::result::Result<
-            tonic::Response<
-                ::tetral_runtime_protocol::tetral::bridge::v1::ReadFileAttachmentChunkResponse,
             >,
             tonic::Status,
         >;
@@ -3445,58 +3313,6 @@ pub mod agent_runtime_bridge_service_server {
                     };
                     Box::pin(fut)
                 }
-                "/tetral.bridge.v1.AgentRuntimeBridgeService/RunMemory" => {
-                    #[allow(non_camel_case_types)]
-                    struct RunMemorySvc<T: AgentRuntimeBridgeService>(pub Arc<T>);
-                    impl<
-                        T: AgentRuntimeBridgeService,
-                    > tonic::server::UnaryService<
-                        ::tetral_runtime_protocol::tetral::bridge::v1::RunMemoryRequest,
-                    > for RunMemorySvc<T> {
-                        type Response = ::tetral_runtime_protocol::tetral::bridge::v1::RunMemoryResponse;
-                        type Future = BoxFuture<
-                            tonic::Response<Self::Response>,
-                            tonic::Status,
-                        >;
-                        fn call(
-                            &mut self,
-                            request: tonic::Request<
-                                ::tetral_runtime_protocol::tetral::bridge::v1::RunMemoryRequest,
-                            >,
-                        ) -> Self::Future {
-                            let inner = Arc::clone(&self.0);
-                            let fut = async move {
-                                <T as AgentRuntimeBridgeService>::run_memory(
-                                        &inner,
-                                        request,
-                                    )
-                                    .await
-                            };
-                            Box::pin(fut)
-                        }
-                    }
-                    let accept_compression_encodings = self.accept_compression_encodings;
-                    let send_compression_encodings = self.send_compression_encodings;
-                    let max_decoding_message_size = self.max_decoding_message_size;
-                    let max_encoding_message_size = self.max_encoding_message_size;
-                    let inner = self.inner.clone();
-                    let fut = async move {
-                        let method = RunMemorySvc(inner);
-                        let codec = tonic_prost::ProstCodec::default();
-                        let mut grpc = tonic::server::Grpc::new(codec)
-                            .apply_compression_config(
-                                accept_compression_encodings,
-                                send_compression_encodings,
-                            )
-                            .apply_max_message_size_config(
-                                max_decoding_message_size,
-                                max_encoding_message_size,
-                            );
-                        let res = grpc.unary(method, req).await;
-                        Ok(res)
-                    };
-                    Box::pin(fut)
-                }
                 "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveTransientAttachment" => {
                     #[allow(non_camel_case_types)]
                     struct ResolveTransientAttachmentSvc<T: AgentRuntimeBridgeService>(
@@ -3590,116 +3406,6 @@ pub mod agent_runtime_bridge_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = ResolveAttachmentSvc(inner);
-                        let codec = tonic_prost::ProstCodec::default();
-                        let mut grpc = tonic::server::Grpc::new(codec)
-                            .apply_compression_config(
-                                accept_compression_encodings,
-                                send_compression_encodings,
-                            )
-                            .apply_max_message_size_config(
-                                max_decoding_message_size,
-                                max_encoding_message_size,
-                            );
-                        let res = grpc.unary(method, req).await;
-                        Ok(res)
-                    };
-                    Box::pin(fut)
-                }
-                "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveFileAttachmentMetadata" => {
-                    #[allow(non_camel_case_types)]
-                    struct ResolveFileAttachmentMetadataSvc<
-                        T: AgentRuntimeBridgeService,
-                    >(
-                        pub Arc<T>,
-                    );
-                    impl<
-                        T: AgentRuntimeBridgeService,
-                    > tonic::server::UnaryService<
-                        ::tetral_runtime_protocol::tetral::bridge::v1::ResolveFileAttachmentMetadataRequest,
-                    > for ResolveFileAttachmentMetadataSvc<T> {
-                        type Response = ::tetral_runtime_protocol::tetral::bridge::v1::ResolveFileAttachmentMetadataResponse;
-                        type Future = BoxFuture<
-                            tonic::Response<Self::Response>,
-                            tonic::Status,
-                        >;
-                        fn call(
-                            &mut self,
-                            request: tonic::Request<
-                                ::tetral_runtime_protocol::tetral::bridge::v1::ResolveFileAttachmentMetadataRequest,
-                            >,
-                        ) -> Self::Future {
-                            let inner = Arc::clone(&self.0);
-                            let fut = async move {
-                                <T as AgentRuntimeBridgeService>::resolve_file_attachment_metadata(
-                                        &inner,
-                                        request,
-                                    )
-                                    .await
-                            };
-                            Box::pin(fut)
-                        }
-                    }
-                    let accept_compression_encodings = self.accept_compression_encodings;
-                    let send_compression_encodings = self.send_compression_encodings;
-                    let max_decoding_message_size = self.max_decoding_message_size;
-                    let max_encoding_message_size = self.max_encoding_message_size;
-                    let inner = self.inner.clone();
-                    let fut = async move {
-                        let method = ResolveFileAttachmentMetadataSvc(inner);
-                        let codec = tonic_prost::ProstCodec::default();
-                        let mut grpc = tonic::server::Grpc::new(codec)
-                            .apply_compression_config(
-                                accept_compression_encodings,
-                                send_compression_encodings,
-                            )
-                            .apply_max_message_size_config(
-                                max_decoding_message_size,
-                                max_encoding_message_size,
-                            );
-                        let res = grpc.unary(method, req).await;
-                        Ok(res)
-                    };
-                    Box::pin(fut)
-                }
-                "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadFileAttachmentChunk" => {
-                    #[allow(non_camel_case_types)]
-                    struct ReadFileAttachmentChunkSvc<T: AgentRuntimeBridgeService>(
-                        pub Arc<T>,
-                    );
-                    impl<
-                        T: AgentRuntimeBridgeService,
-                    > tonic::server::UnaryService<
-                        ::tetral_runtime_protocol::tetral::bridge::v1::ReadFileAttachmentChunkRequest,
-                    > for ReadFileAttachmentChunkSvc<T> {
-                        type Response = ::tetral_runtime_protocol::tetral::bridge::v1::ReadFileAttachmentChunkResponse;
-                        type Future = BoxFuture<
-                            tonic::Response<Self::Response>,
-                            tonic::Status,
-                        >;
-                        fn call(
-                            &mut self,
-                            request: tonic::Request<
-                                ::tetral_runtime_protocol::tetral::bridge::v1::ReadFileAttachmentChunkRequest,
-                            >,
-                        ) -> Self::Future {
-                            let inner = Arc::clone(&self.0);
-                            let fut = async move {
-                                <T as AgentRuntimeBridgeService>::read_file_attachment_chunk(
-                                        &inner,
-                                        request,
-                                    )
-                                    .await
-                            };
-                            Box::pin(fut)
-                        }
-                    }
-                    let accept_compression_encodings = self.accept_compression_encodings;
-                    let send_compression_encodings = self.send_compression_encodings;
-                    let max_decoding_message_size = self.max_decoding_message_size;
-                    let max_encoding_message_size = self.max_encoding_message_size;
-                    let inner = self.inner.clone();
-                    let fut = async move {
-                        let method = ReadFileAttachmentChunkSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

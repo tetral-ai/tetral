@@ -12,12 +12,9 @@ import (
 	driveErrors "github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/drive/skillpackage"
 	environmentErrors "github.com/tetral-ai/tetral/internal/environment"
-	fileErrors "github.com/tetral-ai/tetral/internal/files"
 	instanceErrors "github.com/tetral-ai/tetral/internal/instance"
-	memoryErrors "github.com/tetral-ai/tetral/internal/memory"
 	sessionErrors "github.com/tetral-ai/tetral/internal/session"
 	sessionEventErrors "github.com/tetral-ai/tetral/internal/sessionevent"
-	skillErrors "github.com/tetral-ai/tetral/internal/skill"
 	vaultErrors "github.com/tetral-ai/tetral/internal/vault"
 	workspaceErrors "github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -193,32 +190,6 @@ func classifyError(err error) errorClassification {
 	// Workspace-layer error types.
 	var workspaceNotFound *workspaceErrors.NotFoundError
 
-	// Skill-layer error types. The Skill domain distinguishes count quotas (400)
-	// from retained-byte quotas (413); the QuotaError check below routes via
-	// Kind.
-	var skillNotFound *skillErrors.NotFoundError
-	var skillValidation *skillErrors.ValidationError
-	var skillConflict *skillErrors.ConflictError
-	var skillTooLarge *skillErrors.RequestTooLargeError
-	var skillQuota *skillErrors.QuotaError
-	var skillInternal *skillErrors.InternalError
-
-	// Files-layer error types.
-	var fileNotFound *fileErrors.NotFoundError
-	var fileValidation *fileErrors.ValidationError
-	var fileConflict *fileErrors.ConflictError
-	var filePermission *fileErrors.PermissionError
-	var fileTooLarge *fileErrors.RequestTooLargeError
-	var fileQuota *fileErrors.QuotaError
-
-	// Memory-layer error types.
-	var memoryNotFound *memoryErrors.NotFoundError
-	var memoryValidation *memoryErrors.ValidationError
-	var memoryPrecondition *memoryErrors.PreconditionFailedError
-	var memoryConflict *memoryErrors.PathConflictError
-	var memoryTooLarge *memoryErrors.RequestTooLargeError
-	var memoryQuota *memoryErrors.QuotaError
-
 	// Instance-layer error types carry the reasons the computer management
 	// routes name.
 	var instanceIdempotencyConflict *instanceErrors.IdempotencyConflictError
@@ -313,50 +284,6 @@ func classifyError(err error) errorClassification {
 			return classified(http.StatusConflict, "invalid_request_error", vaultConflict.Message)
 		}
 		return classified(http.StatusConflict, "conflict_error", vaultConflict.Message)
-	case errors.As(err, &skillTooLarge):
-		return classified(http.StatusRequestEntityTooLarge, "request_too_large", skillTooLarge.Message)
-	case errors.As(err, &skillNotFound):
-		return classified(http.StatusNotFound, "not_found_error", skillNotFound.Message)
-	case errors.As(err, &skillConflict):
-		return classified(http.StatusConflict, "conflict_error", skillConflict.Message)
-	case errors.As(err, &skillQuota):
-		// Count overflow is a 400 invalid_request_error; retained-byte
-		// overflow is a 413 request_too_large. QuotaError carries the kind.
-		if skillQuota.Kind == skillErrors.QuotaKindRetainedBytes {
-			return classified(http.StatusRequestEntityTooLarge, "request_too_large", skillQuota.Message)
-		}
-		return classified(http.StatusBadRequest, "invalid_request_error", skillQuota.Message)
-	case errors.As(err, &skillValidation):
-		return classified(http.StatusBadRequest, "invalid_request_error", skillValidation.Message)
-	case errors.As(err, &skillInternal):
-		return classified(http.StatusInternalServerError, "api_error", "internal error")
-	case errors.As(err, &fileTooLarge):
-		return classified(http.StatusRequestEntityTooLarge, "request_too_large", fileTooLarge.Message)
-	case errors.As(err, &fileNotFound):
-		return classified(http.StatusNotFound, "not_found_error", fileNotFound.Message)
-	case errors.As(err, &filePermission):
-		return classified(http.StatusForbidden, "permission_error", filePermission.Message)
-	case errors.As(err, &fileConflict):
-		return classified(http.StatusConflict, "conflict_error", fileConflict.Message)
-	case errors.As(err, &fileQuota):
-		if fileQuota.Kind == fileErrors.QuotaKindRetainedBytes {
-			return classified(http.StatusRequestEntityTooLarge, "request_too_large", fileQuota.Message)
-		}
-		return classified(http.StatusBadRequest, "invalid_request_error", fileQuota.Message)
-	case errors.As(err, &fileValidation):
-		return classified(http.StatusBadRequest, "invalid_request_error", fileValidation.Message)
-	case errors.As(err, &memoryTooLarge):
-		return classified(http.StatusRequestEntityTooLarge, "request_too_large", memoryTooLarge.Message)
-	case errors.As(err, &memoryNotFound):
-		return classified(http.StatusNotFound, "not_found_error", memoryNotFound.Message)
-	case errors.As(err, &memoryPrecondition):
-		return classified(http.StatusConflict, "invalid_request_error", memoryPrecondition.Message)
-	case errors.As(err, &memoryConflict):
-		return classified(http.StatusConflict, "invalid_request_error", memoryConflict.Message)
-	case errors.As(err, &memoryQuota):
-		return classified(http.StatusBadRequest, "invalid_request_error", memoryQuota.Message)
-	case errors.As(err, &memoryValidation):
-		return classified(http.StatusBadRequest, "invalid_request_error", memoryValidation.Message)
 	case errors.As(err, &instanceIdempotencyConflict):
 		return classified(http.StatusConflict, "idempotency_conflict_error", instanceIdempotencyConflict.Error())
 	case errors.As(err, &instanceCredentialLimit):

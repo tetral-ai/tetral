@@ -21,7 +21,6 @@ const (
 	maxMetadataValueCodePoints     = 512
 	maxToolsEntries                = 128
 	maxMCPServersEntries           = 20
-	maxSkillsEntries               = 20
 	maxMCPServerNameCodePoints     = 255
 	maxMCPToolConfigNameCodePoints = 128
 )
@@ -50,7 +49,6 @@ var allowedCreateKeys = map[string]struct{}{
 	"description":   {},
 	"tools":         {},
 	"mcp_servers":   {},
-	"skills":        {},
 	"metadata":      {},
 }
 
@@ -131,12 +129,6 @@ func DecodeCreateAgentRequest(body []byte) (CreateAgentRequest, error) {
 			return CreateAgentRequest{}, err
 		}
 	}
-	if rawValue, ok := raw["skills"]; ok {
-		config.Skills, err = decodeStrictCreateArray("skills", rawValue)
-		if err != nil {
-			return CreateAgentRequest{}, err
-		}
-	}
 	if rawValue, ok := raw["metadata"]; ok {
 		config.Metadata, err = decodeStrictCreateMetadata(rawValue)
 		if err != nil {
@@ -187,9 +179,6 @@ func ValidateGenericLimits(config AgentConfig) error {
 	}
 	if len(config.MCPServers) > maxMCPServersEntries {
 		return &ValidationError{Message: fmt.Sprintf("mcp_servers must have <= %d entries (got %d)", maxMCPServersEntries, len(config.MCPServers))}
-	}
-	if len(config.Skills) > maxSkillsEntries {
-		return &ValidationError{Message: fmt.Sprintf("skills must have <= %d entries (got %d)", maxSkillsEntries, len(config.Skills))}
 	}
 	if len(config.Metadata) > maxMetadataPairs {
 		return &ValidationError{Message: fmt.Sprintf("metadata must have <= %d pairs (got %d)", maxMetadataPairs, len(config.Metadata))}
@@ -261,7 +250,7 @@ func (patch AgentPatch) Prevalidate() error {
 			return err
 		}
 	}
-	for _, field := range []string{"tools", "mcp_servers", "skills"} {
+	for _, field := range []string{"tools", "mcp_servers"} {
 		rawValue, ok := patch.raw[field]
 		if !ok {
 			continue
@@ -330,13 +319,6 @@ func (patch AgentPatch) Materialize(current AgentConfig) (AgentConfig, error) {
 		}
 		out.MCPServers = value
 	}
-	if rawValue, ok := patch.raw["skills"]; ok {
-		value, err := decodeArrayPatch("skills", rawValue)
-		if err != nil {
-			return AgentConfig{}, err
-		}
-		out.Skills = value
-	}
 	if rawValue, ok := patch.raw["metadata"]; ok {
 		metadata, err := mergeMetadataPatch(out.Metadata, rawValue)
 		if err != nil {
@@ -372,11 +354,6 @@ func ValidateAndCanonicalizeConfig(config AgentConfig) (AgentConfig, error) {
 		return AgentConfig{}, err
 	}
 	config.MCPServers = servers
-	skills, err := canonicalizeSkills(config.Skills)
-	if err != nil {
-		return AgentConfig{}, err
-	}
-	config.Skills = skills
 	if _, err := canonicalTetralToolsetFamily(config.Tools); err != nil {
 		return AgentConfig{}, err
 	}
@@ -926,55 +903,6 @@ func mcpCatalogCanonicalURL(canonicalURL string) (string, bool) {
 	default:
 		return "", false
 	}
-}
-
-type skillEntry struct {
-	Type    string `json:"type"`
-	SkillID string `json:"skill_id"`
-	Version string `json:"version"`
-}
-
-func canonicalizeSkills(input RawArray) (RawArray, error) {
-	if len(input) == 0 {
-		return RawArray{}, nil
-	}
-	output := make(RawArray, 0, len(input))
-	for index, raw := range input {
-		path := fmt.Sprintf("skills[%d]", index)
-		entry := map[string]json.RawMessage{}
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			return nil, &ValidationError{Message: path + " must be a JSON object"}
-		}
-		if err := rejectUnknownObjectKeys(entry, map[string]struct{}{"type": {}, "skill_id": {}, "version": {}}, path); err != nil {
-			return nil, err
-		}
-		entryType, err := decodeRequiredObjectString(entry, "type", path)
-		if err != nil {
-			return nil, err
-		}
-		if entryType != "custom" {
-			return nil, &ValidationError{Message: path + ".type must be custom"}
-		}
-		skillID, err := decodeRequiredObjectString(entry, "skill_id", path)
-		if err != nil {
-			return nil, err
-		}
-		version := "latest"
-		if rawVersion, ok := entry["version"]; ok {
-			if string(rawVersion) != "null" {
-				version, err = decodeRequiredObjectString(entry, "version", path)
-				if err != nil {
-					return nil, err
-				}
-			}
-		}
-		canonical, err := json.Marshal(skillEntry{Type: "custom", SkillID: skillID, Version: version})
-		if err != nil {
-			return nil, err
-		}
-		output = append(output, canonical)
-	}
-	return output, nil
 }
 
 func decodeRequiredObjectString(entry map[string]json.RawMessage, field string, path string) (string, error) {

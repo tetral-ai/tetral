@@ -325,8 +325,6 @@ describe("Gateway protocol bounds", () => {
 			SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE,
 			SystemSegmentKind.SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE,
 			SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT,
-			SystemSegmentKind.SYSTEM_SEGMENT_KIND_MEMORY,
-			SystemSegmentKind.SYSTEM_SEGMENT_KIND_SKILL,
 			SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY,
 		]) {
 			expect(
@@ -653,20 +651,6 @@ describe("Gateway protocol bounds", () => {
 				}),
 			),
 		).toEqual({ ok: true });
-		expect(
-			validateProviderRequest(
-				validProviderRequest({
-					attachments: [
-						{
-							transient: undefined,
-							fileBacked: { sourceEventId: "sevt_user_1", fileId: "file_1" },
-							mime: "text/plain",
-							filename: "notes.txt",
-						},
-					],
-				}),
-			),
-		).toEqual({ ok: true });
 
 		for (const request of [
 			validProviderRequest({
@@ -748,15 +732,7 @@ describe("Gateway protocol bounds", () => {
 			}),
 			validProviderRequest({
 				attachments: [
-					{ ...attachment, transient: undefined, fileBacked: undefined },
-				],
-			}),
-			validProviderRequest({
-				attachments: [
-					{
-						...attachment,
-						fileBacked: { sourceEventId: "sevt_user_1", fileId: "file_1" },
-					},
+					{ ...attachment, transient: undefined },
 				],
 			}),
 		]) {
@@ -766,14 +742,7 @@ describe("Gateway protocol bounds", () => {
 
 	test("round-trips exactly one ProviderRequest attachment origin", () => {
 		const transient = validProviderRequest().attachments[0]!;
-		const fileBacked = {
-			transient: undefined,
-			fileBacked: { sourceEventId: "sevt_user_1", fileId: "file_1" },
-			mime: "application/pdf",
-			filename: "report.pdf",
-		};
-
-		for (const attachment of [transient, fileBacked]) {
+		for (const attachment of [transient]) {
 			const request = validProviderRequest({ attachments: [attachment] });
 			const decoded = ProviderRequestMessage.decode(
 				ProviderRequestMessage.encode(request).finish(),
@@ -808,29 +777,6 @@ describe("Gateway protocol bounds", () => {
 								attachmentRef: "att_overflow",
 							},
 						},
-					],
-				}),
-			),
-		);
-	});
-
-	test("rejects duplicate file-backed attachment origins before provider work", () => {
-		const fileBacked = {
-			transient: undefined,
-			fileBacked: {
-				sourceEventId: "sevt_user_duplicate",
-				fileId: "file_duplicate",
-			},
-			mime: "image/png",
-			filename: "duplicate.png",
-		};
-
-		expectInvalid(
-			validateProviderRequest(
-				validProviderRequest({
-					attachments: [
-						fileBacked,
-						{ ...fileBacked, filename: "same-origin-again.png" },
 					],
 				}),
 			),
@@ -915,16 +861,7 @@ describe("Gateway protocol bounds", () => {
 				rejections: [
 					{
 						transientAttachmentRef: "att_expired",
-						fileBacked: undefined,
 						reason: 1,
-					},
-					{
-						transientAttachmentRef: undefined,
-						fileBacked: {
-							sourceEventId: "sevt_user_large",
-							fileId: "file_large",
-						},
-						reason: 2,
 					},
 				],
 			},

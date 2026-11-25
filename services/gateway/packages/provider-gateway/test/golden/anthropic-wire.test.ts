@@ -2865,10 +2865,11 @@ function plainTextAttachment(
 	readonly resolved: ResolvedProviderRequestAttachment;
 } {
 	const request: ProviderRequest["attachments"][number] = {
-		transient: undefined,
-		fileBacked: {
-			sourceEventId: "sevt_plain_text",
-			fileId: "file_plain_text",
+		transient: {
+			attachmentRef: "att_plain_text",
+			sourcePath: "/tmp/notes.txt",
+			pageRange: "",
+			detail: "auto",
 		},
 		mime: "text/plain",
 		filename,

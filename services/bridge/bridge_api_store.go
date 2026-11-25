@@ -40,18 +40,6 @@ const (
 	MaxStableReasoningBytesPerRequest = 2 * 1024 * 1024
 )
 
-// MaxMemoryPathConflicts bounds the Memory-specific path conflict wire.
-//
-// It caps the model-visible conflict wire (conflicts[], conflict_total,
-// conflicts_truncated). Derivation: worst case ~32 entries x ~1024 B each is
-// ~32 KiB, so the explicit 64 KiB cap leaves room for the enclosing wire. The value is
-// coincidentally equal to MaxProviderRequestAttachments but is NOT coupled with
-// it; the two move independently. The conflict query's ORDER BY (conflict-kind
-// priority, then length(path) DESC, then memory_id ASC) makes truncation
-// deterministic, so the exact-path head is never dropped, and a truncated set
-// is still a hard path_exists rejection rather than a silent success.
-const MaxMemoryPathConflicts = 32
-
 const (
 	bridgeOpWriteEvent               = "write_event"
 	bridgeOpSettleToolResult         = "settle_tool_result"
@@ -67,13 +55,11 @@ const (
 	bridgeOpReadCommandResult        = "read_command_result"
 	bridgeOpSendCommandInput         = "send_command_input"
 	bridgeOpCancelCommand            = "cancel_command"
-	bridgeOpRunMemory                = "run_memory"
 	bridgeOpCommitMcpToolResult      = "commit_mcp_tool_result"
 	bridgeOpRelinquishMcpToolResult  = "relinquish_mcp_tool_result"
 	bridgeOpCommitInternalToolRepair = "commit_internal_tool_repair"
 	bridgeOpCommitRuntimeTermination = "commit_runtime_termination"
 
-	bridgeToolKindMemory         = "memory"
 	bridgeToolKindMCP            = "mcp"
 	bridgeToolKindMachineTool    = runtimecontrol.ToolKindMachineTool
 	bridgeToolKindMachineControl = runtimecontrol.ToolKindMachineControl
@@ -93,13 +79,6 @@ const (
 	mcpClaimInFlightCode   = "mcp_claim_in_flight"
 	mcpClaimNotOwnedCode   = "mcp_claim_not_owned"
 
-	// memoryToolContentMaxBytes caps the content of a memory tool write. It MUST
-	// stay equal to internal/memory's memoryContentMaxBytes, which caps the
-	// public create/update path; the identical 102400-byte bound is enforced at
-	// both layers, and at tool replace on the final post-replacement content.
-	// UPDATE-WITH: internal/memory/input.go (memoryContentMaxBytes).
-
-	memoryToolContentMaxBytes       = 102400
 	transientAttachmentMaxBytes     = 10 * 1024 * 1024
 	providerCommandMetadataMaxBytes = 4 * 1024
 	internalToolRepairIDMaxBytes    = 128
@@ -126,7 +105,6 @@ type PostgreSQLBridgeAPIStore struct {
 	// AttachmentLifetime is how long an image store attachment stays live
 	// after it is stored; DefaultAttachmentLifetime when zero.
 	AttachmentLifetime         time.Duration
-	FileBlobStore              blob.BlobStore
 	RuntimeBindingTokenHMACKey []byte
 	RuntimeBindingTokenTTL     time.Duration
 	ProviderRescheduleBudget   int64
@@ -184,7 +162,6 @@ func NewServingStore(dependencies ServingStoreDependencies) *PostgreSQLBridgeAPI
 	store.CompactionRescheduleBudget = dependencies.Config.CompactionRescheduleBudget
 	store.AttachmentBlobStore = dependencies.Blobs
 	store.AttachmentLifetime = dependencies.Config.AttachmentLifetime
-	store.FileBlobStore = dependencies.Blobs
 	return store
 }
 
@@ -372,21 +349,6 @@ type runtimeToolResult struct {
 	MCPClaimLeaseExpiresAt sql.NullString
 }
 
-type runtimeToolResultInsert struct {
-	ToolUseEventID         string
-	ToolKind               string
-	NormalizedInputHash    string
-	ToolName               string
-	InputJSON              string
-	AckStatus              string
-	ResultJSON             string
-	TaskID                 sql.NullString
-	MCPClaimStatus         string
-	MCPClaimID             sql.NullString
-	MCPClaimLeaseExpiresAt sql.NullString
-	Now                    time.Time
-}
-
 func readRuntimeToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID string) (runtimeToolResult, bool, error) {
 	return readRuntimeToolResult(ctx, tx, scope, toolUseEventID, true, false)
 }
@@ -439,33 +401,6 @@ func readRuntimeToolResult(ctx context.Context, tx *dbconnect.Tx, scope *bridgev
 		return runtimeToolResult{}, false, err
 	}
 	return existing, true, nil
-}
-
-func insertRuntimeToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, tool runtimeToolResultInsert) error {
-	claimStatus := nullableSQLString(tool.MCPClaimStatus)
-	_, err := tx.Exec(ctx,
-		`INSERT INTO session_runtime_tool_results (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-			normalized_input_hash, tool_name, input_json, ack_status, result_json,
-			task_id, mcp_claim_status, mcp_claim_id, mcp_claim_lease_expires_at, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		tool.ToolUseEventID,
-		tool.ToolKind,
-		tool.NormalizedInputHash,
-		tool.ToolName,
-		tool.InputJSON,
-		tool.AckStatus,
-		tool.ResultJSON,
-		tool.TaskID,
-		claimStatus,
-		tool.MCPClaimID,
-		tool.MCPClaimLeaseExpiresAt,
-		tool.Now,
-	)
-	return err
 }
 
 func validateRuntimeScope(scope *bridgev1.RuntimeScope) error {

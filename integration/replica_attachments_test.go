@@ -2,14 +2,10 @@ package integration
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,7 +25,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridge "github.com/tetral-ai/tetral/services/bridge"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
 // These clients intentionally use explicit replica addresses. Distribution by
@@ -41,14 +36,6 @@ func TestPostgreSQLReplicaAttachmentReads(t *testing.T) {
 	const sessionID, threadID, bindingID, podUID = "sesn_replica_attachment", "sthr_replica_attachment", "bind_replica_attachment", "pod_replica_attachment"
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	const chunk = 8 * 1024 * 1024
-	bytes := make([]byte, chunk+17)
-	for i := range bytes {
-		bytes[i] = byte((i*31 + 7) % 251)
-	}
-	digest := sha256.Sum256(bytes)
-	seedBridgeAPIFileAttachment(t, admin, firstBlob, "file_replica_attachment", "replica.png", "image/png", string(bytes))
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "sevt_replica_attachment", 1, "user.message", `{"content":[{"type":"image","source":{"type":"file","file_id":"file_replica_attachment"}}]}`)
 
 	transientStore := bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	transientStore.AttachmentBlobStore = firstBlob
@@ -56,7 +43,7 @@ func TestPostgreSQLReplicaAttachmentReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	createBridgeTransientAttachmentForTest(t, admin, transientStore, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), "replica_transient", "sevt_replica_transient", []byte("independent-transient-bytes"))
-	for _, variant := range []string{"transient", "assembled", "scope", "deleted", "malformed", "short", "abort", "deadline", "shutdown"} {
+	for _, variant := range []string{"transient"} {
 		t.Run(variant, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 			defer cancel()
@@ -64,37 +51,16 @@ func TestPostgreSQLReplicaAttachmentReads(t *testing.T) {
 			poolA := storagetest.OpenRuntimeRoleDBWithTracer(t, runtimeDB, nil)
 			poolB := storagetest.OpenRuntimeRoleDBWithTracer(t, runtimeDB, nil)
 			storeA := bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(poolA))
-			storeA.FileBlobStore = firstBlob
-			controlled := &replicaAttachmentBlob{BlobStore: secondBlob, hold: variant == "abort" || variant == "deadline" || variant == "shutdown", entered: make(chan struct{}), closed: make(chan struct{})}
 			storeB := bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(poolB))
-			storeB.FileBlobStore = controlled
 			storeB.AttachmentBlobStore = secondBlob
 			ledger := &replicaAttachmentLedger{}
-			addressA := serveReplicaAttachmentBridge(t, storeA, "metadata", variant, ledger)
-			addressB := serveReplicaAttachmentBridge(t, storeB, "bytes", variant, ledger)
-			if variant == "deleted" {
-				if _, err := admin.ExecContext(ctx, `UPDATE files SET deleted_at=now() WHERE file_id='file_replica_attachment'`); err != nil {
-					t.Fatal(err)
-				}
-				defer func() {
-					if _, err := admin.ExecContext(context.Background(), `UPDATE files SET deleted_at=NULL WHERE file_id='file_replica_attachment'`); err != nil {
-						t.Error(err)
-					}
-				}()
-			}
-			control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				select {
-				case <-controlled.entered:
-					w.WriteHeader(200)
-				case <-r.Context().Done():
-				}
-			}))
-			defer control.Close()
+			addressA := serveReplicaAttachmentBridge(t, storeA, "metadata", ledger)
+			addressB := serveReplicaAttachmentBridge(t, storeB, "bytes", ledger)
 			root, err := filepath.Abs("..")
 			if err != nil {
 				t.Fatal(err)
 			}
-			command := exec.CommandContext(ctx, "bun", "run", "packages/provider-gateway/test/fixtures/replica-attachments.ts", addressA, addressB, variant, control.URL, hex.EncodeToString(digest[:]))
+			command := exec.CommandContext(ctx, "bun", "run", "packages/provider-gateway/test/fixtures/replica-attachments.ts", addressA, addressB, variant)
 			command.Dir = filepath.Join(root, "services/gateway")
 			output, err := command.CombinedOutput()
 			if err != nil {
@@ -105,7 +71,6 @@ func TestPostgreSQLReplicaAttachmentReads(t *testing.T) {
 				OK                bool                      `json:"ok"`
 				ProviderCalls     int                       `json:"providerCalls"`
 				ClientCloses      int                       `json:"clientCloses"`
-				Hash              string                    `json:"hash"`
 			}
 			if err := json.Unmarshal(output, &report); err != nil || !report.OK || report.ClientCloses != 1 {
 				t.Fatalf("missing/invalid child report: %s (%v)", output, err)
@@ -119,32 +84,8 @@ func TestPostgreSQLReplicaAttachmentReads(t *testing.T) {
 			ledger.mu.Lock()
 			calls := append([]replicaAttachmentCall(nil), ledger.calls...)
 			ledger.mu.Unlock()
-			if len(calls) == 0 || (variant != "transient" && calls[0].Replica != "metadata") {
-				t.Fatalf("metadata did not route through A: %+v", calls)
-			}
 			if variant == "transient" && (report.ProviderCalls != 1 || len(calls) != 1 || calls[0].Replica != "bytes") {
 				t.Fatalf("transient resolution: %+v %+v", report, calls)
-			}
-			if variant == "assembled" {
-				if report.Hash != hex.EncodeToString(digest[:]) || report.ProviderCalls != 1 || len(calls) != 3 {
-					t.Fatalf("assembled report=%+v calls=%+v", report, calls)
-				}
-				if calls[1].Replica != "bytes" || calls[1].Offset != 0 || calls[1].Length != chunk || calls[2].Offset != chunk || calls[2].Length != 17 {
-					t.Fatalf("wrong offset/order: %+v", calls)
-				}
-				if calls[0].Remaining <= calls[1].Remaining || calls[1].Remaining <= calls[2].Remaining {
-					t.Fatalf("budget restarted: %+v", calls)
-				}
-			}
-			if controlled.hold {
-				select {
-				case <-controlled.closed:
-				case <-time.After(10 * time.Second):
-					t.Fatal("cancelled RPC blob reader did not close")
-				}
-				if report.ProviderCalls != 0 || len(calls) != 2 {
-					t.Fatalf("cancelled preparation invoked next chunk/provider: %+v %+v", report, calls)
-				}
 			}
 			t.Logf("actual Gateway/Bridge replicas+PG+MinIO variant=%s calls=%+v closes=%d provider=%d", variant, calls, report.ClientCloses, report.ProviderCalls)
 		})
@@ -152,16 +93,15 @@ func TestPostgreSQLReplicaAttachmentReads(t *testing.T) {
 }
 
 type replicaAttachmentCall struct {
-	Replica        string
-	Offset, Length int64
-	Remaining      time.Duration
+	Replica   string
+	Remaining time.Duration
 }
 type replicaAttachmentLedger struct {
 	mu    sync.Mutex
 	calls []replicaAttachmentCall
 }
 
-func serveReplicaAttachmentBridge(t *testing.T, store bridge.BridgeAPIStore, replica, variant string, ledger *replicaAttachmentLedger) string {
+func serveReplicaAttachmentBridge(t *testing.T, store bridge.BridgeAPIStore, replica string, ledger *replicaAttachmentLedger) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -181,25 +121,10 @@ func serveReplicaAttachmentBridge(t *testing.T, store bridge.BridgeAPIStore, rep
 			return nil, status.Error(codes.InvalidArgument, "deadline required")
 		}
 		entry := replicaAttachmentCall{Replica: replica, Remaining: time.Until(deadline)}
-		if chunk, ok := request.(*bridgev1.ReadFileAttachmentChunkRequest); ok {
-			entry.Offset = chunk.Offset
-			entry.Length = chunk.Length
-		}
 		ledger.mu.Lock()
 		ledger.calls = append(ledger.calls, entry)
 		ledger.mu.Unlock()
-		response, err := handler(auth.ContextWithIdentity(ctx, identity), request)
-		if err == nil && variant == "malformed" {
-			if r, ok := response.(*bridgev1.ResolveFileAttachmentMetadataResponse); ok && len(r.Attachments) > 0 {
-				r.Attachments[0].GetMetadata().Mime = "application/x-invalid"
-			}
-		}
-		if err == nil && variant == "short" {
-			if r, ok := response.(*bridgev1.ReadFileAttachmentChunkResponse); ok {
-				r.Outcome = &bridgev1.ReadFileAttachmentChunkResponse_Data{Data: []byte{1}}
-			}
-		}
-		return response, err
+		return handler(auth.ContextWithIdentity(ctx, identity), request)
 	}))
 	bridge.RegisterBridgeAPI(server, store)
 	joined := make(chan struct{})
@@ -214,45 +139,6 @@ func serveReplicaAttachmentBridge(t *testing.T, store bridge.BridgeAPIStore, rep
 		}
 	})
 	return listener.Addr().String()
-}
-
-type replicaAttachmentBlob struct {
-	blob.BlobStore
-	hold            bool
-	entered, closed chan struct{}
-	once            sync.Once
-}
-
-func (s *replicaAttachmentBlob) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
-	reader, err := s.BlobStore.(interface {
-		GetRange(context.Context, string, int64, int64) (io.ReadCloser, error)
-	}).GetRange(ctx, key, offset, length)
-	if err != nil {
-		return nil, err
-	}
-	return &replicaAttachmentReader{ReadCloser: reader, ctx: ctx, owner: s}, nil
-}
-
-type replicaAttachmentReader struct {
-	io.ReadCloser
-	ctx   context.Context
-	owner *replicaAttachmentBlob
-}
-
-func (r *replicaAttachmentReader) Read(p []byte) (int, error) {
-	if r.owner.hold {
-		r.owner.once.Do(func() { close(r.owner.entered) })
-		<-r.ctx.Done()
-		return 0, r.ctx.Err()
-	}
-	return r.ReadCloser.Read(p)
-}
-func (r *replicaAttachmentReader) Close() error {
-	err := r.ReadCloser.Close()
-	if r.owner.hold {
-		close(r.owner.closed)
-	}
-	return err
 }
 
 // A shared isolated bucket with independently constructed real S3 clients.

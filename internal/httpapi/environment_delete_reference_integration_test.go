@@ -13,13 +13,10 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/auth"
-	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/environment"
-	"github.com/tetral-ai/tetral/internal/files"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/memory"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/vault"
@@ -37,7 +34,7 @@ func TestEnvironmentDeleteRefusedWhileAComputerOfASessionNamesIt(t *testing.T) {
 		t.Fatalf("seed workspace: %v", err)
 	}
 	runtimeClient := dbconnect.NewClientForTesting(runtimeDB)
-	agentService := agent.NewService(agent.NewPostgreSQLAgentStore(runtimeClient), nil)
+	agentService := agent.NewService(agent.NewPostgreSQLAgentStore(runtimeClient))
 	environmentService := environment.NewService(environment.NewPostgreSQLEnvironmentStore(runtimeClient))
 	vaultService := vault.NewService(
 		vault.NewPostgreSQLVaultStore(runtimeClient),
@@ -45,8 +42,6 @@ func TestEnvironmentDeleteRefusedWhileAComputerOfASessionNamesIt(t *testing.T) {
 	)
 	sessionService := session.NewService(
 		agentService,
-		files.NewService(files.NewPostgreSQLStore(runtimeClient, blob.NewFakeBlobStore())),
-		memory.NewService(memory.NewPostgreSQLStore(runtimeClient)),
 		vaultService,
 		session.NewPostgreSQLSessionStore(runtimeClient, session.WithPageTokenSecret([]byte("environment-delete-reference-secret"))),
 		sessionRealDependenciesVaultEncryptor{},

@@ -9,24 +9,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/tetral-ai/tetral/internal/gitidentity"
-	"github.com/tetral-ai/tetral/internal/pathvalidation"
 )
 
 const (
 	maxMetadataPairs      = 16
 	maxMetadataKeyRunes   = 64
 	maxMetadataValueRunes = 512
-	// maxFileResources bounds the number of distinct, still-attached file
-	// resources a session may hold; it caps resource entries, not total bytes.
-	// Enforced at both entry points that attach files: session create
-	// (prepareCreateResources counts requested file entries) and resources.add
-	// (addResourceLocked compares activeFileResourceCount, which excludes
-	// detached and delete-requested rows), so the (N+1)th file is rejected 400.
-	// UPDATE-WITH: service.go (prepareCreateResources, addResourceLocked,
-	// activeFileResourceCount).
-	maxFileResources      = 100
-	maxMemoryResources    = 8
-	maxMemoryInstructions = 4096
 	maxGitBranchNameBytes = 255
 )
 
@@ -63,89 +51,6 @@ func validateMetadataPatch(current map[string]string, patch map[string]*string) 
 		next[key] = *value
 	}
 	return validateMetadata(next)
-}
-
-func validateResourceRequestTypeClosure(request ResourceRequest) error {
-	switch request.Type {
-	case string(ResourceTypeFile):
-		if request.MemoryStoreID != "" || request.Access != "" || request.Instructions != "" || request.GitHubURL != "" || request.AuthorizationToken != "" || request.Checkout != nil || request.GitIdentity != nil {
-			return resourceFieldNotAllowedForTypeError(request.Type)
-		}
-	case string(ResourceTypeMemoryStore):
-		if request.FileID != "" || request.MountPath != nil || request.GitHubURL != "" || request.AuthorizationToken != "" || request.Checkout != nil || request.GitIdentity != nil {
-			return resourceFieldNotAllowedForTypeError(request.Type)
-		}
-	case string(ResourceTypeGitHubRepository):
-		if request.FileID != "" || request.MemoryStoreID != "" || request.Access != "" || request.Instructions != "" {
-			return resourceFieldNotAllowedForTypeError(request.Type)
-		}
-	}
-	return nil
-}
-
-func resourceFieldNotAllowedForTypeError(resourceType string) error {
-	return &ValidationError{
-		Message: "resource field is not allowed for type",
-		Detail:  "resource type " + resourceType + " received a field outside its allowed shape",
-	}
-}
-
-func normalizeMountPath(raw string, roots ...string) (string, error) {
-	if raw == "" || !utf8.ValidString(raw) {
-		return "", &ValidationError{Message: "mount_path is invalid"}
-	}
-	normalized := pathvalidation.NormalizeNFC(raw)
-	if normalized != raw {
-		return "", &ValidationError{Message: "mount_path must be NFC-normalized"}
-	}
-	if !strings.HasPrefix(normalized, "/") {
-		return "", &ValidationError{Message: "mount_path must be absolute"}
-	}
-	if strings.Contains(normalized, "\x00") {
-		return "", &ValidationError{Message: "mount_path is invalid"}
-	}
-	parts := strings.Split(normalized, "/")
-	for _, part := range parts[1:] {
-		if part == "" || part == "." || part == ".." {
-			return "", &ValidationError{Message: "mount_path is invalid"}
-		}
-		for _, r := range part {
-			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-				return "", &ValidationError{Message: "mount_path is invalid"}
-			}
-		}
-	}
-	for _, root := range roots {
-		if normalized == root || strings.HasPrefix(normalized, root+"/") {
-			return normalized, nil
-		}
-	}
-	if len(roots) == 0 {
-		return normalized, nil
-	}
-	return "", &ValidationError{Message: "mount_path root is invalid"}
-}
-
-func normalizeFileMountPath(raw string) (string, error) {
-	normalized, err := normalizeMountPath(raw)
-	if err != nil {
-		return "", err
-	}
-	if len(strings.Split(normalized, "/")) < 3 {
-		return "", &ValidationError{Message: "mount_path must have a non-root parent directory"}
-	}
-	return normalized, nil
-}
-
-func rejectMountOverlap(existing []string, candidate string) error {
-	for _, current := range existing {
-		if current == candidate ||
-			strings.HasPrefix(current, candidate+"/") ||
-			strings.HasPrefix(candidate, current+"/") {
-			return &ValidationError{Message: "mount_path overlaps another resource"}
-		}
-	}
-	return nil
 }
 
 func validateGitHubRepositoryURL(raw string) (string, string, error) {
@@ -258,30 +163,4 @@ func safeGitBranchName(name string) bool {
 		}
 	}
 	return true
-}
-
-func memorySlug(name string, fallback string) string {
-	lower := strings.ToLower(pathvalidation.NormalizeNFC(name))
-	var builder strings.Builder
-	lastDash := false
-	for _, r := range lower {
-		switch {
-		case r >= 'a' && r <= 'z':
-			builder.WriteRune(r)
-			lastDash = false
-		case r >= '0' && r <= '9':
-			builder.WriteRune(r)
-			lastDash = false
-		default:
-			if !lastDash {
-				builder.WriteByte('-')
-				lastDash = true
-			}
-		}
-	}
-	slug := strings.Trim(builder.String(), "-")
-	if slug == "" {
-		slug = fallback
-	}
-	return slug
 }

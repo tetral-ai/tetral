@@ -138,25 +138,3 @@ func TestSDKCompatibilitySessionExplicitNullsReachUpdateAsClear(t *testing.T) {
 		})
 	}
 }
-
-func TestSDKCompatibilitySessionMemoryResourceNullOverridesAreDropped(t *testing.T) {
-	service := &recordingCreateSessionService{}
-	router := newSessionHTTPTestRouterWithCreateService(service)
-	recorder := httptest.NewRecorder()
-	body := `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"memory_store","memory_store_id":"memstore_test","access":null,"instructions":null}]}`
-	request := httptest.NewRequest(http.MethodPost, "/v1/sessions?beta=true", strings.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	setAuthHeader(request)
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200 body=%s", recorder.Code, recorder.Body.String())
-	}
-	if service.calls != 1 || len(service.request.Resources) != 1 {
-		t.Fatalf("Create calls/resources = %d/%+v; want one resource", service.calls, service.request.Resources)
-	}
-	resource := service.request.Resources[0]
-	if resource.Access != "" || resource.Instructions != "" {
-		t.Fatalf("resource overrides = access %q instructions %q; want dropped", resource.Access, resource.Instructions)
-	}
-}

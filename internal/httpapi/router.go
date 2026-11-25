@@ -67,9 +67,6 @@ type routerOptions struct {
 	agentHandler        *AgentHandler
 	environmentHandler  *EnvironmentHandler
 	vaultHandler        *VaultHandler
-	skillHandler        *SkillHandler
-	fileHandler         *FileHandler
-	memoryHandler       *MemoryHandler
 	driveHandler        *DriveHandler
 	sessionEventHandler *SessionEventHandler
 	sessionEventList    SessionEventListHandler
@@ -97,29 +94,6 @@ func WithEnvironmentHandler(h *EnvironmentHandler) RouterOption {
 // WithVaultHandler adds real vault and credential handlers to the router.
 func WithVaultHandler(h *VaultHandler) RouterOption {
 	return func(o *routerOptions) { o.vaultHandler = h }
-}
-
-// WithSkillHandler installs the /v1/skills route family handlers.
-// Without this option the nine /v1/skills routes return 501
-// not_implemented stubs. Production wiring constructs the SkillHandler
-// only when the BlobStore configuration is present and valid; without
-// the BlobStore the upload pipeline cannot run.
-func WithSkillHandler(h *SkillHandler) RouterOption {
-	return func(o *routerOptions) { o.skillHandler = h }
-}
-
-// WithFileHandler installs the /v1/files route family handlers.
-// Without this option the five /v1/files routes return 501
-// not_implemented stubs. Production wiring constructs the
-// FileHandler only when BlobStore configuration is present and valid;
-// without BlobStore the upload and content pipeline cannot run.
-func WithFileHandler(h *FileHandler) RouterOption {
-	return func(o *routerOptions) { o.fileHandler = h }
-}
-
-// WithMemoryHandler installs implemented /v1/memory_stores route handlers.
-func WithMemoryHandler(h *MemoryHandler) RouterOption {
-	return func(o *routerOptions) { o.memoryHandler = h }
 }
 
 func WithDriveHandler(h *DriveHandler) RouterOption {
@@ -303,79 +277,9 @@ func registerRoutes(router chi.Router, sessionHandler *SessionHandler, authentic
 			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials/{credential_id}/archive", stubHandler, sessionHandler, opts, true)
 		}
 
-		// Files
-		if opts.fileHandler != nil {
-			registerPublicRoute(r, http.MethodPost, "/files", opts.fileHandler.createFile, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/files", opts.fileHandler.listFiles, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/files/{file_id}", opts.fileHandler.getFile, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodDelete, "/files/{file_id}", opts.fileHandler.deleteFile, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/files/{file_id}/content", opts.fileHandler.getFileContent, sessionHandler, opts, false)
-		} else {
-			registerPublicRoute(r, http.MethodPost, "/files", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/files", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/files/{file_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodDelete, "/files/{file_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/files/{file_id}/content", stubHandler, sessionHandler, opts, true)
-		}
-
-		// Memory stores.
-		if opts.memoryHandler != nil {
-			registerPublicRoute(r, http.MethodPost, "/memory_stores", opts.memoryHandler.createStore, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/memory_stores", opts.memoryHandler.listStores, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/memory_stores/{memory_store_id}", opts.memoryHandler.getStore, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/memory_stores/{memory_store_id}", opts.memoryHandler.updateStore, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodDelete, "/memory_stores/{memory_store_id}", opts.memoryHandler.deleteStore, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/memory_stores/{memory_store_id}/archive", opts.memoryHandler.archiveStore, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/memory_stores/{memory_store_id}/memories", opts.memoryHandler.createMemory, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/memory_stores/{memory_store_id}/memories", opts.memoryHandler.listMemories, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/memory_stores/{memory_store_id}/memories/{memory_id}", opts.memoryHandler.getMemory, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/memory_stores/{memory_store_id}/memories/{memory_id}", opts.memoryHandler.updateMemory, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodDelete, "/memory_stores/{memory_store_id}/memories/{memory_id}", opts.memoryHandler.deleteMemory, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/memory_stores/{memory_store_id}/memory_versions", opts.memoryHandler.listMemoryVersions, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/memory_stores/{memory_store_id}/memory_versions/{memory_version_id}", opts.memoryHandler.getMemoryVersion, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/memory_stores/{memory_store_id}/memory_versions/{memory_version_id}/redact", opts.memoryHandler.redactMemoryVersion, sessionHandler, opts, false)
-		} else {
-			registerPublicRoute(r, http.MethodPost, "/memory_stores", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/memory_stores", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/memory_stores/{memory_store_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/memory_stores/{memory_store_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodDelete, "/memory_stores/{memory_store_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/memory_stores/{memory_store_id}/archive", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/memory_stores/{memory_store_id}/memories", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/memory_stores/{memory_store_id}/memories", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/memory_stores/{memory_store_id}/memories/{memory_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/memory_stores/{memory_store_id}/memories/{memory_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodDelete, "/memory_stores/{memory_store_id}/memories/{memory_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/memory_stores/{memory_store_id}/memory_versions", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/memory_stores/{memory_store_id}/memory_versions/{memory_version_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/memory_stores/{memory_store_id}/memory_versions/{memory_version_id}/redact", stubHandler, sessionHandler, opts, true)
-		}
-
-		// Skills
+		// Drives
 		if opts.driveHandler != nil {
 			registerDriveRoutes(r, opts.driveHandler, sessionHandler, opts)
-		}
-
-		if opts.skillHandler != nil {
-			registerPublicRoute(r, http.MethodPost, "/skills", opts.skillHandler.createSkill, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/skills", opts.skillHandler.listSkills, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/skills/{skill_id}", opts.skillHandler.getSkill, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodDelete, "/skills/{skill_id}", opts.skillHandler.deleteSkill, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/skills/{skill_id}/versions", opts.skillHandler.createVersion, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/skills/{skill_id}/versions", opts.skillHandler.listVersions, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/skills/{skill_id}/versions/{version}", opts.skillHandler.getVersion, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/skills/{skill_id}/versions/{version}/content", opts.skillHandler.getVersionContent, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodDelete, "/skills/{skill_id}/versions/{version}", opts.skillHandler.deleteVersion, sessionHandler, opts, false)
-		} else {
-			registerPublicRoute(r, http.MethodPost, "/skills", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/skills", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/skills/{skill_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodDelete, "/skills/{skill_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/skills/{skill_id}/versions", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/skills/{skill_id}/versions", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/skills/{skill_id}/versions/{version}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/skills/{skill_id}/versions/{version}/content", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodDelete, "/skills/{skill_id}/versions/{version}", stubHandler, sessionHandler, opts, true)
 		}
 
 		r.NotFound(unsupportedV1SurfaceHandler)

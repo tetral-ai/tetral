@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -280,7 +279,6 @@ func seedBridgeAPIRequestStart(
 	modelRequestID string,
 	requestKind string,
 	messageBoundary int64,
-	consumedFileAttachments ...*bridgev1.FileAttachmentPair,
 ) *bridgev1.WriteEventResponse {
 	t.Helper()
 	response, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
@@ -291,7 +289,6 @@ func seedBridgeAPIRequestStart(
 		PayloadJson:                   fmt.Sprintf(`{"type":"span.model_request_start","model_request_id":%q}`, modelRequestID),
 		ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(messageBoundary),
 		RequestKind:                   requestKind,
-		ConsumedFileAttachments:       consumedFileAttachments,
 	})
 	if err != nil {
 		t.Fatalf("seed request start: %v", err)
@@ -312,34 +309,6 @@ func assertBridgeUserContextProjection(t *testing.T, raw string, text string) {
 	if len(part) != 2 || part["type"] != "text" || part["text"] != text {
 		t.Fatalf("projected user context part = %#v; want exact text %q", part, text)
 	}
-}
-
-func memoryCreateInputJSON(t *testing.T, path string, content string) string {
-	t.Helper()
-	raw, err := json.Marshal(map[string]any{
-		"action":  "create",
-		"path":    path,
-		"content": content,
-	})
-	if err != nil {
-		t.Fatalf("marshal memory create input: %v", err)
-	}
-	return string(raw)
-}
-
-func memoryReplaceInputJSON(t *testing.T, path string, oldText string, newText string, replaceAll bool) string {
-	t.Helper()
-	raw, err := json.Marshal(map[string]any{
-		"action":      "replace",
-		"path":        path,
-		"old_text":    oldText,
-		"new_text":    newText,
-		"replace_all": replaceAll,
-	})
-	if err != nil {
-		t.Fatalf("marshal memory replace input: %v", err)
-	}
-	return string(raw)
 }
 
 func seedBridgeAPIToolDeclarationProjection(
@@ -608,165 +577,6 @@ func seedBridgeAPIPendingApproval(t *testing.T, db *sql.DB, workspaceID string, 
 	}
 }
 
-func seedBridgeAPIDetachedMemoryStoreBinding(t *testing.T, db *sql.DB, workspaceID string, sessionID string, storeID string, access string, mountPath string) {
-	t.Helper()
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
-	resourceID := "res_detached_" + strings.TrimPrefix(storeID, "memstore_") + "_" + strings.ReplaceAll(access, "_", "") + "_" + strings.Trim(strings.ReplaceAll(mountPath, "/", "_"), "_")
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO memory_stores (workspace_id, memory_store_id, name, created_at, updated_at)
-		 VALUES ($1, $2, $2, $3, $3)
-		 ON CONFLICT (workspace_id, memory_store_id) DO NOTHING`,
-		workspaceID, storeID, now); err != nil {
-		t.Fatalf("seed detached memory store: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_resources (workspace_id, session_id, resource_id, type, detached_at, created_at, updated_at)
-		 VALUES ($1, $2, $3, 'memory_store', $4, $4, $4)`,
-		workspaceID, sessionID, resourceID, now); err != nil {
-		t.Fatalf("seed detached memory session resource: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_memory_store_resources (
-			workspace_id, session_id, resource_id, memory_store_id, access, name, mount_path
-		) VALUES ($1, $2, $3, $4, $5, 'memory', $6)`,
-		workspaceID, sessionID, resourceID, storeID, access, mountPath); err != nil {
-		t.Fatalf("seed detached memory resource binding: %v", err)
-	}
-}
-
-func seedBridgeAPIMemory(t *testing.T, db *sql.DB, workspaceID string, storeID string, memoryID string, path string, content string) {
-	t.Helper()
-	now := "2026-01-01T00:00:00Z"
-	versionID := memoryID + "_ver"
-	hash := runtimecontrol.Sha256Hex(content)
-	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("begin seed memory tx: %v", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(context.Background(),
-		`INSERT INTO memories (
-			workspace_id, memory_store_id, memory_id, current_version_id, path,
-			content_sha256, content_size_bytes, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)`,
-		workspaceID, storeID, memoryID, versionID, path, hash, len([]byte(content)), now); err != nil {
-		t.Fatalf("seed memory head: %v", err)
-	}
-	if _, err := tx.ExecContext(context.Background(),
-		`INSERT INTO memory_versions (
-			workspace_id, memory_store_id, memory_id, memory_version_id, operation, path, content,
-			content_sha256, content_size_bytes, created_at, created_actor_type, created_session_id
-		) VALUES ($1, $2, $3, $4, 'created', $5, $6, $7, $8, $9, 'session_actor', 'sesn_seed')`,
-		workspaceID, storeID, memoryID, versionID, path, content, hash, len([]byte(content)), now); err != nil {
-		t.Fatalf("seed memory version: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit seed memory tx: %v", err)
-	}
-}
-
-func seedBridgeAPIMemoryIdentities(t *testing.T, db *sql.DB, storeID string, count int) {
-	t.Helper()
-	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("begin bridge memory identity seed: %v", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(context.Background(),
-		`INSERT INTO memories (workspace_id, memory_store_id, memory_id, current_version_id, path, content_sha256, content_size_bytes, created_at, updated_at)
-		 SELECT 'default', $1, 'mem_bridge_quota_identity_' || g, 'memver_bridge_quota_identity_' || g,
-		        '/quota-identity-' || g || '.md', 'sha', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		   FROM generate_series(1, $2) AS g`,
-		storeID, count); err != nil {
-		t.Fatalf("seed bridge memory identities: %v", err)
-	}
-	if _, err := tx.ExecContext(context.Background(),
-		`INSERT INTO memory_versions (
-			workspace_id, memory_store_id, memory_id, memory_version_id, operation, path, content,
-			content_sha256, content_size_bytes, created_at, created_actor_type, created_session_id
-		) SELECT 'default', $1, 'mem_bridge_quota_identity_' || g, 'memver_bridge_quota_identity_' || g,
-		         'created', '/quota-identity-' || g || '.md', 'x', 'sha', 1,
-		         '2026-01-01T00:00:00Z', 'session_actor', 'sesn_bridge_quota'
-		    FROM generate_series(1, $2) AS g`,
-		storeID, count); err != nil {
-		t.Fatalf("seed bridge memory identity versions: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit bridge memory identity seed: %v", err)
-	}
-}
-
-func seedBridgeAPIAdditionalMemoryVersions(t *testing.T, db *sql.DB, storeID string, memoryID string, count int) {
-	t.Helper()
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO memory_versions (
-			workspace_id, memory_store_id, memory_id, memory_version_id, operation, path, content,
-			content_sha256, content_size_bytes, created_at, created_actor_type, created_session_id
-		) SELECT 'default', $1, $2, 'memver_bridge_quota_' || g, 'modified', '/quota.md', 'x',
-		         'sha', 1, '2026-01-01T00:00:00Z', 'session_actor', 'sesn_bridge_quota'
-		    FROM generate_series(1, $3) AS g`,
-		storeID, memoryID, count); err != nil {
-		t.Fatalf("seed bridge memory versions: %v", err)
-	}
-}
-
-func seedBridgeAPIRetainedMemoryPayload(t *testing.T, db *sql.DB, storeID string, memoryID string, bytes int) {
-	t.Helper()
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO memory_versions (
-			workspace_id, memory_store_id, memory_id, memory_version_id, operation, path, content,
-			content_sha256, content_size_bytes, created_at, created_actor_type, created_session_id
-		) VALUES ('default', $1, $2, 'memver_bridge_retained_quota', 'modified', '/quota.md', repeat('x', $3),
-		          'sha', $3, '2026-01-01T00:00:00Z', 'session_actor', 'sesn_bridge_quota')`,
-		storeID, memoryID, bytes); err != nil {
-		t.Fatalf("seed bridge retained memory payload: %v", err)
-	}
-}
-
-func countBridgeAPIMemories(t *testing.T, db *sql.DB, storeID string) int {
-	t.Helper()
-	var count int
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM memories WHERE workspace_id = 'default' AND memory_store_id = $1`, storeID).Scan(&count); err != nil {
-		t.Fatalf("count bridge memories: %v", err)
-	}
-	return count
-}
-
-func assertBridgeAPIMemoryHead(t *testing.T, db *sql.DB, storeID string, path string, content string) {
-	t.Helper()
-	var gotPath, gotContent string
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT m.path, v.content
-		   FROM memories m
-		   JOIN memory_versions v
-		     ON v.workspace_id = m.workspace_id
-		    AND v.memory_store_id = m.memory_store_id
-		    AND v.memory_id = m.memory_id
-		    AND v.memory_version_id = m.current_version_id
-		  WHERE m.workspace_id = 'default' AND m.memory_store_id = $1 AND m.deleted_at IS NULL`, storeID).Scan(&gotPath, &gotContent); err != nil {
-		t.Fatalf("read bridge memory head: %v", err)
-	}
-	if gotPath != path || gotContent != content {
-		t.Fatalf("memory head = path %q content %q; want path %q content %q", gotPath, gotContent, path, content)
-	}
-}
-
-func assertNoBridgeAPIRuntimeToolResult(t *testing.T, db *sql.DB, sessionID string, toolUseEventID string) {
-	t.Helper()
-	var count int
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT count(*)
-		   FROM session_runtime_tool_results
-		  WHERE workspace_id = 'default' AND session_id = $1 AND tool_use_event_id = $2`,
-		sessionID, toolUseEventID).Scan(&count); err != nil {
-		t.Fatalf("count runtime tool results: %v", err)
-	}
-	if count != 0 {
-		t.Fatalf("runtime tool result rows after quota rejection = %d; want 0", count)
-	}
-}
-
 type countingGetBlobStore struct {
 	inner    blob.BlobStore
 	getCalls int
@@ -795,170 +605,6 @@ func (s *countingGetBlobStore) Delete(ctx context.Context, key string) error {
 
 func (s *countingGetBlobStore) DeletePrefix(ctx context.Context, prefix string) error {
 	return s.inner.DeletePrefix(ctx, prefix)
-}
-
-func assertMemoryResultStatus(t *testing.T, raw string, want string) {
-	t.Helper()
-	var payload struct {
-		Status string `json:"status"`
-	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		t.Fatalf("result JSON %q: %v", raw, err)
-	}
-	if payload.Status != want {
-		t.Fatalf("memory result status = %q; want %q in %s", payload.Status, want, raw)
-	}
-}
-
-func assertMemoryToolErrorCode(t *testing.T, raw string, want string) {
-	t.Helper()
-	var payload struct {
-		Status    string `json:"status"`
-		ErrorCode string `json:"error_code"`
-	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		t.Fatalf("result JSON %q: %v", raw, err)
-	}
-	if payload.Status != "tool_error" || payload.ErrorCode != want {
-		t.Fatalf("memory result = status %q error %q; want tool_error/%s in %s", payload.Status, payload.ErrorCode, want, raw)
-	}
-}
-
-func assertMemoryToolError(t *testing.T, raw string, wantCode string, wantReread bool) {
-	t.Helper()
-	var payload struct {
-		Status         string `json:"status"`
-		ErrorCode      string `json:"error_code"`
-		RereadRequired bool   `json:"reread_required"`
-	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		t.Fatalf("result JSON %q: %v", raw, err)
-	}
-	if payload.Status != "tool_error" || payload.ErrorCode != wantCode || payload.RereadRequired != wantReread {
-		t.Fatalf("memory result = status %q error %q reread %v; want tool_error/%s/%v in %s", payload.Status, payload.ErrorCode, payload.RereadRequired, wantCode, wantReread, raw)
-	}
-}
-
-type memoryPathConflictWireHead struct {
-	MemoryID string `json:"memory_id"`
-	Path     string `json:"path"`
-}
-
-func assertMemoryPathConflictResult(t *testing.T, raw string, wantConflicts []memoryPathConflictWireHead, wantTotal int, wantTruncated bool) {
-	t.Helper()
-	var payload struct {
-		Conflicts          []memoryPathConflictWireHead `json:"conflicts"`
-		ConflictTotal      int                          `json:"conflict_total"`
-		ConflictsTruncated bool                         `json:"conflicts_truncated"`
-		ConflictingPaths   json.RawMessage              `json:"conflicting_paths"`
-	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		t.Fatalf("path conflict result JSON %q: %v", raw, err)
-	}
-	if payload.ConflictTotal != wantTotal || payload.ConflictsTruncated != wantTruncated || len(payload.Conflicts) != len(wantConflicts) {
-		t.Fatalf("path conflict metadata = conflicts %+v total %d truncated %v; want %+v/%d/%v in %s",
-			payload.Conflicts, payload.ConflictTotal, payload.ConflictsTruncated, wantConflicts, wantTotal, wantTruncated, raw)
-	}
-	for index := range wantConflicts {
-		if payload.Conflicts[index] != wantConflicts[index] {
-			t.Fatalf("path conflict[%d] = %+v; want %+v in %s", index, payload.Conflicts[index], wantConflicts[index], raw)
-		}
-	}
-	if payload.ConflictingPaths != nil {
-		t.Fatalf("path conflict returned legacy conflicting_paths in %s", raw)
-	}
-}
-
-func assertMemoryDeleted(t *testing.T, db *sql.DB, storeID string, path string) {
-	t.Helper()
-	var deletedAt sql.NullString
-	var contentSHA sql.NullString
-	var contentSize sql.NullInt64
-	var operation string
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT m.deleted_at, m.content_sha256, m.content_size_bytes, v.operation
-		   FROM memories m
-		   JOIN memory_versions v
-		     ON v.workspace_id = m.workspace_id
-		    AND v.memory_store_id = m.memory_store_id
-		    AND v.memory_id = m.memory_id
-		    AND v.memory_version_id = m.current_version_id
-		  WHERE m.workspace_id = 'default'
-		    AND m.memory_store_id = $1
-		    AND m.path = $2`,
-		storeID,
-		path,
-	).Scan(&deletedAt, &contentSHA, &contentSize, &operation); err != nil {
-		t.Fatalf("read deleted memory: %v", err)
-	}
-	if !deletedAt.Valid || contentSHA.Valid || contentSize.Valid || operation != "deleted" {
-		t.Fatalf("deleted memory state deleted=%v sha=%v size=%v op=%q; want deleted/null/null/deleted", deletedAt, contentSHA, contentSize, operation)
-	}
-}
-
-func assertMemoryCurrentPathAndContent(t *testing.T, db *sql.DB, storeID string, memoryID string, wantPath string, wantContent string) {
-	t.Helper()
-	var pathValue string
-	var content string
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT m.path, v.content
-		   FROM memories m
-		   JOIN memory_versions v
-		     ON v.workspace_id = m.workspace_id
-		    AND v.memory_store_id = m.memory_store_id
-		    AND v.memory_id = m.memory_id
-		    AND v.memory_version_id = m.current_version_id
-		  WHERE m.workspace_id = 'default'
-		    AND m.memory_store_id = $1
-		    AND m.memory_id = $2
-		    AND m.deleted_at IS NULL`,
-		storeID,
-		memoryID,
-	).Scan(&pathValue, &content); err != nil {
-		t.Fatalf("read current memory: %v", err)
-	}
-	if pathValue != wantPath || content != wantContent {
-		t.Fatalf("memory %s path/content = %q/%q; want %q/%q", memoryID, pathValue, content, wantPath, wantContent)
-	}
-}
-
-func assertMemoryCurrentPathContentAndOperation(t *testing.T, db *sql.DB, storeID string, memoryID string, wantPath string, wantContent string, wantOperation string) {
-	t.Helper()
-	var pathValue string
-	var content string
-	var operation string
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT m.path, v.content, v.operation
-		   FROM memories m
-		   JOIN memory_versions v
-		     ON v.workspace_id = m.workspace_id
-		    AND v.memory_store_id = m.memory_store_id
-		    AND v.memory_id = m.memory_id
-		    AND v.memory_version_id = m.current_version_id
-		  WHERE m.workspace_id = 'default'
-		    AND m.memory_store_id = $1
-		    AND m.memory_id = $2
-		    AND m.deleted_at IS NULL`,
-		storeID,
-		memoryID,
-	).Scan(&pathValue, &content, &operation); err != nil {
-		t.Fatalf("read current memory operation: %v", err)
-	}
-	if pathValue != wantPath || content != wantContent || operation != wantOperation {
-		t.Fatalf("memory %s path/content/operation = %q/%q/%q; want %q/%q/%q", memoryID, pathValue, content, operation, wantPath, wantContent, wantOperation)
-	}
-}
-
-func countMemoryVersions(t *testing.T, db *sql.DB, storeID string) int {
-	t.Helper()
-	var count int
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM memory_versions WHERE workspace_id = 'default' AND memory_store_id = $1`,
-		storeID,
-	).Scan(&count); err != nil {
-		t.Fatalf("count memory versions: %v", err)
-	}
-	return count
 }
 
 func mustLeaseBridgeQueueJob(t *testing.T, store *queue.PostgreSQLQueueStore, request queue.LeaseRequest) *queue.Job {
@@ -1028,5 +674,29 @@ func enqueueInterruptExhaustionJob(
 		PayloadVersion: 1, PayloadJSON: payload, MaxAttempts: maxAttempts, Now: now,
 	}); err != nil {
 		t.Fatalf("enqueue runtime input %s: %v", inputID, err)
+	}
+}
+
+func walkPostgreSQLPlan(node map[string]any, visit func(map[string]any)) {
+	visit(node)
+	children, _ := node["Plans"].([]any)
+	for _, child := range children {
+		childNode, _ := child.(map[string]any)
+		if childNode != nil {
+			walkPostgreSQLPlan(childNode, visit)
+		}
+	}
+}
+
+func seedBridgeAPIProjectedUserMessage(t *testing.T, db *sql.DB, sessionID, threadID, messageID, sourceEventID string, sequence int64) {
+	t.Helper()
+	dataJSON := `{"parts":[]}`
+	if _, err := db.ExecContext(context.Background(),
+		`INSERT INTO session_messages (
+			workspace_id, session_id, session_thread_id, message_id, sequence, kind,
+			data_json, source_event_id, created_at, updated_at
+		) VALUES ('default', $1, $2, $3, $4, 'user', $5, $6, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		sessionID, threadID, messageID, sequence, dataJSON, sourceEventID); err != nil {
+		t.Fatalf("seed projected user message %s: %v", sourceEventID, err)
 	}
 }

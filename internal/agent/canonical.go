@@ -39,7 +39,6 @@ type storedAgentConfig struct {
 	Description  *string      `json:"description"`
 	Tools        RawArray     `json:"tools"`
 	MCPServers   RawArray     `json:"mcp_servers"`
-	Skills       RawArray     `json:"skills"`
 	Metadata     StringMap    `json:"metadata"`
 }
 
@@ -53,7 +52,6 @@ func storedAgentConfigFromAgentConfig(cfg AgentConfig) storedAgentConfig {
 		Description:  cfg.Description,
 		Tools:        cfg.Tools,
 		MCPServers:   cfg.MCPServers,
-		Skills:       cfg.Skills,
 		Metadata:     cfg.Metadata,
 	}
 }

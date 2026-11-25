@@ -72,7 +72,6 @@ describe("openai request lowering", () => {
             pageRange: "",
             detail: "auto",
           },
-          fileBacked: undefined,
           mime: "image/png",
           filename: "image.png",
         }],
@@ -104,8 +103,6 @@ describe("openai request lowering", () => {
 
   test("openai-media-lowering renders plain text with provenance and replacement decoding", () => {
     const attachment = resolvedAttachment({
-      transient: undefined,
-      fileBacked: { sourceEventId: "sevt_text", fileId: "file_text" },
       mime: "text/plain",
       filename: "notes.txt",
       data: new Uint8Array([0x41, 0xff, 0x42]),
@@ -436,7 +433,6 @@ function resolvedAttachment(
 ): ResolvedProviderRequestAttachment {
   return {
     transient: transientOrigin("att_1"),
-    fileBacked: undefined,
     mime: "image/png",
     filename: "image.png",
     data: new Uint8Array([1, 2, 3]),

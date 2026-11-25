@@ -57,12 +57,12 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 	seedSessionStoreReferences(t, admin, foreign, "agent_lookup_foreign", 1, "env_lookup_foreign")
 
 	// One Session per lifecycle state, each with its primary Thread and a
-	// non-file Resource; the deleted Session keeps its Resource attached so only
-	// the parent lifecycle predicate hides it.
+	// Resource; the deleted Session keeps its Resource attached so only the
+	// parent lifecycle predicate hides it.
 	lifecycleStates := []string{"admitted", "active", "archiving", "archived", "deleted"}
 	for _, state := range lifecycleStates {
 		createStoreSessionWithPrimaryThread(t, fixtures, "sesn_lookup_"+state, "thr_lookup_"+state, "agent_lookup", "env_lookup", now)
-		seedLookupResource(t, admin, ws, "sesn_lookup_"+state, "sesrsc_lookup_"+state, "github_repository", "", nil, nil)
+		seedLookupResource(t, admin, ws, "sesn_lookup_"+state, "sesrsc_lookup_"+state, "github_repository", nil, nil)
 		var archivedAt *time.Time
 		if state == "archived" {
 			archivedAt = &now
@@ -79,21 +79,11 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 	seedSessionThread(t, admin, ws, parent, "thr_lookup_internal", "thr_lookup_active", "subagent", "internal", "idle", now, nil)
 	seedSessionThread(t, admin, ws, parent, "thr_lookup_reviewer", "thr_lookup_active", "approval_reviewer", "public", "idle", now, nil)
 
-	seedLookupFile(t, admin, ws, "file_lookup_source", "", false)
-	seedLookupFile(t, admin, ws, "file_lookup_live", parent, false)
-	seedLookupFile(t, admin, ws, "file_lookup_tombstoned", parent, true)
-	seedLookupFile(t, admin, ws, "file_lookup_unscoped", "", false)
-	seedLookupFile(t, admin, ws, "file_lookup_other_session", otherParent, false)
-	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_file", "file", "file_lookup_live", nil, nil)
-	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_tombstoned", "file", "file_lookup_tombstoned", nil, nil)
-	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_unscoped", "file", "file_lookup_unscoped", nil, nil)
-	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_other_session", "file", "file_lookup_other_session", nil, nil)
-	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_unlinked", "file", "", nil, nil)
-	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_detached", "github_repository", "", &now, nil)
-	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_pending_delete", "github_repository", "", nil, &now)
+	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_detached", "github_repository", &now, nil)
+	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_pending_delete", "github_repository", nil, &now)
 
 	createWorkspaceStoreSessionWithPrimaryThread(t, fixtures, foreign, "sesn_lookup_foreign", "thr_lookup_foreign", "agent_lookup_foreign", "env_lookup_foreign", now)
-	seedLookupResource(t, admin, foreign, "sesn_lookup_foreign", "sesrsc_lookup_foreign", "github_repository", "", nil, nil)
+	seedLookupResource(t, admin, foreign, "sesn_lookup_foreign", "sesrsc_lookup_foreign", "github_repository", nil, nil)
 
 	const (
 		sessionMissing  = "session not found"
@@ -128,7 +118,7 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 		cases = append(cases,
 			lookupCase{state + " session", lookupSession(ws, sessionID), sessionID, ""},
 			lookupCase{"thread of " + state + " session", lookupThread(ws, sessionID, threadID), threadID, ""},
-			lookupCase{"non-file resource of " + state + " session", lookupResource(ws, sessionID, resourceID), resourceID, ""})
+			lookupCase{"resource of " + state + " session", lookupResource(ws, sessionID, resourceID), resourceID, ""})
 	}
 	cases = append(cases,
 		lookupCase{"missing session", lookupSession(ws, "sesn_lookup_missing"), "", sessionMissing},
@@ -144,14 +134,9 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 		lookupCase{"foreign thread from its workspace", lookupThread(foreign, "sesn_lookup_foreign", "thr_lookup_foreign"), "thr_lookup_foreign", ""},
 		lookupCase{"foreign thread from another workspace", lookupThread(ws, "sesn_lookup_foreign", "thr_lookup_foreign"), "", threadMissing},
 
-		lookupCase{"live session file resource", lookupResource(ws, parent, "sesrsc_lookup_file"), "sesrsc_lookup_file", ""},
-		lookupCase{"tombstoned file resource", lookupResource(ws, parent, "sesrsc_lookup_tombstoned"), "", resourceMissing},
-		lookupCase{"workspace-scoped file resource", lookupResource(ws, parent, "sesrsc_lookup_unscoped"), "", resourceMissing},
-		lookupCase{"file scoped to another session", lookupResource(ws, parent, "sesrsc_lookup_other_session"), "", resourceMissing},
-		lookupCase{"file resource without file relation", lookupResource(ws, parent, "sesrsc_lookup_unlinked"), "", resourceMissing},
 		lookupCase{"detached resource", lookupResource(ws, parent, "sesrsc_lookup_detached"), "", resourceMissing},
 		lookupCase{"delete-requested resource", lookupResource(ws, parent, "sesrsc_lookup_pending_delete"), "", resourceMissing},
-		lookupCase{"resource under wrong parent", lookupResource(ws, otherParent, "sesrsc_lookup_file"), "", resourceMissing},
+		lookupCase{"resource under wrong parent", lookupResource(ws, otherParent, "sesrsc_lookup_active"), "", resourceMissing},
 		lookupCase{"foreign resource from its workspace", lookupResource(foreign, "sesn_lookup_foreign", "sesrsc_lookup_foreign"), "sesrsc_lookup_foreign", ""},
 		lookupCase{"foreign resource from another workspace", lookupResource(ws, "sesn_lookup_foreign", "sesrsc_lookup_foreign"), "", resourceMissing},
 	)
@@ -196,32 +181,8 @@ func assertOneReadOnlyLookupSelect(t *testing.T, statements []string) {
 	}
 }
 
-func seedLookupFile(t *testing.T, db *sql.DB, ws workspace.ID, fileID string, scopeSessionID string, tombstoned bool) {
-	t.Helper()
-	objectID := "fobj_" + fileID
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO file_objects (workspace_id, object_id, blob_key, size_bytes, sha256, created_at)
-		 VALUES ($1, $2, $3, 1, 'sha', '2026-01-01T00:00:00Z')`,
-		string(ws), objectID, "files/"+string(ws)+"/"+objectID,
-	); err != nil {
-		t.Fatalf("seed file object %s: %v", objectID, err)
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO files (workspace_id, file_id, object_id, filename, mime_type, downloadable, scope_type, scope_id, created_at, deleted_at)
-		 VALUES ($1, $2, $3, $4, 'text/plain', false, $5, $6, '2026-01-01T00:00:00Z',
-		         CASE WHEN $7 THEN '2026-01-02T00:00:00Z'::timestamptz END)`,
-		string(ws), fileID, objectID, fileID+".txt",
-		sql.NullString{String: "session", Valid: scopeSessionID != ""},
-		sql.NullString{String: scopeSessionID, Valid: scopeSessionID != ""},
-		tombstoned,
-	); err != nil {
-		t.Fatalf("seed file %s: %v", fileID, err)
-	}
-}
-
-// seedLookupResource writes a Resource row and, when fileID is set, its file
-// relation. A file Resource without fileID has no relation row.
-func seedLookupResource(t *testing.T, db *sql.DB, ws workspace.ID, sessionID string, resourceID string, resourceType string, fileID string, detachedAt *time.Time, deleteRequestedAt *time.Time) {
+// seedLookupResource writes a Resource row.
+func seedLookupResource(t *testing.T, db *sql.DB, ws workspace.ID, sessionID string, resourceID string, resourceType string, detachedAt *time.Time, deleteRequestedAt *time.Time) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_resources (workspace_id, session_id, resource_id, type, created_at, updated_at, detached_at, delete_requested_at)
@@ -229,15 +190,5 @@ func seedLookupResource(t *testing.T, db *sql.DB, ws workspace.ID, sessionID str
 		string(ws), sessionID, resourceID, resourceType, nullableTestTime(detachedAt), nullableTestTime(deleteRequestedAt),
 	); err != nil {
 		t.Fatalf("seed resource %s: %v", resourceID, err)
-	}
-	if fileID == "" {
-		return
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_file_resources (workspace_id, session_id, resource_id, source_file_id, file_id, mount_path)
-		 VALUES ($1, $2, $3, 'file_lookup_source', $4, $5)`,
-		string(ws), sessionID, resourceID, fileID, "/workspace/"+resourceID+".txt",
-	); err != nil {
-		t.Fatalf("seed file relation %s: %v", resourceID, err)
 	}
 }

@@ -7,24 +7,12 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
-	"github.com/tetral-ai/tetral/internal/files"
-	"github.com/tetral-ai/tetral/internal/memory"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 type AgentReader interface {
 	Get(context.Context, workspace.ID, string) (*agent.Agent, error)
 	GetVersion(context.Context, workspace.ID, string, int) (*agent.Agent, error)
-}
-
-type FileIdentityService interface {
-	ValidateSessionFileSource(context.Context, workspace.ID, string) error
-	CreateSessionFileIdentity(context.Context, files.SessionTransaction, workspace.ID, files.SessionFileIdentityRequest) (*files.FileMetadata, error)
-	TombstoneSessionFileIdentity(context.Context, files.SessionTransaction, workspace.ID, string, string) error
-}
-
-type MemoryStoreReader interface {
-	GetStore(context.Context, workspace.ID, string) (*memory.Store, error)
 }
 
 type VaultReferenceValidator interface {
@@ -67,12 +55,7 @@ type ProviderCredentialSelector struct {
 type ResourceRequest struct {
 	Type string
 
-	FileID    string
 	MountPath *string
-
-	MemoryStoreID string
-	Access        string
-	Instructions  string
 
 	GitHubURL          string
 	AuthorizationToken string
@@ -169,7 +152,6 @@ type SessionAgentResponse struct {
 	Description  *string            `json:"description"`
 	Tools        agent.RawArray     `json:"tools"`
 	MCPServers   agent.RawArray     `json:"mcp_servers"`
-	Skills       agent.RawArray     `json:"skills"`
 	Multiagent   *json.RawMessage   `json:"multiagent"`
 }
 
@@ -189,14 +171,13 @@ func (value SessionAgentResponse) MarshalJSON() ([]byte, error) {
 		Description  *string            `json:"description"`
 		Tools        agent.RawArray     `json:"tools"`
 		MCPServers   agent.RawArray     `json:"mcp_servers"`
-		Skills       agent.RawArray     `json:"skills"`
 		Multiagent   *json.RawMessage   `json:"multiagent"`
 	}
 	return json.Marshal(response{
 		ID: value.ID, Type: value.Type, Version: value.Version, Name: value.Name,
 		Model: value.Model, ApprovalMode: value.ApprovalMode, System: value.System,
 		Description: value.Description, Tools: tools, MCPServers: value.MCPServers,
-		Skills: value.Skills, Multiagent: value.Multiagent,
+		Multiagent: value.Multiagent,
 	})
 }
 
@@ -239,7 +220,6 @@ type ThreadAgentResponse struct {
 	Description  *string                `json:"description"`
 	Tools        agent.RawArray         `json:"tools"`
 	MCPServers   agent.RawArray         `json:"mcp_servers"`
-	Skills       agent.RawArray         `json:"skills"`
 }
 
 // MarshalJSON writes the tools with their resolved defaults, as the
@@ -261,39 +241,27 @@ type ThreadAgentModelConfig struct {
 }
 
 type ResourceResponse struct {
-	ID            string       `json:"id"`
-	Type          string       `json:"type"`
-	FileID        string       `json:"file_id,omitempty"`
-	MemoryStoreID string       `json:"memory_store_id,omitempty"`
-	Access        string       `json:"access,omitempty"`
-	Instructions  string       `json:"instructions,omitempty"`
-	Name          string       `json:"name,omitempty"`
-	Description   string       `json:"description,omitempty"`
-	URL           string       `json:"url,omitempty"`
-	MountPath     string       `json:"mount_path"`
-	CheckoutType  string       `json:"-"`
-	CheckoutRef   string       `json:"-"`
-	GitIdentity   *GitIdentity `json:"-"`
-	CreatedAt     time.Time    `json:"created_at"`
-	UpdatedAt     time.Time    `json:"updated_at"`
+	ID           string       `json:"id"`
+	Type         string       `json:"type"`
+	URL          string       `json:"url,omitempty"`
+	MountPath    string       `json:"mount_path"`
+	CheckoutType string       `json:"-"`
+	CheckoutRef  string       `json:"-"`
+	GitIdentity  *GitIdentity `json:"-"`
+	CreatedAt    time.Time    `json:"created_at"`
+	UpdatedAt    time.Time    `json:"updated_at"`
 }
 
 func (value ResourceResponse) MarshalJSON() ([]byte, error) {
 	type response struct {
-		ID            string          `json:"id"`
-		Type          string          `json:"type"`
-		FileID        string          `json:"file_id,omitempty"`
-		MemoryStoreID string          `json:"memory_store_id,omitempty"`
-		Access        string          `json:"access,omitempty"`
-		Instructions  string          `json:"instructions,omitempty"`
-		Name          string          `json:"name,omitempty"`
-		Description   string          `json:"description,omitempty"`
-		URL           string          `json:"url,omitempty"`
-		MountPath     string          `json:"mount_path"`
-		Checkout      *GitHubCheckout `json:"checkout,omitempty"`
-		GitIdentity   *GitIdentity    `json:"git_identity,omitempty"`
-		CreatedAt     time.Time       `json:"created_at"`
-		UpdatedAt     time.Time       `json:"updated_at"`
+		ID          string          `json:"id"`
+		Type        string          `json:"type"`
+		URL         string          `json:"url,omitempty"`
+		MountPath   string          `json:"mount_path"`
+		Checkout    *GitHubCheckout `json:"checkout,omitempty"`
+		GitIdentity *GitIdentity    `json:"git_identity,omitempty"`
+		CreatedAt   time.Time       `json:"created_at"`
+		UpdatedAt   time.Time       `json:"updated_at"`
 	}
 	var checkout *GitHubCheckout
 	if value.CheckoutType != "" || value.CheckoutRef != "" {
@@ -306,10 +274,8 @@ func (value ResourceResponse) MarshalJSON() ([]byte, error) {
 		}
 	}
 	return json.Marshal(response{
-		ID: value.ID, Type: value.Type, FileID: value.FileID,
-		MemoryStoreID: value.MemoryStoreID, Access: value.Access,
-		Instructions: value.Instructions, Name: value.Name,
-		Description: value.Description, URL: value.URL, MountPath: value.MountPath,
+		ID: value.ID, Type: value.Type,
+		URL: value.URL, MountPath: value.MountPath,
 		Checkout: checkout, GitIdentity: value.GitIdentity,
 		CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt,
 	})

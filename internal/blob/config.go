@@ -51,9 +51,8 @@ type Config struct {
 }
 
 // ConfigPresent reports whether any of the BlobStore env vars are set.
-// Engine startup uses this to decide whether the Skill upload path is
-// enabled. When all five required vars are empty, BlobStore stays
-// uninstalled and the /v1/skills routes return 501 stubs.
+// Engine startup uses this to decide whether the drive API is enabled.
+// When all five required vars are empty, BlobStore stays uninstalled.
 func ConfigPresent() bool {
 	for _, name := range []string{EnvEndpoint, EnvRegion, EnvBucket, EnvAccessKey, EnvSecretKey} {
 		if os.Getenv(name) != "" {

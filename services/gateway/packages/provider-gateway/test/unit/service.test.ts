@@ -14,7 +14,6 @@ import {
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { createRuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
 import { GrpcStatusError } from "../../src/errors.js";
-import { BridgeAPIAttachmentResolver } from "../../src/attachments.js";
 import { ProviderCredentialResolver } from "../../src/providers/credentials.js";
 import { ProviderClientRegistry } from "../../src/providers/clients.js";
 import { encryptAES256GCM } from "../../src/providers/crypto.js";
@@ -22,7 +21,7 @@ import { classifyProviderFailure, PlatformKeyPool, ProviderKeyFailureError } fro
 import { ProviderRequestLoweringError, ProviderStreamTimeoutError } from "@tetral/gateway-lowering/src/errors.js";
 import { ProviderGatewayServiceShell } from "../../src/service.js";
 import { writeProviderStreamEvents } from "../../src/grpc-server.js";
-import { unusedProviderFetch, validFileBackedProviderAttachment, validProviderAttachment, validProviderRequest, validRunWebRequest, writtenLogs } from "./fixtures.js";
+import { unusedProviderFetch, validProviderAttachment, validProviderRequest, validRunWebRequest, writtenLogs } from "./fixtures.js";
 import { createJsonLogger, providerGatewayDeclarations } from "../../src/logger.js";
 import { recordingTelemetry } from "@tetral/ts-observability/test-support/recording-telemetry";
 import type { GatewayLogger } from "../../src/logger.js";
@@ -1902,7 +1901,6 @@ describe("ProviderGatewayServiceShell", () => {
     expect(streamInputs[0]).toMatchObject({
       resolvedAttachments: [{
         transient: { attachmentRef: "att_1" },
-        fileBacked: undefined,
         data: new Uint8Array([1, 2, 3]),
       }],
     });
@@ -1910,8 +1908,8 @@ describe("ProviderGatewayServiceShell", () => {
 
   test("reports rejected attachment origins once before streaming the surviving subset", async () => {
     const transient = validProviderAttachment();
-    const deleted = validFileBackedProviderAttachment({
-      fileBacked: { sourceEventId: "sevt_user_deleted", fileId: "file_deleted" },
+    const deleted = validProviderAttachment({
+      transient: { attachmentRef: "att_deleted", sourcePath: "/tmp/deleted.png", pageRange: "", detail: "auto" },
     });
     const base = validProviderRequest({
       model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
@@ -1928,8 +1926,7 @@ describe("ProviderGatewayServiceShell", () => {
           ok: true,
           attachments: [{ ...transient, data: new Uint8Array([1, 2, 3]) }],
           rejections: [{
-            transient: undefined,
-            fileBacked: deleted.fileBacked,
+            transientAttachmentRef: deleted.transient!.attachmentRef,
             reason: ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED,
           }],
         }),
@@ -1949,8 +1946,7 @@ describe("ProviderGatewayServiceShell", () => {
       ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
     ]);
     expect(events[0]?.attachmentRejections?.rejections).toEqual([{
-      transientAttachmentRef: undefined,
-      fileBacked: deleted.fileBacked,
+      transientAttachmentRef: deleted.transient!.attachmentRef,
       reason: ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED,
     }]);
     expect(streamInputs).toEqual([
@@ -1958,67 +1954,6 @@ describe("ProviderGatewayServiceShell", () => {
         request: expect.objectContaining({ attachments: [transient] }),
         resolvedAttachments: [{ ...transient, data: new Uint8Array([1, 2, 3]) }],
       }),
-    ]);
-  });
-
-  test("turns an internal attachment resolver RPC failure into one fatal whole-request error", async () => {
-    const attachment = validFileBackedProviderAttachment();
-    const base = validProviderRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
-      attachments: [attachment],
-    });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
-    });
-    let providerStreamCalls = 0;
-    const attachmentResolver = new BridgeAPIAttachmentResolver({
-      address: "bridge.test:9090",
-      tokenPath: "/var/run/bridge/token",
-      metadataFactory: async () => new Metadata(),
-      client: {
-        resolveTransientAttachment: () => {
-          throw new Error("unexpected transient attachment resolution");
-        },
-        resolveFileAttachmentMetadata: (_request, _metadata, _options, callback) => {
-          callback(Object.assign(new Error("bridge internal"), {
-            code: status.INTERNAL,
-            details: "bridge internal",
-            metadata: new Metadata(),
-          }), {
-            attachments: [],
-          });
-          return {};
-        },
-      },
-    });
-    const logs: unknown[] = [];
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      logger: writtenLogs(logs),
-      attachmentResolver,
-      providerStreamer: {
-        stream: async function* () {
-          providerStreamCalls += 1;
-          yield finishEvent();
-        },
-      },
-    });
-
-    const events = await collectEvents(service.streamProviderRequest(request, metadata()));
-
-    expect(providerStreamCalls).toBe(0);
-    expect(events).toHaveLength(1);
-    expect(events[0]?.type).toBe(ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR);
-    expect(events[0]?.attachmentRejections).toBeUndefined();
-    expect(events[0]?.providerError?.error).toMatchObject({
-      code: "provider_stream_error",
-      retryable: false,
-      fatal: true,
-      statusCode: 500,
-    });
-    // The record's cause is the Gateway's refusal followed by Bridge's failure.
-    expect(logs).toEqual([
-      expect.objectContaining({ event: "provider_request_streamed_failed", "error.message": "Attachment resolution failed: bridge internal" }),
     ]);
   });
 
@@ -2039,7 +1974,7 @@ describe("ProviderGatewayServiceShell", () => {
       },
       {
         name: "an attachment resolver that throws",
-        request: () => { const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" }, attachments: [validFileBackedProviderAttachment()] }); return validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) }); },
+        request: () => { const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" }, attachments: [validProviderAttachment()] }); return validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) }); },
         options: { attachmentResolver: { resolve: async () => { throw new Error("the resolver's connection closed"); } } },
         cause: "Attachment bytes are not available to the provider request: the resolver's connection closed",
       },

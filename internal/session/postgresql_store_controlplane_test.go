@@ -1272,7 +1272,7 @@ func seedUnprocessedThreadEvent(t *testing.T, db *sql.DB, ws workspace.ID, sessi
 	}
 }
 
-func seedSessionStoreReferences(t *testing.T, db *sql.DB, ws workspace.ID, agentID string, agentVersion int, environmentID string, extraIDs ...string) {
+func seedSessionStoreReferences(t *testing.T, db *sql.DB, ws workspace.ID, agentID string, agentVersion int, environmentID string) {
 	t.Helper()
 	ctx := context.Background()
 	if _, err := db.ExecContext(ctx,
@@ -1302,16 +1302,6 @@ func seedSessionStoreReferences(t *testing.T, db *sql.DB, ws workspace.ID, agent
 		 ON CONFLICT (workspace_id, id) DO NOTHING`,
 		string(ws), environmentID, "environment-"+environmentID); err != nil {
 		t.Fatalf("seed environment: %v", err)
-	}
-	if len(extraIDs) >= 3 {
-		memoryStoreID := extraIDs[2]
-		if _, err := db.ExecContext(ctx,
-			`INSERT INTO memory_stores (workspace_id, memory_store_id, name, description, metadata_json, created_at, updated_at)
-			 VALUES ($1, $2, $3, '', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
-			 ON CONFLICT (workspace_id, memory_store_id) DO NOTHING`,
-			string(ws), memoryStoreID, "memory-"+memoryStoreID); err != nil {
-			t.Fatalf("seed memory store: %v", err)
-		}
 	}
 }
 
@@ -1491,17 +1481,6 @@ func sessionStoreRowCount(t *testing.T, db *sql.DB, query string, args ...any) i
 		t.Fatalf("count rows: %v", err)
 	}
 	return count
-}
-
-func memoryStoreResourceForList(resourceID string, sessionID string, memoryStoreID string, now time.Time) *session.Resource {
-	return &session.Resource{
-		ID:          resourceID,
-		SessionID:   sessionID,
-		Type:        session.ResourceTypeMemoryStore,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-		MemoryStore: &session.MemoryStoreResource{MemoryStoreID: memoryStoreID, Access: "read_only", Name: "Memory " + memoryStoreID, MountPath: "/mnt/memory/" + memoryStoreID},
-	}
 }
 
 func sessionIDs(sessions []*session.Session) []string {

@@ -14,7 +14,6 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/queue"
@@ -336,112 +335,6 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsAcceptedMessage(t *testing.
 			eventRevision, streamChangeCount, maxStreamRevision, latestStreamPosition, initialStreamPosition, maxStreamPosition, insertStreamPosition)
 	}
 
-}
-
-func TestPostgreSQLBridgeAPIStoreCommitInputsReturnsFirstTurnFileAttachmentDelta(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		sessionID      = "sesn_bridge_commit_media"
-		threadID       = "thr_bridge_commit_media"
-		runtimeInputID = "rin_bridge_commit_media"
-		eventID        = "evt_bridge_commit_media"
-		imageFileID    = "file_bridge_commit_media_image"
-		documentFileID = "file_bridge_commit_media_document"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_commit_media", 1, "pod_uid_commit_media")
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.message",
-		`{"content":[{"type":"image","source":{"type":"file","file_id":"file_bridge_commit_media_image"}},{"type":"document","source":{"type":"file","file_id":"file_bridge_commit_media_document"}}]}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, "messages",
-		`["evt_bridge_commit_media"]`, "accepted", "bind_bridge_commit_media", "pod_uid_commit_media", 1, 1)
-	attachmentStore := blob.NewFakeBlobStore()
-	seedBridgeAPIFileAttachment(t, admin, attachmentStore, imageFileID, "image.png", "image/png", "image")
-	seedBridgeAPIFileAttachment(t, admin, attachmentStore, documentFileID, "report.pdf", "application/pdf", "document")
-
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	response, err := store.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
-		Scope:          sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_bridge_commit_media", 1, "pod_uid_commit_media"),
-		RuntimeInputId: runtimeInputID,
-	})
-	if err != nil {
-		t.Fatalf("CommitInputs media: %v", err)
-	}
-	contextApplication := response.GetCommitted().GetContext()
-	if len(contextApplication.GetAssignedContextSequences()) != 0 {
-		t.Fatalf("attachment-only assigned context = %v; want none", contextApplication.GetAssignedContextSequences())
-	}
-	delta := contextApplication.GetPendingAttachmentJson()
-	if len(delta) != 2 {
-		t.Fatalf("attachment delta = %#v; want image and document references", delta)
-	}
-	attachments := make(map[string]bridgeLoadContextPendingAttachment)
-	for _, raw := range delta {
-		var attachment bridgeLoadContextPendingAttachment
-		if err := json.Unmarshal([]byte(raw), &attachment); err != nil {
-			t.Fatalf("decode attachment delta: %v", err)
-		}
-		if attachment.Origin.FileBacked == nil || attachment.Origin.FileBacked.SourceEventID != eventID {
-			t.Fatalf("attachment delta = %#v; want source event identity", attachment)
-		}
-		attachments[attachment.Origin.FileBacked.FileID] = attachment
-	}
-	if attachments[imageFileID].Mime != "image/png" || attachments[imageFileID].Filename != "image.png" ||
-		attachments[documentFileID].Mime != "application/pdf" || attachments[documentFileID].Filename != "report.pdf" {
-		t.Fatalf("attachment delta = %#v; want committed image and document metadata", attachments)
-	}
-	var userMessages int
-	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_messages
-		WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND source_event_id=$3`,
-		sessionID, threadID, eventID).Scan(&userMessages); err != nil {
-		t.Fatalf("count attachment-only context messages: %v", err)
-	}
-	if userMessages != 0 {
-		t.Fatalf("attachment-only context messages = %d; want none", userMessages)
-	}
-}
-
-func TestPostgreSQLBridgeAPIStoreCommitInputsKeepsTextAndAttachmentFromOneInput(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		sessionID = "sesn_bridge_commit_mixed_media"
-		threadID  = "thr_bridge_commit_mixed_media"
-		eventID   = "evt_bridge_commit_mixed_media"
-		fileID    = "file_bridge_commit_mixed_media"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_commit_mixed_media", 1, "pod_bridge_commit_mixed_media")
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.message",
-		`{"content":[{"type":"text","text":"inspect this image"},{"type":"image","source":{"type":"file","file_id":"file_bridge_commit_mixed_media"}}]}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, "rin_bridge_commit_mixed_media", "messages",
-		`["evt_bridge_commit_mixed_media"]`, "accepted", "bind_bridge_commit_mixed_media", "pod_bridge_commit_mixed_media", 1, 1)
-	attachmentStore := blob.NewFakeBlobStore()
-	seedBridgeAPIFileAttachment(t, admin, attachmentStore, fileID, "mixed.png", "image/png", "mixed")
-
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	store.RuntimeBindingTokenHMACKey = []byte("bridge-commit-mixed-media-key-32")
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_bridge_commit_mixed_media", 1, "pod_bridge_commit_mixed_media")
-	response, err := store.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
-		Scope: scope, RuntimeInputId: "rin_bridge_commit_mixed_media",
-	})
-	if err != nil {
-		t.Fatalf("CommitInputs mixed media: %v", err)
-	}
-	application := response.GetCommitted().GetContext()
-	if len(application.GetAssignedContextSequences()) != 1 || len(application.GetPendingAttachmentJson()) != 1 {
-		t.Fatalf("mixed input receipt = %#v; want one text sequence and one attachment", application)
-	}
-	loaded, err := store.LoadContext(context.Background(), &bridgev1.LoadContextRequest{Scope: scope})
-	if err != nil {
-		t.Fatalf("LoadContext mixed media: %v", err)
-	}
-	var payload bridgeLoadContextPayload
-	if err := json.Unmarshal([]byte(loaded.GetContextJson()), &payload); err != nil {
-		t.Fatalf("decode mixed media context: %v", err)
-	}
-	if len(payload.Messages) != 1 || len(payload.PendingAttachments) != 1 ||
-		payload.PendingAttachments[0].Origin.FileBacked == nil || payload.PendingAttachments[0].Origin.FileBacked.FileID != fileID {
-		t.Fatalf("mixed input cold context = entries %#v attachments %#v", payload.Messages, payload.PendingAttachments)
-	}
 }
 
 func TestPostgreSQLBridgeAPIStoreCommitInputsFencesRuntimeInboxBinding(t *testing.T) {

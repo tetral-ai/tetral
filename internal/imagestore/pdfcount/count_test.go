@@ -10,7 +10,7 @@ import (
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 
-	"github.com/tetral-ai/tetral/internal/files/pdfcount"
+	"github.com/tetral-ai/tetral/internal/imagestore/pdfcount"
 )
 
 func TestCountReturnsPageCountWithoutReadingWholeFileIntoMemory(t *testing.T) {

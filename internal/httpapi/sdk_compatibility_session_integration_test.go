@@ -41,36 +41,30 @@ func TestSDKCompatibilitySessionNestedCheckoutAndMemoryNullOverridesSurviveStore
 		"environment_id":"env_http_session",
 		"vault_ids":[],
 		"resources":[
-			{"type":"memory_store","memory_store_id":"memstore_http_session","access":null,"instructions":null},
 			{"type":"github_repository","url":"https://github.com/tetral-ai/tetral.git","authorization_token":"github_token_compat","checkout":{"type":"branch","name":"main"}}
 		]
 	}`)
-	if len(created.Resources) != 2 {
-		t.Fatalf("resources = %+v; want two", created.Resources)
+	if len(created.Resources) != 1 {
+		t.Fatalf("resources = %+v; want one", created.Resources)
 	}
-	if created.Resources[0].Access != "read_only" {
-		t.Fatalf("memory access = %q; want read_only default", created.Resources[0].Access)
+	if created.Resources[0].CheckoutType != "" || created.Resources[0].CheckoutRef != "" {
+		t.Fatalf("response leaked flat checkout: %+v", created.Resources[0])
 	}
-	if created.Resources[1].CheckoutType != "" || created.Resources[1].CheckoutRef != "" {
-		t.Fatalf("response leaked flat checkout: %+v", created.Resources[1])
-	}
-	if created.Resources[1].Checkout["type"] != "branch" || created.Resources[1].Checkout["name"] != "main" || len(created.Resources[1].Checkout) != 2 {
-		t.Fatalf("nested checkout = %#v; want exact branch union", created.Resources[1].Checkout)
+	if created.Resources[0].Checkout["type"] != "branch" || created.Resources[0].Checkout["name"] != "main" || len(created.Resources[0].Checkout) != 2 {
+		t.Fatalf("nested checkout = %#v; want exact branch union", created.Resources[0].Checkout)
 	}
 
-	var access, instructions, checkoutType, checkoutRef sql.NullString
+	var checkoutType, checkoutRef sql.NullString
 	if err := env.admin.QueryRow(`
-		SELECT m.access, m.instructions, g.checkout_type, g.checkout_ref
-		FROM session_resources r1
-		JOIN session_memory_store_resources m ON m.resource_id = r1.resource_id
-		JOIN session_resources r2 ON r2.workspace_id = r1.workspace_id AND r2.session_id = r1.session_id AND r2.type = 'github_repository'
+		SELECT g.checkout_type, g.checkout_ref
+		FROM session_resources r2
 		JOIN session_github_repository_resources g ON g.resource_id = r2.resource_id
-		WHERE r1.session_id = $1 AND r1.type = 'memory_store'`, created.ID).
-		Scan(&access, &instructions, &checkoutType, &checkoutRef); err != nil {
+		WHERE r2.session_id = $1 AND r2.type = 'github_repository'`, created.ID).
+		Scan(&checkoutType, &checkoutRef); err != nil {
 		t.Fatalf("read stored resources: %v", err)
 	}
-	if access.String != "read_only" || instructions.String != "" || checkoutType.String != "branch" || checkoutRef.String != "main" {
-		t.Fatalf("stored resources = access=%+v instructions=%+v checkout=%+v/%+v", access, instructions, checkoutType, checkoutRef)
+	if checkoutType.String != "branch" || checkoutRef.String != "main" {
+		t.Fatalf("stored resources = checkout=%+v/%+v", checkoutType, checkoutRef)
 	}
 }
 

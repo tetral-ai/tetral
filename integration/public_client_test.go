@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -9,10 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"mime"
-	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"net/url"
 	"os"
 	"slices"
@@ -148,45 +144,6 @@ func (d *publicDeveloper) do(t *testing.T, client *enginetest.Developer, method,
 	return response.Status, response.Body
 }
 
-// formPart is one part of a multipart request: a field, or a file when it
-// has a filename.
-type formPart struct {
-	name, filename, contentType, content string
-}
-
-// form sends parts as one multipart request and returns the answer decoded
-// as a JSON object.
-func (d *publicDeveloper) form(t *testing.T, path string, parts ...formPart) map[string]any {
-	t.Helper()
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
-	for _, part := range parts {
-		header := textproto.MIMEHeader{"Content-Disposition": {mime.FormatMediaType("form-data", map[string]string{"name": part.name})}}
-		if part.filename != "" {
-			header.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{"name": part.name, "filename": part.filename}))
-			header.Set("Content-Type", part.contentType)
-		}
-		writer, err := form.CreatePart(header)
-		if err == nil {
-			_, err = writer.Write([]byte(part.content))
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := form.Close(); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	response, err := d.client.Do(ctx, http.MethodPost, path, http.Header{"Content-Type": {form.FormDataContentType()}}, body.Bytes())
-	var object map[string]any
-	if err != nil || response.Status/100 != 2 || json.Unmarshal(response.Body, &object) != nil {
-		t.Fatalf("POST %s = %d %s, %v", path, response.Status, response.Body, err)
-	}
-	return object
-}
-
 // provision creates agent and a Session of it in the Environment, and
 // returns both as {"agent", "session"}.
 func (d *publicDeveloper) provision(t *testing.T, environmentID string, agent map[string]any, vaultIDs ...string) json.RawMessage {
@@ -216,13 +173,10 @@ func (d *publicDeveloper) sendEvent(t *testing.T, sessionID string, event map[st
 	return d.request(t, http.MethodPost, "/v1/sessions/"+sessionID+"/events?beta=true", map[string]any{"events": []any{event}})
 }
 
-// send sends a user message of text, with the image file when one is given.
-func (d *publicDeveloper) send(t *testing.T, sessionID, text string, fileIDs ...string) json.RawMessage {
+// send sends a user message of text.
+func (d *publicDeveloper) send(t *testing.T, sessionID, text string) json.RawMessage {
 	t.Helper()
 	content := []any{map[string]any{"type": "text", "text": text}}
-	for _, fileID := range fileIDs {
-		content = append(content, map[string]any{"type": "image", "source": map[string]any{"type": "file", "file_id": fileID}})
-	}
 	return d.sendEvent(t, sessionID, map[string]any{"type": "user.message", "content": content})
 }
 

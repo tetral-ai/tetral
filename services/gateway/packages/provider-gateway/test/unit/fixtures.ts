@@ -91,22 +91,8 @@ export function validProviderAttachment(overrides: Partial<ProviderRequestAttach
       pageRange: "",
       detail: "auto",
     },
-    fileBacked: undefined,
     mime: "image/png",
     filename: "image.png",
-    ...overrides,
-  };
-}
-
-export function validFileBackedProviderAttachment(overrides: Partial<ProviderRequestAttachment> = {}): ProviderRequestAttachment {
-  return {
-    transient: undefined,
-    fileBacked: {
-      sourceEventId: "sevt_user_1",
-      fileId: "file_1",
-    },
-    mime: "text/plain",
-    filename: "notes.txt",
     ...overrides,
   };
 }

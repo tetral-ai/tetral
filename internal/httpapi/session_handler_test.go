@@ -227,7 +227,6 @@ func TestListSessionsParsesAllSupportedPublicFilters(t *testing.T) {
 	values.Set("include_archived", "true")
 	values.Set("agent_id", "agent_http_session")
 	values.Set("agent_version", "2")
-	values.Set("memory_store_id", "memstore_http_session")
 	values.Set("deployment_id", "deployment_unsupported")
 	values.Add("statuses[]", "running")
 	values.Add("statuses[]", "idle")
@@ -265,9 +264,6 @@ func TestListSessionsParsesAllSupportedPublicFilters(t *testing.T) {
 	}
 	if got.AgentVersion != 2 {
 		t.Fatalf("agent_version = %d; want 2", got.AgentVersion)
-	}
-	if got.MemoryStoreID != "memstore_http_session" {
-		t.Fatalf("memory_store_id = %q; want memstore_http_session", got.MemoryStoreID)
 	}
 	if got.DeploymentID != "deployment_unsupported" {
 		t.Fatalf("deployment_id = %q; want deployment_unsupported", got.DeploymentID)
@@ -813,10 +809,6 @@ func TestCreateSessionRejectsMalformedGitIdentityBeforeService(t *testing.T) {
 			name: "identity empty email",
 			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","git_identity":{"name":"Example Automation","email":""}}]}`,
 		},
-		{
-			name: "file resource rejects git_identity field",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"file","file_id":"file_source","git_identity":{"name":"Example Automation","email":"example-automation@users.noreply.github.com"}}]}`,
-		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -837,76 +829,6 @@ func TestCreateSessionRejectsMalformedGitIdentityBeforeService(t *testing.T) {
 				t.Fatalf("Create calls = %d; want 0", service.calls)
 			}
 		})
-	}
-}
-
-func TestCreateSessionRejectsResourceFieldsOutsideSelectedTypeBeforeService(t *testing.T) {
-	tests := []struct {
-		name      string
-		body      string
-		forbidden string
-	}{
-		{
-			name:      "file rejects github url field",
-			body:      `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"file","file_id":"file_source","url":"https://github.com/tetral-ai/forbidden-file-field"}]}`,
-			forbidden: "forbidden-file-field",
-		},
-		{
-			name:      "memory rejects file fields",
-			body:      `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"memory_store","memory_store_id":"memstore_test","file_id":"forbidden_file_source"}]}`,
-			forbidden: "forbidden_file_source",
-		},
-		{
-			name:      "github rejects memory fields",
-			body:      `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","memory_store_id":"forbidden_memstore"}]}`,
-			forbidden: "forbidden_memstore",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			service := &recordingCreateSessionService{}
-			router := newSessionHTTPTestRouterWithCreateService(service)
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodPost, "/v1/sessions?beta=true", strings.NewReader(tc.body))
-			request.Header.Set("Content-Type", "application/json")
-			setAuthHeader(request)
-
-			router.ServeHTTP(recorder, request)
-
-			if recorder.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d; want 400 body=%s", recorder.Code, recorder.Body.String())
-			}
-			assertErrorType(t, recorder, "invalid_request_error")
-			if service.calls != 0 {
-				t.Fatalf("Create calls = %d; want 0", service.calls)
-			}
-			if strings.Contains(recorder.Body.String(), tc.forbidden) {
-				t.Fatalf("error response echoed rejected field value: %s", recorder.Body.String())
-			}
-		})
-	}
-}
-
-func TestAddResourceRejectsResourceFieldsOutsideFileTypeBeforeService(t *testing.T) {
-	service := &recordingSessionMutationService{}
-	router := newSessionHTTPTestRouterWithMutationService(service)
-	recorder := httptest.NewRecorder()
-	body := `{"type":"file","file_id":"file_source","url":"https://github.com/tetral-ai/forbidden-add-field"}`
-	request := httptest.NewRequest(http.MethodPost, "/v1/sessions/sesn_test/resources?beta=true", strings.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	setAuthHeader(request)
-
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d; want 400 body=%s", recorder.Code, recorder.Body.String())
-	}
-	assertErrorType(t, recorder, "invalid_request_error")
-	if service.addResourceCalls != 0 {
-		t.Fatalf("AddResource calls = %d; want 0", service.addResourceCalls)
-	}
-	if strings.Contains(recorder.Body.String(), "forbidden-add-field") {
-		t.Fatalf("error response echoed rejected field value: %s", recorder.Body.String())
 	}
 }
 
@@ -1263,7 +1185,7 @@ func TestSessionResourceLifecycleConflictsUseInvalidRequestError(t *testing.T) {
 			name:   "add resource while session is not idle",
 			method: http.MethodPost,
 			path:   "/v1/sessions/sesn_test/resources?beta=true",
-			body:   `{"type":"file","file_id":"file_source"}`,
+			body:   `{"type":"github_repository"}`,
 			configure: func(service *recordingSessionMutationService) {
 				service.addResourceErr = &session.ConflictError{Message: "session must be idle for resource mutation", InvalidRequest: true}
 			},

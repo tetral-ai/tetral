@@ -35,7 +35,7 @@ func newAgentTestRouterAndDB(t *testing.T, pageTokenSecret []byte) (http.Handler
 	if len(pageTokenSecret) > 0 {
 		options = append(options, agent.WithPageTokenSecret(pageTokenSecret))
 	}
-	agentService := agent.NewService(agentStore, nil, options...)
+	agentService := agent.NewService(agentStore, options...)
 	agentHandler := httpapi.NewAgentHandler(agentService)
 	return withAgentToolsetFixture(newAuthenticatedRouter(t, newTestHandler(t), httpapi.WithAgentHandler(agentHandler))), db
 }
@@ -43,7 +43,7 @@ func newAgentTestRouterAndDB(t *testing.T, pageTokenSecret []byte) (http.Handler
 func newAgentTestRouterWithStaticWorkspaceAuth(t *testing.T, db *sql.DB, pageTokenSecret []byte) http.Handler {
 	t.Helper()
 	agentStore := agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(db))
-	agentService := agent.NewService(agentStore, nil, agent.WithPageTokenSecret(pageTokenSecret))
+	agentService := agent.NewService(agentStore, agent.WithPageTokenSecret(pageTokenSecret))
 	agentHandler := httpapi.NewAgentHandler(agentService)
 	authenticator := auth.AuthenticatorFunc(func(_ context.Context, rawKey string) (auth.Principal, error) {
 		switch rawKey {
@@ -942,14 +942,14 @@ func TestAgentArchiveAndVersionsRoutesAreRealWhenHandlerInstalled(t *testing.T) 
 var targetTopLevelKeys = []string{
 	"id", "type", "version",
 	"name", "description", "model", "approval_mode", "system",
-	"multiagent", "tools", "mcp_servers", "skills", "metadata",
+	"multiagent", "tools", "mcp_servers", "metadata",
 	"created_at", "updated_at", "archived_at",
 }
 
 // assertAgentResponseShape pins the public Agent response shape: flat top-level
-// keys, no nested "config" wrapper, and tools/mcp_servers/skills/
+// keys, no nested "config" wrapper, and tools/mcp_servers/
 // metadata always present (never null) — empty values render as
-// []/[]/[]/{}.
+// []/[]/{}.
 func assertAgentResponseShape(t *testing.T, body []byte) {
 	t.Helper()
 	var got map[string]json.RawMessage
@@ -975,13 +975,13 @@ func assertAgentResponseShape(t *testing.T, body []byte) {
 	if err := json.Unmarshal(got["tools"], &tools); err != nil || len(tools) != 1 {
 		t.Errorf("Agent response tools = %s; want the one admitted family declaration", got["tools"])
 	}
-	mustFragment := []string{`"mcp_servers":[]`, `"skills":[]`, `"metadata":{}`, `"multiagent":null`}
+	mustFragment := []string{`"mcp_servers":[]`, `"metadata":{}`, `"multiagent":null`}
 	for _, frag := range mustFragment {
 		if !strings.Contains(string(body), frag) {
 			t.Errorf("expected %q in body when container is empty; body=%s", frag, body)
 		}
 	}
-	forbidFragment := []string{`"tools":null`, `"mcp_servers":null`, `"skills":null`, `"metadata":null`}
+	forbidFragment := []string{`"tools":null`, `"mcp_servers":null`, `"metadata":null`}
 	for _, frag := range forbidFragment {
 		if strings.Contains(string(body), frag) {
 			t.Errorf("Agent response must not contain %q; body=%s", frag, body)
@@ -1752,8 +1752,7 @@ func TestUpdateAgentRejectsUnknownTopLevelField(t *testing.T) {
 // Strict create-body type semantics.
 
 // TestCreateAgentRejectsNullArrayContainers pins create body type semantics:
-// tools/mcp_servers/metadata null reject as strict type errors. Skills null is
-// the deliberate exception covered separately.
+// tools/mcp_servers/metadata null reject as strict type errors.
 func TestCreateAgentRejectsNullArrayContainers(t *testing.T) {
 	router := newAgentTestRouter(t)
 	cases := []struct {
@@ -1797,16 +1796,6 @@ func TestCreateAgentAcceptsNullOptionalScalarsAsAbsent(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestCreateAgentRejectsNullSkills(t *testing.T) {
-	router := newAgentTestRouter(t)
-	body := `{"name":"skills-null","model":"anthropic/claude-opus-4-8","skills":null}`
-
-	recorder := postAgentRequest(t, outside(router), "/v1/agents", body)
-
-	assertAgentInvalidRequestError(t, recorder)
-	assertAgentListCount(t, router, 0)
 }
 
 // Generic Agent limits at the HTTP boundary.

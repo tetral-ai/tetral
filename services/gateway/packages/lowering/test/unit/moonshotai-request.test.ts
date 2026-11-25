@@ -64,8 +64,6 @@ describe("moonshotai Kimi request lowering", () => {
 
   test("kimi-content-media-lowering keeps plain text on the Anthropic document-text path", () => {
     const attachment = resolvedAttachment({
-      transient: undefined,
-      fileBacked: { sourceEventId: "sevt_text", fileId: "file_text" },
       mime: "text/plain",
       filename: "notes.txt",
       data: new TextEncoder().encode("hello"),
@@ -90,7 +88,7 @@ describe("moonshotai Kimi request lowering", () => {
       system: [
         { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, text: "stable one", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
         { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT, text: "stable two", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_SESSION },
-        { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_SKILL, text: "stable three", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
+        { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE, text: "stable three", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
       ],
       context: [
         textMessage("first"),
@@ -249,7 +247,6 @@ function resolvedAttachment(
 ): ResolvedProviderRequestAttachment {
   return {
     transient: transientOrigin("att_1"),
-    fileBacked: undefined,
     mime: "image/png",
     filename: "image.png",
     data: new Uint8Array([1, 2, 3]),

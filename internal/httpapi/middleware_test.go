@@ -247,7 +247,7 @@ func TestRequestLoggingRedactsSensitiveHTTPBoundaryInputs(t *testing.T) {
 		forbidden   []string
 	}{
 		{name: "prompt body", body: `{"prompt":"prompt-secret-sentinel","content":"memory content sentinel"}`, path: "/v1/sessions/sesn_secret/events", forbidden: []string{"prompt-secret-sentinel", "memory content sentinel"}},
-		{name: "file content", body: "file-content-secret-sentinel", path: "/v1/files/file_secret/content", forbidden: []string{"file-content-secret-sentinel"}},
+		{name: "file content", body: "file-content-secret-sentinel", path: "/v1/drives/drive_secret/files", forbidden: []string{"file-content-secret-sentinel"}},
 		{name: "provider body", body: "provider error raw body bearer-token-secret", path: "/v1/sessions", forbidden: []string{"provider error raw body", "bearer-token-secret"}},
 		{name: "api key and bearer", body: `{"api_key":"tetral_sk_boundarysentinel1234567890"}`, path: "/v1/sessions?api_key=tetral_sk_querysentinel1234567890", headerName: "Authorization", headerValue: "Bearer bearer-boundary-sentinel", forbidden: []string{"tetral_sk_boundarysentinel", "tetral_sk_querysentinel", "bearer-boundary-sentinel"}},
 		{name: "api key path", path: "/v1/api_keys/tetral_sk_pathsentinel1234567890", forbidden: []string{"tetral_sk_pathsentinel"}},

@@ -4,7 +4,7 @@
 //   - Rows in sessions, session_threads, and session_resources.
 //   - The three status axes below plus the config_generation, approval_mode, and
 //     installed_tools_json columns on the session row.
-//   - Resource bounds (maxFileResources, maxMemoryResources) and signed page tokens.
+//   - Signed page tokens.
 //   - Enqueue of the runtime_config_update queue job on a runtime-visible config change.
 //
 // STATE MACHINE (three independent status axes on a session/thread):
@@ -112,8 +112,6 @@ const (
 type ResourceType string
 
 const (
-	ResourceTypeFile             ResourceType = "file"
-	ResourceTypeMemoryStore      ResourceType = "memory_store"
 	ResourceTypeGitHubRepository ResourceType = "github_repository"
 )
 
@@ -124,14 +122,6 @@ const (
 	ApprovalModeAskForApproval ApprovalMode = "ask_for_approval"
 	ApprovalModeApproveForMe   ApprovalMode = "approve_for_me"
 )
-
-// ResolvedSkillReference is the immutable custom Skill binding selected during
-// Session admission. It remains readable after public Skill/version deletion.
-type ResolvedSkillReference struct {
-	Type    string `json:"type"`
-	SkillID string `json:"skill_id"`
-	Version string `json:"version"`
-}
 
 type Session struct {
 	ID                 string
@@ -145,7 +135,6 @@ type Session struct {
 	ApprovalMode       ApprovalMode
 	RuntimeAgentConfig *RuntimeAgentConfig
 	ArchivedAt         *time.Time
-	ResolvedSkills     []ResolvedSkillReference
 	AgentID            string
 	AgentVersionID     string
 	AgentVersion       int
@@ -222,24 +211,7 @@ type Resource struct {
 	DeleteRequestedAt *time.Time
 	DetachedAt        *time.Time
 
-	File             *FileResource
-	MemoryStore      *MemoryStoreResource
 	GitHubRepository *GitHubRepositoryResource
-}
-
-type FileResource struct {
-	SourceFileID string
-	FileID       string
-	MountPath    string
-}
-
-type MemoryStoreResource struct {
-	MemoryStoreID string
-	Access        string
-	Instructions  string
-	Name          string
-	Description   string
-	MountPath     string
 }
 
 // GitHubRepositoryResource is one repository of a cloud computer. MountPath

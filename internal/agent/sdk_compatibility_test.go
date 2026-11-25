@@ -68,21 +68,6 @@ func assertAgentValidationMessage(t *testing.T, err error, want string) {
 	}
 }
 
-func TestSDKCompatibilityCustomSkillNullVersionCanonicalizesToLatest(t *testing.T) {
-	request, err := DecodeCreateAgentRequest([]byte(`{
-		"name":"agent",
-		"model":"anthropic/claude-opus-4-8",
-		"tools":[{"type":"tetral_agent_toolset","family":"claude"}],
-		"skills":[{"type":"custom","skill_id":"skill_test","version":null}]
-	}`))
-	if err != nil {
-		t.Fatalf("DecodeCreateAgentRequest version:null: %v", err)
-	}
-	if len(request.Skills) != 1 || string(request.Skills[0]) != `{"type":"custom","skill_id":"skill_test","version":"latest"}` {
-		t.Fatalf("skills = %s; want version latest", string(mustMarshalAgentSDKJSON(t, request.Skills)))
-	}
-}
-
 func TestSDKCompatibilityAgentToolsetsProjectResolvedPolicyWithoutMutation(t *testing.T) {
 	for _, tc := range []struct {
 		family string

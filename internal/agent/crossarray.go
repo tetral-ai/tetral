@@ -67,29 +67,5 @@ func ValidateCrossArray(cfg AgentConfig) error {
 		}
 		referenced[name] = struct{}{}
 	}
-
-	// A given skill_id may appear at most once in skills[]. Agent
-	// canonicalization has already normalized each entry into a canonical
-	// {"skill_id":"...","version":"..."} object by the time this runs,
-	// so collecting the skill_id field is sufficient.
-	skillIDs := map[string]struct{}{}
-	for i, raw := range cfg.Skills {
-		var entry struct {
-			SkillID string `json:"skill_id"`
-		}
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			return &ValidationError{Message: fmt.Sprintf("skills[%d] is not a valid object", i)}
-		}
-		if entry.SkillID == "" {
-			// Empty skill_id should already have been rejected by
-			// Agent canonicalization; surface a runtime-agnostic error
-			// if a future entry path forgets the per-entry check.
-			return &ValidationError{Message: fmt.Sprintf("skills[%d].skill_id is missing", i)}
-		}
-		if _, dup := skillIDs[entry.SkillID]; dup {
-			return &ValidationError{Message: fmt.Sprintf("skills[%d].skill_id %q is duplicated", i, entry.SkillID)}
-		}
-		skillIDs[entry.SkillID] = struct{}{}
-	}
 	return nil
 }

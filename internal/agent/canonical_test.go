@@ -15,7 +15,6 @@ func TestCanonicalizeProducesDeterministicBytesForEqualConfigs(t *testing.T) {
 		Model:      "anthropic/claude-opus-4-8",
 		Tools:      RawArray{},
 		MCPServers: RawArray{},
-		Skills:     RawArray{},
 		Metadata:   StringMap{},
 	}
 	bytesA, hashA, err := Canonicalize(a)
@@ -70,7 +69,7 @@ func TestCanonicalizeNullsAndEmptyContainers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Canonicalize: %v", err)
 	}
-	for _, fragment := range []string{`"system":null`, `"description":null`, `"tools":[]`, `"mcp_servers":[]`, `"skills":[]`, `"metadata":{}`} {
+	for _, fragment := range []string{`"system":null`, `"description":null`, `"tools":[]`, `"mcp_servers":[]`, `"metadata":{}`} {
 		if !strings.Contains(string(bytes), fragment) {
 			t.Errorf("canonical bytes missing %q: %s", fragment, string(bytes))
 		}

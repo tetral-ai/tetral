@@ -58,13 +58,13 @@ func TestModelContentDeclarationDigestPreservesSuppliedIdentity(t *testing.T) {
 			if got := fmt.Sprintf("%x", sha256.Sum256([]byte(test.literal))); got != test.hash {
 				t.Fatalf("independent literal hash = %s; want %s", got, test.hash)
 			}
-			got, err := writeEventDeclarationDigest(test.request, test.request.PayloadJson, "[]")
+			got, err := writeEventDeclarationDigest(test.request, test.request.PayloadJson)
 			if err != nil || got != test.hash {
 				t.Fatalf("declaration digest = %s/%v; want fixed %s", got, err, test.hash)
 			}
 			changed := proto.Clone(test.request).(*bridgev1.WriteEventRequest)
 			changed.PreallocatedEventId = bridgeString("evt_00000000000000000000000000000003")
-			next, err := writeEventDeclarationDigest(changed, changed.PayloadJson, "[]")
+			next, err := writeEventDeclarationDigest(changed, changed.PayloadJson)
 			if err != nil || next == got {
 				t.Fatalf("changed supplied identity retained digest = %s/%v", next, err)
 			}

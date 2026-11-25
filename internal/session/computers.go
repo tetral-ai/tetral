@@ -145,9 +145,6 @@ func (s *Service) prepareRepositories(workingDirectory string, requests []Resour
 		if request.Type != string(ResourceTypeGitHubRepository) {
 			return nil, &ValidationError{Message: "a computer's repositories are github_repository items"}
 		}
-		if err := validateResourceRequestTypeClosure(request); err != nil {
-			return nil, err
-		}
 		canonicalURL, name, err := validateGitHubRepositoryURL(request.GitHubURL)
 		if err != nil {
 			return nil, err
@@ -372,28 +369,4 @@ func computerObjects(computers []computer.Object) []computer.Object {
 		return []computer.Object{}
 	}
 	return computers
-}
-
-// rejectSandboxMountOverlap refuses a one-computer creation whose repository
-// paths overlap its file or memory_store mounts.
-func rejectSandboxMountOverlap(prepared []preparedResource, repositories []ResourceRequest) error {
-	stored := make([]*Resource, len(prepared))
-	for i, resource := range prepared {
-		stored[i] = resource.stored
-	}
-	mounts := resourceMounts(stored)
-	for _, repository := range repositories {
-		_, name, err := validateGitHubRepositoryURL(repository.GitHubURL)
-		if err != nil {
-			return err
-		}
-		path := computer.DefaultCloudWorkingDirectory + "/" + name
-		if repository.MountPath != nil {
-			path = *repository.MountPath
-		}
-		if err := rejectMountOverlap(mounts, path); err != nil {
-			return err
-		}
-	}
-	return nil
 }

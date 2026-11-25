@@ -955,17 +955,6 @@ func TestSessionRuntimeToolResultsKeepsSandboxExecutionFieldsKindScoped(t *testi
 	)`); err == nil {
 		t.Fatal("MCP row accepted a Sandbox-only nullable result body")
 	}
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_tool_results (
-		workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-		normalized_input_hash, tool_name, input_json, ack_status, result_json,
-		execution_state, created_at, updated_at
-	) VALUES (
-		'workspace_tool_kind_scope', 'sesn_tool_kind_scope', 'thr_tool_kind_scope', 'evt_memory_execution', 'memory',
-		'hash_memory_execution', 'memory', '{}', 'committed', '{}', 'pending',
-		'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-	)`); err == nil {
-		t.Fatal("memory row accepted Sandbox execution state")
-	}
 }
 
 func TestSessionRuntimeToolResultsMCPClaimStateShape(t *testing.T) {
@@ -977,32 +966,6 @@ func TestSessionRuntimeToolResultsMCPClaimStateShape(t *testing.T) {
 		) VALUES ('workspace_mcp_claim', 'thr_mcp_claim', 'sesn_mcp_claim', 'main', 'public', 'idle',
 			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatalf("seed session thread: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_runtime_tool_results (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-			normalized_input_hash, tool_name, input_json, ack_status, result_json,
-			created_at, updated_at
-		) VALUES (
-			'workspace_mcp_claim', 'sesn_mcp_claim', 'thr_mcp_claim', 'tool_memory_null_claim', 'memory',
-			'hash_memory_null_claim', 'memory', '{}', 'committed', '{}',
-			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		)`); err != nil {
-		t.Fatalf("insert non-MCP row with null claim state: %v", err)
-	}
-	var claimStatus sql.NullString
-	var claimID sql.NullString
-	var claimLease sql.NullString
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT mcp_claim_status, mcp_claim_id, mcp_claim_lease_expires_at
-		   FROM session_runtime_tool_results
-		  WHERE workspace_id = 'workspace_mcp_claim'
-		    AND session_id = 'sesn_mcp_claim'
-		    AND tool_use_event_id = 'tool_memory_null_claim'`).Scan(&claimStatus, &claimID, &claimLease); err != nil {
-		t.Fatalf("read non-MCP claim state: %v", err)
-	}
-	if claimStatus.Valid || claimID.Valid || claimLease.Valid {
-		t.Fatalf("non-MCP claim state = status=%+v claim=%+v lease=%+v; want all NULL", claimStatus, claimID, claimLease)
 	}
 	if _, err := admin.ExecContext(context.Background(),
 		`INSERT INTO session_runtime_tool_results (
@@ -1043,20 +1006,6 @@ func TestSessionRuntimeToolResultsMCPClaimStateShape(t *testing.T) {
 			'consumed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 		)`); err != nil {
 		t.Fatalf("insert consumed MCP materialization: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_runtime_tool_results (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-			normalized_input_hash, tool_name, input_json, ack_status, result_json,
-			mcp_claim_status, mcp_claim_id, mcp_claim_lease_expires_at,
-			created_at, updated_at
-		) VALUES (
-			'workspace_mcp_claim', 'sesn_mcp_claim', 'thr_mcp_claim', 'tool_memory_claim', 'memory',
-			'hash_memory_claim', 'memory', '{}', 'committed', '{}',
-			'stored', NULL, NULL,
-			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		)`); err == nil {
-		t.Fatal("non-MCP stored MCP claim state inserted successfully; want check constraint failure")
 	}
 	if _, err := admin.ExecContext(context.Background(),
 		`INSERT INTO session_runtime_tool_results (
@@ -1210,8 +1159,6 @@ func TestSessionGitHubRepositoryResourceGitIdentityShape(t *testing.T) {
 func TestSessionResourcePrimaryKeysMatchDraftLedger(t *testing.T) {
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	assertPrimaryKeyColumns(t, db, schema, "session_resources", []string{"workspace_id", "session_id", "resource_id"})
-	assertPrimaryKeyColumns(t, db, schema, "session_file_resources", []string{"workspace_id", "session_id", "resource_id"})
-	assertPrimaryKeyColumns(t, db, schema, "session_memory_store_resources", []string{"workspace_id", "session_id", "resource_id"})
 	assertPrimaryKeyColumns(t, db, schema, "session_github_repository_resources", []string{"workspace_id", "session_id", "resource_id"})
 }
 
@@ -1224,7 +1171,7 @@ func TestSessionResourceIdentityIsSessionScoped(t *testing.T) {
 			`INSERT INTO session_resources (
 				workspace_id, session_id, resource_id, type, created_at, updated_at
 			) VALUES (
-				'workspace_resource_identity', $1, 'sesrsc_same_id', 'file',
+				'workspace_resource_identity', $1, 'sesrsc_same_id', 'github_repository',
 				'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 			)`,
 			sessionID,
@@ -1946,16 +1893,11 @@ func expectedVersionOneControlPlaneTables() []string {
 		"drive_workspace_usage",
 		"drives",
 		"environments",
-		"file_objects",
-		"files",
 		"instance_connections",
 		"instance_credentials",
 		"instance_idempotency_records",
 		"instance_mcp_tool_lists",
 		"instances",
-		"memories",
-		"memory_stores",
-		"memory_versions",
 		"platform_provider_keys",
 		"queue_jobs",
 		"queue_partition_counters",
@@ -1971,11 +1913,8 @@ func expectedVersionOneControlPlaneTables() []string {
 		"session_event_idempotency_keys",
 		"session_event_stream_changes",
 		"session_events",
-		"session_file_attachment_consumptions",
-		"session_file_resources",
 		"session_github_repository_resources",
 		"session_machine_messages",
-		"session_memory_store_resources",
 		"session_message_parts",
 		"session_messages",
 		"session_pending_tool_uses",
@@ -1993,8 +1932,6 @@ func expectedVersionOneControlPlaneTables() []string {
 		"session_transient_attachments",
 		"session_turn_retries",
 		"sessions",
-		"skill_versions",
-		"skills",
 		"vaults",
 		"workspaces",
 	}

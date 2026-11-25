@@ -67,7 +67,6 @@ describe("deepseek request lowering", () => {
             pageRange: "",
             detail: "auto",
           },
-          fileBacked: undefined,
           mime: "image/png",
           filename: "image.png",
         }],
@@ -96,8 +95,6 @@ describe("deepseek request lowering", () => {
 
   test("deepseek-unsupported-media never treats an empty plain-text attachment as unsupported media", () => {
     const attachment = resolvedAttachment({
-      transient: undefined,
-      fileBacked: { sourceEventId: "sevt_text", fileId: "file_text" },
       mime: "text/plain",
       filename: "empty.txt",
       data: new Uint8Array(),
@@ -319,7 +316,6 @@ function resolvedAttachment(
 ): ResolvedProviderRequestAttachment {
   return {
     transient: transientOrigin("att_1"),
-    fileBacked: undefined,
     mime: "image/png",
     filename: "image.png",
     data: new Uint8Array([1, 2, 3]),

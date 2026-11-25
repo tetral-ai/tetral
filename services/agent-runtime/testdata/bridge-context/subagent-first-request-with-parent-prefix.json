@@ -35,7 +35,6 @@
     "configGeneration": 1,
     "approvalMode": "ask_for_approval",
     "system": null,
-    "memoryStores": [],
     "agent": {
       "id": "agent_sesn_actor_production",
       "version": 1,
@@ -61,8 +60,6 @@
       "mcpServers": [],
       "mcpToolsets": []
     },
-    "skills": [],
-    "skillsIndex": [],
     "installedTools": [
       {
         "type": "tetral_agent_toolset",

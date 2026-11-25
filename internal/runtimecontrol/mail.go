@@ -115,13 +115,6 @@ func validatePublicInterAgentSource(raw json.RawMessage, document bool) error {
 		if _, ok := requiredJSONString(source, "url"); !ok {
 			return errors.New("URL content source requires URL")
 		}
-	case "file":
-		if !onlyJSONFields(source, "type", "file_id") {
-			return errors.New("file content source has unsupported fields")
-		}
-		if _, ok := requiredJSONString(source, "file_id"); !ok {
-			return errors.New("file content source requires file id")
-		}
 	case "text":
 		if !document || !onlyJSONFields(source, "type", "data", "media_type") {
 			return errors.New("plain-text source is only valid for documents")

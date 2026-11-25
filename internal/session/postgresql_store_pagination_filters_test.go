@@ -15,7 +15,7 @@ func TestPostgreSQLSessionStoreListCreatedAtFiltersAndPageContinuity(t *testing.
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_page_filter", 1, "env_page_filter", "file_source_page_filter", "file_session_page_filter", "memstore_page_filter")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_page_filter", 1, "env_page_filter")
 
 	base := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	fixtures := []struct {
@@ -30,7 +30,6 @@ func TestPostgreSQLSessionStoreListCreatedAtFiltersAndPageContinuity(t *testing.
 	}
 	for _, fixture := range fixtures {
 		sess := minimalStoreSession(fixture.id, "agent_page_filter", 1, "env_page_filter", fixture.createdAt)
-		sess.Resources = []*session.Resource{memoryStoreResourceForList("sesrsc_"+fixture.id, sess.ID, "memstore_page_filter", fixture.createdAt)}
 		if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
 			return tx.CreateSession(ctx, sess)
 		}); err != nil {
@@ -68,7 +67,6 @@ func TestPostgreSQLSessionStoreListCreatedAtFiltersAndPageContinuity(t *testing.
 		t.Run(testCase.name, func(t *testing.T) {
 			testCase.opts.AgentID = "agent_page_filter"
 			testCase.opts.AgentVersion = 1
-			testCase.opts.MemoryStoreID = "memstore_page_filter"
 			got, err := store.List(ctx, workspace.DefaultID, testCase.opts)
 			if err != nil {
 				t.Fatalf("List: %v", err)
@@ -83,13 +81,12 @@ func TestPostgreSQLSessionStoreListCreatedAtFiltersAndPageContinuity(t *testing.
 	}
 
 	ascOptions := session.ListOptions{
-		Limit:         2,
-		AgentID:       "agent_page_filter",
-		AgentVersion:  1,
-		MemoryStoreID: "memstore_page_filter",
-		CreatedAtGTE:  sessionPageFilterTimePointer(base.Add(-2 * time.Minute)),
-		CreatedAtLTE:  sessionPageFilterTimePointer(base.Add(2 * time.Minute)),
-		Order:         session.ListOrderAscending,
+		Limit:        2,
+		AgentID:      "agent_page_filter",
+		AgentVersion: 1,
+		CreatedAtGTE: sessionPageFilterTimePointer(base.Add(-2 * time.Minute)),
+		CreatedAtLTE: sessionPageFilterTimePointer(base.Add(2 * time.Minute)),
+		Order:        session.ListOrderAscending,
 	}
 	assertSessionPageSequence(ctx, t, store, ascOptions, []string{
 		"sesn_page_filter_before_two",
@@ -163,14 +160,12 @@ func TestPostgreSQLSessionStoreRejectsPageTokenReplayWhenSignedFiltersChange(t *
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_page_replay", 1, "env_page_replay", "file_source_page_replay", "file_session_page_replay", "memstore_page_replay")
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_page_replay", 1, "env_page_replay", "file_source_page_replay_other", "file_session_page_replay_other", "memstore_page_replay_other")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_page_replay", 1, "env_page_replay")
 
 	base := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	for index, id := range []string{"sesn_page_replay_a", "sesn_page_replay_b", "sesn_page_replay_c"} {
 		createdAt := base.Add(time.Duration(index) * time.Minute)
 		sess := minimalStoreSession(id, "agent_page_replay", 1, "env_page_replay", createdAt)
-		sess.Resources = []*session.Resource{memoryStoreResourceForList("sesrsc_"+id, sess.ID, "memstore_page_replay", createdAt)}
 		if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
 			return tx.CreateSession(ctx, sess)
 		}); err != nil {
@@ -183,7 +178,6 @@ func TestPostgreSQLSessionStoreRejectsPageTokenReplayWhenSignedFiltersChange(t *
 		IncludeArchived: true,
 		AgentID:         "agent_page_replay",
 		AgentVersion:    1,
-		MemoryStoreID:   "memstore_page_replay",
 		CreatedAtGT:     sessionPageFilterTimePointer(base.Add(-10 * time.Minute)),
 		CreatedAtGTE:    sessionPageFilterTimePointer(base.Add(-9 * time.Minute)),
 		CreatedAtLT:     sessionPageFilterTimePointer(base.Add(10 * time.Minute)),
@@ -213,7 +207,6 @@ func TestPostgreSQLSessionStoreRejectsPageTokenReplayWhenSignedFiltersChange(t *
 		mutate func(*session.ListOptions)
 	}{
 		{name: "include_archived", mutate: func(options *session.ListOptions) { options.IncludeArchived = false }},
-		{name: "memory_store_id", mutate: func(options *session.ListOptions) { options.MemoryStoreID = "memstore_page_replay_other" }},
 		{name: "created_at_gt", mutate: func(options *session.ListOptions) {
 			options.CreatedAtGT = sessionPageFilterTimePointer(base.Add(-11 * time.Minute))
 		}},

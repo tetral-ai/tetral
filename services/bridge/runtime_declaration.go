@@ -78,7 +78,6 @@ func commitInputsDeclarationDigest(request *bridgev1.CommitInputsRequest, inputK
 func writeEventDeclarationDigest(
 	request *bridgev1.WriteEventRequest,
 	payloadJSON string,
-	consumedFileJSON string,
 ) (string, error) {
 	assistantDelta, err := canonicalRuntimeContextDelta(request.GetAssistantContextDelta())
 	if err != nil {
@@ -98,7 +97,6 @@ func writeEventDeclarationDigest(
 	if request.GetEventType() == "span.model_request_start" {
 		declaration["context_through_message_sequence"] = nullableDeclarationInt64(request.ContextThroughMessageSequence)
 		declaration["request_kind"] = nullableDeclarationString(request.GetRequestKind())
-		declaration["consumed_file_attachments"] = json.RawMessage(consumedFileJSON)
 	}
 	raw, err := marshalRuntimeDeclarationObjectWithRawField(declaration, "payload", payloadJSON)
 	if err != nil {

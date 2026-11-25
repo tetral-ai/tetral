@@ -158,16 +158,6 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/internal/httpapi",
-      "name": "TestPostgreSQLPublicMemoryTypedActors",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/internal/httpapi",
-      "name": "TestPublicAuthorizationMemoryDeniesBeforeDurableEffects",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/internal/httpapi",
       "name": "TestPublicAuthorizationSessionDeletionPreservesLifecycle",
       "dependencies": ["postgresql"]
     },

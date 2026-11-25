@@ -116,7 +116,7 @@ func TestPostgreSQLSeparatedOwnersResourceLifecycle(t *testing.T) {
 			if err := lock.QueryRowContext(f.ctx, `SELECT pg_backend_pid()`).Scan(&blocker); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := lock.ExecContext(f.ctx, `LOCK TABLE session_memory_store_resources IN ACCESS EXCLUSIVE MODE`); err != nil {
+			if _, err := lock.ExecContext(f.ctx, `LOCK TABLE session_thread_context_prefixes IN ACCESS EXCLUSIVE MODE`); err != nil {
 				t.Fatal(err)
 			}
 			readCtx, readCancel := context.WithCancel(f.ctx)

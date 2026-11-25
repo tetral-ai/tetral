@@ -726,37 +726,6 @@ func answerToolUseForRelationTest(t *testing.T, admin *sql.DB, scope *bridgev1.R
 		"agent.tool_result", `{"tool_use_id":"`+toolUseEventID+`","content":[{"type":"text","text":"answered"}],"is_error":false}`)
 }
 
-// RunMemory shares the result relation through ToolResultForToolUseExistsTx
-// and lockExecutableToolRouteTx. Under the real Bridge role, a Tool Use with an
-// allowed route but a recorded result admits no memory effect.
-func TestPostgreSQLSandboxEntrypointsTreatAnsweredToolUseAsSettled(t *testing.T) {
-	effects := func(t *testing.T, f contentDeclarationFixture, toolUseEventID string) (receipts, memories int) {
-		t.Helper()
-		if err := f.admin.QueryRowContext(f.ctx, `SELECT
-			(SELECT count(*) FROM session_runtime_tool_results WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3),
-			(SELECT count(*) FROM memories WHERE workspace_id=$1)`,
-			f.scope.WorkspaceId, f.scope.SessionId, toolUseEventID).Scan(&receipts, &memories); err != nil {
-			t.Fatalf("read effects: %v", err)
-		}
-		return receipts, memories
-	}
-	t.Run("RunMemory", func(t *testing.T) {
-		f := newContentDeclarationFixture(t)
-		scope := f.scope
-		sessionfixture.SeedBridgeAPIWritableMemoryStore(t, f.admin, scope.WorkspaceId, scope.SessionId, "memstore_answered")
-		toolUse := writeDurableOrdinaryToolUseForTest(t, f.store, scope, "mreq_answered_memory", "call_answered_memory", "memory",
-			`{"action":"create","path":"answered.md","content":"owned"}`)
-		answerToolUseForRelationTest(t, f.admin, scope, toolUse)
-		response, err := f.store.RunMemory(f.ctx, &bridgev1.RunMemoryRequest{Scope: scope, ToolUseEventId: toolUse})
-		if status.Code(err) != codes.FailedPrecondition || response != nil {
-			t.Fatalf("answered memory effect = %#v/%v; want FailedPrecondition", response, err)
-		}
-		if receipts, memories := effects(t, f, toolUse); receipts != 0 || memories != 0 {
-			t.Fatalf("answered memory effects = receipts %d memories %d", receipts, memories)
-		}
-	})
-}
-
 // CommitTaskNotificationResult reaches the child-control fence through
 // ThreadOrAncestorClosingTx. A committed close control fences its child until
 // the source Tool Use has a result; a source that does not exist is not

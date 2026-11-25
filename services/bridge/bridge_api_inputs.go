@@ -276,17 +276,6 @@ func commitInputDeclarationTx(
 		return nil, err
 	}
 	result := &commitInputsTypedResult{assignedContextSequences: assignedSequences}
-	if inputKind == "messages" {
-		result.pendingAttachmentJSON, err = loadCommittedInputAttachmentDeltaTx(
-			ctx,
-			tx,
-			request.GetScope(),
-			eventIDs,
-		)
-		if err != nil {
-			return nil, err
-		}
-	}
 	if inputKind == "interrupt_control" {
 		if err := cancelAcceptedApprovalReviewInputsTx(ctx, tx, request.GetScope(), now); err != nil {
 			return nil, err
@@ -772,97 +761,6 @@ func markSessionEventsProcessed(ctx context.Context, tx *dbconnect.Tx, scope *br
 		}
 	}
 	return nil
-}
-
-func loadCommittedInputAttachmentDeltaTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-	eventIDs []string,
-) ([]string, error) {
-	result := make([]string, 0)
-	for _, eventID := range eventIDs {
-		var payloadJSON string
-		if err := tx.QueryRow(ctx,
-			`SELECT payload_json
-			   FROM session_events
-			  WHERE workspace_id = $1
-			    AND session_id = $2
-			    AND session_thread_id = $3
-			    AND event_id = $4
-			    AND type = 'user.message'`,
-			scope.GetWorkspaceId(),
-			scope.GetSessionId(),
-			scope.GetSessionThreadId(),
-			eventID,
-		).Scan(&payloadJSON); err != nil {
-			return nil, err
-		}
-		var payload struct {
-			Content []struct {
-				Type   string `json:"type"`
-				Source struct {
-					Type   string `json:"type"`
-					FileID string `json:"file_id"`
-				} `json:"source"`
-			} `json:"content"`
-		}
-		if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
-			return nil, status.Error(codes.FailedPrecondition, "runtime input attachment payload is invalid")
-		}
-		seen := make(map[string]struct{})
-		for _, part := range payload.Content {
-			if (part.Type != "image" && part.Type != "document") ||
-				part.Source.Type != "file" ||
-				part.Source.FileID == "" {
-				continue
-			}
-			if _, ok := seen[part.Source.FileID]; ok {
-				continue
-			}
-			seen[part.Source.FileID] = struct{}{}
-			var mime, filename sql.NullString
-			var authorized bool
-			var found bool
-			if err := tx.QueryRow(ctx,
-				`SELECT mime_type,
-				        filename,
-				        ((scope_type IS NULL AND scope_id IS NULL)
-				          OR (scope_type = 'session' AND scope_id = $3)) AS authorized
-				   FROM files
-				  WHERE workspace_id = $1
-				    AND file_id = $2`,
-				scope.GetWorkspaceId(),
-				part.Source.FileID,
-				scope.GetSessionId(),
-			).Scan(&mime, &filename, &authorized); dbconnect.IsNoRows(err) {
-				mime = sql.NullString{}
-				filename = sql.NullString{}
-			} else if err != nil {
-				return nil, err
-			} else {
-				found = true
-			}
-			if !found || !authorized {
-				continue
-			}
-			encoded, err := runtimecontrol.MarshalJSON(bridgeLoadContextPendingAttachment{
-				Origin: bridgeLoadContextAttachmentOrigin{
-					FileBacked: &bridgeLoadContextFileAttachment{
-						SourceEventID: eventID,
-						FileID:        part.Source.FileID,
-					},
-				},
-				Mime:     mime.String,
-				Filename: filename.String,
-			})
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, encoded)
-		}
-	}
-	return result, nil
 }
 
 func sessionEventProcessedState(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, eventID string) (bool, bool, error) {

@@ -5,7 +5,6 @@ package agentruntimebridge
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
@@ -171,18 +169,11 @@ func TestWriteEventReturnsOperationSpecificDurableFacts(t *testing.T) {
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
-	store.AttachmentBlobStore = blob.NewFakeBlobStore()
-	seedBridgeAPIFileAttachment(t, admin, store.AttachmentBlobStore, "file_start_facts", "start.png", "image/png", "start")
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "sevt_start_facts", 1, "user.message",
-		`{"content":[{"type":"image","source":{"type":"file","file_id":"file_start_facts"}}]}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, "rin_start_facts", "messages",
-		`["sevt_start_facts"]`, "committed", bindingID, podUID, 1, 1)
 
 	startRequest := &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_start", ModelRequestId: "mreq_facts",
 		EventType: "span.model_request_start", PayloadJson: `{"type":"span.model_request_start"}`,
 		ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(0), RequestKind: runtimecontrol.RequestKindAgentProviderRequest,
-		ConsumedFileAttachments: []*bridgev1.FileAttachmentPair{{SourceEventId: "sevt_start_facts", FileId: "file_start_facts"}},
 	}
 	first, err := store.WriteEvent(context.Background(), startRequest)
 	if err != nil {
@@ -198,17 +189,14 @@ func TestWriteEventReturnsOperationSpecificDurableFacts(t *testing.T) {
 	if second.GetDuplicate() == nil || second.GetDuplicate().GetEventId() != first.GetCommitted().GetEventId() {
 		t.Fatalf("duplicate result = %#v; first = %#v", second, first)
 	}
-	var startRows, consumptionRows int
-	var consumedAtStart string
+	var startRows int
 	if err := admin.QueryRowContext(context.Background(), `SELECT
-		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='span.model_request_start'),
-		(SELECT count(*) FROM session_file_attachment_consumptions WHERE workspace_id='default' AND session_id=$1),
-		(SELECT request_start_event_id FROM session_file_attachment_consumptions WHERE workspace_id='default' AND session_id=$1)`, sessionID).
-		Scan(&startRows, &consumptionRows, &consumedAtStart); err != nil {
+		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='span.model_request_start')`, sessionID).
+		Scan(&startRows); err != nil {
 		t.Fatalf("read Request Start consumption replay: %v", err)
 	}
-	if startRows != 1 || consumptionRows != 1 || consumedAtStart != first.GetCommitted().GetEventId() {
-		t.Fatalf("Request Start replay facts = starts %d consumptions %d owner %q", startRows, consumptionRows, consumedAtStart)
+	if startRows != 1 {
+		t.Fatalf("Request Start replay facts = starts %d", startRows)
 	}
 
 	message, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
@@ -338,156 +326,6 @@ func TestPostgreSQLWriteEventUsesOneOperationNamespaceWithoutChangingChildLoweri
 		!strings.Contains(payloadJSON, `"type":"session.thread_status_running"`) || visibility != "public" || !sessionVisible || childStatus != "running" {
 		t.Fatalf("WriteEvent namespace/lowering = operations %d/%s events %d/%s payload %s visibility %s/%t child %s",
 			operationCount, operationSource, eventCount, eventType, payloadJSON, visibility, sessionVisible, childStatus)
-	}
-}
-
-func TestWriteEventRequestStartRequiresUniqueCommittedMessageAuthorityAndSingleConsumption(t *testing.T) {
-	for _, testCase := range []struct {
-		name      string
-		seedInbox func(*testing.T, *sql.DB, string, string, string, string)
-	}{
-		{name: "missing"},
-		{name: "uncommitted", seedInbox: func(t *testing.T, admin *sql.DB, sessionID, threadID, bindingID, podUID string) {
-			sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, "rin_attachment_uncommitted", "messages",
-				`["sevt_attachment_authority"]`, "accepted", bindingID, podUID, 1, 1)
-		}},
-		{name: "ambiguous", seedInbox: func(t *testing.T, admin *sql.DB, sessionID, threadID, bindingID, podUID string) {
-			sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, "rin_attachment_committed", "messages",
-				`["sevt_attachment_authority"]`, "committed", bindingID, podUID, 1, 1)
-			sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, "rin_attachment_conflict", "rejection",
-				`["sevt_attachment_authority"]`, "committed", bindingID, podUID, 1, 1)
-		}},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			const sessionID = "sesn_attachment_authority"
-			const threadID = "thr_attachment_authority"
-			const bindingID = "bind_attachment_authority"
-			const podUID = "pod_attachment_authority"
-			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-			store.AttachmentBlobStore = blob.NewFakeBlobStore()
-			seedBridgeAPIFileAttachment(t, admin, store.AttachmentBlobStore, "file_attachment_authority", "authority.png", "image/png", "authority")
-			seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "sevt_attachment_authority", 1, "user.message",
-				`{"content":[{"type":"image","source":{"type":"file","file_id":"file_attachment_authority"}}]}`)
-			if testCase.seedInbox != nil {
-				testCase.seedInbox(t, admin, sessionID, threadID, bindingID, podUID)
-			}
-			response, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
-				Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeWriteId: "rwrite_attachment_authority",
-				ModelRequestId: "mreq_attachment_authority", EventType: "span.model_request_start",
-				PayloadJson: `{"type":"span.model_request_start"}`, ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(0),
-				RequestKind: runtimecontrol.RequestKindAgentProviderRequest, ConsumedFileAttachments: []*bridgev1.FileAttachmentPair{{
-					SourceEventId: "sevt_attachment_authority", FileId: "file_attachment_authority",
-				}},
-			})
-			if status.Code(err) != codes.InvalidArgument || response != nil {
-				t.Fatalf("unauthorized Request Start = %#v/%v; want InvalidArgument", response, err)
-			}
-		})
-	}
-
-	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const sessionID = "sesn_attachment_single_consumption"
-	const threadID = "thr_attachment_single_consumption"
-	const bindingID = "bind_attachment_single_consumption"
-	const podUID = "pod_attachment_single_consumption"
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	store.AttachmentBlobStore = blob.NewFakeBlobStore()
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
-	seedBridgeAPIFileAttachment(t, admin, store.AttachmentBlobStore, "file_attachment_once", "once.png", "image/png", "once")
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "sevt_attachment_once", 1, "user.message",
-		`{"content":[{"type":"image","source":{"type":"file","file_id":"file_attachment_once"}}]}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, "rin_attachment_once", "messages",
-		`["sevt_attachment_once"]`, "committed", bindingID, podUID, 1, 1)
-	pair := &bridgev1.FileAttachmentPair{SourceEventId: "sevt_attachment_once", FileId: "file_attachment_once"}
-	first := &bridgev1.WriteEventRequest{
-		Scope: scope, RuntimeWriteId: "rwrite_attachment_once_first", ModelRequestId: "mreq_attachment_once_first",
-		EventType: "span.model_request_start", PayloadJson: `{"type":"span.model_request_start"}`,
-		ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(0), RequestKind: runtimecontrol.RequestKindAgentProviderRequest,
-		ConsumedFileAttachments: []*bridgev1.FileAttachmentPair{pair},
-	}
-	committed, err := store.WriteEvent(context.Background(), first)
-	if err != nil || committed.GetCommitted() == nil {
-		t.Fatalf("first attachment consumption = %#v/%v", committed, err)
-	}
-	if _, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
-		Scope: scope, RuntimeWriteId: "rwrite_attachment_once_end", ModelRequestId: first.ModelRequestId,
-		FinishReason: "stop", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed"},
-	}); err != nil {
-		t.Fatalf("close first attachment Request: %v", err)
-	}
-	replay, err := store.WriteEvent(context.Background(), first)
-	if err != nil || replay.GetDuplicate() == nil {
-		t.Fatalf("identical Request Start replay = %#v/%v; want duplicate", replay, err)
-	}
-	second, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
-		Scope: scope, RuntimeWriteId: "rwrite_attachment_once_second", ModelRequestId: "mreq_attachment_once_second",
-		EventType: "span.model_request_start", PayloadJson: `{"type":"span.model_request_start"}`,
-		ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(0), RequestKind: runtimecontrol.RequestKindAgentProviderRequest,
-		ConsumedFileAttachments: []*bridgev1.FileAttachmentPair{pair},
-	})
-	if status.Code(err) != codes.AlreadyExists || second != nil {
-		t.Fatalf("second Request Start consumption = %#v/%v; want AlreadyExists", second, err)
-	}
-	var starts, consumptions int
-	if err := admin.QueryRowContext(context.Background(), `SELECT
-		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='span.model_request_start'),
-		(SELECT count(*) FROM session_file_attachment_consumptions WHERE workspace_id='default' AND session_id=$1)`, sessionID).Scan(&starts, &consumptions); err != nil {
-		t.Fatalf("read single-consumption facts: %v", err)
-	}
-	if starts != 1 || consumptions != 1 {
-		t.Fatalf("single-consumption facts = starts %d consumptions %d; want 1/1", starts, consumptions)
-	}
-}
-
-func TestWriteEventRequestStartConsumptionRollsBackEventAndRelationTogether(t *testing.T) {
-	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		sessionID = "sesn_start_consumption_rollback"
-		threadID  = "thr_start_consumption_rollback"
-		bindingID = "bind_start_consumption_rollback"
-		podUID    = "pod_start_consumption_rollback"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	store.AttachmentBlobStore = blob.NewFakeBlobStore()
-	seedBridgeAPIFileAttachment(t, admin, store.AttachmentBlobStore, "file_start_rollback", "rollback.png", "image/png", "rollback")
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "sevt_start_rollback", 1, "user.message",
-		`{"content":[{"type":"image","source":{"type":"file","file_id":"file_start_rollback"}}]}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, "rin_start_rollback", "messages",
-		`["sevt_start_rollback"]`, "committed", bindingID, podUID, 1, 1)
-	if _, err := admin.ExecContext(context.Background(), `CREATE FUNCTION fail_start_consumption() RETURNS trigger
-		LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected consumption failure'; END $$;
-		CREATE TRIGGER fail_start_consumption BEFORE INSERT ON session_file_attachment_consumptions
-		FOR EACH ROW EXECUTE FUNCTION fail_start_consumption()`); err != nil {
-		t.Fatalf("install atomic rollback fault: %v", err)
-	}
-	response, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeWriteId: "rwrite_start_rollback",
-		ModelRequestId: "mreq_start_rollback", EventType: "span.model_request_start",
-		PayloadJson: `{"type":"span.model_request_start"}`, ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(0),
-		RequestKind:             runtimecontrol.RequestKindAgentProviderRequest,
-		ConsumedFileAttachments: []*bridgev1.FileAttachmentPair{{SourceEventId: "sevt_start_rollback", FileId: "file_start_rollback"}},
-	})
-	if err == nil || response != nil {
-		t.Fatalf("faulted Request Start = %#v/%v; want transaction failure", response, err)
-	}
-	var starts, consumptions, operations int
-	if err := admin.QueryRowContext(context.Background(), `SELECT
-		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='span.model_request_start'),
-		(SELECT count(*) FROM session_file_attachment_consumptions WHERE workspace_id='default' AND session_id=$1),
-		(SELECT count(*) FROM session_bridge_operations WHERE workspace_id='default' AND session_id=$1 AND idempotency_key='rwrite_start_rollback')`, sessionID).
-		Scan(&starts, &consumptions, &operations); err != nil {
-		t.Fatalf("read atomic rollback facts: %v", err)
-	}
-	if starts != 0 || consumptions != 0 || operations != 0 {
-		t.Fatalf("faulted Request Start facts = starts %d consumptions %d operations %d; want zero", starts, consumptions, operations)
 	}
 }
 

@@ -6,21 +6,6 @@ import (
 	"testing"
 )
 
-func TestValidateResourceRequestTypeClosureRejectsGitHubTokenOnOtherResourceTypes(t *testing.T) {
-	for _, resourceType := range []string{string(ResourceTypeFile), string(ResourceTypeMemoryStore)} {
-		t.Run(resourceType, func(t *testing.T) {
-			err := validateResourceRequestTypeClosure(ResourceRequest{
-				Type:               resourceType,
-				AuthorizationToken: "github-token",
-			})
-			var validation *ValidationError
-			if !errors.As(err, &validation) || validation.Message != "resource field is not allowed for type" {
-				t.Fatalf("validateResourceRequestTypeClosure err = %T %v; want type-closure validation", err, err)
-			}
-		})
-	}
-}
-
 func TestValidateGitIdentityPreservesAbsenceAndCopiesValues(t *testing.T) {
 	absent, err := validateGitIdentity(nil)
 	if err != nil || absent != nil {
@@ -188,32 +173,6 @@ func TestValidateGitHubRepositoryURLRejectsAmbiguousDecodedPathComponents(t *tes
 			assertGitHubRepositoryURLValidationError(t, err)
 			if strings.Contains(err.Error(), "ghp_secret") {
 				t.Fatalf("validation error echoed token-like path material: %v", err)
-			}
-		})
-	}
-}
-
-func TestNormalizeFileMountPathRejectsRootLevelFileResourcePaths(t *testing.T) {
-	for _, raw := range []string{"/input.csv", "/workspace"} {
-		t.Run(raw, func(t *testing.T) {
-			_, err := normalizeFileMountPath(raw)
-			var validation *ValidationError
-			if !errors.As(err, &validation) || validation.Message != "mount_path must have a non-root parent directory" {
-				t.Fatalf("normalizeMountPath err = %T %v; want non-root parent validation", err, err)
-			}
-		})
-	}
-}
-
-func TestNormalizeFileMountPathAcceptsNestedAbsoluteFileResourcePaths(t *testing.T) {
-	for _, raw := range []string{"/workspace/data.csv", "/project/data.csv", "/mnt/session/uploads/file_session_123"} {
-		t.Run(raw, func(t *testing.T) {
-			got, err := normalizeFileMountPath(raw)
-			if err != nil {
-				t.Fatalf("normalizeMountPath: %v", err)
-			}
-			if got != raw {
-				t.Fatalf("normalizeMountPath = %q; want %q", got, raw)
 			}
 		})
 	}

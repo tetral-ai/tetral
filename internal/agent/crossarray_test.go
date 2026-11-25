@@ -67,18 +67,3 @@ func TestValidateCrossArrayAllowsUnreferencedMCPServer(t *testing.T) {
 		t.Errorf("ValidateCrossArray must allow unreferenced server; got %v", err)
 	}
 }
-
-func TestValidateCrossArrayRejectsDuplicateSkillIDs(t *testing.T) {
-	cfg := crossArrayConfig(nil, nil)
-	cfg.Skills = RawArray{
-		json.RawMessage(`{"type":"custom","skill_id":"skill_dup","version":"latest"}`),
-		json.RawMessage(`{"type":"custom","skill_id":"skill_dup","version":"1759178010641129"}`),
-	}
-	err := ValidateCrossArray(cfg)
-	if err == nil {
-		t.Fatal("duplicate skill_id must reject")
-	}
-	if !strings.Contains(err.Error(), "skill_dup") {
-		t.Errorf("error %q must name the duplicated skill_id", err.Error())
-	}
-}

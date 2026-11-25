@@ -3,7 +3,6 @@ package agent_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -15,28 +14,11 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-type serviceSkillResolver struct {
-	err   error
-	calls int
-	refs  [][]agent.SkillReference
-}
-
-func (resolver *serviceSkillResolver) ValidateAgentSkillReferences(_ context.Context, tx agent.Transaction, _ string, refs []agent.SkillReference) error {
-	if tx == nil {
-		return errors.New("skill resolver received nil transaction")
-	}
-	resolver.calls++
-	copied := append([]agent.SkillReference(nil), refs...)
-	resolver.refs = append(resolver.refs, copied)
-	return resolver.err
-}
-
-func newAgentServiceEnv(t *testing.T) (*sql.DB, *agent.Service, *serviceSkillResolver) {
+func newAgentServiceEnv(t *testing.T) (*sql.DB, *agent.Service) {
 	t.Helper()
 	runtime, admin := newPGAgentEnv(t)
-	resolver := &serviceSkillResolver{}
-	service := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)), resolver)
-	return admin, service, resolver
+	service := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)))
+	return admin, service
 }
 
 func countRows(t *testing.T, db *sql.DB, table string) int {
@@ -72,7 +54,7 @@ func serviceStringPointer(value string) *string {
 }
 
 func TestAgentServiceCreatePersistsCurrentAndVersionSnapshot(t *testing.T) {
-	admin, service, resolver := newAgentServiceEnv(t)
+	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
 	created, err := service.Create(ctx, workspace.DefaultID, serviceCreateRequest())
@@ -100,17 +82,14 @@ func TestAgentServiceCreatePersistsCurrentAndVersionSnapshot(t *testing.T) {
 	if !created.CreatedAt.Equal(created.UpdatedAt) {
 		t.Fatalf("create timestamps differ: created_at=%s updated_at=%s", created.CreatedAt, created.UpdatedAt)
 	}
-	if len(created.Tools) != 1 || len(created.MCPServers) != 0 || len(created.Skills) != 0 || len(created.Metadata) != 0 {
-		t.Fatalf("required tools and empty optional collections not normalized: tools=%d mcp=%d skills=%d metadata=%d", len(created.Tools), len(created.MCPServers), len(created.Skills), len(created.Metadata))
+	if len(created.Tools) != 1 || len(created.MCPServers) != 0 || len(created.Metadata) != 0 {
+		t.Fatalf("required tools and empty optional collections not normalized: tools=%d mcp=%d metadata=%d", len(created.Tools), len(created.MCPServers), len(created.Metadata))
 	}
 	if count := countRows(t, admin, "agents"); count != 1 {
 		t.Fatalf("agents row count = %d; want 1", count)
 	}
 	if count := countRows(t, admin, "agent_versions"); count != 1 {
 		t.Fatalf("agent_versions row count = %d; want 1", count)
-	}
-	if resolver.calls != 1 {
-		t.Fatalf("skill resolver calls = %d; want 1", resolver.calls)
 	}
 
 	got, err := service.Get(ctx, workspace.DefaultID, created.ID)
@@ -126,7 +105,7 @@ func TestAgentServiceCreatePersistsCurrentAndVersionSnapshot(t *testing.T) {
 }
 
 func TestAgentServiceUpdateNoOpDoesNotAppendVersion(t *testing.T) {
-	admin, service, _ := newAgentServiceEnv(t)
+	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
 	created, err := service.Create(ctx, workspace.DefaultID, serviceCreateRequest())
@@ -152,7 +131,7 @@ func TestAgentServiceUpdateNoOpDoesNotAppendVersion(t *testing.T) {
 }
 
 func TestAgentServiceUpdateChangedSnapshotAppendsVersion(t *testing.T) {
-	admin, service, _ := newAgentServiceEnv(t)
+	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
 	created, err := service.Create(ctx, workspace.DefaultID, serviceCreateRequest())
@@ -180,7 +159,7 @@ func TestAgentServiceUpdateChangedSnapshotAppendsVersion(t *testing.T) {
 }
 
 func TestAgentServiceArchiveIsIdempotentAndRejectsLaterUpdates(t *testing.T) {
-	admin, service, _ := newAgentServiceEnv(t)
+	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
 	created, err := service.Create(ctx, workspace.DefaultID, serviceCreateRequest())
@@ -227,7 +206,7 @@ func TestAgentServiceArchiveIsIdempotentAndRejectsLaterUpdates(t *testing.T) {
 }
 
 func TestAgentServiceGetVersionReturnsFullHistoricalSnapshotWithLifecycle(t *testing.T) {
-	admin, service, _ := newAgentServiceEnv(t)
+	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
 	created, err := service.Create(ctx, workspace.DefaultID, serviceCreateRequest())
@@ -286,7 +265,7 @@ func TestAgentServiceGetVersionReturnsFullHistoricalSnapshotWithLifecycle(t *tes
 }
 
 func TestAgentServiceValidationFailureRollsBackCreate(t *testing.T) {
-	admin, service, resolver := newAgentServiceEnv(t)
+	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
 	request := serviceCreateRequest()
@@ -294,9 +273,6 @@ func TestAgentServiceValidationFailureRollsBackCreate(t *testing.T) {
 	_, err := service.Create(ctx, workspace.DefaultID, request)
 	if err == nil {
 		t.Fatal("Create with invalid model must fail")
-	}
-	if resolver.calls != 0 {
-		t.Fatalf("skill resolver calls = %d; want 0 before validation rollback", resolver.calls)
 	}
 	if count := countRows(t, admin, "agents"); count != 0 {
 		t.Fatalf("agents row count = %d; want 0", count)
@@ -307,14 +283,13 @@ func TestAgentServiceValidationFailureRollsBackCreate(t *testing.T) {
 }
 
 func TestAgentServiceValidationFailureRollsBackUpdate(t *testing.T) {
-	admin, service, resolver := newAgentServiceEnv(t)
+	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
 	created, err := service.Create(ctx, workspace.DefaultID, serviceCreateRequest())
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	resolver.calls = 0
 
 	invalid := created.AgentConfig
 	invalid.Name = ""
@@ -325,9 +300,6 @@ func TestAgentServiceValidationFailureRollsBackUpdate(t *testing.T) {
 	if err == nil {
 		t.Fatal("Update with invalid name must fail")
 	}
-	if resolver.calls != 0 {
-		t.Fatalf("skill resolver calls = %d; want 0 before validation rollback", resolver.calls)
-	}
 	if count := countAgentVersions(t, admin, created.ID); count != 1 {
 		t.Fatalf("agent_versions count after invalid update = %d; want 1", count)
 	}
@@ -337,25 +309,6 @@ func TestAgentServiceValidationFailureRollsBackUpdate(t *testing.T) {
 	}
 	if got.Name != created.Name || got.Version != created.Version {
 		t.Fatalf("invalid update changed agent: got name=%q version=%d want name=%q version=%d", got.Name, got.Version, created.Name, created.Version)
-	}
-}
-
-func TestAgentServiceSkillValidationFailureRollsBackWrite(t *testing.T) {
-	admin, service, resolver := newAgentServiceEnv(t)
-	ctx := context.Background()
-	resolver.err = &agent.ValidationError{Message: "skill reference rejected"}
-
-	request := serviceCreateRequest()
-	request.Skills = agent.RawArray{json.RawMessage(`{"type":"custom","skill_id":"skill_missing","version":"latest"}`)}
-	_, err := service.Create(ctx, workspace.DefaultID, request)
-	if err == nil {
-		t.Fatal("Create with rejected skill reference must fail")
-	}
-	if count := countRows(t, admin, "agents"); count != 0 {
-		t.Fatalf("agents row count = %d; want 0", count)
-	}
-	if count := countRows(t, admin, "agent_versions"); count != 0 {
-		t.Fatalf("agent_versions row count = %d; want 0", count)
 	}
 }
 

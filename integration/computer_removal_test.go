@@ -64,7 +64,7 @@ func (f *machineTools) buildAPI() {
 			budget = budget.WithClock(f.budgetClock)
 		}
 		store := session.NewPostgreSQLSessionStore(client)
-		sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client), nil), nil, nil, nil, store, nil)
+		sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, store, nil)
 		events := eventstream.NewListHandler(eventstream.NewPostgreSQLReader(client))
 		f.api = enginetest.NewDeveloper(f.t).Handler(httpapi.NewRouter(httpapi.NewSessionHandler(sessions), "", httpapi.WithAuthenticator(auth.AuthenticatorFunc(
 			func(context.Context, string) (auth.Principal, error) { return f.principal, nil })), httpapi.WithSessionEventListHandler(events),

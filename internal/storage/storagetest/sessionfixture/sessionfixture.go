@@ -40,8 +40,6 @@ func BridgeToolDeclarationForTest(modelToolCallID, toolName, inputJSON, permissi
 func BridgeToolDeclarationWithRouteForTest(modelToolCallID, toolName, inputJSON, permission string) *bridgev1.RuntimeToolDeclaration {
 	routeCapability := "machine_tool"
 	switch toolName {
-	case "memory":
-		routeCapability = "memory_execute"
 	case "spawn_agent":
 		routeCapability = "child_create"
 	case "send_message", "send_input":
@@ -380,7 +378,6 @@ func SeedBridgeAPIAllowedToolRoute(
 		      'canonical_execution_input', COALESCE(event.projection_json::jsonb -> 'canonical_execution_input',event.payload_json::jsonb -> 'input'),
 		      'route_capability', COALESCE(NULLIF(event.projection_json::jsonb ->> 'route_capability',''),CASE
 		        WHEN event.type='agent.mcp_tool_use' THEN 'mcp_execute'
-		        WHEN event.payload_json::jsonb ->> 'name'='memory' THEN 'memory_execute'
 		        WHEN event.payload_json::jsonb ->> 'name' IN ('web_search','web_fetch') THEN 'web_execute'
 		        WHEN event.payload_json::jsonb ->> 'name'='write_stdin' THEN 'machine_control'
 		        WHEN event.payload_json::jsonb ->> 'name'='spawn_agent' THEN 'child_create'
@@ -636,33 +633,6 @@ func SeedRuntimePodLostStatusFence(t *testing.T, db *sql.DB, sessionID string, b
 			binding_id = EXCLUDED.binding_id, binding_generation = EXCLUDED.binding_generation`,
 		sessionID, bindingID, generation); err != nil {
 		t.Fatalf("seed runtime pod-loss status: %v", err)
-	}
-}
-
-// SeedBridgeAPIWritableMemoryStore inserts a memory store and attaches it to the
-// Session as a read_write resource mounted under /mnt/memory.
-func SeedBridgeAPIWritableMemoryStore(t *testing.T, db *sql.DB, workspaceID string, sessionID string, storeID string) {
-	t.Helper()
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
-	resourceID := "res_" + strings.TrimPrefix(storeID, "memstore_")
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO memory_stores (workspace_id, memory_store_id, name, created_at, updated_at)
-		 VALUES ($1, $2, $2, $3, $3)`,
-		workspaceID, storeID, now); err != nil {
-		t.Fatalf("seed memory store: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_resources (workspace_id, session_id, resource_id, type, created_at, updated_at)
-		 VALUES ($1, $2, $3, 'memory_store', $4, $4)`,
-		workspaceID, sessionID, resourceID, now); err != nil {
-		t.Fatalf("seed session resource: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_memory_store_resources (
-			workspace_id, session_id, resource_id, memory_store_id, access, name, mount_path
-		) VALUES ($1, $2, $3, $4, 'read_write', 'memory', $5)`,
-		workspaceID, sessionID, resourceID, storeID, "/mnt/memory/"+strings.TrimPrefix(storeID, "memstore_")); err != nil {
-		t.Fatalf("seed writable memory resource: %v", err)
 	}
 }
 

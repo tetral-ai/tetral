@@ -191,7 +191,7 @@ func (h *AgentHandler) listAgents(w http.ResponseWriter, r *http.Request) {
 // whose validity is state-independent, then delegates business patch
 // semantics to agent.Service.UpdatePatch. The route MUST NOT treat the body as a full
 // replacement object; Service materializes the patch, validates and
-// canonicalizes it, coordinates Skill validation, and performs no-op
+// canonicalizes it, and performs no-op
 // detection before calling Store persistence primitives.
 func (h *AgentHandler) updateAgent(w http.ResponseWriter, r *http.Request) {
 	agentID := chi.URLParam(r, "agent_id")

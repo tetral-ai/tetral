@@ -647,14 +647,14 @@ func TestRuntimeConfigDeliveryRebuildsTheColdBootstrapAgentSettings(t *testing.T
 		{
 			name:          "configured MCP policy",
 			sessionID:     "sesn_runtime_config_policy",
-			agentConfig:   `{"name":"agent","model":"anthropic/claude-opus-4-8","system":"Operate as the session specialist.","tools":[{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],"skills":[],"metadata":{}}`,
+			agentConfig:   `{"name":"agent","model":"anthropic/claude-opus-4-8","system":"Operate as the session specialist.","tools":[{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],"metadata":{}}`,
 			installedJSON: `{"tools":[{"type":"tetral_agent_toolset","family":"claude"},{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`,
 			wantSystem:    "Operate as the session specialist.",
 		},
 		{
 			name:          "empty MCP policy",
 			sessionID:     "sesn_runtime_config_policy_empty",
-			agentConfig:   `{"name":"agent","model":"anthropic/claude-opus-4-8","system":null,"tools":[],"mcp_servers":[],"skills":[],"metadata":{}}`,
+			agentConfig:   `{"name":"agent","model":"anthropic/claude-opus-4-8","system":null,"tools":[],"mcp_servers":[],"metadata":{}}`,
 			installedJSON: `{"tools":[{"type":"tetral_agent_toolset","family":"claude"}],"mcp_servers":[]}`,
 		},
 	} {
@@ -662,13 +662,6 @@ func TestRuntimeConfigDeliveryRebuildsTheColdBootstrapAgentSettings(t *testing.T
 			runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", test.sessionID, "thr_"+test.sessionID)
 			sessionfixture.SeedBridgeAPIAgentConfig(t, admin, "default", test.sessionID, test.agentConfig)
-			sessionfixture.SeedBridgeAPIWritableMemoryStore(t, admin, "default", test.sessionID, "memstore_runtime_config")
-			if _, err := admin.ExecContext(context.Background(),
-				`UPDATE session_memory_store_resources
-				    SET name = 'Project notes', instructions = 'Preserve this guidance.'
-				  WHERE workspace_id = 'default' AND session_id = $1`, test.sessionID); err != nil {
-				t.Fatalf("seed runtime memory guidance: %v", err)
-			}
 			if _, err := admin.ExecContext(context.Background(),
 				`UPDATE sessions SET approval_mode = 'approve_for_me', config_generation = 7, installed_tools_json = $1
 				  WHERE workspace_id = 'default' AND id = $2`, test.installedJSON, test.sessionID); err != nil {
@@ -691,9 +684,8 @@ func TestRuntimeConfigDeliveryRebuildsTheColdBootstrapAgentSettings(t *testing.T
 				t.Fatalf("rebuilt runtime input id = %q; want current generation 7", runtimeInputID)
 			}
 			var payload struct {
-				ToolPolicy   any                         `json:"tool_policy"`
-				System       *string                     `json:"system"`
-				MemoryStores []runtimeconfig.MemoryStore `json:"memory_stores"`
+				ToolPolicy any     `json:"tool_policy"`
+				System     *string `json:"system"`
 			}
 			if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
 				t.Fatalf("decode rebuilt runtime config: %v", err)
@@ -705,7 +697,7 @@ func TestRuntimeConfigDeliveryRebuildsTheColdBootstrapAgentSettings(t *testing.T
 			if _, ok := payloadFields["system"]; !ok {
 				t.Fatalf("rebuilt runtime config omits nullable system: %s", payloadJSON)
 			}
-			settings, err := runtimeconfig.InterpretSessionSettings("approve_for_me", test.agentConfig, test.installedJSON, payload.MemoryStores)
+			settings, err := runtimeconfig.InterpretSessionSettings("approve_for_me", test.agentConfig, test.installedJSON)
 			if err != nil {
 				t.Fatalf("resolve cold-bootstrap agent settings: %v", err)
 			}
@@ -719,13 +711,6 @@ func TestRuntimeConfigDeliveryRebuildsTheColdBootstrapAgentSettings(t *testing.T
 			}
 			if !reflect.DeepEqual(payload.ToolPolicy, want) {
 				t.Fatalf("rebuilt policy = %#v; cold-bootstrap policy = %#v", payload.ToolPolicy, want)
-			}
-			if !reflect.DeepEqual(payload.MemoryStores, settings.MemoryStores) || len(payload.MemoryStores) != 1 ||
-				payload.MemoryStores[0].MemoryStoreID != "memstore_runtime_config" ||
-				payload.MemoryStores[0].Name != "Project notes" ||
-				payload.MemoryStores[0].Access != "read_write" ||
-				payload.MemoryStores[0].Instructions == nil || *payload.MemoryStores[0].Instructions != "Preserve this guidance." {
-				t.Fatalf("rebuilt memory stores = %#v; cold-bootstrap memory stores = %#v", payload.MemoryStores, settings.MemoryStores)
 			}
 			if test.wantSystem == "" {
 				if payload.System != nil || settings.System != nil {

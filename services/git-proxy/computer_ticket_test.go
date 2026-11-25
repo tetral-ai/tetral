@@ -108,7 +108,7 @@ func TestComputerTicketsReachOnlyTheirComputersRepositories(t *testing.T) {
 	}
 
 	apiRole := dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "api", nil))
-	sessions := session.NewService(nil, nil, nil, nil, session.NewPostgreSQLSessionStore(apiRole), encryptor)
+	sessions := session.NewService(nil, nil, session.NewPostgreSQLSessionStore(apiRole), encryptor)
 	for _, state := range []string{"running", "rescheduling"} {
 		t.Run("rotate while "+state, func(t *testing.T) {
 			if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET lifecycle_state='active', status=$1 WHERE workspace_id=$2 AND id='sesn_ticket_a'`, state, string(workspace.DefaultID)); err != nil {
