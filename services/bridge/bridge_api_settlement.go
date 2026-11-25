@@ -56,8 +56,6 @@ func stableReasoningCharge(part map[string]any) (int64, error) {
 	}
 	// Keep durable-draft accounting byte-identical to the transported
 	// metadata contract; HTML escaping would create a second size policy.
-	// UPDATE-WITH: services/agent-runtime/packages/core/src/contracts/runtime.ts
-	// (stableReasoningMetadataJSON).
 	metadata, err := runtimecontrol.MarshalDataJSON(metadataValue)
 	if err != nil {
 		return 0, status.Error(codes.FailedPrecondition, "stable reasoning metadata is invalid")

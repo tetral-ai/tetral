@@ -66,8 +66,7 @@ export const MaxProviderContextTextJsonBytes = ContentLimits.MaxProviderContextT
 // 50 KiB raw result under worst-case JSON escaping without truncation.
 // UPDATE-WITH: internal/sandbox/helper/internal/filetool/read.go
 //   (maxReadEnvelopeBytes); validProviderContextItem below;
-//   services/agent-runtime/packages/core/src/contracts/runtime.ts
-//   (RuntimeBoundedTextSchema); services/web-connector/types.go
+//   services/web-connector/types.go
 //   (maxModelVisibleToolOutputJSONBytes, maxVisibleResultBytes).
 /** Maximum UTF-8 size of provider-request tool output/error JSON. */
 export const MaxProviderRequestToolOutputJsonBytes = ContentLimits.MaxProviderRequestToolOutputJsonBytes;

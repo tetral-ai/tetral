@@ -9,8 +9,6 @@ package sessionrpc
 // payload fuse with protobuf headroom.
 // UPDATE-WITH: internal/internalgrpc/session_rpc_options.go;
 // services/job-runner/runtime_delivery.go;
-// services/agent-runtime/packages/runtime-pod/src/bounds.ts;
-// integration/static/runtime_transport_bounds_test.go;
 // internal/sessionrpc/bounds_test.go
 const (
 	MaxInboundGRPCMessageBytes        = 64 * 1024
@@ -26,8 +24,6 @@ const (
 	MaxAttachmentGRPCMessageBytes = 32 * 1024 * 1024
 	// MaxBridgeAPIGRPCMessageBytes carries complete durable declarations and
 	// cold context. Attachment clients retain their narrower semantic fuse.
-	// UPDATE-WITH: services/agent-runtime/packages/runtime-pod/src/bounds.ts
-	// (MaxBridgeDurableContextGrpcMessageBytes);
-	// services/bridge/cmd/bridge-api/main.go.
+	// UPDATE-WITH: services/bridge/cmd/bridge-api/main.go.
 	MaxBridgeAPIGRPCMessageBytes = 64 * 1024 * 1024
 )

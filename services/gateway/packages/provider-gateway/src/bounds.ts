@@ -32,8 +32,7 @@ import {
 } from "@tetral/gateway-protocol/src/bounds.js";
 import type { ValidationResult } from "@tetral/gateway-protocol/src/bounds.js";
 
-// UPDATE-WITH: services/web-connector/types.go; services/agent-runtime/packages/
-// runtime-pod/src/tool-runner.ts.
+// UPDATE-WITH: services/web-connector/types.go.
 const MaxWebOperations = 8;
 const MaxSearchDomains = 4;
 const MaxDomainBytes = 253;
@@ -45,8 +44,7 @@ const MaxGrpcOutboundMessageBytes = MaxProviderResponseFrameBytes;
 // selection is separately owned per RPC by the scoped Istiod/Envoy route through
 // the ordinary Provider Gateway ClusterIP Service; these timers do not require
 // per-Pod DNS records or a Runtime client load-balancing policy.
-// UPDATE-WITH: deploy/helm/tetral/templates/internal-routing.yaml,
-//              services/agent-runtime/packages/runtime-pod/src/gateway-client.ts
+// UPDATE-WITH: deploy/helm/tetral/templates/internal-routing.yaml
 /**
  * Finite native HTTP2 response-session accounting budget, in MiB.
  * grpc-js 1.14.5 otherwise passes MAX_SAFE_INTEGER. On declared Bun 1.3.14,

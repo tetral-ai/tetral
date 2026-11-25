@@ -38,8 +38,6 @@ const (
 	modelVisibleTextEnvelopeBytes      = len(`{"text":""}`)
 	maxVisibleResultBytes              = (maxModelVisibleToolOutputJSONBytes - modelVisibleTextEnvelopeBytes) / maxStoredJSONEscapeBytesPerByte
 
-	// UPDATE-WITH: services/agent-runtime/packages/runtime-pod/src/bounds.ts
-	// (MaxWebRequestGrpcMessageBytes, MaxWebResponseGrpcMessageBytes).
 	maxRunWebRequestGRPCMessageBytes  = 1024 * 1024
 	maxRunWebResponseGRPCMessageBytes = 512 * 1024
 )
