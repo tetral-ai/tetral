@@ -159,23 +159,27 @@ const LATE_PROBES: &[Probe] = &[
     },
 ];
 
-const EARLY_PROBES: &[Probe] = &[
-    Probe {
-        listed: None,
-        code: "unsafe_code",
-        source: "pub fn unsafe_block() -> u8 { unsafe { std::mem::zeroed() } }",
-    },
-    Probe {
-        listed: None,
-        code: "E0453",
-        source: "#[allow(clippy::unwrap_used)] pub fn allowed_unwrap(value: Option<u8>) -> u8 { value.unwrap() }",
-    },
-    Probe {
-        listed: None,
-        code: "E0453",
-        source: "#[allow(unsafe_code)] pub fn allowed_unsafe() -> u8 { unsafe { std::mem::zeroed() } }",
-    },
+const EARLY_PROBES: &[Probe] = &[Probe {
+    listed: None,
+    code: "unsafe_code",
+    source: "pub fn unsafe_block() -> u8 { unsafe { std::mem::zeroed() } }",
+}];
+
+const FORBIDDEN_LINTS: &[&str] = &[
+    "unsafe_code",
+    "unused_must_use",
+    "clippy::unwrap_used",
+    "clippy::expect_used",
+    "clippy::print_stdout",
+    "clippy::print_stderr",
+    "clippy::dbg_macro",
+    "clippy::let_underscore_future",
+    "clippy::disallowed_methods",
+    "clippy::disallowed_macros",
+    "clippy::disallowed_types",
 ];
+
+const LOWERED_LINT_CODE: &str = "E0453";
 
 struct ProbedCrate {
     package: &'static str,
@@ -280,6 +284,16 @@ fn the_lints_refuse_each_forbidden_item_by_name() {
             code: probe.code,
             source: probe.source.to_owned(),
         })
+        .chain(
+            FORBIDDEN_LINTS
+                .iter()
+                .enumerate()
+                .map(|(index, lint)| ProbeLine {
+                    listed: None,
+                    code: LOWERED_LINT_CODE,
+                    source: format!("#[allow({lint})] pub fn lowered_{index}() {{}}"),
+                }),
+        )
         .collect();
     let mut failures = Vec::new();
     for probed in PROBED_CRATES {
