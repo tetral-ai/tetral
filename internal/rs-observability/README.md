@@ -22,7 +22,8 @@ other logger.
 | `DiagnosticConfig::from_process_env` / `from_env` | Reads the shared diagnostic variables, `DIAGNOSTIC_VARIABLES` |
 | `Declarations::parse` / `Declarations::library` | A service's `observability.json`, and this library's own table |
 | `observe(operation, fields)` / `observe_continuing(operation, fields, caller)` | Starts an `Observation`: one span, one duration sample and, on `end_handled`, one failure record |
-| `Observation::end` / `end_handled` | Ends the observation with an outcome; `end_handled` also writes `<operation>.failed` |
+| `Observation::end` / `end_handled` | Ends the observation with an outcome; `end_handled` also writes `<operation>.failed`, except for a rejection |
+| `Rejection::new(point, cause)` / `CodedError::rejection` | Work that a pressure point refused: its outcome is `rejected`, as in Go and TypeScript, and it writes no failure record |
 | `write_failure(event, code, cause, fields)` | The one entry that writes a failure record |
 | `Cause::of(error)` / `NO_CAUSE` | A failure's shaped cause text |
 | `Traceparent::parse` / `from_header_values` / `current_traceparent` | W3C trace context in and out |

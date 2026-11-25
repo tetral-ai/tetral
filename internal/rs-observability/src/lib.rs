@@ -26,7 +26,8 @@ pub use metrics::{
     REQUEST_DURATION_BUCKETS, render_metrics,
 };
 pub use observe::{
-    CodedError, Observation, current_traceparent, observe, observe_continuing, write_failure,
+    CodedError, Observation, Rejection, current_traceparent, observe, observe_continuing,
+    write_failure,
 };
 pub use record::DiagnosticStats;
 pub use sink::{RecordSink, RecordedLines};

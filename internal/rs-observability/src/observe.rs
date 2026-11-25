@@ -23,7 +23,35 @@ pub trait CodedError: Error {
     fn error_code(&self) -> Option<&str> {
         None
     }
+
+    fn rejection(&self) -> Option<&Rejection> {
+        None
+    }
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{point} refused work: {cause}")]
+pub struct Rejection {
+    pub point: String,
+    pub cause: String,
+}
+
+impl Rejection {
+    pub fn new(point: impl Into<String>, cause: impl Into<String>) -> Rejection {
+        Rejection {
+            point: point.into(),
+            cause: cause.into(),
+        }
+    }
+}
+
+impl CodedError for Rejection {
+    fn rejection(&self) -> Option<&Rejection> {
+        Some(self)
+    }
+}
+
+const REJECTED: &str = "rejected";
 
 enum Parent {
     Current,
@@ -175,6 +203,9 @@ impl Observation {
         let elapsed = active.started.elapsed();
         let (outcome, code) = match error {
             None => ("ok".to_owned(), String::new()),
+            Some(failure) if failure.rejection().is_some() => {
+                (REJECTED.to_owned(), REJECTED.to_owned())
+            }
             Some(failure) => match failure.error_code() {
                 Some(code) if active.errors.iter().any(|declared| declared == code) => {
                     (code.to_owned(), code.to_owned())
@@ -209,7 +240,10 @@ impl Observation {
             elapsed.as_secs_f64(),
             &[&active.shared.service, &active.operation, &outcome],
         );
-        if handled && let Some(failure) = error {
+        if handled
+            && outcome != REJECTED
+            && let Some(failure) = error
+        {
             let duration_ms = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
             active.shared.write_failure(
                 &format!("{}.failed", active.operation),
