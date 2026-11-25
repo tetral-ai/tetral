@@ -43,8 +43,7 @@ spec:
           image: {{ include "tetral.image" (dict "root" . "name" "agent-runtime") }}
           imagePullPolicy: IfNotPresent
           command:
-            - bun
-            - /app/dist/command.js
+            - /usr/local/bin/tetral-agent-runtime
           env:
 {{ include "tetral.diagnosticEnv" . | trim | indent 12 }}
             - name: TETRAL_RUNTIME_DRAIN_TIMEOUT_MS

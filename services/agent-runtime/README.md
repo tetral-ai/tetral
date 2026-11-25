@@ -24,8 +24,11 @@ The package is three Bun/TypeScript workspaces:
 | runtime-pod | `packages/runtime-pod` | process entrypoint, gRPC/HTTP servers, Bridge/Gateway clients, TokenReview auth, tool runner |
 
 The process entrypoint is `packages/runtime-pod/src/command.ts`
-(`runRuntimePodCommand`), built to `dist/command.js` and shipped as
-`ghcr.io/tetral-ai/agent-runtime`. Kubernetes manifests live under `k8s/`.
+(`runRuntimePodCommand`), built to `dist/command.js`. The image
+`ghcr.io/tetral-ai/agent-runtime`, built from `Dockerfile`, ships the binary
+`tetral-agent-runtime` of the Rust workspace beside these packages
+(`Cargo.toml`, `crates/`), which replaces them; the binary does nothing yet.
+Kubernetes manifests live under `k8s/`.
 
 ## States & lifecycle
 

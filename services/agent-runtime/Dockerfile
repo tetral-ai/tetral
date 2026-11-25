@@ -1,23 +1,16 @@
-FROM docker.io/oven/bun:1.3.14-alpine@sha256:5acc90a93e91ff07bf72aa90a7c9f0fa189765aec90b47bdbf2152d2196383c0 AS build
+FROM docker.io/library/rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS build
 
-# The build context is the repository root: this service's package manifests
-# carry file: dependencies that reach out of its own directory — the Gateway's
-# protocol package and internal/ts-observability. A context narrowed to
-# services/agent-runtime cannot resolve them.
 WORKDIR /app/services/agent-runtime
-COPY services/agent-runtime/package.json services/agent-runtime/bun.lock services/agent-runtime/tsconfig.json ./
-COPY services/agent-runtime/packages ./packages
-COPY services/gateway/packages/protocol /app/services/gateway/packages/protocol
-COPY internal/ts-observability /app/internal/ts-observability
-RUN bun install --frozen-lockfile
-RUN bun run build
+COPY services/agent-runtime/Cargo.toml services/agent-runtime/Cargo.lock ./
+COPY services/agent-runtime/crates ./crates
+COPY internal/rs-observability /app/internal/rs-observability
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/app/services/agent-runtime/target \
+    cargo build --locked --release --bin tetral-agent-runtime \
+    && install -D -m 0755 target/release/tetral-agent-runtime /out/tetral-agent-runtime
 
-FROM docker.io/oven/bun:1.3.14-alpine@sha256:5acc90a93e91ff07bf72aa90a7c9f0fa189765aec90b47bdbf2152d2196383c0
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 
-WORKDIR /app
-ENV NODE_ENV=production
-COPY --from=build /app/services/agent-runtime/package.json ./package.json
-COPY --from=build /app/services/agent-runtime/node_modules ./node_modules
-COPY --from=build /app/services/agent-runtime/dist ./dist
+COPY --from=build /out/tetral-agent-runtime /usr/local/bin/tetral-agent-runtime
 USER 1000:1000
-CMD ["bun", "/app/dist/command.js"]
+ENTRYPOINT ["/usr/local/bin/tetral-agent-runtime"]

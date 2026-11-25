@@ -368,7 +368,7 @@ func TestKubernetesManifestDeploymentTargetsCorrectWorkloadBinary(t *testing.T) 
 		command := []string{"/usr/local/bin/" + w.binary}
 		switch w.name {
 		case "agent-runtime":
-			command = readAgentRuntimePackageMetadata(t).Tetral.AgentRuntimePod.ContainerCommand
+			command, _ = dockerfileEntryAndUser(t, filepath.Join("..", "..", "services", "agent-runtime", "Dockerfile"))
 		case "provider-gateway":
 			command = readProviderGatewayPackageMetadata(t).Tetral.ProviderGateway.ContainerCommand
 		case "mcp-connector":
@@ -1305,12 +1305,36 @@ func TestKubernetesManifestAgentRuntimePodEgressIsBounded(t *testing.T) {
 	}
 }
 
-func TestKubernetesManifestAgentRuntimeBuildArtifactMapping(t *testing.T) {
+func TestKubernetesManifestAgentRuntimeRunsItsImageEntryAsItsImageUser(t *testing.T) {
 	deployment := requireDocument(t, readManifestDocuments(t), "agent-runtime.yaml", "Deployment", "agent-runtime")
-	metadata := readAgentRuntimePackageMetadata(t)
-	pod := metadata.Tetral.AgentRuntimePod
-	requireImageRunsCommand(t, filepath.Join("..", "..", "services", "agent-runtime", "Dockerfile"), deployment,
-		metadata.Scripts["build"], pod.Entrypoint, pod.BuildArtifact, pod.Image, pod.ContainerCommand, true)
+	entry, user := dockerfileEntryAndUser(t, filepath.Join("..", "..", "services", "agent-runtime", "Dockerfile"))
+	container := items(podSpec(t, deployment), "containers")[0]
+	if got := stringsAt(container, "command"); !reflect.DeepEqual(got, entry) {
+		t.Fatalf("%s container runs %v; its image's entry is %v", deployment.name, got, entry)
+	}
+	if got := text(container, "securityContext", "runAsUser") + ":" + text(container, "securityContext", "runAsGroup"); got != user {
+		t.Fatalf("%s container runs as %s; its image's user is %s", deployment.name, got, user)
+	}
+}
+
+func dockerfileEntryAndUser(t *testing.T, dockerfile string) ([]string, string) {
+	t.Helper()
+	var entry []string
+	var user string
+	for _, instruction := range dockerfileInstructions(t, dockerfile) {
+		if arguments, found := strings.CutPrefix(instruction, "ENTRYPOINT "); found {
+			if err := json.Unmarshal([]byte(arguments), &entry); err != nil {
+				t.Fatalf("%s: ENTRYPOINT %s: %v", dockerfile, arguments, err)
+			}
+		}
+		if arguments, found := strings.CutPrefix(instruction, "USER "); found {
+			user = strings.TrimSpace(arguments)
+		}
+	}
+	if len(entry) == 0 || user == "" {
+		t.Fatalf("%s names no ENTRYPOINT or no USER", dockerfile)
+	}
+	return entry, user
 }
 
 func TestKubernetesManifestGatewayServiceBuildArtifactMapping(t *testing.T) {
@@ -2043,18 +2067,6 @@ func requireSubjectNamespaces(t *testing.T, document *manifestDocument, subjects
 	}
 }
 
-type agentRuntimePackageMetadata struct {
-	Scripts map[string]string `json:"scripts"`
-	Tetral  struct {
-		AgentRuntimePod struct {
-			Entrypoint       string   `json:"entrypoint"`
-			BuildArtifact    string   `json:"buildArtifact"`
-			Image            string   `json:"image"`
-			ContainerCommand []string `json:"containerCommand"`
-		} `json:"agentRuntimePod"`
-	} `json:"tetral"`
-}
-
 type providerGatewayPackageMetadata struct {
 	Scripts map[string]string `json:"scripts"`
 	Tetral  struct {
@@ -2071,19 +2083,6 @@ type providerGatewayPackageMetadata struct {
 			ContainerCommand []string `json:"containerCommand"`
 		} `json:"mcpConnector"`
 	} `json:"tetral"`
-}
-
-func readAgentRuntimePackageMetadata(t *testing.T) agentRuntimePackageMetadata {
-	t.Helper()
-	source, err := os.ReadFile(filepath.Join("..", "..", "services", "agent-runtime", "package.json"))
-	if err != nil {
-		t.Fatalf("read agent-runtime package.json: %v", err)
-	}
-	var metadata agentRuntimePackageMetadata
-	if err := json.Unmarshal(source, &metadata); err != nil {
-		t.Fatalf("parse agent-runtime package.json: %v", err)
-	}
-	return metadata
 }
 
 func readProviderGatewayPackageMetadata(t *testing.T) providerGatewayPackageMetadata {

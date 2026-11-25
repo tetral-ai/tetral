@@ -2109,8 +2109,7 @@ spec:
           image: ghcr.io/tetral-ai/agent-runtime:0.0.0-dev
           imagePullPolicy: IfNotPresent
           command:
-            - bun
-            - /app/dist/command.js
+            - /usr/local/bin/tetral-agent-runtime
           env:
             - name: TETRAL_DB_SLOW_QUERY_MS
               value: "250"
