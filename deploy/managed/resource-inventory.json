@@ -133,12 +133,6 @@
         "apiVersion": "networking.istio.io/v1",
         "kind": "DestinationRule",
         "namespace": "tetral-system",
-        "name": "tetral-bridge-mcp"
-      },
-      {
-        "apiVersion": "networking.istio.io/v1",
-        "kind": "DestinationRule",
-        "namespace": "tetral-system",
         "name": "tetral-mcp-bridge"
       },
       {
@@ -146,12 +140,6 @@
         "kind": "DestinationRule",
         "namespace": "tetral-system",
         "name": "tetral-provider-bridge"
-      },
-      {
-        "apiVersion": "networking.istio.io/v1",
-        "kind": "DestinationRule",
-        "namespace": "tetral-system",
-        "name": "tetral-runner-mcp"
       },
       {
         "apiVersion": "networking.istio.io/v1",
@@ -187,12 +175,6 @@
         "apiVersion": "networking.istio.io/v1",
         "kind": "VirtualService",
         "namespace": "tetral-system",
-        "name": "tetral-bridge-mcp"
-      },
-      {
-        "apiVersion": "networking.istio.io/v1",
-        "kind": "VirtualService",
-        "namespace": "tetral-system",
         "name": "tetral-mcp-bridge"
       },
       {
@@ -200,12 +182,6 @@
         "kind": "VirtualService",
         "namespace": "tetral-system",
         "name": "tetral-provider-bridge"
-      },
-      {
-        "apiVersion": "networking.istio.io/v1",
-        "kind": "VirtualService",
-        "namespace": "tetral-system",
-        "name": "tetral-runner-mcp"
       },
       {
         "apiVersion": "networking.istio.io/v1",
@@ -789,12 +765,6 @@
         "apiVersion": "networking.istio.io/v1",
         "kind": "DestinationRule",
         "namespace": "tetral-system",
-        "name": "tetral-bridge-mcp"
-      },
-      {
-        "apiVersion": "networking.istio.io/v1",
-        "kind": "DestinationRule",
-        "namespace": "tetral-system",
         "name": "tetral-mcp-bridge"
       },
       {
@@ -802,12 +772,6 @@
         "kind": "DestinationRule",
         "namespace": "tetral-system",
         "name": "tetral-provider-bridge"
-      },
-      {
-        "apiVersion": "networking.istio.io/v1",
-        "kind": "DestinationRule",
-        "namespace": "tetral-system",
-        "name": "tetral-runner-mcp"
       },
       {
         "apiVersion": "networking.istio.io/v1",
@@ -843,12 +807,6 @@
         "apiVersion": "networking.istio.io/v1",
         "kind": "VirtualService",
         "namespace": "tetral-system",
-        "name": "tetral-bridge-mcp"
-      },
-      {
-        "apiVersion": "networking.istio.io/v1",
-        "kind": "VirtualService",
-        "namespace": "tetral-system",
         "name": "tetral-mcp-bridge"
       },
       {
@@ -856,12 +814,6 @@
         "kind": "VirtualService",
         "namespace": "tetral-system",
         "name": "tetral-provider-bridge"
-      },
-      {
-        "apiVersion": "networking.istio.io/v1",
-        "kind": "VirtualService",
-        "namespace": "tetral-system",
-        "name": "tetral-runner-mcp"
       },
       {
         "apiVersion": "networking.istio.io/v1",

@@ -33,16 +33,6 @@ spec:
       ports:
         - protocol: TCP
           port: 9091
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: bridge
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: job-runner
-      ports:
-        - protocol: TCP
-          port: 9091
   egress:
     - to:
         - podSelector:

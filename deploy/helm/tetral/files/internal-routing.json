@@ -41,34 +41,6 @@
     ]
   },
   {
-    "name": "runner-mcp",
-    "source": "job-runner",
-    "sourceNamespace": "tetral-system",
-    "destination": "mcp-connector",
-    "port": 9091,
-    "timeout": "0s",
-    "sourceURI": "spiffe://cluster.local/ns/tetral-system/sa/job-runner",
-    "destinationURI": "spiffe://cluster.local/ns/tetral-system/sa/mcp-connector",
-    "protectedProfiles": [
-      "standard-routed",
-      "hardened"
-    ]
-  },
-  {
-    "name": "bridge-mcp",
-    "source": "bridge",
-    "sourceNamespace": "tetral-system",
-    "destination": "mcp-connector",
-    "port": 9091,
-    "timeout": "0s",
-    "sourceURI": "spiffe://cluster.local/ns/tetral-system/sa/bridge",
-    "destinationURI": "spiffe://cluster.local/ns/tetral-system/sa/mcp-connector",
-    "protectedProfiles": [
-      "standard-routed",
-      "hardened"
-    ]
-  },
-  {
     "name": "mcp-bridge",
     "source": "mcp-connector",
     "sourceNamespace": "tetral-system",

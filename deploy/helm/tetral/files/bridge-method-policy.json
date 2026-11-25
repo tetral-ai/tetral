@@ -186,12 +186,6 @@
     "kind": "remaining_provider_budget"
   },
   {
-    "method": "McpManifestChanged",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/McpManifestChanged",
-    "timeoutMs": 5000,
-    "kind": "fixed"
-  },
-  {
     "method": "ClaimMcpToolResult",
     "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ClaimMcpToolResult",
     "timeoutMs": 10000,

@@ -111,7 +111,6 @@ func TestInternalTransportDeploymentContracts(t *testing.T) {
 	}{
 		{"runner-queue", "job-runner", "tetral-system", "queue", 9090, false},
 		{"runtime-bridge", "agent-runtime", "tetral-agent-runtime", "bridge", 9090, true}, {"runtime-mcp", "agent-runtime", "tetral-agent-runtime", "mcp-connector", 9091, true},
-		{"runner-mcp", "job-runner", "tetral-system", "mcp-connector", 9091, true}, {"bridge-mcp", "bridge", "tetral-system", "mcp-connector", 9091, true},
 		{"mcp-bridge", "mcp-connector", "tetral-system", "bridge", 9090, true}, {"runtime-web", "agent-runtime", "tetral-agent-runtime", "web-connector", 9092, false},
 		{"runtime-provider", "agent-runtime", "tetral-agent-runtime", "provider-gateway", 9090, true}, {"provider-bridge", "provider-gateway", "tetral-system", "bridge", 9090, true},
 	}

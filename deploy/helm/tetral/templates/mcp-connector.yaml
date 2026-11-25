@@ -65,8 +65,6 @@ spec:
               value: tetral-internal-grpc
             - name: TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS
               value: tetral-agent-runtime/agent-runtime
-            - name: TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS
-              value: tetral-system/bridge,tetral-system/job-runner
             - name: TETRAL_BRIDGE_API_GRPC_ADDR
               value: bridge.tetral-system.svc.cluster.local:9090
             - name: TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH
@@ -201,16 +199,6 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: agent-runtime
-      ports:
-        - protocol: TCP
-          port: 9091
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: bridge
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: job-runner
       ports:
         - protocol: TCP
           port: 9091

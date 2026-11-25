@@ -197,10 +197,6 @@ spec:
             principals:
               # Canonical inventory retains full URI; Istio adds its prefix.
               - "cluster.local/ns/tetral-agent-runtime/sa/agent-runtime"
-              # Canonical inventory retains full URI; Istio adds its prefix.
-              - "cluster.local/ns/tetral-system/sa/job-runner"
-              # Canonical inventory retains full URI; Istio adds its prefix.
-              - "cluster.local/ns/tetral-system/sa/bridge"
       to:
         - operation:
             ports: ["9091"]

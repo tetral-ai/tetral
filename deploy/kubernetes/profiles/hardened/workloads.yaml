@@ -279,13 +279,6 @@ spec:
         - protocol: TCP
           port: 5432
     - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: mcp-connector
-      ports:
-        - protocol: TCP
-          port: 9091
-    - to:
         - ipBlock:
             cidr: 10.96.0.1/32
       ports:
@@ -765,13 +758,6 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: mcp-connector
-      ports:
-        - protocol: TCP
-          port: 9091
-    - to:
-        - podSelector:
-            matchLabels:
               app.kubernetes.io/name: queue
       ports:
         - protocol: TCP
@@ -845,16 +831,6 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: agent-runtime
-      ports:
-        - protocol: TCP
-          port: 9091
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: bridge
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: job-runner
       ports:
         - protocol: TCP
           port: 9091
@@ -2544,10 +2520,6 @@ spec:
               value: tetral-internal-grpc
             - name: TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS
               value: tetral-agent-runtime/agent-runtime,tetral-system/provider-gateway,tetral-system/mcp-connector
-            - name: TETRAL_BRIDGE_MCP_CONNECTOR_GRPC_ADDR
-              value: mcp-connector.tetral-system.svc.cluster.local:9091
-            - name: TETRAL_BRIDGE_GATEWAY_TOKEN_PATH
-              value: /var/run/secrets/tetral-internal-grpc/mcp-connector/token
             - name: TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY
               valueFrom:
                 secretKeyRef:
@@ -2636,9 +2608,6 @@ spec:
             - name: bridge-api-kubernetes-api
               mountPath: /var/run/secrets/tetral-kubernetes-api
               readOnly: true
-            - name: bridge-api-mcp-token
-              mountPath: /var/run/secrets/tetral-internal-grpc/mcp-connector
-              readOnly: true
       volumes:
         - name: store-trust
           configMap:
@@ -2654,13 +2623,6 @@ spec:
                   items:
                     - key: ca.crt
                       path: ca.crt
-        - name: bridge-api-mcp-token
-          projected:
-            sources:
-              - serviceAccountToken:
-                  audience: tetral-internal-grpc
-                  expirationSeconds: 600
-                  path: token
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -3308,10 +3270,6 @@ spec:
               value: "19443"
             - name: TETRAL_BRIDGE_RUNTIME_POD_TOKEN_PATH
               value: /var/run/secrets/tetral-internal-grpc/agent-runtime/token
-            - name: TETRAL_BRIDGE_JOB_RUNNER_MCP_CONNECTOR_GRPC_ADDR
-              value: mcp-connector.tetral-system.svc.cluster.local:9091
-            - name: TETRAL_BRIDGE_JOB_RUNNER_GATEWAY_TOKEN_PATH
-              value: /var/run/secrets/tetral-internal-grpc/mcp-connector/token
             - name: TETRAL_BLOB_ENDPOINT
               valueFrom:
                 secretKeyRef:
@@ -3378,9 +3336,6 @@ spec:
             - name: bridge-runtime-pod-token
               mountPath: /var/run/secrets/tetral-internal-grpc/agent-runtime
               readOnly: true
-            - name: job-runner-mcp-token
-              mountPath: /var/run/secrets/tetral-internal-grpc/mcp-connector
-              readOnly: true
             - name: job-runner-kubernetes-api
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
@@ -3395,13 +3350,6 @@ spec:
           configMap:
             name: "tetral-store-trust"
         - name: bridge-runtime-pod-token
-          projected:
-            sources:
-              - serviceAccountToken:
-                  audience: tetral-internal-grpc
-                  expirationSeconds: 600
-                  path: token
-        - name: job-runner-mcp-token
           projected:
             sources:
               - serviceAccountToken:
@@ -3495,8 +3443,6 @@ spec:
               value: tetral-internal-grpc
             - name: TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS
               value: tetral-agent-runtime/agent-runtime
-            - name: TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS
-              value: tetral-system/bridge,tetral-system/job-runner
             - name: TETRAL_BRIDGE_API_GRPC_ADDR
               value: bridge.tetral-system.svc.cluster.local:9090
             - name: TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH
@@ -4499,10 +4445,6 @@ spec:
             principals:
               # Canonical inventory retains full URI; Istio adds its prefix.
               - "cluster.local/ns/tetral-agent-runtime/sa/agent-runtime"
-              # Canonical inventory retains full URI; Istio adds its prefix.
-              - "cluster.local/ns/tetral-system/sa/job-runner"
-              # Canonical inventory retains full URI; Istio adds its prefix.
-              - "cluster.local/ns/tetral-system/sa/bridge"
       to:
         - operation:
             ports: ["9091"]
@@ -4664,76 +4606,6 @@ spec:
   workloadSelector:
     matchLabels:
       app.kubernetes.io/name: agent-runtime
-  trafficPolicy:
-    portLevelSettings:
-      - port:
-          number: 9091
-        loadBalancer:
-          simple: LEAST_REQUEST
-        connectionPool:
-          tcp:
-            connectTimeout: 1s
-          http:
-            h2UpgradePolicy: UPGRADE
-        outlierDetection:
-          splitExternalLocalOriginErrors: true
-          consecutiveLocalOriginFailures: 2
-          consecutive5xxErrors: 0
-          consecutiveGatewayErrors: 0
-          baseEjectionTime: 10s
-          maxEjectionPercent: 100
-          minHealthPercent: 0
-        tls:
-          mode: ISTIO_MUTUAL
-          subjectAltNames:
-            - "spiffe://cluster.local/ns/tetral-system/sa/mcp-connector"
----
-apiVersion: networking.istio.io/v1
-kind: DestinationRule
-metadata:
-  name: tetral-runner-mcp
-  namespace: tetral-system
-spec:
-  host: mcp-connector.tetral-system.svc.cluster.local
-  exportTo: ["."]
-  workloadSelector:
-    matchLabels:
-      app.kubernetes.io/name: job-runner
-  trafficPolicy:
-    portLevelSettings:
-      - port:
-          number: 9091
-        loadBalancer:
-          simple: LEAST_REQUEST
-        connectionPool:
-          tcp:
-            connectTimeout: 1s
-          http:
-            h2UpgradePolicy: UPGRADE
-        outlierDetection:
-          splitExternalLocalOriginErrors: true
-          consecutiveLocalOriginFailures: 2
-          consecutive5xxErrors: 0
-          consecutiveGatewayErrors: 0
-          baseEjectionTime: 10s
-          maxEjectionPercent: 100
-          minHealthPercent: 0
-        tls:
-          mode: ISTIO_MUTUAL
-          subjectAltNames:
-            - "spiffe://cluster.local/ns/tetral-system/sa/mcp-connector"
----
-apiVersion: networking.istio.io/v1
-kind: DestinationRule
-metadata:
-  name: tetral-bridge-mcp
-  namespace: tetral-system
-spec:
-  host: mcp-connector.tetral-system.svc.cluster.local
-  exportTo: ["."]
-  workloadSelector:
-    matchLabels:
-      app.kubernetes.io/name: bridge
   trafficPolicy:
     portLevelSettings:
       - port:
@@ -5661,25 +5533,6 @@ spec:
             port:
               number: 9090
           weight: 100
-    - name: mcpmanifestchanged
-      match:
-        - port: 9090
-          sourceNamespace: tetral-agent-runtime
-          sourceLabels:
-            app.kubernetes.io/name: agent-runtime
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/McpManifestChanged"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
     - name: claimmcptoolresult
       match:
         - port: 9090
@@ -5848,56 +5701,6 @@ spec:
           sourceNamespace: tetral-agent-runtime
           sourceLabels:
             app.kubernetes.io/name: agent-runtime
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: mcp-connector.tetral-system.svc.cluster.local
-            port:
-              number: 9091
-          weight: 100
----
-apiVersion: networking.istio.io/v1
-kind: VirtualService
-metadata:
-  name: tetral-runner-mcp
-  namespace: tetral-system
-spec:
-  hosts: ["mcp-connector.tetral-system.svc.cluster.local"]
-  gateways: [mesh]
-  exportTo: ["."]
-  http:
-    - match:
-        - port: 9091
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: job-runner
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: mcp-connector.tetral-system.svc.cluster.local
-            port:
-              number: 9091
-          weight: 100
----
-apiVersion: networking.istio.io/v1
-kind: VirtualService
-metadata:
-  name: tetral-bridge-mcp
-  namespace: tetral-system
-spec:
-  hosts: ["mcp-connector.tetral-system.svc.cluster.local"]
-  gateways: [mesh]
-  exportTo: ["."]
-  http:
-    - match:
-        - port: 9091
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: bridge
       timeout: 0s
       retries:
         attempts: 0
@@ -6496,25 +6299,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadFileAttachmentChunk"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: mcpmanifestchanged
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: mcp-connector
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/McpManifestChanged"
       # The application descriptor owns configurable per-method deadlines.
       # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
@@ -7317,25 +7101,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadFileAttachmentChunk"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
-      timeout: 0s
-      retries:
-        attempts: 0
-      route:
-        - destination:
-            host: bridge.tetral-system.svc.cluster.local
-            port:
-              number: 9090
-          weight: 100
-    - name: mcpmanifestchanged
-      match:
-        - port: 9090
-          sourceNamespace: tetral-system
-          sourceLabels:
-            app.kubernetes.io/name: provider-gateway
-          uri:
-            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/McpManifestChanged"
       # The application descriptor owns configurable per-method deadlines.
       # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s

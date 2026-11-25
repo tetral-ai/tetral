@@ -923,7 +923,6 @@ func TestKubernetesManifestCoreControlPlaneUsesPinnedEgress(t *testing.T) {
 	requireContains(t, bridge, "policyTypes:\n  - Ingress\n  - Egress")
 	requireContains(t, bridge, `tetral.ai/egress-intent: "blob.example.internal"`)
 	requireNetworkPolicyEgressEdge(t, bridge, 5432, networkPolicyPeer{namespace: "tetral-system", podName: "tetral-postgres"})
-	requireNetworkPolicyEgressEdge(t, bridge, 9091, networkPolicyPeer{namespace: "tetral-system", podName: "mcp-connector"})
 	requireNetworkPolicyEgressIPBlock(t, bridge, 443, "10.96.0.1/32")
 	requireNetworkPolicyEgressIPBlock(t, bridge, 443, "0.0.0.0/0")
 	requireNoBroadNetworkPolicyEgressPeers(t, bridge, 5432)
@@ -1330,15 +1329,6 @@ func TestKubernetesManifestInternalGRPCClientTokensAreAudienceProjected(t *testi
 			envName:           "TETRAL_BRIDGE_RUNTIME_POD_TOKEN_PATH",
 			volume:            "bridge-runtime-pod-token",
 			mountPath:         "/var/run/secrets/tetral-internal-grpc/agent-runtime",
-			filePath:          "token",
-			audienceMode:      projectedTokenWithAudience,
-			audience:          "tetral-internal-grpc",
-			expirationSeconds: 600,
-		})
-		requireProjectedBoundedServiceAccountToken(t, deployment, projectedTokenExpectation{
-			envName:           "TETRAL_BRIDGE_JOB_RUNNER_GATEWAY_TOKEN_PATH",
-			volume:            "job-runner-mcp-token",
-			mountPath:         "/var/run/secrets/tetral-internal-grpc/mcp-connector",
 			filePath:          "token",
 			audienceMode:      projectedTokenWithAudience,
 			audience:          "tetral-internal-grpc",

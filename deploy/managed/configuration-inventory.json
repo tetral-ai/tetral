@@ -251,13 +251,11 @@
       "environment_keys": [
         "TETRAL_AGENT_RUNTIME_GRPC_PORT",
         "TETRAL_AGENT_RUNTIME_LABEL_SELECTOR",
-        "TETRAL_BRIDGE_JOB_RUNNER_GATEWAY_TOKEN_PATH",
         "TETRAL_BRIDGE_JOB_RUNNER_HEARTBEAT_INTERVAL_MS",
         "TETRAL_BRIDGE_JOB_RUNNER_HTTP_ADDR",
         "TETRAL_BRIDGE_JOB_RUNNER_LEASE_DURATION_MS",
         "TETRAL_BRIDGE_JOB_RUNNER_LEASE_OWNER",
         "TETRAL_BRIDGE_JOB_RUNNER_MAX_JOBS",
-        "TETRAL_BRIDGE_JOB_RUNNER_MCP_CONNECTOR_GRPC_ADDR",
         "TETRAL_BRIDGE_RUNTIME_POD_TOKEN_PATH",
         "TETRAL_CANCEL_JOIN_TIMEOUT_MS",
         "TETRAL_DATABASE_TLS_CA_PATH",
@@ -324,8 +322,6 @@
         "TETRAL_BRIDGE_API_GRPC_ADDR",
         "TETRAL_BRIDGE_API_HTTP_ADDR",
         "TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS",
-        "TETRAL_BRIDGE_GATEWAY_TOKEN_PATH",
-        "TETRAL_BRIDGE_MCP_CONNECTOR_GRPC_ADDR",
         "TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS",
         "TETRAL_CANCEL_JOIN_TIMEOUT_MS",
         "TETRAL_COMPACTION_RESCHEDULE_BUDGET",
@@ -572,7 +568,6 @@
         "TETRAL_BRIDGE_API_GRPC_ADDR",
         "TETRAL_BRIDGE_CLAIM_MCP_TOOL_RESULT_TIMEOUT_MS",
         "TETRAL_BRIDGE_COMMIT_MCP_TOOL_RESULT_TIMEOUT_MS",
-        "TETRAL_BRIDGE_MCP_MANIFEST_CHANGED_TIMEOUT_MS",
         "TETRAL_BRIDGE_RELINQUISH_MCP_TOOL_RESULT_TIMEOUT_MS",
         "TETRAL_DATABASE_POOL_CONNECTION_TIMEOUT_SECONDS",
         "TETRAL_DATABASE_POOL_IDLE_TIMEOUT_SECONDS",
@@ -587,7 +582,6 @@
         "TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS",
         "TETRAL_INTERNAL_GRPC_AUDIENCE",
         "TETRAL_MCP_CALL_TIMEOUT_MS",
-        "TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS",
         "TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH",
         "TETRAL_MCP_CONNECTOR_GRPC_ADDR",
         "TETRAL_MCP_CONNECTOR_HTTP_ADDR",
@@ -723,7 +717,6 @@
         "TETRAL_BRIDGE_LIST_CHILD_THREADS_TIMEOUT_MS",
         "TETRAL_BRIDGE_LOAD_CONTEXT_TIMEOUT_MS",
         "TETRAL_BRIDGE_MARK_CHILD_THREAD_ACTIVE_TIMEOUT_MS",
-        "TETRAL_BRIDGE_MCP_MANIFEST_CHANGED_TIMEOUT_MS",
         "TETRAL_BRIDGE_READ_AGENT_MAIL_TIMEOUT_MS",
         "TETRAL_BRIDGE_READ_FILE_ATTACHMENT_CHUNK_TIMEOUT_MS",
         "TETRAL_BRIDGE_REFRESH_RUNTIME_BINDING_TOKEN_TIMEOUT_MS",
@@ -893,11 +886,6 @@
           "kind": "remaining_provider_budget",
           "environment_key": "TETRAL_BRIDGE_READ_FILE_ATTACHMENT_CHUNK_TIMEOUT_MS"
         },
-        "mcpManifestChanged": {
-          "kind": "fixed",
-          "environment_key": "TETRAL_BRIDGE_MCP_MANIFEST_CHANGED_TIMEOUT_MS",
-          "timeout_ms": 5000
-        },
         "claimMcpToolResult": {
           "kind": "fixed",
           "environment_key": "TETRAL_BRIDGE_CLAIM_MCP_TOOL_RESULT_TIMEOUT_MS",
@@ -941,7 +929,7 @@
       },
       "units": "Milliseconds per RPC attempt; per_mib_ms is milliseconds added per MiB of encoded request; remaining Provider deadlines are absolute milliseconds supplied by the caller.",
       "unset_zero": "Only undefined selects each method default. Fixed and size_scaled base overrides require canonical positive decimal safe integers <=2147483647; empty, zero, leading zero, fractional, signed and oversized values reject. Every supplied override for a remaining_provider_budget or no_deadline method rejects.",
-      "constraints": "Exactly 34 fixed, 1 size_scaled (writeEvent), 4 remaining_provider_budget and 1 no_deadline (awaitToolCall) methods. registerRuntimeProcess/reportRuntimeProcess use the Runtime alias keys. Short-write defaults import SessionEventWriterRetryPolicy.timeoutPerAttemptMs (3000); its separate 3 attempts and 100/300 ms backoffs retain their existing retry authority. A writeEvent attempt gets min(max(max_timeout_ms, base), base + ceil(per_mib_ms x encoded request bytes / 1 MiB)) and requires the encoded size; TETRAL_BRIDGE_WRITE_EVENT_TIMEOUT_MS overrides only the base, while the slope and cap are code constants. Method policies authorize no retries. Fixed and size_scaled deadlines clip to a shorter caller phase/Provider deadline; remaining-provider methods require a finite caller deadline and cannot reset it; a no_deadline method sets no deadline of its own and ends only at a caller deadline, if any. Runtime startup also requires report timeout<report interval<process freshness.",
+      "constraints": "Exactly 33 fixed, 1 size_scaled (writeEvent), 4 remaining_provider_budget and 1 no_deadline (awaitToolCall) methods. registerRuntimeProcess/reportRuntimeProcess use the Runtime alias keys. Short-write defaults import SessionEventWriterRetryPolicy.timeoutPerAttemptMs (3000); its separate 3 attempts and 100/300 ms backoffs retain their existing retry authority. A writeEvent attempt gets min(max(max_timeout_ms, base), base + ceil(per_mib_ms x encoded request bytes / 1 MiB)) and requires the encoded size; TETRAL_BRIDGE_WRITE_EVENT_TIMEOUT_MS overrides only the base, while the slope and cap are code constants. Method policies authorize no retries. Fixed and size_scaled deadlines clip to a shorter caller phase/Provider deadline; remaining-provider methods require a finite caller deadline and cannot reset it; a no_deadline method sets no deadline of its own and ends only at a caller deadline, if any. Runtime startup also requires report timeout<report interval<process freshness.",
       "projection": "Runtime startup parses these supported application env overrides. No dedicated Helm per-method override knobs: service/raw/Helm Runtime defaults retain the owner policies. The checked bridge-method-policy.json mirror enumerates RPC routes; internal-routing.yaml disables proxy timeout and retries for every Bridge method, so the proxy cannot shorten application overrides. Existing transport tests check the descriptor mirror and proxy disposition.",
       "proofs": [
         "deploy/helm/transport_test.go",

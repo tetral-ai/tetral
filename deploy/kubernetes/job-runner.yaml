@@ -112,10 +112,6 @@ spec:
               value: "19090"
             - name: TETRAL_BRIDGE_RUNTIME_POD_TOKEN_PATH
               value: /var/run/secrets/tetral-internal-grpc/agent-runtime/token
-            - name: TETRAL_BRIDGE_JOB_RUNNER_MCP_CONNECTOR_GRPC_ADDR
-              value: mcp-connector.tetral-system.svc.cluster.local:9091
-            - name: TETRAL_BRIDGE_JOB_RUNNER_GATEWAY_TOKEN_PATH
-              value: /var/run/secrets/tetral-internal-grpc/mcp-connector/token
             - name: TETRAL_BLOB_ENDPOINT
               valueFrom:
                 secretKeyRef:
@@ -176,9 +172,6 @@ spec:
             - name: bridge-runtime-pod-token
               mountPath: /var/run/secrets/tetral-internal-grpc/agent-runtime
               readOnly: true
-            - name: job-runner-mcp-token
-              mountPath: /var/run/secrets/tetral-internal-grpc/mcp-connector
-              readOnly: true
             - name: job-runner-kubernetes-api
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
@@ -187,13 +180,6 @@ spec:
           configMap:
             name: "tetral-store-trust"
         - name: bridge-runtime-pod-token
-          projected:
-            sources:
-              - serviceAccountToken:
-                  audience: tetral-internal-grpc
-                  expirationSeconds: 600
-                  path: token
-        - name: job-runner-mcp-token
           projected:
             sources:
               - serviceAccountToken:
@@ -262,13 +248,6 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: mcp-connector
-      ports:
-        - protocol: TCP
-          port: 9091
     - to:
         - podSelector:
             matchLabels:

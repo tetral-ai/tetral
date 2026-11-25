@@ -52,13 +52,6 @@ spec:
         - protocol: TCP
           port: 5432
     - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: mcp-connector
-      ports:
-        - protocol: TCP
-          port: 9091
-    - to:
         - ipBlock:
             cidr: 10.96.0.1/32
       ports:

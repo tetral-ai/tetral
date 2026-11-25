@@ -34,13 +34,6 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: mcp-connector
-      ports:
-        - protocol: TCP
-          port: 9091
-    - to:
-        - podSelector:
-            matchLabels:
               app.kubernetes.io/name: queue
       ports:
         - protocol: TCP

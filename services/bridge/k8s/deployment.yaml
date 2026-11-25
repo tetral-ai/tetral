@@ -85,10 +85,6 @@ spec:
               value: tetral-internal-grpc
             - name: TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS
               value: tetral-agent-runtime/agent-runtime,tetral-system/provider-gateway,tetral-system/mcp-connector
-            - name: TETRAL_BRIDGE_MCP_CONNECTOR_GRPC_ADDR
-              value: mcp-connector.tetral-system.svc.cluster.local:9091
-            - name: TETRAL_BRIDGE_GATEWAY_TOKEN_PATH
-              value: /var/run/secrets/tetral-internal-grpc/mcp-connector/token
             - name: TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY
               valueFrom:
                 secretKeyRef:
@@ -177,9 +173,6 @@ spec:
             - name: bridge-api-kubernetes-api
               mountPath: /var/run/secrets/tetral-kubernetes-api
               readOnly: true
-            - name: bridge-api-mcp-token
-              mountPath: /var/run/secrets/tetral-internal-grpc/mcp-connector
-              readOnly: true
       volumes:
         - name: store-trust
           configMap:
@@ -195,10 +188,3 @@ spec:
                   items:
                     - key: ca.crt
                       path: ca.crt
-        - name: bridge-api-mcp-token
-          projected:
-            sources:
-              - serviceAccountToken:
-                  audience: tetral-internal-grpc
-                  expirationSeconds: 600
-                  path: token
