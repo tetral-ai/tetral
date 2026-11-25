@@ -116,6 +116,10 @@ disallowed-methods = [
     { path = "std::os::unix::fs::FileExt::read_exact_at", reason = "reach files through asynchronous I/O; a blocking call holds a Tokio worker" },
     { path = "std::os::unix::fs::FileExt::write_at", reason = "reach files through asynchronous I/O; a blocking call holds a Tokio worker" },
     { path = "std::os::unix::fs::FileExt::write_all_at", reason = "reach files through asynchronous I/O; a blocking call holds a Tokio worker" },
+    { path = "std::io::pipe", reason = "make a pipe with asynchronous I/O; a blocking read or write holds a Tokio worker" },
+    { path = "std::os::unix::net::UnixStream::pair", reason = "reach the network through the asynchronous transports of crates/ports; a blocking call holds a Tokio worker" },
+    { path = "std::os::unix::net::UnixDatagram::pair", reason = "reach the network through the asynchronous transports of crates/ports; a blocking call holds a Tokio worker" },
+    { path = "std::os::unix::net::UnixDatagram::unbound", reason = "reach the network through the asynchronous transports of crates/ports; a blocking call holds a Tokio worker" },
 ]
 
 disallowed-types = [

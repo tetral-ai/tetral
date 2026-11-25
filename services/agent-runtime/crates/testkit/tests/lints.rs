@@ -634,6 +634,26 @@ const LISTED_PROBES: &[Probe] = &[
         code: "clippy::disallowed_methods",
         source: "pub fn file_write_all_at(file: &std::fs::File) { let _ = std::os::unix::fs::FileExt::write_all_at(file, b\"\", 0); }",
     },
+    Probe {
+        listed: Some("std::io::pipe"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn io_pipe() { let _ = std::io::pipe(); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixStream::pair"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_stream_pair() { let _ = std::os::unix::net::UnixStream::pair(); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixDatagram::pair"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_datagram_pair() { let _ = std::os::unix::net::UnixDatagram::pair(); }",
+    },
+    Probe {
+        listed: Some("std::os::unix::net::UnixDatagram::unbound"),
+        code: "clippy::disallowed_methods",
+        source: "pub fn unix_datagram_unbound() { let _ = std::os::unix::net::UnixDatagram::unbound(); }",
+    },
 ];
 
 const LATE_PROBES: &[Probe] = &[
