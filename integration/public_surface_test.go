@@ -42,13 +42,13 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 			t.Fatalf("%s %s refused as %s %q; want invalid_request_error holding %q", method, path, errorType, got, message)
 		}
 	}
-	toolset := []any{map[string]any{"type": "tetral_agent_toolset", "family": "claude"}}
+	toolset := []any{map[string]any{"type": "tetral_agent_toolset"}}
 	environmentAndAgent := func(t *testing.T) (environment string, agent map[string]any) {
 		t.Helper()
 		environment = id(t, post(t, "/v1/environments?beta=true", map[string]any{"name": "surface-" + t.Name(),
 			"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}}))
 		return environment, post(t, "/v1/agents?beta=true", map[string]any{"name": "surface-" + t.Name(), "model": "anthropic/claude-opus-5-5",
-			"approval_mode": "ask_for_approval", "tools": toolset})
+			"tools": toolset})
 	}
 	session := func(t *testing.T, environment string, agent map[string]any, more map[string]any) map[string]any {
 		t.Helper()
@@ -82,9 +82,9 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		_, agent := environmentAndAgent(t)
 		path := "/v1/agents/" + id(t, agent)
 		get(t, path+"?beta=true")
-		updated := post(t, path+"?beta=true", map[string]any{"version": agent["version"], "approval_mode": "approve_for_me"})
-		if updated["version"] != agent["version"].(float64)+1 || updated["approval_mode"] != "approve_for_me" {
-			t.Fatalf("updated agent = %v; want the next version with the new approval mode", updated)
+		updated := post(t, path+"?beta=true", map[string]any{"version": agent["version"], "system": "updated"})
+		if updated["version"] != agent["version"].(float64)+1 || updated["system"] != "updated" {
+			t.Fatalf("updated agent = %v; want the next version with the new system prompt", updated)
 		}
 		first(t, "/v1/agents?beta=true&limit=1")
 		first(t, path+"/versions?beta=true&limit=1")
@@ -222,9 +222,9 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		post(t, "/v1/agents?beta=true", valid(nil))
 		invalid(t, http.MethodPost, "/v1/agents?beta=true", valid(map[string]any{"tools": append(toolset[:1:1], map[string]any{"type": "agent_toolset_20260401"})}),
 			true, "tools[1].type is unsupported")
-		invalid(t, http.MethodPost, "/v1/agents?beta=true", valid(map[string]any{"tools": append(toolset[:1:1], map[string]any{"type": "custom", "name": "lookup",
-			"description": "unsupported custom tool", "input_schema": map[string]any{"type": "object"}})}), true, "tools[1].type custom tools are not supported")
-		invalid(t, http.MethodPost, "/v1/agents?beta=true", valid(map[string]any{"multiagent": map[string]any{"type": "coordinator", "agents": []any{map[string]any{"type": "self"}}}}),
-			true, "multiagent must be null when provided")
+		post(t, "/v1/agents?beta=true", valid(map[string]any{"tools": append(toolset[:1:1], map[string]any{"type": "custom", "name": "lookup",
+			"description": "looks something up", "input_schema": map[string]any{"type": "object"}})}))
+		invalid(t, http.MethodPost, "/v1/agents?beta=true", valid(map[string]any{"multiagent": map[string]any{"type": "coordinator"}}),
+			true, "multiagent.type: coordinator is not supported")
 	})
 }

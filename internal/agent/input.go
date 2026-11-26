@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/tetral-ai/tetral/internal/endpointurl"
 )
 
 const maxSystemBytes = 64 * 1024
@@ -27,15 +25,14 @@ const githubMCPCatalogURL = "https://api.githubcopilot.com/mcp/"
 const slackMCPCatalogURL = "https://mcp.slack.com/mcp"
 
 var allowedCreateKeys = map[string]struct{}{
-	"name":          {},
-	"model":         {},
-	"approval_mode": {},
-	"multiagent":    {},
-	"system":        {},
-	"description":   {},
-	"tools":         {},
-	"mcp_servers":   {},
-	"metadata":      {},
+	"name":        {},
+	"model":       {},
+	"multiagent":  {},
+	"system":      {},
+	"description": {},
+	"tools":       {},
+	"mcp_servers": {},
+	"metadata":    {},
 }
 
 var allowedUpdateKeys = func() map[string]struct{} {
@@ -80,14 +77,10 @@ func DecodeCreateAgentRequest(body []byte) (CreateAgentRequest, error) {
 	config.Model = model
 	config.ModelVariant = variant
 
-	if rawValue, ok := raw["approval_mode"]; ok {
-		config.ApprovalMode, err = decodeApprovalModeField("approval_mode", rawValue)
-		if err != nil {
-			return CreateAgentRequest{}, err
-		}
-	}
+	var multiagent multiagentRequest
 	if rawValue, ok := raw["multiagent"]; ok {
-		if err := decodeUnsupportedNullField("multiagent", rawValue); err != nil {
+		multiagent, err = decodeMultiagentRequest(rawValue)
+		if err != nil {
 			return CreateAgentRequest{}, err
 		}
 	}
@@ -132,7 +125,7 @@ func DecodeCreateAgentRequest(body []byte) (CreateAgentRequest, error) {
 	if err != nil {
 		return CreateAgentRequest{}, err
 	}
-	return CreateAgentRequest{AgentConfig: config}, nil
+	return CreateAgentRequest{AgentConfig: config, multiagent: multiagent}, nil
 }
 
 func ValidateConfig(config AgentConfig) error {
@@ -143,7 +136,7 @@ func ValidateConfig(config AgentConfig) error {
 	if config.Model == "" {
 		return &ValidationError{Message: "model is required"}
 	}
-	return validateApprovalMode(config.ApprovalMode)
+	return nil
 }
 
 func ValidateGenericLimits(config AgentConfig) error {
@@ -217,13 +210,8 @@ func (patch AgentPatch) Prevalidate() error {
 			return err
 		}
 	}
-	if rawValue, ok := patch.raw["approval_mode"]; ok {
-		if _, err := decodeApprovalModeField("approval_mode", rawValue); err != nil {
-			return err
-		}
-	}
 	if rawValue, ok := patch.raw["multiagent"]; ok {
-		if err := decodeUnsupportedNullField("multiagent", rawValue); err != nil {
+		if _, err := decodeMultiagentRequest(rawValue); err != nil {
 			return err
 		}
 	}
@@ -253,6 +241,14 @@ func (patch AgentPatch) Prevalidate() error {
 	return nil
 }
 
+func (patch AgentPatch) multiagentRequest() (multiagentRequest, error) {
+	rawValue, ok := patch.raw["multiagent"]
+	if !ok {
+		return multiagentRequest{}, nil
+	}
+	return decodeMultiagentRequest(rawValue)
+}
+
 func (patch AgentPatch) Materialize(current AgentConfig) (AgentConfig, error) {
 	out := current.Normalize()
 	if rawValue, ok := patch.raw["name"]; ok {
@@ -269,13 +265,6 @@ func (patch AgentPatch) Materialize(current AgentConfig) (AgentConfig, error) {
 		}
 		out.Model = value
 		out.ModelVariant = variant
-	}
-	if rawValue, ok := patch.raw["approval_mode"]; ok {
-		value, err := decodeApprovalModeField("approval_mode", rawValue)
-		if err != nil {
-			return AgentConfig{}, err
-		}
-		out.ApprovalMode = value
 	}
 	if rawValue, ok := patch.raw["system"]; ok {
 		value, err := decodeNullablePatchString("system", rawValue)
@@ -340,9 +329,6 @@ func ValidateAndCanonicalizeConfig(config AgentConfig) (AgentConfig, error) {
 		return AgentConfig{}, err
 	}
 	config.MCPServers = servers
-	if _, err := canonicalTetralToolsetFamily(config.Tools); err != nil {
-		return AgentConfig{}, err
-	}
 	if err := ValidateCrossArray(config); err != nil {
 		return AgentConfig{}, err
 	}
@@ -419,37 +405,6 @@ func canonicalizeModelRef(modelID string, variant string, path string) (string, 
 		return "", "", &ValidationError{Message: UnsupportedModelMessage()}
 	}
 	return modelID, variant, nil
-}
-
-func decodeApprovalModeField(field string, raw json.RawMessage) (ApprovalMode, error) {
-	if string(raw) == "null" {
-		return "", &ValidationError{Message: field + " cannot be null"}
-	}
-	var value string
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return "", &ValidationError{Message: field + " must be a string"}
-	}
-	mode := ApprovalMode(strings.TrimSpace(value))
-	if err := validateApprovalMode(mode); err != nil {
-		return "", err
-	}
-	return mode, nil
-}
-
-func validateApprovalMode(mode ApprovalMode) error {
-	switch mode {
-	case ApprovalModeFullAccess, ApprovalModeAskForApproval, ApprovalModeApproveForMe:
-		return nil
-	default:
-		return &ValidationError{Message: "approval_mode must be one of full_access, ask_for_approval, approve_for_me"}
-	}
-}
-
-func decodeUnsupportedNullField(field string, raw json.RawMessage) error {
-	if string(raw) == "null" {
-		return nil
-	}
-	return &ValidationError{Message: field + " must be null when provided"}
 }
 
 func decodeNullableCreateString(field string, raw json.RawMessage) (*string, error) {
@@ -556,311 +511,6 @@ func mergeMetadataPatch(current StringMap, raw json.RawMessage) (StringMap, erro
 	return out, nil
 }
 
-type tetralToolsetEntry struct {
-	Type   string `json:"type"`
-	Family string `json:"family"`
-}
-
-type mcpToolsetEntry struct {
-	Type          string             `json:"type"`
-	MCPServerName string             `json:"mcp_server_name"`
-	DefaultConfig *toolDefaultConfig `json:"default_config,omitempty"`
-	Configs       []toolConfig       `json:"configs,omitempty"`
-}
-
-type toolDefaultConfig struct {
-	Enabled          *bool             `json:"enabled,omitempty"`
-	PermissionPolicy *permissionPolicy `json:"permission_policy,omitempty"`
-}
-
-type toolConfig struct {
-	Name             string            `json:"name"`
-	Enabled          *bool             `json:"enabled,omitempty"`
-	PermissionPolicy *permissionPolicy `json:"permission_policy,omitempty"`
-}
-
-type permissionPolicy struct {
-	Type string `json:"type"`
-}
-
-func canonicalizeTools(input RawArray) (RawArray, error) {
-	output := make(RawArray, 0, len(input))
-	foundTetralToolset := false
-	for index, raw := range input {
-		entry := map[string]json.RawMessage{}
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			return nil, &ValidationError{Message: fmt.Sprintf("tools[%d] must be a JSON object", index)}
-		}
-		toolType, err := decodeRequiredObjectString(entry, "type", fmt.Sprintf("tools[%d]", index))
-		if err != nil {
-			return nil, err
-		}
-		switch toolType {
-		case "tetral_agent_toolset":
-			if foundTetralToolset {
-				return nil, &ValidationError{Message: fmt.Sprintf("tools[%d] duplicates the tetral_agent_toolset entry; exactly one is required", index)}
-			}
-			foundTetralToolset = true
-			if err := rejectUnknownObjectKeys(entry, map[string]struct{}{"type": {}, "family": {}}, fmt.Sprintf("tools[%d]", index)); err != nil {
-				return nil, err
-			}
-			family, err := decodeRequiredObjectString(entry, "family", fmt.Sprintf("tools[%d]", index))
-			if err != nil {
-				return nil, err
-			}
-			switch family {
-			case "claude", "gpt":
-			default:
-				return nil, &ValidationError{Message: fmt.Sprintf("tools[%d].family is unsupported", index)}
-			}
-			canonical, marshalErr := json.Marshal(tetralToolsetEntry{Type: toolType, Family: family})
-			if marshalErr != nil {
-				return nil, marshalErr
-			}
-			output = append(output, canonical)
-		case "mcp_toolset":
-			canonical, err := canonicalizeMCPToolset(entry, index)
-			if err != nil {
-				return nil, err
-			}
-			output = append(output, canonical)
-		case "custom":
-			return nil, &ValidationError{Message: fmt.Sprintf("tools[%d].type custom tools are not supported in this stage", index)}
-		default:
-			return nil, &ValidationError{Message: fmt.Sprintf("tools[%d].type is unsupported", index)}
-		}
-	}
-	return output, nil
-}
-
-func TetralToolsetFamily(input RawArray) (string, error) {
-	family := ""
-	for index, raw := range input {
-		var entry tetralToolsetEntry
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			return "", err
-		}
-		if entry.Type != "tetral_agent_toolset" {
-			continue
-		}
-		if family != "" {
-			return "", &ValidationError{Message: fmt.Sprintf("tools[%d] duplicates the tetral_agent_toolset entry; exactly one is required", index)}
-		}
-		switch entry.Family {
-		case "claude", "gpt":
-			family = entry.Family
-		default:
-			return "", &ValidationError{Message: fmt.Sprintf("tools[%d].family is unsupported", index)}
-		}
-	}
-	if family == "" {
-		return "", &ValidationError{Message: "tools must contain exactly one tetral_agent_toolset entry"}
-	}
-	return family, nil
-}
-
-func canonicalTetralToolsetFamily(canonical RawArray) (string, error) {
-	for _, raw := range canonical {
-		var entry tetralToolsetEntry
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			return "", err
-		}
-		if entry.Type == "tetral_agent_toolset" {
-			return entry.Family, nil
-		}
-	}
-	return "", &ValidationError{Message: "tools must contain exactly one tetral_agent_toolset entry"}
-}
-
-func canonicalizeMCPToolset(entry map[string]json.RawMessage, index int) (json.RawMessage, error) {
-	path := fmt.Sprintf("tools[%d]", index)
-	if err := rejectUnknownObjectKeys(entry, map[string]struct{}{"type": {}, "mcp_server_name": {}, "default_config": {}, "configs": {}}, path); err != nil {
-		return nil, err
-	}
-	name, err := decodeRequiredObjectString(entry, "mcp_server_name", path)
-	if err != nil {
-		return nil, err
-	}
-	if count := utf8.RuneCountInString(name); count < 1 || count > maxMCPServerNameCodePoints {
-		return nil, &ValidationError{Message: fmt.Sprintf("%s.mcp_server_name must be 1-%d Unicode code points", path, maxMCPServerNameCodePoints)}
-	}
-	var defaults *toolDefaultConfig
-	if rawDefault, ok := entry["default_config"]; ok {
-		defaults, err = decodeToolDefaultConfig(rawDefault, path+".default_config")
-		if err != nil {
-			return nil, err
-		}
-	}
-	var configs []toolConfig
-	if rawConfigs, ok := entry["configs"]; ok {
-		configs, err = decodeToolConfigs(rawConfigs, path+".configs")
-		if err != nil {
-			return nil, err
-		}
-	}
-	return json.Marshal(mcpToolsetEntry{
-		Type:          "mcp_toolset",
-		MCPServerName: name,
-		DefaultConfig: defaults,
-		Configs:       configs,
-	})
-}
-
-func decodeToolDefaultConfig(raw json.RawMessage, path string) (*toolDefaultConfig, error) {
-	if string(raw) == "null" {
-		return nil, &ValidationError{Message: path + " must be a JSON object"}
-	}
-	entry := map[string]json.RawMessage{}
-	if err := json.Unmarshal(raw, &entry); err != nil {
-		return nil, &ValidationError{Message: path + " must be a JSON object"}
-	}
-	if err := rejectUnknownObjectKeys(entry, map[string]struct{}{"enabled": {}, "permission_policy": {}}, path); err != nil {
-		return nil, err
-	}
-	var output toolDefaultConfig
-	if rawEnabled, ok := entry["enabled"]; ok {
-		enabled, err := decodeBoolean(rawEnabled, path+".enabled")
-		if err != nil {
-			return nil, err
-		}
-		output.Enabled = &enabled
-	}
-	if rawPolicy, ok := entry["permission_policy"]; ok {
-		policy, err := decodePermissionPolicy(rawPolicy, path+".permission_policy")
-		if err != nil {
-			return nil, err
-		}
-		output.PermissionPolicy = policy
-	}
-	return &output, nil
-}
-
-func decodeToolConfigs(raw json.RawMessage, path string) ([]toolConfig, error) {
-	if string(raw) == "null" {
-		return nil, &ValidationError{Message: path + " must be an array"}
-	}
-	var rawItems []json.RawMessage
-	if err := json.Unmarshal(raw, &rawItems); err != nil {
-		return nil, &ValidationError{Message: path + " must be an array"}
-	}
-	output := make([]toolConfig, 0, len(rawItems))
-	seen := map[string]struct{}{}
-	for index, rawItem := range rawItems {
-		itemPath := fmt.Sprintf("%s[%d]", path, index)
-		entry := map[string]json.RawMessage{}
-		if err := json.Unmarshal(rawItem, &entry); err != nil {
-			return nil, &ValidationError{Message: itemPath + " must be a JSON object"}
-		}
-		if err := rejectUnknownObjectKeys(entry, map[string]struct{}{"name": {}, "enabled": {}, "permission_policy": {}}, itemPath); err != nil {
-			return nil, err
-		}
-		name, err := decodeRequiredObjectString(entry, "name", itemPath)
-		if err != nil {
-			return nil, err
-		}
-		if count := utf8.RuneCountInString(name); count < 1 || count > maxMCPToolConfigNameCodePoints {
-			return nil, &ValidationError{Message: fmt.Sprintf("%s.name must be 1-%d Unicode code points", itemPath, maxMCPToolConfigNameCodePoints)}
-		}
-		if _, ok := seen[name]; ok {
-			return nil, &ValidationError{Message: itemPath + ".name is duplicated"}
-		}
-		seen[name] = struct{}{}
-		config := toolConfig{Name: name}
-		if rawEnabled, ok := entry["enabled"]; ok {
-			enabled, err := decodeBoolean(rawEnabled, itemPath+".enabled")
-			if err != nil {
-				return nil, err
-			}
-			config.Enabled = &enabled
-		}
-		if rawPolicy, ok := entry["permission_policy"]; ok {
-			policy, err := decodePermissionPolicy(rawPolicy, itemPath+".permission_policy")
-			if err != nil {
-				return nil, err
-			}
-			config.PermissionPolicy = policy
-		}
-		output = append(output, config)
-	}
-	return output, nil
-}
-
-func decodePermissionPolicy(raw json.RawMessage, path string) (*permissionPolicy, error) {
-	if string(raw) == "null" {
-		return nil, &ValidationError{Message: path + " must be a JSON object"}
-	}
-	entry := map[string]json.RawMessage{}
-	if err := json.Unmarshal(raw, &entry); err != nil {
-		return nil, &ValidationError{Message: path + " must be a JSON object"}
-	}
-	if err := rejectUnknownObjectKeys(entry, map[string]struct{}{"type": {}}, path); err != nil {
-		return nil, err
-	}
-	policyType, err := decodeRequiredObjectString(entry, "type", path)
-	if err != nil {
-		return nil, err
-	}
-	if policyType != "always_allow" && policyType != "always_ask" {
-		return nil, &ValidationError{Message: path + ".type must be one of always_allow, always_ask"}
-	}
-	return &permissionPolicy{Type: policyType}, nil
-}
-
-type mcpServerURLEntry struct {
-	Type string `json:"type"`
-	Name string `json:"name"`
-	URL  string `json:"url"`
-}
-
-func canonicalizeMCPServers(input RawArray) (RawArray, error) {
-	if len(input) == 0 {
-		return RawArray{}, nil
-	}
-	output := make(RawArray, 0, len(input))
-	for index, raw := range input {
-		path := fmt.Sprintf("mcp_servers[%d]", index)
-		entry := map[string]json.RawMessage{}
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			return nil, &ValidationError{Message: path + " must be a JSON object"}
-		}
-		if err := rejectUnknownObjectKeys(entry, map[string]struct{}{"type": {}, "name": {}, "url": {}}, path); err != nil {
-			return nil, err
-		}
-		entryType, err := decodeRequiredObjectString(entry, "type", path)
-		if err != nil {
-			return nil, err
-		}
-		if entryType != "url" {
-			return nil, &ValidationError{Message: path + `.type must be "url"`}
-		}
-		name, err := decodeRequiredObjectString(entry, "name", path)
-		if err != nil {
-			return nil, err
-		}
-		if count := utf8.RuneCountInString(name); count < 1 || count > maxMCPServerNameCodePoints {
-			return nil, &ValidationError{Message: fmt.Sprintf("%s.name must be 1-%d Unicode code points", path, maxMCPServerNameCodePoints)}
-		}
-		rawURL, err := decodeRequiredObjectString(entry, "url", path)
-		if err != nil {
-			return nil, err
-		}
-		canonicalURL, err := endpointurl.CanonicalizePublicURL(rawURL, path+".url")
-		if err != nil {
-			return nil, &ValidationError{Message: err.Error()}
-		}
-		catalogURL, ok := mcpCatalogCanonicalURL(canonicalURL)
-		if !ok {
-			return nil, &ValidationError{Message: path + ".url must reference a supported MCP catalog entry"}
-		}
-		canonical, err := json.Marshal(mcpServerURLEntry{Type: "url", Name: name, URL: catalogURL})
-		if err != nil {
-			return nil, err
-		}
-		output = append(output, canonical)
-	}
-	return output, nil
-}
-
 func mcpCatalogCanonicalURL(canonicalURL string) (string, bool) {
 	switch strings.TrimSuffix(canonicalURL, "/") {
 	case strings.TrimSuffix(githubMCPCatalogURL, "/"):
@@ -878,14 +528,6 @@ func decodeRequiredObjectString(entry map[string]json.RawMessage, field string, 
 		return "", &ValidationError{Message: path + "." + field + " is required"}
 	}
 	return decodeRequiredStringField(path+"."+field, raw)
-}
-
-func decodeBoolean(raw json.RawMessage, path string) (bool, error) {
-	var value bool
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return false, &ValidationError{Message: path + " must be a boolean"}
-	}
-	return value, nil
 }
 
 func rejectUnknownObjectKeys(actual map[string]json.RawMessage, allowed map[string]struct{}, path string) error {

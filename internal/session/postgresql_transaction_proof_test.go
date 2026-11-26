@@ -38,58 +38,6 @@ func TestPostgreSQLSessionCreateCommitsSessionThreadAndResources(t *testing.T) {
 	assertSessionRuntimeStatus(t, env.admin, workspace.DefaultID, "sesn_create", "idle", "2026-05-11T12:00:00Z")
 }
 
-func TestPostgreSQLSessionUpdateApprovalModeAdvancesConfigGenerationAndQueuesPatch(t *testing.T) {
-	env := newSessionPostgreSQLProofEnv(t)
-	createTime := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	service := env.newService(createTime)
-	service.sessionIDStrategy = fixedSessionIDs("sesn_approval_update")
-	service.threadIDStrategy = fixedSessionIDs("thread_approval_update")
-
-	if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
-	}); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	service = env.newService(createTime.Add(time.Minute))
-	if _, err := service.Update(context.Background(), workspace.DefaultID, "sesn_approval_update", UpdateRequest{
-		ApprovalMode: approvalModePtr(ApprovalModeFullAccess),
-	}); err != nil {
-		t.Fatalf("Update approval_mode: %v", err)
-	}
-
-	var approvalMode string
-	var configGeneration int64
-	if err := env.admin.QueryRowContext(context.Background(),
-		`SELECT approval_mode, config_generation
-		   FROM sessions
-		  WHERE workspace_id = $1 AND id = $2`,
-		string(workspace.DefaultID),
-		"sesn_approval_update",
-	).Scan(&approvalMode, &configGeneration); err != nil {
-		t.Fatalf("load session runtime config: %v", err)
-	}
-	if approvalMode != "full_access" || configGeneration != 2 {
-		t.Fatalf("session runtime config = mode %q generation %d; want full_access generation 2", approvalMode, configGeneration)
-	}
-	job := loadQueueJobByDedupe(t, env.admin, workspace.DefaultID, queue.FormatRuntimeConfigUpdateDedupeKey(workspace.DefaultID, "sesn_approval_update", "2"))
-	if job.kind != queue.KindRuntimeConfigUpdate || job.partitionKey != queue.FormatSessionPartitionKey(workspace.DefaultID, "sesn_approval_update") || job.status != queue.StatusPending {
-		t.Fatalf("runtime config job = %+v; want pending runtime_config_update in session partition", job)
-	}
-	var payload struct {
-		WorkspaceID      string `json:"workspace_id"`
-		SessionID        string `json:"session_id"`
-		ConfigGeneration int64  `json:"config_generation"`
-	}
-	if err := json.Unmarshal([]byte(job.payloadJSON), &payload); err != nil {
-		t.Fatalf("decode runtime config payload: %v", err)
-	}
-	if payload.WorkspaceID != string(workspace.DefaultID) || payload.SessionID != "sesn_approval_update" || payload.ConfigGeneration != 2 {
-		t.Fatalf("runtime config payload = %+v; want generation references", payload)
-	}
-	assertJSONKeys(t, job.payloadJSON, "config_generation", "session_id", "workspace_id")
-}
-
 func TestPostgreSQLSessionUpdateAgentToolsWritesInstalledConfigAndRuntimePatch(t *testing.T) {
 	env := newSessionPostgreSQLProofEnv(t)
 	createTime := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
@@ -105,7 +53,7 @@ func TestPostgreSQLSessionUpdateAgentToolsWritesInstalledConfigAndRuntimePatch(t
 	}
 	service = env.newService(createTime.Add(time.Minute))
 	tools := agent.RawArray{
-		json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`),
+		json.RawMessage(`{"type":"tetral_agent_toolset"}`),
 		json.RawMessage(`{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}`),
 	}
 	mcpServers := agent.RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp"}`)}
@@ -151,7 +99,7 @@ func TestPostgreSQLSessionUpdateAgentToolsWritesInstalledConfigAndRuntimePatch(t
 	assertJSONKeys(t, job.payloadJSON, "config_generation", "session_id", "workspace_id")
 }
 
-func TestPostgreSQLSessionUpdateApprovalModeRejectsActiveRuntimeQueueWork(t *testing.T) {
+func TestPostgreSQLSessionUpdateAgentToolsRejectsActiveRuntimeQueueWork(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		kind string
@@ -164,9 +112,9 @@ func TestPostgreSQLSessionUpdateApprovalModeRejectsActiveRuntimeQueueWork(t *tes
 			env := newSessionPostgreSQLProofEnv(t)
 			createTime := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 			service := env.newService(createTime)
-			sessionID := "sesn_approval_block_" + tc.name
+			sessionID := "sesn_tools_block_" + tc.name
 			service.sessionIDStrategy = fixedSessionIDs(sessionID)
-			service.threadIDStrategy = fixedSessionIDs("thread_approval_block_" + tc.name)
+			service.threadIDStrategy = fixedSessionIDs("thread_tools_block_" + tc.name)
 			if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 				Agent:         AgentReference{ID: "agent_test"},
 				EnvironmentID: "env_test",
@@ -175,31 +123,27 @@ func TestPostgreSQLSessionUpdateApprovalModeRejectsActiveRuntimeQueueWork(t *tes
 			}
 			seedActiveRuntimeQueueJob(t, env.admin, workspace.DefaultID, sessionID, tc.kind, tc.name)
 
-			_, err := service.Update(context.Background(), workspace.DefaultID, sessionID, UpdateRequest{
-				ApprovalMode: approvalModePtr(ApprovalModeFullAccess),
-			})
+			_, err := service.Update(context.Background(), workspace.DefaultID, sessionID, disabledToolsetUpdate())
 			if err == nil {
-				t.Fatal("Update approval_mode succeeded; want conflict")
+				t.Fatal("Update tools succeeded; want conflict")
 			}
 			var conflict *ConflictError
 			if !errors.As(err, &conflict) {
 				t.Fatalf("err = %T %v; want ConflictError", err, err)
 			}
-			if got := sessionRowCount(t, env.admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id = $1 AND kind = $2 AND payload_json LIKE '%"approval_mode"%'`, string(workspace.DefaultID), queue.KindRuntimeConfigUpdate); got != 0 {
-				t.Fatalf("runtime config update jobs = %d; want none after conflict", got)
-			}
+			assertSessionConfigGeneration(t, env.admin, sessionID, 1)
 		})
 	}
 }
 
-func TestPostgreSQLSessionUpdateApprovalModeRejectsUnsettledRuntimeInbox(t *testing.T) {
+func TestPostgreSQLSessionUpdateAgentToolsRejectsUnsettledRuntimeInbox(t *testing.T) {
 	for _, inboxStatus := range []string{"accepted", "delivering", "parked"} {
 		t.Run(inboxStatus, func(t *testing.T) {
 			env := newSessionPostgreSQLProofEnv(t)
 			createTime := time.Date(2026, 5, 11, 12, 30, 0, 0, time.UTC)
 			service := env.newService(createTime)
-			sessionID := "sesn_approval_inbox_" + inboxStatus
-			threadID := "thread_approval_inbox_" + inboxStatus
+			sessionID := "sesn_tools_inbox_" + inboxStatus
+			threadID := "thread_tools_inbox_" + inboxStatus
 			service.sessionIDStrategy = fixedSessionIDs(sessionID)
 			service.threadIDStrategy = fixedSessionIDs(threadID)
 			if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
@@ -218,18 +162,16 @@ func TestPostgreSQLSessionUpdateApprovalModeRejectsUnsettledRuntimeInbox(t *test
 				string(workspace.DefaultID),
 				sessionID,
 				threadID,
-				"rin_approval_inbox_"+inboxStatus,
+				"rin_tools_inbox_"+inboxStatus,
 				inboxStatus,
 				now,
-				"bind_approval_inbox_"+inboxStatus,
-				"pod_approval_inbox_"+inboxStatus,
+				"bind_tools_inbox_"+inboxStatus,
+				"pod_tools_inbox_"+inboxStatus,
 			); err != nil {
 				t.Fatalf("seed %s runtime inbox: %v", inboxStatus, err)
 			}
 
-			_, err := service.Update(context.Background(), workspace.DefaultID, sessionID, UpdateRequest{
-				ApprovalMode: approvalModePtr(ApprovalModeFullAccess),
-			})
+			_, err := service.Update(context.Background(), workspace.DefaultID, sessionID, disabledToolsetUpdate())
 			var conflict *ConflictError
 			if !errors.As(err, &conflict) {
 				t.Fatalf("Update with %s inbox err = %T %v; want ConflictError", inboxStatus, err, err)
@@ -238,12 +180,12 @@ func TestPostgreSQLSessionUpdateApprovalModeRejectsUnsettledRuntimeInbox(t *test
 	}
 }
 
-func TestPostgreSQLSessionUpdateApprovalModeRejectsMissingRuntimeStatus(t *testing.T) {
+func TestPostgreSQLSessionUpdateAgentToolsRejectsMissingRuntimeStatus(t *testing.T) {
 	env := newSessionPostgreSQLProofEnv(t)
 	createTime := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	service := env.newService(createTime)
-	service.sessionIDStrategy = fixedSessionIDs("sesn_approval_missing_status")
-	service.threadIDStrategy = fixedSessionIDs("thread_approval_missing_status")
+	service.sessionIDStrategy = fixedSessionIDs("sesn_tools_missing_status")
+	service.threadIDStrategy = fixedSessionIDs("thread_tools_missing_status")
 	if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent:         AgentReference{ID: "agent_test"},
 		EnvironmentID: "env_test",
@@ -253,37 +195,42 @@ func TestPostgreSQLSessionUpdateApprovalModeRejectsMissingRuntimeStatus(t *testi
 	if _, err := env.admin.ExecContext(context.Background(),
 		`DELETE FROM session_runtime_status WHERE workspace_id = $1 AND session_id = $2`,
 		string(workspace.DefaultID),
-		"sesn_approval_missing_status",
+		"sesn_tools_missing_status",
 	); err != nil {
 		t.Fatalf("delete runtime status: %v", err)
 	}
 
-	_, err := env.newService(createTime.Add(time.Minute)).Update(context.Background(), workspace.DefaultID, "sesn_approval_missing_status", UpdateRequest{
-		ApprovalMode: approvalModePtr(ApprovalModeFullAccess),
-	})
+	_, err := env.newService(createTime.Add(time.Minute)).Update(context.Background(), workspace.DefaultID, "sesn_tools_missing_status", disabledToolsetUpdate())
 	if err == nil {
-		t.Fatal("Update approval_mode succeeded; want conflict")
+		t.Fatal("Update tools succeeded; want conflict")
 	}
 	var conflict *ConflictError
 	if !errors.As(err, &conflict) || !conflict.InvalidRequest {
-		t.Fatalf("Update approval_mode err = %T %v; want invalid_request conflict", err, err)
+		t.Fatalf("Update tools err = %T %v; want invalid_request conflict", err, err)
 	}
-	var approvalMode string
-	var configGeneration int64
-	if err := env.admin.QueryRowContext(context.Background(),
-		`SELECT approval_mode, config_generation
-		   FROM sessions
-		  WHERE workspace_id = $1 AND id = $2`,
-		string(workspace.DefaultID),
-		"sesn_approval_missing_status",
-	).Scan(&approvalMode, &configGeneration); err != nil {
-		t.Fatalf("load session runtime config: %v", err)
-	}
-	if approvalMode != "ask_for_approval" || configGeneration != 1 {
-		t.Fatalf("session runtime config = mode %q generation %d; want unchanged ask_for_approval generation 1", approvalMode, configGeneration)
-	}
-	if got := sessionRowCount(t, env.admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id = $1 AND kind = $2 AND payload_json LIKE '%"approval_mode"%'`, string(workspace.DefaultID), queue.KindRuntimeConfigUpdate); got != 0 {
+	assertSessionConfigGeneration(t, env.admin, "sesn_tools_missing_status", 1)
+	if got := sessionRowCount(t, env.admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id = $1 AND kind = $2`, string(workspace.DefaultID), queue.KindRuntimeConfigUpdate); got != 0 {
 		t.Fatalf("runtime config update jobs = %d; want none after missing runtime status conflict", got)
+	}
+}
+
+func disabledToolsetUpdate() UpdateRequest {
+	tools := agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","default_config":{"enabled":false}}`)}
+	return UpdateRequest{ToolsPatch: &tools}
+}
+
+func assertSessionConfigGeneration(t *testing.T, db *sql.DB, sessionID string, want int64) {
+	t.Helper()
+	var configGeneration int64
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT config_generation FROM sessions WHERE workspace_id = $1 AND id = $2`,
+		string(workspace.DefaultID),
+		sessionID,
+	).Scan(&configGeneration); err != nil {
+		t.Fatalf("load session config generation: %v", err)
+	}
+	if configGeneration != want {
+		t.Fatalf("session config generation = %d; want %d", configGeneration, want)
 	}
 }
 

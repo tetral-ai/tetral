@@ -399,7 +399,7 @@ func TestCreateAdmitsProviderCredentialSelector(t *testing.T) {
 		t.Fatalf("response providers = %#v; want anthropic credential id", response.Providers)
 	}
 
-	selector, ok := store.providerAuth["sesn_test"]
+	selector, ok := store.providerAuth["sesn_test/anthropic"]
 	if !ok {
 		t.Fatal("session provider auth was not written")
 	}
@@ -460,18 +460,18 @@ func TestCreateRejectsInvalidProviderSelectorsBeforeCommit(t *testing.T) {
 			wantMessage: "providers requires at least one vault_id",
 		},
 		{
-			name:        "multiple providers",
+			name:        "provider of no model of the Session",
 			vaultIDs:    []string{"vlt_test"},
 			providers:   ProviderSelectors{"anthropic": {CredentialID: "cred_anthropic"}, "openai": {CredentialID: "cred_openai"}}, //nolint:gosec // Test credential ids, not secrets.
 			credentials: map[string]*ProviderCredentialForAdmission{},
-			wantMessage: "providers must contain exactly one provider",
+			wantMessage: "providers.openai: the Session uses no model of provider openai",
 		},
 		{
 			name:        "wrong provider key",
 			vaultIDs:    []string{"vlt_test"},
 			providers:   ProviderSelectors{"openai": {CredentialID: "cred_openai"}},
 			credentials: map[string]*ProviderCredentialForAdmission{"cred_openai": providerCredentialForSessionTest("cred_openai", "vlt_test", "provider_api_key", "openai", "user_api_key")},
-			wantMessage: "providers provider_id must match the agent model provider",
+			wantMessage: "providers.openai: the Session uses no model of provider openai",
 		},
 		{
 			name:        "missing credential",
@@ -560,7 +560,6 @@ func TestGetProjectsPublicSessionUsageDTO(t *testing.T) {
 	ephemeral1h := int64(2)
 	ephemeral5m := int64(0)
 	stored := testStoredSession(createdAt)
-	stored.ApprovalMode = ApprovalModeFullAccess
 	stored.Usage = Usage{
 		InputTokens:          11,
 		OutputTokens:         7,
@@ -588,9 +587,6 @@ func TestGetProjectsPublicSessionUsageDTO(t *testing.T) {
 	}
 	if response.Usage.ServerToolUse.WebSearchRequests != 2 || response.Usage.ServerToolUse.WebFetchRequests != 1 {
 		t.Fatalf("usage server_tool_use = %+v; want web search/fetch counts", response.Usage.ServerToolUse)
-	}
-	if response.Agent.ApprovalMode != agent.ApprovalModeFullAccess {
-		t.Fatalf("session approval mode = %q; want stored full_access", response.Agent.ApprovalMode)
 	}
 	encoded, err := json.Marshal(response)
 	if err != nil {
@@ -670,15 +666,12 @@ func TestThreadResponseProjectsThreadUsageDTO(t *testing.T) {
 		},
 		CreatedAt: createdAt,
 		UpdatedAt: createdAt,
-	}, nil, ApprovalModeApproveForMe)
+	}, nil)
 	if err != nil {
 		t.Fatalf("assembleThreadResponse: %v", err)
 	}
 	if response.Usage.InputTokens != 13 || response.Usage.OutputTokens != 8 || response.Usage.CacheReadInputTokens != 5 {
 		t.Fatalf("thread usage = %+v; want projected session usage", response.Usage)
-	}
-	if response.Agent.ApprovalMode != agent.ApprovalModeApproveForMe {
-		t.Fatalf("thread approval mode = %q; want session override approve_for_me", response.Agent.ApprovalMode)
 	}
 	encoded, err := json.Marshal(response)
 	if err != nil {
@@ -723,7 +716,7 @@ func TestThreadResponseStatsAreNullThisStage(t *testing.T) {
 	}, &agent.Agent{
 		ID: "agent_stats_null", Type: "agent", Version: 1,
 		AgentConfig: agent.AgentConfig{Model: "openai/gpt-6.2-astra"},
-	}, nil, ApprovalModeAskForApproval)
+	}, nil)
 	if err != nil {
 		t.Fatalf("assembleThreadResponse: %v", err)
 	}
@@ -833,7 +826,7 @@ func TestCreateWithMCPConfigurationCommitsIdleSession(t *testing.T) {
 			Name:  "MCP agent",
 			Model: "anthropic/claude-opus-5-5",
 			Tools: agent.RawArray{
-				json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`),
+				json.RawMessage(`{"type":"tetral_agent_toolset"}`),
 				json.RawMessage(`{"type":"mcp_toolset","mcp_server_name":"github"}`),
 			},
 			MCPServers: agent.RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://example.com/mcp"}`)},
@@ -1372,12 +1365,6 @@ func TestUpdateSkipsDurableMutationForNoEffectiveChange(t *testing.T) {
 				MetadataPatch: map[string]*string{"missing": nil},
 			},
 		},
-		{
-			name: "same approval mode",
-			request: UpdateRequest{
-				ApprovalMode: approvalModePtr(ApprovalModeAskForApproval),
-			},
-		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -1420,7 +1407,7 @@ func TestUpdateOmittedProviderSelectorLeavesCreateTimeBindingUnchanged(t *testin
 	stored := testStoredSession(createdAt)
 	stored.VaultIDs = []string{"vlt_test"}
 	store.sessions["sesn_test"] = stored
-	store.providerAuth["sesn_test"] = SessionProviderAuthAdmission{
+	store.providerAuth["sesn_test/anthropic"] = SessionProviderAuthAdmission{
 		SessionID:    "sesn_test",
 		ProviderID:   "anthropic",
 		VaultID:      "vlt_test",
@@ -1433,43 +1420,9 @@ func TestUpdateOmittedProviderSelectorLeavesCreateTimeBindingUnchanged(t *testin
 	if _, err := service.Update(context.Background(), workspace.DefaultID, "sesn_test", UpdateRequest{Title: &title}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	selector := store.providerAuth["sesn_test"]
+	selector := store.providerAuth["sesn_test/anthropic"]
 	if selector.CredentialID != "cred_old" || !selector.UpdatedAt.Equal(createdAt) {
 		t.Fatalf("provider selector changed on omitted update: %+v", selector)
-	}
-}
-
-func TestUpdateApprovalModeQueuesRuntimeConfigPatch(t *testing.T) {
-	createdAt := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	updateTime := createdAt.Add(time.Hour)
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingVaultValidator{}, updateTime)
-	stored := testStoredSession(createdAt)
-	stored.ConfigGeneration = 4
-	store.sessions["sesn_test"] = stored
-
-	response, err := service.Update(context.Background(), workspace.DefaultID, "sesn_test", UpdateRequest{
-		ApprovalMode: approvalModePtr(ApprovalModeFullAccess),
-	})
-	if err != nil {
-		t.Fatalf("Update: %v", err)
-	}
-
-	if store.updateSessionCalls != 1 {
-		t.Fatalf("UpdateSession calls = %d; want 1", store.updateSessionCalls)
-	}
-	updated := store.sessions["sesn_test"]
-	if updated.ApprovalMode != ApprovalModeFullAccess || updated.ConfigGeneration != 5 {
-		t.Fatalf("stored runtime config = mode %q generation %d; want full_access generation 5", updated.ApprovalMode, updated.ConfigGeneration)
-	}
-	if len(store.runtimeConfigUpdates) != 1 || store.runtimeConfigUpdates[0] != `{"config_generation":5,"session_id":"sesn_test","workspace_id":"default"}` {
-		t.Fatalf("runtime config updates = %#v; want refs-only generation 5", store.runtimeConfigUpdates)
-	}
-	if !response.UpdatedAt.Equal(updateTime) {
-		t.Fatalf("response updated_at = %s; want %s", response.UpdatedAt, updateTime)
-	}
-	if response.Agent.ApprovalMode != agent.ApprovalModeFullAccess {
-		t.Fatalf("response agent approval mode = %q; want updated full_access", response.Agent.ApprovalMode)
 	}
 }
 
@@ -1482,7 +1435,7 @@ func TestUpdateAgentToolsAndMCPServersQueuesRuntimeConfigPatch(t *testing.T) {
 	stored.ConfigGeneration = 2
 	store.sessions["sesn_test"] = stored
 	tools := agent.RawArray{
-		json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`),
+		json.RawMessage(`{"type":"tetral_agent_toolset"}`),
 		json.RawMessage(`{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}`),
 	}
 	mcpServers := agent.RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp"}`)}
@@ -1513,7 +1466,7 @@ func TestUpdateAgentToolsAndMCPServersQueuesRuntimeConfigPatch(t *testing.T) {
 	}
 }
 
-func TestUpdateApprovalModeRejectsConflictingRuntimeWork(t *testing.T) {
+func TestUpdateAgentToolsRejectsConflictingRuntimeWork(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name      string
@@ -1550,8 +1503,9 @@ func TestUpdateApprovalModeRejectsConflictingRuntimeWork(t *testing.T) {
 			store.sessions["sesn_test"] = testStoredSession(fixed)
 			tc.configure(store)
 
+			tools := agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","default_config":{"enabled":false}}`)}
 			_, err := service.Update(context.Background(), workspace.DefaultID, "sesn_test", UpdateRequest{
-				ApprovalMode: approvalModePtr(ApprovalModeFullAccess),
+				ToolsPatch: &tools,
 			})
 			if err == nil {
 				t.Fatal("Update succeeded; want conflict")
@@ -1866,7 +1820,6 @@ func TestPublicThreadAPIsProjectSDKShapeAndArchiveLifecycle(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
 	store.sessions["sesn_test"] = testStoredSession(fixed)
-	store.sessions["sesn_test"].ApprovalMode = ApprovalModeApproveForMe
 	store.sessions["sesn_test"].Usage.InputTokens = 999
 	parent := "thread_main"
 	store.threads["thread_main"] = &Thread{
@@ -1936,9 +1889,6 @@ func TestPublicThreadAPIsProjectSDKShapeAndArchiveLifecycle(t *testing.T) {
 	if listed.Data[0].Usage.InputTokens != 11 || listed.Data[1].Usage.InputTokens != 22 {
 		t.Fatalf("thread usages = %d, %d; want per-thread 11, 22", listed.Data[0].Usage.InputTokens, listed.Data[1].Usage.InputTokens)
 	}
-	if listed.Data[0].Agent.ApprovalMode != agent.ApprovalModeApproveForMe || listed.Data[1].Agent.ApprovalMode != agent.ApprovalModeApproveForMe {
-		t.Fatalf("thread approval modes = %q, %q; want session approve_for_me", listed.Data[0].Agent.ApprovalMode, listed.Data[1].Agent.ApprovalMode)
-	}
 	if _, err := service.GetThread(context.Background(), workspace.DefaultID, "sesn_test", "thread_reviewer"); err == nil {
 		t.Fatal("GetThread returned internal reviewer thread; want not found")
 	}
@@ -1997,7 +1947,6 @@ func testStoredSession(createdAt time.Time) *Session {
 		Status:           StatusIdle,
 		LifecycleState:   LifecycleStateActive,
 		ConfigGeneration: 1,
-		ApprovalMode:     ApprovalModeAskForApproval,
 		AgentID:          "agent_test",
 		AgentVersion:     1,
 		CreatedAt:        createdAt,
@@ -2051,8 +2000,6 @@ func sessionWithGitHubResources(createdAt time.Time) *Session {
 func intPtr(value int) *int { return &value }
 
 func stringPtr(value string) *string { return &value }
-
-func approvalModePtr(value ApprovalMode) *ApprovalMode { return &value }
 
 func mustMarshalJSONForSessionTest(t *testing.T, value any) []byte {
 	t.Helper()
@@ -2143,10 +2090,9 @@ func testAgent(version int) *agent.Agent {
 		Type:    "agent",
 		Version: version,
 		AgentConfig: agent.AgentConfig{
-			Name:         "test agent",
-			Model:        "anthropic/claude-opus-4-8",
-			ApprovalMode: agent.ApprovalModeAskForApproval,
-			Tools:        agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
+			Name:  "test agent",
+			Model: "anthropic/claude-opus-5-5",
+			Tools: agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
 		},
 		CreatedAt: time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC),
 		UpdatedAt: time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC),
@@ -2292,8 +2238,10 @@ func (s *recordingSessionStore) List(context.Context, workspace.ID, ListOptions)
 
 func (s *recordingSessionStore) ListSessionProviderAuth(_ context.Context, _ workspace.ID, sessionID string) (ProviderSelectors, error) {
 	selectors := ProviderSelectors{}
-	if selector, ok := s.providerAuth[sessionID]; ok {
-		selectors[selector.ProviderID] = ProviderCredentialSelector{CredentialID: selector.CredentialID}
+	for _, selector := range s.providerAuth {
+		if selector.SessionID == sessionID {
+			selectors[selector.ProviderID] = ProviderCredentialSelector{CredentialID: selector.CredentialID}
+		}
 	}
 	return selectors, nil
 }
@@ -2519,11 +2467,6 @@ func (tx *recordingSessionTx) CreateSession(_ context.Context, sess *Session) er
 	if sess.ConfigGeneration <= 0 {
 		sess.ConfigGeneration = 1
 	}
-	approvalMode, err := normalizeApprovalMode(sess.ApprovalMode)
-	if err != nil {
-		return err
-	}
-	sess.ApprovalMode = approvalMode
 	tx.store.sessions[sess.ID] = cloneSession(sess)
 	return nil
 }
@@ -2645,15 +2588,7 @@ func (tx *recordingSessionTx) UpdateSession(_ context.Context, sessionID string,
 		return nil, &ConflictError{Message: "session cleanup is in progress", InvalidRequest: true}
 	}
 	runtimeConfigChanged := false
-	nextApprovalMode := sess.ApprovalMode
 	nextRuntimeAgentConfig := cloneRuntimeAgentConfigPointer(sess.RuntimeAgentConfig)
-	if update.ApprovalMode != nil && sess.ApprovalMode != *update.ApprovalMode {
-		if err := validateSessionApprovalMode(*update.ApprovalMode); err != nil {
-			return nil, err
-		}
-		nextApprovalMode = *update.ApprovalMode
-		runtimeConfigChanged = true
-	}
 	if update.RuntimeAgentConfig != nil {
 		candidate := normalizeRuntimeAgentConfig(*update.RuntimeAgentConfig)
 		if nextRuntimeAgentConfig == nil || !runtimeAgentConfigEqual(*nextRuntimeAgentConfig, candidate) {
@@ -2666,7 +2601,6 @@ func (tx *recordingSessionTx) UpdateSession(_ context.Context, sessionID string,
 			sess.ConfigGeneration = 1
 		}
 		sess.ConfigGeneration++
-		sess.ApprovalMode = nextApprovalMode
 		sess.RuntimeAgentConfig = cloneRuntimeAgentConfigPointer(nextRuntimeAgentConfig)
 		payload := map[string]any{
 			"workspace_id":      "default",
@@ -2710,8 +2644,8 @@ func (tx *recordingSessionTx) GetProviderCredentialForAdmission(_ context.Contex
 	return cloneProviderCredentialForAdmission(credential), nil
 }
 
-func (tx *recordingSessionTx) UpsertSessionProviderAuth(_ context.Context, selector SessionProviderAuthAdmission) error {
-	tx.store.providerAuth[selector.SessionID] = selector
+func (tx *recordingSessionTx) InsertSessionProviderAuth(_ context.Context, selector SessionProviderAuthAdmission) error {
+	tx.store.providerAuth[selector.SessionID+"/"+selector.ProviderID] = selector
 	return nil
 }
 

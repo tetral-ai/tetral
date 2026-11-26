@@ -20,7 +20,7 @@ func crossArrayConfig(toolsRaw []string, serversRaw []string) AgentConfig {
 func TestValidateCrossArrayHappyPath(t *testing.T) {
 	cfg := crossArrayConfig(
 		[]string{
-			`{"type":"tetral_agent_toolset","family":"claude"}`,
+			`{"type":"tetral_agent_toolset"}`,
 			`{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":true,"permission_policy":{"type":"always_ask"}}}`,
 		},
 		[]string{`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`},

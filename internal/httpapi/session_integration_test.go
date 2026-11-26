@@ -658,7 +658,7 @@ func newSessionIntegrationAgent(version int) *agent.Agent {
 		AgentConfig: agent.AgentConfig{
 			Name:  "HTTP Session Agent",
 			Model: "anthropic/claude-opus-5-5",
-			Tools: agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
+			Tools: agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
 		},
 		CreatedAt: now,
 		UpdatedAt: now,

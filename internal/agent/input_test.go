@@ -38,7 +38,7 @@ func decodeCreateAgentWithClaudeToolsetForTest(body []byte) (CreateAgentRequest,
 		}
 	}
 	if !found {
-		tools = append(tools, json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`))
+		tools = append(tools, json.RawMessage(`{"type":"tetral_agent_toolset"}`))
 		request["tools"], _ = json.Marshal(tools)
 	}
 	canonical, err := json.Marshal(request)
@@ -73,7 +73,7 @@ func TestDecodeCreateAgentAcceptsAllSupportedFields(t *testing.T) {
 		"model":"anthropic/claude-opus-5-5",
 		"system":"sys",
 		"description":"desc",
-		"tools":[{"type":"tetral_agent_toolset","family":"claude"}],
+		"tools":[{"type":"tetral_agent_toolset"}],
 		"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],
 		"metadata":{"team":"core"}
 	}`
@@ -251,12 +251,11 @@ func TestDecodeCreateAgentRejectsUnsupportedToolAndSkillShapes(t *testing.T) {
 		body string
 		want string
 	}{
-		{"custom tool", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"custom","name":"run"}]}`, "custom tools are not supported in this stage"},
-		{"unknown tool", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"future"}]}`, "tools[0].type"},
-		{"old Tetral toolset spelling", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_toolset_20260508"}]}`, "tools[0].type"},
-		{"missing Tetral tool family", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset"}]}`, "tools[0].family"},
-		{"unsupported Tetral tool family", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset","family":"future"}]}`, "tools[0].family"},
-		{"per built-in config", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset","family":"claude","configs":[{"name":"bash"}]}]}`, "configs"},
+		{"custom tool without description", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"custom","name":"run","input_schema":{"type":"object"}}]}`, "tools[0].description is required"},
+		{"unknown tool", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"future"}]}`, "tools[0].type"},
+		{"old Tetral toolset spelling", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_toolset_20260508"}]}`, "tools[0].type"},
+		{"Tetral tool family", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`, "tools[0].family is an unknown field"},
+		{"per built-in config", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset","configs":[{"name":"bash"}]}]}`, "configs"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -704,7 +703,7 @@ func TestAgentPatchMaterializeArrayReplacementAndClearSemantics(t *testing.T) {
 	current := AgentConfig{
 		Name:       "current",
 		Model:      "anthropic/claude-opus-5-5",
-		Tools:      RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
+		Tools:      RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
 		MCPServers: RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`)},
 	}.Normalize()
 	cases := []struct {
@@ -715,9 +714,9 @@ func TestAgentPatchMaterializeArrayReplacementAndClearSemantics(t *testing.T) {
 		wantError string
 		contains  string
 	}{
-		{"tools replacement", "tools", `[{"type":"tetral_agent_toolset","family":"claude"},{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"issues"}]}]`, false, "", `"mcp_toolset"`},
-		{"tools null clears then rejects", "tools", `null`, false, "tools must contain exactly one tetral_agent_toolset entry", ""},
-		{"tools empty clears then rejects", "tools", `[]`, false, "tools must contain exactly one tetral_agent_toolset entry", ""},
+		{"tools replacement", "tools", `[{"type":"tetral_agent_toolset"},{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"issues"}]}]`, false, "", `"mcp_toolset"`},
+		{"tools null clears", "tools", `null`, true, "", ""},
+		{"tools empty clears", "tools", `[]`, true, "", ""},
 		{"mcp servers replacement", "mcp_servers", `[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp"}]`, false, "", `"github"`},
 		{"mcp servers null clears", "mcp_servers", `null`, true, "", ""},
 		{"mcp servers empty clears", "mcp_servers", `[]`, true, "", ""},
@@ -795,7 +794,7 @@ func TestAgentPatchMaterializePreservesOmittedFields(t *testing.T) {
 		Model:       "anthropic/claude-opus-5-5",
 		System:      stringPointerForTest("system"),
 		Description: stringPointerForTest("description"),
-		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
+		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
 		MCPServers:  RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`)},
 		Metadata:    StringMap{"team": "core"},
 	}.Normalize()
@@ -815,7 +814,7 @@ func TestAgentPatchMaterializeAppliesAnthropicPatchSemantics(t *testing.T) {
 		Model:       "anthropic/claude-opus-5-5",
 		System:      stringPointerForTest("system"),
 		Description: stringPointerForTest("description"),
-		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
+		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
 		MCPServers:  RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`)},
 		Metadata:    StringMap{"team": "core", "delete": "yes"},
 	}.Normalize()
@@ -825,7 +824,7 @@ func TestAgentPatchMaterializeAppliesAnthropicPatchSemantics(t *testing.T) {
 		"model":"openai/gpt-6.2-astra",
 		"system":null,
 		"description":"",
-		"tools":[{"type":"tetral_agent_toolset","family":"claude"}],
+		"tools":[{"type":"tetral_agent_toolset"}],
 		"mcp_servers":null,
 		"metadata":{"team":"infra","delete":null,"new":"value"}
 	}`)

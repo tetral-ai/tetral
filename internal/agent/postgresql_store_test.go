@@ -39,7 +39,7 @@ func basicAgentRequest() agent.CreateAgentRequest {
 }
 
 func basicAgentTools() agent.RawArray {
-	return agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)}
+	return agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)}
 }
 
 func TestPostgreSQLAgentStoreCreateAndGet(t *testing.T) {

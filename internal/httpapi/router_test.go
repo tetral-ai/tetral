@@ -61,14 +61,13 @@ func (fakeSessionService) Get(context.Context, workspace.ID, string) (*session.R
 
 func fakePublicAgent(_ time.Time) *session.SessionAgentResponse {
 	return &session.SessionAgentResponse{
-		ID:           "agent_router",
-		Type:         "agent",
-		Version:      1,
-		Name:         "router-agent",
-		Model:        agentpkg.ModelConfig{ID: "anthropic/claude-opus-4-8"},
-		ApprovalMode: agentpkg.ApprovalModeAskForApproval,
-		Tools:        agentpkg.RawArray{},
-		MCPServers:   agentpkg.RawArray{},
+		ID:         "agent_router",
+		Type:       "agent",
+		Version:    1,
+		Name:       "router-agent",
+		Model:      agentpkg.ModelConfig{ID: "anthropic/claude-opus-5-5"},
+		Tools:      agentpkg.RawArray{},
+		MCPServers: agentpkg.RawArray{},
 	}
 }
 
@@ -164,12 +163,11 @@ func fakeThreadResponse() session.ThreadResponse {
 		Type:      "session_thread",
 		SessionID: "sesn_router",
 		Agent: session.ThreadAgentResponse{
-			ID:           "agent_router",
-			Type:         "agent",
-			Version:      1,
-			Name:         "router agent",
-			Model:        session.ThreadAgentModelConfig{ID: "anthropic/claude-opus-4-8"},
-			ApprovalMode: "ask_for_approval",
+			ID:      "agent_router",
+			Type:    "agent",
+			Version: 1,
+			Name:    "router agent",
+			Model:   session.ThreadAgentModelConfig{ID: "anthropic/claude-opus-5-5"},
 		},
 		Status:    session.StatusIdle,
 		CreatedAt: now,

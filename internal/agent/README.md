@@ -39,3 +39,52 @@ CanonicalHashOfBytes is the symmetric helper for situations where
 the caller already has bytes (e.g. a stored config_json row read out
 of agent_versions). Used by Service no-op detection to fall back to
 recomputed hashes when an older row's stored config_hash is empty.
+
+### `multiagent.go`
+
+#### `Multiagent`
+
+Multiagent is an Agent version's stored multiagent block. Subagents is nil
+when sub-agents are disabled. Workflows and the advisor are always disabled
+and are not stored.
+
+#### `multiagentRequest`
+
+multiagentRequest is a decoded multiagent field of a create or update. Each
+setting is either omitted (keep the stored value), null (take the
+default) or sent.
+
+#### `pinMultiagent`
+
+pinMultiagent checks the merged block against the workspace's Agents and
+pins each entry to a version: the given one, or the Agent's latest. The
+name and the multiagent block of a listed Agent are read at its pinned
+version; ownName is the name of the Agent version being saved.
+
+#### `multiagentResponse`
+
+multiagentResponse is the multiagent block as an Agent response states it:
+workflows and the advisor disabled, and each listed Agent as a reference to
+its pinned version, the listing Agent's own entry included.
+
+#### `MultiagentResponse`
+
+MultiagentResponse renders the block of an Agent version with each listed
+Agent rendered by entry; the listing Agent's own entry is passed as its ID
+and the version that holds the block.
+
+### `tools.go`
+
+#### `ProjectToolsetsForResponse`
+
+ProjectToolsetsForResponse returns tools as a response states them: each
+toolset's default_config with both fields resolved, and its configs as the
+client set them, each with both fields resolved. A tool's setting is its
+configs entry's, then its toolset's default_config's, then enabled and auto.
+Custom tools are returned as stored.
+
+#### `ValidateToolConfiguration`
+
+ValidateToolConfiguration validates tools and MCP servers as one Agent's,
+the checks between the two arrays included, and returns their canonical
+bytes. A Session update validates its resulting copy with it.

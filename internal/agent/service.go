@@ -80,16 +80,20 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateAge
 	if err != nil {
 		return nil, err
 	}
-	canonicalBytes, configHash, err := Canonicalize(cfg)
-	if err != nil {
-		return nil, err
-	}
 
 	now := storage.Now()
 	agentID := id.New("agent_")
 	var versionID string
 	if err := s.store.withWorkspaceTx(ctx, ws, func(tx Transaction) error {
-		var err error
+		multiagent, err := pinMultiagent(ctx, s.versionReader(tx, ws), mergeMultiagent(cfg.Multiagent, request.multiagent), cfg.Name)
+		if err != nil {
+			return err
+		}
+		cfg.Multiagent = multiagent
+		canonicalBytes, configHash, err := Canonicalize(cfg)
+		if err != nil {
+			return err
+		}
 		versionID, err = s.store.insertAgentSnapshot(ctx, tx, ws, agentID, cfg, canonicalBytes, configHash, now)
 		return err
 	}); err != nil {
@@ -207,9 +211,14 @@ func (s *Service) UpdatePatch(ctx context.Context, ws workspace.ID, agentID stri
 		if err != nil {
 			return err
 		}
+		multiagent, err := patch.multiagentRequest()
+		if err != nil {
+			return err
+		}
 		result, err = s.updateCurrentLocked(ctx, tx, ws, current, UpdateAgentRequest{
 			Version:     patch.Version,
 			AgentConfig: materialized,
+			multiagent:  multiagent,
 		})
 		return err
 	})
@@ -234,6 +243,10 @@ func (s *Service) updateCurrentLocked(ctx context.Context, tx Transaction, ws wo
 		return nil, err
 	}
 	cfg, err := ValidateAndCanonicalizeConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Multiagent, err = pinMultiagent(ctx, s.versionReader(tx, ws), mergeMultiagent(cfg.Multiagent, request.multiagent), cfg.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -353,4 +366,26 @@ func (s *Service) Archive(ctx context.Context, ws workspace.ID, agentID string) 
 		return nil, err
 	}
 	return result, nil
+}
+
+func (s *Service) versionReader(tx Transaction, ws workspace.ID) agentVersionReader {
+	return transactionVersionReader{store: s.store, tx: tx, ws: ws}
+}
+
+type transactionVersionReader struct {
+	store Store
+	tx    Transaction
+	ws    workspace.ID
+}
+
+func (reader transactionVersionReader) currentAgent(ctx context.Context, agentID string) (*Agent, error) {
+	stored, err := reader.store.loadCurrentAgent(ctx, reader.tx, reader.ws, agentID)
+	if err != nil {
+		return nil, err
+	}
+	return stored.Agent, nil
+}
+
+func (reader transactionVersionReader) agentVersion(ctx context.Context, agentID string, version int) (*Agent, error) {
+	return reader.store.loadAgentVersion(ctx, reader.tx, reader.ws, agentID, version)
 }

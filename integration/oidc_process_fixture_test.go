@@ -131,7 +131,7 @@ func (d *oidcDeveloper) session(t *testing.T, name string) string {
 		Version int    `json:"version"`
 	}
 	if err := json.Unmarshal(d.request(t, http.MethodPost, "/v1/agents?beta=true", map[string]any{"name": name + "-agent", "model": "anthropic/claude-opus-5-5",
-		"approval_mode": "ask_for_approval", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "family": "claude"}}}), &agent); err != nil {
+		"tools": []any{map[string]any{"type": "tetral_agent_toolset"}}}), &agent); err != nil {
 		t.Fatal(err)
 	}
 	session := d.created(t, "/v1/sessions?beta=true", map[string]any{"agent": map[string]any{"type": "agent", "id": agent.ID, "version": agent.Version},

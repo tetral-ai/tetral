@@ -306,30 +306,42 @@ delete is likewise refused while the runtime status is `running` or
 | --- | --- |
 | `agent` version | canonicalized and pinned to an immutable version at create |
 | `vault_ids` | create-time-only; must be supplied explicitly (empty list allowed); any update payload carrying it is `400 "field is immutable"` |
-| `providers` (credential selector) | create-time-only; any update payload carrying it — an entry, `{}`, anything — is `400`; only an omitted field passes. Fixes the session's model-supply route for life; changing it means a new session. Credential *repair* (rotating the same `credential_id` through the Vault update path) is unaffected. Omitted or `{}` means platform-hosted provider access (no credential row). |
+| `providers` (credential selector) | create-time-only; any update payload carrying it — an entry, `{}`, anything — is `400`; only an omitted field passes. Fixes the session's model-supply route for life; changing it means a new session. Credential *repair* (rotating the same `credential_id` through the Vault update path) is unaffected. Omitted or `{}` means platform-hosted provider access for every model (no credential row). |
 | `title`, `metadata`, runtime-visible `agent.tools` / `agent.mcp_servers` | mutable only when the session locks `idle` |
 | `github_repository` `authorization_token` | rotatable in any run state — a pure metadata write, encrypted at rest, never echoed; rotation never touches `git_identity` |
 | `github_repository` `git_identity` | create-time-only per resource, immutable for the Session, returned unredacted; it is commit authorship configuration, not authentication material |
 
-When `providers` names a credential at create, admission validates all six of:
-(1) exactly one provider entry is present; (2) the provider key equals the Agent
-snapshot's pinned `provider_id`; (3) the `credential_id` exists, belongs to the
-authenticated workspace, and is live; (4) `credential.auth.type` is
-`provider_api_key` or `provider_oauth`; (5) `credential.auth.provider_id` matches
-the provider key; (6) `credential.vault_id` is in the session's immutable
-`vault_ids`. If `providers` names a credential and the session has no bound
-`vault_ids`, the request is rejected. These gates block cross-workspace and
-mismatched-provider credential use; credential material never reaches a Session's computers.
+`providers` maps a provider ID to a credential, at most one entry for each
+provider. Admission checks it at create:
+
+| Check | Failure |
+| --- | --- |
+| every key is the provider of the main model or of the model of an Agent that `multiagent.subagents.predefined_agents` lists, read at its pinned version; `providers` with entries needs `vault_ids` | `400 invalid_request_error` |
+| each entry's credential is in one of the Session's `vault_ids`, belongs to the authenticated workspace, is neither archived nor revoked, has the auth type `provider_api_key` or `provider_oauth`, and is for that provider | `403 permission_error` |
+| each model the Session may use, the main model and each listed Agent's model, is in the lineup, and its provider has an entry or is platform-hosted (`agent.PlatformHostedProviders()`: `anthropic`, `openai`, `deepseek`) | `400 invalid_request_error` naming the model and its provider; nothing is created |
+
+A Session holds one `session_provider_auth` row for each entry. Admission reads
+no platform key and never calls a provider to test a credential; the Gateway
+chooses the key of each model request by the provider of its model
+(`services/gateway/README.md`). Credential material never reaches a Session's
+computers.
 
 The public `model` field takes the `provider/model` form (a shorthand string or
 `{ id, speed? }`); providerless IDs are rejected at admission. The engine is the
-sole model gatekeeper — admission rejects any ID outside the supported set with
-a message enumerating the allowed set: `openai/gpt-5.5`, `openai/gpt-5.6-sol`,
-`anthropic/claude-opus-4-8`, `anthropic/claude-fable-5`,
-`deepseek/deepseek-v4-pro`, `moonshotai/kimi-k3`, `zai/glm-5.2`. `speed` accepts
-only `standard`; `speed = fast` is `400`. `multiagent` accepts only omitted or
-`null`. `deployment_id` is always `null`. `budget` is always `null`; budget
-requests remain unsupported.
+sole model gatekeeper — Agent create and update, and Session create for the
+pinned Agent version and each listed Agent, reject any ID outside the lineup
+`agent.SupportedModelIDs()` with `400 invalid_request_error` and the message
+`agent.UnsupportedModelMessage()`, which enumerates it: `openai/gpt-6.2-astra`,
+`openai/gpt-6.2-sol`, `openai/gpt-6-luna`, `anthropic/claude-opus-5-5`,
+`anthropic/claude-fable-5-2`, `anthropic/claude-sonnet-5-5`,
+`anthropic/claude-haiku-5-5`, `deepseek/deepseek-flash`,
+`moonshotai/kimi-k3.1-pro`, `zai/glm-5.3`. A stored Agent version whose model
+left the lineup is refused the same way by an update that omits `model` and by a
+Session create; an update that names a lineup model succeeds. `speed` accepts
+only `standard`; `speed = fast` is `400`. `deployment_id` is always `null`.
+`budget` is always `null`; budget requests remain unsupported. `approval_mode`
+does not exist: an Agent create or update, or a Session update, that carries it
+is `400 invalid_request_error`.
 
 ### Thread lifecycle
 
@@ -560,10 +572,15 @@ referenced by any un-GC'd session cannot be deleted (mapped
   webhooks, deployments and deployment runs, self-host environment work APIs) are
   registered explicitly and answer `400 "unsupported SDK surface for this stage"` — a closed
   door, never an inert row that leaks partial behavior. The `multiagent` *field*
-  is a different case (it is not a route): the create/update param accepts only
-  omitted or `null`; a non-null value is rejected `400 invalid_request_error
-  "multiagent must be null when provided"`; and the response `agent.multiagent`
-  is always `null`.
+  is a different case (it is not a route): an Agent create or update accepts
+  `null` or a `multiagent_20261001` block whose `predefined_agents` entries are
+  pinned to a version on save, checked at that version, and returned as
+  `{type: "agent", id, version}`; `workflows` and `advisor` read back
+  `{type: "disabled"}`, and an enabled one or a `coordinator` block is
+  `400 invalid_request_error` with the message `<field path>: <reason>`. A
+  Session takes the block from its pinned Agent version for life, refuses it on
+  update, and returns each listed Agent's whole definition at its pinned
+  version.
 - **Conformance.** `internal/session/sdk_compatibility_test.go`,
   `internal/vault/sdk_compatibility_test.go`,
   `internal/environment/sdk_compatibility_test.go`, and

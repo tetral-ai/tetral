@@ -77,7 +77,6 @@
   },
   "runtimeConfig": {
     "configGeneration": 1,
-    "approvalMode": "ask_for_approval",
     "system": null,
     "agent": {
       "id": "agent_sesn_0000000000000005",
@@ -88,8 +87,7 @@
         "model": "openai/gpt-6.2-astra",
         "tools": [
           {
-            "type": "tetral_agent_toolset",
-            "family": "claude"
+            "type": "tetral_agent_toolset"
           }
         ]
       }
@@ -100,14 +98,12 @@
       "config": {}
     },
     "toolPolicy": {
-      "approvalMode": "ask_for_approval",
       "mcpServers": [],
       "mcpToolsets": []
     },
     "installedTools": [
       {
-        "type": "tetral_agent_toolset",
-        "family": "claude"
+        "type": "tetral_agent_toolset"
       }
     ],
     "providerRescheduleBudget": 3,

@@ -246,7 +246,6 @@ type bridgeLoadContextTransientAttachment struct {
 
 type bridgeLoadContextRuntimeConfig struct {
 	ConfigGeneration           int64           `json:"configGeneration"`
-	ApprovalMode               string          `json:"approvalMode"`
 	System                     *string         `json:"system"`
 	Agent                      bridgeLoadAgent `json:"agent"`
 	Environment                bridgeLoadEnv   `json:"environment"`
@@ -728,7 +727,6 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		agentConfigHash  string
 		environmentID    string
 		configGeneration int64
-		approvalMode     string
 		installedTools   string
 		agentConfig      string
 		envGeneration    int64
@@ -740,7 +738,6 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		        s.agent_config_hash,
 		        e.id,
 		        s.config_generation,
-		        s.approval_mode,
 		        s.installed_tools_json,
 		        av.config_json,
 		        e.current_generation,
@@ -770,7 +767,6 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		&agentConfigHash,
 		&environmentID,
 		&configGeneration,
-		&approvalMode,
 		&installedTools,
 		&agentConfig,
 		&envGeneration,
@@ -780,11 +776,8 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		return bridgeLoadContextRuntimeConfig{}, err
 	}
 	agentConfigRaw := bridgeRawJSON(agentConfig, "{}")
-	settings, err := runtimeconfig.InterpretSessionSettings(approvalMode, agentConfig, installedTools)
+	settings, err := runtimeconfig.InterpretSessionSettings(agentConfig, installedTools)
 	if err != nil {
-		return bridgeLoadContextRuntimeConfig{}, status.Error(codes.Internal, "api_error")
-	}
-	if _, err := runtimeconfig.InstalledBuiltinFamily(settings.Config); err != nil {
 		return bridgeLoadContextRuntimeConfig{}, status.Error(codes.Internal, "api_error")
 	}
 	installedToolDeclarations, err := json.Marshal(settings.Config.Tools)
@@ -793,7 +786,6 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 	}
 	return bridgeLoadContextRuntimeConfig{
 		ConfigGeneration: configGeneration,
-		ApprovalMode:     approvalMode,
 		System:           settings.System,
 		Agent: bridgeLoadAgent{
 			ID:         agentID,

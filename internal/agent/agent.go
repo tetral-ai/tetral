@@ -2,7 +2,6 @@ package agent
 
 import (
 	"encoding/json"
-	"strconv"
 	"time"
 )
 
@@ -24,30 +23,19 @@ func (metadata StringMap) MarshalJSON() ([]byte, error) {
 	return json.Marshal(map[string]string(metadata))
 }
 
-type ApprovalMode string
-
-const (
-	ApprovalModeFullAccess     ApprovalMode = "full_access"
-	ApprovalModeAskForApproval ApprovalMode = "ask_for_approval"
-	ApprovalModeApproveForMe   ApprovalMode = "approve_for_me"
-)
-
 type AgentConfig struct {
-	Name         string       `json:"name"`
-	Model        string       `json:"model"`
-	ModelVariant string       `json:"-"`
-	ApprovalMode ApprovalMode `json:"approval_mode"`
-	System       *string      `json:"system"`
-	Description  *string      `json:"description"`
-	Tools        RawArray     `json:"tools"`
-	MCPServers   RawArray     `json:"mcp_servers"`
-	Metadata     StringMap    `json:"metadata"`
+	Name         string      `json:"name"`
+	Model        string      `json:"model"`
+	ModelVariant string      `json:"-"`
+	System       *string     `json:"system"`
+	Description  *string     `json:"description"`
+	Tools        RawArray    `json:"tools"`
+	MCPServers   RawArray    `json:"mcp_servers"`
+	Metadata     StringMap   `json:"metadata"`
+	Multiagent   *Multiagent `json:"multiagent"`
 }
 
 func (config AgentConfig) Normalize() AgentConfig {
-	if config.ApprovalMode == "" {
-		config.ApprovalMode = ApprovalModeAskForApproval
-	}
 	if config.Tools == nil {
 		config.Tools = RawArray{}
 	}
@@ -72,14 +60,14 @@ func (config *AgentConfig) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*config = AgentConfig{
-		Name:         decoded.Name,
-		Model:        decoded.Model,
-		ApprovalMode: decoded.ApprovalMode,
-		System:       decoded.System,
-		Description:  decoded.Description,
-		Tools:        decoded.Tools,
-		MCPServers:   decoded.MCPServers,
-		Metadata:     decoded.Metadata,
+		Name:        decoded.Name,
+		Model:       decoded.Model,
+		System:      decoded.System,
+		Description: decoded.Description,
+		Tools:       decoded.Tools,
+		MCPServers:  decoded.MCPServers,
+		Metadata:    decoded.Metadata,
+		Multiagent:  decoded.Multiagent,
 	}.Normalize()
 	return nil
 }
@@ -90,10 +78,9 @@ type Agent struct {
 	VersionID string `json:"-"`
 	Version   int    `json:"version"`
 	AgentConfig
-	Multiagent *json.RawMessage `json:"multiagent"`
-	CreatedAt  time.Time        `json:"created_at"`
-	UpdatedAt  time.Time        `json:"updated_at"`
-	ArchivedAt *time.Time       `json:"archived_at"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+	ArchivedAt *time.Time `json:"archived_at"`
 }
 
 type ModelConfig struct {
@@ -107,153 +94,52 @@ func (value Agent) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	multiagent, err := value.MultiagentResponse(referenceEntry)
+	if err != nil {
+		return nil, err
+	}
 	return json.Marshal(struct {
-		ID           string           `json:"id"`
-		Type         string           `json:"type"`
-		Version      int              `json:"version"`
-		Name         string           `json:"name"`
-		Model        ModelConfig      `json:"model"`
-		ApprovalMode ApprovalMode     `json:"approval_mode"`
-		System       *string          `json:"system"`
-		Description  *string          `json:"description"`
-		Tools        RawArray         `json:"tools"`
-		MCPServers   RawArray         `json:"mcp_servers"`
-		Metadata     StringMap        `json:"metadata"`
-		Multiagent   *json.RawMessage `json:"multiagent"`
-		CreatedAt    time.Time        `json:"created_at"`
-		UpdatedAt    time.Time        `json:"updated_at"`
-		ArchivedAt   *time.Time       `json:"archived_at"`
+		ID          string          `json:"id"`
+		Type        string          `json:"type"`
+		Version     int             `json:"version"`
+		Name        string          `json:"name"`
+		Model       ModelConfig     `json:"model"`
+		System      *string         `json:"system"`
+		Description *string         `json:"description"`
+		Tools       RawArray        `json:"tools"`
+		MCPServers  RawArray        `json:"mcp_servers"`
+		Metadata    StringMap       `json:"metadata"`
+		Multiagent  json.RawMessage `json:"multiagent"`
+		CreatedAt   time.Time       `json:"created_at"`
+		UpdatedAt   time.Time       `json:"updated_at"`
+		ArchivedAt  *time.Time      `json:"archived_at"`
 	}{
-		ID:           value.ID,
-		Type:         value.Type,
-		Version:      value.Version,
-		Name:         config.Name,
-		Model:        ModelConfig{ID: config.Model},
-		ApprovalMode: config.ApprovalMode,
-		System:       config.System,
-		Description:  config.Description,
-		Tools:        tools,
-		MCPServers:   config.MCPServers,
-		Metadata:     config.Metadata,
-		Multiagent:   value.Multiagent,
-		CreatedAt:    value.CreatedAt,
-		UpdatedAt:    value.UpdatedAt,
-		ArchivedAt:   value.ArchivedAt,
+		ID:          value.ID,
+		Type:        value.Type,
+		Version:     value.Version,
+		Name:        config.Name,
+		Model:       ModelConfig{ID: config.Model},
+		System:      config.System,
+		Description: config.Description,
+		Tools:       tools,
+		MCPServers:  config.MCPServers,
+		Metadata:    config.Metadata,
+		Multiagent:  multiagent,
+		CreatedAt:   value.CreatedAt,
+		UpdatedAt:   value.UpdatedAt,
+		ArchivedAt:  value.ArchivedAt,
 	})
 }
 
-func ProjectToolsetsForResponse(input RawArray) (RawArray, error) {
-	if len(input) == 0 {
-		return RawArray{}, nil
-	}
-	projected := make(RawArray, 0, len(input))
-	for index, raw := range input {
-		var discriminator struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(raw, &discriminator); err != nil {
-			return nil, err
-		}
-		switch discriminator.Type {
-		case "tetral_agent_toolset":
-			var canonical tetralToolsetEntry
-			if err := json.Unmarshal(raw, &canonical); err != nil {
-				return nil, err
-			}
-			configNames := []string{"read", "grep", "glob"}
-			if canonical.Family == "gpt" {
-				configNames = []string{"view_image"}
-			}
-			configs := make([]toolConfig, 0, len(configNames))
-			for _, name := range configNames {
-				configs = append(configs, resolvedToolConfig(name, true, "always_allow"))
-			}
-			encoded, err := json.Marshal(struct {
-				Type          string            `json:"type"`
-				Family        string            `json:"family"`
-				DefaultConfig toolDefaultConfig `json:"default_config"`
-				Configs       []toolConfig      `json:"configs"`
-			}{
-				Type:          canonical.Type,
-				Family:        canonical.Family,
-				DefaultConfig: resolvedToolDefault(true, "always_ask"),
-				Configs:       configs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			projected = append(projected, encoded)
-		case "mcp_toolset":
-			var canonical mcpToolsetEntry
-			if err := json.Unmarshal(raw, &canonical); err != nil {
-				return nil, err
-			}
-			defaults := resolvedToolDefault(true, "always_ask")
-			if canonical.DefaultConfig != nil {
-				if canonical.DefaultConfig.Enabled != nil {
-					defaults.Enabled = boolPointer(*canonical.DefaultConfig.Enabled)
-				}
-				if canonical.DefaultConfig.PermissionPolicy != nil {
-					defaults.PermissionPolicy = &permissionPolicy{Type: canonical.DefaultConfig.PermissionPolicy.Type}
-				}
-			}
-			configs := make([]toolConfig, 0, len(canonical.Configs))
-			for _, configured := range canonical.Configs {
-				resolved := resolvedToolConfig(configured.Name, true, "always_ask")
-				if configured.Enabled != nil {
-					resolved.Enabled = boolPointer(*configured.Enabled)
-				}
-				if configured.PermissionPolicy != nil {
-					resolved.PermissionPolicy = &permissionPolicy{Type: configured.PermissionPolicy.Type}
-				}
-				configs = append(configs, resolved)
-			}
-			encoded, err := json.Marshal(struct {
-				Type          string            `json:"type"`
-				MCPServerName string            `json:"mcp_server_name"`
-				DefaultConfig toolDefaultConfig `json:"default_config"`
-				Configs       []toolConfig      `json:"configs"`
-			}{
-				Type:          canonical.Type,
-				MCPServerName: canonical.MCPServerName,
-				DefaultConfig: defaults,
-				Configs:       configs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			projected = append(projected, encoded)
-		default:
-			return nil, &ValidationError{Message: "tools[" + strconv.Itoa(index) + "].type is unsupported"}
-		}
-	}
-	return projected, nil
-}
-
-func resolvedToolDefault(enabled bool, policyType string) toolDefaultConfig {
-	return toolDefaultConfig{
-		Enabled:          boolPointer(enabled),
-		PermissionPolicy: &permissionPolicy{Type: policyType},
-	}
-}
-
-func resolvedToolConfig(name string, enabled bool, policyType string) toolConfig {
-	return toolConfig{
-		Name:             name,
-		Enabled:          boolPointer(enabled),
-		PermissionPolicy: &permissionPolicy{Type: policyType},
-	}
-}
-
-func boolPointer(value bool) *bool { return &value }
-
 type CreateAgentRequest struct {
 	AgentConfig
+	multiagent multiagentRequest
 }
 
 type UpdateAgentRequest struct {
 	Version int `json:"version"`
 	AgentConfig
+	multiagent multiagentRequest
 }
 
 type NotFoundError struct {

@@ -157,10 +157,9 @@ func newPublicProjectionFixture(t *testing.T, options publicProjectionOptions) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	created := provisioner.provision(t, env.ID, map[string]any{"name": "projection", "model": "anthropic/claude-opus-4-8", "approval_mode": "full_access", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "family": "claude"}}, "metadata": map[string]any{}})
+	created := provisioner.provision(t, env.ID, map[string]any{"name": "projection", "model": "anthropic/claude-opus-5-5", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}}}, "metadata": map[string]any{}})
 	h.developer = provisioner
 	h.environmentID = env.ID
-	h.approvalMode = "full_access"
 	var result struct {
 		Session struct {
 			ID string `json:"id"`

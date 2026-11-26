@@ -17,27 +17,27 @@ func Canonicalize(cfg AgentConfig) ([]byte, string, error) {
 }
 
 type storedAgentConfig struct {
-	Name         string       `json:"name"`
-	Model        string       `json:"model"`
-	ApprovalMode ApprovalMode `json:"approval_mode"`
-	System       *string      `json:"system"`
-	Description  *string      `json:"description"`
-	Tools        RawArray     `json:"tools"`
-	MCPServers   RawArray     `json:"mcp_servers"`
-	Metadata     StringMap    `json:"metadata"`
+	Name        string      `json:"name"`
+	Model       string      `json:"model"`
+	System      *string     `json:"system"`
+	Description *string     `json:"description"`
+	Tools       RawArray    `json:"tools"`
+	MCPServers  RawArray    `json:"mcp_servers"`
+	Metadata    StringMap   `json:"metadata"`
+	Multiagent  *Multiagent `json:"multiagent,omitempty"`
 }
 
 func storedAgentConfigFromAgentConfig(cfg AgentConfig) storedAgentConfig {
 	cfg = cfg.Normalize()
 	return storedAgentConfig{
-		Name:         cfg.Name,
-		Model:        cfg.Model,
-		ApprovalMode: cfg.ApprovalMode,
-		System:       cfg.System,
-		Description:  cfg.Description,
-		Tools:        cfg.Tools,
-		MCPServers:   cfg.MCPServers,
-		Metadata:     cfg.Metadata,
+		Name:        cfg.Name,
+		Model:       cfg.Model,
+		System:      cfg.System,
+		Description: cfg.Description,
+		Tools:       cfg.Tools,
+		MCPServers:  cfg.MCPServers,
+		Metadata:    cfg.Metadata,
+		Multiagent:  cfg.Multiagent,
 	}
 }
 

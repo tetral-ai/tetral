@@ -12,12 +12,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-func TestSDKCompatibilityTCOMPATSession3ToolsFullReplaceKeepsPinnedFamily(t *testing.T) {
+func TestSDKCompatibilityTCOMPATSession3ToolsFullReplace(t *testing.T) {
 	store := newRecordingSessionStore()
 	service := newTestService(store, &recordingVaultValidator{}, time.Now().UTC())
 	store.sessions["sesn_test"] = testStoredSession(time.Now().UTC())
 	tools := agent.RawArray{
-		json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`),
+		json.RawMessage(`{"type":"tetral_agent_toolset"}`),
 		json.RawMessage(`{"type":"mcp_toolset","mcp_server_name":"github"}`),
 	}
 	servers := agent.RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`)}
@@ -26,37 +26,36 @@ func TestSDKCompatibilityTCOMPATSession3ToolsFullReplaceKeepsPinnedFamily(t *tes
 		t.Fatalf("Update tools: %v", err)
 	}
 	if len(response.Agent.Tools) != 2 {
-		t.Fatalf("response tools = %s; want family plus MCP", mustMarshalSessionSDKJSON(t, response.Agent.Tools))
+		t.Fatalf("response tools = %s; want the toolset plus MCP", mustMarshalSessionSDKJSON(t, response.Agent.Tools))
 	}
 }
 
-func TestSDKCompatibilityTCOMPATSession15ToolsReplacementRejectsMissingOrChangedFamily(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		tools agent.RawArray
-		want  string
-	}{
-		{name: "missing", tools: agent.RawArray{}, want: "tools must contain exactly one tetral_agent_toolset entry"},
-		{name: "changed", tools: agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"gpt"}`)}, want: "tools[0].family must match the session's pinned family"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingVaultValidator{}, time.Now().UTC())
-			store.sessions["sesn_test"] = testStoredSession(time.Now().UTC())
-			_, err := service.Update(context.Background(), workspace.DefaultID, "sesn_test", UpdateRequest{ToolsPatch: &tc.tools})
-			assertSessionValidationMessage(t, err, tc.want)
-		})
+func TestSessionToolsReplacementIsValidatedAsAWhole(t *testing.T) {
+	store := newRecordingSessionStore()
+	service := newTestService(store, &recordingVaultValidator{}, time.Now().UTC())
+	store.sessions["sesn_test"] = testStoredSession(time.Now().UTC())
+	tools := agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`), json.RawMessage(`{"type":"tetral_agent_toolset"}`)}
+	_, err := service.Update(context.Background(), workspace.DefaultID, "sesn_test", UpdateRequest{ToolsPatch: &tools})
+	assertSessionValidationMessage(t, err, "agent.tools[1] is a second tetral_agent_toolset entry; at most one is allowed")
+	if store.updateSessionCalls != 0 {
+		t.Fatalf("UpdateSession calls = %d; want none after a refused copy", store.updateSessionCalls)
 	}
 }
 
-func TestSDKCompatibilityTCOMPATSession16CreateRejectsPreLawAgent(t *testing.T) {
-	preLaw := testAgent(1)
-	preLaw.Tools = agent.RawArray{}
-	service := NewService(staticAgentReader{agent: preLaw}, &recordingVaultValidator{}, newRecordingSessionStore(), testSessionEncryptor{})
-	_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent: AgentReference{ID: preLaw.ID}, EnvironmentID: "env_test",
+func TestSessionCreateCopiesAnAgentWithoutAToolset(t *testing.T) {
+	withoutToolset := testAgent(1)
+	withoutToolset.Tools = agent.RawArray{}
+	store := newRecordingSessionStore()
+	service := NewService(staticAgentReader{agent: withoutToolset}, &recordingVaultValidator{}, store, testSessionEncryptor{})
+	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
+		Agent: AgentReference{ID: withoutToolset.ID}, EnvironmentID: "env_test",
 	})
-	assertSessionValidationMessage(t, err, "agent must declare exactly one tetral_agent_toolset entry; update the agent")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if len(response.Agent.Tools) != 0 {
+		t.Fatalf("session tools = %s; want the Agent's empty list", mustMarshalSessionSDKJSON(t, response.Agent.Tools))
+	}
 }
 
 func TestSDKCompatibilityTCOMPATSession17RotatesOnlyGitHubResourceTokenWithoutEcho(t *testing.T) {
@@ -199,10 +198,10 @@ func assertSessionValidationMessage(t *testing.T, err error, want string) {
 	}
 }
 
-func TestSDKCompatibilitySessionAgentToolsetsProjectWithoutCanonicalMutation(t *testing.T) {
+func TestSessionAgentResponseResolvesToolSettingsAndAddsNoEntry(t *testing.T) {
 	canonical := agent.RawArray{
-		json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`),
-		json.RawMessage(`{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"github_search"}]}`),
+		json.RawMessage(`{"type":"tetral_agent_toolset"}`),
+		json.RawMessage(`{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search"}]}`),
 	}
 	original := make(agent.RawArray, len(canonical))
 	for index := range canonical {
@@ -213,35 +212,22 @@ func TestSDKCompatibilitySessionAgentToolsetsProjectWithoutCanonicalMutation(t *
 		t.Fatalf("Marshal SessionAgentResponse: %v", err)
 	}
 	var response struct {
-		Tools []struct {
-			DefaultConfig map[string]any   `json:"default_config"`
-			Configs       []map[string]any `json:"configs"`
-		} `json:"tools"`
+		Tools []json.RawMessage `json:"tools"`
 	}
 	if err := json.Unmarshal(body, &response); err != nil {
 		t.Fatalf("Unmarshal SessionAgentResponse: %v", err)
 	}
-	if len(response.Tools) != 2 {
-		t.Fatalf("tools = %#v; want two", response.Tools)
+	want := []string{
+		`{"type":"tetral_agent_toolset","default_config":{"enabled":true,"permission_policy":{"type":"auto"}},"configs":[]}`,
+		`{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":true,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_ask"}}]}`,
 	}
-	for index, tool := range response.Tools {
-		if tool.DefaultConfig["enabled"] != true {
-			t.Fatalf("tools[%d].default_config = %#v; want enabled", index, tool.DefaultConfig)
+	if len(response.Tools) != len(want) {
+		t.Fatalf("tools = %s; want %d entries", body, len(want))
+	}
+	for index := range want {
+		if string(response.Tools[index]) != want[index] {
+			t.Errorf("tools[%d] = %s; want %s", index, response.Tools[index], want[index])
 		}
-		permission, ok := tool.DefaultConfig["permission_policy"].(map[string]any)
-		if !ok || permission["type"] != "always_ask" {
-			t.Fatalf("tools[%d].default permission = %#v; want always_ask", index, tool.DefaultConfig["permission_policy"])
-		}
-	}
-	if got := response.Tools[0].Configs; len(got) != 3 || got[0]["name"] != "read" || got[1]["name"] != "grep" || got[2]["name"] != "glob" {
-		t.Fatalf("Claude configs = %#v; want lowercase SDK read/grep/glob", got)
-	}
-	if got := response.Tools[1].Configs; len(got) != 1 || got[0]["name"] != "github_search" || got[0]["enabled"] != true {
-		t.Fatalf("MCP configs = %#v; want fully populated configured override only", got)
-	}
-	mcpPolicy, ok := response.Tools[1].Configs[0]["permission_policy"].(map[string]any)
-	if !ok || mcpPolicy["type"] != "always_ask" {
-		t.Fatalf("MCP configured override policy = %#v; want inherited always_ask", response.Tools[1].Configs[0]["permission_policy"])
 	}
 	if !reflect.DeepEqual(canonical, original) {
 		t.Fatalf("Session response projection mutated canonical tools: got %s want %s", mustMarshalSessionSDKJSON(t, canonical), mustMarshalSessionSDKJSON(t, original))

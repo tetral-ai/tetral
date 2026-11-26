@@ -34,6 +34,7 @@ const (
 	eventTypeUserInterrupt                  = "user.interrupt"
 	eventTypeUserMessage                    = "user.message"
 	eventTypeUserToolConfirmation           = "user.tool_confirmation"
+	eventTypeUserCustomToolResult           = "user.custom_tool_result"
 )
 
 func MarshalPublicEvent(id string, eventType string, payload json.RawMessage, processedAt *string) ([]byte, error) {

@@ -128,7 +128,7 @@ func TestNormalizeEnqueueRequestAcceptsOnlyRefsOnlyRuntimeConfigPayloads(t *test
 		}
 	}
 	contentBearing := requests[0]
-	contentBearing.PayloadJSON = []byte(`{"workspace_id":"ws_config_refs","session_id":"sesn_config_refs","config_generation":7,"approval_mode":"full_access"}`)
+	contentBearing.PayloadJSON = []byte(`{"workspace_id":"ws_config_refs","session_id":"sesn_config_refs","config_generation":7,"tools":[]}`)
 	if _, err := NormalizeEnqueueRequest(contentBearing); !IsValidationError(err) {
 		t.Fatalf("NormalizeEnqueueRequest(content-bearing config) = %v; want validation error", err)
 	}

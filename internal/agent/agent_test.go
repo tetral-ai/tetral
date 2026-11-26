@@ -109,7 +109,7 @@ func TestAgentConfigJSONRoundtripPreservesContent(t *testing.T) {
 		Model:       "anthropic/claude-opus-5-5",
 		System:      stringPointerForTest("system"),
 		Description: stringPointerForTest("description"),
-		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
+		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
 		MCPServers:  RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`)},
 		Metadata:    StringMap{"team": "core", "env": ""},
 	}.Normalize()
@@ -138,7 +138,6 @@ func TestAgentConfigUnmarshalIgnoresStoredModelVariant(t *testing.T) {
 		"name":"x",
 		"model":"openai/gpt-6.2-astra",
 		"model_variant":"fast",
-		"approval_mode":"ask_for_approval",
 		"system":null,
 		"description":null,
 		"tools":[],

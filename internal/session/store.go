@@ -40,7 +40,7 @@ type Transaction interface {
 	RequireSessionUsableForMutation(ctx context.Context, sessionID string) error
 	UpdateSession(ctx context.Context, sessionID string, update UpdateSession) (*Session, error)
 	GetProviderCredentialForAdmission(ctx context.Context, credentialID string, boundVaultIDs []string) (*ProviderCredentialForAdmission, error)
-	UpsertSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error
+	InsertSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error
 	ArchiveSession(ctx context.Context, sessionID string, archivedAt time.Time) (*Session, error)
 	DeleteSession(ctx context.Context, sessionID string) error
 
@@ -150,7 +150,6 @@ type UpdateSession struct {
 	TitlePresent       bool
 	MetadataPatch      map[string]*string
 	MetadataPresent    bool
-	ApprovalMode       *ApprovalMode
 	RuntimeAgentConfig *RuntimeAgentConfig
 	UpdatedAt          time.Time
 }

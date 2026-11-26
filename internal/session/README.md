@@ -4,7 +4,7 @@ Package session owns the durable Session control-plane domain and store.
 
 OWNS:
 - Rows in sessions, session_threads, and session_resources.
-- The three status axes below plus the config_generation, approval_mode, and
+- The three status axes below plus the config_generation and
   installed_tools_json columns on the session row.
 - Signed page tokens.
 - Enqueue of the runtime_config_update queue job on a runtime-visible config change.
@@ -43,9 +43,9 @@ closed_for_runtime, rescheduling, terminated, failed) projected to the 4-value
 public Status by publicThreadStatus (fold table at that function).
 
 INVARIANTS:
-- config_generation starts at 1 and advances only on a runtime-visible config
-  change (approval_mode or the Tools/MCPServers overlay); each advance enqueues
-  exactly one runtime_config_update job.
+- config_generation starts at 1 and advances only when a Session update
+  changes the Session's copy of the tools or MCP servers; each advance
+  enqueues exactly one runtime_config_update job.
 - archived_at is set exactly once, when LifecycleState reaches archived.
 - The public Status is authored by the Runtime control paths in Bridge
   and Job Runner; this package seeds it to idle at create and never advances
@@ -61,39 +61,6 @@ UPDATE-WITH:
   termination.go (appendRuntimeTerminatedStatusTx).
 - computers.go and internal/computer (the computers of Session creation
   and the add route).
-
-Package session pins each session's tetral_agent_toolset family and enforces it
-across the session lifecycle; this file (service.go) holds that admission logic.
-
-OWNS:
-- The family lock: a session's tetral_agent_toolset family, fixed at create from
-  the agent version and unchangeable by any later tools update.
-
-STATE MACHINE (the toolset family across one session):
-
-```text
-create   Create resolves the agent version and requires its effective config to
-```
-carry exactly one tetral_agent_toolset (agent.TetralToolsetFamily); the
-resolved Tools become the session's installed_tools_json, pinning the
-family. Zero or duplicate tetral_agent_toolset -> 400.
-```text
-update   resolveRuntimeAgentConfigPatch treats a tools patch as a full replace but
-```
-requires the replacement to keep exactly one tetral_agent_toolset of the
-pinned family (mismatch -> 400); mcp_toolset entries in the same array
-replace freely.
-
-INVARIANTS:
-- Cardinality (exactly one tetral_agent_toolset; zero or duplicate rejected) is
-  enforced by package internal/agent (TetralToolsetFamily,
-  ValidateAndCanonicalizeConfig); this package adds the cross-update family lock
-  that the agent layer alone does not express.
-- The pinned family never changes for the life of the session.
-
-UPDATE-WITH:
-- internal/agent (TetralToolsetFamily, ValidateAndCanonicalizeConfig).
-- service.go (Create, resolveRuntimeAgentConfigPatch).
 
 ## Design notes
 
@@ -172,6 +139,12 @@ github_repository resource. It is configuration, not authentication
 material: it supplies the default author and committer for ordinary
 git commit operations inside that mount and is returned unredacted.
 
+#### `SessionAgentResponse`
+
+SessionAgentResponse is a Session's agent: its pinned Agent version with
+the Session's copy of the tools and MCP servers, and the version's
+multiagent block with each listed Agent's definition at its pinned version.
+
 ### `service.go`
 
 #### `if`
@@ -179,6 +152,20 @@ git commit operations inside that mount and is returned unredacted.
 A committed creation keeps its identity when creation-only dependencies
 later change. The creation transaction still checks again to arbitrate
 concurrent requests that both observe no record here.
+
+#### `resolveRuntimeAgentConfigPatch`
+
+resolveRuntimeAgentConfigPatch returns the Session's copy that an update
+would result in: each sent field replaces the stored one whole, and the
+result is validated as one Agent's tools and MCP servers. It returns nil
+when the result equals the stored copy.
+
+#### `validateProviderSelectors`
+
+validateProviderSelectors checks a Session creation's providers against
+the models that the Session may use: each entry names the provider of one
+of them, and each model's provider has an entry or is platform-hosted. It
+returns the entries in provider order.
 
 #### `Archive`
 
@@ -220,10 +207,10 @@ resource mutations.
 
 #### `RuntimeAgentConfig`
 
-RuntimeAgentConfig is the per-session overlay (Tools + MCPServers, persisted in
-the session row as installed_tools_json) that, together with approval_mode,
-forms the runtime-visible agent config. Changing any of these three is the only
-thing that advances config_generation and hands work to the runtime.
+RuntimeAgentConfig is the Session's copy of the Agent's tools and MCP
+servers, persisted in the session row as installed_tools_json. Session
+creation takes the copy from the pinned Agent version; changing the copy is
+the only thing that advances config_generation and hands work to the runtime.
 
 Runtime-visible config-update lifecycle (the session update path):
 
@@ -237,21 +224,19 @@ runtime_config_update, or cleanup_session job, no
 delivering/accepted inbox, no cleanup claim.
 Any of these -> 409 conflict, no write.
 ```text
-apply   approval_mode: empty normalizes to ask_for_approval service.go (Create seeds
-        (normalizeApprovalMode); Create seeds it from the   from the agent version),
+apply   a sent field replaces that field of the copy whole; service.go (Update,
+        the resulting copy is validated as an Agent's       resolveRuntimeAgentConfigPatch)
 ```
-resolved agent version; an omitted approval_mode on postgresql_store.go
+tools and MCP servers are.
 ```text
-        update preserves the currently stored value.        (UpdateSession)
 commit  config_generation++ AND exactly one                postgresql_store.go
         runtime_config_update queue job enqueued IFF        (UpdateSession,
-        approval_mode or the Tools/MCPServers overlay       enqueueRuntimeConfigUpdate)
+        the copy actually changes; an equal copy advances   enqueueRuntimeConfigUpdate)
 ```
-actually changes; an effective no-op advances
 neither the generation nor a job.
 
-Job Runner reads config_generation + approval_mode + installed_tools_json
-to deliver the change.
+Job Runner reads config_generation + installed_tools_json to deliver the
+change.
 
 UPDATE-WITH: postgresql_store.go (UpdateSession, rejectRuntimeConfigUpdateRaces,
 enqueueRuntimeConfigUpdate), service.go (Create, Update),

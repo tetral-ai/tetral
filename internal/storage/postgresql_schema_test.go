@@ -430,17 +430,24 @@ func TestRequestUsageDetailsKindShapeOnlyAllowsRuntimeRequestKinds(t *testing.T)
 	}
 }
 
-func TestSessionsSchemaPinsRuntimeApprovalMode(t *testing.T) {
+func TestSessionsSchemaHasNoApprovalMode(t *testing.T) {
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
-	columns := readColumnNames(t, db, schema, "sessions")
-	if !slices.Contains(columns, "approval_mode") {
-		t.Fatalf("sessions columns = %v; want approval_mode", columns)
+	if columns := readColumnNames(t, db, schema, "sessions"); slices.Contains(columns, "approval_mode") {
+		t.Fatalf("sessions columns = %v; want no approval_mode", columns)
 	}
-	definition := readCheckConstraintDefinition(t, db, schema, "sessions", "sessions_approval_mode_shape")
-	for _, required := range []string{"full_access", "ask_for_approval", "approve_for_me"} {
-		if !strings.Contains(definition, required) {
-			t.Fatalf("sessions_approval_mode_shape missing %q: %s", required, definition)
-		}
+}
+
+func TestASessionMayBindOneCredentialForEachProvider(t *testing.T) {
+	db, schema := newIsolatedPostgreSQLSchemaDB(t)
+	var unique int
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT count(*) FROM pg_indexes WHERE schemaname = $1 AND tablename = 'session_provider_auth' AND indexdef ILIKE '%UNIQUE%' AND indexdef NOT ILIKE '%provider_id%'`,
+		schema,
+	).Scan(&unique); err != nil {
+		t.Fatal(err)
+	}
+	if unique != 0 {
+		t.Fatalf("session_provider_auth has %d unique indexes without provider_id; want none", unique)
 	}
 }
 

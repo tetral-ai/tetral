@@ -1,0 +1,302 @@
+package integration
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"maps"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
+)
+
+type agentConfigurationCase struct {
+	name    string
+	refused map[string]any
+	valid   map[string]any
+}
+
+func TestTheAPIRefusesEveryUnusableAgentConfigurationAndAcceptsItsValidTwin(t *testing.T) {
+	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+	base, key := startContentPublicEdge(t, storagetest.OpenWorkloadDB(t, admin, "auth"), blob.NewFakeBlobStore())
+	d := newPublicDeveloper(t, base, key)
+
+	toolset := func(fields map[string]any) map[string]any {
+		entry := map[string]any{"type": "tetral_agent_toolset"}
+		maps.Copy(entry, fields)
+		return entry
+	}
+	configs := func(entries ...map[string]any) map[string]any {
+		list := make([]any, 0, len(entries))
+		for _, entry := range entries {
+			list = append(list, entry)
+		}
+		return map[string]any{"configs": list}
+	}
+	named := func(name string, more ...map[string]any) map[string]any {
+		entry := map[string]any{"name": name}
+		for _, fields := range more {
+			maps.Copy(entry, fields)
+		}
+		return entry
+	}
+	custom := func(name string, fields map[string]any) map[string]any {
+		entry := map[string]any{"type": "custom", "name": name, "description": "looks something up", "input_schema": map[string]any{"type": "object"}}
+		maps.Copy(entry, fields)
+		return entry
+	}
+	catalog := map[string]string{"docs": "https://api.githubcopilot.com/mcp/", "wiki": "https://mcp.slack.com/mcp"}
+	server := func(name string) map[string]any {
+		return map[string]any{"type": "url", "name": name, "url": catalog[name]}
+	}
+	mcpToolset := func(serverName string, fields map[string]any) map[string]any {
+		entry := map[string]any{"type": "mcp_toolset", "mcp_server_name": serverName}
+		maps.Copy(entry, fields)
+		return entry
+	}
+	agent := func(fields map[string]any) map[string]any {
+		body := map[string]any{"name": "configured agent", "model": "anthropic/claude-opus-5-5"}
+		maps.Copy(body, fields)
+		return body
+	}
+	tools := func(entries ...map[string]any) map[string]any {
+		list := make([]any, 0, len(entries))
+		for _, entry := range entries {
+			list = append(list, entry)
+		}
+		return map[string]any{"tools": list}
+	}
+	with := func(parts ...map[string]any) map[string]any {
+		merged := map[string]any{}
+		for _, part := range parts {
+			maps.Copy(merged, part)
+		}
+		return merged
+	}
+	longName := strings.Repeat("a", 128)
+
+	creations := []agentConfigurationCase{
+		{"two toolset entries", agent(tools(toolset(nil), toolset(nil))), agent(tools(toolset(nil)))},
+		{"family on the toolset", agent(tools(toolset(map[string]any{"family": "core"}))), agent(tools(toolset(nil)))},
+		{"agent_toolset_20260401", agent(tools(map[string]any{"type": "agent_toolset_20260401"})), agent(tools(toolset(nil)))},
+		{"a config with type", agent(tools(toolset(configs(named("edit", map[string]any{"type": "edit"}))))), agent(tools(toolset(configs(named("edit")))))},
+		{"a built-in config named execute", agent(tools(toolset(configs(named("execute"))))), agent(tools(toolset(configs(named("exec_command")))))},
+		{"a built-in config named bash", agent(tools(toolset(configs(named("bash"))))), agent(tools(toolset(configs(named("write_stdin")))))},
+		{"a built-in config named list_computers", agent(tools(toolset(configs(named("list_computers"))))), agent(tools(toolset(configs(named("view_image")))))},
+		{"a config name listed twice", agent(tools(toolset(configs(named("edit"), named("edit"))))), agent(tools(toolset(configs(named("edit"), named("web")))))},
+		{"the policy always_deny", agent(tools(toolset(map[string]any{"default_config": map[string]any{"permission_policy": map[string]any{"type": "always_deny"}}}))),
+			agent(tools(toolset(map[string]any{"default_config": map[string]any{"permission_policy": map[string]any{"type": "always_ask"}}})))},
+		{"an mcp_toolset that names no server", agent(tools(mcpToolset("docs", nil))),
+			agent(with(tools(mcpToolset("docs", configs(named("a_tool_the_server_never_reports")))), map[string]any{"mcp_servers": []any{server("docs")}}))},
+		{"two toolsets for one server", agent(with(tools(mcpToolset("docs", nil), mcpToolset("docs", nil)), map[string]any{"mcp_servers": []any{server("docs")}})),
+			agent(with(tools(mcpToolset("docs", nil), mcpToolset("wiki", nil)), map[string]any{"mcp_servers": []any{server("docs"), server("wiki")}}))},
+		{"a local server with url", agent(with(tools(mcpToolset("cua", nil)), map[string]any{"mcp_servers": []any{map[string]any{"type": "local", "name": "cua", "url": catalog["docs"]}}})),
+			agent(with(tools(mcpToolset("cua", nil)), map[string]any{"mcp_servers": []any{map[string]any{"type": "local", "name": "cua"}}}))},
+		{"a custom tool named bad name", agent(tools(custom("bad name", nil))), agent(tools(custom("good_name-1", nil)))},
+		{"a custom tool name of 129 characters", agent(tools(custom(longName+"a", nil))), agent(tools(custom(longName, nil)))},
+		{"two custom tools with one name", agent(tools(custom("lookup", nil), custom("lookup", nil))), agent(tools(custom("lookup", nil), custom("search", nil)))},
+		{"a custom input_schema of type string", agent(tools(custom("lookup", map[string]any{"input_schema": map[string]any{"type": "string"}}))), agent(tools(custom("lookup", nil)))},
+		{"a custom tool with enabled", agent(tools(custom("lookup", map[string]any{"enabled": true}))), agent(tools(custom("lookup", nil)))},
+		{"approval_mode at Agent create", agent(map[string]any{"approval_mode": "auto"}), agent(nil)},
+	}
+	for _, tc := range creations {
+		before := agentConfigurationRows(t, admin)
+		if errorType, message := d.refusal(t, http.MethodPost, "/v1/agents?beta=true", tc.refused, true, http.StatusBadRequest); errorType != "invalid_request_error" {
+			t.Fatalf("%s: refused as %s %q; want invalid_request_error", tc.name, errorType, message)
+		}
+		if after := agentConfigurationRows(t, admin); after != before {
+			t.Fatalf("%s: the refusal wrote %s; the database held %s", tc.name, after, before)
+		}
+		d.request(t, http.MethodPost, "/v1/agents?beta=true", tc.valid)
+	}
+
+	created := d.object(t, http.MethodPost, "/v1/agents?beta=true", agent(tools(toolset(nil))))
+	agentID, _ := created["id"].(string)
+	version, _ := created["version"].(float64)
+	before := agentConfigurationRows(t, admin)
+	if errorType, _ := d.refusal(t, http.MethodPost, "/v1/agents/"+agentID+"?beta=true", map[string]any{"version": version, "approval_mode": "auto"}, true, http.StatusBadRequest); errorType != "invalid_request_error" {
+		t.Fatalf("approval_mode at Agent update: refused as %s; want invalid_request_error", errorType)
+	}
+	if after := agentConfigurationRows(t, admin); after != before {
+		t.Fatalf("approval_mode at Agent update: the refusal wrote %s; the database held %s", after, before)
+	}
+	updated := d.object(t, http.MethodPost, "/v1/agents/"+agentID+"?beta=true", map[string]any{"version": version, "description": "updated"})
+
+	environment, _ := d.object(t, http.MethodPost, "/v1/environments?beta=true", map[string]any{"name": "agent configuration",
+		"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}})["id"].(string)
+	session, _ := d.object(t, http.MethodPost, "/v1/sessions?beta=true", map[string]any{
+		"agent": map[string]any{"type": "agent", "id": agentID, "version": updated["version"]}, "environment_id": environment, "vault_ids": []string{}})["id"].(string)
+	stored := sessionRow(t, admin, session)
+	if errorType, _ := d.refusal(t, http.MethodPost, "/v1/sessions/"+session+"?beta=true", map[string]any{"agent": map[string]any{"approval_mode": "auto"}}, true, http.StatusBadRequest); errorType != "invalid_request_error" {
+		t.Fatalf("approval_mode at a Session update: refused as %s; want invalid_request_error", errorType)
+	}
+	if after := sessionRow(t, admin, session); after != stored {
+		t.Fatalf("approval_mode at a Session update: the refusal changed the Session's row from %s to %s", stored, after)
+	}
+	d.request(t, http.MethodPost, "/v1/sessions/"+session+"?beta=true", map[string]any{"agent": tools(toolset(configs(named("edit", map[string]any{"enabled": false}))))})
+
+	withoutToolset := d.object(t, http.MethodPost, "/v1/agents?beta=true", agent(nil))
+	if got := withoutToolset["tools"]; !reflect.DeepEqual(got, []any{}) {
+		t.Fatalf("an Agent with no toolset entry answers tools %v; want none", got)
+	}
+	withEditOff := d.object(t, http.MethodPost, "/v1/agents?beta=true", agent(tools(toolset(configs(named("edit", map[string]any{"enabled": false}))))))
+	auto := map[string]any{"type": "auto"}
+	want := []any{map[string]any{
+		"type":           "tetral_agent_toolset",
+		"default_config": map[string]any{"enabled": true, "permission_policy": auto},
+		"configs":        []any{map[string]any{"name": "edit", "enabled": false, "permission_policy": auto}},
+	}}
+	if got := withEditOff["tools"]; !reflect.DeepEqual(got, want) {
+		encoded, _ := json.Marshal(got)
+		t.Fatalf("an Agent with edit disabled answers tools %s; want the resolved toolset alone", encoded)
+	}
+}
+
+func agentConfigurationRows(t *testing.T, admin *sql.DB) string {
+	t.Helper()
+	var agents, versions int
+	if err := admin.QueryRowContext(context.Background(), `SELECT (SELECT count(*) FROM agents), (SELECT count(*) FROM agent_versions)`).Scan(&agents, &versions); err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(map[string]int{"agents": agents, "agent_versions": versions})
+	return string(encoded)
+}
+
+func sessionRow(t *testing.T, admin *sql.DB, sessionID string) string {
+	t.Helper()
+	var row string
+	if err := admin.QueryRowContext(context.Background(), `SELECT row_to_json(s)::text FROM sessions s WHERE id = $1`, sessionID).Scan(&row); err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
+	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+	base, key := startContentPublicEdge(t, storagetest.OpenWorkloadDB(t, admin, "auth"), blob.NewFakeBlobStore())
+	d := newPublicDeveloper(t, base, key)
+	docs := map[string]any{"type": "url", "name": "docs", "url": "https://api.githubcopilot.com/mcp/"}
+	wiki := map[string]any{"type": "url", "name": "wiki", "url": "https://mcp.slack.com/mcp"}
+	toolset := map[string]any{"type": "tetral_agent_toolset"}
+	editOff := map[string]any{"type": "tetral_agent_toolset", "configs": []any{map[string]any{"name": "edit", "enabled": false}}}
+	mcpToolset := func(server string) map[string]any {
+		return map[string]any{"type": "mcp_toolset", "mcp_server_name": server}
+	}
+	custom := func(name string) map[string]any {
+		return map[string]any{"type": "custom", "name": name, "description": "looks something up", "input_schema": map[string]any{"type": "object"}}
+	}
+
+	child := d.object(t, http.MethodPost, "/v1/agents?beta=true", map[string]any{"name": "child", "model": "anthropic/claude-haiku-5-5", "tools": []any{custom("lookup")}})
+	childID, _ := child["id"].(string)
+	parent := d.object(t, http.MethodPost, "/v1/agents?beta=true", map[string]any{"name": "parent", "model": "anthropic/claude-opus-5-5",
+		"tools": []any{toolset, mcpToolset("docs")}, "mcp_servers": []any{docs},
+		"multiagent": map[string]any{"type": "multiagent_20261001", "subagents": map[string]any{"type": "enabled", "predefined_agents": []any{childID}}}})
+	parentID, _ := parent["id"].(string)
+	if got := path(parent, "multiagent", "subagents", "predefined_agents"); !reflect.DeepEqual(got, []any{map[string]any{"type": "agent", "id": childID, "version": float64(1)}}) {
+		t.Fatalf("the parent lists %v; want the child as a reference pinned to version 1", got)
+	}
+	d.request(t, http.MethodPost, "/v1/agents/"+childID+"?beta=true", map[string]any{"version": 1, "model": "anthropic/claude-sonnet-5-5", "tools": []any{custom("search")}})
+
+	environment, _ := d.object(t, http.MethodPost, "/v1/environments?beta=true", map[string]any{"name": "session copy",
+		"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}})["id"].(string)
+	created := d.object(t, http.MethodPost, "/v1/sessions?beta=true", map[string]any{
+		"agent": map[string]any{"type": "agent", "id": parentID, "version": parent["version"]}, "environment_id": environment, "vault_ids": []string{}})
+	sessionID, _ := created["id"].(string)
+	listed, _ := path(created, "agent", "multiagent", "subagents", "predefined_agents").([]any)
+	if len(listed) != 1 {
+		t.Fatalf("the Session lists %v; want the child alone", listed)
+	}
+	entry, _ := listed[0].(map[string]any)
+	if entry["id"] != childID || entry["version"] != float64(1) || path(entry, "model", "id") != "anthropic/claude-haiku-5-5" || !reflect.DeepEqual(path(entry, "tools"), []any{custom("lookup")}) {
+		t.Fatalf("the Session lists the child as %v; want its version 1 with the haiku model and the lookup tool", entry)
+	}
+	multiagent := path(created, "agent", "multiagent")
+
+	copyBefore, generation := sessionCopy(t, admin, sessionID)
+	d.request(t, http.MethodPost, "/v1/agents/"+parentID+"?beta=true", map[string]any{"version": parent["version"], "description": "changed", "multiagent": nil})
+	if copyAfter, _ := sessionCopy(t, admin, sessionID); copyAfter != copyBefore {
+		t.Fatalf("the Agent update changed the Session's copy from %s to %s", copyBefore, copyAfter)
+	}
+	if got := path(d.object(t, http.MethodGet, "/v1/sessions/"+sessionID+"?beta=true", nil), "agent", "multiagent"); !reflect.DeepEqual(got, multiagent) {
+		t.Fatalf("after the Agent update the Session's multiagent is %v; want the pinned version's %v", got, multiagent)
+	}
+
+	row := sessionRow(t, admin, sessionID)
+	if errorType, _ := d.refusal(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{"mcp_servers": []any{}}}, true, http.StatusBadRequest); errorType != "invalid_request_error" {
+		t.Fatalf("removing a server a stored mcp_toolset names: refused as %s; want invalid_request_error", errorType)
+	}
+	if got := sessionRow(t, admin, sessionID); got != row {
+		t.Fatalf("the refused removal changed the Session's row from %s to %s", row, got)
+	}
+	if errorType, _ := d.refusal(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{"multiagent": nil}}, true, http.StatusBadRequest); errorType != "invalid_request_error" {
+		t.Fatalf("a Session update with multiagent: refused as %s; want invalid_request_error", errorType)
+	}
+	if got := sessionRow(t, admin, sessionID); got != row {
+		t.Fatalf("the refused multiagent update changed the Session's row from %s to %s", row, got)
+	}
+	both := d.object(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{
+		"tools": []any{toolset, mcpToolset("docs"), mcpToolset("wiki")}, "mcp_servers": []any{docs, wiki}}})
+	if servers, _ := path(both, "agent", "mcp_servers").([]any); len(servers) != 2 {
+		t.Fatalf("the update of both fields answers mcp_servers %v; want docs and wiki", servers)
+	}
+
+	deliverSessionConfig(t, admin, sessionID)
+	replaced := d.object(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{"tools": []any{editOff}}})
+	if tools, _ := path(replaced, "agent", "tools").([]any); len(tools) != 1 || path(tools[0].(map[string]any), "type") != "tetral_agent_toolset" {
+		t.Fatalf("the replacement answers tools %v; want the one toolset that was sent", tools)
+	}
+	_, first := sessionCopy(t, admin, sessionID)
+	if first <= generation {
+		t.Fatalf("the replacement left the config generation at %d; it was %d", first, generation)
+	}
+	deliverSessionConfig(t, admin, sessionID)
+	d.request(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{"tools": []any{editOff}}})
+	if _, second := sessionCopy(t, admin, sessionID); second != first {
+		t.Fatalf("the same value again moved the config generation from %d to %d", first, second)
+	}
+	if got := path(d.object(t, http.MethodGet, "/v1/sessions/"+sessionID+"?beta=true", nil), "agent", "multiagent"); !reflect.DeepEqual(got, multiagent) {
+		t.Fatalf("after the Session updates the Session's multiagent is %v; want the pinned version's %v", got, multiagent)
+	}
+
+	deliverSessionConfig(t, admin, sessionID)
+	if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET status = 'running' WHERE id = $1`, sessionID); err != nil {
+		t.Fatal(err)
+	}
+	row = sessionRow(t, admin, sessionID)
+	if errorType, message := d.refusal(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{"tools": []any{toolset}}}, false, http.StatusConflict); errorType != "invalid_request_error" || strings.Contains(message, "pending") {
+		t.Fatalf("a Session update while the Session runs: refused as %s %q; want invalid_request_error for the running Session", errorType, message)
+	}
+	if got := sessionRow(t, admin, sessionID); got != row {
+		t.Fatalf("the refused update of a running Session changed its row from %s to %s", row, got)
+	}
+}
+
+func path(value any, keys ...string) any {
+	for _, key := range keys {
+		object, _ := value.(map[string]any)
+		value = object[key]
+	}
+	return value
+}
+
+func sessionCopy(t *testing.T, admin *sql.DB, sessionID string) (string, int64) {
+	t.Helper()
+	var copied string
+	var generation int64
+	if err := admin.QueryRowContext(context.Background(), `SELECT installed_tools_json::text, config_generation FROM sessions WHERE id = $1`, sessionID).Scan(&copied, &generation); err != nil {
+		t.Fatal(err)
+	}
+	return copied, generation
+}
+
+func deliverSessionConfig(t *testing.T, admin *sql.DB, sessionID string) {
+	t.Helper()
+	if _, err := admin.ExecContext(context.Background(),
+		`UPDATE queue_jobs SET status = 'cancelled' WHERE kind = 'runtime_config_update' AND status IN ('pending', 'leased') AND partition_key LIKE '%' || $1`, sessionID); err != nil {
+		t.Fatal(err)
+	}
+}

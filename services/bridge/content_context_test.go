@@ -35,12 +35,12 @@ func TestPostgreSQLContentColdContext(t *testing.T) {
 			t.Run(vector.Name, func(t *testing.T) {
 				f := newContentDeclarationFixture(t)
 				f.store.RuntimeBindingTokenHMACKey = []byte("content-cold-context-test-signing-key")
-				sessionfixture.SeedBridgeAPIAgentConfig(t, f.admin, "default", f.scope.SessionId, `{"name":"agent","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset","family":"gpt","default_config":{"permission_policy":{"type":"always_allow"}}}],"metadata":{}}`)
+				sessionfixture.SeedBridgeAPIAgentConfig(t, f.admin, "default", f.scope.SessionId, `{"name":"agent","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset","default_config":{"permission_policy":{"type":"always_allow"}}}],"metadata":{}}`)
 				installed, err := json.Marshal(map[string]any{"tools": vector.InstalledTools, "mcp_servers": []any{}})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := f.admin.Exec(`UPDATE sessions SET installed_tools_json=$1,approval_mode='ask_for_approval' WHERE workspace_id='default' AND id=$2`, string(installed), f.scope.SessionId); err != nil {
+				if _, err := f.admin.Exec(`UPDATE sessions SET installed_tools_json=$1 WHERE workspace_id='default' AND id=$2`, string(installed), f.scope.SessionId); err != nil {
 					t.Fatal(err)
 				}
 				loaded, err := f.store.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: f.scope})
@@ -50,14 +50,13 @@ func TestPostgreSQLContentColdContext(t *testing.T) {
 				var payload struct {
 					RuntimeConfig struct {
 						InstalledTools []map[string]any `json:"installedTools"`
-						ApprovalMode   string           `json:"approvalMode"`
 					} `json:"runtimeConfig"`
 				}
 				if err := json.Unmarshal([]byte(loaded.GetContextJson()), &payload); err != nil {
 					t.Fatal(err)
 				}
-				if payload.RuntimeConfig.ApprovalMode != "ask_for_approval" || !reflect.DeepEqual(payload.RuntimeConfig.InstalledTools, vector.InstalledTools) {
-					t.Fatalf("actual cold installed policy differs from authoritative literal: mode=%s installed=%v", payload.RuntimeConfig.ApprovalMode, payload.RuntimeConfig.InstalledTools)
+				if !reflect.DeepEqual(payload.RuntimeConfig.InstalledTools, vector.InstalledTools) {
+					t.Fatalf("actual cold installed policy differs from authoritative literal: installed=%v", payload.RuntimeConfig.InstalledTools)
 				}
 			})
 		}

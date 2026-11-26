@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -539,21 +538,6 @@ func parseSessionAgentUpdate(raw json.RawMessage, request *session.UpdateRequest
 	}
 	for key, value := range fields {
 		switch key {
-		case "approval_mode":
-			if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-				return &ValidationError{Message: "agent.approval_mode cannot be null"}
-			}
-			var rawMode string
-			if err := json.Unmarshal(value, &rawMode); err != nil {
-				return &ValidationError{Message: "agent.approval_mode must be a string"}
-			}
-			mode := session.ApprovalMode(strings.TrimSpace(rawMode))
-			switch mode {
-			case session.ApprovalModeFullAccess, session.ApprovalModeAskForApproval, session.ApprovalModeApproveForMe:
-				request.ApprovalMode = &mode
-			default:
-				return &ValidationError{Message: "agent.approval_mode must be one of full_access, ask_for_approval, approve_for_me"}
-			}
 		case "tools":
 			tools, err := parseSessionAgentRawArray("agent.tools", value)
 			if err != nil {

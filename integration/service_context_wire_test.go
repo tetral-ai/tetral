@@ -96,7 +96,6 @@ type bridgeLoadContextRequestStart struct {
 
 type bridgeLoadContextRuntimeConfig struct {
 	ConfigGeneration           int64           `json:"configGeneration"`
-	ApprovalMode               string          `json:"approvalMode"`
 	System                     *string         `json:"system"`
 	Agent                      bridgeLoadAgent `json:"agent"`
 	Environment                bridgeLoadEnv   `json:"environment"`

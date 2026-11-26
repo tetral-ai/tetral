@@ -60,14 +60,6 @@ const (
 	ResourceTypeGitHubRepository ResourceType = "github_repository"
 )
 
-type ApprovalMode string
-
-const (
-	ApprovalModeFullAccess     ApprovalMode = "full_access"
-	ApprovalModeAskForApproval ApprovalMode = "ask_for_approval"
-	ApprovalModeApproveForMe   ApprovalMode = "approve_for_me"
-)
-
 type Session struct {
 	ID                 string
 	Type               string
@@ -77,7 +69,6 @@ type Session struct {
 	Status             Status
 	LifecycleState     LifecycleState
 	ConfigGeneration   int64
-	ApprovalMode       ApprovalMode
 	RuntimeAgentConfig *RuntimeAgentConfig
 	ArchivedAt         *time.Time
 	AgentID            string
@@ -98,25 +89,6 @@ type Session struct {
 type DriveBinding struct {
 	DriveID string `json:"drive_id"`
 	Access  string `json:"access"`
-}
-
-func normalizeApprovalMode(mode ApprovalMode) (ApprovalMode, error) {
-	if mode == "" {
-		return ApprovalModeAskForApproval, nil
-	}
-	if err := validateSessionApprovalMode(mode); err != nil {
-		return "", err
-	}
-	return mode, nil
-}
-
-func validateSessionApprovalMode(mode ApprovalMode) error {
-	switch mode {
-	case ApprovalModeFullAccess, ApprovalModeAskForApproval, ApprovalModeApproveForMe:
-		return nil
-	default:
-		return &ValidationError{Message: "approval_mode must be one of full_access, ask_for_approval, approve_for_me"}
-	}
 }
 
 type Thread struct {

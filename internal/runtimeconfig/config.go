@@ -19,7 +19,6 @@ type SessionSettings struct {
 }
 
 func InterpretSessionSettings(
-	approvalMode string,
 	agentConfigJSON string,
 	installedToolsJSON string,
 ) (SessionSettings, error) {
@@ -33,7 +32,7 @@ func InterpretSessionSettings(
 	}
 	return SessionSettings{
 		System:     system,
-		ToolPolicy: ToolPolicy(approvalMode, config),
+		ToolPolicy: ToolPolicy(config),
 		Config:     config,
 	}, nil
 }
@@ -54,33 +53,6 @@ func agentSystem(agentConfigJSON string) (*string, error) {
 	return &system, nil
 }
 
-func InstalledBuiltinFamily(config AgentConfig) (string, error) {
-	family := ""
-	for index, raw := range config.Tools {
-		var entry struct {
-			Type   string `json:"type"`
-			Family string `json:"family"`
-		}
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			return "", err
-		}
-		if entry.Type != "tetral_agent_toolset" {
-			continue
-		}
-		if family != "" {
-			return "", fmt.Errorf("tools[%d] duplicates tetral_agent_toolset", index)
-		}
-		if entry.Family != "claude" && entry.Family != "gpt" {
-			return "", fmt.Errorf("tools[%d].family is invalid", index)
-		}
-		family = entry.Family
-	}
-	if family == "" {
-		return "", fmt.Errorf("tools lacks tetral_agent_toolset")
-	}
-	return family, nil
-}
-
 func InstalledConfig(raw string) (AgentConfig, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
@@ -88,9 +60,6 @@ func InstalledConfig(raw string) (AgentConfig, error) {
 	}
 	config, err := decodeAgentConfigObject(trimmed)
 	if err != nil {
-		return AgentConfig{}, err
-	}
-	if _, err := InstalledBuiltinFamily(config); err != nil {
 		return AgentConfig{}, err
 	}
 	return normalizeAgentConfig(config), nil
@@ -130,12 +99,11 @@ func normalizeAgentConfig(config AgentConfig) AgentConfig {
 	return config
 }
 
-func ToolPolicy(approvalMode string, config AgentConfig) map[string]any {
+func ToolPolicy(config AgentConfig) map[string]any {
 	config = normalizeAgentConfig(config)
 	return map[string]any{
-		"approvalMode": approvalMode,
-		"mcpServers":   config.MCPServers,
-		"mcpToolsets":  mcpToolsetsPayload(config.Tools),
+		"mcpServers":  config.MCPServers,
+		"mcpToolsets": mcpToolsetsPayload(config.Tools),
 	}
 }
 

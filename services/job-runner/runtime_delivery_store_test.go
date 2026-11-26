@@ -633,14 +633,14 @@ func TestRuntimeConfigDeliveryRebuildsTheColdBootstrapAgentSettings(t *testing.T
 			name:          "configured MCP policy",
 			sessionID:     "sesn_runtime_config_policy",
 			agentConfig:   `{"name":"agent","model":"anthropic/claude-opus-5-5","system":"Operate as the session specialist.","tools":[{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],"metadata":{}}`,
-			installedJSON: `{"tools":[{"type":"tetral_agent_toolset","family":"claude"},{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`,
+			installedJSON: `{"tools":[{"type":"tetral_agent_toolset"},{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`,
 			wantSystem:    "Operate as the session specialist.",
 		},
 		{
 			name:          "empty MCP policy",
 			sessionID:     "sesn_runtime_config_policy_empty",
 			agentConfig:   `{"name":"agent","model":"anthropic/claude-opus-5-5","system":null,"tools":[],"mcp_servers":[],"metadata":{}}`,
-			installedJSON: `{"tools":[{"type":"tetral_agent_toolset","family":"claude"}],"mcp_servers":[]}`,
+			installedJSON: `{"tools":[{"type":"tetral_agent_toolset"}],"mcp_servers":[]}`,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -648,7 +648,7 @@ func TestRuntimeConfigDeliveryRebuildsTheColdBootstrapAgentSettings(t *testing.T
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", test.sessionID, "thr_"+test.sessionID)
 			sessionfixture.SeedBridgeAPIAgentConfig(t, admin, "default", test.sessionID, test.agentConfig)
 			if _, err := admin.ExecContext(context.Background(),
-				`UPDATE sessions SET approval_mode = 'approve_for_me', config_generation = 7, installed_tools_json = $1
+				`UPDATE sessions SET config_generation = 7, installed_tools_json = $1
 				  WHERE workspace_id = 'default' AND id = $2`, test.installedJSON, test.sessionID); err != nil {
 				t.Fatalf("seed runtime config: %v", err)
 			}
@@ -682,7 +682,7 @@ func TestRuntimeConfigDeliveryRebuildsTheColdBootstrapAgentSettings(t *testing.T
 			if _, ok := payloadFields["system"]; !ok {
 				t.Fatalf("rebuilt runtime config omits nullable system: %s", payloadJSON)
 			}
-			settings, err := runtimeconfig.InterpretSessionSettings("approve_for_me", test.agentConfig, test.installedJSON)
+			settings, err := runtimeconfig.InterpretSessionSettings(test.agentConfig, test.installedJSON)
 			if err != nil {
 				t.Fatalf("resolve cold-bootstrap agent settings: %v", err)
 			}

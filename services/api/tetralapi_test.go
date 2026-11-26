@@ -45,7 +45,7 @@ func TestTetralAPIProductionRouterExercisesRepresentativeMatureFamilies(t *testi
 	blobStore := blob.NewFakeBlobStore()
 	env := newTetralAPITestEnv(t, withTetralAPIBlobStore(blobStore))
 
-	agentID := createTetralAPIResource(t, env.router, "/v1/agents", `{"name":"router-agent","model":"anthropic/claude-opus-5-5","system":"v1","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`)
+	agentID := createTetralAPIResource(t, env.router, "/v1/agents", `{"name":"router-agent","model":"anthropic/claude-opus-5-5","system":"v1","tools":[{"type":"tetral_agent_toolset"}]}`)
 	assertTetralAPIStatus(t, env.router, http.MethodGet, "/v1/agents/"+agentID+"/versions", "", tetralAPITestAPIKeyID, http.StatusOK, "")
 	environmentID := createTetralAPIResource(t, env.router, "/v1/environments", `{"name":"router-env","config":{"networking":{"type":"unrestricted"}}}`)
 	vaultID := createTetralAPIResource(t, env.router, "/v1/vaults", `{"display_name":"router vault"}`)
@@ -93,7 +93,7 @@ func TestTetralAPIAPageTokenOfOneReplicaIsAcceptedByAnother(t *testing.T) {
 	t.Cleanup(func() { _ = other.(io.Closer).Close() })
 	agentID := ""
 	for _, name := range []string{"first", "second"} {
-		agentID = createTetralAPIResource(t, env.router, "/v1/agents", `{"name":"`+name+`","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`)
+		agentID = createTetralAPIResource(t, env.router, "/v1/agents", `{"name":"`+name+`","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset"}]}`)
 	}
 	environmentID := createTetralAPIResource(t, env.router, "/v1/environments", `{"name":"replica-env","config":{"networking":{"type":"unrestricted"}}}`)
 	for range 2 {
@@ -134,7 +134,7 @@ func TestTetralAPIAFailedRequestRecordsItsCauseAndNoneOfItsContent(t *testing.T)
 	env := newTetralAPITestEnv(t, func(config *tetralapi.RouterConfig) {
 		config.Logger = workloadtest.Logger(t, &logs, "api", "observability.json")
 	})
-	agentID := createTetralAPIResource(t, env.router, "/v1/agents", `{"name":"canary-agent","model":"anthropic/claude-opus-5-5","system":"v1","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`)
+	agentID := createTetralAPIResource(t, env.router, "/v1/agents", `{"name":"canary-agent","model":"anthropic/claude-opus-5-5","system":"v1","tools":[{"type":"tetral_agent_toolset"}]}`)
 	environmentID := createTetralAPIResource(t, env.router, "/v1/environments", `{"name":"canary-env","config":{"networking":{"type":"unrestricted"}}}`)
 	sessionID := createTetralAPIResource(t, env.router, "/v1/sessions?beta=true", `{"agent":"`+agentID+`","environment_id":"`+environmentID+`","vault_ids":[]}`)
 	if _, err := env.admin.Exec(`CREATE FUNCTION public.fail_event_fixture() RETURNS trigger LANGUAGE plpgsql AS $$

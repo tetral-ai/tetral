@@ -10758,7 +10758,7 @@
             }
           },
           "413": {
-            "description": "The body exceeds 1 MiB.",
+            "description": "The body exceeds TETRAL_SESSION_EVENT_BODY_BYTE_CAP, 32,000,000 bytes by default; the message names the limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15372,7 +15372,6 @@
           "name",
           "description",
           "model",
-          "approval_mode",
           "system",
           "tools",
           "mcp_servers",
@@ -15412,14 +15411,6 @@
           },
           "model": {
             "$ref": "#/components/schemas/EngineAgentModelConfig"
-          },
-          "approval_mode": {
-            "type": "string",
-            "enum": [
-              "full_access",
-              "ask_for_approval",
-              "approve_for_me"
-            ]
           },
           "system": {
             "anyOf": [
@@ -15466,7 +15457,7 @@
             ]
           },
           "multiagent": {
-            "type": "null"
+            "$ref": "#/components/schemas/EngineAgentMultiagent"
           }
         }
       },
@@ -15918,8 +15909,7 @@
         "additionalProperties": false,
         "required": [
           "name",
-          "model",
-          "tools"
+          "model"
         ],
         "properties": {
           "name": {
@@ -15929,15 +15919,6 @@
           },
           "model": {
             "$ref": "#/components/schemas/EngineAgentModelParams"
-          },
-          "approval_mode": {
-            "type": "string",
-            "enum": [
-              "full_access",
-              "ask_for_approval",
-              "approve_for_me"
-            ],
-            "description": "Default `ask_for_approval`. Surrounding whitespace is trimmed."
           },
           "description": {
             "anyOf": [
@@ -15968,12 +15949,7 @@
             "items": {
               "$ref": "#/components/schemas/EngineAgentToolParams"
             },
-            "contains": {
-              "$ref": "#/components/schemas/EngineAgentTetralToolsetParams"
-            },
-            "minContains": 1,
-            "maxContains": 1,
-            "description": "Exactly one `tetral_agent_toolset` entry."
+            "description": "At most one `tetral_agent_toolset` entry."
           },
           "mcp_servers": {
             "type": "array",
@@ -15994,8 +15970,7 @@
             }
           },
           "multiagent": {
-            "type": "null",
-            "description": "Multi-agent configuration is not accepted; only null."
+            "$ref": "#/components/schemas/EngineAgentMultiagentParams"
           }
         }
       },
@@ -16106,11 +16081,10 @@
           },
           "providers": {
             "type": "object",
-            "maxProperties": 1,
             "additionalProperties": {
               "$ref": "#/components/schemas/SessionProviderSelector"
             },
-            "description": "Engine only. provider_id (the agent model's provider) to a provider credential of a bound vault; needs vault_ids."
+            "description": "Engine only. Provider ID to a provider credential of a bound vault, at most one entry for each provider of the main model or of a listed Agent's model; needs vault_ids."
           }
         },
         "required": [
@@ -18207,7 +18181,7 @@
         }
       },
       "BetaManagedAgentsSessionAgent": {
-        "description": "Resolved `agent` definition for a `session`. Snapshot of the `agent` at `session` creation time.",
+        "description": "The Session's own copy of the `agent` definition, taken at `session` creation from the pinned Agent version; a Session update replaces its `tools` and `mcp_servers`.",
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -18220,8 +18194,7 @@
           "system",
           "tools",
           "mcp_servers",
-          "multiagent",
-          "approval_mode"
+          "multiagent"
         ],
         "properties": {
           "type": {
@@ -18276,10 +18249,7 @@
             }
           },
           "multiagent": {
-            "type": "null"
-          },
-          "approval_mode": {
-            "$ref": "#/components/schemas/SessionApprovalMode"
+            "$ref": "#/components/schemas/EngineSessionMultiagent"
           }
         }
       },
@@ -18287,28 +18257,21 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "approval_mode": {
-            "$ref": "#/components/schemas/SessionApprovalMode"
-          },
           "tools": {
             "type": "array",
             "maxItems": 128,
             "items": {
               "$ref": "#/components/schemas/EngineAgentToolParams"
             },
-            "contains": {
-              "$ref": "#/components/schemas/EngineAgentTetralToolsetParams"
-            },
-            "minContains": 1,
-            "maxContains": 1,
-            "description": "Replaces the whole list; exactly one `tetral_agent_toolset` entry."
+            "description": "Replaces the Session's copy whole; the resulting copy is validated as an Agent's. At most one `tetral_agent_toolset` entry."
           },
           "mcp_servers": {
             "type": "array",
             "maxItems": 20,
             "items": {
               "$ref": "#/components/schemas/EngineAgentMCPServerParams"
-            }
+            },
+            "description": "Replaces the Session's copy whole; the resulting copy is validated as an Agent's."
           }
         },
         "required": []
@@ -18907,8 +18870,7 @@
           "model",
           "system",
           "tools",
-          "mcp_servers",
-          "approval_mode"
+          "mcp_servers"
         ],
         "properties": {
           "type": {
@@ -18961,9 +18923,6 @@
             "items": {
               "$ref": "#/components/schemas/EngineAgentMCPServer"
             }
-          },
-          "approval_mode": {
-            "$ref": "#/components/schemas/SessionApprovalMode"
           }
         }
       },
@@ -19670,14 +19629,6 @@
           "model": {
             "$ref": "#/components/schemas/EngineAgentModelParams"
           },
-          "approval_mode": {
-            "type": "string",
-            "enum": [
-              "full_access",
-              "ask_for_approval",
-              "approve_for_me"
-            ]
-          },
           "description": {
             "anyOf": [
               {
@@ -19702,17 +19653,20 @@
             "description": "At most 65536 UTF-8 bytes. Empty string or null stores no system prompt."
           },
           "tools": {
-            "type": "array",
-            "maxItems": 128,
-            "items": {
-              "$ref": "#/components/schemas/EngineAgentToolParams"
-            },
-            "contains": {
-              "$ref": "#/components/schemas/EngineAgentTetralToolsetParams"
-            },
-            "minContains": 1,
-            "maxContains": 1,
-            "description": "Replaces the whole list; exactly one `tetral_agent_toolset` entry."
+            "anyOf": [
+              {
+                "type": "array",
+                "maxItems": 128,
+                "items": {
+                  "$ref": "#/components/schemas/EngineAgentToolParams"
+                },
+                "description": "At most one `tetral_agent_toolset` entry."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Replaces the whole list; null clears it. At most one `tetral_agent_toolset` entry."
           },
           "mcp_servers": {
             "anyOf": [
@@ -19755,8 +19709,7 @@
             "description": "Merged into the current metadata: a null value deletes its key; null deletes every key. At most 16 keys after the merge."
           },
           "multiagent": {
-            "type": "null",
-            "description": "Multi-agent configuration is not accepted; only null."
+            "$ref": "#/components/schemas/EngineAgentMultiagentParams"
           }
         }
       },
@@ -20217,7 +20170,9 @@
                 "type": "string",
                 "enum": [
                   "opus",
-                  "fable"
+                  "fable",
+                  "sonnet",
+                  "haiku"
                 ]
               },
               {
@@ -21202,53 +21157,156 @@
         "required": [
           "type",
           "name",
-          "url"
+          "description",
+          "input_schema"
         ],
         "properties": {
           "type": {
             "type": "string",
             "enum": [
-              "url"
+              "custom"
             ]
           },
           "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "description": "Unique among the Agent's custom tools."
+          },
+          "description": {
             "type": "string"
           },
-          "url": {
-            "type": "string",
-            "enum": [
-              "https://api.githubcopilot.com/mcp/",
-              "https://mcp.slack.com/mcp"
-            ]
+          "input_schema": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "patternProperties": {
+              "^type$": {
+                "type": "string",
+                "enum": [
+                  "object"
+                ]
+              }
+            },
+            "description": "A JSON Schema of the tool's input, whose type is object."
           }
         }
       },
-      "EngineAgentMCPServerParams": {
+      "EngineAgentCustomToolParams": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "type",
           "name",
-          "url"
+          "description",
+          "input_schema"
         ],
         "properties": {
           "type": {
             "type": "string",
             "enum": [
-              "url"
+              "custom"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "description": "Unique among the Agent's custom tools."
+          },
+          "description": {
+            "type": "string"
+          },
+          "input_schema": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "patternProperties": {
+              "^type$": {
+                "type": "string",
+                "enum": [
+                  "object"
+                ]
+              }
+            },
+            "description": "A JSON Schema of the tool's input, whose type is object."
+          }
+        }
+      },
+      "EngineAgentLocalMCPServer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "name"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "local"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "EngineAgentLocalMCPServerParams": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "name"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "local"
             ]
           },
           "name": {
             "type": "string",
             "minLength": 1,
             "maxLength": 255,
-            "description": "Unique within `mcp_servers`."
-          },
-          "url": {
-            "type": "string",
-            "description": "A public URL that canonicalizes to a supported MCP catalog entry: `https://api.githubcopilot.com/mcp/` or `https://mcp.slack.com/mcp`."
+            "description": "The fixed name under which the CLI reports the server, for example `cua` for Computer Use. Unique among the Agent's servers."
           }
         }
+      },
+      "EngineAgentMCPServer": {
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "url": "#/components/schemas/EngineAgentURLMCPServer",
+            "local": "#/components/schemas/EngineAgentLocalMCPServer"
+          }
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/EngineAgentURLMCPServer"
+          },
+          {
+            "$ref": "#/components/schemas/EngineAgentLocalMCPServer"
+          }
+        ]
+      },
+      "EngineAgentMCPServerParams": {
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "url": "#/components/schemas/EngineAgentURLMCPServerParams",
+            "local": "#/components/schemas/EngineAgentLocalMCPServerParams"
+          }
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/EngineAgentURLMCPServerParams"
+          },
+          {
+            "$ref": "#/components/schemas/EngineAgentLocalMCPServerParams"
+          }
+        ]
       },
       "EngineAgentMCPToolset": {
         "type": "object",
@@ -21259,7 +21317,7 @@
           "default_config",
           "configs"
         ],
-        "description": "Unset enabled resolves to true and unset permission_policy to always_ask.",
+        "description": "`default_config` and each `configs` entry carry both fields resolved: a setting the client left out is the toolset's `default_config` value, then `enabled: true` and `permission_policy: auto`.",
         "properties": {
           "type": {
             "type": "string",
@@ -21299,7 +21357,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 255,
-            "description": "Names an entry of `mcp_servers`; each server is referenced by at most one toolset."
+            "description": "Names an entry of `mcp_servers` of either type; each server is named by at most one toolset."
           },
           "default_config": {
             "$ref": "#/components/schemas/EngineAgentToolDefaultConfigParams"
@@ -21369,6 +21427,152 @@
           }
         ]
       },
+      "EngineAgentMultiagent": {
+        "anyOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "subagents",
+              "workflows",
+              "advisor"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "multiagent_20261001"
+                ]
+              },
+              "subagents": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/EngineAgentMultiagentDisabled"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "inline_agents",
+                      "predefined_agents"
+                    ],
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "enabled"
+                        ]
+                      },
+                      "inline_agents": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "type"
+                        ],
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "enabled",
+                              "disabled"
+                            ]
+                          }
+                        }
+                      },
+                      "predefined_agents": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/EngineAgentReference"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "workflows": {
+                "$ref": "#/components/schemas/EngineAgentMultiagentDisabled"
+              },
+              "advisor": {
+                "$ref": "#/components/schemas/EngineAgentMultiagentDisabled"
+              }
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "EngineAgentMultiagentDisabled": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "disabled"
+            ]
+          }
+        }
+      },
+      "EngineAgentMultiagentParams": {
+        "anyOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "multiagent_20261001"
+                ]
+              },
+              "subagents": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EngineAgentSubagentsParams"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "On update an omitted setting keeps its stored value and null takes the default."
+              },
+              "workflows": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EngineAgentMultiagentDisabled"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "advisor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EngineAgentMultiagentDisabled"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "null: no sub-agent tools."
+      },
       "EngineAgentPermissionPolicy": {
         "type": "object",
         "additionalProperties": false,
@@ -21380,17 +21584,153 @@
             "type": "string",
             "enum": [
               "always_allow",
-              "always_ask"
+              "always_ask",
+              "auto"
             ]
           }
         }
+      },
+      "EngineAgentPredefinedAgentParams": {
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "description": "An Agent ID, pinned to the Agent's latest version on save."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "id"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Omitted: the Agent's latest version on save."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "self"
+                ]
+              }
+            },
+            "description": "The Agent being saved, pinned to the version being saved."
+          }
+        ]
+      },
+      "EngineAgentReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "id",
+          "version"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "agent"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        }
+      },
+      "EngineAgentSubagentsParams": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/EngineAgentMultiagentDisabled"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "enabled"
+                ]
+              },
+              "inline_agents": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "enabled",
+                          "disabled"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Omitted on create or null: `enabled`."
+              },
+              "predefined_agents": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "$ref": "#/components/schemas/EngineAgentPredefinedAgentParams"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Saved Agents, each existing, not archived, without a `multiagent` of its own, with names that differ from each other and from the listing Agent's. null and an empty list mean none; at least one is required when `inline_agents` is disabled. A sent list replaces the stored one."
+              }
+            }
+          }
+        ]
       },
       "EngineAgentTetralToolset": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "type",
-          "family",
           "default_config",
           "configs"
         ],
@@ -21402,20 +21742,13 @@
               "tetral_agent_toolset"
             ]
           },
-          "family": {
-            "type": "string",
-            "enum": [
-              "claude",
-              "gpt"
-            ]
-          },
           "default_config": {
             "$ref": "#/components/schemas/EngineAgentToolDefaultConfig"
           },
           "configs": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/EngineAgentToolConfig"
+              "$ref": "#/components/schemas/EngineAgentCoreToolConfig"
             }
           }
         }
@@ -21424,8 +21757,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "type",
-          "family"
+          "type"
         ],
         "properties": {
           "type": {
@@ -21434,13 +21766,14 @@
               "tetral_agent_toolset"
             ]
           },
-          "family": {
-            "type": "string",
-            "enum": [
-              "claude",
-              "gpt"
-            ],
-            "description": "Built-in tool family the Agent runs with."
+          "default_config": {
+            "$ref": "#/components/schemas/EngineAgentToolDefaultConfigParams"
+          },
+          "configs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EngineAgentCoreToolConfigParams"
+            }
           }
         }
       },
@@ -21449,7 +21782,8 @@
           "propertyName": "type",
           "mapping": {
             "tetral_agent_toolset": "#/components/schemas/EngineAgentTetralToolset",
-            "mcp_toolset": "#/components/schemas/EngineAgentMCPToolset"
+            "mcp_toolset": "#/components/schemas/EngineAgentMCPToolset",
+            "custom": "#/components/schemas/EngineAgentCustomTool"
           }
         },
         "oneOf": [
@@ -21458,6 +21792,9 @@
           },
           {
             "$ref": "#/components/schemas/EngineAgentMCPToolset"
+          },
+          {
+            "$ref": "#/components/schemas/EngineAgentCustomTool"
           }
         ]
       },
@@ -21492,14 +21829,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
-            "description": "Unique within `configs`."
+            "description": "The bare tool name that the MCP server reports, at most once within `configs`."
           },
           "enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "null is read as false."
+            "type": "boolean"
           },
           "permission_policy": {
             "$ref": "#/components/schemas/EngineAgentPermissionPolicy"
@@ -21527,11 +21860,7 @@
         "additionalProperties": false,
         "properties": {
           "enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "null is read as false."
+            "type": "boolean"
           },
           "permission_policy": {
             "$ref": "#/components/schemas/EngineAgentPermissionPolicy"
@@ -21543,7 +21872,8 @@
           "propertyName": "type",
           "mapping": {
             "tetral_agent_toolset": "#/components/schemas/EngineAgentTetralToolsetParams",
-            "mcp_toolset": "#/components/schemas/EngineAgentMCPToolsetParams"
+            "mcp_toolset": "#/components/schemas/EngineAgentMCPToolsetParams",
+            "custom": "#/components/schemas/EngineAgentCustomToolParams"
           }
         },
         "oneOf": [
@@ -21552,8 +21882,65 @@
           },
           {
             "$ref": "#/components/schemas/EngineAgentMCPToolsetParams"
+          },
+          {
+            "$ref": "#/components/schemas/EngineAgentCustomToolParams"
           }
         ]
+      },
+      "EngineAgentURLMCPServer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "name",
+          "url"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "url"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "enum": [
+              "https://api.githubcopilot.com/mcp/",
+              "https://mcp.slack.com/mcp"
+            ]
+          }
+        }
+      },
+      "EngineAgentURLMCPServerParams": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "name",
+          "url"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "url"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Unique among the Agent's servers."
+          },
+          "url": {
+            "type": "string",
+            "description": "A public URL that canonicalizes to a supported MCP catalog entry: `https://api.githubcopilot.com/mcp/` or `https://mcp.slack.com/mcp`."
+          }
+        }
       },
       "EngineEnvironmentBlockedNetwork": {
         "type": "object",
@@ -21588,6 +21975,153 @@
             "type": "string",
             "minLength": 1,
             "description": "Comma-separated CIDR prefixes; stored and answered normalized (trimmed, canonical prefix form)."
+          }
+        }
+      },
+      "EngineSessionMultiagent": {
+        "anyOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "subagents",
+              "workflows",
+              "advisor"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "multiagent_20261001"
+                ]
+              },
+              "subagents": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/EngineAgentMultiagentDisabled"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "inline_agents",
+                      "predefined_agents"
+                    ],
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "enabled"
+                        ]
+                      },
+                      "inline_agents": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "type"
+                        ],
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "enabled",
+                              "disabled"
+                            ]
+                          }
+                        }
+                      },
+                      "predefined_agents": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/EngineSessionPredefinedAgent"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "workflows": {
+                "$ref": "#/components/schemas/EngineAgentMultiagentDisabled"
+              },
+              "advisor": {
+                "$ref": "#/components/schemas/EngineAgentMultiagentDisabled"
+              }
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "EngineSessionPredefinedAgent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "id",
+          "version",
+          "name",
+          "description",
+          "model",
+          "system",
+          "tools",
+          "mcp_servers"
+        ],
+        "description": "The listed Agent's whole definition at its pinned version.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "agent"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "$ref": "#/components/schemas/EngineAgentModelConfig"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EngineAgentTool"
+            }
+          },
+          "mcp_servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EngineAgentMCPServer"
+            }
           }
         }
       },
@@ -22510,14 +23044,6 @@
             "description": "Seconds."
           }
         }
-      },
-      "SessionApprovalMode": {
-        "type": "string",
-        "enum": [
-          "full_access",
-          "ask_for_approval",
-          "approve_for_me"
-        ]
       },
       "SessionComputer": {
         "type": "object",

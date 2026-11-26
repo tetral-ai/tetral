@@ -151,14 +151,14 @@ func TestPostgreSQLSessionStoreUpdateRejectsProjectedRunningRuntimeStatus(t *tes
 
 	title := "renamed while running"
 	metadataValue := "infra"
-	approvalMode := session.ApprovalModeFullAccess
+	runtimeConfig := session.RuntimeAgentConfig{Tools: []json.RawMessage{json.RawMessage(`{"type":"tetral_agent_toolset"}`)}}
 	for _, test := range []struct {
 		name   string
 		update session.UpdateSession
 	}{
 		{name: "title", update: session.UpdateSession{Title: &title, UpdatedAt: now.Add(time.Minute)}},
 		{name: "metadata", update: session.UpdateSession{MetadataPatch: map[string]*string{"team": &metadataValue}, UpdatedAt: now.Add(time.Minute)}},
-		{name: "runtime_config", update: session.UpdateSession{ApprovalMode: &approvalMode, UpdatedAt: now.Add(time.Minute)}},
+		{name: "runtime_config", update: session.UpdateSession{RuntimeAgentConfig: &runtimeConfig, UpdatedAt: now.Add(time.Minute)}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {

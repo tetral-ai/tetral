@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/storage"
@@ -93,15 +93,16 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 	if err != nil {
 		return nil, err
 	}
-	if _, err := agent.TetralToolsetFamily(resolvedAgent.Tools); err != nil {
-		return nil, &ValidationError{Message: "agent must declare exactly one tetral_agent_toolset entry; update the agent"}
+	models, err := s.sessionModels(ctx, ws, resolvedAgent)
+	if err != nil {
+		return nil, err
 	}
 	if len(request.VaultIDs) > 0 {
 		if err := s.vaults.ValidateVaultReferences(ctx, ws, request.VaultIDs); err != nil {
 			return nil, err
 		}
 	}
-	createProviderSelector, err := validateProviderSelectorsForAgent(resolvedAgent, request.Providers, request.VaultIDs)
+	providerSelectors, err := validateProviderSelectors(models, request.Providers, request.VaultIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +120,6 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 		Metadata:         cloneMetadata(request.Metadata),
 		Status:           StatusIdle,
 		ConfigGeneration: 1,
-		ApprovalMode:     ApprovalMode(resolvedAgent.ApprovalMode),
 		RuntimeAgentConfig: cloneRuntimeAgentConfigPointer(&RuntimeAgentConfig{
 			Tools:      cloneRawMessages([]json.RawMessage(resolvedAgent.Tools)),
 			MCPServers: cloneRawMessages([]json.RawMessage(resolvedAgent.MCPServers)),
@@ -158,8 +158,8 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 		}); err != nil {
 			return err
 		}
-		if createProviderSelector != nil {
-			if err := s.upsertSessionProviderAuth(ctx, tx, sessionID, request.VaultIDs, *createProviderSelector, now); err != nil {
+		for _, selector := range providerSelectors {
+			if err := s.insertSessionProviderAuth(ctx, tx, sessionID, request.VaultIDs, selector, now); err != nil {
 				return err
 			}
 		}
@@ -231,7 +231,7 @@ func (s *Service) GetThread(ctx context.Context, ws workspace.ID, sessionID stri
 	if err != nil {
 		return nil, err
 	}
-	return assembleThreadResponse(thread, agentSnapshot, sess.RuntimeAgentConfig, sess.ApprovalMode)
+	return assembleThreadResponse(thread, agentSnapshot, sess.RuntimeAgentConfig)
 }
 
 func (s *Service) ArchiveThread(ctx context.Context, ws workspace.ID, sessionID string, threadID string) (*ThreadResponse, error) {
@@ -247,7 +247,7 @@ func (s *Service) ArchiveThread(ctx context.Context, ws workspace.ID, sessionID 
 	if err != nil {
 		return nil, err
 	}
-	return assembleThreadResponse(thread, agentSnapshot, sess.RuntimeAgentConfig, sess.ApprovalMode)
+	return assembleThreadResponse(thread, agentSnapshot, sess.RuntimeAgentConfig)
 }
 
 func (s *Service) Update(ctx context.Context, ws workspace.ID, sessionID string, request UpdateRequest) (*Response, error) {
@@ -264,11 +264,6 @@ func (s *Service) Update(ctx context.Context, ws workspace.ID, sessionID string,
 		if err := validateMetadataPatch(metadataBase, request.MetadataPatch); err != nil {
 			return err
 		}
-		if request.ApprovalMode != nil {
-			if err := validateSessionApprovalMode(*request.ApprovalMode); err != nil {
-				return err
-			}
-		}
 		runtimeAgentConfig, err := s.resolveRuntimeAgentConfigPatch(ctx, ws, current, request)
 		if err != nil {
 			return err
@@ -282,14 +277,13 @@ func (s *Service) Update(ctx context.Context, ws workspace.ID, sessionID string,
 			TitlePresent:       request.TitlePresent,
 			MetadataPatch:      request.MetadataPatch,
 			MetadataPresent:    request.MetadataPresent,
-			ApprovalMode:       request.ApprovalMode,
 			RuntimeAgentConfig: runtimeAgentConfig,
 			UpdatedAt:          s.clock().UTC(),
 		})
 		return err
 	}
 	var err error
-	if request.ToolsPatch != nil || request.MCPServersPatch != nil || request.ApprovalMode != nil {
+	if request.ToolsPatch != nil || request.MCPServersPatch != nil {
 		err = s.store.WithRuntimeMutationTx(ctx, ws, sessionID, update)
 	} else {
 		err = s.store.WithWorkspaceTx(ctx, ws, update)
@@ -313,9 +307,6 @@ func updateRequestChangesSession(current *Session, request UpdateRequest, runtim
 		} else if current.Title == nil || *current.Title != *request.Title {
 			return true
 		}
-	}
-	if request.ApprovalMode != nil && current.ApprovalMode != *request.ApprovalMode {
-		return true
 	}
 	metadataPresent := request.MetadataPresent || request.MetadataPatch != nil
 	if metadataPresent && request.MetadataPatch == nil && len(current.Metadata) > 0 {
@@ -345,10 +336,6 @@ func (s *Service) resolveRuntimeAgentConfigPatch(ctx context.Context, ws workspa
 		return nil, err
 	}
 	base := effectiveRuntimeAgentConfig(agentSnapshot, current.RuntimeAgentConfig)
-	pinnedFamily, err := agent.TetralToolsetFamily(agent.RawArray(base.Tools))
-	if err != nil {
-		return nil, err
-	}
 	next := normalizeRuntimeAgentConfig(base)
 	if request.ToolsPatch != nil {
 		next.Tools = cloneRawMessages([]json.RawMessage(*request.ToolsPatch))
@@ -356,33 +343,13 @@ func (s *Service) resolveRuntimeAgentConfigPatch(ctx context.Context, ws workspa
 	if request.MCPServersPatch != nil {
 		next.MCPServers = cloneRawMessages([]json.RawMessage(*request.MCPServersPatch))
 	}
-	configForValidation := agentSnapshot.Normalize()
-	configForValidation.Tools = cloneRawArray(agent.RawArray(next.Tools))
-	configForValidation.MCPServers = cloneRawArray(agent.RawArray(next.MCPServers))
-	canonical, err := agent.ValidateAndCanonicalizeConfig(configForValidation)
+	tools, servers, err := agent.ValidateToolConfiguration(agent.RawArray(next.Tools), agent.RawArray(next.MCPServers))
 	if err != nil {
-		return nil, err
-	}
-	requestedFamily, err := agent.TetralToolsetFamily(canonical.Tools)
-	if err != nil {
-		return nil, err
-	}
-	if requestedFamily != pinnedFamily {
-		familyIndex := 0
-		for index, raw := range canonical.Tools {
-			var entry struct {
-				Type string `json:"type"`
-			}
-			if json.Unmarshal(raw, &entry) == nil && entry.Type == "tetral_agent_toolset" {
-				familyIndex = index
-				break
-			}
-		}
-		return nil, &ValidationError{Message: fmt.Sprintf("tools[%d].family must match the session's pinned family", familyIndex)}
+		return nil, &ValidationError{Message: "agent." + err.Error()}
 	}
 	canonicalRuntimeConfig := normalizeRuntimeAgentConfig(RuntimeAgentConfig{
-		Tools:      cloneRawMessages([]json.RawMessage(canonical.Tools)),
-		MCPServers: cloneRawMessages([]json.RawMessage(canonical.MCPServers)),
+		Tools:      cloneRawMessages([]json.RawMessage(tools)),
+		MCPServers: cloneRawMessages([]json.RawMessage(servers)),
 	})
 	if runtimeAgentConfigEqual(base, canonicalRuntimeConfig) {
 		return nil, nil
@@ -425,36 +392,66 @@ func overlayAgentRuntimeConfig(snapshot *agent.Agent, override *RuntimeAgentConf
 	return &overlaid
 }
 
-func validateProviderSelectorsForAgent(agentSnapshot *agent.Agent, providers ProviderSelectors, vaultIDs []string) (*ProviderCredentialSelectorForAdmission, error) {
-	if len(providers) == 0 {
-		return nil, nil
+type sessionModel struct {
+	ID       string
+	Provider string
+}
+
+func (s *Service) sessionModels(ctx context.Context, ws workspace.ID, resolved *agent.Agent) ([]sessionModel, error) {
+	modelIDs := []string{resolved.Model}
+	if resolved.Multiagent != nil && resolved.Multiagent.Subagents != nil {
+		for _, listed := range resolved.Multiagent.Subagents.PredefinedAgents {
+			if listed.Self {
+				continue
+			}
+			version, err := s.agents.GetVersion(ctx, ws, listed.ID, listed.Version)
+			if err != nil {
+				return nil, err
+			}
+			modelIDs = append(modelIDs, version.Model)
+		}
 	}
-	if len(providers) != 1 {
-		return nil, &ValidationError{Message: "providers must contain exactly one provider"}
+	models := make([]sessionModel, 0, len(modelIDs))
+	for _, modelID := range modelIDs {
+		if !agent.IsSupportedModel(modelID) {
+			return nil, &ValidationError{Message: agent.UnsupportedModelMessage()}
+		}
+		models = append(models, sessionModel{ID: modelID, Provider: agent.ModelProvider(modelID)})
 	}
-	if len(vaultIDs) == 0 {
+	return models, nil
+}
+
+func validateProviderSelectors(models []sessionModel, providers ProviderSelectors, vaultIDs []string) ([]ProviderCredentialSelectorForAdmission, error) {
+	if len(providers) > 0 && len(vaultIDs) == 0 {
 		return nil, &ValidationError{Message: "providers requires at least one vault_id"}
 	}
-	providerID, err := providerIDFromAgentModel(agentSnapshot)
-	if err != nil {
-		return nil, err
+	used := map[string]struct{}{}
+	for _, model := range models {
+		used[model.Provider] = struct{}{}
 	}
-	for selectorProviderID, selector := range providers {
-		if selectorProviderID == "" {
-			return nil, &ValidationError{Message: "providers provider_id is required"}
+	providerIDs := make([]string, 0, len(providers))
+	for providerID := range providers {
+		providerIDs = append(providerIDs, providerID)
+	}
+	slices.Sort(providerIDs)
+	selectors := make([]ProviderCredentialSelectorForAdmission, 0, len(providerIDs))
+	for _, providerID := range providerIDs {
+		if _, ok := used[providerID]; !ok {
+			return nil, &ValidationError{Message: fmt.Sprintf("providers.%s: the Session uses no model of provider %s", providerID, providerID)}
 		}
-		if selectorProviderID != providerID {
-			return nil, &ValidationError{Message: "providers provider_id must match the agent model provider"}
-		}
+		selector := providers[providerID]
 		if selector.CredentialID == "" {
-			return nil, &ValidationError{Message: "providers credential_id is required"}
+			return nil, &ValidationError{Message: fmt.Sprintf("providers.%s.credential_id is required", providerID)}
 		}
-		return &ProviderCredentialSelectorForAdmission{
-			ProviderID:   selectorProviderID,
-			CredentialID: selector.CredentialID,
-		}, nil
+		selectors = append(selectors, ProviderCredentialSelectorForAdmission{ProviderID: providerID, CredentialID: selector.CredentialID})
 	}
-	return nil, nil
+	for _, model := range models {
+		if _, ok := providers[model.Provider]; ok || agent.IsPlatformHostedProvider(model.Provider) {
+			continue
+		}
+		return nil, &ValidationError{Message: fmt.Sprintf("model %s needs a credential of provider %s: name one in providers", model.ID, model.Provider)}
+	}
+	return selectors, nil
 }
 
 type ProviderCredentialSelectorForAdmission struct {
@@ -462,18 +459,7 @@ type ProviderCredentialSelectorForAdmission struct {
 	CredentialID string
 }
 
-func providerIDFromAgentModel(agentSnapshot *agent.Agent) (string, error) {
-	if agentSnapshot == nil {
-		return "", &ValidationError{Message: "agent is required"}
-	}
-	providerID, _, ok := strings.Cut(agentSnapshot.Model, "/")
-	if !ok || providerID == "" {
-		return "", &ValidationError{Message: "agent model must include a provider"}
-	}
-	return providerID, nil
-}
-
-func (s *Service) upsertSessionProviderAuth(ctx context.Context, tx Transaction, sessionID string, boundVaultIDs []string, selector ProviderCredentialSelectorForAdmission, now time.Time) error {
+func (s *Service) insertSessionProviderAuth(ctx context.Context, tx Transaction, sessionID string, boundVaultIDs []string, selector ProviderCredentialSelectorForAdmission, now time.Time) error {
 	credential, err := tx.GetProviderCredentialForAdmission(ctx, selector.CredentialID, boundVaultIDs)
 	if err != nil {
 		return err
@@ -493,7 +479,7 @@ func (s *Service) upsertSessionProviderAuth(ctx context.Context, tx Transaction,
 	if !stringSliceContains(boundVaultIDs, credential.VaultID) {
 		return providerCredentialInaccessibleError()
 	}
-	return tx.UpsertSessionProviderAuth(ctx, SessionProviderAuthAdmission{
+	return tx.InsertSessionProviderAuth(ctx, SessionProviderAuthAdmission{
 		SessionID:    sessionID,
 		ProviderID:   selector.ProviderID,
 		VaultID:      credential.VaultID,
@@ -680,8 +666,13 @@ func (s *Service) assemble(ctx context.Context, ws workspace.ID, stored *Session
 	if err != nil {
 		return nil, err
 	}
+	multiagent, err := resolvedAgent.MultiagentResponse(func(listed agent.PredefinedAgent) (any, error) {
+		return s.predefinedAgentDefinition(ctx, ws, listed)
+	})
+	if err != nil {
+		return nil, err
+	}
 	resolvedAgent = overlayAgentRuntimeConfig(resolvedAgent, stored.RuntimeAgentConfig)
-	resolvedAgent.ApprovalMode = agent.ApprovalMode(stored.ApprovalMode)
 	providers, err := s.store.ListSessionProviderAuth(ctx, ws, stored.ID)
 	if err != nil {
 		return nil, err
@@ -696,7 +687,7 @@ func (s *Service) assemble(ctx context.Context, ws workspace.ID, stored *Session
 		Title:              stored.Title,
 		Status:             stored.Status,
 		ArchivedAt:         stored.ArchivedAt,
-		Agent:              sessionAgentResponse(resolvedAgent),
+		Agent:              sessionAgentResponse(resolvedAgent, multiagent),
 		EnvironmentID:      sessionEnvironmentID(stored.Computers),
 		Computers:          computerObjects(stored.Computers),
 		Drives:             driveBindings(stored.Drives),
@@ -734,23 +725,44 @@ func nonNegativeSeconds(duration time.Duration) float64 {
 	return duration.Seconds()
 }
 
-func sessionAgentResponse(snapshot *agent.Agent) *SessionAgentResponse {
+func sessionAgentResponse(snapshot *agent.Agent, multiagent json.RawMessage) *SessionAgentResponse {
 	if snapshot == nil {
 		return nil
 	}
 	return &SessionAgentResponse{
-		ID:           snapshot.ID,
-		Type:         snapshot.Type,
-		Version:      snapshot.Version,
-		Name:         snapshot.Name,
-		Model:        agent.ModelConfig{ID: snapshot.Model},
-		ApprovalMode: snapshot.ApprovalMode,
-		System:       cloneStringPointer(snapshot.System),
-		Description:  cloneStringPointer(snapshot.Description),
-		Tools:        cloneRawArray(snapshot.Tools),
-		MCPServers:   cloneRawArray(snapshot.MCPServers),
-		Multiagent:   nil,
+		ID:          snapshot.ID,
+		Type:        snapshot.Type,
+		Version:     snapshot.Version,
+		Name:        snapshot.Name,
+		Model:       agent.ModelConfig{ID: snapshot.Model},
+		System:      cloneStringPointer(snapshot.System),
+		Description: cloneStringPointer(snapshot.Description),
+		Tools:       cloneRawArray(snapshot.Tools),
+		MCPServers:  cloneRawArray(snapshot.MCPServers),
+		Multiagent:  multiagent,
 	}
+}
+
+func (s *Service) predefinedAgentDefinition(ctx context.Context, ws workspace.ID, listed agent.PredefinedAgent) (PredefinedAgentDefinition, error) {
+	version, err := s.agents.GetVersion(ctx, ws, listed.ID, listed.Version)
+	if err != nil {
+		return PredefinedAgentDefinition{}, err
+	}
+	tools, err := agent.ProjectToolsetsForResponse(version.Tools)
+	if err != nil {
+		return PredefinedAgentDefinition{}, err
+	}
+	return PredefinedAgentDefinition{
+		Type:        "agent",
+		ID:          version.ID,
+		Version:     version.Version,
+		Name:        version.Name,
+		Description: cloneStringPointer(version.Description),
+		Model:       agent.ModelConfig{ID: version.Model},
+		System:      cloneStringPointer(version.System),
+		Tools:       tools,
+		MCPServers:  cloneRawArray(version.MCPServers),
+	}, nil
 }
 
 func (s *Service) assembleThreads(ctx context.Context, ws workspace.ID, sessionID string, threads []*Thread) ([]*ThreadResponse, error) {
@@ -767,7 +779,7 @@ func (s *Service) assembleThreads(ctx context.Context, ws workspace.ID, sessionI
 	}
 	responses := make([]*ThreadResponse, 0, len(threads))
 	for _, thread := range threads {
-		response, err := assembleThreadResponse(thread, agentSnapshot, sess.RuntimeAgentConfig, sess.ApprovalMode)
+		response, err := assembleThreadResponse(thread, agentSnapshot, sess.RuntimeAgentConfig)
 		if err != nil {
 			return nil, err
 		}
@@ -776,7 +788,7 @@ func (s *Service) assembleThreads(ctx context.Context, ws workspace.ID, sessionI
 	return responses, nil
 }
 
-func assembleThreadResponse(thread *Thread, agentSnapshot *agent.Agent, runtimeAgentConfig *RuntimeAgentConfig, approvalMode ApprovalMode) (*ThreadResponse, error) {
+func assembleThreadResponse(thread *Thread, agentSnapshot *agent.Agent, runtimeAgentConfig *RuntimeAgentConfig) (*ThreadResponse, error) {
 	status, err := publicThreadStatus(thread.Status)
 	if err != nil {
 		return nil, err
@@ -786,7 +798,7 @@ func assembleThreadResponse(thread *Thread, agentSnapshot *agent.Agent, runtimeA
 		Type:           "session_thread",
 		SessionID:      thread.SessionID,
 		ParentThreadID: cloneStringPointer(thread.ParentThreadID),
-		Agent:          threadAgentResponse(agentSnapshot, runtimeAgentConfig, approvalMode),
+		Agent:          threadAgentResponse(agentSnapshot, runtimeAgentConfig),
 		Status:         status,
 		Usage: ThreadUsage{
 			InputTokens:          thread.Usage.InputTokens,
@@ -800,20 +812,19 @@ func assembleThreadResponse(thread *Thread, agentSnapshot *agent.Agent, runtimeA
 	}, nil
 }
 
-func threadAgentResponse(agentSnapshot *agent.Agent, runtimeAgentConfig *RuntimeAgentConfig, approvalMode ApprovalMode) ThreadAgentResponse {
+func threadAgentResponse(agentSnapshot *agent.Agent, runtimeAgentConfig *RuntimeAgentConfig) ThreadAgentResponse {
 	model := ThreadAgentModelConfig{ID: agentSnapshot.Model}
 	effectiveConfig := effectiveRuntimeAgentConfig(agentSnapshot, runtimeAgentConfig)
 	return ThreadAgentResponse{
-		ID:           agentSnapshot.ID,
-		Type:         "agent",
-		Version:      agentSnapshot.Version,
-		Name:         agentSnapshot.Name,
-		Model:        model,
-		ApprovalMode: agent.ApprovalMode(approvalMode),
-		System:       cloneStringPointer(agentSnapshot.System),
-		Description:  cloneStringPointer(agentSnapshot.Description),
-		Tools:        cloneRawArray(agent.RawArray(effectiveConfig.Tools)),
-		MCPServers:   cloneRawArray(agent.RawArray(effectiveConfig.MCPServers)),
+		ID:          agentSnapshot.ID,
+		Type:        "agent",
+		Version:     agentSnapshot.Version,
+		Name:        agentSnapshot.Name,
+		Model:       model,
+		System:      cloneStringPointer(agentSnapshot.System),
+		Description: cloneStringPointer(agentSnapshot.Description),
+		Tools:       cloneRawArray(agent.RawArray(effectiveConfig.Tools)),
+		MCPServers:  cloneRawArray(agent.RawArray(effectiveConfig.MCPServers)),
 	}
 }
 

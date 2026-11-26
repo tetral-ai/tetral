@@ -40,7 +40,7 @@ func TestRuntimeConfigRebuildsPreserveDataBytesWithinCommandFuses(t *testing.T) 
 		}
 		body, err := json.Marshal(map[string]any{
 			"tools": []any{
-				map[string]any{"type": "tetral_agent_toolset", "family": "claude"},
+				map[string]any{"type": "tetral_agent_toolset"},
 				map[string]any{"type": "mcp_toolset", "mcp_server_name": "github", "configs": configs},
 			},
 			"mcp_servers": []any{map[string]any{"type": "url", "name": "github", "url": "https://api.githubcopilot.com/mcp/"}},

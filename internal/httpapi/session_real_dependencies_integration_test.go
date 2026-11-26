@@ -24,9 +24,10 @@ import (
 )
 
 type sessionRealDependenciesIntegrationEnv struct {
-	router http.Handler
-	admin  *sql.DB
-	vaults *vault.Service
+	router    http.Handler
+	admin     *sql.DB
+	runtimeDB *sql.DB
+	vaults    *vault.Service
 
 	agentID               string
 	archivedAgentID       string
@@ -42,6 +43,11 @@ type sessionRealDependenciesIntegrationEnv struct {
 }
 
 func newSessionRealDependenciesIntegrationEnv(t *testing.T) *sessionRealDependenciesIntegrationEnv {
+	t.Helper()
+	return newSessionRealDependenciesIntegrationEnvWithEncryptor(t, sessionRealDependenciesVaultEncryptor{})
+}
+
+func newSessionRealDependenciesIntegrationEnvWithEncryptor(t *testing.T, encryptor vault.CredentialEncryptor) *sessionRealDependenciesIntegrationEnv {
 	t.Helper()
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
@@ -59,7 +65,7 @@ func newSessionRealDependenciesIntegrationEnv(t *testing.T) *sessionRealDependen
 	))
 	vaultService := vault.NewService(
 		vault.NewPostgreSQLVaultStore(runtimeClient),
-		vault.NewPostgreSQLCredentialStore(runtimeClient, sessionRealDependenciesVaultEncryptor{}),
+		vault.NewPostgreSQLCredentialStore(runtimeClient, encryptor),
 	)
 	sessionStore := session.NewPostgreSQLSessionStore(
 		runtimeClient,
@@ -69,11 +75,11 @@ func newSessionRealDependenciesIntegrationEnv(t *testing.T) *sessionRealDependen
 		agentService,
 		vaultService,
 		sessionStore,
-		sessionRealDependenciesVaultEncryptor{},
+		encryptor,
 		session.WithClock(func() time.Time { return time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC) }),
 	)
 
-	env := &sessionRealDependenciesIntegrationEnv{admin: adminDB, vaults: vaultService}
+	env := &sessionRealDependenciesIntegrationEnv{admin: adminDB, runtimeDB: runtimeDB, vaults: vaultService}
 	env.agentID = createSessionRealDependenciesAgent(t, agentService, workspace.DefaultID, "Real Session Agent")
 	env.archivedAgentID = createSessionRealDependenciesAgent(t, agentService, workspace.DefaultID, "Archived Real Session Agent")
 	archiveSessionRealDependenciesAgent(t, agentService, workspace.DefaultID, env.archivedAgentID)
@@ -93,7 +99,7 @@ func newSessionRealDependenciesIntegrationEnv(t *testing.T) *sessionRealDependen
 		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_session_real_dependencies"), nil //nolint:gosec // G101: synthetic test API key id
 	})
 	env.router = newRouter(t, httpapi.NewSessionHandler(sessionService), httpapi.WithAuthenticator(authenticator),
-		httpapi.WithVaultHandler(httpapi.NewVaultHandler(vaultService)))
+		httpapi.WithVaultHandler(httpapi.NewVaultHandler(vaultService)), httpapi.WithAgentHandler(httpapi.NewAgentHandler(agentService)))
 	return env
 }
 
@@ -117,7 +123,7 @@ func TestSessionRealDependenciesIntegrationCreatesThroughPublicRoute(t *testing.
 	}
 }
 
-func TestSessionHTTPCompatibilityPinsToolFamilyAndRejectsPreLawAgent(t *testing.T) {
+func TestSessionHTTPCompatibilityValidatesTheResultingCopyAndAdmitsAnAgentWithoutAToolset(t *testing.T) {
 	env := newSessionRealDependenciesIntegrationEnv(t)
 	createdRecorder := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
 		"agent":{"type":"agent","id":"`+env.agentID+`","version":1},
@@ -128,36 +134,25 @@ func TestSessionHTTPCompatibilityPinsToolFamilyAndRejectsPreLawAgent(t *testing.
 	var created sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, createdRecorder, &created)
 
-	for _, tc := range []struct {
-		name  string
-		tools string
-		want  string
-	}{
-		{name: "missing", tools: `[]`, want: "tools must contain exactly one tetral_agent_toolset entry"},
-		{name: "changed", tools: `[{"type":"tetral_agent_toolset","family":"gpt"}]`, want: "tools[0].family must match the session's pinned family"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			recorder := env.outside().request(http.MethodPost, "/v1/sessions/"+created.ID+"?beta=true", `{"agent":{"tools":`+tc.tools+`}}`)
-			assertHTTPStatus(t, recorder, http.StatusBadRequest)
-			if !strings.Contains(recorder.Body.String(), tc.want) {
-				t.Fatalf("body = %s; want %q", recorder.Body.String(), tc.want)
-			}
-		})
+	recorder := env.outside().request(http.MethodPost, "/v1/sessions/"+created.ID+"?beta=true", `{"agent":{"tools":[{"type":"tetral_agent_toolset"},{"type":"tetral_agent_toolset"}]}}`)
+	assertHTTPStatus(t, recorder, http.StatusBadRequest)
+	if want := "agent.tools[1] is a second tetral_agent_toolset entry; at most one is allowed"; !strings.Contains(recorder.Body.String(), want) {
+		t.Fatalf("body = %s; want %q", recorder.Body.String(), want)
 	}
 
 	if _, err := env.admin.ExecContext(context.Background(),
-		`UPDATE agent_versions SET config_json = '{"name":"pre-law","model":"anthropic/claude-opus-5-5","tools":[]}' WHERE agent_id = $1 AND version = 1`,
+		`UPDATE agent_versions SET config_json = '{"name":"no toolset","model":"anthropic/claude-opus-5-5","tools":[]}' WHERE agent_id = $1 AND version = 1`,
 		env.agentID); err != nil {
-		t.Fatalf("seed pre-law agent version: %v", err)
+		t.Fatalf("seed an agent version without a toolset: %v", err)
 	}
-	preLaw := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
+	withoutToolset := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
 		"agent":{"type":"agent","id":"`+env.agentID+`","version":1},
 		"environment_id":"`+env.environmentID+`",
 		"vault_ids":[]
 	}`)
-	assertHTTPStatus(t, preLaw, http.StatusBadRequest)
-	if !strings.Contains(preLaw.Body.String(), "agent must declare exactly one tetral_agent_toolset entry; update the agent") {
-		t.Fatalf("pre-law body = %s; want update-agent message", preLaw.Body.String())
+	assertHTTPStatus(t, withoutToolset, http.StatusOK)
+	if !strings.Contains(withoutToolset.Body.String(), `"tools":[]`) {
+		t.Fatalf("session of an agent without a toolset = %s; want no tools", withoutToolset.Body.String())
 	}
 }
 
@@ -472,7 +467,7 @@ func createSessionRealDependenciesAgent(t *testing.T, service *agent.Service, wo
 		AgentConfig: agent.AgentConfig{
 			Name:  name,
 			Model: "anthropic/claude-opus-5-5",
-			Tools: agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
+			Tools: agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
 		},
 	})
 	if err != nil {

@@ -2954,11 +2954,10 @@ func effectiveRuntimeInputJobTx(ctx context.Context, tx *dbconnect.Tx, job Runti
 
 func runtimeSessionConfigCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, string, error) {
 	var configGeneration int64
-	var approvalMode string
 	var installedToolsJSON string
 	var agentConfigJSON string
 	err := tx.QueryRow(ctx,
-		`SELECT s.config_generation, s.approval_mode, s.installed_tools_json, av.config_json
+		`SELECT s.config_generation, s.installed_tools_json, av.config_json
 		   FROM sessions s
 		   JOIN agent_versions av
 		     ON av.workspace_id = s.workspace_id
@@ -2968,14 +2967,14 @@ func runtimeSessionConfigCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx,
 		  FOR UPDATE OF s`,
 		job.WorkspaceID,
 		job.SessionID,
-	).Scan(&configGeneration, &approvalMode, &installedToolsJSON, &agentConfigJSON)
+	).Scan(&configGeneration, &installedToolsJSON, &agentConfigJSON)
 	if dbconnect.IsNoRows(err) {
 		return "", "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "runtime config durable row is missing", Retryable: false}
 	}
 	if err != nil {
 		return "", "", err
 	}
-	settings, err := runtimeconfig.InterpretSessionSettings(approvalMode, agentConfigJSON, installedToolsJSON)
+	settings, err := runtimeconfig.InterpretSessionSettings(agentConfigJSON, installedToolsJSON)
 	if err != nil {
 		return "", "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "runtime config durable row is invalid", Retryable: false}
 	}
@@ -2983,7 +2982,6 @@ func runtimeSessionConfigCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx,
 		"workspace_id":      job.WorkspaceID,
 		"session_id":        job.SessionID,
 		"config_generation": configGeneration,
-		"approval_mode":     approvalMode,
 		"system":            settings.System,
 		"tool_policy":       settings.ToolPolicy,
 	})

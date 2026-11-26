@@ -148,7 +148,7 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 	report.EnvironmentID, _ = here.object(t, http.MethodPost, "/v1/environments?beta=true", map[string]any{"name": "replica-public-environment",
 		"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}})["id"].(string)
 	report.AgentID, _ = here.object(t, http.MethodPost, "/v1/agents?beta=true", map[string]any{"name": "replica-public-agent", "model": "anthropic/claude-opus-5-5",
-		"approval_mode": "ask_for_approval", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "family": "claude"}}})["id"].(string)
+		"tools": []any{map[string]any{"type": "tetral_agent_toolset"}}})["id"].(string)
 	created := here.object(t, http.MethodPost, "/v1/sessions?beta=true", map[string]any{"agent": report.AgentID, "environment_id": report.EnvironmentID, "vault_ids": []string{}})
 	report.SessionID, _ = created["id"].(string)
 	read := there.object(t, http.MethodGet, "/v1/sessions/"+report.SessionID+"?beta=true", nil)
@@ -159,8 +159,9 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 	if !slices.ContainsFunc(listed, func(row any) bool { return row.(map[string]any)["id"] == report.SessionID }) {
 		t.Fatalf("the second replica's list lacks Session %s", report.SessionID)
 	}
-	there.request(t, http.MethodPost, "/v1/sessions/"+report.SessionID+"?beta=true", map[string]any{"agent": map[string]any{"approval_mode": "full_access"}})
-	if agent, _ := here.object(t, http.MethodGet, "/v1/sessions/"+report.SessionID+"?beta=true", nil)["agent"].(map[string]any); agent["approval_mode"] != "full_access" {
+	disabledToolset := []any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"enabled": false}}}
+	there.request(t, http.MethodPost, "/v1/sessions/"+report.SessionID+"?beta=true", map[string]any{"agent": map[string]any{"tools": disabledToolset}})
+	if agent, _ := here.object(t, http.MethodGet, "/v1/sessions/"+report.SessionID+"?beta=true", nil)["agent"].(map[string]any); !replicaToolsetDisabled(agent) {
 		t.Fatalf("the first replica reads agent %v; want the second's update", agent)
 	}
 	sessionPath := "/v1/sessions/" + report.SessionID + "?beta=true"
@@ -253,13 +254,13 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 		}
 	}
 	for _, edge := range edges[:2] {
-		code, raw := request(edge.URL, "POST", sessionPath, otherKey.APIKey, `{"agent":{"approval_mode":"ask_for_approval"}}`, nil)
+		code, raw := request(edge.URL, "POST", sessionPath, otherKey.APIKey, `{"agent":{"tools":[{"type":"tetral_agent_toolset"}]}}`, nil)
 		if code != 404 || bytes.Contains(raw, []byte(report.SessionID)) {
 			t.Fatalf("cross-workspace write=%d %s", code, raw)
 		}
 	}
 	code, raw := request(edges[0].URL, "GET", sessionPath, standard, "", nil)
-	if code != 200 || !bytes.Contains(raw, []byte(`"approval_mode":"full_access"`)) {
+	if code != 200 || !bytes.Contains(raw, []byte(`"default_config":{"enabled":false`)) {
 		t.Fatalf("wrong workspace changed owner state: %d %s", code, raw)
 	}
 	eventPath := "/v1/sessions/" + report.SessionID + "/events?beta=true"
@@ -462,4 +463,14 @@ func (b *replicaBootstrapBarrier) TraceQueryEnd(_ context.Context, _ *pgx.Conn, 
 	if errors.As(data.Err, &pgErr) {
 		b.t.Logf("bootstrap database error code=%s constraint=%s", pgErr.Code, pgErr.ConstraintName)
 	}
+}
+
+func replicaToolsetDisabled(agent map[string]any) bool {
+	tools, _ := agent["tools"].([]any)
+	if len(tools) != 1 {
+		return false
+	}
+	toolset, _ := tools[0].(map[string]any)
+	defaults, _ := toolset["default_config"].(map[string]any)
+	return defaults["enabled"] == false
 }

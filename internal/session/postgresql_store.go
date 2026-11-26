@@ -359,11 +359,6 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	if sess.ConfigGeneration <= 0 {
 		sess.ConfigGeneration = 1
 	}
-	approvalMode, err := normalizeApprovalMode(sess.ApprovalMode)
-	if err != nil {
-		return err
-	}
-	sess.ApprovalMode = approvalMode
 	metadataJSON, err := json.Marshal(nonNilMetadata(sess.Metadata))
 	if err != nil {
 		return err
@@ -386,8 +381,8 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	if _, err := t.tx.Exec(ctx,
 		`INSERT INTO sessions (
 			workspace_id, id, type, title, metadata_json, status, lifecycle_state, archived_at,
-			config_generation, approval_mode, installed_tools_json, agent_id, agent_version_id, agent_version, vault_ids_json, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+			config_generation, installed_tools_json, agent_id, agent_version_id, agent_version, vault_ids_json, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
 		string(t.workspaceID),
 		sess.ID,
 		sess.Type,
@@ -397,7 +392,6 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 		string(sess.LifecycleState),
 		sess.ArchivedAt,
 		sess.ConfigGeneration,
-		string(sess.ApprovalMode),
 		runtimeAgentConfigJSON,
 		sess.AgentID,
 		sess.AgentVersionID,
@@ -732,19 +726,8 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 	if err := t.rejectRuntimeConfigUpdateRaces(ctx, sessionID); err != nil {
 		return nil, err
 	}
-	approvalMode := current.ApprovalMode
 	runtimeAgentConfig := cloneRuntimeAgentConfigPointer(current.RuntimeAgentConfig)
 	runtimeConfigChanged := false
-	if update.ApprovalMode != nil {
-		nextApprovalMode, err := normalizeApprovalMode(*update.ApprovalMode)
-		if err != nil {
-			return nil, err
-		}
-		if nextApprovalMode != current.ApprovalMode {
-			approvalMode = nextApprovalMode
-			runtimeConfigChanged = true
-		}
-	}
 	if update.RuntimeAgentConfig != nil {
 		nextRuntimeAgentConfig := normalizeRuntimeAgentConfig(*update.RuntimeAgentConfig)
 		if runtimeAgentConfig == nil || !runtimeAgentConfigEqual(*runtimeAgentConfig, nextRuntimeAgentConfig) {
@@ -796,14 +779,12 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 		`UPDATE sessions
 		    SET title = $1,
 		        metadata_json = $2,
-		        approval_mode = $3,
-		        config_generation = $4,
-		        installed_tools_json = COALESCE($5, installed_tools_json),
-		        updated_at = $6
-		  WHERE workspace_id = $7 AND id = $8`,
+		        config_generation = $3,
+		        installed_tools_json = COALESCE($4, installed_tools_json),
+		        updated_at = $5
+		  WHERE workspace_id = $6 AND id = $7`,
 		nullablePointerString(title),
 		string(metadataJSON),
-		string(approvalMode),
 		nextConfigGeneration,
 		installedToolsJSON,
 		updatedAt,
@@ -926,7 +907,7 @@ func (t *postgresqlTransaction) enqueueRuntimeConfigUpdate(ctx context.Context, 
 	return err
 }
 
-func (t *postgresqlTransaction) UpsertSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error {
+func (t *postgresqlTransaction) InsertSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error {
 	if selector.SessionID == "" {
 		return &ValidationError{Message: "session_id is required"}
 	}
@@ -946,32 +927,10 @@ func (t *postgresqlTransaction) UpsertSessionProviderAuth(ctx context.Context, s
 	if updatedAt.IsZero() {
 		updatedAt = storage.Now()
 	}
-	if _, err := t.tx.Exec(ctx,
-		`UPDATE session_provider_auth
-		    SET deleted_at = COALESCE(deleted_at, $1),
-		        updated_at = $1
-		  WHERE workspace_id = $2
-		    AND session_id = $3
-		    AND provider_id <> $4
-		    AND deleted_at IS NULL`,
-		updatedAt,
-		string(t.workspaceID),
-		selector.SessionID,
-		selector.ProviderID,
-	); err != nil {
-		return err
-	}
 	_, err := t.tx.Exec(ctx,
 		`INSERT INTO session_provider_auth (
 			workspace_id, session_id, provider_id, vault_id, credential_id, access_mode, created_at, updated_at, deleted_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, NULL)
-		ON CONFLICT (workspace_id, session_id, provider_id)
-		DO UPDATE SET
-			vault_id = EXCLUDED.vault_id,
-			credential_id = EXCLUDED.credential_id,
-			access_mode = EXCLUDED.access_mode,
-			updated_at = EXCLUDED.updated_at,
-			deleted_at = NULL`,
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, NULL)`,
 		string(t.workspaceID),
 		selector.SessionID,
 		selector.ProviderID,
@@ -1986,7 +1945,7 @@ func sessionSelectSQL(alias string) string {
 		ELSE COALESCE(srs.status, %[1]s.status)
 	END AS status,
 	%[1]s.lifecycle_state, %[1]s.archived_at,
-	%[1]s.config_generation, %[1]s.approval_mode, %[1]s.installed_tools_json,
+	%[1]s.config_generation, %[1]s.installed_tools_json,
 	%[1]s.agent_id, %[1]s.agent_version_id, %[1]s.agent_version, %[1]s.vault_ids_json, %[1]s.usage_json,
 	srs.running_since, COALESCE(srs.active_seconds_total, 0), main_thread.closed_at,
 	%[1]s.created_at, %[1]s.updated_at
@@ -2090,7 +2049,6 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 		lifecycleState    string
 		archivedAt        sql.NullTime
 		configGeneration  int64
-		approvalMode      string
 		runtimeConfigJSON string
 		agentID           string
 		agentVersionID    string
@@ -2105,7 +2063,7 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 	)
 	err := scanner.Scan(
 		&workspaceIDValue, &sessionID, &typeValue, &title, &metadataJSON, &status, &lifecycleState, &archivedAt,
-		&configGeneration, &approvalMode, &runtimeConfigJSON,
+		&configGeneration, &runtimeConfigJSON,
 		&agentID, &agentVersionID, &agentVersion, &vaultIDsJSON, &usageJSON,
 		&runningSince, &activeSeconds, &terminatedAt, &createdAt, &updatedAt,
 	)
@@ -2167,10 +2125,6 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 	if err := validateLifecycleState(lifecycleStateValue); err != nil {
 		return nil, err
 	}
-	normalizedApprovalMode, err := normalizeApprovalMode(ApprovalMode(approvalMode))
-	if err != nil {
-		return nil, err
-	}
 	return &Session{
 		ID:                 sessionID,
 		Type:               typeValue,
@@ -2180,7 +2134,6 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 		Status:             statusValue,
 		LifecycleState:     lifecycleStateValue,
 		ConfigGeneration:   configGeneration,
-		ApprovalMode:       normalizedApprovalMode,
 		RuntimeAgentConfig: runtimeAgentConfig,
 		ArchivedAt:         archived,
 		AgentID:            agentID,

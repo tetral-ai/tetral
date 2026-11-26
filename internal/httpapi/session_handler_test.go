@@ -917,27 +917,6 @@ func TestUpdateSessionRejectsProviderSelectorPatch(t *testing.T) {
 	}
 }
 
-func TestUpdateSessionAcceptsApprovalModePatch(t *testing.T) {
-	service := &recordingSessionMutationService{}
-	router := newSessionHTTPTestRouterWithMutationService(service)
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/v1/sessions/sesn_test?beta=true", strings.NewReader(`{"agent":{"approval_mode":"full_access"}}`))
-	request.Header.Set("Content-Type", "application/json")
-	setAuthHeader(request)
-
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200 body=%s", recorder.Code, recorder.Body.String())
-	}
-	if service.updateCalls != 1 {
-		t.Fatalf("Update calls = %d; want 1", service.updateCalls)
-	}
-	if service.updateRequest.ApprovalMode == nil || *service.updateRequest.ApprovalMode != session.ApprovalModeFullAccess {
-		t.Fatalf("ApprovalMode = %#v; want full_access", service.updateRequest.ApprovalMode)
-	}
-}
-
 func TestUpdateSessionAcceptsRuntimeVisibleAgentPatch(t *testing.T) {
 	service := &recordingSessionMutationService{}
 	router := newSessionHTTPTestRouterWithMutationService(service)
@@ -963,11 +942,12 @@ func TestUpdateSessionAcceptsRuntimeVisibleAgentPatch(t *testing.T) {
 	}
 }
 
-func TestUpdateSessionRejectsMalformedApprovalModeBeforeService(t *testing.T) {
+func TestUpdateSessionRefusesApprovalModeBeforeService(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		body string
 	}{
+		{name: "known value", body: `{"agent":{"approval_mode":"full_access"}}`},
 		{name: "null", body: `{"agent":{"approval_mode":null}}`},
 		{name: "number", body: `{"agent":{"approval_mode":42}}`},
 		{name: "unknown", body: `{"agent":{"approval_mode":"always"}}`},
