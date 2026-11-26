@@ -68,9 +68,9 @@ export const MaxProviderContextTextJsonBytes = ContentLimits.MaxProviderContextT
 /** Maximum UTF-8 size of provider-request tool output/error JSON. */
 export const MaxProviderRequestToolOutputJsonBytes = ContentLimits.MaxProviderRequestToolOutputJsonBytes;
 /** Maximum UTF-8 size of one provider-produced tool-call input JSON value. */
-export const MaxProviderToolCallInputJsonBytes = ContentLimits.MaxProviderToolCallInputJsonBytes;
+const MaxProviderToolCallInputJsonBytes = ContentLimits.MaxProviderToolCallInputJsonBytes;
 /** Maximum UTF-8 size of provider-native usage JSON. */
-export const MaxProviderUsageJsonBytes = 16 * 1024;
+const MaxProviderUsageJsonBytes = 16 * 1024;
 /** Maximum UTF-8 size of MCP tool input JSON. */
 export const MaxMcpToolInputJsonBytes = 64 * 1024;
 /** Maximum UTF-8 size of a safe provider error message. */
@@ -92,7 +92,7 @@ export const MaxAttachmentHintBytes = 128;
 // UPDATE-WITH: validateProviderRequest (request.attachments), validAttachmentRejections
 //   (both in this file).
 /** Maximum attachment count on one provider request or attachment-rejections event. */
-export const MaxProviderRequestAttachments = ContentLimits.MaxProviderRequestAttachments;
+const MaxProviderRequestAttachments = ContentLimits.MaxProviderRequestAttachments;
 /** Largest positive Runtime binding generation representable by the protocol validators. */
 export const MaxBindingGeneration = 0xffffffff;
 /** Request-wide stable reasoning budget, including completed parts already handed off. */
@@ -659,7 +659,7 @@ function hasOnlyUnicodeScalarsInJson(value: unknown): boolean {
 	);
 }
 
-export function hasOnlyUnicodeScalars(value: string): boolean {
+function hasOnlyUnicodeScalars(value: string): boolean {
 	for (let index = 0; index < value.length; index += 1) {
 		const code = value.charCodeAt(index);
 		if (code >= 0xd800 && code <= 0xdbff) {

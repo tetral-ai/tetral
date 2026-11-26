@@ -1,13 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
+import ContentLimits from "@tetral/gateway-protocol/src/content-limits.json";
 import {
 	MaxIdBytes,
 	MaxMetadataBytes,
 	MaxProviderContextTextJsonBytes,
-	MaxProviderRequestAttachments,
 	MaxProviderRequestToolOutputJsonBytes,
-	MaxProviderToolCallInputJsonBytes,
-	MaxProviderUsageJsonBytes,
 	MaxSchemaBytes,
 	MaxTextBytes,
 	truncateUtf8Bytes,
@@ -26,6 +24,9 @@ import {
 	SystemSegmentKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { validProviderRequest } from "./fixtures.js";
+
+const { MaxProviderRequestAttachments, MaxProviderToolCallInputJsonBytes } = ContentLimits;
+const MaxProviderUsageJsonBytes = 16 * 1024;
 
 const approvalReviewerOutputSchemaJson = await readFile(
 	new URL(
