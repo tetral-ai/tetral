@@ -48,35 +48,6 @@ func TestStoreGetReturnsNotFoundForMissingWorkspace(t *testing.T) {
 	}
 }
 
-func TestStoreListIDsReturnsEveryWorkspaceInStableOrder(t *testing.T) {
-	_, db := storagetest.NewPostgreSQLDBWithAdmin(t)
-	seedWorkspace(t, db, "ws_list_zeta", "Zeta")
-	seedWorkspace(t, db, "ws_list_alpha", "Alpha")
-	store := workspace.NewStore(db)
-
-	ids, err := store.ListIDs(context.Background())
-	if err != nil {
-		t.Fatalf("ListIDs: %v", err)
-	}
-	alphaIndex := indexWorkspaceID(ids, "ws_list_alpha")
-	zetaIndex := indexWorkspaceID(ids, "ws_list_zeta")
-	if alphaIndex < 0 || zetaIndex < 0 {
-		t.Fatalf("ListIDs = %v; missing seeded workspaces", ids)
-	}
-	if alphaIndex >= zetaIndex {
-		t.Fatalf("ListIDs = %v; want stable ID order", ids)
-	}
-}
-
-func indexWorkspaceID(ids []workspace.ID, want workspace.ID) int {
-	for index, id := range ids {
-		if id == want {
-			return index
-		}
-	}
-	return -1
-}
-
 func seedWorkspace(t *testing.T, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, id workspace.ID, name string) {

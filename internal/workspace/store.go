@@ -41,29 +41,6 @@ func (s *Store) Get(ctx context.Context, id ID) (*Workspace, error) {
 	return &ws, nil
 }
 
-// ListIDs returns every configured workspace in deterministic order. Queue
-// consumers use the catalog only for discovery; each lease and durable access
-// remains scoped to the returned workspace ID.
-func (s *Store) ListIDs(ctx context.Context) ([]ID, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM workspaces ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	ids := make([]ID, 0)
-	for rows.Next() {
-		var id ID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return ids, nil
-}
-
 // NotFoundError is returned by Store.Get when the requested workspace
 // does not exist. Mapped to HTTP 404 by the centralized writeError.
 type NotFoundError struct {
