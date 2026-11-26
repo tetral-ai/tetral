@@ -21,7 +21,7 @@ function component(peer: McpHTTPProtocolFixture, options: Partial<McpSDKClientOp
   const client=new McpSDKClient({
     serverResolver:{async resolve(input){return registeredServer(peer.adapter,input.mcpServerName);}},
     credentialResolver:{async resolve(){return material();},async refresh(){refreshes++; token='token-'+refreshes;onRefresh?.();return material();}},
-    
+
     createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input)),
     ...options,
   });
@@ -167,7 +167,7 @@ for (const mode of ['initialize','tools/list','refresh-ready','refresh-pending',
  const client=new McpSDKClient({
   serverResolver:{async resolve(input){return registeredServer('github',input.mcpServerName);}},
   credentialResolver:{async resolve(){return material();},async refresh(){refreshes++;refreshEntered.resolve();await refreshRelease.promise;return material();}},
-  
+
   // Both token partitions represent the same approved logical endpoint. Only
   // the controlled peer differs so the old response can remain held.
   createTransport:input=>{

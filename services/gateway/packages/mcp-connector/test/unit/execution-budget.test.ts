@@ -47,7 +47,7 @@ function timeoutClient(peer: McpHTTPProtocolFixture, options: Partial<McpSDKClie
  return new McpSDKClient({
   serverResolver:{async resolve(){return registeredServer('github','work-github');}},
   credentialResolver:{async resolve(){return {ok:true,mode:'bearer',token:'fixture',tokenHash:'fixture',vaultId:'v',credentialId:'c'};},async refresh(){throw new Error('Unexpected refresh');}},
-  
+
   createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input)),
   ...options,
  });
