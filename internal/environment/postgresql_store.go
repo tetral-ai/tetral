@@ -291,6 +291,10 @@ func (s *PostgreSQLEnvironmentStore) Delete(ctx context.Context, ws workspace.ID
 			environmentID, string(ws),
 		)
 		if execErr != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(execErr, &pgErr) && pgErr.Code == "23001" && pgErr.ConstraintName == "computers_environment_fk" {
+				return &ValidationError{Message: "environment has session references"}
+			}
 			return execErr
 		}
 		affected, _ := result.RowsAffected()

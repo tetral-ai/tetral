@@ -278,7 +278,8 @@ computers. A release publishes three images: `tetral`, `gateway` and
 Environment is the one its first cloud computer names. An Environment stores
 its packages and networking without any image build, and deleting an
 Environment that any computer names answers `400` with "environment has
-session references". Git Proxy accepts only the computer git tickets that
+session references", which the foreign key `computers_environment_fk` of
+`computers` also enforces. Git Proxy accepts only the computer git tickets that
 computer-hub issues for a cloud computer's Session preparation.
 
 Operator action: leave `sandbox` out of the `tetral-db-prepare` declaration.

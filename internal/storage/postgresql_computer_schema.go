@@ -32,6 +32,7 @@ const createPostgreSQLComputersTable = `CREATE TABLE computers (
  FOREIGN KEY(workspace_id,session_id) REFERENCES sessions(workspace_id,id) ON DELETE CASCADE,
  FOREIGN KEY(workspace_id,instance_id) REFERENCES instances(workspace_id,id),
  FOREIGN KEY(workspace_id,current_instance_id) REFERENCES instances(workspace_id,id),
+ CONSTRAINT computers_environment_fk FOREIGN KEY(workspace_id,environment_id) REFERENCES environments(workspace_id,id) ON DELETE RESTRICT,
  CHECK((kind='cloud')=(environment_id IS NOT NULL)),
  CHECK((kind='user')=(instance_id IS NOT NULL)),
  CHECK(kind='cloud' OR current_instance_id=instance_id),

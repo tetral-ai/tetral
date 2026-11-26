@@ -415,6 +415,13 @@ func (e *repositoryTokenTestEnv) seedSession(t *testing.T, sessionID string) {
 		t.Fatalf("seed agent version: %v", err)
 	}
 	if _, err := e.admin.ExecContext(ctx,
+		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at)
+		 VALUES ($1, 'env_' || $2, 'env_' || $2, '{}', $3, $3)`,
+		string(workspace.DefaultID), sessionID, now,
+	); err != nil {
+		t.Fatalf("seed environment: %v", err)
+	}
+	if _, err := e.admin.ExecContext(ctx,
 		`INSERT INTO sessions (
 			workspace_id, id, type, metadata_json, status, lifecycle_state,
 			agent_id, agent_version, vault_ids_json,

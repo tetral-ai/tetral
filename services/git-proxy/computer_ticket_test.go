@@ -35,7 +35,7 @@ func TestComputerTicketsReachOnlyTheirComputersRepositories(t *testing.T) {
 	env.seedRepository(t, "sesn_ticket_a", "rsrc_other", "https://github.com/acme/app", tokenPointer("token-other"))
 	for _, statement := range []string{
 		`INSERT INTO computers (workspace_id,session_id,id,kind,environment_id,working_directory,networking,drive_exclude,association_state,execution_state)
-			VALUES ($1,'sesn_ticket_a','comp_other','cloud','env_other','/workspace','{"type":"unrestricted"}','[]','attached','waiting')`,
+			VALUES ($1,'sesn_ticket_a','comp_other','cloud','env_sesn_ticket_a','/workspace','{"type":"unrestricted"}','[]','attached','waiting')`,
 		`UPDATE session_github_repository_resources SET computer_id='comp_other' WHERE workspace_id=$1 AND resource_id='rsrc_other'`,
 	} {
 		if _, err := admin.ExecContext(context.Background(), statement, string(workspace.DefaultID)); err != nil {

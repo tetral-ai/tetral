@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/environment"
@@ -206,6 +208,10 @@ func AddComputers(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessio
 			VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,'attached','waiting')`,
 			string(ws), sessionID, computerID, computer.Kind, environmentID, instanceID, computer.WorkingDirectory,
 			string(computer.Networking), string(exclude)); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "computers_environment_fk" {
+				return nil, nil, &NotFoundError{Message: "environment not found"}
+			}
 			return nil, nil, err
 		}
 		ids = append(ids, computerID)

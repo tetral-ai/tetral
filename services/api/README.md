@@ -631,9 +631,14 @@ the close fence rejects admission without persisting an event or Queue job.
 - **Session references.** A Session's Environment is the one its first cloud
   computer names. Deleting an Environment that any computer row names,
   attached or detached, answers `400 invalid_request_error` with
-  `environment has session references` and keeps the row.
+  `environment has session references` and keeps the row. The foreign key
+  `computers_environment_fk` holds this against concurrent writes: a deletion
+  that meets a computer added meanwhile gets the same `400`, and a computer
+  added for an Environment deleted meanwhile gets the `404 not_found_error`
+  `environment not found` of an unknown Environment.
 - **Conformance.** `internal/environment/input_test.go`,
-  `internal/httpapi/environment_delete_reference_integration_test.go`.
+  `internal/httpapi/environment_delete_reference_integration_test.go`,
+  `internal/httpapi/environment_delete_race_integration_test.go`.
 
 ### Event boundary (owner: event-stream)
 

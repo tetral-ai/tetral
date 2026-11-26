@@ -587,6 +587,9 @@ func TestRequestListPagesAnEnvironmentsPendingRequests(t *testing.T) {
 	// Three computers share the Environment env_shared; another
 	// Environment's pending request stays out of the list.
 	var requests []computer.Request
+	if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO environments (workspace_id,id,name,config_json,created_at,updated_at) VALUES ($1,'env_shared','env_shared','{}',clock_timestamp(),clock_timestamp())`, string(f.ws)); err != nil {
+		t.Fatal(err)
+	}
 	for _, sessionID := range []string{"sesn_list_a", "sesn_list_b", "sesn_list_claimed"} {
 		f.cloudComputer(sessionID, false)
 		if _, err := f.admin.ExecContext(f.ctx, `UPDATE computers SET environment_id='env_shared' WHERE id=$1`, "comp_"+sessionID); err != nil {
@@ -668,10 +671,15 @@ func TestRequestStreamCarriesItsEnvironmentsEvents(t *testing.T) {
 	foreign.cloudComputer("sesn_stream_foreign", false)
 	// Use the same filter text in both Workspaces to exercise the Workspace
 	// boundary independently of the Environment filter.
-	if _, err := f.admin.ExecContext(f.ctx, `UPDATE computers SET environment_id='env_sesn_stream' WHERE workspace_id=$1 AND id='comp_sesn_stream_foreign'`, string(otherWorkspace)); err != nil {
-		t.Fatal(err)
-	}
-	foreignRequest := foreign.ensureRequest("sesn_stream_foreign")
+	var foreignRequest computer.Request
+	foreign.ownerTx(func(tx *dbconnect.Tx) error {
+		var err error
+		if foreignRequest, _, err = computer.EnsureRequest(f.ctx, tx, otherWorkspace, "sesn_stream_foreign", "comp_sesn_stream_foreign"); err != nil {
+			return err
+		}
+		_, err = tx.Exec(f.ctx, `UPDATE computer_requests SET environment_id='env_sesn_stream' WHERE workspace_id=$1 AND id=$2`, string(otherWorkspace), foreignRequest.ID)
+		return err
+	})
 	f.cloudComputer("sesn_stream_other", false)
 	f.ensureRequest("sesn_stream_other")
 	f.cloudComputer("sesn_stream", false)
