@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/storage"
@@ -429,13 +431,17 @@ func TestAppendClientEventsBirthRemainsAtomicWhileLeaseRacesSessionOwner(t *test
 }
 
 func TestAppendClientEventsRevalidatesAfterQueueLeaseOwnsSession(t *testing.T) {
-	runtime, admin := newSessionEventStoreTestDB(t)
+	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
+		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
+	}
+	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+	api := storagetest.OpenWorkloadDB(t, admin, "api")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	const sessionID = "sesn_event_lease_birth_race"
 	seedSessionEventSession(t, admin, workspace.DefaultID, sessionID)
 	seedSessionEventRunnableRuntime(t, admin, workspace.DefaultID, sessionID)
-	service := NewService(NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)))
+	service := NewService(NewPostgreSQLStore(dbconnect.NewClientForTesting(api.DB)))
 	seed, err := service.AppendClientEvents(ctx, workspace.DefaultID, sessionID, "idem_lease_birth_seed", messageAppendRequest("lease predecessor"))
 	if err != nil || len(seed.Data) != 1 {
 		t.Fatalf("seed lease predecessor = %#v/%v; want one event", seed, err)
@@ -445,20 +451,27 @@ func TestAppendClientEventsRevalidatesAfterQueueLeaseOwnsSession(t *testing.T) {
 		t.Fatalf("seed Queue jobs = %#v; want one", seedJobs)
 	}
 
-	lease, err := admin.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatalf("begin Queue lease: %v", err)
-	}
-	defer func() { _ = lease.Rollback() }()
-	if err := storage.AcquireSessionRuntimeMutationLock(ctx, lease, string(workspace.DefaultID), sessionID); err != nil {
-		t.Fatalf("lease Session arbitration owner: %v", err)
-	}
-	if _, err := lease.ExecContext(ctx, `UPDATE queue_jobs
-		SET status='leased', lease_token='qlt_lease_birth_race', leased_by='bridge-lease-before-birth',
-		    leased_at=clock_timestamp(), leased_until=clock_timestamp() + interval '1 minute',
-		    lease_previous_attempt_count=attempt_count, attempt_count=attempt_count+1
-		WHERE workspace_id='default' AND id=$1 AND status='pending'`, seedJobs[0].id); err != nil {
-		t.Fatalf("lease predecessor: %v", err)
+	hold := &leaseUpdateHold{reached: make(chan struct{}), release: make(chan struct{})}
+	defer hold.resume()
+	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(api.OpenWorkload(t, "queue", hold)))
+	leased := make(chan queue.LeaseJobRunnerJobsResult, 1)
+	leaseErr := make(chan error, 1)
+	go func() {
+		result, err := queueStore.LeaseJobRunnerJobs(ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "job-runner-lease-birth-race", MaxJobs: 1, LeaseDuration: time.Minute})
+		if err != nil {
+			leaseErr <- err
+			return
+		}
+		leased <- result
+	}()
+	select {
+	case <-hold.reached:
+	case err := <-leaseErr:
+		t.Fatalf("LeaseJobRunnerJobs before its lease UPDATE: %v", err)
+	case result := <-leased:
+		t.Fatalf("LeaseJobRunnerJobs returned %+v before its lease UPDATE", result)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 
 	appendDone := make(chan error, 1)
@@ -467,8 +480,16 @@ func TestAppendClientEventsRevalidatesAfterQueueLeaseOwnsSession(t *testing.T) {
 		appendDone <- err
 	}()
 	waitForSessionRuntimeMutationLockWaiter(t, admin, workspace.DefaultID, sessionID)
-	if err := lease.Commit(); err != nil {
-		t.Fatalf("commit Queue lease: %v", err)
+	hold.resume()
+	var leasedJob *queue.Job
+	select {
+	case result := <-leased:
+		if len(result.Jobs) != 1 || result.Jobs[0].ID != seedJobs[0].id {
+			t.Fatalf("Queue lease = %+v; want predecessor %s", result, seedJobs[0].id)
+		}
+		leasedJob = result.Jobs[0]
+	case err := <-leaseErr:
+		t.Fatalf("LeaseJobRunnerJobs: %v", err)
 	}
 	if err := <-appendDone; err != nil {
 		t.Fatalf("AppendClientEvents after Queue lease commit: %v", err)
@@ -477,10 +498,46 @@ func TestAppendClientEventsRevalidatesAfterQueueLeaseOwnsSession(t *testing.T) {
 	if len(readSessionEventLedgerRows(t, admin, sessionID)) != 2 || len(jobs) != 2 {
 		t.Fatalf("post-lease atomic birth facts = events:%d jobs:%d; want 2/2", len(readSessionEventLedgerRows(t, admin, sessionID)), len(jobs))
 	}
+	if jobs[0].id != seedJobs[0].id || jobs[0].status != queue.StatusLeased {
+		t.Fatalf("post-lease predecessor = %#v; want %s leased", jobs[0], seedJobs[0].id)
+	}
+	var predecessorToken string
+	if err := admin.QueryRowContext(ctx, `SELECT lease_token FROM queue_jobs WHERE id = $1`, seedJobs[0].id).Scan(&predecessorToken); err != nil {
+		t.Fatalf("read predecessor lease token: %v", err)
+	}
+	if predecessorToken != leasedJob.LeaseToken {
+		t.Fatalf("predecessor lease token = %q; want the Queue lease's %q", predecessorToken, leasedJob.LeaseToken)
+	}
 	if jobs[1].id == seedJobs[0].id || jobs[1].status != queue.StatusPending {
 		t.Fatalf("post-lease Queue custody = %#v; want distinct pending successor", jobs[1])
 	}
 }
+
+type leaseUpdateHold struct {
+	reached chan struct{}
+	release chan struct{}
+	held    sync.Once
+	resumed sync.Once
+}
+
+func (h *leaseUpdateHold) resume() {
+	h.resumed.Do(func() { close(h.release) })
+}
+
+func (h *leaseUpdateHold) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(strings.TrimSpace(data.SQL), "UPDATE queue_jobs candidate") {
+		h.held.Do(func() {
+			close(h.reached)
+			select {
+			case <-h.release:
+			case <-ctx.Done():
+			}
+		})
+	}
+	return ctx
+}
+
+func (*leaseUpdateHold) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func waitForSessionRuntimeMutationLockWaiter(t testing.TB, admin *sql.DB, workspaceID workspace.ID, sessionID string) {
 	t.Helper()
