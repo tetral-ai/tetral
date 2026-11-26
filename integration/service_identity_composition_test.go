@@ -51,9 +51,6 @@ type identityEnv map[string]string
 
 func (e identityEnv) Getenv(key string) string { return e[key] }
 
-// TestSeparatedServiceWorkloadAuthentication exercises the real Go and Bun receivers.
-// Reaching an authorized handler is distinct from its business response. Denied callers
-// must leave receiver-entry counts, external invocations and durable receipts unchanged.
 func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 	runtimeDB, adminDB := storagetest.NewPostgreSQLDBWithAdmin(t)
 	var reviews atomic.Int64
@@ -189,7 +186,6 @@ func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 			}
 		})
 	}
-	// The two connector roles cannot use each other's otherwise valid Bridge methods.
 	for _, edge := range []struct {
 		token  string
 		invoke func(context.Context) error
@@ -237,7 +233,6 @@ func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 		}
 		goOutcomes = append(goOutcomes, map[string]any{"receiver": "web", "method": "RunWeb", "caller": token, "code": want.String(), "receiverEntered": false, "backendAndBlobsUnchanged": true})
 	}
-	// Valid workload identity does not replace the signed per-session/pod binding fence.
 	request.RuntimeBindingToken = identitySignedBinding(request, "other-pod", time.Now().Add(time.Minute).Unix())
 	beforeCalls, beforeObjects := backend.calls.Load(), blobs.Len()
 	_, err = webClient.RunWeb(identityContext("runtime"), request)
@@ -283,7 +278,6 @@ func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Fixed role labels and outcome counters only: no token, binding ID or credential is logged.
 	t.Logf("Go identity outcomes: %s", goProof)
 	t.Logf("Bun identity outcomes: %s", output)
 	t.Logf("real Go Bridge/Web and Bun Provider/MCP receivers accepted exact owners; %d Bun outcomes; TokenReviews=%d", len(proof.Rows), reviews.Load())
@@ -306,7 +300,6 @@ func startIdentityReceiver(t *testing.T, cfg internalgrpc.Config) *grpc.ClientCo
 	done := make(chan struct{})
 	var runErr error
 	var conn *grpc.ClientConn
-	// Register ownership before startup: failed bind/readiness/client construction still joins the receiver.
 	t.Cleanup(func() {
 		defer func() {
 			if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {

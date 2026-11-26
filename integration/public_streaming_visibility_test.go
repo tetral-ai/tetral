@@ -53,8 +53,6 @@ func TestPostgreSQLPublicStreamingVisibility(t *testing.T) {
 		mi := f.text(t, ri, "hidden-reviewer-text", false)
 		thinking := f.thinking(t, rp)
 		f.tool(t, rp, "read", `{"path":"private-tool-input-marker"}`)
-		// The originals cross native NATS. Ineligible scopes are deliberate
-		// receiver-negative injections, never fabricated Bridge receipts.
 		for _, pair := range []struct {
 			r     *publicProjectionRequest
 			event string
@@ -96,8 +94,6 @@ func TestPostgreSQLPublicStreamingVisibility(t *testing.T) {
 		childResult := f.waitEvent(t, "child", "span.model_request_end", 1)
 		f.assertFormal(t, childResult, []string{"public-child-text"})
 		assertPublicPreviewShapes(t, childResult, nil, nil)
-		// The existing child cross-post contract is asserted positively, separately
-		// from the hidden child generated-text/request events.
 		var crosspost string
 		if err := f.db.QueryRow(`SELECT event_id FROM session_events WHERE session_id=$1 AND session_thread_id=$2 AND type='agent.thread_message_received' AND session_visible=TRUE`, f.session, child).Scan(&crosspost); err != nil {
 			t.Fatal("actual child lifecycle lacked public cross-post")
@@ -138,8 +134,6 @@ func TestPostgreSQLPublicStreamingVisibility(t *testing.T) {
 				t.Fatal("private context/tool input escaped into NATS preview")
 			}
 		}
-		// Compaction uses the actual owning transaction, with an independently
-		// acknowledged Start and private committed summary, after RP has ended.
 		compaction := f.start(t, "", runtimecontrol.RequestKindCompactionSummary)
 		fake := id.New("evt_")
 		f.publish(t, f.frame(compaction, "request_open", "", "", 0, ""), f.frame(compaction, "event_start", fake, "agent.message", 0, ""), f.frame(compaction, "event_delta", fake, "agent.message", 1, "hidden-compaction-text"))
@@ -263,9 +257,6 @@ func TestPostgreSQLPublicStreamingVisibility(t *testing.T) {
 	})
 }
 
-// This bounded variant executes the real Gateway, provider SDK, native NATS,
-// Bridge and the developer's requests. Bridge writes deliberately replace Runtime consumption;
-// the Identity root owns the separate Runtime mapping proof.
 func publicProjectionGatewayVisibility(t *testing.T) {
 	f := newPublicProjectionFixture(t, publicProjectionOptions{})
 	setup := f.start(t, "", "")

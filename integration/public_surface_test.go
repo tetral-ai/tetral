@@ -1,5 +1,3 @@
-// Layer 3: the edge stand-in, Auth, the API and Event Stream over HTTP, each
-// with its own database role on a real PostgreSQL.
 package integration
 
 import (
@@ -14,12 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
-// A developer walks the resources of the public API through the edge, Auth,
-// the API and Event Stream as each service's own database role: every
-// resource is created, read back, listed and removed, and each shape Engine
-// does not take is refused. The client holds every request and answer to
-// Engine's OpenAPI file; the assertions here are the values the file cannot
-// state.
 func TestADeveloperWalksThePublicResources(t *testing.T) {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	base, key := startContentPublicEdge(t, storagetest.OpenWorkloadDB(t, admin, "auth"), blob.NewFakeBlobStore())
@@ -36,7 +28,6 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		}
 		return value
 	}
-	// first is the one object of a list read with limit 1.
 	first := func(t *testing.T, path string) map[string]any {
 		t.Helper()
 		data, _ := get(t, path)["data"].([]any)
@@ -139,8 +130,6 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 				}
 			}
 		}
-		// A null and an empty identity are outside the file; a name with a
-		// leading space is within it and refused by Engine's own rule.
 		for _, malformed := range []struct {
 			identity any
 			outside  bool
@@ -166,8 +155,6 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 			t.Fatalf("deleted Session = %v", deleted)
 		}
 
-		// No Runtime takes input here, so the events belong to a second
-		// Session that only receives a message.
 		spoken := id(t, session(t, environment, agent, nil))
 		path = "/v1/sessions/" + spoken
 		d.send(t, spoken, "hello")
@@ -200,7 +187,6 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		if read := get(t, "/v1/models/"+modelID+"?beta=true"); !reflect.DeepEqual(read, model) {
 			t.Fatalf("model read alone = %v; listed as %v", read, model)
 		}
-		// The edge refuses an escaped slash, so a model ID has no %2F form.
 		invalid(t, http.MethodGet, "/v1/models/"+url.PathEscape(modelID)+"?beta=true", nil, true, "the request or its path is not valid")
 	})
 
@@ -221,8 +207,6 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		invalid(t, http.MethodPost, credentials, map[string]any{"display_name": "environment variable", "auth": map[string]any{"type": "environment_variable",
 			"networking": map[string]any{"type": "unrestricted"}, "secret_name": "MODEL_PROVIDER_API_KEY", "secret_value": "provider-secret-value"}}, true, "")
 		invalid(t, http.MethodPost, "/v1/sessions/"+id(t, created)+"?beta=true", map[string]any{"vault_ids": []string{vault}}, true, "")
-		// The one cause of this refusal: a live credential of another
-		// provider than the agent's model, in a vault the Session binds.
 		other := id(t, post(t, credentials, map[string]any{"display_name": "another provider's",
 			"auth": map[string]any{"type": "provider_api_key", "provider_id": "openai", "access_mode": "model_inference", "token": "provider-api-key"}}))
 		invalid(t, http.MethodPost, "/v1/sessions?beta=true", map[string]any{"agent": map[string]any{"type": "agent", "id": agent["id"], "version": agent["version"]},

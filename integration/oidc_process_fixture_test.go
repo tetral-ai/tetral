@@ -1,5 +1,3 @@
-// Layer 1: the OIDC developer fixture and its edge, with in-process stand-ins
-// for the services behind it.
 package integration
 
 import (
@@ -30,9 +28,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Give each reported identity subtest custody of its actual isolated flow. The
-// child selects TLS PostgreSQL before global storage initialization; its fixed
-// selector runs the owning human/service body rather than a report stub.
 func oidcIsolatedIdentityCases(t *testing.T, body func(*testing.T)) {
 	t.Helper()
 	if os.Getenv(envIsolatedTLSRoot) == t.Name() {
@@ -59,9 +54,6 @@ func oidcIsolatedIdentityCases(t *testing.T, body func(*testing.T)) {
 	}
 }
 
-// oidcDeveloper is a developer who signs in through a federation rule: it
-// exchanges the assertion in its file for an access token, and sends that
-// token with every request until it exchanges again.
 type oidcDeveloper struct {
 	*publicDeveloper
 	assertionPath string
@@ -69,9 +61,6 @@ type oidcDeveloper struct {
 	token         string
 }
 
-// newOIDCDeveloper returns a developer of the edge at baseURL whose exchange
-// sends the assertion at assertionPath with selectors, the rule, the
-// organization and, when set, the workspace and the service account.
 func newOIDCDeveloper(t *testing.T, baseURL, assertionPath string, selectors map[string]string, caPaths ...string) *oidcDeveloper {
 	t.Helper()
 	d := &oidcDeveloper{publicDeveloper: newPublicDeveloper(t, baseURL, "", caPaths...), assertionPath: assertionPath, selectors: selectors}
@@ -84,8 +73,6 @@ func newOIDCDeveloper(t *testing.T, baseURL, assertionPath string, selectors map
 	return d
 }
 
-// exchange exchanges the assertion now in the file for the token d sends
-// from here on.
 func (d *oidcDeveloper) exchange(t *testing.T) {
 	t.Helper()
 	assertion, err := os.ReadFile(d.assertionPath)
@@ -107,7 +94,6 @@ func (d *oidcDeveloper) exchange(t *testing.T) {
 	d.token = issued.AccessToken
 }
 
-// listed reports whether the list at path holds an object of id.
 func (d *oidcDeveloper) listed(t *testing.T, path, id string) bool {
 	t.Helper()
 	var page struct {
@@ -136,8 +122,6 @@ func (d *oidcDeveloper) created(t *testing.T, path string, body any) string {
 	return object.ID
 }
 
-// session creates an Environment, an agent and a Session of them, reads the
-// Session back alone and in the list, and returns its ID.
 func (d *oidcDeveloper) session(t *testing.T, name string) string {
 	t.Helper()
 	environment := d.created(t, "/v1/environments?beta=true", map[string]any{"name": name + "-environment",
@@ -161,8 +145,6 @@ func (d *oidcDeveloper) session(t *testing.T, name string) string {
 	return session
 }
 
-// A child process must not inherit a workstation credential or profile; the
-// runner's dependency descriptors survive.
 func oidcChildEnvironment(values map[string]string) []string {
 	environment := make([]string, 0, len(os.Environ())+len(values))
 	for _, entry := range os.Environ() {
@@ -207,8 +189,6 @@ func buildOIDCAuthCommand(ctx context.Context, t *testing.T) string {
 	return binary
 }
 
-// Multiple actual Auth replicas share this immutable built binary and database,
-// while every process retains distinct listeners, PID, join and shutdown owner.
 func startOIDCAuthProcessFromBinary(ctx context.Context, t *testing.T, binary string, database *sql.DB, privateKey string, overrides map[string]string) *oidcAuthProcess {
 	t.Helper()
 	addresses, release := publicReserveAddresses(t, 3)
@@ -301,9 +281,6 @@ func (p *oidcAuthProcess) stop(t *testing.T) {
 	})
 }
 
-// This acceptance-only edge models the local exchange/Auth boundary.
-// Deployment edge routing is separately owned. No issuer JWT or bearer is
-// emitted in the assertion oracle; token bytes remain only in private memory.
 type oidcEdge struct {
 	authURL, apiURL *url.URL
 	authGRPCAddress string
@@ -481,8 +458,6 @@ func TestOIDCEdgePreservesExchangeAndBearerBoundary(t *testing.T) {
 		return fixtureCheckAllowed("fixture-signed-principal"), nil
 	}})
 	edge := newOIDCEdge(t, actualAuth.URL, actualAPI.URL, checkAddress)
-	// Stand-ins answer behind this edge, so no answer here is Engine's to
-	// hold to its OpenAPI file.
 	edge.client = &http.Client{Timeout: 30 * time.Second}
 	call := func(method, path, body string) int {
 		request := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -514,8 +489,6 @@ func TestOIDCEdgePreservesExchangeAndBearerBoundary(t *testing.T) {
 	}
 }
 
-// Failure diagnostics expose only completed operation/status order. Credentials,
-// digests, exchange bodies and assertions have no representation in this DTO.
 func (edge *oidcEdge) safeJournal(mark oidcEdgeMark) string {
 	edge.mu.Lock()
 	defer edge.mu.Unlock()

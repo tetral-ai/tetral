@@ -21,9 +21,6 @@ import (
 	eventstream "github.com/tetral-ai/tetral/services/event-stream"
 )
 
-// Each real service factory authenticates as its installer-configured role.
-// The edge stands in for the public edge: Auth signs the principal, then
-// API/Event Stream validate it. Object storage is the actual isolated MinIO.
 func startContentPublicEdge(t *testing.T, pools *storagetest.WorkloadDB, objects blob.BlobStore) (string, string) {
 	return startContentPublicEdgeWithEvents(t, pools, objects, func(reader *internaleventstream.PostgreSQLReader, verifier *auth.InternalPrincipalVerifier, _ string) http.Handler {
 		idle := eventstream.NewIdleCoalescer(reader, time.Millisecond, nil)

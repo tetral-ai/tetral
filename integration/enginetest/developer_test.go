@@ -1,4 +1,3 @@
-// Layer 1: the developer client against in-process stand-ins for the API.
 package enginetest
 
 import (
@@ -20,7 +19,6 @@ const (
 	driveChange  = "event: drive.changed\ndata: {\"drive_id\":\"drive_1\",\"seq\":1}\n\n"
 )
 
-// stub answers every request with one scripted answer.
 func stub(status int, header map[string]string, body string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		for name, value := range header {
@@ -37,7 +35,6 @@ var (
 	exchangeAnswer = map[string]string{"Content-Type": "application/json", "request-id": "req_1", "Cache-Control": "no-store"}
 )
 
-// with is header with name set to value.
 func with(header map[string]string, name, value string) map[string]string {
 	changed := map[string]string{name: value}
 	for key, held := range header {
@@ -48,24 +45,19 @@ func with(header map[string]string, name, value string) map[string]string {
 	return changed
 }
 
-// A Developer reports each request, answer, header and stream event that
-// is outside Engine's OpenAPI file, and nothing that is within it.
 func TestADeveloperReportsWhatIsOutsideTheFile(t *testing.T) {
 	without := func(text, part string) string { return strings.Replace(text, part, "", 1) }
 	rows := []struct {
-		name           string
-		method, target string
-		body           string
-		// request is the request's header; nil, a body is sent as JSON.
+		name            string
+		method, target  string
+		body            string
 		request         http.Header
 		invalid, stream bool
 		status          int
 		header          map[string]string
 		answer          string
-		// want is part of the one report; empty, nothing is reported.
-		want string
-		// comments is how many comment lines a stream's answer carries.
-		comments int
+		want            string
+		comments        int
 	}{
 		{name: "an answer within the file", method: "GET", target: "/v1/drives/drive_1", status: 200, header: jsonAnswer, answer: drive},
 		{name: "an undeclared status", method: "GET", target: "/v1/drives/drive_1", status: 418, header: jsonAnswer, answer: refusal,
@@ -216,9 +208,6 @@ func TestADeveloperReportsWhatIsOutsideTheFile(t *testing.T) {
 	}
 }
 
-// The requests a test builds itself are checked as Do's are: through a
-// router called in process, through an HTTP client's transport and as bytes
-// the test wrote to a socket itself.
 func TestAHandlerAndATransportCheckAsDoDoes(t *testing.T) {
 	undeclared := http.NewServeMux()
 	undeclared.Handle("/v1/drives/drive_1", stub(200, jsonAnswer, strings.Replace(drive, `{"id"`, `{"owner":"u","id"`, 1)))
@@ -279,8 +268,6 @@ func TestAHandlerAndATransportCheckAsDoDoes(t *testing.T) {
 	}
 }
 
-// A streamed request's body reaches the server while the test still
-// produces it, and its answer is held as any other.
 func TestATransportPassesAStreamedBodyOnAsItComes(t *testing.T) {
 	first := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
@@ -313,7 +300,6 @@ func TestATransportPassesAStreamedBodyOnAsItComes(t *testing.T) {
 	}
 }
 
-// An exchange whose answer the test never reads holds its request alone.
 func TestAnExchangeWithoutItsAnswerHoldsTheRequestAlone(t *testing.T) {
 	for _, row := range []struct {
 		name, target string
@@ -344,8 +330,6 @@ func TestAnExchangeWithoutItsAnswerHoldsTheRequestAlone(t *testing.T) {
 	}
 }
 
-// rawExchange writes raw to server's socket and returns the request those
-// bytes make and the answer read back.
 func rawExchange(t *testing.T, server *httptest.Server, raw string) (*http.Request, *http.Response) {
 	t.Helper()
 	request, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))

@@ -30,9 +30,6 @@ import (
 	authservice "github.com/tetral-ai/tetral/services/auth"
 )
 
-// This root owns actual translated Envoy protocol behavior and actual Auth Check
-// on a role-separated PostgreSQL authority. Controlled HTTP receivers record the
-// edge's exact request mutation; business persistence has its own composition.
 func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 	isolatedTLSPostgreSQLRoot(t, "envoy_gateway_assertion=", envoyGatewayCompositionBudget, func(t *testing.T) {
 		for _, profile := range []string{"standard-routed", "hardened"} {
@@ -58,8 +55,6 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 					lastAuthPath.Store(&path)
 					handler.ServeHTTP(w, r)
 				}))
-				// The model catalog needs no store, so the API's own router answers
-				// it behind the edge.
 				models := httpapi.NewRouter(nil, "", httpapi.WithInternalPrincipalVerifier(transporttest.Must(auth.NewInternalPrincipalVerifierFromBase64(signer.PublicKeyBase64()))))
 				receiver := func(role string, count *atomic.Int64) http.Handler {
 					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,9 +88,6 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 				roots := x509.NewCertPool()
 				roots.AppendCertsFromPEM(fixture.Authority.PEM)
 				client := &http.Client{Transport: &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-					// Pinned Envoy substitutes its host localAddress for the canonical
-					// 127.0.0.1 peer. A known noncanonical loopback source avoids that
-					// special case while keeping every socket confined locally.
 					connection, err := (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP("127.0.0.9")}}).DialContext(ctx, network, fmt.Sprintf("127.0.0.1:%d", ports.HTTPS))
 					if err != nil {
 						return nil, err
@@ -108,8 +100,6 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 					return connection, nil
 				}}, Timeout: 10 * time.Second}
 				t.Cleanup(client.CloseIdleConnections)
-				// Engine's own answers (the real Auth router and Check, and the
-				// edge) are held to the API file; the stand-in receivers' are not.
 				developer := enginetest.NewDeveloper(t)
 				held := &http.Client{Transport: developer.Transport(client.Transport), Timeout: client.Timeout}
 				marked := enginetest.InvalidContext(ctx)
@@ -162,8 +152,6 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 						t.Fatalf("near-path OAuth bypass status=%d", response.StatusCode)
 					}
 				}
-				// Host-only HTTP redirect must not forward a request body or invoke
-				// Check. Invalid escaped paths reject before redirecting a POST.
 				beforeHTTP := apiRequests.Load() + eventRequests.Load() + authRequests.Load() + gitRequests.Load()
 				for _, test := range []struct {
 					path string
@@ -188,19 +176,14 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 				if response.StatusCode != 401 || apiRequests.Load() != beforeAPI {
 					t.Fatal("invalid credential reached a backend")
 				}
-				// Use actual TLS HTTP/1.1 bytes so duplicate header lines cannot be flattened
-				// by a higher-level HTTP client before reaching encode_raw_headers.
 				raw := func(method, host, path, headers string) *http.Response {
 					return edgeRawTLSRequest(ctx, t, ports.HTTPS, roots, method, host, path, headers)
 				}
-				// exchange is raw for a request Engine itself answers, held to
-				// the file; invalid marks one outside it on purpose.
 				exchange := func(invalid bool, method, host, path, headers string) *http.Response {
 					response := raw(method, host, path, headers)
 					request := transporttest.Must(http.ReadRequest(bufio.NewReader(strings.NewReader(edgeRawRequestBytes(method, host, "/", headers)))))
 					target, err := url.ParseRequestURI(path)
 					if err != nil {
-						// A path malformed on purpose has no decoded form.
 						target = &url.URL{Path: path}
 					}
 					request.URL, request.RequestURI = target, path
@@ -213,9 +196,6 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 				heldRaw := func(method, host, path, headers string) *http.Response {
 					return exchange(true, method, host, path, headers)
 				}
-				// Normalization precedes route selection and Check. These aliases
-				// become the exact exchange path and reach only assertion-verifying
-				// Auth; paths still near after normalization remain protected above.
 				for _, target := range []string{"/v1/oauth/%74oken", "/v1//oauth/token", "/v1/oauth/segment/../token"} {
 					checks := edgeAuthCheckCount(ctx, t, ports.Admin)
 					authBefore, businessBefore := authRequests.Load(), apiRequests.Load()+eventRequests.Load()
@@ -232,8 +212,6 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 						t.Fatal("normalized OAuth alias crossed an unexpected authorization or business boundary")
 					}
 				}
-				// Raw targets preserve the distinction between caller spelling and
-				// Envoy normalization; the receiver independently verifies binding.
 				for _, test := range []struct {
 					path, received, query, role string
 				}{
@@ -263,9 +241,6 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 						t.Fatal("unmatched public target reached a backend")
 					}
 				}
-				// Gateway API PathPrefix matches complete slash-delimited elements.
-				// api_keys-extra belongs to the ordinary API route; this protocol
-				// receiver proves dispatch and binding, not the API's missing-route 404.
 				beforeAuth := authRequests.Load()
 				beforeAPI = apiRequests.Load()
 				prefixChecks := edgeAuthCheckCount(ctx, t, ports.Admin)
@@ -276,10 +251,6 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 				if response.StatusCode != 200 || prefixReceipt["role"] != "api" || prefixReceipt["path"] != "/v1/api_keys-extra" || authRequests.Load() != beforeAuth || apiRequests.Load() != beforeAPI+1 || edgeAuthCheckCount(ctx, t, ports.Admin) != prefixChecks+1 {
 					t.Fatalf("segment-prefix dispatch differs status=%d api_delta=%d auth_http_delta=%d check_delta=%d", response.StatusCode, apiRequests.Load()-beforeAPI, authRequests.Load()-beforeAuth, edgeAuthCheckCount(ctx, t, ports.Admin)-prefixChecks)
 				}
-				// A path with an invalid percent-encoding is refused by Check,
-				// with the request's ID; one with an escaped separator by Envoy
-				// before the request has an ID, with an ID the edge makes. A
-				// caller's own X-Request-Id changes neither.
 				for _, test := range []struct{ target, headers, from string }{
 					{"/v1/bad%", "", "check"},
 					{"/v1/bad%xy", "", "check"},
@@ -298,8 +269,6 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 						t.Errorf("%s: request_id %q; want one made by the %s", what, id, test.from)
 					}
 				}
-				// A model ID's slash is a plain path separator; its escaped form is
-				// refused as every escaped slash is.
 				for _, test := range []struct {
 					target  string
 					status  int
@@ -383,9 +352,6 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 						t.Fatalf("Git ticket exception/scrub status=%d", response.StatusCode)
 					}
 				}
-				// Omit only raw header encoding through the official production
-				// resource translator. Auth rejects the resulting flattened metadata
-				// with its typed 400 rather than attempting credential selection.
 				negative := translateEdgeWithoutRawHeaders(t, fixture)
 				fixture.Control.publish(t, negative)
 				beforeAPI, beforeAuth = apiRequests.Load(), authRequests.Load()
@@ -407,8 +373,6 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 					t.Fatal("restored exact production raw encoding did not restore selected-first-key admission")
 				}
 				t.Logf("envoy_gateway_assertion=actual_raw_header_omission_control profile=%s baseline=200 omitted=400 restored=200 passed=true", profile)
-				// Dependency failures are the actual Auth domain's typed 500, while
-				// an unavailable transport is Envoy's separate fail-closed 503.
 				beforeAPI = apiRequests.Load()
 				if err := authDB.Close(); err != nil {
 					t.Fatal("close Auth authority role pool")
@@ -431,10 +395,6 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 	})
 }
 
-// reserveEnvoyGatewayFixturePorts holds the five host-network Envoy ports from
-// translation until the Envoy container dispatch, so concurrent tests cannot
-// take them in between. The returned release is idempotent and also registered
-// for cleanup.
 func reserveEnvoyGatewayFixturePorts(t *testing.T) (envoyGatewayFixturePorts, func()) {
 	t.Helper()
 	bindings, release, err := testinfra.ReserveLoopbackPorts(1, 2, 3, 4, 5)
@@ -488,9 +448,6 @@ func startEdgeHTTPBackend(ctx context.Context, t *testing.T, fixture *envoyGatew
 	})
 }
 
-// edgeAwaitReady waits for the started Envoy to report ready and then requires
-// that readiness came from delivery: an initial-fetch timeout means Envoy gave
-// up waiting for a resource the harness never served.
 func edgeAwaitReady(ctx context.Context, t *testing.T, fixture *envoyGatewayTranslation) {
 	t.Helper()
 	client := &http.Client{Timeout: time.Second}
@@ -557,8 +514,6 @@ func edgeRawTLSRequest(ctx context.Context, t *testing.T, port int, roots *x509.
 	return response
 }
 
-// edgeRawRequestBytes is the request edgeRawTLSRequest writes; headers are
-// whole lines, so a name may repeat.
 func edgeRawRequestBytes(method, host, path, headers string) string {
 	return fmt.Sprintf("%s %s HTTP/1.1\r\nHost: %s\r\n%sConnection: close\r\nContent-Length: 0\r\n\r\n", method, path, host, headers)
 }
@@ -613,12 +568,8 @@ func startEnvoyGatewayAuthCheck(ctx context.Context, t *testing.T, fixture *envo
 
 func startEnvoyGatewayProxy(ctx context.Context, t *testing.T, fixture *envoyGatewayTranslation) {
 	t.Helper()
-	// Each process generation owns its bootstrap/control credentials. Preserve
-	// the separate translation and native backend directory across restarts.
 	processDirectory := t.TempDir()
 	controlTLS := writeEnvoyControlSDS(t, processDirectory)
-	// Keep both exact loopback families available for the unmodified upstream
-	// DNS endpoint. Fail occupied ports; never bind wildcard or replace owners.
 	xdsListeners := make([]net.Listener, 0, 2)
 	for _, address := range []string{"127.0.0.1:18000", "[::1]:18000"} {
 		listener := transporttest.Must(net.Listen("tcp", address))
@@ -628,9 +579,6 @@ func startEnvoyGatewayProxy(ctx context.Context, t *testing.T, fixture *envoyGat
 	fixture.Control = serveTranslatedEnvoy(ctx, t, fixture.Snapshot, xdsListeners, controlTLS, processDirectory, "tetral-local-official-snapshot", fixture.ReleasePorts, fixture.ProcessDrainArgs...)
 }
 
-// edgeErrorAnswer holds response, which it closes, to an ErrorResponse of
-// status and errorType whose request-id header is its request_id, and
-// returns that ID; it reports any other answer and returns "".
 func edgeErrorAnswer(t *testing.T, what string, response *http.Response, status int, errorType string) string {
 	t.Helper()
 	body := transporttest.Must(io.ReadAll(io.LimitReader(response.Body, 1<<20)))
@@ -679,8 +627,6 @@ func edgeRawHTTPRequest(ctx context.Context, t *testing.T, port int, method, hos
 	return response
 }
 
-// Sum only outcomes from the actual API ext_authz filter. Disabled/bypass and
-// backend transport counters are excluded; all values are bounded numeric data.
 func edgeAuthCheckCount(ctx context.Context, t *testing.T, port int) int64 {
 	t.Helper()
 	client := &http.Client{Transport: &http.Transport{}, Timeout: 2 * time.Second}

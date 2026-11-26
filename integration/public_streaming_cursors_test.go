@@ -158,7 +158,6 @@ func TestPostgreSQLPublicStreamingListCursors(t *testing.T) {
 			if code != 400 && code != 404 {
 				t.Fatalf("wrong-workspace cursor status=%d", code)
 			}
-			// The unmodified exact-scope token remains a positive control.
 			code, _ = f.raw(t, http.MethodGet, path+"?"+query.Encode(), "")
 			if code != 200 {
 				t.Fatal("negative cursor controls broke valid token")

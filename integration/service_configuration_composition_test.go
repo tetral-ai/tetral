@@ -30,8 +30,6 @@ func TestPostgreSQLSeparatedOwnersRuntimeConfiguration(t *testing.T) {
 			}
 			sessionfixture.SeedBridgeAPIAgentConfig(t, f.admin, "default", f.sessionID, agent)
 			f.sql(t, `UPDATE sessions SET approval_mode='approve_for_me',config_generation=7,installed_tools_json=$1 WHERE workspace_id='default' AND id=$2`, installed, f.sessionID)
-			// Queue generation 1 is deliberately obsolete. The actual command rebuild
-			// must select generation 7 and the installed snapshot, not the agent tools.
 			sender := separatedSender()
 			result, err := (jobrunner.RuntimePodDirectDeliverer{Store: f.runner, Sender: sender}).DeliverRuntimeJob(f.ctx, f.configJob("1"))
 			if err != nil || result.Status != jobrunner.RuntimeDeliveryAccepted || len(sender.requests) != 1 {

@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 )
 
-// These observation types decode the published cold-context wire. They contain
-// no serializer or acceptance logic; compositions assert their returned facts.
 type bridgeLoadAgent struct {
 	ID         string          `json:"id"`
 	Version    int64           `json:"version"`

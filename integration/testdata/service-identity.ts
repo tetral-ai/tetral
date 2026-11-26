@@ -1,5 +1,3 @@
-// Drives the production Bun receivers through TCP. Only external business adapters and
-// Kubernetes TokenReview's HTTP authority are controlled by the composition fixture.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createHmac } from "node:crypto";
@@ -98,5 +96,4 @@ finally {
         clearTimeout(shutdownDeadline);
     }
 }
-// The proof includes only fixed role labels/outcomes and counters, never credentials or binding tokens.
 console.log(JSON.stringify({ rows, toolEffects, providerCredentialReads, providerPoolSelections, cleanup: "all receivers stopped" }));

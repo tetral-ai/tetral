@@ -48,14 +48,11 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 		t.Fatal(err)
 	}
 	bootstrap := strings.Repeat("b", auth.MinBootstrapKeyBytes)
-	// Exercise the installed Auth authority, including its SELECT-only access to
-	// workspaces, rather than the broader shared test role used by the API fixture.
 	authDB := storagetest.OpenWorkloadDB(t, admin, "auth").DB
 	var canReadWorkspace, canUpdateWorkspace bool
 	if err := authDB.QueryRowContext(ctx, `SELECT has_table_privilege(current_user,'public.workspaces','SELECT'),has_table_privilege(current_user,'public.workspaces','UPDATE')`).Scan(&canReadWorkspace, &canUpdateWorkspace); err != nil || !canReadWorkspace || canUpdateWorkspace {
 		t.Fatalf("installed Auth workspace privileges: read=%t update=%t err=%v", canReadWorkspace, canUpdateWorkspace, err)
 	}
-	// Concurrent identical bootstrap starts must converge on one authority.
 	authRouters := make([]http.Handler, 2)
 	var starts sync.WaitGroup
 	errs := make(chan error, 2)
@@ -122,7 +119,6 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 			t.Fatal(err)
 		}
 		proxy := httputil.NewSingleHostReverseProxy(target)
-		// An API process that is gone is answered as Envoy answers it.
 		proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, _ error) {
 			writePublicEdgeUnavailable(w, r.Header.Get("X-Request-Id"))
 		}
@@ -147,8 +143,6 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// What a developer creates through one replica, the other reads, lists
-	// and updates, and the first reads the update back.
 	here, there := newPublicDeveloper(t, edges[0].URL, standard), newPublicDeveloper(t, edges[1].URL, standard)
 	var report struct{ SessionID, AgentID, EnvironmentID string }
 	report.EnvironmentID, _ = here.object(t, http.MethodPost, "/v1/environments?beta=true", map[string]any{"name": "replica-public-environment",
@@ -213,7 +207,6 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 			}
 		}
 	}
-	// Auth tokens are issued by each actual replica and consumed by both APIs.
 	for authIndex, server := range authServers {
 		started := time.Now()
 		response, err := directEdgeCheck(ctx, authGRPCAddresses[authIndex], "GET", sessionPath, "replica-principal", http.Header{"X-Api-Key": []string{standard}, "X-Tetral-Internal-Principal": []string{"forged"}, "X-Original-Method": []string{"POST"}, "X-Original-Path": []string{"/wrong"}})
@@ -288,8 +281,6 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 	if err := admin.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM session_events WHERE session_id=$1 AND type='user.message'),(SELECT count(*) FROM session_runtime_inbox WHERE session_id=$1),(SELECT count(*) FROM queue_jobs WHERE causal_session_id=$1 AND kind='runtime_input')`, report.SessionID).Scan(&eventCount, &inboxCount, &queueCount); err != nil || eventCount != 1 || inboxCount != 1 || queueCount != 1 {
 		t.Fatalf("event/inbox/queue effects=%d/%d/%d %v", eventCount, inboxCount, queueCount, err)
 	}
-	// An ordinary create has no replay contract. Preserve its observed committed
-	// identity and reconcile by read, while asserting only one row was created.
 	var sessionsBefore int
 	if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE workspace_id='default'`).Scan(&sessionsBefore); err != nil {
 		t.Fatal(err)
@@ -311,8 +302,6 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 		t.Fatalf("ordinary replay effects %d→%d/%v", sessionsBefore, sessionsAfter, err)
 	}
 
-	// Hold a read already inside B's persistence boundary while A is killed
-	// below. B must complete that admitted request and accept new requests.
 	reached, releaseRead := apiChildren[1].arm(t, "from sessions")
 	type asyncResult struct {
 		status int
@@ -337,8 +326,6 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 	}()
 	replicaPublicBarrierReached(t, reached)
 
-	// Terminate A with its event/inbox/queue inserts still uncommitted. An
-	// independent administrator sees neither provisional nor partial effects.
 	reached, _ = apiChildren[0].arm(t, "insert into queue_jobs")
 	uncommitted := make(chan asyncResult, 1)
 	go func() {
@@ -390,9 +377,6 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	assertEffects()
-	// The surviving child owns its original listener, pool, and router. Its
-	// new route must list/read state, replay the committed receipt, and accept
-	// the identity whose uncommitted attempt died with A.
 	survivorHandler, err := newPublicEdge(authServers[1].URL, apiChildren[1].URL, apiChildren[1].URL, authGRPCAddresses[1])
 	if err != nil {
 		t.Fatal(err)

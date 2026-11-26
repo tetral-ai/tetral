@@ -39,9 +39,6 @@ import (
 	eventstream "github.com/tetral-ai/tetral/services/event-stream"
 )
 
-// Projection tests drive legal transactions through the actual authenticated
-// Bridge, with no Runtime concurrently consuming their manually controlled turn.
-// The only invented infrastructure fact is the discovered Runtime binding.
 type publicProjectionFixture struct {
 	*publicStreamingHarness
 	pools      *storagetest.WorkloadDB
@@ -70,8 +67,6 @@ type publicProjectionRequest struct {
 	tools           []string
 }
 
-// Go and Bun consume this one versioned vector source. Literal controls below
-// remain independent of the encoder, producer and document under test.
 type publicStreamingVectors struct {
 	Version int `json:"version"`
 	Content struct {
@@ -194,13 +189,8 @@ func newPublicProjectionFixture(t *testing.T, options publicProjectionOptions) *
 	return f
 }
 
-// fixtureCallTimeout bounds each fixture call on its own: a fixture-wide
-// deadline would also spend on unrelated work before a call, such as Envoy
-// restarts.
 const fixtureCallTimeout = 30 * time.Second
 
-// callContext bounds one fixture call. It carries the Runtime credentials
-// that Bridge RPCs need; other calls ignore them.
 func (f *publicProjectionFixture) callContext(t *testing.T) context.Context {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(f.ctx, fixtureCallTimeout)
@@ -279,8 +269,6 @@ func (f *publicProjectionFixture) text(t *testing.T, request *publicProjectionRe
 	return f.textWithID(t, request, event, text, parts)
 }
 
-// The producer case commits the actual Gateway allocation and assembled context
-// through the same Bridge writer as the controlled legal-fact cases.
 func (f *publicProjectionFixture) textWithID(t *testing.T, request *publicProjectionRequest, event, text string, parts []*bridgev1.RuntimeContextPart) string {
 	t.Helper()
 	payload, err := json.Marshal(map[string]any{"type": "agent.message", "content": []any{map[string]any{"type": "text", "text": text}}})
@@ -296,9 +284,6 @@ func (f *publicProjectionFixture) textWithID(t *testing.T, request *publicProjec
 	return event
 }
 
-// Gateway-owned content IDs have a 128-bit suffix, unlike the Go durable-event
-// allocator's 64-bit suffix. These legal writer facts use the production Go
-// CSPRNG allocator twice; actual Gateway allocation is proved by Identity.
 func publicProjectionContentID() string { return id.New("evt_") + id.New("") }
 
 func (f *publicProjectionFixture) thinking(t *testing.T, request *publicProjectionRequest) string {

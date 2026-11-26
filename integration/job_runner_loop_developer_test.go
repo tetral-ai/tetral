@@ -1,5 +1,3 @@
-// Layer 3: the Job Runner loop, a real Queue gRPC server and the public API,
-// over a real PostgreSQL.
 package integration
 
 import (
@@ -33,9 +31,6 @@ import (
 	queuev1 "github.com/tetral-ai/tetral/services/queue/gen/tetral/queue/v1"
 )
 
-// loopDeliverer is the scenario's Runtime boundary. It reports every Runtime
-// input it receives and holds it in its slot until the scenario releases that
-// Session; other Runner kinds are accepted at once.
 type loopDeliverer struct {
 	mu        sync.Mutex
 	release   map[string]chan struct{}
@@ -70,11 +65,6 @@ func (d *loopDeliverer) DeliverRuntimeJob(ctx context.Context, job jobrunner.Run
 	}
 }
 
-// loopLeaseControl observes LeaseJobRunnerJobs on the Runner's generated client.
-// While notificationOnly is set, an empty response carries a one-hour hint, so
-// only a notification or a slot completion can start the next acquisition.
-// While hold is set, a response with jobs reaches the Runner only after the
-// scenario resumes it.
 type loopLeaseControl struct {
 	notificationOnly atomic.Bool
 	hold             atomic.Bool
@@ -110,8 +100,6 @@ func (c *loopLeaseControl) intercept(ctx context.Context, method string, request
 	return nil
 }
 
-// repairDiscoveryTrace reports each repair run's cycle-start statement on the
-// Job Runner role's pool.
 type repairDiscoveryTrace struct{ runs chan struct{} }
 
 type repairDiscoveryTraceKey struct{}
@@ -127,13 +115,8 @@ func (tr repairDiscoveryTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, d
 	}
 }
 
-// The production Job Runner loop serves work admitted through the public API:
-// RunJobRunnerLoop over the generated Queue client and a real Queue gRPC
-// server, the Job Runner notification listener, and the repair owner.
 func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	// The developers' viewers run under ctx and must outlive the test body until their
-	// own cleanup closes them.
 	t.Cleanup(cancel)
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	pools := storagetest.OpenWorkloadDB(t, admin, "bridge")
@@ -181,7 +164,6 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 		developers[sessionWorkspace[sessionID]].send(t, sessionID, "runner loop "+sessionID)
 	}
 
-	// Queue: the production store and gRPC service under the Queue role.
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "queue", nil)))
 	queueStore.StartJobRunnerScheduler()
 	t.Cleanup(queueStore.QuiesceJobRunnerScheduler)
@@ -202,8 +184,6 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 
-	// Job Runner: production loop, listener and repair owner wired as the
-	// executable wires them, on the Job Runner role.
 	repairRuns := make(chan struct{}, 32)
 	runnerClient := dbconnect.NewClientForTesting(pools.OpenWorkload(t, "job_runner", repairDiscoveryTrace{runs: repairRuns}))
 	repairStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(runnerClient, 9090, jobrunner.KubernetesRuntimeTargetResolver{Snapshot: func() kubernetes.BindingVisibilitySnapshot {
@@ -241,9 +221,6 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 		<-loopDone
 	})
 
-	// Each step has its own failure bound so a missing wake fails at that
-	// step. A repair wake is bounded well below the 30 s periodic repair
-	// deadline, so only the signal path can satisfy it.
 	const (
 		stepBound       = 30 * time.Second
 		repairWakeBound = 10 * time.Second
@@ -282,8 +259,6 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 		return status, attempts, leasedAt, availableAt, token, previous
 	}
 
-	// The loop starts idle: once provisioning work, if any, has drained and an
-	// empty response has installed the one-hour hint, only a wake can lease.
 	for {
 		var busy int
 		if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM queue_jobs WHERE status IN ('pending','leased') AND kind IN ('runtime_input','runtime_recovery','runtime_config_update','cleanup_session','session_delete_cleanup')`).Scan(&busy); err != nil {
@@ -295,15 +270,11 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 		}
 	}
 
-	// Committed notifications wake acquisition, and one Runner leases work from
-	// both workspaces into its two slots.
 	send(a1)
 	expectDelivery(a1)
 	send(b1)
 	b1Job := expectDelivery(b1)
 
-	// With every slot busy, a committed process-takeover notification still
-	// starts a repair run.
 	awaitWithin("the startup repair run", repairRuns, repairWakeBound)
 	awaitWithin("the listener's catch-up repair request", repairRequests, repairWakeBound)
 	awaitWithin("the catch-up repair run", repairRuns, repairWakeBound)
@@ -313,8 +284,6 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 	awaitWithin("the process-takeover repair request", repairRequests, repairWakeBound)
 	awaitWithin("the signalled repair run", repairRuns, repairWakeBound)
 
-	// Work committed while both slots are busy waits; when a1 finishes, its slot
-	// is refilled at once while b1 is still running.
 	send(a2)
 	close(deliverer.releaseChannel(a1))
 	a2Job := expectDelivery(a2)
@@ -322,8 +291,6 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 		t.Fatalf("b1 job status at refill = %s; want still leased", status)
 	}
 
-	// Work that becomes due later is never announced: Queue's retry hint alone
-	// brings the next acquisition once it is due.
 	control.notificationOnly.Store(false)
 	send(b2)
 	updated, err := admin.ExecContext(ctx, `UPDATE queue_jobs SET available_at = clock_timestamp() + interval '1500 milliseconds'
@@ -343,8 +310,6 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 		t.Fatalf("a2 job status = %s; want acknowledged", status)
 	}
 
-	// Quiesce while a lease response is in flight: the observed lease is not
-	// dispatched and returns to pending with its attempt count restored.
 	close(deliverer.releaseChannel(b1))
 	close(deliverer.releaseChannel(b2))
 	for _, jobID := range []string{b1Job.JobID, b2Job.JobID} {

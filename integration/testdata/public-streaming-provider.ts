@@ -1,4 +1,3 @@
-/** Fixed external provider output. IDs are allocated by the real Gateway. */
 import vectors from "./public-streaming.json";
 export type PublicStreamingScenario = "public-text" | "public-load" | "public-cycle" | "public-error" | "public-incomplete" | "public-approval" | "public-unicode-single" | "public-unicode-interleaved" | "public-unicode-healthy";
 const event = (value: Record<string, unknown>): string => `event: ${value.type}\ndata: ${JSON.stringify(value)}\n\n`;
@@ -41,7 +40,7 @@ export function* publicStreamingScript(scenario: PublicStreamingScenario): Gener
       yield start(2);
       for (const text of vectors.content.second_fragments) yield delta(2, text);
       yield stop(2);
-      yield start(3); // Empty blocks must not invent a durable message.
+      yield start(3);
       yield stop(3);
       if (scenario === "public-error" || scenario === "public-incomplete") {
         yield start(4);
