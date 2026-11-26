@@ -631,3 +631,13 @@ receiver, old connections drain through the service's bounded drain/join and
 restart, because removing trust alone does not retire an established connection.
 The [deployment guide](../../deploy/helm/tetral/README.md) owns Secret
 projections, native role issuance and profile prerequisites.
+
+## Design notes
+
+### `main.go`
+
+#### `logStartupFailure`
+
+logStartupFailure writes the startup-failure record: config_error for a
+config parsing error, startup_error for a dependency or bootstrap error,
+each with the error as its cause.

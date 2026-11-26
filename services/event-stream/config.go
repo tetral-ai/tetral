@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// StreamConfig is parsed once at process startup. Byte and frame counts bound
-// both queued and currently dispatched preview storage.
 type StreamConfig struct {
 	PollInterval          time.Duration
 	HeartbeatInterval     time.Duration

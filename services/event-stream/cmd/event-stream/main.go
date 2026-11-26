@@ -142,8 +142,6 @@ func run(ctx context.Context, env envReader, open openStartupFunc) error {
 	readiness := workload.NewReadiness()
 	httpMetrics := workload.NewHTTPMetrics("event-stream")
 	reader := internaleventstream.NewPostgreSQLReader(database.runtimeClient)
-	// Shared idle checks close after the HTTP drain and before the database:
-	// Close joins their scheduler and workers, so no check outlives the pool.
 	idleChecks := eventstream.NewIdleCoalescer(reader, cfg.StreamConfig.PollInterval, logger)
 	defer workload.ProcessCleanup(ctx, idleChecks.Close)
 	previewMetrics := eventstream.NewPreviewMetrics()
@@ -293,9 +291,6 @@ func buildHTTPHandler(readiness *workload.Readiness, eventRouter http.Handler) h
 	})
 }
 
-// logStartupFailure writes the startup-failure record: config_error for a
-// config parsing error, startup_error for a dependency or bootstrap error,
-// each with the error as its cause.
 func logStartupFailure(logger *slog.Logger, err error) error {
 	return workload.LogStartupFailure(logger, "event-stream", err)
 }
