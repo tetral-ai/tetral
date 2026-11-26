@@ -1,5 +1,3 @@
-// Layer 2: the Agent service and its PostgreSQL store against a real
-// PostgreSQL.
 package agent_test
 
 import (
@@ -313,19 +311,11 @@ func TestPostgreSQLAgentStoreConfigJsonByteStability(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	// Compute the canonical bytes the way the store did so the
-	// assertion proves "stored == canonical(config)" exactly,
-	// not just "non-empty". This catches any future regression that
-	// re-encodes config_json (e.g. switching to jsonb, which
-	// PostgreSQL canonicalizes by stripping whitespace).
 	canonicalBytes, _, canonErr := agent.Canonicalize(created.AgentConfig)
 	if canonErr != nil {
 		t.Fatalf("Canonicalize: %v", canonErr)
 	}
 
-	// Read the raw bytes through the admin (BYPASSRLS) connection
-	// so the test is independent of the runtime role's workspace
-	// transaction requirement.
 	var stored string
 	if err := admin.QueryRowContext(ctx,
 		`SELECT av.config_json FROM agent_versions av JOIN agents a ON a.id = av.agent_id
@@ -338,8 +328,6 @@ func TestPostgreSQLAgentStoreConfigJsonByteStability(t *testing.T) {
 		t.Errorf("agent_versions.config_json byte round-trip:\n stored:    %q\n canonical: %q", stored, string(canonicalBytes))
 	}
 
-	// Column type must remain TEXT; converting to jsonb would
-	// canonicalize the bytes and break config_hash semantics.
 	var dataType string
 	if err := admin.QueryRowContext(ctx,
 		`SELECT data_type FROM information_schema.columns

@@ -8,8 +8,6 @@ import (
 	"github.com/tetral-ai/tetral/api"
 )
 
-// The OpenAPI file states the model ids a client may name and the ids the
-// catalog answers; both are the ids Engine admits.
 func TestTheFileStatesTheSupportedModels(t *testing.T) {
 	data, err := api.Files.ReadFile(api.File)
 	if err != nil {

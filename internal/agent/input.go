@@ -9,8 +9,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/endpointurl"
 )
 
-// maxSystemBytes mirrors the Gateway SystemSegment text ceiling so an
-// admitted agent instruction always fits its provider-request carrier.
 const maxSystemBytes = 64 * 1024
 
 const (
@@ -664,8 +662,6 @@ func canonicalizeTools(input RawArray) (RawArray, error) {
 	return output, nil
 }
 
-// TetralToolsetFamily returns the family from an already canonicalized tools
-// collection. It applies the same exactly-one law used by config admission.
 func TetralToolsetFamily(input RawArray) (string, error) {
 	family := ""
 	for index, raw := range input {

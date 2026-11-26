@@ -1,4 +1,3 @@
-// Package agent provides Agent control-plane domain types.
 package agent
 
 import (
@@ -7,7 +6,6 @@ import (
 	"time"
 )
 
-// RawArray is a JSON array slice that marshals nil as `[]`.
 type RawArray []json.RawMessage
 
 func (array RawArray) MarshalJSON() ([]byte, error) {
@@ -17,7 +15,6 @@ func (array RawArray) MarshalJSON() ([]byte, error) {
 	return json.Marshal([]json.RawMessage(array))
 }
 
-// StringMap is a string-to-string JSON object that marshals nil as `{}`.
 type StringMap map[string]string
 
 func (metadata StringMap) MarshalJSON() ([]byte, error) {
@@ -35,8 +32,6 @@ const (
 	ApprovalModeApproveForMe   ApprovalMode = "approve_for_me"
 )
 
-// AgentConfig is the immutable Agent snapshot stored in
-// agent_versions.config_json. It contains only Agent-owned fields.
 type AgentConfig struct {
 	Name         string       `json:"name"`
 	Model        string       `json:"model"`
@@ -89,17 +84,16 @@ func (config *AgentConfig) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Agent is the flat public Agent resource.
 type Agent struct {
-	ID          string           `json:"id"`
-	Type        string           `json:"type"`
-	VersionID   string           `json:"-"`
-	Version     int              `json:"version"`
-	AgentConfig                  // embedded for flat JSON responses
-	Multiagent  *json.RawMessage `json:"multiagent"`
-	CreatedAt   time.Time        `json:"created_at"`
-	UpdatedAt   time.Time        `json:"updated_at"`
-	ArchivedAt  *time.Time       `json:"archived_at"`
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	VersionID string `json:"-"`
+	Version   int    `json:"version"`
+	AgentConfig
+	Multiagent *json.RawMessage `json:"multiagent"`
+	CreatedAt  time.Time        `json:"created_at"`
+	UpdatedAt  time.Time        `json:"updated_at"`
+	ArchivedAt *time.Time       `json:"archived_at"`
 }
 
 type ModelConfig struct {
@@ -148,8 +142,6 @@ func (value Agent) MarshalJSON() ([]byte, error) {
 	})
 }
 
-// ProjectToolsetsForResponse resolves SDK-visible tool defaults without
-// changing the canonical raw toolset bytes used by storage and runtime code.
 func ProjectToolsetsForResponse(input RawArray) (RawArray, error) {
 	if len(input) == 0 {
 		return RawArray{}, nil

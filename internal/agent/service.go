@@ -12,10 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Store is the persistence surface the Agent service needs. It is
-// intentionally transaction-scoped so Service owns validation,
-// lifecycle, and no-op ordering while the concrete
-// PostgreSQL store owns only SQL primitives.
 type Store interface {
 	withWorkspaceTx(ctx context.Context, ws workspace.ID, fn func(Transaction) error) error
 	insertAgentSnapshot(ctx context.Context, tx Transaction, ws workspace.ID, agentID string, cfg AgentConfig, canonicalBytes []byte, configHash string, createdAt time.Time) (string, error)
@@ -42,8 +38,6 @@ type Transaction interface {
 	}
 }
 
-// Service owns Agent business behavior and coordinates Store
-// persistence.
 type Service struct {
 	store           Store
 	pageTokenSecret []byte
@@ -57,7 +51,6 @@ func WithPageTokenSecret(secret []byte) ServiceOption {
 	}
 }
 
-// NewService constructs an Agent service.
 func NewService(store Store, options ...ServiceOption) *Service {
 	service := &Service{store: store}
 	for _, option := range options {

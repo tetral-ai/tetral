@@ -6,13 +6,6 @@ import (
 	"time"
 )
 
-// Durable timestamps are instants, but the API renders them as strings, and Go
-// renders a time.Time in whatever location it carries. The database driver hands
-// a scanned timestamptz back in the process's local zone, so a projection that
-// forgets to normalize publishes "2026-07-25T08:13:41+08:00" on a host set to
-// Asia/Shanghai and "2026-07-25T00:13:41Z" on a host set to UTC — the same
-// instant, two different response bodies, decided by an environment variable no
-// test controls. This pins the normalization at the projection boundary.
 func TestAgentProjectionNormalizesScannedTimestampsToUTC(t *testing.T) {
 	shanghai, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {

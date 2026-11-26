@@ -29,13 +29,11 @@ func TestSDKCompatibilityAgentUpdateMetadataNullClearsAllMetadata(t *testing.T) 
 	}
 }
 
-// T-COMPAT-AGENT-1
 func TestSDKCompatibilityTCOMPATAgent1CreateRequiresOneTetralToolset(t *testing.T) {
 	_, err := DecodeCreateAgentRequest([]byte(`{"name":"agent","model":"anthropic/claude-opus-4-8","tools":[]}`))
 	assertAgentValidationMessage(t, err, "tools must contain exactly one tetral_agent_toolset entry")
 }
 
-// T-COMPAT-AGENT-3
 func TestSDKCompatibilityTCOMPATAgent3UpdateNullClearsThenRejectsZeroTetralToolsets(t *testing.T) {
 	var patch AgentPatch
 	if err := json.Unmarshal([]byte(`{"version":1,"tools":null}`), &patch); err != nil {
@@ -49,7 +47,6 @@ func TestSDKCompatibilityTCOMPATAgent3UpdateNullClearsThenRejectsZeroTetralTools
 	assertAgentValidationMessage(t, err, "tools must contain exactly one tetral_agent_toolset entry")
 }
 
-// T-COMPAT-AGENT-17
 func TestSDKCompatibilityTCOMPATAgent17RejectsDuplicateTetralToolsets(t *testing.T) {
 	for _, tools := range []string{
 		`[{"type":"tetral_agent_toolset","family":"claude"},{"type":"tetral_agent_toolset","family":"claude"}]`,
