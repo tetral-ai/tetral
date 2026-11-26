@@ -255,6 +255,8 @@ for an API key, `user_actor` or `service_account_actor` for a direct token.
   end or failure; a notice's seq is not a listing cursor.
 - The upload budget's pressure point exports
   `drive_upload_budget_rejected_total{cause="budget"}` on the metrics listener.
+- The LISTEN connection runs on the process context, so open change streams end
+  when shutdown begins instead of holding the HTTP drain to its timeout.
 
 ## States & lifecycle
 
@@ -734,6 +736,17 @@ after HTTP requests join. A router returned by `BuildRouter` implements
 `io.Closer` for object clients it created; explicitly supplied test clients remain
 caller-owned. Construction failure closes any newly created object client.
 
+A configuration validation error of another package (`blob.ConfigError`,
+`auth.WeakBootstrapKeyError`) becomes a `workload.ConfigError` in one place,
+`asStartupConfigError` (`tetralapi.go`), so the startup failure record states
+`config_error` and the problem; only configuration validation sites call it, and
+database, schema and blob store construction failures stay `startup_error`.
+Every message so converted names a configuration key and never a value.
+`EnsureDataDir` names `ENGINE_DATA_DIR` and the rejected mode but never the
+path, which can hold a secret-shaped segment. `ValidateVaultKey` checks that
+`ENGINE_VAULT_KEY` is hex before `encryption.NewAES256GCMEncryptor` decodes it,
+because the `encoding/hex` error echoes the offending byte.
+
 ## Public backend TLS
 
 `TETRAL_HTTP_TRANSPORT` defaults to `plaintext` for the standard routed profile.
@@ -755,64 +768,3 @@ receiver, old connections drain through the service's bounded drain/join and
 restart, because removing trust alone does not retire an established connection.
 The [deployment guide](../../deploy/helm/tetral/README.md) owns Secret
 projections, native role issuance and profile prerequisites.
-
-## Design notes
-
-### `tetralapi.go`
-
-#### Package
-
-Package tetralapi owns service-local public API dependency composition.
-
-#### `BuildRouter`
-
-BuildRouter constructs the production public API router. The returned handler
-implements io.Closer for owned object-store resources; close it after joining
-HTTP requests. An explicitly supplied BlobStore remains caller-owned.
-
-#### `buildDriveHandler`
-
-buildDriveHandler serves the drive API on blobStore and starts this pod's
-LISTEN connection for drive change notices until ctx ends or stop is
-called. ctx is the process context, so open change streams end when
-shutdown begins instead of holding the HTTP drain to its timeout.
-
-#### `asStartupConfigError`
-
-asStartupConfigError re-expresses a config-VALIDATION error from a foreign
-package (blob.ConfigError) or auth's WeakBootstrapKeyError
-as a *workload.ConfigError carrying that error's safe static message, so the
-startup-failure log classifies it config_error and names the problem in
-startup.config_problem.
-
-This is the SINGLE conversion point for foreign config-validation errors. It
-is applied ONLY at config-validation call sites (Bucket C); dependency and
-construction sites (Bucket D — DB open, schema init, blob.NewProtectedS3BlobStore)
-are NOT routed through it and
-therefore stay startup_error. The contract is that every wrapped error's Error()
-is already operator-safe (names a config KEY, never echoes a secret value);
-blob ConfigError and WeakBootstrapKeyError both satisfy that.
-
-An error that is already a *workload.ConfigError passes through unchanged
-(no double wrapping); nil returns nil so the helper is safe at a success path.
-
-#### `EnsureDataDir`
-
-EnsureDataDir creates a service-owned data directory with owner-only permissions.
-The mode rejection is operator-misconfiguration: it names ENGINE_DATA_DIR and the
-offending mode (both safe static text) as a ConfigError so startup logs the
-diagnosis. The configured path itself is an operator-supplied value and is
-deliberately NOT interpolated into the message — a path can carry a secret-
-shaped segment, so only the env key name and the shape-validated mode appear.
-The MkdirAll/Stat failures are filesystem failures and stay startup_error;
-their cause is the operating system's error without the path.
-
-#### `ValidateVaultKey`
-
-ValidateVaultKey checks the AES-256-GCM key used for credential encryption.
-All rejections are ConfigErrors: their messages name ENGINE_VAULT_KEY and its
-required shape only, never the key material itself. The hex-decodability check
-runs here so a 64-character-but-non-hex key is rejected up front with safe
-static text, keeping the raw hex.DecodeString error inside
-encryption.NewAES256GCMEncryptor — which echoes the offending byte —
-unreachable for env-supplied keys.
