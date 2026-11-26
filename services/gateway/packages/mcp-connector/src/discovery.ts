@@ -2,8 +2,8 @@
  * Aggregates tools/list responses below SDK listTools so SDK metadata is
  * replaced only after all pages succeed. Discovery state is local to a single
  * request; tool execution and other protocol methods keep the SDK's behavior.
- * Bridge owns input retries and final manifest acceptance. These earlier bounds
- * limit raw accumulation, not the size of an individual HTTP body being parsed.
+ * These bounds limit raw accumulation, not the size of an individual HTTP body
+ * being parsed.
  * @packageDocumentation
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -14,7 +14,7 @@ import { ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 export const MCP_DISCOVERY_MAX_PAGES = 100;
 export const MCP_DISCOVERY_MAX_TOOLS = 1024;
-/** Raw definitions include SDK-only metadata; Bridge separately caps its projection at 256 KiB. */
+/** Raw definitions include SDK-only metadata. */
 export const MCP_DISCOVERY_MAX_BYTES = 1024 * 1024;
 import { MCP_DISCOVERY_TIMEOUT_MS } from "./phase-budgets.js";
 export { MCP_DISCOVERY_TIMEOUT_MS } from "./phase-budgets.js";

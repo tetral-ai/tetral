@@ -4,8 +4,9 @@
  * Authenticates internal callers of the MCP connector and creates bearer metadata for its
  * outbound Bridge calls. The connector bootstrap and RPC service call this module, which reads
  * projected service-account material and calls the Kubernetes TokenReview API. It guards the
- * fixed internal audience, method-specific service-account allowlists, presence of a reviewed pod
- * UID, and bounded failure messages without exposing bearer tokens.
+ * fixed internal audience, method-specific service-account allowlists (the Runtime pod for
+ * RunMcpTool, no caller for ListMcpTools), presence of a reviewed pod UID, and bounded failure
+ * messages without exposing bearer tokens.
  */
 import { readFile } from "node:fs/promises";
 import { Metadata } from "@grpc/grpc-js";

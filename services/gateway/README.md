@@ -828,7 +828,7 @@ execution supply separate live evidence.
 | Definition | MCP `{name, description, inputSchema}` verbatim |
 | Route | `gateway`, `kind = mcp` |
 | Scheduler | `parallel_safe`, no conflict key (server-side effects remain the external service's concurrency domain) |
-| Name collision | the connector filters platform-tool collisions into `omitted_tools` and logs a warning; family-builtin collisions are Bridge's to filter, so the connector stays family-blind |
+| Name collision | the connector filters platform-tool collisions into `omitted_tools` and logs a warning; it does not know the Session's builtin family and filters no family-builtin collision |
 | Schema | the same per-provider schema transform every tool gets in lowering; no MCP-specific branch |
 
 #### Result formatter (`packages/mcp-connector/src/formatter.ts`, closed table)

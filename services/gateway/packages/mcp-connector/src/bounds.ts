@@ -141,7 +141,7 @@ function validateRunMcpToolResponseCommon(response: Pick<RunMcpToolResponse, "st
 }
 
 /**
- * Validates a discovered tool manifest before the connector returns it to Bridge.
+ * Validates a discovered tool manifest before the connector returns it.
  *
  * Tool names, descriptions, schemas, the content hash, and explicit collision omissions remain
  * within their field bounds and use only the connector's supported omission reason.

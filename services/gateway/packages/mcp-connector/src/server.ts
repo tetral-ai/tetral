@@ -3,8 +3,8 @@
  *
  * Adapts the generated MCP connector gRPC service to the service shell on the
  * process's dedicated internal listener. Runtime-facing RunMcpTool carries
- * bounded JSON input and refs-only results; Bridge-facing ListMcpTools carries
- * scoped configured Server requests and tool definitions. Raw decoded media leaves the
+ * bounded JSON input and refs-only results; ListMcpTools carries scoped
+ * configured Server requests and tool definitions and admits no caller. Raw decoded media leaves the
  * connector only through its separate Bridge commit client. This adapter applies
  * symmetric message limits and preserves only intentional service status errors,
  * mapping every unexpected failure to a bounded internal error. The process
