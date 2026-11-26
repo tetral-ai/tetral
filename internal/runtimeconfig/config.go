@@ -7,24 +7,6 @@ import (
 	"strings"
 )
 
-// Runtime agent config application is ACK-gated across the Bridge/Runtime Pod
-// boundary. Job Runner applies a config update by sending the Runtime Pod
-// control-path ApplyRuntimeConfig command; the installed snapshot decoded here
-// is what a new config_generation carries. Application state table:
-//
-//	state        meaning                              writer / gate            legal next
-//	delivered    ApplyRuntimeConfig command sent      Job Runner        installed
-//	installed    new config_generation in idle hot    Runtime Pod (only then   effective
-//	             state; Runtime ACKs                   does it ACK)
-//	effective    policy governs FUTURE stable tool    Runtime Pod              (terminal for
-//	             calls after the ACK (or a later                               this generation)
-//	             cold LoadContext)
-//
-// INVARIANT: the new policy never reinterprets the in-flight request turn,
-// already-emitted agent.tool_use events, pending approvals, pending waits, or
-// running tool fibers — it binds only stable tool calls that start after the
-// ACK. Runtime does not ACK until the new config_generation is installed into
-// idle hot state, so a losing/racing update can never take effect mid-turn.
 type AgentConfig struct {
 	Tools      []json.RawMessage `json:"tools"`
 	MCPServers []json.RawMessage `json:"mcp_servers"`
@@ -36,11 +18,6 @@ type SessionSettings struct {
 	Config     AgentConfig
 }
 
-// InterpretSessionSettings is the sole serializer input for cold LoadContext
-// and hot runtime_config_update delivery. The caller reads the Session-pinned
-// agent_version.config_json for system instructions, installed_tools_json for
-// the current family and MCP policy in its own transaction. Neither delivery
-// path substitutes the original agent's tools for the installed policy.
 func InterpretSessionSettings(
 	approvalMode string,
 	agentConfigJSON string,
@@ -104,8 +81,6 @@ func InstalledBuiltinFamily(config AgentConfig) (string, error) {
 	return family, nil
 }
 
-// InstalledConfig validates the installed tool authority without falling back
-// to the original agent's tool declarations.
 func InstalledConfig(raw string) (AgentConfig, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
