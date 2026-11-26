@@ -35,11 +35,11 @@ const (
 	MaxRuntimeInputEventRefsPerJob = 512
 
 	// Queue payloads carry references only; every variable QueueJob field is
-	// bounded; the sum of bounds stays below the scoped Lease response fuse.
+	// bounded; the sum of bounds stays below the scoped lease response fuse.
 	// The all-kind accept fuse is over five times the largest current
 	// refs-only payload (a 512-event runtime_input job).
 	MaxQueueJobPayloadBytes = 64 * 1024
-	// Job Runner startup knobs own lease_owner; Lease admission rechecks
+	// Job Runner startup knobs own lease_owner; lease admission rechecks
 	// it, and deployed service identifiers are below 32 bytes.
 	MaxQueueLeaseOwnerBytes = 256
 	// Queue-owned formatters compose bounded workspace/session/resource ids;
@@ -81,8 +81,7 @@ const (
 // not deployment knobs.
 const (
 	// MinJobRunnerLeaseDuration and MaxJobRunnerLeaseDuration bound
-	// LeaseJobRunnerJobs lease_duration_ms; workspace-scoped Lease keeps its
-	// positive-duration rule.
+	// LeaseJobRunnerJobs lease_duration_ms.
 	MinJobRunnerLeaseDuration = 5 * time.Second
 	MaxJobRunnerLeaseDuration = 300 * time.Second
 
@@ -142,7 +141,7 @@ func queueJobFieldBounds() []QueueJobFieldBound {
 	}
 }
 
-// QueueJobFieldBounds returns the registry that drives Lease envelope
+// QueueJobFieldBounds returns the registry that drives lease envelope
 // arithmetic. A new QueueJob proto field is incomplete until it appears here.
 func QueueJobFieldBounds() []QueueJobFieldBound {
 	return queueJobFieldBounds()
@@ -179,8 +178,8 @@ func QueueJobEnvelopeAllowance() int {
 // coordinates: causal_session_id preserves Session-wide ordering with shared
 // infrastructure, while delivery_scope plus delivery_thread_id defines lease
 // exclusion. NormalizeEnqueueRequest derives these structured facts once from
-// the producer declaration; PostgreSQLQueueStore.Lease never interprets the
-// payload to recover authority.
+// the producer declaration; lease admission never interprets the payload to
+// recover authority.
 //
 // These are the closed status values of a
 // queue_jobs row. Every transition is written by a PostgreSQLQueueStore method
@@ -196,16 +195,16 @@ func QueueJobEnvelopeAllowance() int {
 //	               re-admit with backoff-delayed available_at,   exhausted), Defer, ReclaimExpired-
 //	               reclaim and release re-admit at               Leases, ReleaseUnstartedJob           -> dead_lettered
 //	               available_at = now
-//	leased         one consumer holds the row under a             Lease, LeaseJobRunnerJobs             -> pending, -> acknowledged,
+//	leased         one consumer holds the row under a             LeaseJobRunnerJobs                    -> pending, -> acknowledged,
 //	               lease_token for the lease window                                                     -> dead_lettered
 //	acknowledged   terminal; the leased work committed            Ack                                   (none)
 //	cancelled      terminal; pending work was fenced out          Cancel, CancelTx                       (none)
 //	dead_lettered  terminal; attempts exhausted or an explicit    Retry (exhausted), DeadLetter          (none)
 //	               dead-letter
 //
-// Readers of status: Lease and direct Job Runner candidate selection with
-// their shared delivery-scope barrier, the active-dedupe lookup in EnqueueTx,
-// Metrics, and terminal-retention maintenance.
+// Readers of status: direct Job Runner candidate selection with its
+// delivery-scope barrier, the active-dedupe lookup in EnqueueTx, Metrics, and
+// terminal-retention maintenance.
 //
 // INVARIANTS:
 //   - At most one active job per (workspace_id, dedupe_key) across pending and
@@ -222,19 +221,17 @@ func QueueJobEnvelopeAllowance() int {
 //     common Session arbitration lock and post-lock recheck.
 //   - Caller-driven transitions off leased (Ack/Retry/Defer/DeadLetter/Heartbeat) are
 //     lease-token fenced; a stale one carrying an old lease_token matches no
-//     row and is ignored. Heartbeat cannot revive an expired lease. Lease,
+//     row and is ignored. Heartbeat cannot revive an expired lease. Leasing,
 //     Heartbeat, and reclaim author durable lease times from PostgreSQL's
 //     clock. ReclaimExpiredLeases is exempt by design: it reclaims an expired
 //     lease off leased without the stale token.
-//   - Lease discovers candidates without Queue row locks, acquires the bounded
-//     Session arbitration set in canonical order, then locks and revalidates
-//     each exact candidate. It never waits Queue-row-first on a Session owner.
 //   - LeaseJobRunnerJobs leases one candidate per transaction: it try-locks the
 //     Session arbitration owner, skips a locked Queue row, and rechecks the
-//     same eligibility predicate as Lease against database time. Only it
-//     records lease_previous_attempt_count, and every transition off leased
-//     clears that private provenance, so ReleaseUnstartedJob can refund only a
-//     live direct lease.
+//     eligibility predicate against database time. It never waits
+//     Queue-row-first on a Session owner. It records
+//     lease_previous_attempt_count, and every transition off leased clears
+//     that private provenance, so ReleaseUnstartedJob can refund only a live
+//     direct lease.
 //
 // UPDATE-WITH: internal/queue/postgresql_store.go (every transition writer plus
 // the ON CONFLICT and NOT EXISTS guards that enforce the two invariants).
@@ -275,15 +272,6 @@ type IntegrityError struct {
 }
 
 func (e *IntegrityError) Error() string { return e.Message }
-
-// PreconditionError reports a well-formed request whose durable Queue state
-// does not permit the operation, such as releasing a live lease that carries
-// no direct-lease provenance.
-type PreconditionError struct {
-	Message string
-}
-
-func (e *PreconditionError) Error() string { return e.Message }
 
 // ErrJobRunnerSchedulerClosed rejects direct Job Runner leasing after the
 // owning Queue process began quiescing.
@@ -355,15 +343,6 @@ type EnqueueRequest struct {
 	DeliveryScope    string
 	DeliveryThreadID string
 	ControlClass     string
-}
-
-type LeaseRequest struct {
-	WorkspaceID   workspace.ID
-	Kinds         []string
-	LeaseOwner    string
-	MaxJobs       int
-	LeaseDuration time.Duration
-	Now           time.Time
 }
 
 // LeaseJobRunnerJobsRequest carries only the caller's free capacity, label
@@ -625,7 +604,7 @@ func NormalizeEnqueueRequest(request EnqueueRequest) (EnqueueRequest, error) {
 
 // deriveQueueDeliveryAuthority converts the already validated canonical job
 // declaration into the bounded structural facts used by lease admission.
-// Payload JSON remains the delivery carrier; it is not consulted by Lease.
+// Payload JSON remains the delivery carrier; lease admission never consults it.
 func deriveQueueDeliveryAuthority(request *EnqueueRequest) error {
 	request.CausalSessionID = ""
 	request.DeliveryScope = DeliveryScopePartition
@@ -666,51 +645,8 @@ func deriveQueueDeliveryAuthority(request *EnqueueRequest) error {
 	return nil
 }
 
-func ValidateLeaseRequest(request LeaseRequest) error {
-	if request.WorkspaceID == "" {
-		return &ValidationError{Message: "workspace_id is required"}
-	}
-	if len(request.WorkspaceID) > workspace.MaxWorkspaceIDBytes {
-		return &ValidationError{Message: "workspace_id exceeds the maximum queue transport size"}
-	}
-	if len(request.Kinds) == 0 {
-		return &ValidationError{Message: "kinds is required"}
-	}
-	seen := map[string]bool{}
-	for _, kind := range request.Kinds {
-		if kind == "" {
-			return &ValidationError{Message: "kinds must not contain empty values"}
-		}
-		if !isKnownKind(kind) {
-			return &ValidationError{Message: "unknown queue job kind: " + kind}
-		}
-		if seen[kind] {
-			return &ValidationError{Message: "kinds must not contain duplicates"}
-		}
-		seen[kind] = true
-	}
-	if err := ValidateLeaseOwner(request.LeaseOwner); err != nil {
-		return err
-	}
-	if request.MaxJobs <= 0 {
-		return &ValidationError{Message: "max_jobs must be positive"}
-	}
-	if err := ValidateLeaseBatchSize(request.MaxJobs); err != nil {
-		return err
-	}
-	if request.LeaseDuration <= 0 {
-		return &ValidationError{Message: "lease_duration must be positive"}
-	}
-	return nil
-}
-
-func MaxQueueLeaseJobs() int {
-	return (sessionrpc.MaxQueueLeaseGRPCMessageBytes - QueueLeaseResponseFixedOverhead) /
-		(MaxQueueJobPayloadBytes + QueueJobEnvelopeAllowance())
-}
-
 // MaxJobRunnerLeaseJobs is the largest LeaseJobRunnerJobs batch whose
-// maximal response fits the Queue Lease transport fuse, after the fixed
+// maximal response fits the Queue lease transport fuse, after the fixed
 // response headroom and the retry hint.
 func MaxJobRunnerLeaseJobs() int {
 	return (sessionrpc.MaxQueueLeaseGRPCMessageBytes - QueueLeaseResponseFixedOverhead - jobRunnerLeaseRetryHintBytes) /
@@ -724,7 +660,7 @@ func ValidateJobRunnerLeaseBatchSize(maxJobs int) error {
 		return &ValidationError{Message: "max_jobs must be positive"}
 	}
 	if maximum := MaxJobRunnerLeaseJobs(); maxJobs > maximum {
-		return &ValidationError{Message: fmt.Sprintf("max_jobs must not exceed %d under the queue Lease message capacity", maximum)}
+		return &ValidationError{Message: fmt.Sprintf("max_jobs must not exceed %d under the queue lease message capacity", maximum)}
 	}
 	return nil
 }
@@ -767,17 +703,6 @@ func ValidateLeaseOwner(leaseOwner string) error {
 	}
 	if len(leaseOwner) > MaxQueueLeaseOwnerBytes {
 		return &ValidationError{Message: "lease_owner exceeds the maximum queue transport size"}
-	}
-	return nil
-}
-
-func ValidateLeaseBatchSize(maxJobs int) error {
-	if maxJobs <= 0 {
-		return &ValidationError{Message: "max_jobs must be positive"}
-	}
-	maximum := MaxQueueLeaseJobs()
-	if maxJobs > maximum {
-		return &ValidationError{Message: fmt.Sprintf("max_jobs must not exceed %d under the queue Lease message capacity", maximum)}
 	}
 	return nil
 }
@@ -1174,17 +1099,6 @@ func isKnownKind(kind string) bool {
 	return slices.Contains(knownKinds, kind)
 }
 
-// IsJobRunnerKind reports the five kinds that direct Job Runner leasing
-// admits.
-func IsJobRunnerKind(kind string) bool {
-	switch kind {
-	case KindRuntimeInput, KindRuntimeRecovery, KindRuntimeConfigUpdate, KindCleanupSession, KindSessionDeleteCleanup:
-		return true
-	default:
-		return false
-	}
-}
-
 func isRuntimeInputKind(inputKind string) bool {
 	switch inputKind {
 	case "messages", "interrupt_control", "tool_confirmation", "task_notification", "agent_mail", "approval_review", "rejection",
@@ -1225,9 +1139,4 @@ func IsValidationError(err error) bool {
 func IsIntegrityError(err error) bool {
 	var integrity *IntegrityError
 	return errors.As(err, &integrity)
-}
-
-func IsPreconditionError(err error) bool {
-	var precondition *PreconditionError
-	return errors.As(err, &precondition)
 }

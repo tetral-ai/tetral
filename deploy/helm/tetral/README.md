@@ -259,7 +259,7 @@ canonical literal. The chart cannot verify Secret values.
 
 Queue lease wait times are logged at the default info level. Queue
 notifications are wake hints: Job Runner reconnects its PostgreSQL listener and
-retains timer polling as fallback, while Queue `Lease` remains the execution
+retains timer polling as fallback, while Queue `LeaseJobRunnerJobs` remains the execution
 authority.
 
 The following remain deliberately fixed for the initial numbered Alpha line:

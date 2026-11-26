@@ -221,7 +221,7 @@ Source and sibling Threads keep their own custody. Shared configuration remains
 Session-exclusive; only a structurally declared target interrupt may cross a
 pending or leased config boundary, and it does not release ordinary input past
 that boundary. The concrete carriers are `queue.EnqueueRequest`,
-`queue.PostgreSQLQueueStore.Lease`, `AppendClientEvents`,
+`queue.PostgreSQLQueueStore.LeaseJobRunnerJobs`, `AppendClientEvents`,
 `runtimecontrol.ThreadInterruptBarrier`, and Job Runner's
 `RuntimePodDirectDeliverer` (`services/job-runner`).
 

@@ -28,8 +28,8 @@ import (
 // Discovery reads only queue_jobs through the partial indexes
 // idx_queue_job_runner_scan and idx_queue_job_runner_due, in read-only
 // transactions with the queue_maintenance setting. Each exact lease runs in
-// its own workspace transaction and rechecks the shared
-// leaseEligibilityPredicate against fresh database time, so scan order never
+// its own workspace transaction and rechecks leaseEligibilityPredicate
+// against fresh database time, so scan order never
 // overrides causal or interrupt barriers.
 
 const jobRunnerKindSQLList = "'runtime_input', 'runtime_recovery', 'runtime_config_update', 'cleanup_session', 'session_delete_cleanup'"
@@ -864,7 +864,7 @@ func (s *PostgreSQLQueueStore) leaseJobRunnerCandidate(ctx context.Context, tena
 			  WHERE candidate.workspace_id = $1
 			    AND candidate.id = $2
 			    AND candidate.kind IN (`+jobRunnerKindSQLList+`)
-			    AND `+leaseEligibilityPredicate("clock_timestamp()")+`
+			    AND `+leaseEligibilityPredicate()+`
 			  RETURNING `+queueJobColumns,
 			tenant, candidate.key.id, request.LeaseOwner, leaseToken,
 			request.LeaseDuration.Milliseconds(), s.retryPolicy.MaxAttempts,

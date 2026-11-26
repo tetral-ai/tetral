@@ -347,7 +347,7 @@ func TestConfigurationProjectionDetectsValidMirrorDriftAndInvalidCombinations(t 
 	for _, tc := range []struct{ role, key, value string }{
 		{"queue", queueservice.EnvRetryCapMS, "1"}, {"queue", queueservice.EnvRetryMaxAttempts, "0"},
 		{"job-runner", runner.EnvJobRunnerHeartbeatIntervalMS, "30000"},
-		{"job-runner", runner.EnvJobRunnerMaxJobs, strconv.Itoa(queue.MaxQueueLeaseJobs() + 1)},
+		{"job-runner", runner.EnvJobRunnerMaxJobs, strconv.Itoa(queue.MaxJobRunnerLeaseJobs() + 1)},
 		{"job-runner", "TETRAL_DRAIN_TIMEOUT_MS", "35000"},
 	} {
 		env := projectionEnv{}

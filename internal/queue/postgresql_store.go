@@ -7,7 +7,6 @@ import (
 	"errors"
 	"math/rand/v2"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -431,137 +430,14 @@ func existingActiveDedupeJob(ctx context.Context, tx enqueueTransaction, workspa
 	))
 }
 
-func (s *PostgreSQLQueueStore) Lease(ctx context.Context, request LeaseRequest) ([]*Job, error) {
-	if err := ValidateLeaseRequest(request); err != nil {
-		return nil, err
-	}
-	if s == nil || s.client == nil {
-		return nil, &ValidationError{Message: "queue store is required"}
-	}
-	if request.Now.IsZero() {
-		request.Now = storage.Now()
-	}
-	request.Now = request.Now.UTC()
-	var leased []*Job
-	err := s.client.WithWorkspaceTx(ctx, string(request.WorkspaceID), "queue.lease", func(tx *dbconnect.Tx) error {
-		kindPredicate, args := leaseKindPredicate(request.Kinds, 4)
-		// Discovery deliberately holds no Queue row lock. Session-scoped
-		// candidates join the common arbitration boundary in canonical order;
-		// each exact candidate is then locked and revalidated by leaseCandidate.
-		query := leaseCandidatesQuery(kindPredicate)
-		queryArgs := append([]any{
-			string(request.WorkspaceID),
-			request.Now,
-			request.MaxJobs * 8,
-		}, args...)
-		rows, err := tx.Query(ctx, query, queryArgs...)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		var candidates []leaseCandidateRow
-		for rows.Next() {
-			var candidate leaseCandidateRow
-			if err := rows.Scan(
-				&candidate.id,
-				&candidate.partitionKey,
-				&candidate.kind,
-				&candidate.priority,
-				&candidate.availableAt,
-				&candidate.partitionSequence,
-				&candidate.causalSessionID,
-				&candidate.deliveryScope,
-				&candidate.deliveryThreadID,
-				&candidate.controlClass,
-			); err != nil {
-				return err
-			}
-			candidates = append(candidates, candidate)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		sessionIDs := make(map[string]struct{}, len(candidates))
-		for _, candidate := range candidates {
-			if candidate.causalSessionID != "" {
-				sessionIDs[candidate.causalSessionID] = struct{}{}
-			}
-		}
-		orderedSessionIDs := make([]string, 0, len(sessionIDs))
-		for sessionID := range sessionIDs {
-			orderedSessionIDs = append(orderedSessionIDs, sessionID)
-		}
-		sort.Strings(orderedSessionIDs)
-		for _, sessionID := range orderedSessionIDs {
-			if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(request.WorkspaceID), sessionID); err != nil {
-				return err
-			}
-		}
-		for _, candidate := range candidates {
-			if len(leased) >= request.MaxJobs {
-				break
-			}
-			leaseToken, err := NewLeaseToken()
-			if err != nil {
-				return err
-			}
-			job, updated, err := leaseCandidate(ctx, tx, request, candidate, leaseToken, s.retryPolicy.MaxAttempts)
-			if err != nil {
-				return err
-			}
-			if updated {
-				leased = append(leased, job)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	s.observeQueueWait(leased...)
-	return leased, nil
-}
-
-func leaseKindPredicate(kinds []string, placeholderStart int) (string, []any) {
-	parts := make([]string, 0, len(kinds))
-	args := make([]any, 0, len(kinds))
-	for index, kind := range kinds {
-		parts = append(parts, "$"+strconv.Itoa(placeholderStart+index))
-		args = append(args, kind)
-	}
-	return strings.Join(parts, ", "), args
-}
-
-// leaseCandidatesQuery discovers workspace-scoped Lease candidates without
-// row locks. Its eligibility is the shared leaseEligibilityPredicate evaluated
-// at the caller's lease time.
-func leaseCandidatesQuery(kindPredicate string) string {
-	return `SELECT candidate.id, candidate.partition_key, candidate.kind, candidate.priority,
-	                candidate.available_at, candidate.queue_partition_sequence,
-	                COALESCE(candidate.causal_session_id, ''), candidate.delivery_scope,
-	                COALESCE(candidate.delivery_thread_id, ''), candidate.control_class
-	   FROM queue_jobs candidate
-	  WHERE candidate.workspace_id = $1
-	    AND candidate.kind IN (` + kindPredicate + `)
-	    AND ` + leaseEligibilityPredicate("$2") + `
-	  ORDER BY candidate.priority DESC, candidate.available_at ASC,
-	           candidate.partition_key ASC, candidate.queue_partition_sequence ASC
-	  LIMIT $3`
-}
-
-// leaseEligibilityPredicate is the one lease-compatibility rule set shared by
-// workspace-scoped Lease discovery, its exact token-mint UPDATE and the direct
-// Job Runner lease. It reads the structured birth facts of the queue_jobs row
-// aliased candidate, current Session lifecycle and current Queue custody;
-// payload JSON is never authority. now is the SQL expression of the due-time
-// boundary: the caller's lease time for Lease and clock_timestamp() for the
-// direct lease. Blockers of every kind count, whether or not the calling
-// method can return that kind.
+// leaseEligibilityPredicate is the lease-compatibility rule set of the direct
+// Job Runner lease's exact token-mint UPDATE. It reads the structured birth
+// facts of the queue_jobs row aliased candidate, current Session lifecycle and
+// current Queue custody; payload JSON is never authority. Blockers of every
+// kind count, whether or not the direct lease can return that kind.
 //
-//   - Due: the candidate is pending and available_at is at or before now.
+//   - Due: the candidate is pending and available_at is at or before
+//     clock_timestamp().
 //   - Session lifecycle: no causal Session admits partition work;
 //     session_delete_cleanup requires an existing deleted Session; every other
 //     kind admits a missing Session but rejects a deleted or terminated one.
@@ -580,9 +456,9 @@ func leaseCandidatesQuery(kindPredicate string) string {
 //     blocks an interrupt, a pending interrupt blocks ordinary work and later
 //     interrupts, and an earlier ordinary job blocks ordinary work; a recovery
 //     candidate ignores pending interrupts.
-func leaseEligibilityPredicate(now string) string {
+func leaseEligibilityPredicate() string {
 	return `candidate.status = 'pending'
-	    AND candidate.available_at <= ` + now + `
+	    AND candidate.available_at <= clock_timestamp()
 	    AND (
 	      candidate.causal_session_id IS NULL
 	      OR COALESCE((
@@ -632,7 +508,7 @@ func leaseEligibilityPredicate(now string) string {
 	           (candidate.delivery_scope = 'partition'
 	             AND pending.delivery_scope = 'partition'
 	             AND pending.partition_key = candidate.partition_key
-	             AND pending.available_at <= ` + now + `
+	             AND pending.available_at <= clock_timestamp()
 	             AND (pending.priority > candidate.priority
 	                  OR (pending.priority = candidate.priority
 	                      AND pending.queue_partition_sequence < candidate.queue_partition_sequence)))
@@ -641,7 +517,7 @@ func leaseEligibilityPredicate(now string) string {
 	             AND pending.delivery_scope IN ('thread', 'session')
 	             AND NOT (candidate.kind = 'session_delete_cleanup'
 	                      AND pending.kind <> 'session_delete_cleanup')
-	             AND pending.available_at <= ` + now + `
+	             AND pending.available_at <= clock_timestamp()
 	             AND pending.queue_partition_sequence < candidate.queue_partition_sequence)
 	           OR (candidate.delivery_scope = 'thread'
 	             AND pending.causal_session_id = candidate.causal_session_id
@@ -688,63 +564,6 @@ func leaseAttemptCountExpression(defaultMaxAttempts string) string {
 		          THEN attempt_count
 		          ELSE attempt_count + 1
 		        END`
-}
-
-type leaseCandidateRow struct {
-	id                string
-	partitionKey      string
-	kind              string
-	priority          int
-	availableAt       time.Time
-	partitionSequence int64
-	causalSessionID   string
-	deliveryScope     string
-	deliveryThreadID  string
-	controlClass      string
-}
-
-func leaseCandidate(ctx context.Context, tx *dbconnect.Tx, request LeaseRequest, candidate leaseCandidateRow, leaseToken string, defaultMaxAttempts int) (*Job, bool, error) {
-	// Lock and re-read the exact candidate only after its Session arbitration
-	// owner has been acquired. Compatibility is evaluated from structured birth
-	// facts; payload JSON is never a lease authority.
-	row := tx.QueryRow(ctx,
-		`UPDATE queue_jobs candidate
-		    SET status = 'leased',
-		        leased_by = $5,
-		        lease_token = $6,
-		        leased_at = clock_timestamp(),
-		        leased_until = clock_timestamp() + ($8::bigint * interval '1 millisecond'),
-		        attempt_count = `+leaseAttemptCountExpression("$11")+`,
-		        updated_at = clock_timestamp()
-		  WHERE candidate.workspace_id = $1
-		    AND candidate.id = $2
-		    AND candidate.kind = $3
-		    AND candidate.partition_key = $4
-		    AND candidate.available_at = $9
-		    AND candidate.queue_partition_sequence = $10
-		    AND candidate.causal_session_id IS NOT DISTINCT FROM NULLIF($12, '')
-		    AND candidate.delivery_scope = $13
-		    AND candidate.delivery_thread_id IS NOT DISTINCT FROM NULLIF($14, '')
-		    AND candidate.control_class = $15
-		    AND `+leaseEligibilityPredicate("$7")+`
-		  RETURNING `+queueJobColumns,
-		string(request.WorkspaceID), candidate.id, candidate.kind, candidate.partitionKey,
-		request.LeaseOwner, leaseToken, request.Now, request.LeaseDuration.Milliseconds(),
-		candidate.availableAt, candidate.partitionSequence,
-		defaultMaxAttempts, candidate.causalSessionID, candidate.deliveryScope,
-		candidate.deliveryThreadID, candidate.controlClass,
-	)
-	job, err := scanJob(row)
-	if dbconnect.IsNoRows(err) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	if job.MaxAttempts == 0 {
-		job.MaxAttempts = defaultMaxAttempts
-	}
-	return job, true, nil
 }
 
 func (s *PostgreSQLQueueStore) ReclaimExpiredLeases(ctx context.Context, request ReclaimExpiredLeasesRequest) (int, error) {
@@ -1632,8 +1451,7 @@ func (s *PostgreSQLQueueStore) Defer(ctx context.Context, request DeferRequest) 
 // direct lease. The saved attempt count is restored exactly, including a
 // clamped finalization attempt, and the row is immediately pending; dedupe,
 // partition sequence, payload, defer count, errors and Inbox state are kept.
-// A stale, duplicate or expired token reports false; a live token without
-// direct-lease provenance is a precondition failure, never a guessed refund.
+// A stale, duplicate or expired token reports false.
 func (s *PostgreSQLQueueStore) ReleaseUnstartedJob(ctx context.Context, request ReleaseUnstartedJobRequest) (bool, error) {
 	if err := validateFencedRequest(request.WorkspaceID, request.JobID, request.LeaseToken); err != nil {
 		return false, err
@@ -1661,16 +1479,14 @@ func (s *PostgreSQLQueueStore) ReleaseUnstartedJob(ctx context.Context, request 
 				return err
 			}
 		}
-		var kind string
 		var leasedUntil time.Time
-		var previousAttemptCount sql.NullInt64
 		err = tx.QueryRow(ctx,
-			`SELECT kind, leased_until, lease_previous_attempt_count
+			`SELECT leased_until
 			   FROM queue_jobs
 			  WHERE workspace_id = $1 AND id = $2 AND lease_token = $3 AND status = 'leased'
 			  FOR UPDATE`,
 			string(request.WorkspaceID), request.JobID, request.LeaseToken,
-		).Scan(&kind, &leasedUntil, &previousAttemptCount)
+		).Scan(&leasedUntil)
 		if dbconnect.IsNoRows(err) {
 			return nil
 		}
@@ -1685,9 +1501,6 @@ func (s *PostgreSQLQueueStore) ReleaseUnstartedJob(ctx context.Context, request 
 		}
 		if !leasedUntil.After(now) {
 			return nil
-		}
-		if !IsJobRunnerKind(kind) || !previousAttemptCount.Valid {
-			return &PreconditionError{Message: "queue lease was not issued by direct Job Runner leasing"}
 		}
 		result, err := tx.Exec(ctx,
 			`UPDATE queue_jobs

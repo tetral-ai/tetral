@@ -166,16 +166,6 @@ type barrierQueueStore struct {
 func (s *barrierQueueStore) StartJobRunnerScheduler()   { s.schedulerStarts.Add(1) }
 func (s *barrierQueueStore) QuiesceJobRunnerScheduler() { s.schedulerQuiesces.Add(1) }
 
-func (s *barrierQueueStore) Lease(ctx context.Context, _ queue.LeaseRequest) ([]*queue.Job, error) {
-	close(s.rpcEntered)
-	defer close(s.rpcExited)
-	select {
-	case <-s.release:
-		return nil, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
 func (s *barrierQueueStore) LeaseJobRunnerJobs(ctx context.Context, _ queue.LeaseJobRunnerJobsRequest) (queue.LeaseJobRunnerJobsResult, error) {
 	close(s.rpcEntered)
 	defer close(s.rpcExited)

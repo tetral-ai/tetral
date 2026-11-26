@@ -23,7 +23,6 @@ import (
 )
 
 type Store interface {
-	Lease(context.Context, queue.LeaseRequest) ([]*queue.Job, error)
 	LeaseJobRunnerJobs(context.Context, queue.LeaseJobRunnerJobsRequest) (queue.LeaseJobRunnerJobsResult, error)
 	ReleaseUnstartedJob(context.Context, queue.ReleaseUnstartedJobRequest) (bool, error)
 	Heartbeat(context.Context, queue.HeartbeatRequest) (queue.HeartbeatResult, error)
@@ -50,36 +49,6 @@ func NewServer(store Store, logger *slog.Logger) *Server {
 
 func Register(server *grpc.Server, store Store, logger *slog.Logger) {
 	queuev1.RegisterQueueServiceServer(server, NewServer(store, logger))
-}
-
-func (s *Server) Lease(ctx context.Context, request *queuev1.LeaseRequest) (*queuev1.LeaseResponse, error) {
-	if s == nil || s.store == nil {
-		return nil, status.Error(codes.FailedPrecondition, "queue store is required")
-	}
-	leaseDuration, err := positiveMillisDuration(request.GetLeaseDurationMs(), "lease_duration_ms")
-	if err != nil {
-		return nil, err
-	}
-	leaseStarted := s.nowUTC()
-	leaseNow := leaseStarted
-	jobs, err := s.store.Lease(ctx, queue.LeaseRequest{
-		WorkspaceID:   workspace.ID(request.GetWorkspaceId()),
-		Kinds:         request.GetKinds(),
-		LeaseOwner:    request.GetLeaseOwner(),
-		MaxJobs:       int(request.GetMaxJobs()),
-		LeaseDuration: leaseDuration,
-		Now:           leaseNow,
-	})
-	if err != nil {
-		return nil, mapQueueError(err)
-	}
-	leaseCompleted := s.nowUTC()
-	response := &queuev1.LeaseResponse{Jobs: make([]*queuev1.QueueJob, 0, len(jobs))}
-	for _, job := range jobs {
-		s.logLease("queue.lease", job, leaseStarted, leaseCompleted)
-		response.Jobs = append(response.Jobs, queueJobToProto(job))
-	}
-	return response, nil
 }
 
 // LeaseJobRunnerJobs leases Job Runner work across workspaces. Queue owns
@@ -277,8 +246,8 @@ func (s *Server) Retry(ctx context.Context, request *queuev1.RetryRequest) (*que
 //	leased -> pending (reclaim)   internal/queue                       status = leased AND              unchanged
 //	                              ReclaimExpiredLeases                  leased_until <= now
 //
-// A lease+defer cycle nets zero budget: a token mint (Lease or
-// LeaseJobRunnerJobs) adds one to attempt_count and Defer subtracts one; Defer
+// A lease+defer cycle nets zero budget: a token mint (LeaseJobRunnerJobs)
+// adds one to attempt_count and Defer subtracts one; Defer
 // also clears direct-lease provenance, so a deferred token cannot be released. Defer never consults max_attempts, so a runtime configuration
 // update may wait on an active Session without approaching its retry budget; every
 // other kind is rejected. Reclaim never
@@ -291,7 +260,7 @@ func (s *Server) Retry(ctx context.Context, request *queuev1.RetryRequest) (*que
 // max_attempts, or through an explicit DeadLetter.
 //
 // UPDATE-WITH: internal/queue/postgresql_store.go (Defer, ReclaimExpiredLeases,
-// leaseCandidate, leaseAttemptCountExpression); internal/queue/job_runner_lease.go
+// leaseAttemptCountExpression); internal/queue/job_runner_lease.go
 // (leaseJobRunnerCandidate); services/queue/maintenance.go (runStalledLeaseMaintenance).
 func (s *Server) Defer(ctx context.Context, request *queuev1.DeferRequest) (*queuev1.TransitionResponse, error) {
 	if s == nil || s.store == nil {
@@ -400,9 +369,6 @@ func mapQueueError(err error) error {
 	}
 	if queue.IsValidationError(err) {
 		return status.Error(codes.InvalidArgument, err.Error())
-	}
-	if queue.IsPreconditionError(err) {
-		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 	if errors.Is(err, queue.ErrJobRunnerSchedulerClosed) {
 		return status.Error(codes.Unavailable, "queue job runner scheduler is draining")

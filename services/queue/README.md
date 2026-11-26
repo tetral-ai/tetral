@@ -64,7 +64,7 @@ order. Caller timestamps and random job ids never establish causal order.
 | Status | Meaning | Writers (`internal/queue/postgresql_store.go`) | Transitions to |
 |---|---|---|---|
 | `pending` | admitted, awaiting a lease; `Retry`/`Defer` re-admit with a backoff-delayed `available_at`; reclaim and `ReleaseUnstartedJob` re-admit at `available_at = now` | `Enqueue` (insert), `Retry` (budget left), `Defer`, `ReclaimExpiredLeases`, `ReleaseUnstartedJob` | `leased`, `cancelled`, `dead_lettered` |
-| `leased` | one consumer holds the row under a `lease_token` for the lease window | `Lease`, `LeaseJobRunnerJobs` | `pending`, `acknowledged`, `dead_lettered` |
+| `leased` | one consumer holds the row under a `lease_token` for the lease window | `LeaseJobRunnerJobs` | `pending`, `acknowledged`, `dead_lettered` |
 | `acknowledged` | terminal; the leased work committed | `Ack` | (none) |
 | `cancelled` | terminal; pending work was fenced out — reached only straight from `pending`, never from `leased` | `Cancel` (`runtime_input` rows), `CancelTx` (one exact pending identity) | (none) |
 | `dead_lettered` | terminal; attempts exhausted or an explicit dead-letter | `Retry` (exhausted), `DeadLetter` | (none) |
@@ -78,9 +78,8 @@ changes nothing.
 
 | Call | Fencing | Kinds | Effect |
 |---|---|---|---|
-| `Lease` | mints a fresh `lease_token` | any requested kind | workspace-scoped and generic; no production consumer leases through it; discovers a bounded candidate set without row locks, locks distinct Session arbitration owners in canonical order, then locks and revalidates each exact Queue row against the shared lease eligibility; partition rows remain mutually exclusive, Thread rows conflict only with the same Thread or Session-exclusive work, and Session rows conflict with every Thread in that Session; increments `attempt_count`; projects an "unset" `max_attempts = 0` to the effective default in the response |
-| `LeaseJobRunnerJobs` | mints a fresh `lease_token` per job | the five Job Runner kinds only | Queue chooses the workspaces (see [Direct Job Runner leasing](#direct-job-runner-leasing)); the request carries only `max_jobs`, `lease_owner` and `lease_duration_ms` (5000–300000); same eligibility, attempt increment and clamps as `Lease`; records the previous attempt count privately; returns `retry_after_ms` |
-| `ReleaseUnstartedJob` | lease-token | the five Job Runner kinds, direct leases only | returns an observed but undispatched direct lease to `pending` at database time with its saved attempt count restored exactly; stale, duplicate or expired tokens report `updated = false`; a live token without direct-lease provenance is `FailedPrecondition` |
+| `LeaseJobRunnerJobs` | mints a fresh `lease_token` per job | the five Job Runner kinds only | Queue chooses the workspaces (see [Direct Job Runner leasing](#direct-job-runner-leasing)); the request carries only `max_jobs`, `lease_owner` and `lease_duration_ms` (5000–300000); each exact Queue row is revalidated against the lease eligibility under its Session arbitration owner; partition rows remain mutually exclusive, Thread rows conflict only with the same Thread or Session-exclusive work, and Session rows conflict with every Thread in that Session; increments `attempt_count` with the finalization clamps; records the previous attempt count privately; projects an "unset" `max_attempts = 0` to the effective default in the response; returns `retry_after_ms` |
+| `ReleaseUnstartedJob` | lease-token | the five Job Runner kinds, direct leases only | returns an observed but undispatched direct lease to `pending` at database time with its saved attempt count restored exactly; stale, duplicate or expired tokens report `updated = false` |
 | `Heartbeat` | lease-token | any | pushes an unexpired `leased_until` forward and returns the database-written expiry; an expired lease cannot be revived |
 | `Ack` | lease-token | any | → `acknowledged`; legal only after the consumer reconciled durable state and delivered/resolved the command |
 | `Retry` | lease-token | any | carries an error kind/message only, no delay authority. If `attempt_count` reached the effective `max_attempts`, dead-letters instead. Otherwise → `pending` with capped exponential backoff + full jitter |
@@ -89,7 +88,7 @@ changes nothing.
 | `Cancel` | partition-scoped, **not** lease-fenced | `runtime_input` `input_kind = messages` only | requires `workspace_id`, `session_id`, `session_thread_id`, and a positive `interrupt_fence_sequence`; marks `cancelled` every `pending` matching row in that thread whose `sequence_to` is below the fence; touches no `leased`/terminal row and deletes no `session_events` |
 | `ReclaimExpiredLeases` | exempt (matches `workspace_id`/`id`/`status = 'leased'` without the stale token) | any | background loop only; clears lease bookkeeping on rows `leased` with `leased_until <= PostgreSQL clock time` and returns them to `pending` at a database-written `available_at` with a `lease_expired` error stamp |
 
-`Lease`, `LeaseJobRunnerJobs`, `Heartbeat`, `ReleaseUnstartedJob` and reclaim
+`LeaseJobRunnerJobs`, `Heartbeat`, `ReleaseUnstartedJob` and reclaim
 author durable lease timestamps from fresh PostgreSQL clock time; consumer wall
 clocks control only local scheduling.
 
@@ -99,9 +98,7 @@ clocks control only local scheduling.
 Runner asks for at most its free capacity; Queue discovers, rotates and leases.
 Workspace is returned task scope, never a Runner scheduling input. The method
 admits exactly `runtime_input`, `runtime_recovery`, `runtime_config_update`,
-`cleanup_session` and `session_delete_cleanup`, the five kinds Queue admits;
-workspace-scoped `Lease` keeps its generic contract and is not restricted by
-kind.
+`cleanup_session` and `session_delete_cleanup`, the five kinds Queue admits.
 
 **Discovery.** Two partial indexes over pending rows of those five kinds serve
 it: `idx_queue_job_runner_scan` on `(workspace_id, negative_priority,
@@ -125,8 +122,8 @@ possibly none, with a 100 ms hint.
 **Exact lease.** Each examined candidate gets a fresh workspace transaction
 with a 40 ms statement and 10 ms lock timeout: `pg_try_advisory_xact_lock` on
 the candidate Session's arbitration key, then `FOR UPDATE SKIP LOCKED` on the
-exact row, then one token-mint `UPDATE` that rechecks the shared eligibility
-(the same predicate `Lease` uses, evaluated at `clock_timestamp()`). A busy
+exact row, then one token-mint `UPDATE` that rechecks the lease eligibility
+at `clock_timestamp()`. A busy
 Session owner, a locked or missing row, an ineligible candidate or a local
 timeout leaves no mutation and moves on. Any other database failure, in
 discovery or in a lease, stops the call: committed jobs are still returned,
@@ -170,7 +167,7 @@ leases the job, so it waits up to about one hint.
 `queue_jobs.lease_previous_attempt_count`. A CHECK allows a value only on a
 leased row of the five kinds, every transition out of `leased` clears it
 (Ack, Retry, Defer, DeadLetter, reclaim and the business-owner custody
-transitions), and `Lease` never sets it. `ReleaseUnstartedJob` takes the
+transitions), and only the direct lease sets it. `ReleaseUnstartedJob` takes the
 Session arbitration lock, then the exact row lock, samples database time only
 after that wait, and restores the saved count. Queue does not infer
 non-execution from a token: the Runner calls release only before dispatch.
@@ -275,7 +272,7 @@ user within `TETRAL_DRAIN_TIMEOUT_MS` returns success and the process exits 0,
 while a forced cancellation returns a deadline error and a nonzero exit.
 A cancelled reclaim transaction rolls back as a whole; another replica can
 reclaim the remaining expired leases. Shutdown never implies reclamation
-succeeded. Queue replicas share only PostgreSQL authority: Lease, Heartbeat,
+succeeded. Queue replicas share only PostgreSQL authority: a lease, Heartbeat,
 and Ack can reach different replicas with the same Workspace/job/token.
 
 ### Startup configuration
@@ -339,7 +336,7 @@ record the actual Queue drain/join boundaries. The service account
 mounts no Kubernetes API token; the network policy restricts egress to PostgreSQL
 and DNS, and ingress on both ports to `api` and `job-runner`.
 
-Each successful lease logs `duration.ms` for the database Lease call and
+Each successful lease logs `duration.ms` for the database lease call and
 `queue.ready_wait.ms`, the job's `leased_at` minus its `ready_at`; retry
 backoff before `available_at` is deliberately excluded. A direct Job Runner
 call additionally warns, with fixed fields only, when candidates were skipped
@@ -405,8 +402,7 @@ produces no second public user event.
 
 **Lifecycle.** A kind is admitted only through `EnqueueTx` or `EnqueueBatchTx`
 inside the producer's transaction; from there it flows through the shared status machine above. The Job
-Runner receives its five kinds through `LeaseJobRunnerJobs`; a `Lease` call
-names its kinds in `Lease.kinds`, where an unknown kind is a validation error.
+Runner receives its five kinds through `LeaseJobRunnerJobs`.
 
 **Kind-specific behaviors a replacement must preserve.**
 - `Defer` accepts refs-only SDK config-generation `runtime_config_update`
@@ -444,12 +440,11 @@ CHECK is rejected by the database on insert.
 A consumer is any process that leases and settles jobs (Job Runner). The lease contract is what lets a crashed or slow consumer be
 replaced without losing or double-committing work.
 
-**Interface contract.** `Lease(workspace_id, kinds, lease_owner, max_jobs,
-lease_duration_ms)` returns up to `max_jobs` leased rows, each with a fresh
-`lease_token` and its producer's `trace_context`. `LeaseJobRunnerJobs(max_jobs, lease_owner, lease_duration_ms)`
-returns up to `max_jobs` Runner jobs across workspaces and a `retry_after_ms`
+**Interface contract.** `LeaseJobRunnerJobs(max_jobs, lease_owner, lease_duration_ms)`
+returns up to `max_jobs` Runner jobs across workspaces, each with a fresh
+`lease_token` and its producer's `trace_context`, and a `retry_after_ms`
 hint; `max_jobs` is bounded by `MaxJobRunnerLeaseJobs()`, which keeps a maximal
-response inside the 4 MiB Queue Lease transport fuse, and invalid values are
+response inside the 4 MiB Queue lease transport fuse, and invalid values are
 rejected, never clamped. The consumer then drives exactly one terminal transition per job
 (`Ack` / `Retry` / `DeadLetter`, or an admitted `Defer` back to `pending`),
 calling `Heartbeat` to extend `leased_until` while it works.
@@ -485,10 +480,9 @@ the next holder re-leases under a new token.
 
 **Conformance tests.**
 `TestQueueServiceGeneratedClientLeasesAndFencesTransitions`,
-`TestQueueServiceValidationErrorsMapToInvalidArgument` (`services/queue`);
+`TestQueueJobRunnerLeaseValidationAndOutcomeMapping` (`services/queue`);
 `TestPostgreSQLStoreLeasePriorityPartitionBarrierAndAckFence`,
 `TestPostgreSQLStoreLeaseHonorsCrossKindSessionBarrier`,
-`TestPostgreSQLStoreLeaseCandidateWindowKeepsInterruptException`,
 `TestPostgreSQLStoreCancelInterruptFenceOnlyCancelsPendingOlderSameThreadMessages`,
 `TestPostgreSQLStoreRetryDeadLetterAndReclaimExpiredLeases`,
 `TestPostgreSQLStoreDeferCanonicalRuntimeConfigUsesScopedCounter`
@@ -498,15 +492,15 @@ the next holder re-leases under a new token.
 
 | Suite (file) | Proves |
 |---|---|
-| `internal/queue/queue_test.go` | admission validation: per-kind canonical shape, references-only payload bounds, event-reference limits, lease batch-capacity arithmetic |
-| `internal/queue/postgresql_store_test.go` | the store's durable behavior against PostgreSQL: the producer's trace context written at enqueue and returned by both lease methods with one wait sample per lease, Thread/Session lease compatibility, same-Thread interrupt precedence, partition exclusion, ack/retry/defer/dead-letter fencing, both cancellation boundaries, empty-counter cleanup, backoff full-jitter, unset-`max_attempts` projection, cross-workspace maintenance, metrics summary |
-| `internal/queue/job_runner_lease_test.go` | direct Job Runner leasing under the real Queue role: future-tenant yield and window resumption, examined-prefix advancement under the transaction budget, per-call visited tenants with interleaved calls, per-process alternation and replica custody, committed tokens after a later lease or discovery failure, a local timeout never failing the call (a candidate over its statement or lock limit skipped unchanged and counted; a tenant-seek or pass-start statement over its limit ending the call with its committed jobs, the timed-out statement reported and the 100 ms hint even in an idle process), the eligibility matrix against `Lease`, discovery query plans on the Runner indexes, idle-aware retry hints, busy-tenant skipping, bounded pass cleanup, quiesce, exact release refunds, post-lock expiry, and provenance cleared by every transition; the scheduling traces run with widened time limits, so database speed cannot change them |
-| `services/queue/server_test.go` | the gRPC surface over the generated client: lease + fenced transitions, maximum legal batch within the message fuse for both lease methods, the field census matching lease arithmetic, validation → `InvalidArgument`, release `FailedPrecondition` and draining-scheduler `Unavailable` mapping, the discovery-timeout warning's fixed fields |
+| `internal/queue/queue_test.go` | admission validation: per-kind canonical shape, references-only payload bounds, event-reference limits |
+| `internal/queue/postgresql_store_test.go` | the store's durable behavior against PostgreSQL: the producer's trace context written at enqueue and returned by the direct lease with one wait sample per lease, Thread/Session lease compatibility, same-Thread interrupt precedence, partition exclusion, ack/retry/defer/dead-letter fencing, both cancellation boundaries, empty-counter cleanup, backoff full-jitter, unset-`max_attempts` projection, cross-workspace maintenance, metrics summary |
+| `internal/queue/job_runner_lease_test.go` | direct Job Runner leasing under the real Queue role: future-tenant yield and window resumption, examined-prefix advancement under the transaction budget, per-call visited tenants with interleaved calls, per-process alternation and replica custody, committed tokens after a later lease or discovery failure, a local timeout never failing the call (a candidate over its statement or lock limit skipped unchanged and counted; a tenant-seek or pass-start statement over its limit ending the call with its committed jobs, the timed-out statement reported and the 100 ms hint even in an idle process), the exact-lease eligibility matrix, discovery query plans on the Runner indexes, idle-aware retry hints, busy-tenant skipping, bounded pass cleanup, quiesce, exact release refunds, post-lock expiry, and provenance cleared by every transition; the scheduling traces run with widened time limits, so database speed cannot change them |
+| `services/queue/server_test.go` | the gRPC surface over the generated client: lease + fenced transitions, maximum legal batch within the message fuse, the field census matching lease arithmetic, validation → `InvalidArgument` and draining-scheduler `Unavailable` mapping, the discovery-timeout warning's fixed fields |
 | `services/queue/config_test.go` | `ConfigFromEnv` pins the retry policy and rejects invalid values |
 | `services/queue/maintenance_test.go` | each maintenance tick runs reclaim, bounded empty-counter cleanup, then Job Runner terminal retention under its own 2 s deadline at the tick time; the budget counter grows by one per pass with any exhausted state; integrity counts and failures are logged with fixed fields |
 | `internal/queue/job_runner_retention_test.go` | with the installed Queue role: each Runner kind and terminal state expires exactly at its age and survives a microsecond younger, nonterminal rows and partition counters are untouched, `NULL` terminal timestamps are retained and counted, 256 rows per state per pass with exactly 256 eligible rows not exhausted and 257 exhausted once, the cutoff capped at the database clock minus each state's age, a state error leaves later states running, argument validation, other-workload execution, spoofed flags, search-path shadowing and a non-owner definer are denied, and each state's partial index serves its locked page and its `LIMIT 1` probe |
 | `services/queue/run_test.go` | the per-kind job queue gauges; admitted RPC, maintenance, and HTTP users join under graceful completion and forced cancellation; no later maintenance cycle starts after drain admission closes; the Job Runner scheduler starts once and quiesces before `Run` returns |
-| `integration/replica_queue_test.go` | three independent Queue receivers share lease authority; lost committed Lease/Ack responses, real expiry/reclaim, stale-token rejection on every transition, and Workspace/Session barriers |
+| `integration/replica_queue_test.go` | three independent Queue receivers share lease authority; lost committed lease/Ack responses, real expiry/reclaim, stale-token rejection on every transition, and Workspace/Session barriers |
 | `integration/replica_queue_maintenance_test.go` | a real reclaim UPDATE is held before commit; normal completion commits the whole batch, forced cancellation rolls it all back, the pool stays alive until join, and a replacement maintenance owner reclaims remaining work |
 | `services/queue/cmd/tetral-queue/main_test.go` | schema-behind startup stops before the store and listener; startup-failure logs use shared fields |
 
@@ -521,7 +515,7 @@ The command follows the shared [Go process diagnostic contract](../../internal/w
 for the restart-only `TETRAL_LOG_*` controls, the default Info level, bounded
 suppression summaries, diagnostic drop and sink-failure metrics, and the
 diagnostic close after listeners and business resources.
-Successful Lease records (`queue.job.leased`) use Debug.
+Successful lease records (`queue.job.leased`) use Debug.
 
 Queue wake notifications retain the established consumer-class payload `bridge`
 for Job Runner work. The Go name `ConsumerClassJobRunner` describes its current

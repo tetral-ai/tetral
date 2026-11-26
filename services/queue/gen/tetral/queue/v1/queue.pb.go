@@ -21,7 +21,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Every variable field participates in the Lease-response byte arithmetic in
+// Every variable field participates in the lease-response byte arithmetic in
 // internal/queue. Adding a field without updating those bounds and the derived
 // batch inequality is an incomplete change, enforced by the QueueJob field
 // census test.
@@ -199,126 +199,6 @@ func (x *QueueJob) GetTraceContext() string {
 	return ""
 }
 
-type LeaseRequest struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	WorkspaceId     string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
-	Kinds           []string               `protobuf:"bytes,2,rep,name=kinds,proto3" json:"kinds,omitempty"`
-	LeaseOwner      string                 `protobuf:"bytes,3,opt,name=lease_owner,json=leaseOwner,proto3" json:"lease_owner,omitempty"`
-	MaxJobs         int32                  `protobuf:"varint,4,opt,name=max_jobs,json=maxJobs,proto3" json:"max_jobs,omitempty"`
-	LeaseDurationMs int64                  `protobuf:"varint,5,opt,name=lease_duration_ms,json=leaseDurationMs,proto3" json:"lease_duration_ms,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
-}
-
-func (x *LeaseRequest) Reset() {
-	*x = LeaseRequest{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *LeaseRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*LeaseRequest) ProtoMessage() {}
-
-func (x *LeaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use LeaseRequest.ProtoReflect.Descriptor instead.
-func (*LeaseRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *LeaseRequest) GetWorkspaceId() string {
-	if x != nil {
-		return x.WorkspaceId
-	}
-	return ""
-}
-
-func (x *LeaseRequest) GetKinds() []string {
-	if x != nil {
-		return x.Kinds
-	}
-	return nil
-}
-
-func (x *LeaseRequest) GetLeaseOwner() string {
-	if x != nil {
-		return x.LeaseOwner
-	}
-	return ""
-}
-
-func (x *LeaseRequest) GetMaxJobs() int32 {
-	if x != nil {
-		return x.MaxJobs
-	}
-	return 0
-}
-
-func (x *LeaseRequest) GetLeaseDurationMs() int64 {
-	if x != nil {
-		return x.LeaseDurationMs
-	}
-	return 0
-}
-
-type LeaseResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Jobs          []*QueueJob            `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *LeaseResponse) Reset() {
-	*x = LeaseResponse{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *LeaseResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*LeaseResponse) ProtoMessage() {}
-
-func (x *LeaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use LeaseResponse.ProtoReflect.Descriptor instead.
-func (*LeaseResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *LeaseResponse) GetJobs() []*QueueJob {
-	if x != nil {
-		return x.Jobs
-	}
-	return nil
-}
-
 // Queue selects the workspaces and the five Job Runner kinds itself; the
 // caller supplies only its free capacity, label and lease duration.
 type LeaseJobRunnerJobsRequest struct {
@@ -332,7 +212,7 @@ type LeaseJobRunnerJobsRequest struct {
 
 func (x *LeaseJobRunnerJobsRequest) Reset() {
 	*x = LeaseJobRunnerJobsRequest{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[3]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -344,7 +224,7 @@ func (x *LeaseJobRunnerJobsRequest) String() string {
 func (*LeaseJobRunnerJobsRequest) ProtoMessage() {}
 
 func (x *LeaseJobRunnerJobsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[3]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -357,7 +237,7 @@ func (x *LeaseJobRunnerJobsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaseJobRunnerJobsRequest.ProtoReflect.Descriptor instead.
 func (*LeaseJobRunnerJobsRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{3}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *LeaseJobRunnerJobsRequest) GetMaxJobs() int32 {
@@ -393,7 +273,7 @@ type LeaseJobRunnerJobsResponse struct {
 
 func (x *LeaseJobRunnerJobsResponse) Reset() {
 	*x = LeaseJobRunnerJobsResponse{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[4]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -405,7 +285,7 @@ func (x *LeaseJobRunnerJobsResponse) String() string {
 func (*LeaseJobRunnerJobsResponse) ProtoMessage() {}
 
 func (x *LeaseJobRunnerJobsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[4]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -418,7 +298,7 @@ func (x *LeaseJobRunnerJobsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaseJobRunnerJobsResponse.ProtoReflect.Descriptor instead.
 func (*LeaseJobRunnerJobsResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{4}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *LeaseJobRunnerJobsResponse) GetJobs() []*QueueJob {
@@ -446,7 +326,7 @@ type ReleaseUnstartedJobRequest struct {
 
 func (x *ReleaseUnstartedJobRequest) Reset() {
 	*x = ReleaseUnstartedJobRequest{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[5]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -458,7 +338,7 @@ func (x *ReleaseUnstartedJobRequest) String() string {
 func (*ReleaseUnstartedJobRequest) ProtoMessage() {}
 
 func (x *ReleaseUnstartedJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[5]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -471,7 +351,7 @@ func (x *ReleaseUnstartedJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseUnstartedJobRequest.ProtoReflect.Descriptor instead.
 func (*ReleaseUnstartedJobRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{5}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ReleaseUnstartedJobRequest) GetWorkspaceId() string {
@@ -504,7 +384,7 @@ type ReleaseUnstartedJobResponse struct {
 
 func (x *ReleaseUnstartedJobResponse) Reset() {
 	*x = ReleaseUnstartedJobResponse{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[6]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -516,7 +396,7 @@ func (x *ReleaseUnstartedJobResponse) String() string {
 func (*ReleaseUnstartedJobResponse) ProtoMessage() {}
 
 func (x *ReleaseUnstartedJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[6]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -529,7 +409,7 @@ func (x *ReleaseUnstartedJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseUnstartedJobResponse.ProtoReflect.Descriptor instead.
 func (*ReleaseUnstartedJobResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{6}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ReleaseUnstartedJobResponse) GetUpdated() bool {
@@ -551,7 +431,7 @@ type HeartbeatRequest struct {
 
 func (x *HeartbeatRequest) Reset() {
 	*x = HeartbeatRequest{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[7]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -563,7 +443,7 @@ func (x *HeartbeatRequest) String() string {
 func (*HeartbeatRequest) ProtoMessage() {}
 
 func (x *HeartbeatRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[7]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -576,7 +456,7 @@ func (x *HeartbeatRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeartbeatRequest.ProtoReflect.Descriptor instead.
 func (*HeartbeatRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{7}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *HeartbeatRequest) GetWorkspaceId() string {
@@ -617,7 +497,7 @@ type HeartbeatResponse struct {
 
 func (x *HeartbeatResponse) Reset() {
 	*x = HeartbeatResponse{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[8]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -629,7 +509,7 @@ func (x *HeartbeatResponse) String() string {
 func (*HeartbeatResponse) ProtoMessage() {}
 
 func (x *HeartbeatResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[8]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -642,7 +522,7 @@ func (x *HeartbeatResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeartbeatResponse.ProtoReflect.Descriptor instead.
 func (*HeartbeatResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{8}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *HeartbeatResponse) GetUpdated() bool {
@@ -670,7 +550,7 @@ type AckRequest struct {
 
 func (x *AckRequest) Reset() {
 	*x = AckRequest{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[9]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -682,7 +562,7 @@ func (x *AckRequest) String() string {
 func (*AckRequest) ProtoMessage() {}
 
 func (x *AckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[9]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -695,7 +575,7 @@ func (x *AckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckRequest.ProtoReflect.Descriptor instead.
 func (*AckRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{9}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *AckRequest) GetWorkspaceId() string {
@@ -732,7 +612,7 @@ type RetryRequest struct {
 
 func (x *RetryRequest) Reset() {
 	*x = RetryRequest{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[10]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -744,7 +624,7 @@ func (x *RetryRequest) String() string {
 func (*RetryRequest) ProtoMessage() {}
 
 func (x *RetryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[10]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -757,7 +637,7 @@ func (x *RetryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryRequest.ProtoReflect.Descriptor instead.
 func (*RetryRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{10}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RetryRequest) GetWorkspaceId() string {
@@ -806,7 +686,7 @@ type DeferRequest struct {
 
 func (x *DeferRequest) Reset() {
 	*x = DeferRequest{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[11]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -818,7 +698,7 @@ func (x *DeferRequest) String() string {
 func (*DeferRequest) ProtoMessage() {}
 
 func (x *DeferRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[11]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -831,7 +711,7 @@ func (x *DeferRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeferRequest.ProtoReflect.Descriptor instead.
 func (*DeferRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{11}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *DeferRequest) GetWorkspaceId() string {
@@ -868,7 +748,7 @@ type DeadLetterRequest struct {
 
 func (x *DeadLetterRequest) Reset() {
 	*x = DeadLetterRequest{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[12]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -880,7 +760,7 @@ func (x *DeadLetterRequest) String() string {
 func (*DeadLetterRequest) ProtoMessage() {}
 
 func (x *DeadLetterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[12]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -893,7 +773,7 @@ func (x *DeadLetterRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeadLetterRequest.ProtoReflect.Descriptor instead.
 func (*DeadLetterRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{12}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *DeadLetterRequest) GetWorkspaceId() string {
@@ -943,7 +823,7 @@ type CancelRequest struct {
 
 func (x *CancelRequest) Reset() {
 	*x = CancelRequest{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[13]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -955,7 +835,7 @@ func (x *CancelRequest) String() string {
 func (*CancelRequest) ProtoMessage() {}
 
 func (x *CancelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[13]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -968,7 +848,7 @@ func (x *CancelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelRequest.ProtoReflect.Descriptor instead.
 func (*CancelRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{13}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *CancelRequest) GetWorkspaceId() string {
@@ -1008,7 +888,7 @@ type CancelResponse struct {
 
 func (x *CancelResponse) Reset() {
 	*x = CancelResponse{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[14]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1020,7 +900,7 @@ func (x *CancelResponse) String() string {
 func (*CancelResponse) ProtoMessage() {}
 
 func (x *CancelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[14]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1033,7 +913,7 @@ func (x *CancelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelResponse.ProtoReflect.Descriptor instead.
 func (*CancelResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{14}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CancelResponse) GetCancelledCount() int32 {
@@ -1052,7 +932,7 @@ type TransitionResponse struct {
 
 func (x *TransitionResponse) Reset() {
 	*x = TransitionResponse{}
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[15]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1064,7 +944,7 @@ func (x *TransitionResponse) String() string {
 func (*TransitionResponse) ProtoMessage() {}
 
 func (x *TransitionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_queue_v1_queue_proto_msgTypes[15]
+	mi := &file_tetral_queue_v1_queue_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1077,7 +957,7 @@ func (x *TransitionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransitionResponse.ProtoReflect.Descriptor instead.
 func (*TransitionResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{15}
+	return file_tetral_queue_v1_queue_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TransitionResponse) GetUpdated() bool {
@@ -1112,16 +992,7 @@ const file_tetral_queue_v1_queue_proto_rawDesc = "" +
 	"\fleased_until\x18\x0e \x01(\tR\vleasedUntil\x12#\n" +
 	"\rattempt_count\x18\x0f \x01(\x05R\fattemptCount\x12!\n" +
 	"\fmax_attempts\x18\x10 \x01(\x05R\vmaxAttempts\x12#\n" +
-	"\rtrace_context\x18\x11 \x01(\tR\ftraceContext\"\xaf\x01\n" +
-	"\fLeaseRequest\x12!\n" +
-	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x14\n" +
-	"\x05kinds\x18\x02 \x03(\tR\x05kinds\x12\x1f\n" +
-	"\vlease_owner\x18\x03 \x01(\tR\n" +
-	"leaseOwner\x12\x19\n" +
-	"\bmax_jobs\x18\x04 \x01(\x05R\amaxJobs\x12*\n" +
-	"\x11lease_duration_ms\x18\x05 \x01(\x03R\x0fleaseDurationMs\">\n" +
-	"\rLeaseResponse\x12-\n" +
-	"\x04jobs\x18\x01 \x03(\v2\x19.tetral.queue.v1.QueueJobR\x04jobs\"\x83\x01\n" +
+	"\rtrace_context\x18\x11 \x01(\tR\ftraceContext\"\x83\x01\n" +
 	"\x19LeaseJobRunnerJobsRequest\x12\x19\n" +
 	"\bmax_jobs\x18\x01 \x01(\x05R\amaxJobs\x12\x1f\n" +
 	"\vlease_owner\x18\x02 \x01(\tR\n" +
@@ -1182,9 +1053,8 @@ const file_tetral_queue_v1_queue_proto_rawDesc = "" +
 	"\x0eCancelResponse\x12'\n" +
 	"\x0fcancelled_count\x18\x01 \x01(\x05R\x0ecancelledCount\".\n" +
 	"\x12TransitionResponse\x12\x18\n" +
-	"\aupdated\x18\x01 \x01(\bR\aupdated2\x90\x06\n" +
-	"\fQueueService\x12F\n" +
-	"\x05Lease\x12\x1d.tetral.queue.v1.LeaseRequest\x1a\x1e.tetral.queue.v1.LeaseResponse\x12m\n" +
+	"\aupdated\x18\x01 \x01(\bR\aupdated2\xc8\x05\n" +
+	"\fQueueService\x12m\n" +
 	"\x12LeaseJobRunnerJobs\x12*.tetral.queue.v1.LeaseJobRunnerJobsRequest\x1a+.tetral.queue.v1.LeaseJobRunnerJobsResponse\x12p\n" +
 	"\x13ReleaseUnstartedJob\x12+.tetral.queue.v1.ReleaseUnstartedJobRequest\x1a,.tetral.queue.v1.ReleaseUnstartedJobResponse\x12R\n" +
 	"\tHeartbeat\x12!.tetral.queue.v1.HeartbeatRequest\x1a\".tetral.queue.v1.HeartbeatResponse\x12G\n" +
@@ -1207,51 +1077,46 @@ func file_tetral_queue_v1_queue_proto_rawDescGZIP() []byte {
 	return file_tetral_queue_v1_queue_proto_rawDescData
 }
 
-var file_tetral_queue_v1_queue_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_tetral_queue_v1_queue_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_tetral_queue_v1_queue_proto_goTypes = []any{
 	(*QueueJob)(nil),                    // 0: tetral.queue.v1.QueueJob
-	(*LeaseRequest)(nil),                // 1: tetral.queue.v1.LeaseRequest
-	(*LeaseResponse)(nil),               // 2: tetral.queue.v1.LeaseResponse
-	(*LeaseJobRunnerJobsRequest)(nil),   // 3: tetral.queue.v1.LeaseJobRunnerJobsRequest
-	(*LeaseJobRunnerJobsResponse)(nil),  // 4: tetral.queue.v1.LeaseJobRunnerJobsResponse
-	(*ReleaseUnstartedJobRequest)(nil),  // 5: tetral.queue.v1.ReleaseUnstartedJobRequest
-	(*ReleaseUnstartedJobResponse)(nil), // 6: tetral.queue.v1.ReleaseUnstartedJobResponse
-	(*HeartbeatRequest)(nil),            // 7: tetral.queue.v1.HeartbeatRequest
-	(*HeartbeatResponse)(nil),           // 8: tetral.queue.v1.HeartbeatResponse
-	(*AckRequest)(nil),                  // 9: tetral.queue.v1.AckRequest
-	(*RetryRequest)(nil),                // 10: tetral.queue.v1.RetryRequest
-	(*DeferRequest)(nil),                // 11: tetral.queue.v1.DeferRequest
-	(*DeadLetterRequest)(nil),           // 12: tetral.queue.v1.DeadLetterRequest
-	(*CancelRequest)(nil),               // 13: tetral.queue.v1.CancelRequest
-	(*CancelResponse)(nil),              // 14: tetral.queue.v1.CancelResponse
-	(*TransitionResponse)(nil),          // 15: tetral.queue.v1.TransitionResponse
+	(*LeaseJobRunnerJobsRequest)(nil),   // 1: tetral.queue.v1.LeaseJobRunnerJobsRequest
+	(*LeaseJobRunnerJobsResponse)(nil),  // 2: tetral.queue.v1.LeaseJobRunnerJobsResponse
+	(*ReleaseUnstartedJobRequest)(nil),  // 3: tetral.queue.v1.ReleaseUnstartedJobRequest
+	(*ReleaseUnstartedJobResponse)(nil), // 4: tetral.queue.v1.ReleaseUnstartedJobResponse
+	(*HeartbeatRequest)(nil),            // 5: tetral.queue.v1.HeartbeatRequest
+	(*HeartbeatResponse)(nil),           // 6: tetral.queue.v1.HeartbeatResponse
+	(*AckRequest)(nil),                  // 7: tetral.queue.v1.AckRequest
+	(*RetryRequest)(nil),                // 8: tetral.queue.v1.RetryRequest
+	(*DeferRequest)(nil),                // 9: tetral.queue.v1.DeferRequest
+	(*DeadLetterRequest)(nil),           // 10: tetral.queue.v1.DeadLetterRequest
+	(*CancelRequest)(nil),               // 11: tetral.queue.v1.CancelRequest
+	(*CancelResponse)(nil),              // 12: tetral.queue.v1.CancelResponse
+	(*TransitionResponse)(nil),          // 13: tetral.queue.v1.TransitionResponse
 }
 var file_tetral_queue_v1_queue_proto_depIdxs = []int32{
-	0,  // 0: tetral.queue.v1.LeaseResponse.jobs:type_name -> tetral.queue.v1.QueueJob
-	0,  // 1: tetral.queue.v1.LeaseJobRunnerJobsResponse.jobs:type_name -> tetral.queue.v1.QueueJob
-	1,  // 2: tetral.queue.v1.QueueService.Lease:input_type -> tetral.queue.v1.LeaseRequest
-	3,  // 3: tetral.queue.v1.QueueService.LeaseJobRunnerJobs:input_type -> tetral.queue.v1.LeaseJobRunnerJobsRequest
-	5,  // 4: tetral.queue.v1.QueueService.ReleaseUnstartedJob:input_type -> tetral.queue.v1.ReleaseUnstartedJobRequest
-	7,  // 5: tetral.queue.v1.QueueService.Heartbeat:input_type -> tetral.queue.v1.HeartbeatRequest
-	9,  // 6: tetral.queue.v1.QueueService.Ack:input_type -> tetral.queue.v1.AckRequest
-	10, // 7: tetral.queue.v1.QueueService.Retry:input_type -> tetral.queue.v1.RetryRequest
-	11, // 8: tetral.queue.v1.QueueService.Defer:input_type -> tetral.queue.v1.DeferRequest
-	12, // 9: tetral.queue.v1.QueueService.DeadLetter:input_type -> tetral.queue.v1.DeadLetterRequest
-	13, // 10: tetral.queue.v1.QueueService.Cancel:input_type -> tetral.queue.v1.CancelRequest
-	2,  // 11: tetral.queue.v1.QueueService.Lease:output_type -> tetral.queue.v1.LeaseResponse
-	4,  // 12: tetral.queue.v1.QueueService.LeaseJobRunnerJobs:output_type -> tetral.queue.v1.LeaseJobRunnerJobsResponse
-	6,  // 13: tetral.queue.v1.QueueService.ReleaseUnstartedJob:output_type -> tetral.queue.v1.ReleaseUnstartedJobResponse
-	8,  // 14: tetral.queue.v1.QueueService.Heartbeat:output_type -> tetral.queue.v1.HeartbeatResponse
-	15, // 15: tetral.queue.v1.QueueService.Ack:output_type -> tetral.queue.v1.TransitionResponse
-	15, // 16: tetral.queue.v1.QueueService.Retry:output_type -> tetral.queue.v1.TransitionResponse
-	15, // 17: tetral.queue.v1.QueueService.Defer:output_type -> tetral.queue.v1.TransitionResponse
-	15, // 18: tetral.queue.v1.QueueService.DeadLetter:output_type -> tetral.queue.v1.TransitionResponse
-	14, // 19: tetral.queue.v1.QueueService.Cancel:output_type -> tetral.queue.v1.CancelResponse
-	11, // [11:20] is the sub-list for method output_type
-	2,  // [2:11] is the sub-list for method input_type
-	2,  // [2:2] is the sub-list for extension type_name
-	2,  // [2:2] is the sub-list for extension extendee
-	0,  // [0:2] is the sub-list for field type_name
+	0,  // 0: tetral.queue.v1.LeaseJobRunnerJobsResponse.jobs:type_name -> tetral.queue.v1.QueueJob
+	1,  // 1: tetral.queue.v1.QueueService.LeaseJobRunnerJobs:input_type -> tetral.queue.v1.LeaseJobRunnerJobsRequest
+	3,  // 2: tetral.queue.v1.QueueService.ReleaseUnstartedJob:input_type -> tetral.queue.v1.ReleaseUnstartedJobRequest
+	5,  // 3: tetral.queue.v1.QueueService.Heartbeat:input_type -> tetral.queue.v1.HeartbeatRequest
+	7,  // 4: tetral.queue.v1.QueueService.Ack:input_type -> tetral.queue.v1.AckRequest
+	8,  // 5: tetral.queue.v1.QueueService.Retry:input_type -> tetral.queue.v1.RetryRequest
+	9,  // 6: tetral.queue.v1.QueueService.Defer:input_type -> tetral.queue.v1.DeferRequest
+	10, // 7: tetral.queue.v1.QueueService.DeadLetter:input_type -> tetral.queue.v1.DeadLetterRequest
+	11, // 8: tetral.queue.v1.QueueService.Cancel:input_type -> tetral.queue.v1.CancelRequest
+	2,  // 9: tetral.queue.v1.QueueService.LeaseJobRunnerJobs:output_type -> tetral.queue.v1.LeaseJobRunnerJobsResponse
+	4,  // 10: tetral.queue.v1.QueueService.ReleaseUnstartedJob:output_type -> tetral.queue.v1.ReleaseUnstartedJobResponse
+	6,  // 11: tetral.queue.v1.QueueService.Heartbeat:output_type -> tetral.queue.v1.HeartbeatResponse
+	13, // 12: tetral.queue.v1.QueueService.Ack:output_type -> tetral.queue.v1.TransitionResponse
+	13, // 13: tetral.queue.v1.QueueService.Retry:output_type -> tetral.queue.v1.TransitionResponse
+	13, // 14: tetral.queue.v1.QueueService.Defer:output_type -> tetral.queue.v1.TransitionResponse
+	13, // 15: tetral.queue.v1.QueueService.DeadLetter:output_type -> tetral.queue.v1.TransitionResponse
+	12, // 16: tetral.queue.v1.QueueService.Cancel:output_type -> tetral.queue.v1.CancelResponse
+	9,  // [9:17] is the sub-list for method output_type
+	1,  // [1:9] is the sub-list for method input_type
+	1,  // [1:1] is the sub-list for extension type_name
+	1,  // [1:1] is the sub-list for extension extendee
+	0,  // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_tetral_queue_v1_queue_proto_init() }
@@ -1265,7 +1130,7 @@ func file_tetral_queue_v1_queue_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tetral_queue_v1_queue_proto_rawDesc), len(file_tetral_queue_v1_queue_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   16,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

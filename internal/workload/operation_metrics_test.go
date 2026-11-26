@@ -13,9 +13,9 @@ import (
 func TestOperationDurationExpositionAndClosedMethods(t *testing.T) {
 	httpMetrics := NewHTTPMetrics("queue")
 	grpcMetrics := NewGRPCMetrics("queue")
-	grpcMetrics.SetMethods([]string{"/tetral.queue.v1.QueueService/Lease"})
-	grpcMetrics.ObserveGRPCRequest("/tetral.queue.v1.QueueService/Lease", "OK", 100*time.Millisecond)
-	grpcMetrics.ObserveGRPCRequest("/tetral.queue.v1.QueueService/Lease", "OK", 100*time.Millisecond+time.Nanosecond)
+	grpcMetrics.SetMethods([]string{"/tetral.queue.v1.QueueService/LeaseJobRunnerJobs"})
+	grpcMetrics.ObserveGRPCRequest("/tetral.queue.v1.QueueService/LeaseJobRunnerJobs", "OK", 100*time.Millisecond)
+	grpcMetrics.ObserveGRPCRequest("/tetral.queue.v1.QueueService/LeaseJobRunnerJobs", "OK", 100*time.Millisecond+time.Nanosecond)
 	grpcMetrics.ObserveGRPCRequest("request_identity_one", "Canceled", 11*time.Second)
 	grpcMetrics.ObserveGRPCRequest("request_identity_two", "Canceled", time.Second)
 	httpMetrics.ObserveHTTPRoute("", "PROPFIND", 403, 0, false)
@@ -41,8 +41,8 @@ func TestOperationDurationExpositionAndClosedMethods(t *testing.T) {
 	body := response.Body.String()
 	for _, expected := range []string{
 		`# TYPE grpc_server_request_duration_seconds histogram`,
-		`grpc_server_request_duration_seconds_bucket{code="OK",le="0.1",method="/tetral.queue.v1.QueueService/Lease",service="queue"} 1`,
-		`grpc_server_request_duration_seconds_bucket{code="OK",le="0.25",method="/tetral.queue.v1.QueueService/Lease",service="queue"} 2`,
+		`grpc_server_request_duration_seconds_bucket{code="OK",le="0.1",method="/tetral.queue.v1.QueueService/LeaseJobRunnerJobs",service="queue"} 1`,
+		`grpc_server_request_duration_seconds_bucket{code="OK",le="0.25",method="/tetral.queue.v1.QueueService/LeaseJobRunnerJobs",service="queue"} 2`,
 		`grpc_server_request_duration_seconds_bucket{code="Canceled",le="+Inf",method="unknown_method",service="queue"} 2`,
 		`grpc_server_request_duration_seconds_bucket{code="Canceled",le="10",method="unknown_method",service="queue"} 1`,
 		`http_server_request_duration_seconds_count{method="_OTHER",route="unmatched",service="queue",status_class="4xx"} 1`,

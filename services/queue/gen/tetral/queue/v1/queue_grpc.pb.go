@@ -19,7 +19,6 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	QueueService_Lease_FullMethodName               = "/tetral.queue.v1.QueueService/Lease"
 	QueueService_LeaseJobRunnerJobs_FullMethodName  = "/tetral.queue.v1.QueueService/LeaseJobRunnerJobs"
 	QueueService_ReleaseUnstartedJob_FullMethodName = "/tetral.queue.v1.QueueService/ReleaseUnstartedJob"
 	QueueService_Heartbeat_FullMethodName           = "/tetral.queue.v1.QueueService/Heartbeat"
@@ -34,7 +33,6 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type QueueServiceClient interface {
-	Lease(ctx context.Context, in *LeaseRequest, opts ...grpc.CallOption) (*LeaseResponse, error)
 	LeaseJobRunnerJobs(ctx context.Context, in *LeaseJobRunnerJobsRequest, opts ...grpc.CallOption) (*LeaseJobRunnerJobsResponse, error)
 	ReleaseUnstartedJob(ctx context.Context, in *ReleaseUnstartedJobRequest, opts ...grpc.CallOption) (*ReleaseUnstartedJobResponse, error)
 	Heartbeat(ctx context.Context, in *HeartbeatRequest, opts ...grpc.CallOption) (*HeartbeatResponse, error)
@@ -51,16 +49,6 @@ type queueServiceClient struct {
 
 func NewQueueServiceClient(cc grpc.ClientConnInterface) QueueServiceClient {
 	return &queueServiceClient{cc}
-}
-
-func (c *queueServiceClient) Lease(ctx context.Context, in *LeaseRequest, opts ...grpc.CallOption) (*LeaseResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(LeaseResponse)
-	err := c.cc.Invoke(ctx, QueueService_Lease_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func (c *queueServiceClient) LeaseJobRunnerJobs(ctx context.Context, in *LeaseJobRunnerJobsRequest, opts ...grpc.CallOption) (*LeaseJobRunnerJobsResponse, error) {
@@ -147,7 +135,6 @@ func (c *queueServiceClient) Cancel(ctx context.Context, in *CancelRequest, opts
 // All implementations must embed UnimplementedQueueServiceServer
 // for forward compatibility.
 type QueueServiceServer interface {
-	Lease(context.Context, *LeaseRequest) (*LeaseResponse, error)
 	LeaseJobRunnerJobs(context.Context, *LeaseJobRunnerJobsRequest) (*LeaseJobRunnerJobsResponse, error)
 	ReleaseUnstartedJob(context.Context, *ReleaseUnstartedJobRequest) (*ReleaseUnstartedJobResponse, error)
 	Heartbeat(context.Context, *HeartbeatRequest) (*HeartbeatResponse, error)
@@ -166,9 +153,6 @@ type QueueServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedQueueServiceServer struct{}
 
-func (UnimplementedQueueServiceServer) Lease(context.Context, *LeaseRequest) (*LeaseResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Lease not implemented")
-}
 func (UnimplementedQueueServiceServer) LeaseJobRunnerJobs(context.Context, *LeaseJobRunnerJobsRequest) (*LeaseJobRunnerJobsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method LeaseJobRunnerJobs not implemented")
 }
@@ -212,24 +196,6 @@ func RegisterQueueServiceServer(s grpc.ServiceRegistrar, srv QueueServiceServer)
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&QueueService_ServiceDesc, srv)
-}
-
-func _QueueService_Lease_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(LeaseRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(QueueServiceServer).Lease(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: QueueService_Lease_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(QueueServiceServer).Lease(ctx, req.(*LeaseRequest))
-	}
-	return interceptor(ctx, in, info, handler)
 }
 
 func _QueueService_LeaseJobRunnerJobs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -383,10 +349,6 @@ var QueueService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "tetral.queue.v1.QueueService",
 	HandlerType: (*QueueServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "Lease",
-			Handler:    _QueueService_Lease_Handler,
-		},
 		{
 			MethodName: "LeaseJobRunnerJobs",
 			Handler:    _QueueService_LeaseJobRunnerJobs_Handler,

@@ -5,7 +5,6 @@ package tetral.queue.v1;
 option go_package = "github.com/tetral-ai/tetral/services/queue/gen/tetral/queue/v1;queuev1";
 
 service QueueService {
-  rpc Lease(LeaseRequest) returns (LeaseResponse);
   rpc LeaseJobRunnerJobs(LeaseJobRunnerJobsRequest) returns (LeaseJobRunnerJobsResponse);
   rpc ReleaseUnstartedJob(ReleaseUnstartedJobRequest) returns (ReleaseUnstartedJobResponse);
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
@@ -16,7 +15,7 @@ service QueueService {
   rpc Cancel(CancelRequest) returns (CancelResponse);
 }
 
-// Every variable field participates in the Lease-response byte arithmetic in
+// Every variable field participates in the lease-response byte arithmetic in
 // internal/queue. Adding a field without updating those bounds and the derived
 // batch inequality is an incomplete change, enforced by the QueueJob field
 // census test.
@@ -40,18 +39,6 @@ message QueueJob {
   // The W3C traceparent of the producer's context at enqueue, or empty when
   // the producer had no trace. The consumer continues this trace.
   string trace_context = 17;
-}
-
-message LeaseRequest {
-  string workspace_id = 1;
-  repeated string kinds = 2;
-  string lease_owner = 3;
-  int32 max_jobs = 4;
-  int64 lease_duration_ms = 5;
-}
-
-message LeaseResponse {
-  repeated QueueJob jobs = 1;
 }
 
 // Queue selects the workspaces and the five Job Runner kinds itself; the

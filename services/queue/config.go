@@ -19,8 +19,9 @@ import (
 // lease projection and the dead-letter comparison; a positive per-job value overrides
 // it there instead.
 // UPDATE-WITH: cmd/tetral-queue/main.go (RetryPolicy wiring);
-// internal/queue/postgresql_store.go (leaseCandidate max_attempts projection, Retry
-// dead-letter comparison, queueRetryDelay).
+// internal/queue/job_runner_lease.go (leaseJobRunnerCandidate max_attempts
+// projection); internal/queue/postgresql_store.go (Retry dead-letter comparison,
+// queueRetryDelay).
 const (
 	EnvHTTPAddress                     = "TETRAL_QUEUE_HTTP_ADDR"
 	EnvGRPCAddress                     = "TETRAL_QUEUE_GRPC_ADDR"

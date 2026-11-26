@@ -275,7 +275,6 @@ func TestQueueJobRunnerLeaseValidationAndOutcomeMapping(t *testing.T) {
 	}{
 		{updated: true, code: codes.OK},
 		{err: &queue.ValidationError{Message: "lease_token is required"}, code: codes.InvalidArgument},
-		{err: &queue.PreconditionError{Message: "queue lease was not issued by direct Job Runner leasing"}, code: codes.FailedPrecondition},
 		{err: errors.New("database unavailable"), code: codes.Internal},
 	} {
 		store.releaseUpdated, store.releaseErr = outcome.updated, outcome.err
@@ -320,7 +319,7 @@ func TestQueueJobRunnerLeaseDiscoveryTimeoutWarnsWithFixedFields(t *testing.T) {
 func TestQueueJobVariableFieldCensusMatchesLeaseArithmetic(t *testing.T) {
 	bounds := queue.QueueJobFieldBounds()
 	bounded := make(map[string]queue.QueueJobFieldBound, len(bounds))
-	derivedEnvelope := 4 // LeaseResponse repeated-field tag plus encoded job length.
+	derivedEnvelope := 4 // LeaseJobRunnerJobsResponse repeated-field tag plus encoded job length.
 	for _, bound := range bounds {
 		if bound.MaxValueBytes <= 0 {
 			t.Fatalf("QueueJob field %q has non-positive bound %d", bound.Name, bound.MaxValueBytes)
@@ -393,8 +392,6 @@ func newQueueClientConn(t *testing.T, store *recordingStore, now time.Time) (*gr
 }
 
 type recordingStore struct {
-	leaseJobs        []*queue.Job
-	leaseRequest     queue.LeaseRequest
 	jobRunnerResult  queue.LeaseJobRunnerJobsResult
 	jobRunnerRequest queue.LeaseJobRunnerJobsRequest
 	jobRunnerErr     error
@@ -404,11 +401,6 @@ type recordingStore struct {
 	ackRequest       queue.AckRequest
 	deferRequest     queue.DeferRequest
 	cancelRequest    queue.CancelRequest
-}
-
-func (s *recordingStore) Lease(_ context.Context, request queue.LeaseRequest) ([]*queue.Job, error) {
-	s.leaseRequest = request
-	return s.leaseJobs, nil
 }
 
 func (s *recordingStore) LeaseJobRunnerJobs(_ context.Context, request queue.LeaseJobRunnerJobsRequest) (queue.LeaseJobRunnerJobsResult, error) {
