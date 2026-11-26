@@ -215,7 +215,7 @@ session-key only.
 
 | `request_kind` | Source | Fail-closed rule |
 | --- | --- | --- |
-| `agent_provider_request` | Bound `session_provider_auth` credential by `(workspace_id, session_id)` when present; else platform pool for a `platformHosted` provider | A bound credential that is missing/revoked/archived/wrong-provider/undecryptable/refresh-failed fails closed with **no** fallback to platform access; a no-credential request on a non-hosted provider → `credential_required` |
+| `agent_provider_request` | Bound `session_provider_auth` credential by `(workspace_id, session_id, provider_id)` of the request's model when present; else platform pool for a `platformHosted` provider | A bound credential that is missing/revoked/archived/wrong-provider/undecryptable/refresh-failed fails closed with **no** fallback to platform access; a no-credential request on a non-hosted provider → `credential_required` |
 | `compaction_summary` | Resolved identically to `agent_provider_request` — the session's current model on the session's own credential path | Same as above; failure follows the compaction failure path |
 | `approval_reviewer` | Platform-owned reviewer credential from the pool; its request schema is lowered by the selected route's `native_json_schema` or `json_object` capability | Unsupported routes fail before provider construction; Reviewer failure never touches the user's session credential |
 | `approval_reviewer_compaction` | Resolved identically to `approval_reviewer` (platform reviewer credential); lowered like a compaction otherwise | Never falls back to the session credential |
@@ -415,7 +415,7 @@ it preserves the stated invariants and passes the named suites.
   (`decryptAES256GCM`/`encryptAES256GCM`). The framing must match the Go writer
   at `internal/encryption/aesgcm.go`: 12-byte random nonce prefix + 16-byte
   tag suffix, no AAD, raw BYTEA. Reads `session_provider_auth` keyed on
-  `(workspace_id, session_id)`.
+  `(workspace_id, session_id, provider_id)`.
 - **Lifecycle.** One credential read per turn; the single sanctioned durable
   write is OAuth rotation write-back
   (`providers/openai-oauth-refresh.ts`) under a row-level single-flight lock with
