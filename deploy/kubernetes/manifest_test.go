@@ -291,8 +291,6 @@ func TestKubernetesManifestCleanupCronJobIsComposedTopLevel(t *testing.T) {
 	for _, envName := range []string{"TETRAL_DATABASE_URL", "TETRAL_CLEANUP_CLAIM_LIMIT"} {
 		requireContains(t, cronJob, "name: "+envName)
 	}
-	// Every limit the cleanup phases enforce is at most one run late, in the
-	// composed and the service-local manifest alike.
 	local := manifestDocumentsOf(t, filepath.Join("..", "..", "services", "cleanup", "k8s", "cronjob.yaml"), "services/cleanup/k8s/cronjob.yaml")
 	for _, document := range []*manifestDocument{cronJob, &local[0]} {
 		for _, want := range []string{`schedule: "*/1 * * * *"`, "concurrencyPolicy: Forbid", "name: TETRAL_CLEANUP_REQUEST_CLAIM_TIMEOUT", "name: TETRAL_CLEANUP_REQUEST_PENDING_EXPIRY"} {
@@ -356,17 +354,10 @@ func TestKubernetesManifestDeploymentTargetsCorrectWorkloadBinary(t *testing.T) 
 	}
 }
 
-// TestKubernetesManifestTetralAPIDataDirAlignsWithWritableVolume proves the api
-// Deployment gives EnsureDataDir a writable location that survives readOnlyRootFilesystem.
-// EnsureDataDir os.MkdirAll's ENGINE_DATA_DIR with 0700 and rejects group/world bits; the
-// kubelet owns an emptyDir mount root (0777/0770), so the data dir must be a process-created
-// subdirectory of the mount, not the mount root itself.
 func TestKubernetesManifestTetralAPIDataDirAlignsWithWritableVolume(t *testing.T) {
 	documents := readManifestDocuments(t)
 	deployment := requireDocument(t, documents, "api.yaml", "Deployment", "api")
 
-	// The read-only-rootfs precondition that motivates the writable volume is pinned here;
-	// no other test asserts it.
 	requireContains(t, deployment, "readOnlyRootFilesystem: true")
 
 	dataDir := text(environment(t, deployment, "ENGINE_DATA_DIR"), "value")
@@ -386,15 +377,10 @@ func TestKubernetesManifestTetralAPIDataDirAlignsWithWritableVolume(t *testing.T
 		t.Fatalf("ENGINE_DATA_DIR %q is not a strict path-boundary subpath of any volumeMount.mountPath %v", dataDir, mountPaths(mounts))
 	}
 
-	// guard-of-the-guard: a sibling-prefix value (mountPath+"-extra") shares a string prefix
-	// with the mount path but is NOT under the mount; the validator must reject it. A
-	// string-prefix match would wrongly accept it.
 	siblingPrefix := mount.mountPath + "-extra"
 	if _, accepted := mountContainingDataDir(siblingPrefix, mounts); accepted {
 		t.Fatalf("path-boundary validator accepted sibling-prefix %q against mount %q", siblingPrefix, mount.mountPath)
 	}
-	// guard-of-the-guard: equality with the mount root must also fail — the leaf dir must be
-	// process-created to satisfy the 0700 owner-only check.
 	if _, accepted := mountContainingDataDir(mount.mountPath, mounts); accepted {
 		t.Fatalf("path-boundary validator accepted ENGINE_DATA_DIR equal to mount root %q", mount.mountPath)
 	}
@@ -408,14 +394,6 @@ func TestKubernetesManifestTetralAPIDataDirAlignsWithWritableVolume(t *testing.T
 	}
 }
 
-// TestKubernetesManifestListenAddressesMatchContainerServiceAndProbePorts holds,
-// for the workloads the separated contracts do not cover, each listen role
-// (HTTP, metrics, gRPC) of the workload table: the role's listen address is
-// the number of the role's container port, a Service port named after a role
-// reaches that role's container port, and probes reach an HTTP or metrics
-// listener. Every container port belongs to a role and every listen address
-// to a container port. A listen address is an *_ADDR variable without a host
-// or a *_PORT variable; numbers are read from the manifests.
 func TestKubernetesManifestListenAddressesMatchContainerServiceAndProbePorts(t *testing.T) {
 	documents := readManifestDocuments(t)
 	for _, workload := range workloadManifests {
@@ -506,8 +484,6 @@ func TestKubernetesManifestListenAddressesMatchContainerServiceAndProbePorts(t *
 
 type listenRole struct{ role, env, portName string }
 
-// listenRoles are the workload's listen addresses with the container port
-// each one serves.
 func (workload workloadManifest) listenRoles() []listenRole {
 	var roles []listenRole
 	for _, role := range []listenRole{
@@ -522,8 +498,6 @@ func (workload workloadManifest) listenRoles() []listenRole {
 	return roles
 }
 
-// listenPort is the port a listen variable names: an *_ADDR whose host is
-// empty or unspecified, or a *_PORT. Addresses of other services are not.
 func listenPort(name string, value string) (int, bool) {
 	switch {
 	case strings.HasSuffix(name, "_PORT"):
@@ -664,8 +638,6 @@ func TestKubernetesHardenedEdgeRoutesComputerHubUnderExternalAuth(t *testing.T) 
 	}
 }
 
-// edgeRouteRule is one rule of an HTTPRoute: its path matches in order and
-// its single backend.
 type edgeRouteRule struct {
 	prefixes []string
 	regexes  []string
@@ -696,8 +668,6 @@ func parseEdgeRouteRules(t *testing.T, route *manifestDocument) []edgeRouteRule 
 	return rules
 }
 
-// edgeBackendFor applies Gateway API path precedence to the PathPrefix rules:
-// a prefix matches whole path elements and the longest match wins.
 func edgeBackendFor(rules []edgeRouteRule, path string) string {
 	backend, longest := "", -1
 	for _, rule := range rules {
@@ -710,10 +680,6 @@ func edgeBackendFor(rules []edgeRouteRule, path string) string {
 	return backend
 }
 
-// requirePublicAPIRoutes checks the public API route of one edge rendering:
-// each path match's backend, the computer-hub prefixes in a rule ahead of the
-// /v1 rule, path precedence that keeps every instance and client path off api,
-// and the ext_authz SecurityPolicy targeting that route.
 func requirePublicAPIRoutes(t *testing.T, documents manifestDocuments, file string) {
 	t.Helper()
 	rules := parseEdgeRouteRules(t, requireDocument(t, documents, file, "HTTPRoute", "tetral-public-api"))
@@ -949,12 +915,6 @@ func TestKubernetesManifestBroadHTTPSEgressCarriesHostIntent(t *testing.T) {
 	}
 }
 
-// Every one-shot command the bootstrap guide runs from the release image must
-// be one of the binaries that image builds; the build list is declared, not
-// globbed, so a documented command can otherwise be missing from the image.
-// The release image builds every command of the repository, the one-shot
-// commands an operator runs among them: the packages of its build
-// instruction are the main packages under cmd and services.
 func TestReleaseImageBuildsEveryCommand(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -991,17 +951,11 @@ func TestReleaseImageBuildsEveryCommand(t *testing.T) {
 	}
 }
 
-// dockerfileInstructions are the instructions of the Dockerfile at path,
-// each on one line.
 func dockerfileInstructions(t *testing.T, path string) []string {
 	t.Helper()
 	return strings.Split(strings.ReplaceAll(string(mustReadFile(t, path)), "\\\n", " "), "\n")
 }
 
-// requireImageRunsCommand requires the image the Dockerfile builds and the
-// Deployment to agree with the package: the image's command and the
-// container's are the package's, built from its entrypoint into its
-// artifact, and the container runs as the image's user.
 func requireImageRunsCommand(t *testing.T, dockerfile string, deployment *manifestDocument, buildScript, entrypoint, artifact, image string, command []string, imageDefault bool) {
 	t.Helper()
 	if !reflect.DeepEqual(command, []string{"bun", "/app/" + artifact}) {
@@ -1108,8 +1062,6 @@ func TestKubernetesManifestGitProxyPinsGitHubEgressAndSecrets(t *testing.T) {
 		"KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH",
 		"TETRAL_INTERNAL_GRPC_AUDIENCE",
 		"TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS",
-		// Git Proxy reads its ticket only from X-Tetral-Git-Ticket; no setting
-		// enables a URL-borne ticket.
 		"TETRAL_GIT_PROXY_LEGACY_PATH_CUTOVER",
 	} {
 		requireNotContains(t, deployment, forbidden)
@@ -1238,8 +1190,6 @@ func TestKubernetesManifestAgentRuntimePodEgressIsBounded(t *testing.T) {
 	requireContains(t, networkPolicy, "k8s-app: kube-dns")
 	requireContains(t, networkPolicy, "protocol: UDP\nport: 53")
 	requireContains(t, networkPolicy, "protocol: TCP\nport: 53")
-	// A gateway's gRPC ports, its ingress from the Runtime pods and their
-	// egress to it name the same transports.
 	for _, name := range []string{"provider-gateway", "mcp-connector", "web-connector"} {
 		service := requireDocument(t, documents, name+".yaml", "Service", name)
 		gateway := requireDocument(t, documents, name+".yaml", "NetworkPolicy", name)
@@ -1296,7 +1246,6 @@ func TestKubernetesManifestGatewayServiceBuildArtifactMapping(t *testing.T) {
 	documents := readManifestDocuments(t)
 	metadata := readProviderGatewayPackageMetadata(t)
 	dockerfile := filepath.Join("..", "..", "services", "gateway", "Dockerfile")
-	// Both commands ship in one image, whose own command is Provider Gateway's.
 	provider, connector := metadata.Tetral.ProviderGateway, metadata.Tetral.MCPConnector
 	requireImageRunsCommand(t, dockerfile, requireDocument(t, documents, "provider-gateway.yaml", "Deployment", "provider-gateway"),
 		metadata.Scripts["build"], provider.Entrypoint, provider.BuildArtifact, provider.Image, provider.ContainerCommand, true)
@@ -1530,8 +1479,6 @@ func TestKubernetesManifestRBACPermissionsAreExact(t *testing.T) {
 	}
 }
 
-// retiredAgentRuntimeLabel is the pre-fix component label form, assembled from fragments
-// so the source never contains the contiguous token a repo-wide grep guards against.
 var retiredAgentRuntimeLabel = "app.kubernetes.io/" + "compone" + "nt" + ": " + "agent-" + "runtime"
 
 func TestKubernetesManifestNetworkPolicyInternalGRPCPeers(t *testing.T) {
@@ -1562,8 +1509,6 @@ func TestKubernetesManifestNetworkPolicyInternalGRPCPeers(t *testing.T) {
 			if workload.name == "agent-runtime" {
 				requireNetworkPolicyIngressEdge(t, networkPolicy, 19090, networkPolicyPeer{namespace: "tetral-system", podName: "job-runner"})
 				requireNoBroadNetworkPolicyIngressPeers(t, networkPolicy, 19090)
-				// The NetworkPolicy alone admits Job Runner pods; the Runtime Pod's own
-				// TokenReview check must admit Job Runner's identity and no other.
 				runner := requireDocument(t, documents, "job-runner.yaml", "Deployment", "job-runner")
 				runnerIdentity := requireMetadataNamespace(t, runner) + "/" + text(podSpec(t, runner), "serviceAccountName")
 				runtimeDeployment := requireDocument(t, documents, workload.file, "Deployment", workload.name)
@@ -1590,16 +1535,10 @@ func TestKubernetesManifestNetworkPolicyInternalGRPCPeers(t *testing.T) {
 		}
 		requireNoNetworkPolicyIngressPort(t, networkPolicy, 9090)
 		requireNotContains(t, networkPolicy, "app.kubernetes.io/name: agent-runtime")
-		// Built from fragments so this assertion never self-matches a repo-wide grep for the
-		// retired label key; the one Agent Runtime label key is name=.
 		requireNotContains(t, networkPolicy, retiredAgentRuntimeLabel)
 	}
 }
 
-// TestKubernetesManifestAgentRuntimeNamespaceIsConsistent proves the four places that
-// declare the Agent Runtime namespace agree, reading each value from the real manifest
-// or RBAC file. If any one of the four drifts, an Agent Runtime visibility cache could observe an
-// empty namespace while NetworkPolicies admit callers from a different one.
 func TestKubernetesManifestAgentRuntimeNamespaceIsConsistent(t *testing.T) {
 	documents := readManifestDocuments(t)
 
@@ -1644,10 +1583,6 @@ func TestKubernetesManifestAgentRuntimeNamespaceIsConsistent(t *testing.T) {
 	}
 }
 
-// TestKubernetesManifestWorkloadNamespacesPinRBACSubjectNamespace proves every workload
-// resource pins metadata.namespace to the namespace the RBAC subjects assume. Without the
-// pin, applying the manifests with a different -n silently creates identities the RBAC does
-// not bind, so Job Runner watches and internal gRPC TokenReview fail at runtime, not apply.
 func TestKubernetesManifestWorkloadNamespacesPinRBACSubjectNamespace(t *testing.T) {
 	documents := readManifestDocuments(t)
 
@@ -1674,9 +1609,6 @@ func TestKubernetesManifestWorkloadNamespacesPinRBACSubjectNamespace(t *testing.
 		t.Fatalf("checked %d workload documents; want %d", totalDocuments, expectedDocuments)
 	}
 
-	// Read the RBAC side from subjects[].namespace, NOT metadata.namespace: the Job Runner
-	// RoleBinding's metadata namespace is the watched Runtime namespace, while its subject
-	// lives in tetral-system.
 	runnerBinding := requireDocument(t, documents, "job-runner-rbac.yaml", "RoleBinding", "job-runner-visibility")
 
 	runnerSubjects, err := parseRBACSubjects(runnerBinding)
@@ -1697,9 +1629,6 @@ func TestKubernetesManifestWorkloadNamespacesPinRBACSubjectNamespace(t *testing.
 	}
 }
 
-// TestKubernetesManifestAgentRuntimeLabelSelectorIsConsistent proves the Agent Runtime
-// label key/value agrees across the Bridge selector env, internal gRPC NetworkPolicy
-// podSelectors, and the code default in internal/kubernetes/config.go.
 func TestKubernetesManifestAgentRuntimeLabelSelectorIsConsistent(t *testing.T) {
 	documents := readManifestDocuments(t)
 
@@ -2059,8 +1988,6 @@ func requireServiceAccountAllowlistContains(t *testing.T, value string, account 
 	t.Fatalf("service account allowlist %q does not contain %q", value, account)
 }
 
-// agentRuntimePeer is the peer of the policy's rules that selects the Agent
-// Runtime pods: the namespace it names and the label that selects them.
 func agentRuntimePeer(t *testing.T, document *manifestDocument) (namespace string, key string, value string) {
 	t.Helper()
 	rules := parseNetworkPolicyRules(t, document, "ingress", "from")
