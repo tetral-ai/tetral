@@ -208,7 +208,6 @@
   "runtime.process.phase",
   "runtime_input.id",
   "runtime_input.kind",
-  "sandbox.id",
   "schema.step",
   "schema.version",
   "service.instance.id",

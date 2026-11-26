@@ -212,7 +212,6 @@ var approvedDiagnosticFields = map[string]bool{
 	"runtime.process.phase":               true,
 	"runtime_input.id":                    true,
 	"runtime_input.kind":                  true,
-	"sandbox.id":                          true,
 	"schema.step":                         true,
 	"schema.version":                      true,
 	"service.instance.id":                 true,

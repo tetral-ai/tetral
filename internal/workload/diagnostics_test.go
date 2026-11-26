@@ -101,7 +101,7 @@ func TestDiagnosticLimiterRecoveryAndContentBounds(t *testing.T) {
 	}
 	before := output.Len()
 	attrs := []any{}
-	for _, key := range []string{"phase", "reason", "component", "kind", "message", "operation", "request.id", "workspace.id", "session.id", "thread.id", "job.id", "queue.kind", "binding.id", "sandbox.id", "cleanup.id", "provider.request.id", "trace.id", "span.id", "input.kind", "status"} {
+	for _, key := range []string{"phase", "reason", "component", "kind", "message", "operation", "request.id", "workspace.id", "session.id", "thread.id", "job.id", "queue.kind", "binding.id", "cleanup.id", "provider.request.id", "trace.id", "span.id", "input.kind", "status"} {
 		attrs = append(attrs, key, strings.Repeat("x", 1024))
 	}
 	logger.Info("oversize", attrs...)

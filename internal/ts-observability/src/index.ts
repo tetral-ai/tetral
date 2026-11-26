@@ -67,7 +67,6 @@ type TetralLogRecordFields = {
   readonly "job.id"?: string;
   readonly "queue.kind"?: string;
   readonly "binding.id"?: string;
-  readonly "sandbox.id"?: string;
   readonly "cleanup.id"?: string;
   readonly "provider.request.id"?: string;
   readonly "service.name"?: string;
