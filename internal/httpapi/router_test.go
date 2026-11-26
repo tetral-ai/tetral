@@ -17,8 +17,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// newTestHandler creates a SessionHandler backed by a lightweight fake service.
-// Suitable for router-level tests that don't exercise session logic.
 func newTestHandler(t *testing.T) *httpapi.SessionHandler {
 	t.Helper()
 	return httpapi.NewSessionHandler(fakeSessionService{})
@@ -183,7 +181,6 @@ func TestHealthReturns200(t *testing.T) {
 	router := newTestRouter(t)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/health", nil)
-	// No auth header — health is exempt.
 
 	router.ServeHTTP(recorder, request)
 
@@ -199,7 +196,6 @@ func TestHealthExemptFromAuth(t *testing.T) {
 	router := newTestRouter(t)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/health", nil)
-	// Explicitly no auth header.
 
 	router.ServeHTTP(recorder, request)
 
@@ -211,8 +207,6 @@ func TestHealthExemptFromAuth(t *testing.T) {
 	}
 }
 
-// Every path the OpenAPI file lists as an SDK surface Engine does not serve
-// is answered 400, whatever the method.
 func TestUnsupportedGeneratedSDKSurfaceFamiliesReturnInvalidRequest(t *testing.T) {
 	router := newTestRouter(t)
 	data, err := api.Files.ReadFile(api.File)
@@ -266,7 +260,6 @@ func TestAllRoutesReturn501(t *testing.T) {
 		method string
 		path   string
 	}{
-		// Agents
 		{http.MethodPost, "/v1/agents"},
 		{http.MethodGet, "/v1/agents"},
 		{http.MethodGet, "/v1/agents/agent_test"},
@@ -274,7 +267,6 @@ func TestAllRoutesReturn501(t *testing.T) {
 		{http.MethodPost, "/v1/agents/agent_test/archive"},
 		{http.MethodGet, "/v1/agents/agent_test/versions"},
 
-		// Environments
 		{http.MethodPost, "/v1/environments"},
 		{http.MethodGet, "/v1/environments"},
 		{http.MethodGet, "/v1/environments/env_test"},
@@ -282,7 +274,6 @@ func TestAllRoutesReturn501(t *testing.T) {
 		{http.MethodDelete, "/v1/environments/env_test"},
 		{http.MethodPost, "/v1/environments/env_test/archive"},
 
-		// Vaults
 		{http.MethodPost, "/v1/vaults"},
 		{http.MethodGet, "/v1/vaults"},
 		{http.MethodGet, "/v1/vaults/vlt_test"},
@@ -290,7 +281,6 @@ func TestAllRoutesReturn501(t *testing.T) {
 		{http.MethodDelete, "/v1/vaults/vlt_test"},
 		{http.MethodPost, "/v1/vaults/vlt_test/archive"},
 
-		// Credentials
 		{http.MethodPost, "/v1/vaults/vlt_test/credentials"},
 		{http.MethodGet, "/v1/vaults/vlt_test/credentials"},
 		{http.MethodGet, "/v1/vaults/vlt_test/credentials/cred_test"},
@@ -368,7 +358,6 @@ func TestEnvironmentHandlerOnlyMakesEnvironmentArchiveLive(t *testing.T) {
 		method string
 		path   string
 	}{
-		// Agents
 		{http.MethodPost, "/v1/agents"},
 		{http.MethodGet, "/v1/agents"},
 		{http.MethodGet, "/v1/agents/agent_test"},
@@ -376,7 +365,6 @@ func TestEnvironmentHandlerOnlyMakesEnvironmentArchiveLive(t *testing.T) {
 		{http.MethodPost, "/v1/agents/agent_test/archive"},
 		{http.MethodGet, "/v1/agents/agent_test/versions"},
 
-		// Vaults
 		{http.MethodPost, "/v1/vaults"},
 		{http.MethodGet, "/v1/vaults"},
 		{http.MethodGet, "/v1/vaults/vlt_test"},
@@ -384,7 +372,6 @@ func TestEnvironmentHandlerOnlyMakesEnvironmentArchiveLive(t *testing.T) {
 		{http.MethodDelete, "/v1/vaults/vlt_test"},
 		{http.MethodPost, "/v1/vaults/vlt_test/archive"},
 
-		// Credentials
 		{http.MethodPost, "/v1/vaults/vlt_test/credentials"},
 		{http.MethodGet, "/v1/vaults/vlt_test/credentials"},
 		{http.MethodGet, "/v1/vaults/vlt_test/credentials/cred_test"},
@@ -392,8 +379,6 @@ func TestEnvironmentHandlerOnlyMakesEnvironmentArchiveLive(t *testing.T) {
 		{http.MethodDelete, "/v1/vaults/vlt_test/credentials/cred_test"},
 		{http.MethodPost, "/v1/vaults/vlt_test/credentials/cred_test/archive"},
 	}
-	// No deployment wires the Environment handler alone, so the stubs'
-	// answers are no part of the public API: a router of its own.
 	stubs := newHandlerRouter(newTestHandler(t), httpapi.WithEnvironmentHandler(httpapi.NewEnvironmentHandler(nil)))
 	for _, route := range stubRoutes {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
@@ -424,7 +409,6 @@ func TestUnregisteredPathReturns404(t *testing.T) {
 func TestWrongMethodReturns405(t *testing.T) {
 	router := newTestRouter(t)
 	recorder := httptest.NewRecorder()
-	// DELETE /v1/agents is not registered (only POST and GET)
 	request := httptest.NewRequest(http.MethodDelete, "/v1/agents", nil)
 	setAuthHeader(request)
 
@@ -435,8 +419,6 @@ func TestWrongMethodReturns405(t *testing.T) {
 	}
 }
 
-// The edge sends GET /v1/oauth/token, which only Auth serves and only for
-// POST, here: it answers 405 like any declared path called with another method.
 func TestTheTokenExchangeCalledWithAnotherMethodReturns405(t *testing.T) {
 	router := newTestRouter(t)
 	for _, test := range []struct {

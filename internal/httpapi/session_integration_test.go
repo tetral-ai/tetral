@@ -43,8 +43,6 @@ func newSessionIntegrationEnv(t *testing.T) *sessionIntegrationEnv {
 	return newSessionIntegrationEnvOn(t, runtimeDB, adminDB)
 }
 
-// newSessionIntegrationEnvOn serves the Session routes from runtimeDB, which may
-// be a pool authenticated as a real workload role.
 func newSessionIntegrationEnvOn(t *testing.T, runtimeDB, adminDB *sql.DB) *sessionIntegrationEnv {
 	t.Helper()
 	seedSessionIntegrationReferences(t, adminDB, workspace.DefaultID)
@@ -415,8 +413,6 @@ func (e *sessionIntegrationEnv) createSession(t *testing.T, body string) session
 	return response
 }
 
-// outside returns the environment for one request that is outside the
-// OpenAPI file on purpose.
 func (e *sessionIntegrationEnv) outside() *sessionIntegrationEnv {
 	marked := *e
 	marked.router = outside(e.router)
@@ -733,7 +729,6 @@ func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 	if jobs := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id=$1`, workspace.DefaultID); jobs != jobsAfterDelete {
 		t.Fatal("repeated deletion created another durable job")
 	}
-	// Full-workspace authority still cannot cross workspace boundaries.
 	if _, err := env.admin.ExecContext(t.Context(), `INSERT INTO workspaces(id,type,name,created_at) VALUES('workspace_other','workspace','other',now())`); err != nil {
 		t.Fatal(err)
 	}
@@ -741,12 +736,6 @@ func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 	assertHTTPStatus(t, signedPublicCall(t, router, signer, foreign, http.MethodDelete, sessionPath, ""), http.StatusNotFound)
 }
 
-// Through the registered routes and the real Session owner on the API workload
-// role, identity-only lookups keep each mutation's lifecycle result: a public
-// Thread and an archived Session can be archived again, an archived Session
-// still reaches its business conflict, hidden or misparented Threads are
-// absent, another workspace cannot resolve the Session, and a deleted Session
-// is absent where its business transaction would report a lifecycle conflict.
 func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T) {
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")

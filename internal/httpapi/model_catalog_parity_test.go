@@ -1,5 +1,3 @@
-// Layer 1: the public catalog against the Gateway's catalog, read by Bun as a
-// tool.
 package httpapi
 
 import (
@@ -11,13 +9,6 @@ import (
 	"testing"
 )
 
-// The public catalog and the Gateway's routing catalog are written apart and
-// must agree: the API tells a caller a model's limits and the Gateway enforces
-// them. Both are compared as their code evaluates them.
-//
-// Only base limits are compared. A model reached through a caller's own OAuth
-// credential can have a smaller window than on a platform key, and /v1/models
-// has no route dimension to say so.
 func TestModelCatalogLimitsMatchTheGateway(t *testing.T) {
 	command := exec.Command("bun", "-e", `
 import { GatewayModelCatalog } from "./packages/provider-gateway/src/providers/catalog.ts";

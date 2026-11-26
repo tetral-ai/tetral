@@ -178,8 +178,6 @@ func requestModelPage(t *testing.T, router http.Handler, path string) modelListR
 	return response
 }
 
-// Everything after /v1/models/ is the ID: one segment, two, or more; an
-// escaped slash is not unescaped.
 func TestModelsRetrieveTakesTheRestOfThePathAsTheID(t *testing.T) {
 	router := newTestRouter(t)
 	for _, row := range []struct {

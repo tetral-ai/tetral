@@ -19,68 +19,54 @@ import (
 	workspaceErrors "github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// NotImplementedError indicates a route that is registered but not yet implemented.
 type NotImplementedError struct {
 	Message string
 }
 
 func (e *NotImplementedError) Error() string { return e.Message }
 
-// NotFoundError indicates that the requested resource does not exist.
 type NotFoundError struct {
 	Message string
 }
 
 func (e *NotFoundError) Error() string { return e.Message }
 
-// ValidationError indicates that the request body or parameters are invalid.
 type ValidationError struct {
 	Message string
 }
 
 func (e *ValidationError) Error() string { return e.Message }
 
-// ConflictError indicates a state conflict (e.g., sending a message while session is running).
 type ConflictError struct {
 	Message string
 }
 
 func (e *ConflictError) Error() string { return e.Message }
 
-// AuthenticationError indicates missing or invalid API key authentication.
 type AuthenticationError struct {
 	Message string
 }
 
 func (e *AuthenticationError) Error() string { return e.Message }
 
-// RequestTooLargeError indicates the HTTP request body exceeded the
-// per-route size cap. The centralized writeError envelope keeps
-// request_id and the public `request_too_large` error type stable.
 type RequestTooLargeError struct {
 	Message string
 }
 
 func (e *RequestTooLargeError) Error() string { return e.Message }
 
-// SessionEventRequestTooLargeError is the Events API-specific 413
-// classification. The shared SDK envelope for session events uses
-// invalid_request_error even when HTTP status is 413.
 type SessionEventRequestTooLargeError struct {
 	Message string
 }
 
 func (e *SessionEventRequestTooLargeError) Error() string { return e.Message }
 
-// UnavailableError indicates that a dependency the route needs, such as its
-// database, failed, so the request changed nothing.
 type UnavailableError struct {
 	Message string
 }
 
 func (e *UnavailableError) Error() string { return e.Message }
 
-// errorResponse is the standard error JSON envelope, matching the Anthropic error format.
 type errorResponse struct {
 	Type      string      `json:"type"`
 	Error     errorDetail `json:"error"`
@@ -92,12 +78,10 @@ type errorDetail struct {
 	Message string `json:"message"`
 }
 
-// writeError maps a typed error to an HTTP status and writes the standard JSON error response.
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	WriteError(w, r, err)
 }
 
-// WriteError maps a typed error to an HTTP status and writes the standard JSON error response.
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	classification := classifyError(err)
 	if classification.status >= http.StatusInternalServerError {
@@ -110,9 +94,6 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	writeErrorResponse(w, r, classification)
 }
 
-// writeInternalError answers 500 api_error and records cause without
-// classifying it: an error that names a request fault can sit inside a
-// failure that is Engine's own.
 func writeInternalError(w http.ResponseWriter, r *http.Request, cause error) {
 	NoteRequestFailure(r, cause)
 	writeErrorResponse(w, r, classified(http.StatusInternalServerError, "api_error", "internal error"))
@@ -151,35 +132,27 @@ func classifyError(err error) errorClassification {
 	var tooLarge *RequestTooLargeError
 	var sessionEventTooLarge *SessionEventRequestTooLargeError
 
-	// Session-layer error types (defined in internal/session/).
 	var sessionNotFound *sessionErrors.NotFoundError
 	var sessionValidation *sessionErrors.ValidationError
 	var sessionConflict *sessionErrors.ConflictError
 	var sessionPermission *sessionErrors.PermissionError
 
-	// Session-event ingress errors.
 	var sessionEventNotFound *sessionEventErrors.NotFoundError
 	var sessionEventValidation *sessionEventErrors.ValidationError
 	var sessionEventConflict *sessionEventErrors.ConflictError
 
-	// Agent-layer error types.
 	var agentNotFound *agentErrors.NotFoundError
 	var agentValidation *agentErrors.ValidationError
 	var agentConflict *agentErrors.ConflictError
 
-	// Environment-layer error types.
 	var envNotFound *environmentErrors.NotFoundError
 	var envValidation *environmentErrors.ValidationError
 	var envConflict *environmentErrors.ConflictError
 
-	// Vault-layer error types.
 	var vaultNotFound *vaultErrors.NotFoundError
 	var vaultValidation *vaultErrors.ValidationError
 	var vaultConflict *vaultErrors.ConflictError
 
-	// Auth-layer error types. Public API-key management lives in
-	// auth, but target route families still use auth errors
-	// when signed principal or test authenticator checks fail.
 	var authPkgUnavailableError *authErrors.UnavailableError
 	var authPkgPermissionError *authErrors.PermissionError
 	var authPkgAuthenticationError *authErrors.AuthenticationError
@@ -187,17 +160,13 @@ func classifyError(err error) errorClassification {
 	var authPkgNotFoundError *authErrors.NotFoundError
 	var authPkgWeakBootstrapError *authErrors.WeakBootstrapKeyError
 
-	// Workspace-layer error types.
 	var workspaceNotFound *workspaceErrors.NotFoundError
 
-	// Instance-layer error types carry the reasons the computer management
-	// routes name.
 	var instanceIdempotencyConflict *instanceErrors.IdempotencyConflictError
 	var instanceCredentialLimit *instanceErrors.CredentialLimitError
 	var instanceOffline *instanceErrors.OfflineError
 	var instanceUnavailable *instanceErrors.UnavailableError
 
-	// Computer errors carry the answers of the Session computer routes.
 	var computerInvalid *computerErrors.InvalidError
 	var computerNotFound *computerErrors.NotFoundError
 	var computerNotAttachable *computerErrors.NotAttachableError
@@ -209,7 +178,6 @@ func classifyError(err error) errorClassification {
 
 	var unavailable *UnavailableError
 
-	// Drive errors carry the answers of the developer drive API.
 	var driveRejected *driveErrors.CommitRejectedError
 	var driveRefused *driveErrors.UploadRefusedError
 	var skillInvalid *skillpackage.ValidationError
@@ -252,7 +220,6 @@ func classifyError(err error) errorClassification {
 	case errors.As(err, &authPkgValidationError):
 		return classified(http.StatusBadRequest, "invalid_request_error", authPkgValidationError.Message)
 	case errors.As(err, &authPkgWeakBootstrapError):
-		// Surface the public message but not the raw env value.
 		return classified(http.StatusInternalServerError, "api_error", "internal error")
 	case errors.As(err, &conflict):
 		return classified(http.StatusConflict, "conflict_error", conflict.Message)
@@ -337,8 +304,6 @@ func classifyError(err error) errorClassification {
 	}
 }
 
-// classifyDriveRejection answers an all_or_nothing commit rejected by one
-// change.
 func classifyDriveRejection(err *driveErrors.CommitRejectedError) errorClassification {
 	switch err.Result.Reason {
 	case driveErrors.ReasonPathRule:

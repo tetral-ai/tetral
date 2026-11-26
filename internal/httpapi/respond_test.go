@@ -34,8 +34,6 @@ func TestWriteJSONEncodesBeforeItWritesAnything(t *testing.T) {
 			Agent unencodable `json:"agent"`
 		}{}, want: http.StatusInternalServerError,
 			cause: "the response cannot be encoded: json: error calling MarshalJSON for type httpapi.unencodable: the agent's response cannot be built"},
-		// A marshaler that refuses with a request error type is still
-		// Engine's failure, not the request's.
 		{name: "a thread whose stored tools hold a toolset no answer can show", status: http.StatusOK,
 			value: session.ThreadAgentResponse{Tools: agent.RawArray{json.RawMessage(`{"type":"agent"}`)}}, want: http.StatusInternalServerError,
 			cause: "the response cannot be encoded: json: error calling MarshalJSON for type session.ThreadAgentResponse: tools[0].type is unsupported"},

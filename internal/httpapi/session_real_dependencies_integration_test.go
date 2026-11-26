@@ -189,8 +189,6 @@ func TestSessionRealDependenciesProviderSelectorAdmissionAndCreateTimeBinding(t 
 	}
 	assertActiveSessionProviderAuth(t, env.admin, created.ID, "anthropic", env.vaultID, credentialID, "user_api_key")
 
-	// The Session still uses the credential, so neither it nor its vault can
-	// be deleted.
 	for _, path := range []string{"/v1/vaults/" + env.vaultID + "/credentials/" + credentialID, "/v1/vaults/" + env.vaultID} {
 		refused := env.request(http.MethodDelete, path+"?beta=true", "")
 		if refused.Code != http.StatusConflict || !strings.Contains(refused.Body.String(), `"invalid_request_error"`) {
@@ -401,8 +399,6 @@ func TestSessionRealDependenciesIntegrationRejectedCreateLeavesNoSessionOwnedRow
 	}
 }
 
-// outside returns the environment for one request that is outside the
-// OpenAPI file on purpose.
 func (e *sessionRealDependenciesIntegrationEnv) outside() *sessionRealDependenciesIntegrationEnv {
 	marked := *e
 	marked.router = outside(e.router)

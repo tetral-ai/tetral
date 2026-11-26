@@ -211,9 +211,6 @@ func decodeSessionGitHubCheckout(raw json.RawMessage) (*session.GitHubCheckout, 
 	}
 }
 
-// decodeSessionGitIdentity decodes the optional github_repository commit
-// identity. Both fields are required when the object is present; the decoded
-// value is validated by Session admission, which owns the full contract.
 func decodeSessionGitIdentity(raw json.RawMessage) (*session.GitIdentity, error) {
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, errors.New("git_identity must be an object")
@@ -949,7 +946,6 @@ func parseOptionalPositiveSessionInt(raw json.RawMessage, field string) (*int, e
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, invalid
 	}
-	// agent_versions.version is a PostgreSQL integer.
 	var value int32
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return nil, invalid
@@ -1042,7 +1038,6 @@ func parseSessionListOptions(r *http.Request) (session.ListOptions, error) {
 		if options.AgentID == "" {
 			return session.ListOptions{}, &ValidationError{Message: "agent_version requires agent_id"}
 		}
-		// sessions.agent_version is a PostgreSQL integer.
 		value, err := strconv.ParseInt(rawValues[0], 10, 32)
 		if err != nil || value <= 0 {
 			return session.ListOptions{}, &ValidationError{Message: "agent_version must be an integer from 1 to 2147483647"}

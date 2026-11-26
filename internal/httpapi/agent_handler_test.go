@@ -221,10 +221,6 @@ func setAgentCreatedAtForTest(t *testing.T, db *sql.DB, agentName string, timest
 	}
 }
 
-// assertAgentRequestTooLarge pins the centralized oversized-request envelope
-// shape: HTTP 413 + error.type = "request_too_large".
-// Used by every oversized create/update body case so a regression that
-// drops back to one-off 400 wiring fails loudly.
 func assertAgentRequestTooLarge(t *testing.T, recorder *httptest.ResponseRecorder) {
 	t.Helper()
 	if recorder.Code != http.StatusRequestEntityTooLarge {
@@ -491,7 +487,6 @@ func TestCreateAgentMissingName(t *testing.T) {
 func TestGetAgentExisting(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	// Create
 	createBody := `{"name":"test","model":"anthropic/claude-opus-4-8"}`
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(createBody))
@@ -503,7 +498,6 @@ func TestGetAgentExisting(t *testing.T) {
 	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
 	agentID := created["id"].(string)
 
-	// Get
 	getRec := httptest.NewRecorder()
 	getReq := httptest.NewRequest(http.MethodGet, "/v1/agents/"+agentID, nil)
 	setAuthHeader(getReq)
@@ -560,7 +554,6 @@ func TestListAgents(t *testing.T) {
 func TestUpdateAgentValid(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	// Create
 	createBody := `{"name":"test","model":"anthropic/claude-opus-4-8","system":"v1"}`
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(createBody))
@@ -572,7 +565,6 @@ func TestUpdateAgentValid(t *testing.T) {
 	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
 	agentID := created["id"].(string)
 
-	// Update
 	updateBody := `{"name":"test","version":1,"model":"anthropic/claude-opus-4-8","system":"v2"}`
 	updateRec := httptest.NewRecorder()
 	updateReq := httptest.NewRequest(http.MethodPost, "/v1/agents/"+agentID, strings.NewReader(updateBody))
@@ -647,7 +639,6 @@ func TestUpdateAgentPatchWithMatchingVersionStillUpdates(t *testing.T) {
 func TestUpdateAgentStaleVersion(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	// Create + Update to v2
 	createBody := `{"name":"test","model":"anthropic/claude-opus-4-8","system":"v1"}`
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(createBody))
@@ -666,7 +657,6 @@ func TestUpdateAgentStaleVersion(t *testing.T) {
 	setAuthHeader(updateReq)
 	router.ServeHTTP(updateRec, updateReq)
 
-	// Stale version=1 update
 	staleBody := `{"name":"test","version":1,"model":"anthropic/claude-opus-4-8","system":"v3"}`
 	staleRec := httptest.NewRecorder()
 	staleReq := httptest.NewRequest(http.MethodPost, "/v1/agents/"+agentID, strings.NewReader(staleBody))
@@ -693,7 +683,6 @@ func TestUpdateAgentNoOp(t *testing.T) {
 	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
 	agentID := created["id"].(string)
 
-	// Same config → no-op
 	noopBody := `{"name":"test","version":1,"model":"anthropic/claude-opus-4-8","system":"v1"}`
 	noopRec := httptest.NewRecorder()
 	noopReq := httptest.NewRequest(http.MethodPost, "/v1/agents/"+agentID, strings.NewReader(noopBody))
@@ -712,8 +701,6 @@ func TestUpdateAgentNoOp(t *testing.T) {
 	}
 }
 
-// TestUpdateAgentRejectsExplicitClearOnRequiredScalar proves required
-// scalar fields cannot be cleared with null or "" under patch semantics.
 func TestUpdateAgentRejectsExplicitClearOnRequiredScalar(t *testing.T) {
 	router := newAgentTestRouter(t)
 
@@ -765,12 +752,6 @@ func TestUpdateAgentRejectsExplicitClearOnRequiredScalar(t *testing.T) {
 	}
 }
 
-// TestUpdateAgentOmittedRequiredScalarPreserves — the dual of the
-// reject test. Omitting a required scalar from the patch must preserve
-// the current value; the materialized config equals current and the
-// Service no-op detector returns the existing record without bumping
-// version. This is the structural difference from replacement-style
-// updates.
 func TestUpdateAgentOmittedRequiredScalarPreserves(t *testing.T) {
 	router := newAgentTestRouter(t)
 
@@ -785,9 +766,6 @@ func TestUpdateAgentOmittedRequiredScalarPreserves(t *testing.T) {
 	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
 	agentID := created["id"].(string)
 
-	// Patch only carries version — every required scalar is omitted.
-	// Service materialization must preserve all of them; the no-op
-	// detector then sees materialized == current and returns version 1.
 	updateBody := `{"version":1}`
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/agents/"+agentID, strings.NewReader(updateBody))
@@ -934,11 +912,6 @@ func TestAgentArchiveAndVersionsRoutesAreRealWhenHandlerInstalled(t *testing.T) 
 	}
 }
 
-// Agent HTTP response-shape contract.
-
-// targetTopLevelKeys is the top-level field set every Agent response must expose at the flat
-// top level. archived_at is optional ("when/if archive becomes real")
-// and not asserted here.
 var targetTopLevelKeys = []string{
 	"id", "type", "version",
 	"name", "description", "model", "approval_mode", "system",
@@ -946,10 +919,6 @@ var targetTopLevelKeys = []string{
 	"created_at", "updated_at", "archived_at",
 }
 
-// assertAgentResponseShape pins the public Agent response shape: flat top-level
-// keys, no nested "config" wrapper, and tools/mcp_servers/
-// metadata always present (never null) — empty values render as
-// []/[]/{}.
 func assertAgentResponseShape(t *testing.T, body []byte) {
 	t.Helper()
 	var got map[string]json.RawMessage
@@ -1303,8 +1272,6 @@ func TestGetAgentVersionAndVersionListPagination(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		setAuthHeader(req)
-		// A version the agent does not have is within the file; the others
-		// are outside it on purpose.
 		handler := outside(router)
 		if strings.HasSuffix(path, "?version=999") {
 			handler = router
@@ -1453,11 +1420,6 @@ func TestUpdateAgentResponseShapeIsFlat(t *testing.T) {
 	assertAgentResponseShape(t, updateRec.Body.Bytes())
 }
 
-// Patch semantics through the real Agent route.
-
-// TestUpdateAgentPatchClearsOptionalScalarWithNull proves the
-// optional-scalar clear semantic (description, system) reaches the
-// store via the route and is reflected in the response.
 func TestUpdateAgentPatchClearsOptionalScalarWithNull(t *testing.T) {
 	router := newAgentTestRouter(t)
 	createRec := httptest.NewRecorder()
@@ -1489,11 +1451,8 @@ func TestUpdateAgentPatchClearsOptionalScalarWithNull(t *testing.T) {
 	}
 }
 
-// TestUpdateAgentPatchMergesMetadata proves the key-by-key metadata
-// merge (upsert + per-key delete) reaches the store via the route.
 func TestUpdateAgentPatchMergesMetadata(t *testing.T) {
 	router := newAgentTestRouter(t)
-	// Seed: {team:core, env:prod}
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents",
 		strings.NewReader(`{"name":"meta","model":"anthropic/claude-opus-4-8","metadata":{"team":"core","env":"prod"}}`))
@@ -1507,7 +1466,6 @@ func TestUpdateAgentPatchMergesMetadata(t *testing.T) {
 	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
 	agentID := created["id"].(string)
 
-	// Patch upserts region, deletes env, leaves team alone.
 	updateRec := httptest.NewRecorder()
 	updateReq := httptest.NewRequest(http.MethodPost, "/v1/agents/"+agentID,
 		strings.NewReader(`{"version":1,"metadata":{"region":"us","env":null}}`))
@@ -1534,9 +1492,6 @@ func TestUpdateAgentPatchMergesMetadata(t *testing.T) {
 	}
 }
 
-// TestUpdateAgentPatchMissingVersionRejects proves the patch decoder
-// rejects a body without `version` at the wire boundary, before any
-// store access. The message must mention "version".
 func TestUpdateAgentPatchMissingVersionRejects(t *testing.T) {
 	router := newAgentTestRouter(t)
 	createRec := httptest.NewRecorder()
@@ -1600,14 +1555,9 @@ func TestUpdateAgentPrevalidatesInvalidPatchBeforeNotFound(t *testing.T) {
 	}
 }
 
-// Agent request body size boundary.
-
-// TestCreateAgentRejectsOversizedBody proves a body that exceeds the
-// 1 MiB cap is rejected at the wire boundary before any store call.
-// The response is a centralized 413 request_too_large envelope.
 func TestCreateAgentRejectsOversizedBody(t *testing.T) {
 	router := newAgentTestRouter(t)
-	pad := strings.Repeat("a", (1<<20)+1024) // > 1 MiB
+	pad := strings.Repeat("a", (1<<20)+1024)
 	body := `{"name":"big","model":"anthropic/claude-opus-4-8","system":"` + pad + `"}`
 
 	recorder := postAgentRequest(t, router, "/v1/agents", body)
@@ -1616,8 +1566,6 @@ func TestCreateAgentRejectsOversizedBody(t *testing.T) {
 	assertAgentListCount(t, router, 0)
 }
 
-// TestUpdateAgentRejectsOversizedBody — same 413 cap on the patch route;
-// rejected update must not bump version or change stored content.
 func TestUpdateAgentRejectsOversizedBody(t *testing.T) {
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
@@ -1636,8 +1584,6 @@ func TestUpdateAgentRejectsOversizedBody(t *testing.T) {
 		t.Fatalf("system = %v; want v1 after rejected update", agentResponse["system"])
 	}
 }
-
-// ===== Strict create/update body decoding =====
 
 func TestCreateAgentRejectsSecondJSONValueAndDoesNotCreate(t *testing.T) {
 	router := newAgentTestRouter(t)
@@ -1667,10 +1613,6 @@ func TestUpdateAgentRejectsSecondJSONValueWithoutVersionBump(t *testing.T) {
 	}
 }
 
-// Oversized trailing padding after an otherwise valid JSON object must
-// also surface as 413 request_too_large through the centralized error
-// envelope. The trailing-data MaxBytesError is the same fault class as
-// a body whose first JSON value already exceeded the cap.
 func TestCreateAgentRejectsOversizedTrailingPaddingAndDoesNotCreate(t *testing.T) {
 	router := newAgentTestRouter(t)
 	body := `{"name":"strict-padding","model":"anthropic/claude-opus-4-8"}` +
@@ -1699,11 +1641,6 @@ func TestUpdateAgentRejectsOversizedTrailingPaddingWithoutVersionBump(t *testing
 	}
 }
 
-// Strict top-level Agent field rejection.
-
-// TestCreateAgentRejectsUnknownTopLevelField requires unknown create top-level
-// fields to reject before store writes. The error must be 400
-// invalid_request_error and no Agent row is created.
 func TestCreateAgentRejectsUnknownTopLevelField(t *testing.T) {
 	router := newAgentTestRouter(t)
 	body := `{"name":"unk","model":"anthropic/claude-opus-4-8","extra_field":"x"}`
@@ -1721,10 +1658,6 @@ func TestCreateAgentRejectsUnknownTopLevelField(t *testing.T) {
 	assertAgentListCount(t, router, 0)
 }
 
-// TestUpdateAgentRejectsUnknownTopLevelField allows update keys = create keys
-// + version. Anything else rejects, and the rejection must happen before the
-// store loads the target Agent, so version stays put on a real ID and the
-// response is 400 not 404.
 func TestUpdateAgentRejectsUnknownTopLevelField(t *testing.T) {
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
@@ -1749,10 +1682,6 @@ func TestUpdateAgentRejectsUnknownTopLevelField(t *testing.T) {
 	}
 }
 
-// Strict create-body type semantics.
-
-// TestCreateAgentRejectsNullArrayContainers pins create body type semantics:
-// tools/mcp_servers/metadata null reject as strict type errors.
 func TestCreateAgentRejectsNullArrayContainers(t *testing.T) {
 	router := newAgentTestRouter(t)
 	cases := []struct {
@@ -1798,10 +1727,6 @@ func TestCreateAgentAcceptsNullOptionalScalarsAsAbsent(t *testing.T) {
 	}
 }
 
-// Generic Agent limits at the HTTP boundary.
-
-// TestCreateAgentRejectsOverlongName — name > 256 Unicode code points
-// rejects with 400 invalid_request_error and no Agent row is created.
 func TestCreateAgentRejectsOverlongName(t *testing.T) {
 	router := newAgentTestRouter(t)
 	overlong := strings.Repeat("a", 257)
@@ -1820,8 +1745,6 @@ func TestCreateAgentRejectsOverlongName(t *testing.T) {
 	assertAgentListCount(t, router, 0)
 }
 
-// TestCreateAgentRejectsOverlongMetadataKey — metadata key length cap
-// is 64 Unicode code points; over the cap returns 400.
 func TestCreateAgentRejectsOverlongMetadataKey(t *testing.T) {
 	router := newAgentTestRouter(t)
 	overlongKey := strings.Repeat("k", 65)
@@ -1833,8 +1756,6 @@ func TestCreateAgentRejectsOverlongMetadataKey(t *testing.T) {
 	assertAgentListCount(t, router, 0)
 }
 
-// TestCreateAgentRejectsTooManyTools — tools cardinality cap is 128
-// entries; one over rejects.
 func TestCreateAgentRejectsTooManyTools(t *testing.T) {
 	router := newAgentTestRouter(t)
 	entries := make([]string, 129)
@@ -1850,15 +1771,11 @@ func TestCreateAgentRejectsTooManyTools(t *testing.T) {
 	assertAgentListCount(t, router, 0)
 }
 
-// Generic limits are enforced after patch materialization. These tests exercise
-// the update path end-to-end so removing ValidateGenericLimits from
-// Service.UpdatePatch fails even when create-path validation remains intact.
-
 func TestUpdateAgentRejectsOverlongMetadataKeyAfterMaterialize(t *testing.T) {
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 
-	overlongKey := strings.Repeat("k", 65) // > 64 code points
+	overlongKey := strings.Repeat("k", 65)
 	body := `{"version":1,"metadata":{"` + overlongKey + `":"v"}}`
 
 	recorder := postAgentRequest(t, outside(router), "/v1/agents/"+agentID, body)
@@ -1874,7 +1791,7 @@ func TestUpdateAgentRejectsTooManyToolsAfterMaterialize(t *testing.T) {
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 
-	entries := make([]string, 129) // > 128 cap
+	entries := make([]string, 129)
 	for i := range entries {
 		entries[i] = `{"type":"tetral_agent_toolset","family":"claude"}`
 	}
@@ -1889,11 +1806,6 @@ func TestUpdateAgentRejectsTooManyToolsAfterMaterialize(t *testing.T) {
 	}
 }
 
-// TestUpdateAgentRejectsInvalidPatchEvenWhenOtherwiseNoOp proves validation
-// precedes no-op detection. The patch repeats the current value of system but adds a metadata
-// pair whose key is over the 64-cp limit. ValidateGenericLimits must
-// fire before the no-op DeepEqual short-circuit; otherwise an
-// invalid-but-otherwise-equal target would silently return version 1.
 func TestUpdateAgentRejectsInvalidPatchEvenWhenOtherwiseNoOp(t *testing.T) {
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
@@ -1917,10 +1829,6 @@ func TestUpdateAgentRejectsInvalidPatchEvenWhenOtherwiseNoOp(t *testing.T) {
 	}
 }
 
-// End-to-end normalization, cross-array validation, and no-op behavior.
-
-// TestCreateAgentTetralToolsetReturnsCanonicalConfig proves the stored shorthand
-// is projected into the SDK-compatible resolved response policy.
 func TestCreateAgentTetralToolsetReturnsCanonicalConfig(t *testing.T) {
 	router := newAgentTestRouter(t)
 	body := `{"name":"shorthand","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`
@@ -1962,8 +1870,6 @@ func TestCreateAgentMCPToolsetEmptyDefaultConfigReturnsCanonicalObject(t *testin
 	}
 }
 
-// TestCreateAgentMCPToolsetExplicitAlwaysAllowReturnsAlwaysAllow —
-// explicit policy passes through unchanged.
 func TestCreateAgentMCPToolsetExplicitAlwaysAllowReturnsAlwaysAllow(t *testing.T) {
 	router := newAgentTestRouter(t)
 	body := `{"name":"mcp-explicit","model":"anthropic/claude-opus-4-8",` +
@@ -2143,8 +2049,6 @@ func TestUpdateAgentRejectsNullDefaultConfigWithoutVersionBump(t *testing.T) {
 	}
 }
 
-// TestGetAndListReturnSameNormalizedConfigAfterCreate proves read paths apply
-// the same response-only projection to the same stored canonical bytes.
 func TestGetAndListReturnSameNormalizedConfigAfterCreate(t *testing.T) {
 	router := newAgentTestRouter(t)
 	body := `{"name":"read-shape","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`
@@ -2175,8 +2079,6 @@ func TestGetAndListReturnSameNormalizedConfigAfterCreate(t *testing.T) {
 	}
 }
 
-// TestUpdateAgentShorthandReplayReturnsSameVersion proves re-sending the same
-// shorthand the first create normalized returns the existing version.
 func TestUpdateAgentShorthandReplayReturnsSameVersion(t *testing.T) {
 	router := newAgentTestRouter(t)
 	body := `{"name":"replay","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`
@@ -2188,7 +2090,6 @@ func TestUpdateAgentShorthandReplayReturnsSameVersion(t *testing.T) {
 	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
 	agentID := created["id"].(string)
 
-	// Replay: same shorthand, version 1.
 	patchBody := `{"version":1,"tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`
 	patchRec := postAgentRequest(t, router, "/v1/agents/"+agentID, patchBody)
 	if patchRec.Code != http.StatusOK {
@@ -2201,8 +2102,6 @@ func TestUpdateAgentShorthandReplayReturnsSameVersion(t *testing.T) {
 	}
 }
 
-// TestCreateAgentRejectsCrossArrayMissingReference — cross-array reject
-// surfaces as 400 invalid_request_error and creates no Agent.
 func TestCreateAgentRejectsCrossArrayMissingReference(t *testing.T) {
 	router := newAgentTestRouter(t)
 	body := `{"name":"xref","model":"anthropic/claude-opus-4-8","tools":[{"type":"mcp_toolset","mcp_server_name":"missing","default_config":{"permission_policy":{"type":"always_ask"}}}]}`
@@ -2219,10 +2118,6 @@ func TestCreateAgentRejectsCrossArrayMissingReference(t *testing.T) {
 	assertAgentListCount(t, router, 0)
 }
 
-// TestUpdateAgentRejectsCrossArrayMissingReference is symmetric to the
-// create-side test: an update whose materialized config trips a
-// cross-array reject must surface 400 invalid_request_error and must
-// not bump the existing version.
 func TestUpdateAgentRejectsCrossArrayMissingReference(t *testing.T) {
 	router := newAgentTestRouter(t)
 	createRec := postAgentRequest(t, router, "/v1/agents",
@@ -2295,9 +2190,6 @@ func TestUpdateAgentToolFormatErrorWinsOverCrossArray(t *testing.T) {
 
 func TestCreateAgentToolFormatErrorWinsOverCrossArray(t *testing.T) {
 	router := newAgentTestRouter(t)
-	// Body has TWO problems:
-	//   1. Tool format: tools[0] has an unsupported nested key
-	//   2. Cross-array: tools[1] mcp_toolset references a missing server
 	body := `{"name":"order","model":"anthropic/claude-opus-4-8",` +
 		`"tools":[{"type":"tetral_agent_toolset","family":"claude","default_config":null},` +
 		`{"type":"mcp_toolset","mcp_server_name":"missing","default_config":{"permission_policy":{"type":"always_ask"}}}]}`

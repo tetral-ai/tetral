@@ -203,10 +203,6 @@ func TestWriteErrorIncludesRequestID(t *testing.T) {
 	}
 }
 
-// TestWriteErrorRequestTooLarge proves the centralized envelope maps the
-// typed RequestTooLargeError to HTTP 413 with error.type =
-// "request_too_large". It must go through writeError / classifyError so
-// request_id is preserved and the JSON envelope shape stays stable.
 func TestWriteErrorRequestTooLarge(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/", nil)

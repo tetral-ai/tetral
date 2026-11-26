@@ -119,9 +119,6 @@ func (h *SessionEventHandler) decodeStrictSessionEventBody(w http.ResponseWriter
 	return sessionevent.DecodeAppendRequestWithLimits(body, h.limits)
 }
 
-// sessionEventIdempotencyKey validates the optional Idempotency-Key header.
-// An absent header is passed on as sessionevent.NoIdempotencyKey: admission
-// then reads and writes no idempotency receipt.
 func sessionEventIdempotencyKey(rawValues []string) (string, error) {
 	if len(rawValues) == 0 {
 		return sessionevent.NoIdempotencyKey, nil
