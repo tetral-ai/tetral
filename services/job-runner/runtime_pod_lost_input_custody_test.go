@@ -29,8 +29,6 @@ func TestPostgreSQLRuntimePodLossPreservesActiveQueueCustody(t *testing.T) {
 		{name: "accepted leased", inputKind: "messages", inboxStatus: "accepted", leaseJob: true, wantInboxStatus: "queued", wantQueueStatus: queue.StatusPending, wantHandedOff: 1},
 		{name: "delivering leased", inputKind: "messages", inboxStatus: "delivering", leaseJob: true, wantInboxStatus: "queued", wantQueueStatus: queue.StatusLeased, wantHandedOff: 1},
 		{name: "delivering pending", inputKind: "messages", inboxStatus: "delivering", wantInboxStatus: "queued", wantQueueStatus: queue.StatusPending, wantHandedOff: 1},
-		// A delivering interrupt is handed back with its job: the direct lease
-		// and its provenance are cleared together.
 		{name: "delivering interrupt leased", inputKind: "interrupt_control", inboxStatus: "delivering", leaseJob: true, wantInboxStatus: "queued", wantQueueStatus: queue.StatusPending, wantHandedOff: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -76,7 +74,6 @@ func TestPostgreSQLRuntimePodLossPreservesActiveQueueCustody(t *testing.T) {
 			}
 			var leasedRuntimeJob RuntimeJob
 			if test.leaseJob {
-				// Use the Runner's direct lease, including its provenance.
 				result, err := leaseJobRunnerJobsUntilLeased(context.Background(), queueStore, queue.LeaseJobRunnerJobsRequest{
 					LeaseOwner: "bridge-active-custody", MaxJobs: 1, LeaseDuration: time.Minute,
 				})

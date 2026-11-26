@@ -1,6 +1,3 @@
-// The Job Runner's Runtime delivery on a real PostgreSQL, with the Queue
-// service's server in the same process, called directly, and stand-ins for
-// the Runtime and the Job Runner's other peers.
 package jobrunner
 
 import (
@@ -263,7 +260,6 @@ func TestRuntimeRecoveryFinalExhaustionTerminatesSessionAndPendingRecovery(t *te
 			t.Fatalf("enqueue recovery Queue job: %v", err)
 		}
 	}
-	// The Runner's direct lease: termination must also clear its provenance.
 	directLease, err := leaseJobRunnerJobsUntilLeased(context.Background(), queueStore, queue.LeaseJobRunnerJobsRequest{
 		LeaseOwner: "final-owner", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
@@ -309,14 +305,7 @@ func TestRuntimeRecoveryFinalExhaustionTerminatesSessionAndPendingRecovery(t *te
 	}
 }
 
-// A recovery the Runtime rejects as not retryable ends its Session at that
-// attempt: a dead-lettered job alone would leave the Session running with
-// nothing to tell the developer why. A retryable rejection before the last
-// attempt leaves the Session and the Thread as the attempt found them, keeps
-// the binding and the running Runtime status the attempt made, and returns
-// the job to the Queue for its next attempt.
 func TestPostgreSQLJobRunnerRecoveryRejectionBeforeTheLastAttempt(t *testing.T) {
-	// The Runtime stand-in answers a failed context load with the row's flag.
 	for _, testCase := range []struct {
 		name      string
 		retryable bool
@@ -411,8 +400,6 @@ func testRecoveryRejectionBeforeTheLastAttempt(t *testing.T, retryable bool, wan
 	}
 }
 
-// A final recovery attempt whose Session terminated while it held the
-// Runner's direct lease cancels that lease, clearing its provenance with it.
 func TestRuntimeRecoveryFinalAttemptAfterSessionTerminationCancelsItsDirectLease(t *testing.T) {
 	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
@@ -482,7 +469,6 @@ func TestRuntimeRecoveryChildEndSettlesLeaseAndRecomputesResidency(t *testing.T)
 		{name: "no remaining work arms cleanup", wantRuntimeStatus: "idle", wantCleanup: true},
 		{name: "a waiting main thread keeps its wait", mainWaits: true, wantRuntimeStatus: "idle", wantCleanup: true},
 		{name: "no binding", noBinding: true, wantRuntimeStatus: "idle", wantCleanup: true},
-		// The Runtime rejects the recovery as not retryable while attempts remain.
 		{name: "a context load refused for good before the last attempt", refusedForGood: true, wantRuntimeStatus: "idle", wantCleanup: true},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -509,7 +495,6 @@ func TestRuntimeRecoveryChildEndSettlesLeaseAndRecomputesResidency(t *testing.T)
 			seedBridgeAPIEvent(t, admin, "default", sessionID, childThreadID, sourceID, 2, "session.thread_status_rescheduled", `{}`)
 			sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, bindingID, 1)
 			if testCase.noBinding {
-				// A pod loss removed the binding and no recovery attempt placed the Session again.
 				if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_status SET binding_id=NULL, binding_generation=NULL
 					WHERE workspace_id='default' AND session_id=$1`, sessionID); err != nil {
 					t.Fatalf("seed unbound runtime status: %v", err)
@@ -808,8 +793,6 @@ func TestPostgreSQLRuntimeDeliveryStoreMarksInboxAcceptedAfterRuntimeAccepts(t *
 	}
 }
 
-// A store without a target resolver has no process-unaware fallback: it never
-// reads a binding directly to deliver to it or to decide cleanup.
 func TestPostgreSQLRuntimeDeliveryStoreWithoutResolverFailsClosed(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
@@ -1395,12 +1378,6 @@ func TestPostgreSQLRuntimeDeliveryStoreConvertsOversizedInputToBoundedLoopReject
 	}
 }
 
-// machineMessageFixture holds one idle Session with a cloud computer, writes
-// its machine messages as the api role, and runs Job Runner's processing, as
-// the job_runner role, of runtime_input jobs leased from the real Queue.
-// Its resolver can place the Session on one accepting Runtime, so a message
-// that wrongly started a run would create a binding; a recording sender
-// stands in for that Runtime.
 type machineMessageFixture struct {
 	t          *testing.T
 	ctx        context.Context
@@ -1442,8 +1419,6 @@ func newMachineMessageFixture(t *testing.T, sessionID string) *machineMessageFix
 	f.workloads = storagetest.OpenWorkloadDB(t, admin, "job_runner")
 	f.api = dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
 	runner := dbconnect.NewClientForTesting(f.workloads.DB)
-	// A failed delivery backs off a full minute, so each test decides when the
-	// retry runs.
 	f.queue = queue.NewPostgreSQLStoreWithRetryPolicy(runner, queue.RetryPolicy{BaseDelay: time.Minute, MaxDelay: time.Minute,
 		RandomInt64: func(bound int64) int64 { return bound - 1 }})
 	f.store = NewPostgreSQLRuntimeDeliveryStore(runner, 9090, KubernetesRuntimeTargetResolver{
@@ -1472,7 +1447,6 @@ func (f *machineMessageFixture) exec(query string, args ...any) {
 	}
 }
 
-// bind binds the Session to the fixture's Runtime as a placement would.
 func (f *machineMessageFixture) bind(bindingID string) runtimecontrol.Binding {
 	f.t.Helper()
 	f.exec(`INSERT INTO session_runtime_bindings (workspace_id,session_id,binding_id,binding_generation,agent_runtime_namespace,
@@ -1484,8 +1458,6 @@ func (f *machineMessageFixture) bind(bindingID string) runtimecontrol.Binding {
 		PodUID: f.candidate.PodUID, PodIP: f.candidate.PodIP, RuntimeProcessID: "process_" + f.candidate.PodUID}
 }
 
-// write calls WriteMachineMessageTx for the seeded computer in an api
-// transaction that commits or rolls back.
 func (f *machineMessageFixture) write(change string, commit bool) {
 	f.t.Helper()
 	f.clock = f.clock.Add(time.Second)
@@ -1504,8 +1476,6 @@ func (f *machineMessageFixture) write(change string, commit bool) {
 	}
 }
 
-// deliverNext leases the next runtime_input job and runs Job Runner's
-// processing of it; it reports false when the Queue has none to lease.
 func (f *machineMessageFixture) deliverNext() bool {
 	f.t.Helper()
 	leased, err := leaseJobRunnerJobOrNone(f.ctx, f.queue, queue.LeaseJobRunnerJobsRequest{
@@ -1522,9 +1492,6 @@ func (f *machineMessageFixture) deliverNext() bool {
 	return true
 }
 
-// cleanUpIdle makes the Session idle with its cleanup due, then runs the idle
-// cleanup job as Job Runner does, with the Runtime pod gone or accepting the
-// cleanup, and requires the binding deleted.
 func (f *machineMessageFixture) cleanUpIdle(podGone bool) {
 	f.t.Helper()
 	seedBridgeAPIEvent(f.t, f.admin, "default", f.sessionID, f.mainID, "sevt_idle_"+f.sessionID, f.nextSequence(), "session.status_idle", `{"type":"session.status_idle"}`)
@@ -1554,9 +1521,6 @@ func (f *machineMessageFixture) cleanUpIdle(podGone bool) {
 	}
 }
 
-// placeUserMessage prepares a user message of the main thread as Job Runner
-// does, which places the Session on the fixture's candidate Runtime, and
-// returns the new binding's ID.
 func (f *machineMessageFixture) placeUserMessage(name string) string {
 	f.t.Helper()
 	sequence := f.nextSequence()
@@ -1574,7 +1538,6 @@ func (f *machineMessageFixture) placeUserMessage(name string) string {
 	return plan.AttemptedBinding.BindingID
 }
 
-// nextSequence returns the main thread's next event sequence.
 func (f *machineMessageFixture) nextSequence() int64 {
 	f.t.Helper()
 	var sequence int64
@@ -1600,8 +1563,6 @@ type machineMessageState struct {
 	ActiveJobs, AckedJobs       int
 }
 
-// messages returns the Session's machine messages in writing order with their
-// inbox row and jobs; no observation may find one parked.
 func (f *machineMessageFixture) messages() []machineMessageState {
 	f.t.Helper()
 	rows, err := f.admin.QueryContext(f.ctx, `SELECT m.runtime_input_id, m.change, m.payload_json, i.status, i.binding_id IS NOT NULL,
@@ -1638,8 +1599,6 @@ func (f *machineMessageFixture) messages() []machineMessageState {
 	return states
 }
 
-// sessionFacts reads the Session's status, its bindings and its
-// session.status_running events.
 func (f *machineMessageFixture) sessionFacts() (string, int, int) {
 	f.t.Helper()
 	var status string
@@ -1669,8 +1628,6 @@ func (f *machineMessageFixture) nonStartingRequests() []*agentruntimev1.AcceptNo
 	return requests
 }
 
-// Added messages of a Session no Runtime holds are accepted with no binding:
-// no Runtime is placed and no run starts.
 func TestAddedMessageWithNoRuntimeNeverStartsARun(t *testing.T) {
 	f := newMachineMessageFixture(t, "sesn_mmsg_add")
 	f.write(computer.ChangeAdded, true)
@@ -1689,8 +1646,6 @@ func TestAddedMessageWithNoRuntimeNeverStartsARun(t *testing.T) {
 	}
 }
 
-// A message for a Session that a Runtime holds reaches that Runtime once with
-// the stored payload, and its row ends accepted under the binding.
 func TestMachineMessageReachesTheRuntimeHoldingTheSession(t *testing.T) {
 	f := newMachineMessageFixture(t, "sesn_mmsg_bound")
 	binding := f.bind("bind_mmsg_bound")
@@ -1710,9 +1665,6 @@ func TestMachineMessageReachesTheRuntimeHoldingTheSession(t *testing.T) {
 	}
 }
 
-// A replaced message with no Runtime stays queued with no job; the binding
-// transaction of the next placement enqueues it, and it reaches that Runtime
-// once.
 func TestReplacedMessageWaitsForTheNextRuntime(t *testing.T) {
 	f := newMachineMessageFixture(t, "sesn_mmsg_replaced")
 	f.write(computer.ChangeAdded, true)
@@ -1751,9 +1703,6 @@ func TestReplacedMessageWaitsForTheNextRuntime(t *testing.T) {
 
 }
 
-// Pod loss returns accepted messages to queued with a job each; with no new
-// binding the added one is accepted with no binding and the replaced one
-// waits queued.
 func TestPodLossHandsBackAcceptedMessages(t *testing.T) {
 	f := newMachineMessageFixture(t, "sesn_mmsg_pod_loss")
 	f.bind("bind_mmsg_pod_loss")
@@ -1791,11 +1740,6 @@ func TestPodLossHandsBackAcceptedMessages(t *testing.T) {
 	}
 }
 
-// A pod loss while a machine message is delivering hands the message back
-// with its job. Prepared again with no binding, the job leaves an added
-// message accepted and a replaced one queued, both with no binding. When
-// another input's preparation repairs the loss and places a new Runtime
-// first, the job delivers the message once, to that Runtime.
 func TestPodLossDuringDeliveryHandsBackTheDeliveringMessage(t *testing.T) {
 	for _, tc := range []struct {
 		name, session, change, want string
@@ -1848,12 +1792,6 @@ func TestPodLossDuringDeliveryHandsBackTheDeliveringMessage(t *testing.T) {
 	}
 }
 
-// Idle cleanup hands the binding's messages back before it deletes the
-// binding. A delivering one returns to queued with its job, which delivers it
-// once to the Runtime that holds the Session next, both when the Runtime pod is
-// gone and when the Runtime accepts the cleanup. An accepted one returns to
-// queued with a new job when the pod is gone; a cleanup the Runtime accepts is
-// its own release and leaves an accepted one as it is.
 func TestIdleCleanupHandsBackMachineMessages(t *testing.T) {
 	for _, tc := range []struct {
 		name, session        string
@@ -1917,9 +1855,6 @@ func TestIdleCleanupHandsBackMachineMessages(t *testing.T) {
 	}
 }
 
-// Agent mail stays accepted after its delivery. An idle cleanup the Runtime
-// accepts leaves it so: the Session is released and nothing is delivered
-// again.
 func TestIdleCleanupTheRuntimeAcceptsLeavesDeliveredAgentMail(t *testing.T) {
 	f := newMachineMessageFixture(t, "sesn_cleanup_delivered_mail")
 	f.bind("bind_cleanup_delivered_mail")
@@ -1961,9 +1896,6 @@ func TestIdleCleanupTheRuntimeAcceptsLeavesDeliveredAgentMail(t *testing.T) {
 	}
 }
 
-// A user message the Runtime accepted behind a run and an interrupt then
-// dropped is cancelled in the interrupt's commit, so a pod loss does not hand
-// it back and it is never delivered again.
 func TestPodLossNeverHandsBackAnInterruptedMessage(t *testing.T) {
 	f := newMachineMessageFixture(t, "sesn_interrupted_pod_loss")
 	binding := f.bind("bind_interrupted_pod_loss")
@@ -1971,7 +1903,6 @@ func TestPodLossNeverHandsBackAnInterruptedMessage(t *testing.T) {
 	seedBridgeAPIEvent(t, f.admin, "default", f.sessionID, f.mainID, message, f.nextSequence(), "user.message", `{"content":[{"type":"text","text":"follow-up"}]}`)
 	sessionfixture.SeedBridgeAPIRuntimeInbox(t, f.admin, "default", f.sessionID, f.mainID, "rin_m2", "messages", `["`+message+`"]`, "accepted", binding.BindingID, binding.PodUID, 1, 1)
 	seedBridgeAPIEvent(t, f.admin, "default", f.sessionID, f.mainID, interrupt, f.nextSequence(), "user.interrupt", `{}`)
-	// The interrupt's commit, as Bridge runs it after the Runtime dropped the message.
 	if err := dbconnect.NewClientForTesting(f.workloads.DB).WithWorkspaceTx(f.ctx, "default", "test.interrupt_commit", func(tx *dbconnect.Tx) error {
 		_, err := runtimecontrol.CancelInterruptedAcceptedInputsTx(f.ctx, tx, "default", f.sessionID, f.mainID, interrupt, time.Now().UTC())
 		return err
@@ -2004,9 +1935,6 @@ func TestPodLossNeverHandsBackAnInterruptedMessage(t *testing.T) {
 	}
 }
 
-// WriteMachineMessageTx writes the message and its input in its caller's
-// transaction: one row and one job with the computer's Runtime row after a
-// commit, nothing after a rollback.
 func TestMachineMessageFollowsItsTransaction(t *testing.T) {
 	for _, change := range []string{computer.ChangeRemoved, computer.ChangeReplaced} {
 		t.Run(change, func(t *testing.T) {
@@ -2042,9 +1970,6 @@ func TestMachineMessageFollowsItsTransaction(t *testing.T) {
 	}
 }
 
-// Releasing a binding leaves a notice the Runtime accepted, and a notice the
-// Runtime handed back with its job, as they are, and hands back one still
-// being delivered with its job: the Runtime's own hand-back owns these inputs.
 func TestBindingReleaseLeavesAcceptedMessages(t *testing.T) {
 	f := newMachineMessageFixture(t, "sesn_mmsg_release")
 	binding := f.bind("bind_mmsg_release")

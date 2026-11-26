@@ -89,9 +89,6 @@ type RuntimeDeliveryFinalizationStore interface {
 	ReplayRuntimeDeliveryFinalization(context.Context, RuntimeJob) (RuntimeDeliveryResult, bool, error)
 }
 
-// MalformedRuntimeInputLease carries only Queue-owned lease identity. Payload
-// fields are intentionally absent: durable Queue keys and the canonical Inbox
-// relation select any business owner.
 type MalformedRuntimeInputLease struct {
 	WorkspaceID  string
 	JobID        string
@@ -196,7 +193,6 @@ func (p RuntimeCommandPlan) send(ctx context.Context, sender RuntimeCommandSende
 		response, err := sender.AcceptNonStartingInput(ctx, p.Target, p.AcceptNonStarting)
 		return runtimeResultFromAcceptNonStartingInput(response), err
 	case p.Interrupt != nil:
-		// The command client applies the Interrupt attempt deadline from its method policy.
 		response, err := sender.Interrupt(ctx, p.Target, p.Interrupt)
 		return runtimeResultFromInterrupt(response), err
 	case p.ToolConfirmation != nil:
@@ -659,8 +655,6 @@ func (d RuntimePodDirectDeliverer) DeliverRuntimeJob(ctx context.Context, job Ru
 	return result, nil
 }
 
-// RuntimeInputDeliveryAuthority is the final exact-lease fence immediately
-// before an agent-mail command crosses the Runtime transport boundary.
 func (s *PostgreSQLRuntimeDeliveryStore) RuntimeInputDeliveryAuthority(ctx context.Context, job RuntimeJob) (RuntimeInputDeliveryAuthority, error) {
 	if s == nil || s.Client == nil {
 		return RuntimeInputDeliveryAuthority{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
@@ -721,13 +715,6 @@ func (d RuntimePodDirectDeliverer) prepareRuntimeInputRejection(ctx context.Cont
 	return d.Store.PrepareRuntimeInputRejection(ctx, job, result)
 }
 
-// runtimeDeliveryResultFromSendError separates two RESOURCE_EXHAUSTED-shaped
-// conditions that must never be conflated. A client's OWN send-cap rejection,
-// detected LOCALLY before transmission (runtimeCommandPayloadTooLargeError, the
-// transport fuse), is a deterministic per-input terminal: it dead-letters under a
-// distinct error kind and is NEVER the retryable transport arm. Only a REMOTE
-// RESOURCE_EXHAUSTED — the pod reporting itself at capacity — stays retryable
-// (returned as a bare error below alongside DeadlineExceeded/Unavailable).
 func runtimeDeliveryResultFromSendError(err error) (RuntimeDeliveryResult, error) {
 	var tooLarge *runtimeCommandPayloadTooLargeError
 	if errors.As(err, &tooLarge) {
@@ -768,12 +755,6 @@ type PostgreSQLRuntimeDeliveryStore struct {
 	Clock               func() time.Time
 }
 
-// NewPostgreSQLRuntimeDeliveryStore builds a delivery store around the given
-// target resolver. Every delivery, cleanup and loss decision goes through that
-// resolver's process-aware classifier; a store without one fails closed with
-// runtime_visibility_unavailable instead of reading the binding directly.
-// Production Job Runner assembly uses NewJobRunnerRuntimeDeliveryStore so every
-// delivery dependency is installed.
 func NewPostgreSQLRuntimeDeliveryStore(client *dbconnect.Client, runtimeGRPCPort int, resolver RuntimeTargetResolver) *PostgreSQLRuntimeDeliveryStore {
 	return &PostgreSQLRuntimeDeliveryStore{
 		Client:          client,
@@ -783,8 +764,6 @@ func NewPostgreSQLRuntimeDeliveryStore(client *dbconnect.Client, runtimeGRPCPort
 	}
 }
 
-// NewJobRunnerRuntimeDeliveryStore assembles the complete production delivery
-// store.
 func NewJobRunnerRuntimeDeliveryStore(
 	client *dbconnect.Client,
 	logger *slog.Logger,
@@ -798,8 +777,6 @@ func NewJobRunnerRuntimeDeliveryStore(
 	return store
 }
 
-// RunnerDependencies are what the Job Runner command has opened when it
-// builds its runner.
 type RunnerDependencies struct {
 	Database        *dbconnect.Client
 	Logger          *slog.Logger
@@ -812,8 +789,6 @@ type RunnerDependencies struct {
 	RepairSignal    *RuntimePodLossRepairSignal
 }
 
-// NewRunner builds the runner of the Job Runner command, and the delivery
-// store its deliveries and its loss repair go through.
 func NewRunner(dependencies RunnerDependencies) (*JobRunner, *PostgreSQLRuntimeDeliveryStore) {
 	store := NewJobRunnerRuntimeDeliveryStore(dependencies.Database, dependencies.Logger, dependencies.Config, dependencies.BindingSnapshot)
 	resolver := store.TargetResolver.(KubernetesRuntimeTargetResolver)
@@ -828,8 +803,6 @@ func NewRunner(dependencies RunnerDependencies) (*JobRunner, *PostgreSQLRuntimeD
 	}, store
 }
 
-// errRuntimeVisibilityUnavailable is returned when a store has no target
-// resolver; there is no process-unaware fallback.
 var errRuntimeVisibilityUnavailable = runtimecontrol.PreparationError{Kind: "runtime_visibility_unavailable", Message: "process-aware Runtime target resolution is unavailable", Retryable: true}
 
 const maxRuntimePreparationReentries = 2
@@ -841,9 +814,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) PrepareRuntimeCommand(ctx context.Conte
 	return plan, err
 }
 
-// Preparation can legitimately repair one lost binding before retrying the
-// same durable job. Bound those state-driven re-entries explicitly so a broken
-// repair cannot recurse forever.
 func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Context, job RuntimeJob, reentries int) (RuntimeCommandPlan, error) {
 	if s == nil || s.Client == nil {
 		return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
@@ -892,9 +862,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 			return nil
 		}
 		if job.Kind == queue.KindRuntimeInput {
-			// Runtime input preparation and lifecycle admission share the Session
-			// mutation lock before either path locks Inbox custody. This preserves
-			// one lock order when a leased notification races child close.
 			if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, job.WorkspaceID, job.SessionID); err != nil {
 				return err
 			}
@@ -920,10 +887,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 			}
 			job = effectiveJob
 		}
-		// A reclaimed lease for an input already accepted by the exact current
-		// binding is settlement work, not a new delivery attempt. Check the
-		// durable identity before readiness and target-availability gates so
-		// transient control-plane observations cannot exhaust accepted custody.
 		if job.Kind == queue.KindRuntimeInput {
 			settled, err := settleCurrentBindingAcceptedRuntimeInputTx(ctx, tx, job, now)
 			if err != nil {
@@ -1057,14 +1020,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 	return plan, nil
 }
 
-// prepareNonStartingInputTx prepares an input that never starts a run and
-// never places a Runtime for it. Its payload is the stored machine message,
-// or the drive sync report as runtimecontrol.DriveSyncPayloadTx gives it.
-// With no binding, an added or removed machine message is accepted unbound,
-// since the next load reads the computer rows, and every other such input is
-// queued unbound until a binding transaction enqueues it again; either way
-// the job completes. A row still delivering when no binding remains is
-// treated the same way. With a binding, it claims delivery to that Runtime.
 func (s *PostgreSQLRuntimeDeliveryStore) prepareNonStartingInputTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, port int, now time.Time) (RuntimeCommandPlan, error) {
 	var change, payloadJSON string
 	switch job.InputKind {
@@ -1129,10 +1084,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareNonStartingInputTx(ctx context.C
 	}, nil
 }
 
-// enqueueQueuedNonStartingInputsTx gives each queued input of a kind that
-// never starts a run and has no active job a runtime_input job, in creation
-// order, in the transaction that binds the Session to a Runtime: such an input
-// is delivered only to a Runtime that already holds the Session.
 func enqueueQueuedNonStartingInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {
 	rows, err := tx.Query(ctx, `SELECT inbox.session_thread_id, inbox.runtime_input_id, inbox.input_kind, inbox.event_ids_json
 		  FROM session_runtime_inbox inbox
@@ -1173,11 +1124,6 @@ func enqueueQueuedNonStartingInputsTx(ctx context.Context, tx *dbconnect.Tx, wor
 	return nil
 }
 
-// InterruptDeliveryAuthority is the final pre-send fence for an
-// interrupt command. Preparation performs the same check before any binding or
-// Inbox work; this second transaction prevents a lease lost after planning
-// from reaching Runtime. Runtime's echoed capability and Bridge closeout
-// validation remain the final fence for a command already in transport.
 func (s *PostgreSQLRuntimeDeliveryStore) InterruptDeliveryAuthority(ctx context.Context, job RuntimeJob) (RuntimeInterruptDeliveryAuthority, error) {
 	if s == nil || s.Client == nil {
 		return RuntimeInterruptDeliveryAuthority{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
@@ -1245,9 +1191,6 @@ func interruptDeliveryAuthorityTx(ctx context.Context, tx *dbconnect.Tx, job Run
 	return RuntimeInterruptDeliveryAuthority{Active: true}, nil
 }
 
-// An idle, unbound thread has no Runtime work to interrupt. Settle its input
-// under the existing Session/lease authority instead of placing an empty Runtime.
-// A thread waiting for approval still needs ordinary interrupt closeout.
 func settleUnboundIdleInterruptTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (bool, error) {
 	var idleUnbound bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (
@@ -1450,8 +1393,6 @@ func boundedRuntimeRejectionReason(result RuntimeDeliveryResult) (string, bool) 
 	}
 }
 
-// FinalizeRuntimeDelivery turns an exhausted runtime-input delivery into its
-// durable terminal result before the Queue job is closed.
 func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Context, job RuntimeJob, result RuntimeDeliveryResult) (RuntimeDeliveryResult, error) {
 	if s == nil || s.Client == nil {
 		return RuntimeDeliveryResult{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
@@ -1633,9 +1574,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Con
 	return finalized, nil
 }
 
-// finalizeRuntimeRecoveryDelivery ends the recovered Thread when its recovery
-// can no longer succeed: at the last attempt's rejection, or at any attempt's
-// rejection that is not retryable.
 func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeRecoveryDelivery(
 	ctx context.Context,
 	job RuntimeJob,
@@ -1924,10 +1862,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) ReplayRuntimeDeliveryFinalization(ctx c
 			if job.JobID == "" || job.LeaseToken == "" || job.PartitionKey == "" || job.DedupeKey == "" || job.SequenceTo <= 0 {
 				return runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "interrupt delivery replay identity is incomplete", Retryable: false}
 			}
-			// Replay is the first production step for every interrupt lease. Fence
-			// pending messages only after locking the Session and exact live Queue
-			// identity; a reclaimed worker returns an authority-loss no-op before either
-			// Queue followers or Session receipt facts can change.
 			if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, job.WorkspaceID, job.SessionID); err != nil {
 				return err
 			}
@@ -1993,11 +1927,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) ReplaceMalformedRuntimeInputCustody(ctx
 	})
 }
 
-// FinalizeMalformedRuntimeInputCustody derives business custody exclusively
-// from the live Queue row's canonical keys and the unique Inbox relation. An
-// interrupt uses the existing Session-wide terminal owner in the same
-// transaction as the exact Queue lease; other input kinds retain the Queue
-// store's existing kind-specific replacement/dead-letter policy.
 func (s *PostgreSQLRuntimeDeliveryStore) FinalizeMalformedRuntimeInputCustody(
 	ctx context.Context,
 	lease MalformedRuntimeInputLease,
@@ -2166,8 +2095,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeMalformedRuntimeInputCustody(
 	return outcome, err
 }
 
-// The Session lock must precede this exact binding/process fence. The shared
-// process row remains locked through the acknowledgement/finalization commit.
 func lockRuntimeAttemptProcessTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, attempt RuntimeAttemptedBinding) error {
 	binding, found, err := runtimecontrol.ReadOptionalRuntimeBindingForDeliveryTx(ctx, tx, job.WorkspaceID, job.SessionID)
 	if err != nil {
@@ -2341,10 +2268,6 @@ func replayAgentMailDeliveryFinalizationTx(ctx context.Context, tx *dbconnect.Tx
 	}
 }
 
-// A dead-lettered Inbox is the durable agent-mail finalization receipt. Replay
-// either observes the exact Queue row already terminal or settles its exact
-// current lease in this same transaction. A reclaimed token has no authority
-// to change either owner.
 func settleDeadLetteredAgentMailQueueTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -2535,7 +2458,6 @@ func replayTaskNotificationDeliveryFinalizationTx(ctx context.Context, tx *dbcon
 	case "committed", "cancelled":
 		return RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate}, true, nil
 	case "parked":
-		// Deferral owns parked custody; a stale Queue lease cannot terminalize it.
 		return RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate}, true, nil
 	case "queued", "delivering", "accepted":
 	default:
@@ -2566,8 +2488,6 @@ func replayTaskNotificationDeliveryFinalizationTx(ctx context.Context, tx *dbcon
 	return RuntimeDeliveryResult{}, false, nil
 }
 
-// agentMailRecipientTerminalTx reports the mail stale: once the recipient session or thread
-// is terminal the delivery is no longer current and settles accepted without a wake.
 func agentMailRecipientTerminalTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (bool, error) {
 	var sessionStatus string
 	var lifecycleState string
@@ -3033,8 +2953,6 @@ func effectiveRuntimeInputJobTx(ctx context.Context, tx *dbconnect.Tx, job Runti
 }
 
 func runtimeSessionConfigCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, string, error) {
-	// Queue intents carry references only. Rebuild from the locked durable
-	// session/config rows with the same policy serializer used by cold bootstrap.
 	var configGeneration int64
 	var approvalMode string
 	var installedToolsJSON string
@@ -3374,10 +3292,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareTaskNotificationCommandTx(ctx co
 		}, nil
 }
 
-// settleCurrentBindingAcceptedRuntimeInputTx consumes a reclaimed Queue lease
-// without invoking Runtime again when the durable current binding already owns
-// the accepted input. It deliberately does not consult Kubernetes availability:
-// only the separate proven-loss transaction may transfer this custody.
 func settleCurrentBindingAcceptedRuntimeInputTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -3424,10 +3338,6 @@ func settleCurrentBindingAcceptedRuntimeInputTx(
 	return true, nil
 }
 
-// deferLeasedTaskNotificationTx transfers ownership of a leased notification
-// from Queue to the dormant Runtime Inbox record. The caller holds the Session
-// mutation lock, so the close fence and inbox transition share one winner with
-// notification commit and resume.
 func deferLeasedTaskNotificationTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (bool, error) {
 	binding, err := runtimecontrol.ReadRuntimeBindingForDeliveryTx(ctx, tx, job.WorkspaceID, job.SessionID)
 	if err != nil {
@@ -3480,10 +3390,6 @@ func runtimeScopeFromAttempt(job RuntimeJob, attempt RuntimeAttemptedBinding) *b
 	}
 }
 
-// logRuntimePlacement writes the one runtime_placement record of an attempt.
-// Each probed candidate, at most four (two per round, two rounds), is the
-// scalar field set runtime.placement.candidate.<n>.*, n counting from 1 in
-// probe order.
 func (s *PostgreSQLRuntimeDeliveryStore) logRuntimePlacement(ctx context.Context, job RuntimeJob, plan RuntimeCommandPlan, err error, started time.Time) {
 	if s == nil || s.Logger == nil {
 		return
@@ -3560,7 +3466,6 @@ type runtimeBindingLostError struct {
 
 func (e runtimeBindingLostError) Error() string { return "runtime binding target is gone" }
 
-// ResolveRuntimeTarget shares the process-aware classifier with repair discovery and cleanup.
 func (r KubernetesRuntimeTargetResolver) ResolveRuntimeTarget(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (runtimecontrol.Binding, error) {
 	if r.Snapshot == nil {
 		return runtimecontrol.Binding{}, runtimecontrol.PreparationError{Kind: "runtime_visibility_unavailable", Message: "runtime visibility snapshot is unavailable", Retryable: true}
@@ -3749,22 +3654,6 @@ func allRuntimeInputEventsProcessedTx(ctx context.Context, tx *dbconnect.Tx, job
 	return total == len(job.EventIDs) && processed == len(job.EventIDs), nil
 }
 
-// claimRuntimeInboxDeliveryTx binds producer-created Inbox custody to the
-// selected Runtime. session_runtime_inbox is never reconstructed from a Queue
-// payload; LoadContext also never projects it into context.
-//
-//	status         meaning                                writer
-//	queued         source fact and Queue custody committed  input producer
-//	delivering     existing custody bound before send       this claim
-//	accepted       execution custody durably witnessed       MarkRuntimeInputAccepted
-//	committed      inputs durably committed                 CommitInputs, the
-//	                                                         task_notification commit
-//	                                                         (CommitTaskNotificationResult)
-//	cancelled      superseded / retracted                   interrupt fence
-//	dead_lettered  invariant/exhaustion terminal            finalization
-//
-// An accepted row stays owned without an active Queue job; only exact
-// binding-loss reconciliation may hand it back to Queue custody.
 func claimRuntimeInboxDeliveryTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, binding runtimecontrol.Binding, now time.Time) error {
 	eventIDs := job.EventIDs
 	if eventIDs == nil {
@@ -3856,8 +3745,6 @@ func NewRuntimePodCommandClient(tokenSource internalgrpcauth.TokenSource, dialOp
 	return &RuntimePodCommandClient{TokenSource: tokenSource, DialOptions: append([]grpc.DialOption(nil), dialOptions...)}
 }
 
-// Close is called after all command users join; a closed owner cannot create
-// another connection. Channels retain native TLS generation reload behavior.
 func (c *RuntimePodCommandClient) Close() error {
 	if c == nil {
 		return nil
@@ -3880,9 +3767,6 @@ func (c *RuntimePodCommandClient) Close() error {
 	return errors.Join(failures...)
 }
 
-// RetireChannels withdraws the old trust generation from future admission.
-// Admitted RPCs retain their own deadlines and are never replayed or interrupted
-// solely because trust changed. Their final release closes the retired channel.
 func (c *RuntimePodCommandClient) RetireChannels() {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
