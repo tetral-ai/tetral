@@ -390,12 +390,6 @@ type HeartbeatResult struct {
 	LeasedUntil time.Time
 }
 
-type ActiveLeaseRequest struct {
-	WorkspaceID workspace.ID
-	JobID       string
-	LeaseToken  string
-}
-
 // ExactLeaseRequest is the complete durable identity of one leased Queue job.
 // Business transactions use it after acquiring their owning locks so a stale
 // worker cannot act through a reclaimed row that happens to retain the same
@@ -1134,9 +1128,4 @@ func NonStartingRuntimeInputKinds() []string {
 func IsValidationError(err error) bool {
 	var validation *ValidationError
 	return errors.As(err, &validation)
-}
-
-func IsIntegrityError(err error) bool {
-	var integrity *IntegrityError
-	return errors.As(err, &integrity)
 }

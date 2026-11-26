@@ -222,15 +222,10 @@ func reconnect(ctx context.Context, listen func() error, onDisconnect func(error
 	}
 }
 
-// RunNotificationListener reconnects one service-owned LISTEN connection.
-// Initial connection and every reconnect broadcast a catch-up poll.
-func RunNotificationListener(ctx context.Context, listener NotificationListener, consumerClass string, wake *WakeSignal, logger *slog.Logger) error {
-	return RunNotificationListenerWithSignals(ctx, listener, consumerClass, wake, nil, logger)
-}
-
-// RunNotificationListenerWithSignals is RunNotificationListener plus extra
-// payload classes on the same connection, each mapped to its own signal.
-// Every signal also fires after the initial LISTEN and every reconnect, since
+// RunNotificationListenerWithSignals reconnects one service-owned LISTEN
+// connection for the consumer class and for extra payload classes on the same
+// connection, each mapped to its own signal. Initial connection and every
+// reconnect broadcast a catch-up poll, and every signal also fires then, since
 // a notification may have been missed while disconnected.
 func RunNotificationListenerWithSignals(ctx context.Context, listener NotificationListener, consumerClass string, wake *WakeSignal, signals map[string]func(), logger *slog.Logger) error {
 	if listener == nil || wake == nil {

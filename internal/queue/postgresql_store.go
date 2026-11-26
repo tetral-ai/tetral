@@ -837,36 +837,6 @@ func (s *PostgreSQLQueueStore) Heartbeat(ctx context.Context, request HeartbeatR
 	return heartbeat, nil
 }
 
-// AssertActiveLeaseTx locks the source Queue row after business locks and then
-// checks its expiry against a fresh database timestamp. Callers must treat a
-// false result as lost authority and roll back the surrounding transaction.
-func AssertActiveLeaseTx(ctx context.Context, tx *dbconnect.Tx, request ActiveLeaseRequest) (bool, error) {
-	if tx == nil {
-		return false, &ValidationError{Message: "queue transaction is required"}
-	}
-	if err := validateFencedRequest(request.WorkspaceID, request.JobID, request.LeaseToken); err != nil {
-		return false, err
-	}
-	var leasedUntil time.Time
-	if err := tx.QueryRow(ctx,
-		`SELECT leased_until
-		   FROM queue_jobs
-		  WHERE workspace_id = $1 AND id = $2 AND lease_token = $3 AND status = 'leased'
-		  FOR UPDATE`,
-		string(request.WorkspaceID), request.JobID, request.LeaseToken,
-	).Scan(&leasedUntil); err != nil {
-		if dbconnect.IsNoRows(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	var active bool
-	if err := tx.QueryRow(ctx, `SELECT $1::timestamptz > clock_timestamp()`, leasedUntil).Scan(&active); err != nil {
-		return false, err
-	}
-	return active, nil
-}
-
 // AssertExactLeaseTx locks and validates one complete Queue custody identity.
 // The database clock is sampled only after the row lock is acquired so a lease
 // that expires while waiting never authorizes the surrounding transaction.

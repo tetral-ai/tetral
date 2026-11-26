@@ -188,10 +188,10 @@ business state into Queue. `CancelTx` cancels only the exact pending row named
 by job id plus expected kind, partition, and dedupe key; a mismatch is an
 integrity error and a leased row is unchanged. A row already removed by bounded
 terminal retention is equivalent to an already closed transport row and is a
-benign no-op. `AssertActiveLeaseTx` locks the source job after the caller's
-business locks and verifies its token, leased status, and unexpired database
-time, so loss of Queue authority rolls back the entire business write. Neither
-is a Queue RPC.
+benign no-op. `AssertExactLeaseTx` locks the source job after the caller's
+business locks and verifies its complete identity, token, leased status, and
+unexpired database time, so loss of Queue authority rolls back the entire
+business write. Neither is a Queue RPC.
 
 Backoff is `delay = rand(0, min(cap, base * 2^(count-1)))`, where `count` is
 `attempt_count` for Retry, and `defer_count` for
@@ -351,7 +351,7 @@ credentials are never included, and polling remains the reconnect fallback.
 `internal/queue` owns the shared single-connection LISTEN machinery
 (`wakeup.go`): `RunListener` reconnects one channel with backoff, fires a
 readiness callback after the initial LISTEN and every reconnect, and passes
-raw payloads to the caller, while `RunNotificationListener` layers the Queue
+raw payloads to the caller, while `RunNotificationListenerWithSignals` layers the Queue
 wakeup protocol (channel, consumer-class filter, `WakeSignal` broadcast) on
 top. Other PostgreSQL notification protocols — currently the tool
 execution-result hints consumed by Bridge — reuse `RunListener` and the safe
