@@ -46,7 +46,7 @@ ordinary, agent-mail, and interrupt delivery. Non-Runtime rows use the
 independent `partition` delivery scope.
 `trace_context` holds the W3C `traceparent` of the producer's context when the
 row was admitted, or `NULL` when the producer had no trace; every enqueue path
-writes it, both lease methods return it as `QueueJob.trace_context`, and the
+writes it, the lease returns it as `QueueJob.trace_context`, and the
 consumer continues that trace while it works the job.
 Payloads are references only — the admission whitelist (below) rejects any job
 that would persist user content, resource bytes, model config, or credentials.
@@ -492,7 +492,7 @@ the next holder re-leases under a new token.
 
 | Suite (file) | Proves |
 |---|---|
-| `internal/queue/queue_test.go` | admission validation: per-kind canonical shape, references-only payload bounds, event-reference limits |
+| `internal/queue/queue_test.go` | admission validation: per-kind canonical shape, references-only payload bounds, event-reference limits, lease batch-capacity arithmetic |
 | `internal/queue/postgresql_store_test.go` | the store's durable behavior against PostgreSQL: the producer's trace context written at enqueue and returned by the direct lease with one wait sample per lease, Thread/Session lease compatibility, same-Thread interrupt precedence, partition exclusion, ack/retry/defer/dead-letter fencing, both cancellation boundaries, empty-counter cleanup, backoff full-jitter, unset-`max_attempts` projection, cross-workspace maintenance, metrics summary |
 | `internal/queue/job_runner_lease_test.go` | direct Job Runner leasing under the real Queue role: future-tenant yield and window resumption, examined-prefix advancement under the transaction budget, per-call visited tenants with interleaved calls, per-process alternation and replica custody, committed tokens after a later lease or discovery failure, a local timeout never failing the call (a candidate over its statement or lock limit skipped unchanged and counted; a tenant-seek or pass-start statement over its limit ending the call with its committed jobs, the timed-out statement reported and the 100 ms hint even in an idle process), the exact-lease eligibility matrix, discovery query plans on the Runner indexes, idle-aware retry hints, busy-tenant skipping, bounded pass cleanup, quiesce, exact release refunds, post-lock expiry, and provenance cleared by every transition; the scheduling traces run with widened time limits, so database speed cannot change them |
 | `services/queue/server_test.go` | the gRPC surface over the generated client: lease + fenced transitions, maximum legal batch within the message fuse, the field census matching lease arithmetic, validation → `InvalidArgument` and draining-scheduler `Unavailable` mapping, the discovery-timeout warning's fixed fields |
@@ -500,7 +500,7 @@ the next holder re-leases under a new token.
 | `services/queue/maintenance_test.go` | each maintenance tick runs reclaim, bounded empty-counter cleanup, then Job Runner terminal retention under its own 2 s deadline at the tick time; the budget counter grows by one per pass with any exhausted state; integrity counts and failures are logged with fixed fields |
 | `internal/queue/job_runner_retention_test.go` | with the installed Queue role: each Runner kind and terminal state expires exactly at its age and survives a microsecond younger, nonterminal rows and partition counters are untouched, `NULL` terminal timestamps are retained and counted, 256 rows per state per pass with exactly 256 eligible rows not exhausted and 257 exhausted once, the cutoff capped at the database clock minus each state's age, a state error leaves later states running, argument validation, other-workload execution, spoofed flags, search-path shadowing and a non-owner definer are denied, and each state's partial index serves its locked page and its `LIMIT 1` probe |
 | `services/queue/run_test.go` | the per-kind job queue gauges; admitted RPC, maintenance, and HTTP users join under graceful completion and forced cancellation; no later maintenance cycle starts after drain admission closes; the Job Runner scheduler starts once and quiesces before `Run` returns |
-| `integration/replica_queue_test.go` | three independent Queue receivers share lease authority; lost committed lease/Ack responses, real expiry/reclaim, stale-token rejection on every transition, and Workspace/Session barriers |
+| `integration/replica_queue_test.go` | three independent Queue receivers share lease authority; lost committed lease/Ack responses, reclaim of an expired lease, stale-token rejection on every transition, and Workspace/Session barriers |
 | `integration/replica_queue_maintenance_test.go` | a real reclaim UPDATE is held before commit; normal completion commits the whole batch, forced cancellation rolls it all back, the pool stays alive until join, and a replacement maintenance owner reclaims remaining work |
 | `services/queue/cmd/tetral-queue/main_test.go` | schema-behind startup stops before the store and listener; startup-failure logs use shared fields |
 

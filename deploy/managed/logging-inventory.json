@@ -226,7 +226,7 @@
         "error.message_safe",
         "error.message"
       ],
-      "emission_policy": "Successful Lease Debug and Heartbeat quiet. Positive maintenance outcomes Info. Initial classified listener failure and bounded summaries; recovery follows owning reconnect callback, does not modify wake/retry authority.",
+      "emission_policy": "Successful lease Debug and Heartbeat quiet. Positive maintenance outcomes Info. Initial classified listener failure and bounded summaries; recovery follows owning reconnect callback, does not modify wake/retry authority.",
       "proofs": [
         "internal/queue/wakeup_test.go",
         "services/queue/maintenance_test.go"
