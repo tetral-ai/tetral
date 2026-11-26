@@ -35,7 +35,7 @@ export function startObservation(telemetry: Telemetry, operation: string, fields
 }
 
 /** Correlation fields as span attributes, under the same field rules as records. */
-export function spanAttributes(fields: Fields): Record<string, string | number | boolean> {
+function spanAttributes(fields: Fields): Record<string, string | number | boolean> {
   const attributes: Record<string, string | number | boolean> = {};
   for (const [key, value] of Object.entries(redactLogRecord(fields))) if (value !== undefined) attributes[key] = value;
   return attributes;

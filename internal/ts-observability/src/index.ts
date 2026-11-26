@@ -12,8 +12,8 @@ import type { TetralLogFieldValue } from "./fields.js";
 /**
  * @packageDocumentation
  *
- * Provides the shared structured JSON logger used by the Runtime Pod, Provider
- * Gateway, and MCP Connector service logger modules, and the process
+ * Provides the shared structured JSON logger used by the Provider Gateway and
+ * MCP Connector service logger modules, and the process
  * telemetry (tracing, operation observations, pressure points, cold starts)
  * those services record through. Callers specialize the record type and
  * supply a prompt-return sink. The logger bounds, filters, redacts and limits

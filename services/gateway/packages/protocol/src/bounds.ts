@@ -104,7 +104,7 @@ export const MaxProviderRequestMessageBytes = 64 * 1024 * 1024;
 /** Encoded complete-frame fuse shared by Gateway send and Runtime receive. */
 export const MaxProviderResponseFrameBytes = ContentLimits.MaxProviderResponseFrameBytes;
 /** Version 2 carries complete provider blocks with consecutive frame sequences. */
-export const ProviderOutputContractVersion = 2;
+const ProviderOutputContractVersion = 2;
 /** Recognizes cryptographically allocated durable content identities. */
 export function validProviderEventId(value: string): boolean {
   return /^evt_[0-9a-f]{32}$/.test(value);
