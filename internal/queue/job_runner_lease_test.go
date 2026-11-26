@@ -1077,10 +1077,10 @@ func TestReleaseUnstartedJobComparesExpiryWithTimeAfterRowLock(t *testing.T) {
 	}
 }
 
-// Defer clears direct-lease provenance, so the deferred token cannot be
-// refunded.
+// After Defer a second Runner leases the same job; the deferred token cannot
+// refund that lease, and its holder still can.
 func TestReleaseUnstartedJobDoesNotRefundADeferredToken(t *testing.T) {
-	store, _, _ := newJobRunnerTestStore(t, nil)
+	store, admin, _ := newJobRunnerTestStore(t, nil)
 	ctx := context.Background()
 	ws := workspace.ID("ws_jr_release_defer")
 	payload := `{"workspace_id":"ws_jr_release_defer","session_id":"sesn_release_defer","config_generation":4}`
@@ -1089,8 +1089,35 @@ func TestReleaseUnstartedJobDoesNotRefundADeferredToken(t *testing.T) {
 	if deferred, err := store.Defer(ctx, DeferRequest{WorkspaceID: ws, JobID: direct.ID, LeaseToken: direct.LeaseToken}); err != nil || !deferred {
 		t.Fatalf("Defer = %v/%v", deferred, err)
 	}
+	advanceQueueDueTime(t, admin, ws, time.Hour)
+	second := leaseJobRunner(t, store, 1).Jobs
+	if len(second) != 1 || second[0].ID != direct.ID || second[0].LeaseToken == direct.LeaseToken {
+		t.Fatalf("second lease = %+v; want %s under a new token", second, direct.ID)
+	}
+	custody := func() (string, string, int, sql.NullInt64) {
+		t.Helper()
+		var token sql.NullString
+		if err := admin.QueryRow(`SELECT lease_token FROM queue_jobs WHERE id = $1`, direct.ID).Scan(&token); err != nil {
+			t.Fatal(err)
+		}
+		attempts, previous := queueJobAttemptState(t, admin, direct.ID)
+		return queueJobStatus(t, admin, ws, direct.ID), token.String, attempts, previous
+	}
+	status, token, attempts, previous := custody()
+	if status != StatusLeased || token != second[0].LeaseToken || attempts != 1 || !previous.Valid || previous.Int64 != 0 {
+		t.Fatalf("second lease custody = %s/%s/%d/%v; want leased under its token, attempt 1, saved attempt 0", status, token, attempts, previous)
+	}
 	if released, err := store.ReleaseUnstartedJob(ctx, ReleaseUnstartedJobRequest{WorkspaceID: ws, JobID: direct.ID, LeaseToken: direct.LeaseToken}); err != nil || released {
 		t.Fatalf("release of the deferred direct token = %v/%v; want not updated", released, err)
+	}
+	if afterStatus, afterToken, afterAttempts, afterPrevious := custody(); afterStatus != status || afterToken != token || afterAttempts != attempts || afterPrevious != previous {
+		t.Fatalf("second lease after the deferred token's release = %s/%s/%d/%v; want unchanged %s/%s/%d/%v", afterStatus, afterToken, afterAttempts, afterPrevious, status, token, attempts, previous)
+	}
+	if released, err := store.ReleaseUnstartedJob(ctx, ReleaseUnstartedJobRequest{WorkspaceID: ws, JobID: direct.ID, LeaseToken: second[0].LeaseToken}); err != nil || !released {
+		t.Fatalf("release by the second lease's holder = %v/%v; want updated", released, err)
+	}
+	if afterStatus, _, afterAttempts, afterPrevious := custody(); afterStatus != StatusPending || afterAttempts != 0 || afterPrevious.Valid {
+		t.Fatalf("job after the holder's release = %s/%d/%v; want pending at attempt 0 without provenance", afterStatus, afterAttempts, afterPrevious)
 	}
 	if _, err := store.ReleaseUnstartedJob(ctx, ReleaseUnstartedJobRequest{WorkspaceID: ws, JobID: direct.ID}); !IsValidationError(err) {
 		t.Fatalf("release without a token = %v; want invalid input", err)
