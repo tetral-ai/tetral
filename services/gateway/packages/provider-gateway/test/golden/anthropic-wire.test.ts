@@ -227,6 +227,35 @@ describe("provider golden fixture provenance", () => {
 		}
 	});
 
+	test("sends the output schema of an openai/gpt-6-luna request as a JSON schema format", async () => {
+		const outputSchemaJson = await readFile(ApprovalReviewerOutputSchemaUrl, "utf8");
+		const mock = createMockAnthropicServer(await readFile(OpenAIFixtureUrl, "utf8"));
+		const registry = new ProviderClientRegistry({ fetch: mock.fetch });
+		try {
+			const request = openAIGoldenRequest("gpt-6-luna");
+			await collectEvents(
+				registry.stream({
+					request: {
+						...request,
+						requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+						model: { providerId: "openai", modelId: "gpt-6-luna", variant: "" },
+						outputSchemaJson,
+					},
+					credential: sessionOpenAICredential(),
+				}),
+			);
+			expect(mock.requests).toHaveLength(1);
+			const { body } = mock.requests[0]!;
+			expect(body.model).toBe("gpt-6-luna");
+			expect((body.text as Record<string, unknown> | undefined)?.format).toMatchObject({
+				type: "json_schema",
+				schema: JSON.parse(outputSchemaJson),
+			});
+		} finally {
+			await mock.close();
+		}
+	});
+
 	test("emits plain-text attachments as text blocks on both Anthropic-family routes", async () => {
 		const attachment = plainTextAttachment("notes.txt", "hello");
 		const scenarios: readonly {
