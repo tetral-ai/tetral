@@ -629,14 +629,10 @@ func (s *Service) DeleteResource(ctx context.Context, ws workspace.ID, sessionID
 		if _, err := s.lockMutableSession(ctx, tx, sessionID); err != nil {
 			return err
 		}
-		current, err := tx.GetResource(ctx, sessionID, resourceID)
-		if err != nil {
+		if _, err := tx.GetResource(ctx, sessionID, resourceID); err != nil {
 			return err
 		}
-		if current.Type == ResourceTypeGitHubRepository {
-			return &ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
-		}
-		return &ValidationError{Message: "invalid session resource type"}
+		return &ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
 	})
 }
 
