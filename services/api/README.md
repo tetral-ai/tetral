@@ -136,8 +136,9 @@ instance named twice or already attached to the Session). A computer's `networki
 Environment's value at addition. Its repositories are stored as
 `github_repository` resource rows with `computer_id` and the resolved `path`
 (`mount_path`, or `<working_directory>/<name>`) and are fixed: `POST
-/resources` with a `github_repository` and `DELETE` of a repository resource
-answer `400`. Token rotation stays allowed while running or rescheduling,
+/resources` with a `github_repository` answers `400`, and so does `DELETE` of a
+repository resource when the Session's state admits a change (otherwise
+`409`). Token rotation stays allowed while running or rescheduling,
 including with queued input, under the existing Session mutation lock. It
 requires an active, nonterminated Session and an attached repository; it does
 not rematerialize resources or revoke Git tickets. The next authorized proxy
@@ -290,7 +291,7 @@ mutations also read the projected Session status, which combines stored
 `session_runtime_status.status` row (`running` while any thread of any role is
 `running` or `rescheduling`, `idle` when none is; written only by
 `runtimecontrol.RefreshSessionStatusTx`). A session mutation — `update`,
-resource add, resource delete, computer addition, archive — requires the
+resource delete, computer addition, archive — requires the
 projected status to equal `idle` exactly, read under the Session's runtime
 mutation lock: any non-`idle` status (`running`,
 `rescheduling`, or `terminated`) is rejected, and so is a `lifecycle_state` of
@@ -458,7 +459,7 @@ The one type is `github_repository`; any other type at Session creation →
 | --- | --- |
 | `POST /resources` | Accepts no type: a `github_repository` → `400` "a computer's repositories are fixed once it is added; only the authorization_token can be updated" (repositories come with their computer); any other type → `400` "invalid session resource type". |
 | `POST /resources/{id}` | `github_repository` token rotation only — write-only `{authorization_token}`, encrypted at rest, returned redacted; admitted in any run state. |
-| `DELETE /resources/{id}` | A `github_repository` → `400`. The session must be `idle`; non-idle or archiving sessions return `409`. |
+| `DELETE /resources/{id}` | No deletion succeeds. A missing resource → `404`; otherwise a Session whose state refuses the change (archived, archiving, terminated, not idle, or with pending runtime work) → `409`, and a `github_repository` of any other Session → `400`. |
 
 A `github_repository` resource admits `url`, `authorization_token`, optional
 `mount_path`, optional `checkout`, and optional `git_identity`
@@ -513,14 +514,13 @@ referenced by any un-GC'd session cannot be deleted (mapped
   attachment accept any Session that is not deleted, so an archived or
   archiving Session reaches its own archive or conflict result. Thread archive
   accepts a public, non-reviewer Thread of that Session, archived or not.
-  Resource update accepts an attached Resource of that Session whose deletion
-  has not been requested. A target outside these rules, including another
-  workspace's row, is `404` before any effect.
+  Resource update and deletion accept an attached Resource of that Session. A
+  target outside these rules, including another workspace's row, is `404`
+  before any effect.
   Session creation retains its service-owned checks of all referenced agents,
   environments and vaults.
-  Deletion lookups retain already-deleted Session rows and pending resource
-  deletion facts so authorization preserves the existing idempotent Session
-  delete and in-progress resource conflict behavior.
+  The Session deletion lookup retains already-deleted Session rows so
+  authorization preserves the idempotent Session delete.
   `workspace_full_access` is the only assignable role. Future resource policy
   filtering and pagination semantics are not implemented by this boundary.
 - **Invariant a replacement must preserve.** No public handler may read identity

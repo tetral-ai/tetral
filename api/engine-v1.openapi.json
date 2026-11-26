@@ -11324,24 +11324,6 @@
               }
             }
           },
-          "409": {
-            "description": "The Session state does not allow this change.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
           "413": {
             "description": "The body exceeds 1 MiB.",
             "content": {
@@ -11425,21 +11407,6 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "The deletion receipt.",
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BetaManagedAgentsDeleteSessionResource"
-                }
-              }
-            }
-          },
           "400": {
             "description": "Invalid path, query, header or body.",
             "content": {
@@ -11513,7 +11480,7 @@
             }
           },
           "409": {
-            "description": "The Session is not idle, archived, terminated, or the deletion is already in progress.",
+            "description": "The Session's state refuses the change: it is archived, being archived or terminated, it is not idle, or it has pending runtime work.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16429,26 +16396,6 @@
           "The probe reached the MCP server and was rejected, and a refresh (if attempted) did not recover it.",
           "The probe could not determine validity — for example, a transport error or a successful refresh that was not re-probed."
         ]
-      },
-      "BetaManagedAgentsDeleteSessionResource": {
-        "description": "Confirmation of resource deletion.",
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "id"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "session_resource_deleted"
-            ]
-          },
-          "id": {
-            "type": "string"
-          }
-        }
       },
       "BetaManagedAgentsDeletedCredential": {
         "description": "Confirmation of a deleted credential.",
