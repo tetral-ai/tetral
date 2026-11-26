@@ -340,7 +340,7 @@ func waitForQueueSessionLockWaiters(t testing.TB, admin *sql.DB, blockerPID int,
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("Queue Lease workers did not block behind Queue candidate owner %d", blockerPID)
+	t.Fatalf("Queue lease checks did not block behind Queue candidate owner %d", blockerPID)
 }
 
 func TestPostgreSQLQueueNotificationPublishesOnlyCommittedNewWork(t *testing.T) {

@@ -403,7 +403,7 @@ func TestAppendClientEventsBirthRemainsAtomicWhileLeaseRacesSessionOwner(t *test
 	<-paused
 	during, err := leaseSessionEventJobsOnNewStore(t, runtime, "bridge-before-birth")
 	if err != nil || len(during.Jobs) != 0 || sessionEventLeaseTimedOut(during) {
-		t.Fatalf("Lease during interrupt birth = %#v/%v; want stale predecessor rejected", during, err)
+		t.Fatalf("Lease during interrupt birth = %#v/%v; want no lease while the birth owns the Session", during, err)
 	}
 	if events := readSessionEventLedgerRows(t, admin, sessionID); len(events) != 1 {
 		t.Fatalf("visible Events during uncommitted birth = %#v; want only the committed seed", events)
@@ -455,7 +455,8 @@ func TestAppendClientEventsRevalidatesAfterQueueLeaseOwnsSession(t *testing.T) {
 	}
 	if _, err := lease.ExecContext(ctx, `UPDATE queue_jobs
 		SET status='leased', lease_token='qlt_lease_birth_race', leased_by='bridge-lease-before-birth',
-		    leased_at=clock_timestamp(), leased_until=clock_timestamp() + interval '1 minute', attempt_count=attempt_count+1
+		    leased_at=clock_timestamp(), leased_until=clock_timestamp() + interval '1 minute',
+		    lease_previous_attempt_count=attempt_count, attempt_count=attempt_count+1
 		WHERE workspace_id='default' AND id=$1 AND status='pending'`, seedJobs[0].id); err != nil {
 		t.Fatalf("lease predecessor: %v", err)
 	}
