@@ -1,5 +1,3 @@
-// Layer 1: the Runtime's pinned provider requests, received by the Gateway in
-// process.
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
@@ -11,9 +9,6 @@ import { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provide
 import { ProviderClientRegistry } from "../../src/providers/clients.js";
 import type { ResolvedProviderCredential } from "../../src/providers/credentials.js";
 
-// ProviderRequests the Runtime built from Bridge envelopes, written by the
-// Runtime's tests (see testdata/README.md at the repository root). Each row
-// states what every approved model path must send for one of them.
 const vectors = new URL("../../../../../../testdata/provider-requests/", import.meta.url);
 
 type ToolPair = {
@@ -25,25 +20,19 @@ type ToolPair = {
 };
 type Row = {
 	readonly tools: readonly ToolPair[];
-	// Assistant text and reasoning the Runtime declared. Every rule set keeps
-	// each and invents no Assistant text; it may send declared reasoning as text.
 	readonly assistantText: readonly string[];
-	// The request also reaches each provider family's HTTP body.
 	readonly wire?: {
-		// Text that appears exactly once in the body.
 		readonly once?: string;
 	};
 };
 
 const cancelled = { type: "text", text: "[tool execution cancelled]" };
 
-// The Runtime sends a Tool error as the error object it declared.
 function toolError(message: string) {
 	return { error: { type: "runtime_invalid_sequence", message, retryable: false } };
 }
 
 const rows: Record<string, Row> = {
-	// An internal repair reaches the model as one call/error pair.
 	"invalid-tool-repair-continued": {
 		tools: [
 			{
@@ -94,7 +83,6 @@ const rows: Record<string, Row> = {
 		],
 		assistantText: [],
 	},
-	// Results stored in the reverse of call order still pair with their calls.
 	"multi-tool-settled-out-of-order": {
 		tools: [
 			{ id: "call_multi_a", name: "Read", input: {}, output: { text: "A complete" } },
@@ -102,7 +90,6 @@ const rows: Record<string, Row> = {
 		],
 		assistantText: [],
 	},
-	// A child's first request carries its parent's prefix once and no Tool.
 	"subagent-first-request-with-parent-prefix": {
 		tools: [],
 		assistantText: [],
@@ -134,8 +121,6 @@ describe("Runtime ProviderRequest vectors", () => {
 			(rules) => [name, `${rules.providerId}/${rules.modelId}`, rules] as const,
 		),
 	);
-	// Cache placement and similar options are each rule set's own; the claim is
-	// the pairing and the text.
 	test.each(lowering)("%s lowers for %s", (name, _model, rules) => {
 		const row = rows[name] as Row;
 		const request = runtimeRequest(name, rules.providerId, rules.modelId);
@@ -182,8 +167,6 @@ describe("Runtime ProviderRequest vectors", () => {
 			const call = pairs.calls.find((candidate) => candidate.id === tool.id);
 			const result = pairs.results.find((candidate) => candidate.id === tool.id);
 			expect(JSON.parse(result?.content ?? "null")).toEqual(tool.output);
-			// Only Anthropic's body marks a Tool error; the other families
-			// carry it in the output alone.
 			if (family.family === "anthropic") expect(result?.isError === true).toBe(tool.isError === true);
 			expect(result?.index).toBeGreaterThan(call?.index ?? Number.POSITIVE_INFINITY);
 		}
@@ -194,8 +177,6 @@ describe("Runtime ProviderRequest vectors", () => {
 	});
 });
 
-// partsOf lists the parts of one type in messages of one role, with the index
-// of the message that carries each.
 function partsOf(
 	messages: readonly LoweredProviderMessage[],
 	role: LoweredProviderMessage["role"],
@@ -259,8 +240,6 @@ const families: readonly Family[] = [
 	},
 ];
 
-// httpBody streams the request through the production provider client and
-// returns the one HTTP body it sent; the response is a recorded stream.
 async function httpBody(family: Family, request: ProviderRequest): Promise<Record<string, unknown>> {
 	const recorded = readFileSync(family.stream, "utf8");
 	const bodies: Record<string, unknown>[] = [];
@@ -278,7 +257,6 @@ async function httpBody(family: Family, request: ProviderRequest): Promise<Recor
 		request,
 		credential: family.credential,
 	})) {
-		// Consuming the stream makes the client finish its HTTP conversion.
 	}
 	expect(bodies).toHaveLength(1);
 	return bodies[0] as Record<string, unknown>;
@@ -287,8 +265,6 @@ async function httpBody(family: Family, request: ProviderRequest): Promise<Recor
 type WireCall = { id: unknown; name: unknown; input: unknown; index: number };
 type WireResult = { id: unknown; content: string; isError?: unknown; index: number };
 
-// wireToolPairs reads the Tool calls and results out of one family's body,
-// each with the index of the message or item that carries it.
 function wireToolPairs(
 	family: Family["family"],
 	body: Record<string, unknown>,

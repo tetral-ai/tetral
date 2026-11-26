@@ -72,7 +72,6 @@ describe("ProviderGatewayApp lifecycle", () => {
 
       shutdownPromise = app.shutdown();
       await waitUntil(() => !app.ready().ready);
-      // Both drains begin while the actual provider stream is positively held.
       await waitUntil(() => previewCloseStarted);
       let shutdownJoined = false;
       void shutdownPromise.then(() => { shutdownJoined = true; });

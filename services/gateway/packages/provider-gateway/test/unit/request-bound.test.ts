@@ -1,4 +1,3 @@
-// Layer 1: the Gateway's request bound in process.
 import { describe, expect, test } from "bun:test";
 import type { StatusObject } from "@grpc/grpc-js";
 import { credentials, Metadata, status } from "@grpc/grpc-js";
@@ -21,8 +20,6 @@ import type { ProviderCredentialResolver } from "../../src/providers/credentials
 import { ProviderGatewayServiceShell } from "../../src/service.js";
 import { validProviderRequest } from "./fixtures.js";
 
-// The Runtime's client sends requests up to this same protocol bound; its
-// tests prove its largest requests fit under it.
 const routes = [
   { family: "anthropic", providerId: "anthropic", modelId: "claude-opus-4-8", supplyMode: "anthropic-api-key" },
   { family: "openai", providerId: "openai", modelId: "gpt-5.5", supplyMode: "openai-api-key" },
@@ -68,8 +65,6 @@ describe("Gateway request bound", () => {
   }, 60_000);
 });
 
-// boundedRequest fills a valid request with text items at their own bound
-// until it encodes to exactly encodedBytes.
 function boundedRequest(route: Route, encodedBytes: number): ProviderRequest {
   const user = (text: string): ProviderContextEntry => ({ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [{ text: { text } }] });
   const toolOutput = JSON.stringify({ text: "" });
@@ -106,8 +101,6 @@ function boundedRequest(route: Route, encodedBytes: number): ProviderRequest {
   return build(filler);
 }
 
-// maximumMcpCatalog is the Runtime's largest MCP catalog: 20 servers of four
-// tools, each described in 60 KiB, the first and the last marked.
 function maximumMcpCatalog(): ProviderRequest["tools"] {
   return Array.from({ length: 20 * 4 }, (_, index) => ({
     name: `mcp_capacity_${Math.floor(index / 4)}_${index % 4}`,
@@ -123,8 +116,6 @@ function marked(length: number, head: string, tail: string): string {
   return `${head}${"x".repeat(length - head.length - tail.length)}${tail}`;
 }
 
-// serve sends one request through the real Gateway server, whose provider is
-// the production client with a recording fetch.
 async function serve(request: ProviderRequest): Promise<{ code: number; receivedBytes: number[]; bodies: string[] }> {
   const receivedBytes: number[] = [];
   const bodies: string[] = [];
@@ -164,7 +155,7 @@ async function serve(request: ProviderRequest): Promise<{ code: number; received
     metadata.set("authorization", "bearer request-token");
     const call = client.streamProviderRequest(request, metadata);
     call.on("data", () => undefined);
-    call.on("error", () => { /* The final status is the oracle. */ });
+    call.on("error", () => { });
     const { code } = await new Promise<StatusObject>((resolve) => call.once("status", resolve));
     return { code, receivedBytes, bodies };
   } finally {

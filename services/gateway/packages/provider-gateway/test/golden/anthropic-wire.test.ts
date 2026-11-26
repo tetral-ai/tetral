@@ -1260,7 +1260,6 @@ describe("Anthropic golden wire path", () => {
 			expect(
 				result.events.map((event) => event.reasoning?.text ?? "").join(""),
 			).toContain("271828");
-			// Preserve the delivered prefix and retryable classification without native socket wording.
 			expect(result.error).toBeInstanceOf(Error);
 			expect(classifyProviderStreamError(result.error)).toMatchObject({
 				code: "provider_stream_error",
@@ -1796,8 +1795,6 @@ describe("Session provider golden wire path", () => {
 			expect(captured.body.model).toBe("deepseek-v4-pro");
 			expect(captured.body.response_format).toEqual({ type: "json_object" });
 			expect(JSON.stringify(captured.body)).not.toContain("json_schema");
-			// The Runtime's policy and its schema are this request's real inputs:
-			// both arrive whole, whatever they say.
 			const messages = JSON.stringify(captured.body.messages);
 			expect(messages).toContain(JSON.stringify(policyPrompt.trim()).slice(1, -1));
 			const fields = Object.keys(outputSchema.properties as Record<string, unknown>);
@@ -1805,7 +1802,6 @@ describe("Session provider golden wire path", () => {
 			for (const field of fields) {
 				expect(messages).toContain(field);
 			}
-			// DeepSeek refuses JSON-object mode for a prompt that does not name JSON.
 			expect(policyPrompt.toLowerCase()).toContain("json");
 		} finally {
 			await mock.close();
@@ -2421,8 +2417,6 @@ function createMockAnthropicServer(
 	server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
-		// Keep Bun's default behavior explicit: the 3 s collector watchdog must
-		// fire before both bun test's 5 s case limit and this 10 s server timeout.
 		idleTimeout: 10,
 		async fetch(request) {
 			const url = new URL(request.url);

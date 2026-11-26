@@ -230,7 +230,6 @@ describe("provider-gateway schema verification", () => {
 		expect(causeOf(failure)).toEqual(causeOf("gateway preview credential startup failed: ENOENT: no such file or directory, lstat"));
 	});
 
-	// A reload's failure record takes this error as its cause.
 	test("a pool that fails verification fails with the driver's error in its chain", async () => {
 		const failure = await openPostgresSQLOwner({
 			url: "postgres://gateway", pool: databasePoolDefaults,

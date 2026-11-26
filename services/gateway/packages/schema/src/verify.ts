@@ -1,25 +1,5 @@
-/**
- * @packageDocumentation
- *
- * Pins the Gateway processes' expected PostgreSQL migration history and
- * verifies the visible migration registry after SQL-client construction but
- * before concrete SQL-backed stores or resolvers are constructed. The
- * provider-gateway and MCP connector startup paths pass this module a tagged
- * SQL client; the verifier asks PostgreSQL for the registry's presence and
- * ordered contents through SELECT statements only. `cmd/tetral-db-prepare`
- * is the sole production migration entrypoint and uses Engine storage to apply
- * and stamp migrations. Serving processes only verify the prepared schema.
- *
- * A usable history starts at version one, is contiguous and duplicate-free,
- * has exactly the versions known to this binary, and matches every pinned
- * checksum. Missing, malformed, behind, ahead, gapped, duplicate, and drifted
- * histories fail closed through bounded errors that do not retain SQL driver
- * details or connection material.
- */
-
 import postgresqlContractJSON from "../../../../../database/postgresql.json";
 
-/** Pins the checksum expected for PostgreSQL schema migration version one. */
 export const PostgreSQLSchemaVersionOneChecksum =
 	"a44abf9c4e1ee010fb8d901ede8d0a8ee7e76dd0e1f5e884be45486ce97acb25";
 
@@ -27,7 +7,6 @@ const PostgreSQLSchemaRegistry = [
 	PostgreSQLSchemaVersionOneChecksum,
 ] as const;
 
-/** Enumerates the public-safe failure classifications produced by schema verification. */
 export type SchemaVerificationErrorKind =
 	| "schema_missing"
 	| "schema_behind"
@@ -39,13 +18,11 @@ export type SchemaVerificationErrorKind =
 	| "schema_rls_drift"
 	| "runtime_role_invalid";
 
-/** Defines the tagged-template query capability required to read migration history. */
 export type SchemaSQL = <T = unknown>(
 	strings: TemplateStringsArray,
 	...values: unknown[]
 ) => PromiseLike<T>;
 
-/** Reports a classified schema verification failure without retaining its SQL driver cause. */
 export class SchemaVerificationError extends Error {
 	readonly kind: SchemaVerificationErrorKind;
 
@@ -103,21 +80,12 @@ interface PostgreSQLContract {
 
 const postgresqlContract = postgresqlContractJSON as PostgreSQLContract;
 
-/** Verifies runtime-role safety, migration history, and the live RLS catalog. */
 export async function verifyPostgreSQLReadiness(sql: SchemaSQL): Promise<void> {
 	await verifyRuntimeRole(sql);
 	await verifyPostgreSQLSchema(sql);
 	await verifyPostgreSQLRLS(sql);
 }
 
-// Only a query the server refused for its syntax or access rules (SQLSTATE
-// class 42: a missing table or column, a privilege the role lacks) names a
-// fault of the schema or the role. Any other failure is a database that could
-// not be reached or refused the work, which the command reports as a
-// dependency: the driver reports a refused connection (a wrong password, a
-// missing database, a server starting up or out of connections) as a server
-// answer too. The driver's text may hold the connection string, so only its
-// SQLSTATE or error code is kept.
 function verificationFailure(error: unknown, kind: SchemaVerificationErrorKind): Error {
 	const failure = typeof error === "object" && error !== null ? (error as { code?: unknown; errno?: unknown }) : {};
 	const sqlstate = typeof failure.errno === "string" && /^[0-9A-Z]{5}$/.test(failure.errno) ? failure.errno : "";
@@ -243,19 +211,6 @@ function normalizeExpression(value: string): string {
 	return value.replaceAll(/\s+/g, "");
 }
 
-// verifyPostgreSQLSchema is intentionally SELECT-only and needs no migration
-// privileges. A caller may still use a broader runtime role for its separately
-// authorized credential-update paths.
-/**
- * Verifies that PostgreSQL contains the exact ordered migration history
- * expected by this binary.
- *
- * @param sql - Tagged-template query function used for the two read-only
- * migration-registry queries.
- * @throws {@link SchemaVerificationError} When the registry is missing,
- * unreadable, malformed, behind, ahead, non-contiguous, duplicated, or has a
- * checksum that differs from the pinned registry.
- */
 export async function verifyPostgreSQLSchema(sql: SchemaSQL): Promise<void> {
 	let presence: readonly RegistryPresenceRow[];
 	let history: readonly AppliedMigrationRow[];

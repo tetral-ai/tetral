@@ -108,9 +108,6 @@ describe("PostgreSQL startup readiness", () => {
 	});
 
 	test("names a connection the server refused as a database that could not be reached, by its SQLSTATE", async () => {
-		// A wrong password or role (28P01, 28000), a missing database (3D000), a
-		// server still starting (57P03), a connection fault (08006) and a server
-		// out of connections (53300).
 		for (const errno of ["28P01", "28000", "3D000", "57P03", "08006", "53300"]) {
 			const refused = Object.assign(new Error("server refused the connection"), { code: "ERR_POSTGRES_SERVER_ERROR", errno });
 			const failure = await verifyPostgreSQLReadiness((() => Promise.reject(refused)) as SchemaSQL).catch((error: unknown) => error);

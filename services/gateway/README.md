@@ -1318,3 +1318,298 @@ query/transaction duration must not be relabeled as pool wait. Go owners expose
 actual SQL wait counters separately. Scheduled-arrival-to-validated-SDK-final
 latency and valid completed-turn counts remain the independent load ledger's
 boundary, not any one RPC or stage histogram.
+
+## Design notes
+
+### `service.ts`
+
+#### Package
+
+Orchestrates the provider-gateway data plane for one Runtime request. The
+service shell authenticates the caller, checks readiness and request bounds,
+verifies the Runtime binding, admits the turn, resolves attachments and
+credentials, and streams catalog-approved provider events back to gRPC.
+Platform credentials may switch only before the provider streamer emits its
+first event; session credentials always receive one attempt. The request-local
+block assembler emits complete content and forwards success only after every
+explicit fragment lifecycle closes; provider faults discard partial fragments and retain their own error.
+
+The application and gRPC server construct and call this module. It delegates
+binding checks to `RuntimeBindingTokenVerifier`, attachment reads to
+`ProviderAttachmentResolver`, credential selection to
+`ProviderCredentialResolver`, provider lowering and I/O to
+`ProviderRequestStreamer`, and stream liveness to `controlProviderStream`.
+The shell holds only per-process admission and metrics state and does not own
+session, message, event, or usage persistence.
+
+#### `ProviderGatewayServiceShell`
+
+Coordinates authenticated provider turns for the gRPC and ops-plane server
+adapters.
+
+The shell performs request-wide admission and orchestration while injected
+resolvers own external reads and the provider streamer owns provider-specific
+lowering and transport. Its mutable state is limited to the local concurrent-
+turn counter and metrics registry.
+
+#### `streamProviderRequest`
+
+Returns a lazy event stream for one provider request.
+
+Iteration performs TokenReview authentication and binding checks before
+attachment, credential, or provider I/O, holds one admission slot through
+completion, and propagates caller aborts to attachment and provider work
+while ending its wait for credential resolution.
+
+#### `shutdown`
+
+Stops admission, lets admitted workers finish until `drainDeadline`, then aborts their provider
+and attachment work and waits for them to join until `deadline`. A worker suspended on a stream
+write held by HTTP/2 flow control cannot observe that abort, so when the cancellation and join
+window expires `closeStreams` force-closes the remaining streams before the final join and the
+missed-deadline error.
+
+#### `runWeb`
+
+Rejects the provider port's Web RPC. Web execution belongs to the
+`web-connector` container, which serves this same service definition on its
+own port; the Runtime Pod dials it directly. A call arriving here is a
+misrouted client, not a deferred feature.
+
+#### `const`
+
+Per-turn provider loop. The `emitted` latch is set by the first event from
+the provider client and splits HTTP credential rejection from Runtime-owned
+stream recovery. Transport and watchdog failures without a captured
+provider semantic signal never mutate or switch credentials. Attachment
+rejections are emitted before this loop and do not close the failover window:
+
+```text
+  | phase                     | credential | on provider fault                        | re-enters loop? |
+  | ------------------------- | ---------- | ---------------------------------------- | --------------- |
+  | emitted == false          | platform   | classify; optionally cool/quarantine;     | yes, unless     |
+  |                           |            | exclude this key for the turn              | fail-fast or    |
+  |                           |            |                                            | max attempts    |
+  | emitted == false          | session    | one attempt only; forward provider-error | no              |
+  | emitted == true (platform)| platform   | record key failure; no switch or retry;    | no              |
+  |                           |            | forward terminal; Runtime owns recovery   |                 |
+  | emitted == true (session) | session    | no switch or retry; forward terminal;      | no              |
+  |                           |            | Runtime owns recovery                     |                 |
+
+```
+The request-local assembler validates this attempt. A nominal finish or
+EOF with unresolved fragments becomes one retryable provider-stream failure;
+an explicit provider fault retains its classification without synthetic ENDs.
+
+#### `providerFailureCause`
+
+The cause of a failure that reached the request as a provider error: the
+Gateway's own statement of where it arose, never the model backend's text.
+A provider error the Gateway decided itself is given in its own words.
+
+#### `ProviderRequestStreamer`
+
+Streams normalized provider events for one resolved, catalog-approved
+provider attempt. The service shell validates each returned event and, when
+the implementation throws a non-gRPC-status fault, closes any tracked open
+fragments before emitting the terminal provider error. Explicit gRPC status
+failures propagate to the transport adapter instead.
+
+#### `DefaultProviderChunkTimeoutMs`
+
+The normalized provider-event watchdog default, applied as both the first-event
+and between-event budget (each clamped down to the overall deadline). This
+watchdog is the guard that ends a stalled event stream: it re-arms per event,
+so an actively emitting provider adapter keeps resetting it. The raw HTTP body
+has a separate inter-chunk watchdog in clients.ts. The overall ProviderRequest
+deadline (request.limits.timeoutMs, applied via providerDeadline) bounds total
+duration and is sized at deployment (default 1,800 s, tunable) ABOVE legitimate
+long generations, so a healthy long stream finishes under the watchdog rather
+than being truncated by the overall deadline.
+
+### `verify.ts`
+
+#### Package
+
+Pins the Gateway processes' expected PostgreSQL migration history and
+verifies the visible migration registry after SQL-client construction but
+before concrete SQL-backed stores or resolvers are constructed. The
+provider-gateway and MCP connector startup paths pass this module a tagged
+SQL client; the verifier asks PostgreSQL for the registry's presence and
+ordered contents through SELECT statements only. `cmd/tetral-db-prepare`
+is the sole production migration entrypoint and uses Engine storage to apply
+and stamp migrations. Serving processes only verify the prepared schema.
+
+A usable history starts at version one, is contiguous and duplicate-free,
+has exactly the versions known to this binary, and matches every pinned
+checksum. Missing, malformed, behind, ahead, gapped, duplicate, and drifted
+histories fail closed through bounded errors that do not retain SQL driver
+details or connection material.
+
+#### `verificationFailure`
+
+Only a query the server refused for its syntax or access rules (SQLSTATE
+class 42: a missing table or column, a privilege the role lacks) names a
+fault of the schema or the role. Any other failure is a database that could
+not be reached or refused the work, which the command reports as a
+dependency: the driver reports a refused connection (a wrong password, a
+missing database, a server starting up or out of connections) as a server
+answer too. The driver's text may hold the connection string, so only its
+SQLSTATE or error code is kept.
+
+#### `verifyPostgreSQLSchema`
+
+verifyPostgreSQLSchema is intentionally SELECT-only and needs no migration
+privileges. A caller may still use a broader runtime role for its separately
+authorized credential-update paths.
+
+#### `verifyPostgreSQLSchema`
+
+Verifies that PostgreSQL contains the exact ordered migration history
+expected by this binary.
+
+@param sql - Tagged-template query function used for the two read-only
+migration-registry queries.
+@throws {@link SchemaVerificationError} When the registry is missing,
+unreadable, malformed, behind, ahead, non-contiguous, duplicated, or has a
+checksum that differs from the pinned registry.
+
+### `clients.ts`
+
+#### Package
+
+Builds provider SDK clients and translates approved Gateway requests into
+normalized provider event streams.
+
+`ProviderGatewayServiceShell` calls {@link ProviderClientRegistry.stream} after
+authenticating the Runtime caller, validating its binding, resolving
+attachments, and selecting a credential. The registry consults the model
+catalog and lowering rules, invokes the appropriate AI SDK provider, and
+delegates stream normalization to `ProviderStreamRaiser` before returning
+events to service orchestration. For due OpenAI OAuth credentials it calls
+the injected refresh writer, whose SQL adapter owns the encrypted write-back,
+before constructing the provider request.
+
+The registry accepts only cataloged provider/model pairs, disables SDK retries,
+keeps each stream on its supplied credential, and restricts provider egress to the
+cataloged HTTPS roots. The fetch adapters strip stateless OpenAI input-item IDs,
+rewrite OAuth URL and authorization headers, and reconstruct allowlisted manual
+redirects with status-specific method/body handling. Provider credentials and raw
+chunks never enter the returned Gateway event payloads.
+
+
+#### `ProviderClientRegistry`
+
+Selects the cataloged provider transport, lowers one request, and yields normalized
+Gateway stream events.
+
+Credentials and resolved attachment bytes are supplied by service
+orchestration. This registry does not load session state or persist provider
+results, but it may invoke the injected OAuth refresh writer to rotate and
+durably replace an OpenAI credential that is due within the refresh-skew
+window before the call.
+
+#### `providerFetch`
+
+Provider egress fetch with allowlist enforcement, raw inter-chunk liveness, and
+the request's absolute deadline. The Gateway service owns first normalized event
+liveness; this raw HTTP layer begins its watchdog only after a response body exists.
+
+#### `openAIResponsesWireFetch`
+
+Rewrites the outbound OpenAI Responses body to drop input-item `id` fields when
+`store` is false (stripOpenAIStatelessItemIds). This is the package's raw-body
+transform; createOpenAIOAuthFetch separately changes the subscription URL and
+authorization headers, while providerFetch reconstructs allowlisted redirects.
+
+#### `ProviderResponseReadSegmentBytes`
+
+Fairness checkpoints preserve source bytes; they are not content admission limits.
+Segmenting ready input bounds a parser batch when an HTTP reader returns a large chunk.
+The time checkpoint is checked at pull boundaries, not a realtime preemption guarantee.
+
+#### `reasoningProviderOptionsForSDK`
+
+ProviderContext carries provider-native durable metadata. The OpenAI AI SDK
+exposes the same Responses value under its typed camel-case adapter field;
+translate only that spelling at the adapter boundary after lowering has
+already removed stateless item identities.
+
+### `credentials.ts`
+
+#### Package
+
+Resolves a provider turn to one validated session credential or one selected
+platform key, and supplies the SQL-backed readers and cached platform pool
+used by that decision.
+
+A bound session credential is authoritative: ambiguous bindings or a missing,
+revoked, archived, mismatched, or undecryptable joined credential fail closed
+and never fall back to a platform key. Agent and compaction requests share the
+session-first path, while approval-reviewer requests use platform credentials
+exclusively. Decrypted session material leaves this module only in a
+discriminated resolved credential for one provider call; decrypted platform
+keys remain in the disposable process pool across calls until its loaded
+snapshot replaces them.
+
+Startup wiring in `command.ts` constructs the store, pool, and resolver;
+`service.ts` asks the resolver for each turn and records platform-key failures;
+and `clients.ts` consumes the resolved credential. This module reads
+PostgreSQL through the credential SQL interface and delegates catalog checks,
+AES-GCM decryption, pool selection, and public error normalization to their
+owning modules.
+
+#### `GatewayCredentialSQL`
+
+Minimal tagged-template SQL surface shared by credential readers and the
+OAuth rotation writer.
+
+Transaction-dependent operations inspect the optional `begin` capability.
+The session reader returns no rows without it, while the OAuth rotation
+writer rejects the refresh.
+
+#### `SessionProviderAuthRow`
+
+Joined session binding and Vault credential metadata returned by the store.
+Optional credential fields represent a missing or invalid joined row so the
+resolver can reject it without selecting another credential source.
+
+#### `ResolvedProviderCredential`
+
+Credential material accepted by provider clients after catalog, binding, and
+stored-auth validation.
+
+The `source` and `authType` discriminants determine whether the caller reads
+a session API key, OpenAI OAuth material, or a selected platform key.
+
+#### `SQLGatewayCredentialStore`
+
+PostgreSQL implementation of the gateway's read-only credential store.
+Session reads run with workspace row-level security and preserve ambiguity by
+returning up to two bindings for fail-closed handling by the resolver.
+
+#### `loadActiveSessionProviderAuth`
+
+A session carries at most one bound provider credential. The query below
+selects LIMIT 2 (not LIMIT 1) as cheap ambiguity detection: if two or more
+matching session_provider_auth rows exist, the resolver sees rows.length > 1
+and fails closed (credentialUnavailable) rather than silently picking one.
+
+#### `CachedPlatformCredentialPool`
+
+Refreshes encrypted platform-key rows into a `PlatformKeyPool` and serves
+selections from that pool for a bounded cache interval.
+
+Concurrent stale readers share one refresh promise. Cooldown and quarantine
+observations remain in the underlying in-memory pool when database rows are
+refreshed.
+
+#### `ProviderCredentialResolver`
+
+Applies request-kind, model-catalog, session-binding, and platform-hosting
+rules to resolve exactly one credential source for a provider turn.
+
+Agent and compaction requests treat an existing session binding as
+authoritative, including when it is unusable, and select platform access
+only when no binding exists. Approval-reviewer requests and compactions on
+reviewer threads bypass session bindings and select platform credentials exclusively.

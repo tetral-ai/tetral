@@ -1,12 +1,3 @@
-/**
- * @packageDocumentation
- * Defines the fixed request-lowering policy for the approved DeepSeek model. It guards the
- * openai-compatible transport choice, required assistant reasoning continuity, typed
- * reasoning-content remapping, unsupported-media behavior, explicit effort defaults, schema
- * passthrough, and output-token clamping. The rules registry imports this record,
- * provider-gateway selects it through the registry, and the request lowerer consumes it. This
- * module depends only on the shared ProviderRules shape and performs no I/O or runtime calls.
- */
 import type { ProviderRules } from "./rules.js";
 
 export const DeepSeekRuleIds = [
@@ -22,12 +13,8 @@ export const DeepSeekRuleIds = [
   "deepseek-output-cap",
 ] as const;
 
-// https://api-docs.deepseek.com/guides/thinking_mode pins high as the
-// default reasoning effort for regular deepseek-v4-pro requests.
-/** Default reasoning effort sent when the DeepSeek model has no explicit variant. */
 export const DeepSeekV4ProDefaultEffort = "high" as const;
 
-/** Complete lowering policy for the approved DeepSeek model. */
 export const DeepSeekV4ProRules: ProviderRules = {
   ruleIds: DeepSeekRuleIds,
   providerId: "deepseek",

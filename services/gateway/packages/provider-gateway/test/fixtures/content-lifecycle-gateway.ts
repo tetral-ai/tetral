@@ -1,4 +1,3 @@
-/** Actual app, gRPC and pinned SDK fixture. Named provider SSE scripts are test-owned. */
 import { createInterface } from "node:readline";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
@@ -32,9 +31,7 @@ export const ContentLifecyclePodUid="pod_content_lifecycle";
 const MasterKey="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 export type ContentLifecycleScenario=PublicStreamingScenario|"interleaved"|"text"|"text-large"|"truncated"|"error-after-partial"|"empty-text"|"empty-then-valid"|"metadata-only"|"done"|"error-after-complete-prefix"|"multiple-large"|"empty-storm"|"durable-interleaved"|"empty-blocks-storm"|"durable-write"|"durable-bash"|"durable-write-queued"|"durable-read-three"|"tool-whitespace"|"reasoning-only"|"tool-before-text"|"unicode-text"|"compaction-primer"|"compaction-summary"|"resource-after-tool"|"resource-after-write";
 export interface ContentLifecycleGatewayFixtureOptions {
- /** Full-topology cases use the installed Gateway role and real credential store. */
  readonly databaseUrl?:string;
- /** Resource cycles arm fixed scripts by actual Session identity over fixture IPC. */
  readonly sessionScenarioPlans?:boolean;
  readonly memorySampleIntervalMs?:number;
  readonly scenario?:ContentLifecycleScenario;
@@ -48,14 +45,12 @@ export interface ContentLifecycleGatewayFixtureOptions {
  readonly fragmentCodeUnits?:number;
  readonly deltaDelayMs?:number;
  readonly sourceYieldEveryRecords?:number;
- /** Enqueue this many consecutive SSE records per source chunk; each record still reaches the SDK as its own event. */
  readonly sourceRecordsPerChunk?:number;
  readonly sourcePackaging?:"single-chunk";
  readonly assemblyBounds?:ProviderAssemblyBounds;
  readonly bindingKey?:string;
  readonly runtimePodUid?:string;
  readonly measureResources?:boolean;
- /** Hold the first application write callback after the native transport completed. */
  readonly holdFirstWriteCallback?:boolean;
  readonly recordContext?:boolean;
  readonly concurrentProviderBarrier?:{readonly count:number;readonly retainedBytesPerRequest:number};
@@ -79,8 +74,6 @@ export async function createContentLifecycleGatewayFixture(options:ContentLifecy
  if(!Number.isSafeInteger(fragmentCodeUnits)||fragmentCodeUnits<1||fragmentCodeUnits>65536||!Number.isSafeInteger(textCodeUnits)||textCodeUnits<0||textCodeUnits>16*1024*1024)throw new Error("invalid fixture controls");
  if(options.textCodeUnitsCycle!==undefined&&(options.textCodeUnitsCycle.length!==2||options.textCodeUnitsCycle.some(value=>!Number.isSafeInteger(value)||value<1||value>16*1024*1024-2)))throw new Error("invalid fixture size cycle");
  if(options.sourceYieldEveryRecords!==undefined&&(!Number.isSafeInteger(options.sourceYieldEveryRecords)||options.sourceYieldEveryRecords<1||options.sourceYieldEveryRecords>8192))throw new Error("invalid fixture source batching");
- // Chunking skips the per-record gates and the resource-gate marker, so it excludes every option or
- // scenario that holds, paces or marks individual records.
  if(options.sourceRecordsPerChunk!==undefined&&(!Number.isSafeInteger(options.sourceRecordsPerChunk)||options.sourceRecordsPerChunk<1||options.sourceRecordsPerChunk>8192||options.holdFinish||options.holdAfterFirstComplete||options.concurrentProviderBarrier!==undefined||options.deltaDelayMs!==undefined||options.sourceYieldEveryRecords!==undefined||options.sourcePackaging!==undefined||options.holdPreviewFragments||options.sessionScenarioPlans||scenario==="resource-after-tool"||scenario==="resource-after-write"))throw new Error("invalid fixture source chunking");
  if(options.sourcePackaging!==undefined&&(options.sourcePackaging!=="single-chunk"||options.holdFinish||options.holdAfterFirstComplete||options.concurrentProviderBarrier!==undefined||options.textCodeUnitsCycle!==undefined))throw new Error("invalid fixture source packaging");
  const preparedSource=options.sourcePackaging==="single-chunk"?(()=>{const records=Array.from(sseScript(scenario,textCodeUnits,fragmentCodeUnits,options.blockCount??3,options.emptyRecords??10000));return {bytes:new TextEncoder().encode(records.join("")),recordCount:records.length};})():undefined;
@@ -198,7 +191,6 @@ export async function createContentLifecycleGatewayFixture(options:ContentLifecy
     finally{await requestScenario.run(scope,async()=>{await iterator.return?.(undefined);});}
    }
   }finally{
-   // Delegated native iterator finally has completed before this join observation.
    input.abortSignal?.removeEventListener("abort",onAbort);nativeIterators.active--;nativeIterators.joined++;
    if(abortedAt!==undefined){nativeIterators.cancelledJoins++;nativeIterators.cancelToJoinMs.push(performance.now()-abortedAt);}
   }
@@ -246,7 +238,6 @@ export async function createContentLifecycleGatewayFixture(options:ContentLifecy
  try{started=await app.start();}catch(error){await closeCredentialStore();await attachmentResolver?.close();if(tokenDirectory!==undefined)await rm(tokenDirectory,{recursive:true,force:true});if(sampler!==undefined)clearInterval(sampler);throw error;}finally{Server.prototype.addService=originalAddService;}
  return {app,settleResources:async()=>{
   const start=performance.now();await new Promise(resolve=>setTimeout(resolve,100));const naturalMemory=process.memoryUsage();
-  // Test-only reachability observation; normal production request cleanup does not force GC.
   Bun.gc(true);await new Promise(resolve=>setTimeout(resolve,0));Bun.gc(true);
   return {naturalMemory,forcedMemory:process.memoryUsage(),settleElapsedMs:performance.now()-start};
  },publisherControl:(operation:PublicPublisherControl)=>{if(publisherControls===undefined)throw new Error("publisher controls disabled");return publisherControls.control(operation);},releasePublisherControls:()=>publisherControls?.release(),releaseFragment,cutProviderRpc,configureScenarios,releaseProviderBarrier,releaseFinish:()=>finishGate.release(),releasePrefix:prefixGate.release,address:`127.0.0.1:${started.grpcPort}`,request:(overrides:Partial<ProviderRequest>={})=>contentLifecycleRequest(overrides,options),metadata:contentLifecycleMetadata,observations:()=>({fragmentWaiting,fragmentReleased,previewMetrics:previewPublisher?.metrics.render(),previewOutcomes,publisherControls:publisherControls?.observation(),pendingScenarioPlans:scenariosBySession.size,memory:latestMemory,memorySampleElapsedMs:lastMemorySampleAt-measurementStartedAt,assemblyTotals:Object.fromEntries(Object.keys(peakAssembly).map(key=>[key,[...assemblySnapshots.values()].reduce((sum,value)=>sum+value[key as keyof ProviderAssemblyResources],0)])),credentialStore:sqlOwner===undefined?"fixture":"sql",credentialStoreClosed,providerCalls,nativeContexts,providerBarrier,nativeIterators,admissionFailures,nativeAttachments,sessionCredentialReads,platformSelections,sourceRecords,activeProviderSources,sourceCancellations,joinedSources,sdk,assembly,peakAssembly,peakActiveProviderSources,writer,writerCalls,cpuMicros:process.cpuUsage(baselineCpu),measurementElapsedMs:performance.now()-measurementStartedAt,eventLoop:{lagMaxMs:loopLagMaxMs,lagSumMs:loopLagSumMs,samples:loopLagSamples},baselineMemory,finalMemory,peakHeap,peakRss,sdkTotals:{sourceRecords:[...sdkSnapshots.values()].reduce((sum,value)=>sum+value.sourceRecords,0),active:[...sdkSnapshots.values()].filter(value=>value.active).length},bounds:{assembly:options.assemblyBounds??DefaultProviderAssemblyBounds}}),shutdown:async()=>{closeFragments();providerBarrierGate.release();finishGate.release();prefixGate.release();try{await app.shutdown();}finally{await closeCredentialStore();await attachmentResolver?.close();if(tokenDirectory!==undefined)await rm(tokenDirectory,{recursive:true,force:true});if(sampler!==undefined)clearInterval(sampler);sample();if(options.measureResources)Bun.gc(true);finalMemory=process.memoryUsage();}}};
@@ -333,7 +324,6 @@ function fixtureConfig():ProviderGatewayConfig {return {deploymentEnvironment:"t
 
 function gate(held:boolean):{readonly wait:Promise<void>;readonly release:()=>void}{let release=()=>{};const wait=held?new Promise<void>(resolve=>{release=resolve;}):Promise.resolve();return {wait,release};}
 
-// Newline JSON controls work identically through Go exec.Cmd and Bun.spawn.
 if(import.meta.main){
  let fixture:Awaited<ReturnType<typeof createContentLifecycleGatewayFixture>>|undefined;
  const send=(value:unknown):void=>{process.stdout.write(JSON.stringify(value)+"\n");};

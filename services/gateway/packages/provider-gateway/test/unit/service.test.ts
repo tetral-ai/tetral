@@ -77,12 +77,10 @@ describe("ProviderGatewayServiceShell", () => {
     const outcome=worker.catch(error=>error);
     await Promise.resolve();
     let completed=false;
-    // Release the worker only after shutdown has declared the join window expired.
     let joinExpired!: () => void;
     const expired=new Promise<void>(resolve=>{joinExpired=resolve;});
     const shutdown=service.shutdown(new Date(Date.now()+30),undefined,()=>joinExpired());
     const observed=shutdown.then(()=>{completed=true;},error=>{completed=true;return error;});
-    // Yield one macrotask so that a shutdown which skipped the join would have settled.
     await expired;await new Promise(resolve=>setImmediate(resolve));expect(completed).toBe(false);
     release();expect(await observed).toBeInstanceOf(Error);
     expect(service.metricsText()).toContain('operation="shutdown_drain",outcome="timeout"} 1');
@@ -110,7 +108,6 @@ describe("ProviderGatewayServiceShell", () => {
         },
       },
     });
-    // The transport never drains, so the worker stays suspended on its first write.
     const stream = new ProviderStreamFixture(false);
     const written = writeProviderStreamEvents(stream, service.streamProviderRequest(signedProviderRequest(), metadata()));
     await stream.waitForWrites(1);
@@ -548,7 +545,6 @@ describe("ProviderGatewayServiceShell", () => {
       release();
       await Promise.all(admitted);
       expect(service.metricsText()).toContain("providergateway_turns_in_progress 0\n");
-      // An admitted turn that fails is an error, never a rejection.
       expect(service.metricsText()).toContain('tetral_long_operation_duration_seconds_count{service="provider-gateway",operation="StreamProviderRequest",outcome="error"} 8');
       now = 59_000;
       await turn(9);
@@ -2335,7 +2331,6 @@ function finishEvent(): NormalizedProviderEvent {
   };
 }
 
-/** Minimal writable provider stream; a non-draining fixture models HTTP/2 flow-control backpressure. */
 class ProviderStreamFixture extends EventEmitter {
   cancelled = false;
   readonly writes: ProviderStreamEvent[] = [];
@@ -2345,8 +2340,6 @@ class ProviderStreamFixture extends EventEmitter {
     super();
   }
 
-  // An accepting transport completes each write; a transport held by flow
-  // control never calls back, as a stalled HTTP/2 stream does.
   write(event: ProviderStreamEvent, callback?: (error?: Error | null) => void): boolean {
     this.writes.push(event);
     for (const waiter of this.waiters.splice(0)) waiter();

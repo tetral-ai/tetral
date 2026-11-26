@@ -74,7 +74,6 @@ describe("Gateway gRPC streaming transport", () => {
   });
 
   test("a provider stream served by the Gateway server continues the caller's trace", async () => {
-    // The Gateway's table plus the caller's operation.
     const declarations = parseDeclarations({ ...observabilityTable, operations: { ...observabilityTable.operations, caller: { long: false } } });
     const recording = recordingTelemetry({ serviceName: "provider-gateway", declarations });
     const server = createGatewayGrpcServer(createService({ stream: async function* () { yield textEvent(FragmentType.TextStart, ""); } }));
@@ -165,7 +164,6 @@ describe("Gateway gRPC streaming transport", () => {
     }
   }, 15_000);
 
-  // The Runtime's client accepts stream events up to this same protocol bound.
   test("sends a stream event at the protocol bound and refuses one a byte over it", async () => {
     const atBound = await serveFrame(sizedTextFrame(MaxProviderResponseFrameBytes));
     expect(atBound.code).toBe(grpcStatus.OK);
@@ -290,8 +288,6 @@ function textEvent(
   };
 }
 
-// Provider output this large ends in a provider error before it becomes a
-// frame, so the service hands the server the frame itself.
 class SizedFrameService extends ProviderGatewayServiceShell {
   constructor(private readonly frame: ProviderStreamEvent) {
     super({
@@ -316,8 +312,6 @@ function sizedTextFrame(encodedBytes: number): ProviderStreamEvent {
   return frame(length);
 }
 
-// serveFrame sends one frame through the real Gateway server to a client whose
-// receive limit is above the protocol bound.
 async function serveFrame(frame: ProviderStreamEvent): Promise<{ events: ProviderStreamEvent[]; code: grpcStatus }> {
   const server = createGatewayGrpcServer(new SizedFrameService(frame));
   const port = await server.bind("127.0.0.1:0");
@@ -328,7 +322,7 @@ async function serveFrame(frame: ProviderStreamEvent): Promise<{ events: Provide
     const call = client.streamProviderRequest(validAnthropicProviderRequest(), metadata());
     const events: ProviderStreamEvent[] = [];
     call.on("data", (event: ProviderStreamEvent) => events.push(event));
-    call.on("error", () => { /* The final status is the oracle. */ });
+    call.on("error", () => { });
     const { code } = await onceStatus(call);
     return { events, code };
   } finally {

@@ -9,14 +9,10 @@ import { validProviderRequest, writtenLogs } from "./fixtures.js";
 
 const fixtureCA = new URL("../fixtures/tls/cert.pem", import.meta.url);
 
-// The failure records the command composition writes itself, read through the
-// product's writer.
 describe("provider-gateway command records", () => {
-	// Each update comes after a verified start: the first verification passes.
 	for (const row of [
 		{
 			name: "a rotated trust bundle whose candidate pool fails verification is recorded with the verifier's error",
-			// The same anchor twice: a new bundle that removes no trust.
 			update: async (caPath: string, ca: string) => writeFile(caPath, `${ca.trim()}\n${ca.trim()}\n`),
 			want: ["candidate_verification_failed", "operation_failed", "database pool generation verification failed: connect ECONNREFUSED 10.0.0.7:5432"],
 		},
@@ -100,7 +96,6 @@ describe("provider-gateway command records", () => {
 	});
 });
 
-/** A database whose every query answers with `rows(query)`. */
 function fakeSQL(rows: (query: string) => unknown[]) {
 	const sql = Object.assign(
 		async (strings: TemplateStringsArray) => rows(strings.join("?")),

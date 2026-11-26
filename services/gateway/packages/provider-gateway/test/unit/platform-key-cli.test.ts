@@ -29,8 +29,6 @@ describe("Gateway platform-key ops CLI", () => {
   });
 
   test("actual entrypoint flushes redacted invalid-command error before failed exit", async () => {
-    // A public fixture key is intentionally also the invalid command so this
-    // checks real error redaction, rather than absence of an unused secret.
     const result = await runActualPlatformKeyCLI([MasterKeyHex]);
     expect(result.code).toBe(1);
     expect(result.stdout).toBe("");
@@ -692,9 +690,6 @@ async function* textChunks(...chunks: readonly string[]): AsyncIterable<Uint8Arr
   }
 }
 
-// The observer accepts descriptors 3 to 1024, and this test process's module
-// loader holds hundreds of descriptors, so the file goes to a child as its
-// descriptor 3, as an operator hands it to the CLI.
 function observeOnDescriptorThree(scenario: "bounds" | "observer" | "phases", path: string, mode: number): Record<string, unknown> {
   const fd = openSync(path, "wx", mode);
   try {
@@ -711,8 +706,6 @@ function observeOnDescriptorThree(scenario: "bounds" | "observer" | "phases", pa
   } finally { closeSync(fd); }
 }
 
-// Exercise import.meta.main and actual buffered FileSinks through OS pipes.
-// No SQL is reached by either help or argument validation, and no sink is mocked.
 async function runActualPlatformKeyCLI(argv: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   const command = Bun.spawn([process.execPath, fileURLToPath(new URL("../../../../scripts/platform-key.ts", import.meta.url)), ...argv], {
     env: { ...process.env, ENGINE_VAULT_KEY: MasterKeyHex, TETRAL_DATABASE_URL: DatabaseUrl, TETRAL_PLATFORM_KEY_DIAGNOSTIC_FD: "" },

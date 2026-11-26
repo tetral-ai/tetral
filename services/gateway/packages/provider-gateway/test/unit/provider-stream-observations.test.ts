@@ -23,7 +23,7 @@ function shell(options: { readonly metrics: ProviderGatewayMetricsRegistry; read
   return new ProviderGatewayServiceShell({authenticator:auth,runtimeBindingTokenVerifier:{verify:()=>true},ready:()=>true,metrics:options.metrics,observationClock:options.clock,
     logger:options.logger ?? {info:()=>undefined,error:()=>undefined},providerStreamer:options.providerStreamer});
 }
-async function drain(stream: AsyncIterable<ProviderStreamEvent>): Promise<void> { for await (const _frame of stream) { /* drained */ } }
+async function drain(stream: AsyncIterable<ProviderStreamEvent>): Promise<void> { for await (const _frame of stream) { } }
 class ControlledWriter extends EventEmitter {
   cancelled = false;
   callback: ((error?: Error | null)=>void) | undefined;
@@ -46,14 +46,11 @@ describe("Provider stage durations", () => {
     now=27;writer.callback!();await Promise.resolve();expect(writer.writes).toBe(1);expect(metrics.render({ready:true})).not.toContain("providergateway_complete_frame_pending_bytes 0\n");
     now=40;writer.emit("drain");await operation;
     expect(metrics.render({ready:true})).toContain("providergateway_complete_frame_pending_bytes 0\n");
-    // The 5/15/7 ms stage durations come from independent clocks, so each
-    // stage's histogram sum holds its own duration.
     const histogram=metrics.render({ready:true});
     for(const [family,stage,seconds] of [["tetral_long_operation_duration_seconds","provider_first_fragment","0.005"],["tetral_long_operation_duration_seconds","provider_first_complete","0.015"],["tetral_operation_duration_seconds","complete_frame_write","0.007"]] as const){
       expect(histogram).toContain(`${family}_count{${stageSeries(stage,"ok")}} 1\n`);
       expect(histogram).toContain(`${family}_sum{${stageSeries(stage,"ok")}} ${seconds}\n`);
     }
-    // A stage writes no record of its own: the turn's summary is the only one.
     if(sink==="recording")expect(records.map(record=>record.event)).toEqual(["provider_request_streamed"]);
     expect(writer.listenerCount("cancelled")).toBe(0);expect(writer.listenerCount("drain")).toBe(0);
   });
@@ -77,11 +74,10 @@ describe("Provider stage durations", () => {
     let joined=false;let custody:Promise<void>|undefined;
     const writer=new ControlledWriter();const operation=writeProviderStreamEvents(writer,service.streamProviderRequest(request(),new Metadata()),{registerWriteCustody:pending=>{custody=pending;void pending.then(()=>{joined=true;});},onWriteStarted:frame=>service.recordCompleteFrameWriteStarted(frame),onWriteSettled:(frame,outcome)=>service.recordCompleteFrameWrite(frame,outcome)});
     for(let i=0;i<100 && writer.writes===0;i++)await Promise.resolve();now=27;writer.cancelled=true;writer.emit("cancelled");await operation;
-    // The submitted callback remains held; an outcome alone is not release.
     expect(metrics.render({ready:true})).not.toContain("providergateway_complete_frame_pending_bytes 0\n");
     expect(writer.listenerCount("close")).toBe(1);expect(joined).toBe(false);
     writer.emit("close");await custody;expect(joined).toBe(true);
-    writer.callback!(); // Late callback after close cannot re-observe released payload.
+    writer.callback!();
     expect(writer.listenerCount("close")).toBe(0);
     const histogram=metrics.render({ready:true});
     for(const [family,stage] of [["tetral_long_operation_duration_seconds","provider_first_fragment"],["tetral_long_operation_duration_seconds","provider_first_complete"],["tetral_operation_duration_seconds","complete_frame_write"]] as const)

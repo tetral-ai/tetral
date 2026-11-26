@@ -296,7 +296,6 @@ describe("Gateway provider credential resolver", () => {
       ok: false,
       error: { code: "credential_unavailable", retryable: false, fatal: true },
     });
-    // The decrypt's own error is kept for the Gateway's record.
     expect(resolved.ok ? undefined : (resolved.cause as Error | undefined)?.message).toBe("ciphertext is too short");
     expect(platformPool.calls).toEqual([]);
   });

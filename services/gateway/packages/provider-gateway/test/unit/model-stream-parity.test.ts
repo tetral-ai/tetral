@@ -1,4 +1,3 @@
-/** Compare complete Gateway semantics and native requests against the pinned high-level baseline. */
 import {expect,test} from "bun:test";
 import {streamText} from "ai";
 import type {FetchFunction} from "@ai-sdk/provider-utils";

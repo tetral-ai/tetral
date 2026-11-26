@@ -1243,7 +1243,6 @@ describe("ProviderClientRegistry provider streaming", () => {
       retryable: false,
       fatal: true,
     });
-    // The refresh's own error goes with the refusal to the Gateway's record.
     expect((refused as ProviderRequestLoweringError).cause).toBe(refreshFailure);
     expect(modelStreamCalls).toBe(0);
   });
@@ -1528,8 +1527,6 @@ describe("ProviderClientRegistry provider streaming", () => {
       expect(error).toBeInstanceOf(ProviderKeyFailureError);
       expect(calls).toBe(1);
       expect(cancellations).toBe(1);
-      // The gateway transport wrapper may prefetch one chunk; the SDK must
-      // cancel rather than consume an advertised oversized response.
       expect(reads).toBeLessThanOrEqual(1);
       expect(events).toHaveLength(0);
       expect((error as ProviderKeyFailureError).classification.providerError).toEqual({

@@ -1,5 +1,3 @@
-// Layer 1: the Gateway's provider stream events against the pinned vectors, in
-// process.
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -27,15 +25,11 @@ import type { ContentLifecycleGatewayFixtureOptions } from "../fixtures/content-
 import { validProviderRequest } from "./fixtures.js";
 import { pinnedVectors, pinVector } from "./vector-pin.js";
 
-// The frames and final status a Runtime receives from the Gateway for one
-// provider outcome, read by the Runtime's tests (see testdata/README.md at the
-// repository root).
 const vectors = new URL("../../../../../../testdata/provider-stream-events/", import.meta.url);
 
 type Served = { readonly events: readonly ProviderStreamEvent[]; readonly code: number; readonly details: string };
 
 const rows: Record<string, () => Promise<Served>> = {
-  // The actual AI SDK path: reasoning, two texts and a Tool call.
   "sdk-interleaved": () => sdk({}),
   "sdk-empty-text": () => sdk({ scenario: "empty-text" }),
   "sdk-empty-then-valid": () => sdk({ scenario: "empty-then-valid" }),
@@ -43,7 +37,6 @@ const rows: Record<string, () => Promise<Served>> = {
   "sdk-error-after-partial": () => sdk({ scenario: "error-after-partial" }),
   "large-tool-input": () => serve(catalogRequest(), { stream: largeToolInputStream }),
   "recorded-glm": recordedGLM,
-  // The wire's zero retry delay.
   "zero-retry-delay": () => serve(catalogRequest(), { stream: zeroRetryDelayStream }),
   "pre-event-invalid-argument": () => serve(catalogRequest({ requestId: "" }), { stream: async function* () {} }),
   "pre-event-unavailable": () => serve(catalogRequest(), { stream: async function* () {} }, false),
@@ -73,8 +66,6 @@ describe("Provider stream event vectors", () => {
     }, 30_000);
   }
 
-  // Every request kind gets the same frames; reviewers run on the platform
-  // credential, the others on the Session's, and the finish says which.
   const kinds = [
     ["ordinary", ProviderRequestKind.PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST, false],
     ["reviewer", ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER, true],
@@ -111,7 +102,6 @@ describe("Provider stream event vectors", () => {
     }
   }
 
-  // Python oracle: s = 'x' * n; len(json.dumps(s).encode()); sha256(s).
   for (const [textCodeUnits, canonicalBytes, digest] of [
     [8_388_608, 8_388_610, "0c77bc0a0795a93612d45256897456d0fcb24f151c44c150d07ecd03f4ef5168"],
     [16_777_214, 16_777_216, "5e01c49110c2e2b22e70986eff62ca694e6f3dd681bab492099ff95c4fc6e96b"],
@@ -130,8 +120,6 @@ describe("Provider stream event vectors", () => {
   }
 });
 
-// encoded is the pinned form: protobuf JSON frames with Gateway-minted event
-// ids renamed by first appearance, and the final status.
 function encoded(served: Served): string {
   const names = new Map<string, string>();
   const json = JSON.stringify(
@@ -145,7 +133,6 @@ function encoded(served: Served): string {
   return `${json}\n`;
 }
 
-// catalogRequest is a valid request for a model the Gateway catalog approves.
 function catalogRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   return validProviderRequest({ model: { providerId: "openai", modelId: "gpt-5.5", variant: "" }, ...overrides });
 }
@@ -186,8 +173,6 @@ async function serve(request: ProviderRequest, providerStreamer: ProviderRequest
   }
 }
 
-// collect reads every frame and the final status with the Runtime's receive
-// limit, the protocol bound.
 async function collect(address: string, request: ProviderRequest, metadata: Metadata): Promise<Served> {
   const client = new ProviderGatewayServiceClient(address, credentials.createInsecure(), {
     "grpc.max_receive_message_length": MaxProviderResponseFrameBytes,
@@ -196,7 +181,7 @@ async function collect(address: string, request: ProviderRequest, metadata: Meta
     const call = client.streamProviderRequest(request, metadata);
     const events: ProviderStreamEvent[] = [];
     call.on("data", (event: ProviderStreamEvent) => events.push(event));
-    call.on("error", () => { /* The final status is recorded. */ });
+    call.on("error", () => { });
     const status = await new Promise<StatusObject>((resolve) => call.once("status", resolve));
     return { events, code: status.code, details: status.details };
   } finally {
@@ -249,8 +234,6 @@ async function* zeroRetryDelayStream(): AsyncGenerator<NormalizedProviderEvent> 
   };
 }
 
-// recordedGLM replays a recorded GLM stream through the production provider
-// client; the normalized counts are this Gateway's own.
 async function recordedGLM(): Promise<Served> {
   const recorded = readFileSync(new URL("../golden/fixtures/zai-glm-5.2-live-2026-07-04.sse", import.meta.url), "utf8");
   const registry = new ProviderClientRegistry({

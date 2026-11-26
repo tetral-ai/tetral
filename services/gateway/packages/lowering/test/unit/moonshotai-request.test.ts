@@ -10,7 +10,6 @@ import { lowerProviderRequest, type ResolvedProviderRequestAttachment } from "..
 import { MoonshotKimiK3Rules } from "../../src/rules/moonshotai.js";
 
 describe("moonshotai Kimi request lowering", () => {
-  // Kimi inherits the Anthropic-family content and media behavior without Claude tool-id scrubbing.
   test("kimi-content-media-lowering inherits Anthropic reasoning/media handling but does not scrub non-Claude tool ids", () => {
     expect(MoonshotKimiK3Rules.supportedMedia).toEqual({
       exactMimes: ["application/pdf", "text/plain"],
@@ -82,7 +81,6 @@ describe("moonshotai Kimi request lowering", () => {
     expect(JSON.stringify(lowered)).not.toContain("ERROR: cannot read attachment");
   });
 
-  // Kimi cache markers are attached to selected content parts rather than whole messages.
   test("kimi-cache-placement places Kimi cache markers on selected content parts", () => {
     const lowered = lowerKimiRequest(kimiRequest({
       system: [
@@ -110,7 +108,6 @@ describe("moonshotai Kimi request lowering", () => {
     expect(messageCacheControlType(lowered.messages[5])).toBeUndefined();
   });
 
-  // The non-Claude Anthropic transport disables fine-grained Kimi tool streaming.
   test("kimi-tool-streaming disables fine-grained tool streaming on the Anthropic transport", () => {
     const lowered = lowerKimiRequest(kimiRequest());
 
@@ -119,8 +116,6 @@ describe("moonshotai Kimi request lowering", () => {
     });
   });
 
-  // K3 realizes its only supported max posture through the coding endpoint's
-  // native default, without sending Anthropic effort or thinking controls.
   test("kimi-beta-effort-absence sends no beta, effort, or thinking fields", () => {
     const lowered = lowerKimiRequest(kimiRequest({
       model: { providerId: "moonshotai", modelId: "kimi-k3", variant: "max" },
@@ -131,7 +126,6 @@ describe("moonshotai Kimi request lowering", () => {
     expect(lowered.options.providerOptions.anthropic).not.toHaveProperty("thinking");
   });
 
-  // K3 uses provider-default sampling for its native-thinking path.
   test("kimi-sampling-defaults freezes K3 sampling to provider defaults", () => {
     const lowered = lowerKimiRequest(kimiRequest());
 
@@ -140,7 +134,6 @@ describe("moonshotai Kimi request lowering", () => {
     expect(lowered.options.topK).toBeUndefined();
   });
 
-  // from opencode:packages/opencode/test/provider/transform.test.ts "ProviderTransform.schema - moonshot $ref siblings"
   test("kimi-schema-lowering applies Moonshot $ref collapse and tuple items schema surgery", () => {
     const inputSchema = {
       type: "object",
@@ -186,7 +179,6 @@ describe("moonshotai Kimi request lowering", () => {
     });
   });
 
-  // Kimi uses only the generic provider error classifier.
   test("kimi-error-mapping leaves provider-specific error overrides empty beyond generic classification", () => {
     expect(MoonshotKimiK3Rules.providerSpecificErrorRules).toEqual([]);
   });

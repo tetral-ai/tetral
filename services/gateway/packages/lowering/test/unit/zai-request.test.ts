@@ -11,7 +11,6 @@ import { lowerProviderRequest, remapOpenAICompatibleMessageMetadataForSDK, type 
 import { ZaiGLM52Rules } from "../../src/rules/zai.js";
 
 describe("zai GLM request lowering", () => {
-  // GLM follows the openai-compatible unsupported-media behavior.
   test("zai-unsupported-media follows the openai-compatible unsupported-media rule", () => {
     expect(ZaiGLM52Rules.supportedMedia).toEqual({
       exactMimes: [],
@@ -72,7 +71,6 @@ describe("zai GLM request lowering", () => {
     expect(JSON.stringify(lowered)).not.toContain("ERROR: cannot read attachment");
   });
 
-  // GLM preserves verified reasoning_content under the zai provider key.
   test("zai-reasoning-remap lifts interleaved reasoning_content under the zai provider key", () => {
     const withReasoning = lowerZaiRequest(zaiRequest({
       context: [{
@@ -133,7 +131,6 @@ describe("zai GLM request lowering", () => {
     });
   });
 
-  // from opencode:packages/opencode/test/provider/transform.test.ts "ProviderTransform.options - zai/zhipuai thinking"
   test("zai-thinking-mode enables GLM thinking with clear_thinking false", () => {
     const lowered = lowerZaiRequest(zaiRequest());
 
@@ -145,7 +142,6 @@ describe("zai GLM request lowering", () => {
     });
   });
 
-  // from opencode:packages/opencode/test/provider/transform.test.ts "glm-5.2 returns native effort variants for openai-compatible providers"
   test("zai-effort-lowering routes only high and max reasoningEffort variants through zai providerOptions", () => {
     const high = lowerZaiRequest(zaiRequest({
       model: { providerId: "zai", modelId: "glm-5.2", variant: "high" },
@@ -163,7 +159,6 @@ describe("zai GLM request lowering", () => {
     }))).toThrow("unsupported model variant");
   });
 
-  // GLM emits no cache metadata and keeps provider options under the zai key.
   test("zai-cache-absence emits no cache-control metadata and uses the zai providerOptions key", () => {
     const lowered = lowerZaiRequest(zaiRequest({
       system: [
@@ -180,7 +175,6 @@ describe("zai GLM request lowering", () => {
     expect(Object.keys(lowered.options.providerOptions)).toEqual(["zai"]);
   });
 
-  // GLM leaves temperature, top-p, and top-k unset.
   test("zai-sampling-defaults omits temperature, top_p, and top_k sampling defaults", () => {
     const lowered = lowerZaiRequest(zaiRequest());
 
@@ -189,7 +183,6 @@ describe("zai GLM request lowering", () => {
     expect(lowered.options.topK).toBeUndefined();
   });
 
-  // GLM passes openai-compatible tool schemas through unchanged.
   test("zai-schema-passthrough passes GLM openai-compatible schemas through without provider surgery", () => {
     const inputSchema = { type: "object", properties: { path: { type: "string" } }, required: ["path"] };
     const lowered = lowerZaiRequest(zaiRequest({
@@ -211,7 +204,6 @@ describe("zai GLM request lowering", () => {
     });
   });
 
-  // GLM uses only the generic provider error classifier.
   test("zai-error-mapping leaves provider-specific error overrides empty beyond generic classification", () => {
     expect(ZaiGLM52Rules.providerSpecificErrorRules).toEqual([]);
   });
