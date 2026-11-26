@@ -114,7 +114,7 @@ spec:
             - name: TETRAL_WEB_CONNECTOR_GRPC_ADDR
               value: dns:///web-connector.tetral-system.svc.cluster.local:9092
             - name: TETRAL_RUNTIME_APPROVAL_REVIEWER_MODEL
-              value: deepseek/deepseek-v4-pro
+              value: openai/gpt-6-luna
             - name: TETRAL_RUNTIME_PROVIDER_STREAM_TIMEOUT_MS
               value: "1800000"
             - name: KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH

@@ -29,7 +29,7 @@ describe("Provider Gateway leak guards", () => {
   test("contract-level output channels do not expose sentinel credential material", async () => {
     const serviceLogs: unknown[] = [];
     const serviceRequest = validProviderRequest({
-      model: { providerId: "openai", modelId: "gpt-5.5", variant: "" },
+      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "" },
     });
     const service = new ProviderGatewayServiceShell({
       authenticator: okAuthenticator(),
@@ -83,7 +83,7 @@ function openAIRequest(): ProviderRequest {
   return validProviderRequest({
     requestId: "req_leak_openai_1",
     modelRequestId: "mreq_leak_openai_1",
-    model: { providerId: "openai", modelId: "gpt-5.5", variant: "xhigh" },
+    model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "xhigh" },
     context: [
       {
         role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,

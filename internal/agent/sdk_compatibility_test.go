@@ -17,7 +17,7 @@ func TestSDKCompatibilityAgentUpdateMetadataNullClearsAllMetadata(t *testing.T) 
 
 	materialized, err := patch.Materialize(AgentConfig{
 		Name:     "agent",
-		Model:    "anthropic/claude-opus-4-8",
+		Model:    "anthropic/claude-opus-5-5",
 		Tools:    RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
 		Metadata: StringMap{"team": "runtime", "region": "iad"},
 	})

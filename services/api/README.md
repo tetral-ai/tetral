@@ -534,8 +534,8 @@ referenced by any un-GC'd session cannot be deleted (mapped
 - **Models.** List and retrieve return `lifecycle: "active"`,
   `deprecated_at: null` and `retires_at: null`. Lifecycle means the Engine
   currently provides the model, not the provider's retirement schedule.
-  `line` is `"opus"` for `anthropic/claude-opus-4-8`, `"fable"` for
-  `anthropic/claude-fable-5`, and `null` for the other catalog entries.
+  `line` is `"opus"`, `"fable"`, `"sonnet"` or `"haiku"` for the four
+  Anthropic entries and `null` for the other catalog entries.
 - **MCP OAuth validation.** The refresh result's `http_response` is present
   only when `status` is `failed`. It then carries the token endpoint's status
   code and truncation flag, while `body` and `content_type` are always empty

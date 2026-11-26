@@ -27,7 +27,7 @@ export function validProviderRequest(overrides: Partial<ProviderRequest> = {}): 
     runtimeBindingToken: "binding-token",
     model: {
       providerId: "openai",
-      modelId: "gpt-5.5",
+      modelId: "gpt-6.2-astra",
       variant: "",
     },
     system: [

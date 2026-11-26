@@ -17,17 +17,20 @@ type modelCatalogEntry struct {
 	MaxInputTokens int
 }
 
-const modelCatalogSize = 7
+const modelCatalogSize = 10
 
 func currentModelCatalog() [modelCatalogSize]modelCatalogEntry {
 	return [modelCatalogSize]modelCatalogEntry{
-		{ID: "openai/gpt-5.5", DisplayName: "GPT-5.5", CreatedAt: "2026-04-23T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1050000},
-		{ID: "openai/gpt-5.6-sol", DisplayName: "GPT-5.6 Sol", CreatedAt: "2026-07-09T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1050000},
-		{ID: "anthropic/claude-opus-4-8", DisplayName: "Claude Opus 4.8", Line: "opus", CreatedAt: "2026-05-28T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
-		{ID: "anthropic/claude-fable-5", DisplayName: "Claude Fable 5", Line: "fable", CreatedAt: "2026-06-07T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
-		{ID: "deepseek/deepseek-v4-pro", DisplayName: "DeepSeek V4 Pro", CreatedAt: "2026-04-24T00:00:00Z", MaxTokens: 384000, MaxInputTokens: 1000000},
-		{ID: "moonshotai/kimi-k3", DisplayName: "Kimi K3", CreatedAt: "2026-07-16T00:00:00Z", MaxTokens: 131072, MaxInputTokens: 1048576},
-		{ID: "zai/glm-5.2", DisplayName: "GLM-5.2", CreatedAt: "2026-06-13T00:00:00Z", MaxTokens: 131072, MaxInputTokens: 1048576},
+		{ID: "openai/gpt-6.2-astra", DisplayName: "GPT-6.2 Astra", CreatedAt: "2026-11-17T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1050000},
+		{ID: "openai/gpt-6.2-sol", DisplayName: "GPT-6.2 Sol", CreatedAt: "2026-11-17T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1050000},
+		{ID: "openai/gpt-6-luna", DisplayName: "GPT-6 Luna", CreatedAt: "2026-09-22T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1050000},
+		{ID: "anthropic/claude-opus-5-5", DisplayName: "Claude Opus 5.5", Line: "opus", CreatedAt: "2026-09-22T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
+		{ID: "anthropic/claude-fable-5-2", DisplayName: "Claude Fable 5.2", Line: "fable", CreatedAt: "2026-11-09T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
+		{ID: "anthropic/claude-sonnet-5-5", DisplayName: "Claude Sonnet 5.5", Line: "sonnet", CreatedAt: "2026-09-28T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
+		{ID: "anthropic/claude-haiku-5-5", DisplayName: "Claude Haiku 5.5", Line: "haiku", CreatedAt: "2026-10-07T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
+		{ID: "deepseek/deepseek-flash", DisplayName: "DeepSeek V4.1 Flash", CreatedAt: "2026-10-17T00:00:00Z", MaxTokens: 384000, MaxInputTokens: 1000000},
+		{ID: "moonshotai/kimi-k3.1-pro", DisplayName: "Kimi K3.1 Pro", CreatedAt: "2026-10-23T00:00:00Z", MaxTokens: 131072, MaxInputTokens: 1048576},
+		{ID: "zai/glm-5.3", DisplayName: "GLM-5.3", CreatedAt: "2026-08-18T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
 	}
 }
 

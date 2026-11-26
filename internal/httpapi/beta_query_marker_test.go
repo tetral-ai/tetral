@@ -25,7 +25,7 @@ func TestBetaQueryMarkerRejectsInvalidRequestsBeforeDomainServices(t *testing.T)
 		path   string
 		body   string
 	}{
-		{"agents create", http.MethodPost, "/v1/agents", `{"name":"marker","model":"anthropic/claude-opus-4-8"}`},
+		{"agents create", http.MethodPost, "/v1/agents", `{"name":"marker","model":"anthropic/claude-opus-5-5"}`},
 		{"agents list", http.MethodGet, "/v1/agents", ""},
 		{"agents retrieve", http.MethodGet, "/v1/agents/agent_marker", ""},
 		{"agents update", http.MethodPost, "/v1/agents/agent_marker", `{"version":1}`},

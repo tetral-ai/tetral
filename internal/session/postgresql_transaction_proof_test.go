@@ -337,7 +337,7 @@ func seedSessionReferences(t *testing.T, db *sql.DB, workspaceID workspace.ID) {
 	}
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at)
-		 VALUES ($1, 'agv_session_proof_1', 'agent_test', 1, '{"name":"Session Proof Agent","model":"anthropic/claude-opus-4-8"}', 'hash-session-proof-1', '2026-01-01T00:00:00Z')
+		 VALUES ($1, 'agv_session_proof_1', 'agent_test', 1, '{"name":"Session Proof Agent","model":"anthropic/claude-opus-5-5"}', 'hash-session-proof-1', '2026-01-01T00:00:00Z')
 		 ON CONFLICT (agent_id, version) DO NOTHING`,
 		string(workspaceID),
 	); err != nil {

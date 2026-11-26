@@ -13,11 +13,11 @@ import { createJsonLogger } from "../../src/logger.js";
 import type { GatewayLogger } from "../../src/logger.js";
 import { writeProviderStreamEvents } from "../../src/grpc-server.js";
 import { validProviderRequest } from "./fixtures.js";
-const request = () => validProviderRequest({model:{providerId:"anthropic",modelId:"claude-opus-4-8",variant:""}});
+const request = () => validProviderRequest({model:{providerId:"anthropic",modelId:"claude-opus-5-5",variant:""}});
 const finish = (usage?: RequestUsage) => ({type:FragmentType.Finish,finish:{reason:ProviderFinishReason.PROVIDER_FINISH_REASON_STOP,metadataJson:"{}",usage}} as const);
 const text = (type: NormalizedTextEventType, value = ""): NormalizedProviderEvent => ({type,text:{id:"text",text:value,metadataJson:"{}"}});
 const auth = {authenticate:async()=>({ok:true as const,serviceAccount:{namespace:"ns",name:"runtime",podUid:"pod"}})};
-const series = 'provider="anthropic",model="claude-opus-4-8"';
+const series = 'provider="anthropic",model="claude-opus-5-5"';
 const stageSeries = (stage: string, outcome: string) => `service="provider-gateway",operation="${stage}",outcome="${outcome}"`;
 function shell(options: { readonly metrics: ProviderGatewayMetricsRegistry; readonly clock: () => number; readonly providerStreamer: ProviderRequestStreamer; readonly logger?: GatewayLogger }): ProviderGatewayServiceShell {
   return new ProviderGatewayServiceShell({authenticator:auth,runtimeBindingTokenVerifier:{verify:()=>true},ready:()=>true,metrics:options.metrics,observationClock:options.clock,

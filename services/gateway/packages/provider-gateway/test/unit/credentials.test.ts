@@ -115,7 +115,7 @@ describe("Gateway provider credential resolver", () => {
       masterKeyHex: MasterKeyHex,
     });
 
-    await expect(resolver.resolve(request("anthropic", "claude-opus-4-8"))).resolves.toEqual({
+    await expect(resolver.resolve(request("anthropic", "claude-opus-5-5"))).resolves.toEqual({
       ok: true,
       credential: {
         source: "session",
@@ -156,7 +156,7 @@ describe("Gateway provider credential resolver", () => {
       masterKeyHex: MasterKeyHex,
     });
 
-    await expect(resolver.resolve(request("openai", "gpt-5.5"))).resolves.toMatchObject({
+    await expect(resolver.resolve(request("openai", "gpt-6.2-astra"))).resolves.toMatchObject({
       ok: true,
       credential: {
         source: "session",
@@ -208,7 +208,7 @@ describe("Gateway provider credential resolver", () => {
         masterKeyHex: MasterKeyHex,
       });
 
-      await expect(resolver.resolve(request("openai", "gpt-5.5"))).resolves.toMatchObject({
+      await expect(resolver.resolve(request("openai", "gpt-6.2-astra"))).resolves.toMatchObject({
         ok: false,
         error: { code: "credential_unavailable", retryable: false, fatal: true },
       });
@@ -239,7 +239,7 @@ describe("Gateway provider credential resolver", () => {
       masterKeyHex: MasterKeyHex,
     });
 
-    await expect(resolver.resolve(request("anthropic", "claude-opus-4-8"))).resolves.toMatchObject({
+    await expect(resolver.resolve(request("anthropic", "claude-opus-5-5"))).resolves.toMatchObject({
       ok: false,
       error: { code: "credential_unavailable", retryable: false, fatal: true },
     });
@@ -263,7 +263,7 @@ describe("Gateway provider credential resolver", () => {
       masterKeyHex: MasterKeyHex,
     });
 
-    await expect(resolver.resolve(request("openai", "gpt-5.5"))).resolves.toMatchObject({
+    await expect(resolver.resolve(request("openai", "gpt-6.2-astra"))).resolves.toMatchObject({
       ok: false,
       error: { code: "credential_unavailable", retryable: false, fatal: true },
     });
@@ -291,7 +291,7 @@ describe("Gateway provider credential resolver", () => {
       masterKeyHex: MasterKeyHex,
     });
 
-    const resolved = await resolver.resolve(request("openai", "gpt-5.5"));
+    const resolved = await resolver.resolve(request("openai", "gpt-6.2-astra"));
     expect(resolved).toMatchObject({
       ok: false,
       error: { code: "credential_unavailable", retryable: false, fatal: true },
@@ -344,11 +344,11 @@ describe("Gateway provider credential resolver", () => {
       masterKeyHex: MasterKeyHex,
     });
 
-    await expect(revokedResolver.resolve(request("anthropic", "claude-opus-4-8"))).resolves.toMatchObject({
+    await expect(revokedResolver.resolve(request("anthropic", "claude-opus-5-5"))).resolves.toMatchObject({
       ok: false,
       error: { code: "credential_unavailable", retryable: false, fatal: true },
     });
-    await expect(archivedResolver.resolve(request("anthropic", "claude-opus-4-8"))).resolves.toMatchObject({
+    await expect(archivedResolver.resolve(request("anthropic", "claude-opus-5-5"))).resolves.toMatchObject({
       ok: false,
       error: { code: "credential_unavailable", retryable: false, fatal: true },
     });
@@ -364,13 +364,13 @@ describe("Gateway provider credential resolver", () => {
       masterKeyHex: MasterKeyHex,
     });
 
-    await expect(resolver.resolve(request("anthropic", "claude-opus-4-8"))).resolves.toMatchObject({
+    await expect(resolver.resolve(request("anthropic", "claude-opus-5-5"))).resolves.toMatchObject({
       ok: true,
       credential: { source: "platform", providerId: "anthropic", supplyMode: "anthropic-api-key" },
     });
     for (const sessionOnlyModel of [
-      { providerId: "moonshotai", modelId: "kimi-k3" },
-      { providerId: "zai", modelId: "glm-5.2" },
+      { providerId: "moonshotai", modelId: "kimi-k3.1-pro" },
+      { providerId: "zai", modelId: "glm-5.3" },
     ]) {
       await expect(resolver.resolve(request(sessionOnlyModel.providerId, sessionOnlyModel.modelId))).resolves.toMatchObject({
         ok: false,
@@ -399,20 +399,20 @@ describe("Gateway provider credential resolver", () => {
     });
     const resolver = new ProviderCredentialResolver({ store, platformPool, masterKeyHex: MasterKeyHex });
 
-    await expect(resolver.resolve(request("anthropic", "claude-opus-4-8", ProviderRequestKind.PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY))).resolves.toMatchObject({
+    await expect(resolver.resolve(request("anthropic", "claude-opus-5-5", ProviderRequestKind.PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY))).resolves.toMatchObject({
       ok: true,
       credential: {
         source: "session",
         apiKey: "sk-session-ignored",
       },
     });
-    await expect(resolver.resolve(request("anthropic", "claude-opus-4-8", ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER))).resolves.toMatchObject({
+    await expect(resolver.resolve(request("anthropic", "claude-opus-5-5", ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER))).resolves.toMatchObject({
       ok: true,
       credential: { source: "platform" },
     });
     await expect(resolver.resolve(request(
       "anthropic",
-      "claude-opus-4-8",
+      "claude-opus-5-5",
       ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION,
     ))).resolves.toMatchObject({
       ok: true,

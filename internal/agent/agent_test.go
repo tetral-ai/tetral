@@ -15,7 +15,7 @@ func stringPointerForTest(value string) *string {
 func TestAgentConfigJSONIncludesTargetKeys(t *testing.T) {
 	cfg := AgentConfig{
 		Name:        "demo",
-		Model:       "anthropic/claude-opus-4-8",
+		Model:       "anthropic/claude-opus-5-5",
 		System:      stringPointerForTest("you are a bot"),
 		Description: stringPointerForTest("desc"),
 	}.Normalize()
@@ -41,7 +41,7 @@ func TestAgentConfigJSONIncludesTargetKeys(t *testing.T) {
 }
 
 func TestAgentConfigNullableStringsAndEmptyContainersRenderCanonically(t *testing.T) {
-	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}.Normalize()
+	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatalf("marshal AgentConfig: %v", err)
@@ -90,7 +90,7 @@ func TestAgentJSONIsFlatWithArchiveAndNoNestedConfig(t *testing.T) {
 }
 
 func TestAgentConfigNormalizeFillsNilContainers(t *testing.T) {
-	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}
+	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}
 	if cfg.Tools != nil || cfg.MCPServers != nil || cfg.Metadata != nil {
 		t.Fatalf("test precondition: containers should be nil")
 	}
@@ -106,7 +106,7 @@ func TestAgentConfigNormalizeFillsNilContainers(t *testing.T) {
 func TestAgentConfigJSONRoundtripPreservesContent(t *testing.T) {
 	cfg := AgentConfig{
 		Name:        "x",
-		Model:       "anthropic/claude-opus-4-8",
+		Model:       "anthropic/claude-opus-5-5",
 		System:      stringPointerForTest("system"),
 		Description: stringPointerForTest("description"),
 		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
@@ -136,7 +136,7 @@ func TestAgentConfigUnmarshalIgnoresStoredModelVariant(t *testing.T) {
 	var cfg AgentConfig
 	err := json.Unmarshal([]byte(`{
 		"name":"x",
-		"model":"openai/gpt-5.5",
+		"model":"openai/gpt-6.2-astra",
 		"model_variant":"fast",
 		"approval_mode":"ask_for_approval",
 		"system":null,
@@ -148,7 +148,7 @@ func TestAgentConfigUnmarshalIgnoresStoredModelVariant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unmarshal stored AgentConfig: %v", err)
 	}
-	if cfg.Model != "openai/gpt-5.5" {
+	if cfg.Model != "openai/gpt-6.2-astra" {
 		t.Fatalf("Model = %q; want canonical model id", cfg.Model)
 	}
 	if cfg.ModelVariant != "" {
@@ -157,7 +157,7 @@ func TestAgentConfigUnmarshalIgnoresStoredModelVariant(t *testing.T) {
 }
 
 func TestAgentConfigNormalizeIsDeepEqualAfterRoundtrip(t *testing.T) {
-	original := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}.Normalize()
+	original := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	data, err := json.Marshal(original)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)

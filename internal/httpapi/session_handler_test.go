@@ -1020,7 +1020,7 @@ func TestUpdateSessionRejectsMalformedAgentPatchBeforeService(t *testing.T) {
 		{name: "array agent", body: `{"agent":[]}`},
 		{name: "null tools", body: `{"agent":{"tools":null}}`},
 		{name: "object tools", body: `{"agent":{"tools":{}}}`},
-		{name: "immutable model", body: `{"agent":{"model":"anthropic/claude-opus-4-8"}}`},
+		{name: "immutable model", body: `{"agent":{"model":"anthropic/claude-opus-5-5"}}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

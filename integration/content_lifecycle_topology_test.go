@@ -26,7 +26,7 @@ func (c *contentE2E) newSession(t *testing.T) string {
 	c.nextSession++
 	ordinal := c.nextSession
 	c.controlMu.Unlock()
-	raw := c.developer.provision(t, c.environmentID, map[string]any{"name": fmt.Sprintf("content-cycle-%d", ordinal), "model": "anthropic/claude-opus-4-8", "approval_mode": c.approvalMode, "tools": []any{map[string]any{"type": "tetral_agent_toolset", "family": "claude"}}, "metadata": map[string]any{}})
+	raw := c.developer.provision(t, c.environmentID, map[string]any{"name": fmt.Sprintf("content-cycle-%d", ordinal), "model": "anthropic/claude-opus-5-5", "approval_mode": c.approvalMode, "tools": []any{map[string]any{"type": "tetral_agent_toolset", "family": "claude"}}, "metadata": map[string]any{}})
 	var value struct {
 		Session struct {
 			ID string `json:"id"`

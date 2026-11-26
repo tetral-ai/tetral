@@ -10,7 +10,7 @@
   "runtimeBindingToken": "composition-binding-token",
   "model": {
     "providerId": "anthropic",
-    "modelId": "claude-opus-4-8"
+    "modelId": "claude-opus-5-5"
   },
   "system": [
     {

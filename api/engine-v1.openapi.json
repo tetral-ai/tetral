@@ -7849,7 +7849,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Catalog model ID: everything after `/v1/models/`, one segment or more. Its `/` is written as a plain path separator (`/v1/models/openai/gpt-5.5`); there is no percent-encoded form, since the edge refuses an escaped slash (x-path-handling).",
+            "description": "Catalog model ID: everything after `/v1/models/`, one segment or more. Its `/` is written as a plain path separator (`/v1/models/openai/gpt-6.2-astra`); there is no percent-encoded form, since the edge refuses an escaped slash (x-path-handling).",
             "x-rest-of-path": true
           },
           {
@@ -20165,13 +20165,16 @@
           "id": {
             "type": "string",
             "enum": [
-              "openai/gpt-5.5",
-              "openai/gpt-5.6-sol",
-              "anthropic/claude-opus-4-8",
-              "anthropic/claude-fable-5",
-              "deepseek/deepseek-v4-pro",
-              "moonshotai/kimi-k3",
-              "zai/glm-5.2"
+              "openai/gpt-6.2-astra",
+              "openai/gpt-6.2-sol",
+              "openai/gpt-6-luna",
+              "anthropic/claude-opus-5-5",
+              "anthropic/claude-fable-5-2",
+              "anthropic/claude-sonnet-5-5",
+              "anthropic/claude-haiku-5-5",
+              "deepseek/deepseek-flash",
+              "moonshotai/kimi-k3.1-pro",
+              "zai/glm-5.3"
             ]
           },
           "type": {
@@ -21343,13 +21346,16 @@
       "EngineAgentModelID": {
         "type": "string",
         "enum": [
-          "openai/gpt-5.5",
-          "openai/gpt-5.6-sol",
-          "anthropic/claude-opus-4-8",
-          "anthropic/claude-fable-5",
-          "deepseek/deepseek-v4-pro",
-          "moonshotai/kimi-k3",
-          "zai/glm-5.2"
+          "openai/gpt-6.2-astra",
+          "openai/gpt-6.2-sol",
+          "openai/gpt-6-luna",
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-fable-5-2",
+          "anthropic/claude-sonnet-5-5",
+          "anthropic/claude-haiku-5-5",
+          "deepseek/deepseek-flash",
+          "moonshotai/kimi-k3.1-pro",
+          "zai/glm-5.3"
         ],
         "description": "Engine model catalog ID (`provider/model`). Surrounding whitespace is trimmed on input."
       },

@@ -3,40 +3,62 @@ package agent
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tetral-ai/tetral/api"
 )
 
-func TestTheFileStatesTheSupportedModels(t *testing.T) {
+func TestEveryModelEnumOfTheFileIsTheLineup(t *testing.T) {
 	data, err := api.Files.ReadFile(api.File)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var file struct {
-		Components struct {
-			Schemas struct {
-				Named struct {
-					Enum []string `json:"enum"`
-				} `json:"EngineAgentModelID"`
-				Listed struct {
-					Properties struct {
-						ID struct {
-							Enum []string `json:"enum"`
-						} `json:"id"`
-					} `json:"properties"`
-				} `json:"BetaModelInfo"`
-			} `json:"schemas"`
-		} `json:"components"`
-	}
+	var file any
 	if err := json.Unmarshal(data, &file); err != nil {
 		t.Fatal(err)
 	}
-	supported := supportedModelIDs()
-	want := slices.Sorted(slices.Values(supported[:]))
-	for name, stated := range map[string][]string{"EngineAgentModelID": file.Components.Schemas.Named.Enum, "BetaModelInfo.id": file.Components.Schemas.Listed.Properties.ID.Enum} {
-		if got := slices.Sorted(slices.Values(stated)); !slices.Equal(got, want) {
-			t.Errorf("the file's %s = %v; Engine admits %v", name, got, want)
+	modelEnums := 0
+	var walk func(path string, value any)
+	walk = func(path string, value any) {
+		switch typed := value.(type) {
+		case map[string]any:
+			if values, ok := typed["enum"].([]any); ok && listsLineupProviderModelIDs(values) {
+				modelEnums++
+				got := make([]string, 0, len(values))
+				for _, value := range values {
+					text, _ := value.(string)
+					got = append(got, text)
+				}
+				if !slices.Equal(got, SupportedModelIDs()) {
+					t.Errorf("%s.enum = %v; want the lineup %v", path, got, SupportedModelIDs())
+				}
+			}
+			for key, child := range typed {
+				walk(path+"."+key, child)
+			}
+		case []any:
+			for _, child := range typed {
+				walk(path, child)
+			}
 		}
 	}
+	walk("$", file)
+	if modelEnums != 2 {
+		t.Fatalf("the file has %d enums of model IDs; want 2 (EngineAgentModelID and BetaModelInfo.id)", modelEnums)
+	}
+}
+
+func listsLineupProviderModelIDs(values []any) bool {
+	for _, value := range values {
+		text, ok := value.(string)
+		if !ok {
+			continue
+		}
+		provider, model, found := strings.Cut(text, "/")
+		if found && model != "" && slices.ContainsFunc(SupportedModelIDs(), func(id string) bool { return ModelProvider(id) == provider }) {
+			return true
+		}
+	}
+	return false
 }

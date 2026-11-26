@@ -147,7 +147,7 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 	var report struct{ SessionID, AgentID, EnvironmentID string }
 	report.EnvironmentID, _ = here.object(t, http.MethodPost, "/v1/environments?beta=true", map[string]any{"name": "replica-public-environment",
 		"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}})["id"].(string)
-	report.AgentID, _ = here.object(t, http.MethodPost, "/v1/agents?beta=true", map[string]any{"name": "replica-public-agent", "model": "anthropic/claude-opus-4-8",
+	report.AgentID, _ = here.object(t, http.MethodPost, "/v1/agents?beta=true", map[string]any{"name": "replica-public-agent", "model": "anthropic/claude-opus-5-5",
 		"approval_mode": "ask_for_approval", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "family": "claude"}}})["id"].(string)
 	created := here.object(t, http.MethodPost, "/v1/sessions?beta=true", map[string]any{"agent": report.AgentID, "environment_id": report.EnvironmentID, "vault_ids": []string{}})
 	report.SessionID, _ = created["id"].(string)

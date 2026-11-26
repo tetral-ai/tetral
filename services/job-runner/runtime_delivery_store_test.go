@@ -632,14 +632,14 @@ func TestRuntimeConfigDeliveryRebuildsTheColdBootstrapAgentSettings(t *testing.T
 		{
 			name:          "configured MCP policy",
 			sessionID:     "sesn_runtime_config_policy",
-			agentConfig:   `{"name":"agent","model":"anthropic/claude-opus-4-8","system":"Operate as the session specialist.","tools":[{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],"metadata":{}}`,
+			agentConfig:   `{"name":"agent","model":"anthropic/claude-opus-5-5","system":"Operate as the session specialist.","tools":[{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],"metadata":{}}`,
 			installedJSON: `{"tools":[{"type":"tetral_agent_toolset","family":"claude"},{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`,
 			wantSystem:    "Operate as the session specialist.",
 		},
 		{
 			name:          "empty MCP policy",
 			sessionID:     "sesn_runtime_config_policy_empty",
-			agentConfig:   `{"name":"agent","model":"anthropic/claude-opus-4-8","system":null,"tools":[],"mcp_servers":[],"metadata":{}}`,
+			agentConfig:   `{"name":"agent","model":"anthropic/claude-opus-5-5","system":null,"tools":[],"mcp_servers":[],"metadata":{}}`,
 			installedJSON: `{"tools":[{"type":"tetral_agent_toolset","family":"claude"}],"mcp_servers":[]}`,
 		},
 	} {

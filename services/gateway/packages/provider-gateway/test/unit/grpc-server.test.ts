@@ -270,7 +270,7 @@ function metadata(): Metadata {
 
 function validAnthropicProviderRequest() {
   return validProviderRequest({
-    model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
+    model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
   });
 }
 

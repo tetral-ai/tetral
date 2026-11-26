@@ -1,9 +1,11 @@
+import { modelMediaSupport } from "@tetral/gateway-protocol/src/model-media.js";
+
 import type { ProviderRules } from "./rules.js";
 
 export const DeepSeekRuleIds = [
   "deepseek-reasoning-default",
   "deepseek-reasoning-remap",
-  "deepseek-unsupported-media",
+  "deepseek-media-lowering",
   "deepseek-provider-options",
   "deepseek-effort-lowering",
   "deepseek-sampling-defaults",
@@ -13,12 +15,12 @@ export const DeepSeekRuleIds = [
   "deepseek-output-cap",
 ] as const;
 
-export const DeepSeekV4ProDefaultEffort = "high" as const;
+export const DeepSeekFlashDefaultEffort = "high" as const;
 
-export const DeepSeekV4ProRules: ProviderRules = {
+export const DeepSeekFlashRules: ProviderRules = {
   ruleIds: DeepSeekRuleIds,
   providerId: "deepseek",
-  modelId: "deepseek-v4-pro",
+  modelId: "deepseek-flash",
   providerFamily: "openai-compatible",
   reasoning: {
     strategy: "provider-options",
@@ -28,10 +30,7 @@ export const DeepSeekV4ProRules: ProviderRules = {
   },
   scrubToolCallIds: false,
   cacheControl: undefined,
-  supportedMedia: {
-    exactMimes: [],
-    mimePrefixes: [],
-  },
+  supportedMedia: modelMediaSupport("deepseek", "deepseek-flash"),
   effort: {
     allowed: ["low", "medium", "high", "max"],
     noEffortVariants: [""],
@@ -43,7 +42,7 @@ export const DeepSeekV4ProRules: ProviderRules = {
   freeformTools: undefined,
   providerOptions: {
     deepseek: {
-      reasoningEffort: DeepSeekV4ProDefaultEffort,
+      reasoningEffort: DeepSeekFlashDefaultEffort,
     },
   },
   dynamicProviderOptions: undefined,

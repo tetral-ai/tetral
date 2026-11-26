@@ -79,7 +79,7 @@ describe("provider-gateway command records", () => {
 			},
 		});
 		try {
-			const resolved = await dependencies.credentialResolver.resolve(validProviderRequest({ model: { providerId: "openai", modelId: "gpt-5.5", variant: "" } }));
+			const resolved = await dependencies.credentialResolver.resolve(validProviderRequest({ model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "" } }));
 			expect(resolved).toMatchObject({ ok: true, credential: { source: "platform", platformKey: { keyId: "pfk_openai_1" } } });
 			dependencies.credentialResolver.recordPlatformFailure("pfk_openai_1", {
 				action: "quarantine",

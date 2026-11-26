@@ -1,48 +1,158 @@
 import { describe, expect, test } from "bun:test";
 import {
-  AnthropicFable5DefaultEffort,
-  AnthropicFable5Rules,
-  AnthropicOpus48DefaultEffort,
-  AnthropicOpus48Rules,
+  AnthropicFable52Rules,
+  AnthropicHaiku55Rules,
+  AnthropicOpus55Rules,
+  AnthropicSonnet55Rules,
 } from "../../src/rules/anthropic.js";
-import { DeepSeekV4ProDefaultEffort, DeepSeekV4ProRules } from "../../src/rules/deepseek.js";
-import { MoonshotKimiK3DefaultEffort, MoonshotKimiK3Rules } from "../../src/rules/moonshotai.js";
+import { DeepSeekFlashDefaultEffort, DeepSeekFlashRules } from "../../src/rules/deepseek.js";
+import { MoonshotKimiK31ProRules } from "../../src/rules/moonshotai.js";
 import {
-  OpenAIGPT55DefaultEffort,
-  OpenAIGPT55Rules,
-  OpenAIGPT56SolDefaultEffort,
-  OpenAIGPT56SolRules,
+  OpenAIDefaultEffort,
+  OpenAIGPT62AstraRules,
+  OpenAIGPT62SolRules,
+  OpenAIGPT6LunaRules,
 } from "../../src/rules/openai.js";
-import { ZaiGLM52DefaultEffort, ZaiGLM52Rules } from "../../src/rules/zai.js";
-import { GatewayAuxiliaryRuleIds } from "../../src/rules/index.js";
+import { ZaiGLM53DefaultEffort, ZaiGLM53Rules } from "../../src/rules/zai.js";
+import { GatewayAuxiliaryRuleIds, GatewayProviderRules } from "../../src/rules/index.js";
 
-const rules = [
-  AnthropicOpus48Rules,
-  AnthropicFable5Rules,
-  OpenAIGPT55Rules,
-  OpenAIGPT56SolRules,
-  DeepSeekV4ProRules,
-  MoonshotKimiK3Rules,
-  ZaiGLM52Rules,
-] as const;
+const lineup = [
+  "openai/gpt-6.2-astra",
+  "openai/gpt-6.2-sol",
+  "openai/gpt-6-luna",
+  "anthropic/claude-opus-5-5",
+  "anthropic/claude-fable-5-2",
+  "anthropic/claude-sonnet-5-5",
+  "anthropic/claude-haiku-5-5",
+  "deepseek/deepseek-flash",
+  "moonshotai/kimi-k3.1-pro",
+  "zai/glm-5.3",
+];
+
+const defaultEffort: Record<string, string | undefined> = {
+  "openai/gpt-6.2-astra": "medium",
+  "openai/gpt-6.2-sol": "medium",
+  "openai/gpt-6-luna": "medium",
+  "anthropic/claude-opus-5-5": "medium",
+  "anthropic/claude-fable-5-2": "high",
+  "anthropic/claude-sonnet-5-5": "high",
+  "anthropic/claude-haiku-5-5": "medium",
+  "deepseek/deepseek-flash": "high",
+  "moonshotai/kimi-k3.1-pro": undefined,
+  "zai/glm-5.3": "max",
+};
+
+const anthropicRules = [AnthropicOpus55Rules, AnthropicFable52Rules, AnthropicSonnet55Rules, AnthropicHaiku55Rules];
+const openAIRules = [OpenAIGPT62AstraRules, OpenAIGPT62SolRules, OpenAIGPT6LunaRules];
+
+function sentEffort(rules: (typeof GatewayProviderRules)[number]): unknown {
+  if (rules.effort === undefined) {
+    return undefined;
+  }
+  const options = rules.providerOptions[rules.effort.providerKey] as Record<string, unknown> | undefined;
+  return options?.[rules.effort.providerOptionKey];
+}
 
 describe("provider lowering rule invariants", () => {
+  test("the registry holds one record per lineup model in lineup order", () => {
+    expect(GatewayProviderRules.map((rules) => `${rules.providerId}/${rules.modelId}`)).toEqual(lineup);
+  });
+
+  test("each record sends the lineup default effort, which its allowed efforts hold", () => {
+    for (const rules of GatewayProviderRules) {
+      const id = `${rules.providerId}/${rules.modelId}`;
+      expect(sentEffort(rules), id).toBe(defaultEffort[id]);
+      if (rules.effort !== undefined) {
+        expect(rules.effort.allowed, id).toContain(defaultEffort[id]!);
+      }
+    }
+    expect(OpenAIDefaultEffort).toBe("medium");
+    expect(DeepSeekFlashDefaultEffort).toBe("high");
+    expect(ZaiGLM53DefaultEffort).toBe("max");
+  });
+
+  test("kimi-k3.1-pro sends neither an effort nor a thinking option", () => {
+    expect(MoonshotKimiK31ProRules.effort).toBeUndefined();
+    expect(MoonshotKimiK31ProRules.providerOptions.anthropic).not.toHaveProperty("effort");
+    expect(MoonshotKimiK31ProRules.providerOptions.anthropic).not.toHaveProperty("thinking");
+    expect(MoonshotKimiK31ProRules.dynamicProviderOptions).toBeUndefined();
+    expect(MoonshotKimiK31ProRules.schemaStrategy).toBe("moonshot");
+  });
+
+  test("no record sends a header or sets freeformTools", () => {
+    for (const rules of GatewayProviderRules) {
+      expect(rules.headers, `${rules.providerId}/${rules.modelId}`).toEqual({});
+      expect(rules.freeformTools, `${rules.providerId}/${rules.modelId}`).toBeUndefined();
+    }
+  });
+
+  test("the Anthropic records differ only in model and effort", () => {
+    const shape = ({ modelId: _modelId, providerOptions, ...rest }: (typeof anthropicRules)[number]) => ({
+      ...rest,
+      providerOptions: { anthropic: { ...(providerOptions.anthropic as Record<string, unknown>), effort: undefined } },
+    });
+    for (const rules of anthropicRules) {
+      expect(shape(rules)).toEqual(shape(AnthropicOpus55Rules));
+      expect(rules.providerOptions.anthropic).toMatchObject({ thinking: { type: "adaptive", display: "summarized" } });
+    }
+  });
+
+  test("the OpenAI records differ only in model and structured output", () => {
+    const shape = ({ modelId: _modelId, structuredOutputStrategy: _strategy, supportedMedia: _media, ...rest }: (typeof openAIRules)[number]) => rest;
+    for (const rules of openAIRules) {
+      expect(shape(rules)).toEqual(shape(OpenAIGPT62AstraRules));
+    }
+  });
+
+  test("structured output with a JSON schema is the strategy of luna and the Anthropic models", () => {
+    const strategy = Object.fromEntries(GatewayProviderRules.map((rules) => [`${rules.providerId}/${rules.modelId}`, rules.structuredOutputStrategy]));
+    expect(strategy).toEqual({
+      "openai/gpt-6.2-astra": "unsupported",
+      "openai/gpt-6.2-sol": "unsupported",
+      "openai/gpt-6-luna": "native_json_schema",
+      "anthropic/claude-opus-5-5": "native_json_schema",
+      "anthropic/claude-fable-5-2": "native_json_schema",
+      "anthropic/claude-sonnet-5-5": "native_json_schema",
+      "anthropic/claude-haiku-5-5": "native_json_schema",
+      "deepseek/deepseek-flash": "json_object",
+      "moonshotai/kimi-k3.1-pro": "unsupported",
+      "zai/glm-5.3": "unsupported",
+    });
+  });
+
+  test("supported media follow the lineup media", () => {
+    const media = Object.fromEntries(GatewayProviderRules.map((rules) => [`${rules.providerId}/${rules.modelId}`, rules.supportedMedia]));
+    const imageAndPdf = { exactMimes: ["application/pdf"], mimePrefixes: ["image/"] };
+    const imageOnly = { exactMimes: [], mimePrefixes: ["image/"] };
+    expect(media).toEqual({
+      "openai/gpt-6.2-astra": imageAndPdf,
+      "openai/gpt-6.2-sol": imageAndPdf,
+      "openai/gpt-6-luna": imageAndPdf,
+      "anthropic/claude-opus-5-5": imageAndPdf,
+      "anthropic/claude-fable-5-2": imageAndPdf,
+      "anthropic/claude-sonnet-5-5": imageAndPdf,
+      "anthropic/claude-haiku-5-5": imageAndPdf,
+      "deepseek/deepseek-flash": imageOnly,
+      "moonshotai/kimi-k3.1-pro": imageOnly,
+      "zai/glm-5.3": { exactMimes: [], mimePrefixes: [] },
+    });
+  });
+
   test("rule id sets stay pinned to the implemented provider behavior matrix", () => {
-    expect(AnthropicOpus48Rules.ruleIds).toEqual([
+    expect(AnthropicOpus55Rules.ruleIds).toEqual([
       "anthropic-content-normalization",
       "anthropic-tool-id-scrubbing",
       "anthropic-media-lowering",
       "anthropic-cache-placement",
       "anthropic-adaptive-thinking",
       "anthropic-reasoning-metadata",
-      "anthropic-beta-header",
+      "anthropic-header-absence",
       "anthropic-sampling-defaults",
       "anthropic-schema-passthrough",
       "anthropic-error-mapping",
       "anthropic-output-cap",
     ]);
-    expect(AnthropicFable5Rules.ruleIds).toEqual(AnthropicOpus48Rules.ruleIds);
-    expect(OpenAIGPT55Rules.ruleIds).toEqual([
+    expect(OpenAIGPT62AstraRules.ruleIds).toEqual([
       "openai-reasoning-metadata",
       "openai-effort-lowering",
       "openai-request-options",
@@ -56,11 +166,10 @@ describe("provider lowering rule invariants", () => {
       "openai-error-mapping",
       "openai-output-cap",
     ]);
-    expect(OpenAIGPT56SolRules.ruleIds).toEqual(OpenAIGPT55Rules.ruleIds);
-    expect(DeepSeekV4ProRules.ruleIds).toEqual([
+    expect(DeepSeekFlashRules.ruleIds).toEqual([
       "deepseek-reasoning-default",
       "deepseek-reasoning-remap",
-      "deepseek-unsupported-media",
+      "deepseek-media-lowering",
       "deepseek-provider-options",
       "deepseek-effort-lowering",
       "deepseek-sampling-defaults",
@@ -69,7 +178,7 @@ describe("provider lowering rule invariants", () => {
       "deepseek-error-mapping",
       "deepseek-output-cap",
     ]);
-    expect(MoonshotKimiK3Rules.ruleIds).toEqual([
+    expect(MoonshotKimiK31ProRules.ruleIds).toEqual([
       "kimi-content-media-lowering",
       "kimi-cache-placement",
       "kimi-tool-streaming",
@@ -80,7 +189,7 @@ describe("provider lowering rule invariants", () => {
       "kimi-terminal-cache-usage",
       "kimi-output-cap",
     ]);
-    expect(ZaiGLM52Rules.ruleIds).toEqual([
+    expect(ZaiGLM53Rules.ruleIds).toEqual([
       "zai-unsupported-media",
       "zai-reasoning-remap",
       "zai-thinking-mode",
@@ -94,77 +203,12 @@ describe("provider lowering rule invariants", () => {
     expect(GatewayAuxiliaryRuleIds).toEqual(["OAI-OAUTH"]);
   });
 
-  test("anthropic-output-cap pins Anthropic output-cap provenance", () => expect(AnthropicOpus48Rules.ruleIds).toContain("anthropic-output-cap"));
-  test("claude-fable-5 freezes the Claude Opus rule family for its exact model id", () => {
-    const { modelId: _opusModelId, providerOptions: _opusProviderOptions, ...opusFamily } = AnthropicOpus48Rules;
-    const { modelId: _fableModelId, providerOptions: _fableProviderOptions, ...fableFamily } = AnthropicFable5Rules;
-    expect(fableFamily).toEqual(opusFamily);
-  });
-  test("claude-opus-4-8 freezes xhigh as its platform default effort", () => {
-    expect(AnthropicOpus48DefaultEffort).toBe("xhigh");
-    expect(AnthropicOpus48Rules.providerOptions.anthropic).toMatchObject({ effort: "xhigh" });
-  });
-  test("claude-fable-5 freezes high as its platform default effort", () => {
-    expect(AnthropicFable5DefaultEffort).toBe("high");
-    expect(AnthropicFable5Rules.providerOptions.anthropic).toMatchObject({ effort: "high" });
-  });
-  test("openai-output-cap pins inert OpenAI output-cap provenance", () => expect(OpenAIGPT55Rules.ruleIds).toContain("openai-output-cap"));
-  test("gpt-5.5 freezes medium as its platform default effort", () => {
-    expect(OpenAIGPT55DefaultEffort).toBe("medium");
-    expect(OpenAIGPT55Rules.providerOptions.openai).toMatchObject({ reasoningEffort: "medium" });
-  });
-  test("gpt-5.6-sol freezes medium as its platform default effort", () => {
-    expect(OpenAIGPT56SolDefaultEffort).toBe("medium");
-    expect(OpenAIGPT56SolRules.providerOptions.openai).toMatchObject({ reasoningEffort: "medium" });
-    expect(OpenAIGPT56SolRules.effort).toEqual(OpenAIGPT55Rules.effort);
-    expect(OpenAIGPT56SolRules.modelId).toBe("gpt-5.6-sol");
-  });
-  test("OAI-OAUTH pins the subscription transport delta", () => expect(GatewayAuxiliaryRuleIds).toContain("OAI-OAUTH"));
-  test("deepseek-output-cap pins DeepSeek output-cap provenance", () => expect(DeepSeekV4ProRules.ruleIds).toContain("deepseek-output-cap"));
-  test("deepseek-v4-pro freezes high as its platform default effort", () => {
-    expect(DeepSeekV4ProDefaultEffort).toBe("high");
-    expect(DeepSeekV4ProRules.providerOptions.deepseek).toMatchObject({ reasoningEffort: "high" });
-  });
-  test("kimi-terminal-cache-usage pins terminal-frame cache accounting", () => expect(MoonshotKimiK3Rules.ruleIds).toContain("kimi-terminal-cache-usage"));
-  test("kimi-output-cap pins Kimi output-cap provenance", () => expect(MoonshotKimiK3Rules.ruleIds).toContain("kimi-output-cap"));
-  test("kimi-k3 freezes native thinking and exact-id sampling/schema constants", () => {
-    expect(MoonshotKimiK3Rules.dynamicProviderOptions).toBeUndefined();
-    expect(MoonshotKimiK3Rules.sampling).toEqual({
-      temperature: undefined,
-      topP: undefined,
-      topK: undefined,
-    });
-    expect(MoonshotKimiK3Rules.schemaStrategy).toBe("moonshot");
-  });
-  test("kimi-k3 freezes its max reasoning posture as transport-native field absence", () => {
-    expect(MoonshotKimiK3DefaultEffort).toBeUndefined();
-    expect(MoonshotKimiK3Rules.effort).toBeUndefined();
-    expect(MoonshotKimiK3Rules.providerOptions.anthropic).not.toHaveProperty("effort");
-    expect(MoonshotKimiK3Rules.providerOptions.anthropic).not.toHaveProperty("thinking");
-  });
-  test("zai-output-cap pins Z.ai output-cap provenance", () => expect(ZaiGLM52Rules.ruleIds).toContain("zai-output-cap"));
-  test("zai-glm-5.2 freezes high as its platform default effort", () => {
-    expect(ZaiGLM52DefaultEffort).toBe("high");
-    expect(ZaiGLM52Rules.providerOptions.zai).toMatchObject({ reasoningEffort: "high" });
-  });
-
   test("only the empty string is treated as no-effort ModelRef.variant", () => {
-    for (const rule of rules) {
-      if (rule.effort === undefined) {
+    for (const rules of GatewayProviderRules) {
+      if (rules.effort === undefined) {
         continue;
       }
-      expect(rule.effort.noEffortVariants, `${rule.providerId}/${rule.modelId}`).toEqual([""]);
-    }
-  });
-
-  test("model rules declare provider-wire structured-output capability", () => {
-    expect(AnthropicOpus48Rules.structuredOutputStrategy).toBe("native_json_schema");
-    expect(AnthropicFable5Rules.structuredOutputStrategy).toBe("native_json_schema");
-    expect(DeepSeekV4ProRules.structuredOutputStrategy).toBe("json_object");
-    for (const rule of rules.filter((rule) =>
-      rule !== AnthropicOpus48Rules && rule !== AnthropicFable5Rules && rule !== DeepSeekV4ProRules
-    )) {
-      expect(rule.structuredOutputStrategy, `${rule.providerId}/${rule.modelId}`).toBe("unsupported");
+      expect(rules.effort.noEffortVariants, `${rules.providerId}/${rules.modelId}`).toEqual([""]);
     }
   });
 });

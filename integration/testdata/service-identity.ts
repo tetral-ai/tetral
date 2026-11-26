@@ -50,7 +50,7 @@ try {
     providerClient = new ProviderGatewayServiceClient(`127.0.0.1:${ps.grpcPort}`, credentials.createInsecure());
     const mp = await mcp.bind("127.0.0.1:0");
     mcpClient = new McpConnectorServiceClient(`127.0.0.1:${mp}`, credentials.createInsecure());
-    const providerRequest = validProviderRequest({ ...base, model: { providerId: "openai", modelId: "gpt-5.6-sol", variant: "" }, runtimeBindingToken: process.env.TETRAL_TEST_RUNTIME_BINDING_TOKEN! });
+    const providerRequest = validProviderRequest({ ...base, model: { providerId: "openai", modelId: "gpt-6.2-sol", variant: "" }, runtimeBindingToken: process.env.TETRAL_TEST_RUNTIME_BINDING_TOKEN! });
     const stream = async (request: any, token: string) => await new Promise<any[]>((resolve, reject) => { const events: any[] = []; const call = providerClient.streamProviderRequest(request, metadata(token), { deadline: Date.now() + 5000 }); call.on("data", (event: any) => events.push(event)); call.on("error", reject); call.on("end", () => resolve(events)); });
     const events = await stream(providerRequest, "runtime");
     assert.equal(events.length, 1);

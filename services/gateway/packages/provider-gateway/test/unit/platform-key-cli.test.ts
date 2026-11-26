@@ -475,7 +475,7 @@ describe("Gateway platform-key ops CLI", () => {
       expect(mock.requests).toHaveLength(1);
       expect(mock.requests[0]?.headers.authorization).toBe("Bearer fixture-platform-openai-key");
       expect(mock.requests[0]?.body).toMatchObject({
-        model: "gpt-5.5",
+        model: "gpt-6.2-astra",
         stream: true,
         store: false,
       });
@@ -637,7 +637,7 @@ function openAIGoldenRequest(): ProviderRequest {
     modelRequestId: "mreq_pool_openai_1",
     workspaceId: "wksp_pool",
     sessionId: "sesn_pool_openai",
-    model: { providerId: "openai", modelId: "gpt-5.5", variant: "xhigh" },
+    model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "xhigh" },
     context: [
       {
         role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,

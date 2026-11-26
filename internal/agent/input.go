@@ -26,18 +26,6 @@ const (
 const githubMCPCatalogURL = "https://api.githubcopilot.com/mcp/"
 const slackMCPCatalogURL = "https://mcp.slack.com/mcp"
 
-func supportedModelIDs() [7]string {
-	return [7]string{
-		"openai/gpt-5.5",
-		"openai/gpt-5.6-sol",
-		"anthropic/claude-opus-4-8",
-		"anthropic/claude-fable-5",
-		"deepseek/deepseek-v4-pro",
-		"moonshotai/kimi-k3",
-		"zai/glm-5.2",
-	}
-}
-
 var allowedCreateKeys = map[string]struct{}{
 	"name":          {},
 	"model":         {},
@@ -427,22 +415,10 @@ func canonicalizeModelRef(modelID string, variant string, path string) (string, 
 	if variant != "" {
 		return "", "", &ValidationError{Message: path + ".variant is not supported in this stage"}
 	}
-	if strings.Count(modelID, "/") != 1 {
-		return "", "", &ValidationError{Message: supportedModelErrorMessage(path)}
-	}
-	if !isSupportedModelID(modelID) {
-		return "", "", &ValidationError{Message: supportedModelErrorMessage(path)}
+	if !IsSupportedModel(modelID) {
+		return "", "", &ValidationError{Message: UnsupportedModelMessage()}
 	}
 	return modelID, variant, nil
-}
-
-func isSupportedModelID(modelID string) bool {
-	for _, supported := range supportedModelIDs() {
-		if modelID == supported {
-			return true
-		}
-	}
-	return false
 }
 
 func decodeApprovalModeField(field string, raw json.RawMessage) (ApprovalMode, error) {
@@ -467,11 +443,6 @@ func validateApprovalMode(mode ApprovalMode) error {
 	default:
 		return &ValidationError{Message: "approval_mode must be one of full_access, ask_for_approval, approve_for_me"}
 	}
-}
-
-func supportedModelErrorMessage(path string) string {
-	modelIDs := supportedModelIDs()
-	return fmt.Sprintf("%s must be one of %s", path, strings.Join(modelIDs[:], ", "))
 }
 
 func decodeUnsupportedNullField(field string, raw json.RawMessage) error {

@@ -146,7 +146,7 @@ func TestSessionHTTPCompatibilityPinsToolFamilyAndRejectsPreLawAgent(t *testing.
 	}
 
 	if _, err := env.admin.ExecContext(context.Background(),
-		`UPDATE agent_versions SET config_json = '{"name":"pre-law","model":"anthropic/claude-opus-4-8","tools":[]}' WHERE agent_id = $1 AND version = 1`,
+		`UPDATE agent_versions SET config_json = '{"name":"pre-law","model":"anthropic/claude-opus-5-5","tools":[]}' WHERE agent_id = $1 AND version = 1`,
 		env.agentID); err != nil {
 		t.Fatalf("seed pre-law agent version: %v", err)
 	}
@@ -471,7 +471,7 @@ func createSessionRealDependenciesAgent(t *testing.T, service *agent.Service, wo
 	created, err := service.Create(context.Background(), workspaceID, agent.CreateAgentRequest{
 		AgentConfig: agent.AgentConfig{
 			Name:  name,
-			Model: "anthropic/claude-opus-4-8",
+			Model: "anthropic/claude-opus-5-5",
 			Tools: agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
 		},
 	})

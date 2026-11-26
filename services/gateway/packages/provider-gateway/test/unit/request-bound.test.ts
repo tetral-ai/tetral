@@ -21,9 +21,9 @@ import { ProviderGatewayServiceShell } from "../../src/service.js";
 import { validProviderRequest } from "./fixtures.js";
 
 const routes = [
-  { family: "anthropic", providerId: "anthropic", modelId: "claude-opus-4-8", supplyMode: "anthropic-api-key" },
-  { family: "openai", providerId: "openai", modelId: "gpt-5.5", supplyMode: "openai-api-key" },
-  { family: "openai-compatible", providerId: "deepseek", modelId: "deepseek-v4-pro", supplyMode: "deepseek-api-key" },
+  { family: "anthropic", providerId: "anthropic", modelId: "claude-opus-5-5", supplyMode: "anthropic-api-key" },
+  { family: "openai", providerId: "openai", modelId: "gpt-6.2-astra", supplyMode: "openai-api-key" },
+  { family: "openai-compatible", providerId: "deepseek", modelId: "deepseek-flash", supplyMode: "deepseek-api-key" },
 ] as const;
 type Route = (typeof routes)[number];
 

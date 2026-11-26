@@ -1,6 +1,8 @@
+import { modelMediaSupport } from "@tetral/gateway-protocol/src/model-media.js";
+
 import type { ProviderRules } from "./rules.js";
 
-export const MoonshotKimiK3RuleIds = [
+export const MoonshotKimiRuleIds = [
   "kimi-content-media-lowering",
   "kimi-cache-placement",
   "kimi-tool-streaming",
@@ -12,12 +14,10 @@ export const MoonshotKimiK3RuleIds = [
   "kimi-output-cap",
 ] as const;
 
-export const MoonshotKimiK3DefaultEffort = undefined;
-
-export const MoonshotKimiK3Rules: ProviderRules = {
-  ruleIds: MoonshotKimiK3RuleIds,
+export const MoonshotKimiK31ProRules: ProviderRules = {
+  ruleIds: MoonshotKimiRuleIds,
   providerId: "moonshotai",
-  modelId: "kimi-k3",
+  modelId: "kimi-k3.1-pro",
   providerFamily: "anthropic",
   reasoning: {
     strategy: "provider-metadata",
@@ -34,10 +34,7 @@ export const MoonshotKimiK3Rules: ProviderRules = {
     firstSystemMessages: 2,
     lastNonSystemMessages: 2,
   },
-  supportedMedia: {
-    exactMimes: ["application/pdf", "text/plain"],
-    mimePrefixes: ["image/"],
-  },
+  supportedMedia: modelMediaSupport("moonshotai", "kimi-k3.1-pro"),
   effort: undefined,
   requestOptions: undefined,
   toolOptions: undefined,

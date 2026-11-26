@@ -134,7 +134,7 @@ function encoded(served: Served): string {
 }
 
 function catalogRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
-  return validProviderRequest({ model: { providerId: "openai", modelId: "gpt-5.5", variant: "" }, ...overrides });
+  return validProviderRequest({ model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "" }, ...overrides });
 }
 
 async function sdk(
@@ -247,7 +247,7 @@ async function recordedGLM(): Promise<Served> {
     validProviderRequest({
       requestId: "req_glm_recorded_stream",
       modelRequestId: "mreq_glm_recorded_stream",
-      model: { providerId: "zai", modelId: "glm-5.2", variant: "" },
+      model: { providerId: "zai", modelId: "glm-5.3", variant: "" },
       tools: [
         {
           name: "Search",

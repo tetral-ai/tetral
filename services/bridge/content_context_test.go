@@ -35,7 +35,7 @@ func TestPostgreSQLContentColdContext(t *testing.T) {
 			t.Run(vector.Name, func(t *testing.T) {
 				f := newContentDeclarationFixture(t)
 				f.store.RuntimeBindingTokenHMACKey = []byte("content-cold-context-test-signing-key")
-				sessionfixture.SeedBridgeAPIAgentConfig(t, f.admin, "default", f.scope.SessionId, `{"name":"agent","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset","family":"gpt","default_config":{"permission_policy":{"type":"always_allow"}}}],"metadata":{}}`)
+				sessionfixture.SeedBridgeAPIAgentConfig(t, f.admin, "default", f.scope.SessionId, `{"name":"agent","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset","family":"gpt","default_config":{"permission_policy":{"type":"always_allow"}}}],"metadata":{}}`)
 				installed, err := json.Marshal(map[string]any{"tools": vector.InstalledTools, "mcp_servers": []any{}})
 				if err != nil {
 					t.Fatal(err)

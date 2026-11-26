@@ -255,7 +255,7 @@ func assertAgentListCount(t *testing.T, router http.Handler, want int) {
 func createAgentForStrictDecodeTest(t *testing.T, router http.Handler) string {
 	t.Helper()
 	recorder := postAgentRequest(t, router, "/v1/agents",
-		`{"name":"strict-update","model":"anthropic/claude-opus-4-8","system":"v1"}`)
+		`{"name":"strict-update","model":"anthropic/claude-opus-5-5","system":"v1"}`)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("setup create: expected 200, got %d: %s", recorder.Code, recorder.Body.String())
 	}
@@ -285,7 +285,7 @@ func getAgentForStrictDecodeTest(t *testing.T, router http.Handler, agentID stri
 func TestCreateAgentValid(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	body := `{"name":"my agent","model":"anthropic/claude-opus-4-8","system":"You are helpful."}`
+	body := `{"name":"my agent","model":"anthropic/claude-opus-5-5","system":"You are helpful."}`
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
@@ -343,13 +343,13 @@ func TestAgentHTTPCompatibilityExactlyOneToolsetAndNullClearMessages(t *testing.
 func TestCreateAgentAcceptsStandardModelSpeedAndHidesInternalVariant(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	recorder := postAgentRequest(t, router, "/v1/agents", `{"name":"standard","model":{"id":"openai/gpt-5.5","speed":"standard"}}`)
+	recorder := postAgentRequest(t, router, "/v1/agents", `{"name":"standard","model":{"id":"openai/gpt-6.2-astra","speed":"standard"}}`)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s; want 200", recorder.Code, recorder.Body.String())
 	}
 	var response map[string]any
 	_ = json.Unmarshal(recorder.Body.Bytes(), &response)
-	if model, ok := response["model"].(map[string]any); !ok || model["id"] != "openai/gpt-5.5" {
+	if model, ok := response["model"].(map[string]any); !ok || model["id"] != "openai/gpt-6.2-astra" {
 		t.Fatalf("model = %v; want canonical provider/model id", response["model"])
 	}
 	if _, ok := response["model_variant"]; ok {
@@ -360,7 +360,7 @@ func TestCreateAgentAcceptsStandardModelSpeedAndHidesInternalVariant(t *testing.
 func TestCreateAgentRejectsFastModelSpeed(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	recorder := postAgentRequest(t, outside(router), "/v1/agents", `{"name":"fast","model":{"id":"openai/gpt-5.5","speed":"fast"}}`)
+	recorder := postAgentRequest(t, outside(router), "/v1/agents", `{"name":"fast","model":{"id":"openai/gpt-6.2-astra","speed":"fast"}}`)
 	assertAgentInvalidRequestError(t, recorder)
 	var response map[string]any
 	_ = json.Unmarshal(recorder.Body.Bytes(), &response)
@@ -471,7 +471,7 @@ func TestCreateAgentRejectsUnsupportedApprovalAndMultiagentTopology(t *testing.T
 func TestCreateAgentMissingName(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	body := `{"model":"anthropic/claude-opus-4-8"}`
+	body := `{"model":"anthropic/claude-opus-5-5"}`
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
@@ -487,7 +487,7 @@ func TestCreateAgentMissingName(t *testing.T) {
 func TestGetAgentExisting(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	createBody := `{"name":"test","model":"anthropic/claude-opus-4-8"}`
+	createBody := `{"name":"test","model":"anthropic/claude-opus-5-5"}`
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(createBody))
 	createReq.Header.Set("Content-Type", "application/json")
@@ -525,7 +525,7 @@ func TestListAgents(t *testing.T) {
 	router := newAgentTestRouter(t)
 
 	for i := 0; i < 2; i++ {
-		body := `{"name":"agent` + string(rune('a'+i)) + `","model":"anthropic/claude-opus-4-8"}`
+		body := `{"name":"agent` + string(rune('a'+i)) + `","model":"anthropic/claude-opus-5-5"}`
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -554,7 +554,7 @@ func TestListAgents(t *testing.T) {
 func TestUpdateAgentValid(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	createBody := `{"name":"test","model":"anthropic/claude-opus-4-8","system":"v1"}`
+	createBody := `{"name":"test","model":"anthropic/claude-opus-5-5","system":"v1"}`
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(createBody))
 	createReq.Header.Set("Content-Type", "application/json")
@@ -565,7 +565,7 @@ func TestUpdateAgentValid(t *testing.T) {
 	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
 	agentID := created["id"].(string)
 
-	updateBody := `{"name":"test","version":1,"model":"anthropic/claude-opus-4-8","system":"v2"}`
+	updateBody := `{"name":"test","version":1,"model":"anthropic/claude-opus-5-5","system":"v2"}`
 	updateRec := httptest.NewRecorder()
 	updateReq := httptest.NewRequest(http.MethodPost, "/v1/agents/"+agentID, strings.NewReader(updateBody))
 	updateReq.Header.Set("Content-Type", "application/json")
@@ -585,7 +585,7 @@ func TestUpdateAgentValid(t *testing.T) {
 
 func TestUpdateAgentAcceptsModelObject(t *testing.T) {
 	router := newAgentTestRouter(t)
-	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"test","model":"anthropic/claude-opus-4-8","system":"v1"}`)
+	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"test","model":"anthropic/claude-opus-5-5","system":"v1"}`)
 	if createRec.Code != http.StatusOK {
 		t.Fatalf("create: expected 200, got %d: %s", createRec.Code, createRec.Body.String())
 	}
@@ -593,7 +593,7 @@ func TestUpdateAgentAcceptsModelObject(t *testing.T) {
 	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
 	agentID := created["id"].(string)
 
-	updateRec := postAgentRequest(t, router, "/v1/agents/"+agentID, `{"name":"test","version":1,"model":{"id":"deepseek/deepseek-v4-pro","speed":"standard"},"system":"v1"}`)
+	updateRec := postAgentRequest(t, router, "/v1/agents/"+agentID, `{"name":"test","version":1,"model":{"id":"deepseek/deepseek-flash","speed":"standard"},"system":"v1"}`)
 	if updateRec.Code != http.StatusOK {
 		t.Fatalf("update: expected 200, got %d: %s", updateRec.Code, updateRec.Body.String())
 	}
@@ -602,7 +602,7 @@ func TestUpdateAgentAcceptsModelObject(t *testing.T) {
 	if updated["version"].(float64) != 2 {
 		t.Fatalf("version = %v; want 2", updated["version"])
 	}
-	if model, ok := updated["model"].(map[string]any); !ok || model["id"] != "deepseek/deepseek-v4-pro" {
+	if model, ok := updated["model"].(map[string]any); !ok || model["id"] != "deepseek/deepseek-flash" {
 		t.Fatalf("model = %v; want canonical provider/model id", updated["model"])
 	}
 	if _, ok := updated["model_variant"]; ok {
@@ -614,7 +614,7 @@ func TestUpdateAgentPatchWithMatchingVersionStillUpdates(t *testing.T) {
 	router := newAgentTestRouter(t)
 
 	recorder := postAgentRequest(t, router, "/v1/agents",
-		`{"name":"patch-route","model":"anthropic/claude-opus-4-8","system":"v1"}`)
+		`{"name":"patch-route","model":"anthropic/claude-opus-5-5","system":"v1"}`)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("create: expected 200, got %d: %s", recorder.Code, recorder.Body.String())
 	}
@@ -639,7 +639,7 @@ func TestUpdateAgentPatchWithMatchingVersionStillUpdates(t *testing.T) {
 func TestUpdateAgentStaleVersion(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	createBody := `{"name":"test","model":"anthropic/claude-opus-4-8","system":"v1"}`
+	createBody := `{"name":"test","model":"anthropic/claude-opus-5-5","system":"v1"}`
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(createBody))
 	createReq.Header.Set("Content-Type", "application/json")
@@ -650,14 +650,14 @@ func TestUpdateAgentStaleVersion(t *testing.T) {
 	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
 	agentID := created["id"].(string)
 
-	updateBody := `{"name":"test","version":1,"model":"anthropic/claude-opus-4-8","system":"v2"}`
+	updateBody := `{"name":"test","version":1,"model":"anthropic/claude-opus-5-5","system":"v2"}`
 	updateRec := httptest.NewRecorder()
 	updateReq := httptest.NewRequest(http.MethodPost, "/v1/agents/"+agentID, strings.NewReader(updateBody))
 	updateReq.Header.Set("Content-Type", "application/json")
 	setAuthHeader(updateReq)
 	router.ServeHTTP(updateRec, updateReq)
 
-	staleBody := `{"name":"test","version":1,"model":"anthropic/claude-opus-4-8","system":"v3"}`
+	staleBody := `{"name":"test","version":1,"model":"anthropic/claude-opus-5-5","system":"v3"}`
 	staleRec := httptest.NewRecorder()
 	staleReq := httptest.NewRequest(http.MethodPost, "/v1/agents/"+agentID, strings.NewReader(staleBody))
 	staleReq.Header.Set("Content-Type", "application/json")
@@ -672,7 +672,7 @@ func TestUpdateAgentStaleVersion(t *testing.T) {
 func TestUpdateAgentNoOp(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	createBody := `{"name":"test","model":"anthropic/claude-opus-4-8","system":"v1"}`
+	createBody := `{"name":"test","model":"anthropic/claude-opus-5-5","system":"v1"}`
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(createBody))
 	createReq.Header.Set("Content-Type", "application/json")
@@ -683,7 +683,7 @@ func TestUpdateAgentNoOp(t *testing.T) {
 	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
 	agentID := created["id"].(string)
 
-	noopBody := `{"name":"test","version":1,"model":"anthropic/claude-opus-4-8","system":"v1"}`
+	noopBody := `{"name":"test","version":1,"model":"anthropic/claude-opus-5-5","system":"v1"}`
 	noopRec := httptest.NewRecorder()
 	noopReq := httptest.NewRequest(http.MethodPost, "/v1/agents/"+agentID, strings.NewReader(noopBody))
 	noopReq.Header.Set("Content-Type", "application/json")
@@ -704,7 +704,7 @@ func TestUpdateAgentNoOp(t *testing.T) {
 func TestUpdateAgentRejectsExplicitClearOnRequiredScalar(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	createBody := `{"name":"x","model":"anthropic/claude-opus-4-8"}`
+	createBody := `{"name":"x","model":"anthropic/claude-opus-5-5"}`
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(createBody))
 	createReq.Header.Set("Content-Type", "application/json")
@@ -755,7 +755,7 @@ func TestUpdateAgentRejectsExplicitClearOnRequiredScalar(t *testing.T) {
 func TestUpdateAgentOmittedRequiredScalarPreserves(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	createBody := `{"name":"keep-me","model":"anthropic/claude-opus-4-8"}`
+	createBody := `{"name":"keep-me","model":"anthropic/claude-opus-5-5"}`
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(createBody))
 	createReq.Header.Set("Content-Type", "application/json")
@@ -793,11 +793,11 @@ func TestCreateAgentRejectsUnsupportedHTTPFields(t *testing.T) {
 		body      string
 		fieldHint string
 	}{
-		{"speed", `{"name":"x","model":"anthropic/claude-opus-4-8","speed":"fast"}`, "speed"},
-		{"effort", `{"name":"x","model":"anthropic/claude-opus-4-8","effort":"high"}`, "effort"},
-		{"reasoning effort", `{"name":"x","model":"anthropic/claude-opus-4-8","reasoning_effort":"high"}`, "reasoning_effort"},
-		{"callable agents", `{"name":"x","model":"anthropic/claude-opus-4-8","callable_agents":[]}`, "callable_agents"},
-		{"name with U+0000", `{"name":"a\u0000b","model":"anthropic/claude-opus-4-8"}`, "must not contain U+0000"},
+		{"speed", `{"name":"x","model":"anthropic/claude-opus-5-5","speed":"fast"}`, "speed"},
+		{"effort", `{"name":"x","model":"anthropic/claude-opus-5-5","effort":"high"}`, "effort"},
+		{"reasoning effort", `{"name":"x","model":"anthropic/claude-opus-5-5","reasoning_effort":"high"}`, "reasoning_effort"},
+		{"callable agents", `{"name":"x","model":"anthropic/claude-opus-5-5","callable_agents":[]}`, "callable_agents"},
+		{"name with U+0000", `{"name":"a\u0000b","model":"anthropic/claude-opus-5-5"}`, "must not contain U+0000"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -818,7 +818,7 @@ func TestCreateAgentRejectsUnsupportedHTTPFields(t *testing.T) {
 func TestCreateAgentRejectsUnapprovedModels(t *testing.T) {
 	router := newAgentTestRouter(t)
 	for _, body := range []string{
-		`{"name":"x","model":"claude-opus-4-8"}`,
+		`{"name":"x","model":"claude-opus-5-5"}`,
 		`{"name":"x","model":"anthropic/claude/opus"}`,
 		`{"name":"x","model":"anthropic/claude-opus-4-7"}`,
 		`{"name":"x","model":{"id":"openai/gpt-5.4"}}`,
@@ -867,7 +867,7 @@ func TestUpdateAgentRejectsUnsupportedHTTPFieldsWithoutVersionBump(t *testing.T)
 func TestAgentArchiveAndVersionsRoutesAreRealWhenHandlerInstalled(t *testing.T) {
 	router := newAgentTestRouter(t)
 
-	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"routes","model":"anthropic/claude-opus-4-8","system":"v1"}`)
+	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"routes","model":"anthropic/claude-opus-5-5","system":"v1"}`)
 	if createRec.Code != http.StatusOK {
 		t.Fatalf("create expected 200, got %d: %s", createRec.Code, createRec.Body.String())
 	}
@@ -937,7 +937,7 @@ func assertAgentResponseShape(t *testing.T, body []byte) {
 		ID    string `json:"id"`
 		Speed string `json:"speed,omitempty"`
 	}
-	if err := json.Unmarshal(got["model"], &model); err != nil || model.ID != "anthropic/claude-opus-4-8" || model.Speed != "" {
+	if err := json.Unmarshal(got["model"], &model); err != nil || model.ID != "anthropic/claude-opus-5-5" || model.Speed != "" {
 		t.Errorf("Agent response model = %s; want canonical object with id and no speed", got["model"])
 	}
 	var tools []json.RawMessage
@@ -962,7 +962,7 @@ func TestCreateAgentResponseShapeIsFlat(t *testing.T) {
 	router := newAgentTestRouter(t)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/agents",
-		strings.NewReader(`{"name":"shape","model":"anthropic/claude-opus-4-8"}`))
+		strings.NewReader(`{"name":"shape","model":"anthropic/claude-opus-5-5"}`))
 	req.Header.Set("Content-Type", "application/json")
 	setAuthHeader(req)
 	router.ServeHTTP(rec, req)
@@ -976,7 +976,7 @@ func TestGetAgentResponseShapeIsFlat(t *testing.T) {
 	router := newAgentTestRouter(t)
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents",
-		strings.NewReader(`{"name":"shape-get","model":"anthropic/claude-opus-4-8"}`))
+		strings.NewReader(`{"name":"shape-get","model":"anthropic/claude-opus-5-5"}`))
 	createReq.Header.Set("Content-Type", "application/json")
 	setAuthHeader(createReq)
 	router.ServeHTTP(createRec, createReq)
@@ -999,7 +999,7 @@ func TestListAgentItemShapeIsFlat(t *testing.T) {
 	for _, n := range []string{"a", "b"} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/v1/agents",
-			strings.NewReader(`{"name":"shape-list-`+n+`","model":"anthropic/claude-opus-4-8"}`))
+			strings.NewReader(`{"name":"shape-list-`+n+`","model":"anthropic/claude-opus-5-5"}`))
 		req.Header.Set("Content-Type", "application/json")
 		setAuthHeader(req)
 		router.ServeHTTP(rec, req)
@@ -1028,11 +1028,11 @@ func TestListAgentItemShapeIsFlat(t *testing.T) {
 
 func TestListAgentsUsesAnthropicEnvelopeAndExcludesArchivedByDefault(t *testing.T) {
 	router := newAgentTestRouter(t)
-	liveRec := postAgentRequest(t, router, "/v1/agents", `{"name":"list-live","model":"anthropic/claude-opus-4-8"}`)
+	liveRec := postAgentRequest(t, router, "/v1/agents", `{"name":"list-live","model":"anthropic/claude-opus-5-5"}`)
 	if liveRec.Code != http.StatusOK {
 		t.Fatalf("create live: %d %s", liveRec.Code, liveRec.Body.String())
 	}
-	archivedRec := postAgentRequest(t, router, "/v1/agents", `{"name":"list-archived","model":"anthropic/claude-opus-4-8"}`)
+	archivedRec := postAgentRequest(t, router, "/v1/agents", `{"name":"list-archived","model":"anthropic/claude-opus-5-5"}`)
 	if archivedRec.Code != http.StatusOK {
 		t.Fatalf("create archived: %d %s", archivedRec.Code, archivedRec.Body.String())
 	}
@@ -1098,7 +1098,7 @@ func TestListAgentsLimitDefaultsAndClampsAtOneHundred(t *testing.T) {
 	router := newAgentTestRouter(t)
 	for i := 0; i < 101; i++ {
 		name := "limit-agent-" + string(rune('a'+(i%26))) + "-" + string(rune('a'+(i/26)))
-		rec := postAgentRequest(t, router, "/v1/agents", `{"name":"`+name+`","model":"anthropic/claude-opus-4-8"}`)
+		rec := postAgentRequest(t, router, "/v1/agents", `{"name":"`+name+`","model":"anthropic/claude-opus-5-5"}`)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("create %d: %d %s", i, rec.Code, rec.Body.String())
 		}
@@ -1133,7 +1133,7 @@ func TestListAgentsCreatedAtFiltersAreInclusive(t *testing.T) {
 	router, db := newAgentTestRouterAndDB(t, bytes.Repeat([]byte{4}, 32))
 	names := []string{"before", "lower", "middle", "upper", "after"}
 	for _, name := range names {
-		rec := postAgentRequest(t, router, "/v1/agents", `{"name":"filter-`+name+`","model":"anthropic/claude-opus-4-8"}`)
+		rec := postAgentRequest(t, router, "/v1/agents", `{"name":"filter-`+name+`","model":"anthropic/claude-opus-5-5"}`)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("create %s: %d %s", name, rec.Code, rec.Body.String())
 		}
@@ -1161,7 +1161,7 @@ func TestListAgentsPaginatesWithScopedOpaqueTokens(t *testing.T) {
 	secret := bytes.Repeat([]byte{7}, 32)
 	router, db := newAgentTestRouterAndDB(t, secret)
 	for _, name := range []string{"page-a", "page-b", "page-c"} {
-		rec := postAgentRequest(t, router, "/v1/agents", `{"name":"`+name+`","model":"anthropic/claude-opus-4-8"}`)
+		rec := postAgentRequest(t, router, "/v1/agents", `{"name":"`+name+`","model":"anthropic/claude-opus-5-5"}`)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("create %s: %d %s", name, rec.Code, rec.Body.String())
 		}
@@ -1248,7 +1248,7 @@ func TestListAgentsPaginatesWithScopedOpaqueTokens(t *testing.T) {
 func TestGetAgentVersionAndVersionListPagination(t *testing.T) {
 	secret := bytes.Repeat([]byte{9}, 32)
 	router, db := newAgentTestRouterAndDB(t, secret)
-	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"versioned","model":"anthropic/claude-opus-4-8","system":"v1"}`)
+	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"versioned","model":"anthropic/claude-opus-5-5","system":"v1"}`)
 	if createRec.Code != http.StatusOK {
 		t.Fatalf("create: %d %s", createRec.Code, createRec.Body.String())
 	}
@@ -1313,7 +1313,7 @@ func TestGetAgentVersionAndVersionListPagination(t *testing.T) {
 		t.Fatalf("terminal version next_page = %q; want nil", *secondPage.NextPage)
 	}
 
-	otherRec := postAgentRequest(t, router, "/v1/agents", `{"name":"other-versioned","model":"anthropic/claude-opus-4-8"}`)
+	otherRec := postAgentRequest(t, router, "/v1/agents", `{"name":"other-versioned","model":"anthropic/claude-opus-5-5"}`)
 	var other map[string]any
 	_ = json.Unmarshal(otherRec.Body.Bytes(), &other)
 	invalidPaths := []string{
@@ -1351,7 +1351,7 @@ func TestGetAgentVersionAndVersionListPagination(t *testing.T) {
 
 func TestAgentVersionListLimitDefaultsAndClampsAtOneHundred(t *testing.T) {
 	router := newAgentTestRouter(t)
-	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"many-versions","model":"anthropic/claude-opus-4-8","system":"v1"}`)
+	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"many-versions","model":"anthropic/claude-opus-5-5","system":"v1"}`)
 	if createRec.Code != http.StatusOK {
 		t.Fatalf("create: %d %s", createRec.Code, createRec.Body.String())
 	}
@@ -1400,7 +1400,7 @@ func TestUpdateAgentResponseShapeIsFlat(t *testing.T) {
 	router := newAgentTestRouter(t)
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents",
-		strings.NewReader(`{"name":"shape-upd","model":"anthropic/claude-opus-4-8","system":"v1"}`))
+		strings.NewReader(`{"name":"shape-upd","model":"anthropic/claude-opus-5-5","system":"v1"}`))
 	createReq.Header.Set("Content-Type", "application/json")
 	setAuthHeader(createReq)
 	router.ServeHTTP(createRec, createReq)
@@ -1424,7 +1424,7 @@ func TestUpdateAgentPatchClearsOptionalScalarWithNull(t *testing.T) {
 	router := newAgentTestRouter(t)
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents",
-		strings.NewReader(`{"name":"opt","model":"anthropic/claude-opus-4-8","system":"keep-or-clear"}`))
+		strings.NewReader(`{"name":"opt","model":"anthropic/claude-opus-5-5","system":"keep-or-clear"}`))
 	createReq.Header.Set("Content-Type", "application/json")
 	setAuthHeader(createReq)
 	router.ServeHTTP(createRec, createReq)
@@ -1455,7 +1455,7 @@ func TestUpdateAgentPatchMergesMetadata(t *testing.T) {
 	router := newAgentTestRouter(t)
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents",
-		strings.NewReader(`{"name":"meta","model":"anthropic/claude-opus-4-8","metadata":{"team":"core","env":"prod"}}`))
+		strings.NewReader(`{"name":"meta","model":"anthropic/claude-opus-5-5","metadata":{"team":"core","env":"prod"}}`))
 	createReq.Header.Set("Content-Type", "application/json")
 	setAuthHeader(createReq)
 	router.ServeHTTP(createRec, createReq)
@@ -1496,7 +1496,7 @@ func TestUpdateAgentPatchMissingVersionRejects(t *testing.T) {
 	router := newAgentTestRouter(t)
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents",
-		strings.NewReader(`{"name":"need-version","model":"anthropic/claude-opus-4-8"}`))
+		strings.NewReader(`{"name":"need-version","model":"anthropic/claude-opus-5-5"}`))
 	createReq.Header.Set("Content-Type", "application/json")
 	setAuthHeader(createReq)
 	router.ServeHTTP(createRec, createReq)
@@ -1558,7 +1558,7 @@ func TestUpdateAgentPrevalidatesInvalidPatchBeforeNotFound(t *testing.T) {
 func TestCreateAgentRejectsOversizedBody(t *testing.T) {
 	router := newAgentTestRouter(t)
 	pad := strings.Repeat("a", (1<<20)+1024)
-	body := `{"name":"big","model":"anthropic/claude-opus-4-8","system":"` + pad + `"}`
+	body := `{"name":"big","model":"anthropic/claude-opus-5-5","system":"` + pad + `"}`
 
 	recorder := postAgentRequest(t, router, "/v1/agents", body)
 
@@ -1587,8 +1587,8 @@ func TestUpdateAgentRejectsOversizedBody(t *testing.T) {
 
 func TestCreateAgentRejectsSecondJSONValueAndDoesNotCreate(t *testing.T) {
 	router := newAgentTestRouter(t)
-	body := `{"name":"strict-create","model":"anthropic/claude-opus-4-8"}` +
-		`{"name":"second","model":"anthropic/claude-opus-4-8"}`
+	body := `{"name":"strict-create","model":"anthropic/claude-opus-5-5"}` +
+		`{"name":"second","model":"anthropic/claude-opus-5-5"}`
 
 	recorder := postAgentRequest(t, outside(router), "/v1/agents", body)
 
@@ -1615,7 +1615,7 @@ func TestUpdateAgentRejectsSecondJSONValueWithoutVersionBump(t *testing.T) {
 
 func TestCreateAgentRejectsOversizedTrailingPaddingAndDoesNotCreate(t *testing.T) {
 	router := newAgentTestRouter(t)
-	body := `{"name":"strict-padding","model":"anthropic/claude-opus-4-8"}` +
+	body := `{"name":"strict-padding","model":"anthropic/claude-opus-5-5"}` +
 		strings.Repeat(" ", (1<<20)+1024)
 
 	recorder := postAgentRequest(t, router, "/v1/agents", body)
@@ -1643,7 +1643,7 @@ func TestUpdateAgentRejectsOversizedTrailingPaddingWithoutVersionBump(t *testing
 
 func TestCreateAgentRejectsUnknownTopLevelField(t *testing.T) {
 	router := newAgentTestRouter(t)
-	body := `{"name":"unk","model":"anthropic/claude-opus-4-8","extra_field":"x"}`
+	body := `{"name":"unk","model":"anthropic/claude-opus-5-5","extra_field":"x"}`
 
 	recorder := postAgentRequest(t, outside(router), "/v1/agents", body)
 
@@ -1688,9 +1688,9 @@ func TestCreateAgentRejectsNullArrayContainers(t *testing.T) {
 		field string
 		body  string
 	}{
-		{"tools", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":null}`},
-		{"mcp_servers", `{"name":"x","model":"anthropic/claude-opus-4-8","mcp_servers":null}`},
-		{"metadata", `{"name":"x","model":"anthropic/claude-opus-4-8","metadata":null}`},
+		{"tools", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":null}`},
+		{"mcp_servers", `{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":null}`},
+		{"metadata", `{"name":"x","model":"anthropic/claude-opus-5-5","metadata":null}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.field, func(t *testing.T) {
@@ -1713,7 +1713,7 @@ func TestCreateAgentAcceptsNullOptionalScalarsAsAbsent(t *testing.T) {
 	cases := []string{"description", "system"}
 	for _, field := range cases {
 		t.Run(field, func(t *testing.T) {
-			body := `{"name":"x","model":"anthropic/claude-opus-4-8","` + field + `":null}`
+			body := `{"name":"x","model":"anthropic/claude-opus-5-5","` + field + `":null}`
 			recorder := postAgentRequest(t, router, "/v1/agents", body)
 			if recorder.Code != http.StatusOK {
 				t.Fatalf("expected 200, got %d: %s", recorder.Code, recorder.Body.String())
@@ -1730,7 +1730,7 @@ func TestCreateAgentAcceptsNullOptionalScalarsAsAbsent(t *testing.T) {
 func TestCreateAgentRejectsOverlongName(t *testing.T) {
 	router := newAgentTestRouter(t)
 	overlong := strings.Repeat("a", 257)
-	body := `{"name":"` + overlong + `","model":"anthropic/claude-opus-4-8"}`
+	body := `{"name":"` + overlong + `","model":"anthropic/claude-opus-5-5"}`
 
 	recorder := postAgentRequest(t, outside(router), "/v1/agents", body)
 
@@ -1748,7 +1748,7 @@ func TestCreateAgentRejectsOverlongName(t *testing.T) {
 func TestCreateAgentRejectsOverlongMetadataKey(t *testing.T) {
 	router := newAgentTestRouter(t)
 	overlongKey := strings.Repeat("k", 65)
-	body := `{"name":"x","model":"anthropic/claude-opus-4-8","metadata":{"` + overlongKey + `":"v"}}`
+	body := `{"name":"x","model":"anthropic/claude-opus-5-5","metadata":{"` + overlongKey + `":"v"}}`
 
 	recorder := postAgentRequest(t, outside(router), "/v1/agents", body)
 
@@ -1762,7 +1762,7 @@ func TestCreateAgentRejectsTooManyTools(t *testing.T) {
 	for i := range entries {
 		entries[i] = `{"type":"tetral_agent_toolset","family":"claude"}`
 	}
-	body := `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[` +
+	body := `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[` +
 		strings.Join(entries, ",") + `]}`
 
 	recorder := postAgentRequest(t, outside(router), "/v1/agents", body)
@@ -1831,7 +1831,7 @@ func TestUpdateAgentRejectsInvalidPatchEvenWhenOtherwiseNoOp(t *testing.T) {
 
 func TestCreateAgentTetralToolsetReturnsCanonicalConfig(t *testing.T) {
 	router := newAgentTestRouter(t)
-	body := `{"name":"shorthand","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`
+	body := `{"name":"shorthand","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`
 
 	rec := postAgentRequest(t, router, "/v1/agents", body)
 	if rec.Code != http.StatusOK {
@@ -1846,7 +1846,7 @@ func TestCreateAgentTetralToolsetReturnsCanonicalConfig(t *testing.T) {
 
 func TestCreateAgentRejectsTetralToolsetMissingFamily(t *testing.T) {
 	router := newAgentTestRouter(t)
-	body := `{"name":"missing-family","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset"}]}`
+	body := `{"name":"missing-family","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset"}]}`
 
 	recorder := postAgentRequest(t, outside(router), "/v1/agents", body)
 
@@ -1856,7 +1856,7 @@ func TestCreateAgentRejectsTetralToolsetMissingFamily(t *testing.T) {
 
 func TestCreateAgentMCPToolsetEmptyDefaultConfigReturnsCanonicalObject(t *testing.T) {
 	router := newAgentTestRouter(t)
-	body := `{"name":"mcp-default","model":"anthropic/claude-opus-4-8",` +
+	body := `{"name":"mcp-default","model":"anthropic/claude-opus-5-5",` +
 		`"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],` +
 		`"tools":[{"type":"mcp_toolset","mcp_server_name":"github","default_config":{}}]}`
 
@@ -1872,7 +1872,7 @@ func TestCreateAgentMCPToolsetEmptyDefaultConfigReturnsCanonicalObject(t *testin
 
 func TestCreateAgentMCPToolsetExplicitAlwaysAllowReturnsAlwaysAllow(t *testing.T) {
 	router := newAgentTestRouter(t)
-	body := `{"name":"mcp-explicit","model":"anthropic/claude-opus-4-8",` +
+	body := `{"name":"mcp-explicit","model":"anthropic/claude-opus-5-5",` +
 		`"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],` +
 		`"tools":[{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"permission_policy":{"type":"always_allow"}}}]}`
 
@@ -1922,7 +1922,7 @@ func TestCreateAgentRejectsUnsafeMCPServerURLsWithoutPersisting(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			router := newAgentTestRouter(t)
-			body := `{"name":"unsafe-mcp","model":"anthropic/claude-opus-4-8",` +
+			body := `{"name":"unsafe-mcp","model":"anthropic/claude-opus-5-5",` +
 				`"mcp_servers":[{"type":"url","name":"github","url":"` + tc.url + `"}]}`
 
 			recorder := postAgentRequest(t, router, "/v1/agents", body)
@@ -1937,7 +1937,7 @@ func TestCreateAgentRejectsUnsafeMCPServerURLsWithoutPersisting(t *testing.T) {
 func TestCreateAgentRejectsNonCatalogMCPServerURLWithoutPersisting(t *testing.T) {
 	router := newAgentTestRouter(t)
 	rawURL := "https://api.githubcopilot.com/mcp/extra-secret"
-	body := `{"name":"non-catalog-mcp","model":"anthropic/claude-opus-4-8",` +
+	body := `{"name":"non-catalog-mcp","model":"anthropic/claude-opus-5-5",` +
 		`"mcp_servers":[{"type":"url","name":"github","url":"` + rawURL + `"}]}`
 
 	recorder := postAgentRequest(t, router, "/v1/agents", body)
@@ -1964,8 +1964,8 @@ func TestUpdateAgentRejectsUnsafeMCPServerURLWithoutPersisting(t *testing.T) {
 	if agentResponse["name"] != "strict-update" {
 		t.Fatalf("name = %v; want strict-update after rejected update", agentResponse["name"])
 	}
-	if model, ok := agentResponse["model"].(map[string]any); !ok || model["id"] != "anthropic/claude-opus-4-8" {
-		t.Fatalf("model = %v; want anthropic/claude-opus-4-8 after rejected update", agentResponse["model"])
+	if model, ok := agentResponse["model"].(map[string]any); !ok || model["id"] != "anthropic/claude-opus-5-5" {
+		t.Fatalf("model = %v; want anthropic/claude-opus-5-5 after rejected update", agentResponse["model"])
 	}
 	if agentResponse["system"] != "v1" {
 		t.Fatalf("system = %v; want v1 after rejected update", agentResponse["system"])
@@ -2002,7 +2002,7 @@ func TestUpdateAgentRejectsNonCatalogMCPServerURLWithoutPersisting(t *testing.T)
 
 func TestCreateAgentRejectsNullDefaultConfigAndDoesNotCreate(t *testing.T) {
 	router := newAgentTestRouter(t)
-	body := `{"name":"null-default","model":"anthropic/claude-opus-4-8",` +
+	body := `{"name":"null-default","model":"anthropic/claude-opus-5-5",` +
 		`"tools":[{"type":"tetral_agent_toolset","family":"claude","default_config":null}]}`
 
 	recorder := postAgentRequest(t, outside(router), "/v1/agents", body)
@@ -2051,7 +2051,7 @@ func TestUpdateAgentRejectsNullDefaultConfigWithoutVersionBump(t *testing.T) {
 
 func TestGetAndListReturnSameNormalizedConfigAfterCreate(t *testing.T) {
 	router := newAgentTestRouter(t)
-	body := `{"name":"read-shape","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`
+	body := `{"name":"read-shape","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`
 	createRec := postAgentRequest(t, router, "/v1/agents", body)
 	if createRec.Code != http.StatusOK {
 		t.Fatalf("create: expected 200, got %d: %s", createRec.Code, createRec.Body.String())
@@ -2081,7 +2081,7 @@ func TestGetAndListReturnSameNormalizedConfigAfterCreate(t *testing.T) {
 
 func TestUpdateAgentShorthandReplayReturnsSameVersion(t *testing.T) {
 	router := newAgentTestRouter(t)
-	body := `{"name":"replay","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`
+	body := `{"name":"replay","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`
 	createRec := postAgentRequest(t, router, "/v1/agents", body)
 	if createRec.Code != http.StatusOK {
 		t.Fatalf("create: expected 200, got %d: %s", createRec.Code, createRec.Body.String())
@@ -2104,7 +2104,7 @@ func TestUpdateAgentShorthandReplayReturnsSameVersion(t *testing.T) {
 
 func TestCreateAgentRejectsCrossArrayMissingReference(t *testing.T) {
 	router := newAgentTestRouter(t)
-	body := `{"name":"xref","model":"anthropic/claude-opus-4-8","tools":[{"type":"mcp_toolset","mcp_server_name":"missing","default_config":{"permission_policy":{"type":"always_ask"}}}]}`
+	body := `{"name":"xref","model":"anthropic/claude-opus-5-5","tools":[{"type":"mcp_toolset","mcp_server_name":"missing","default_config":{"permission_policy":{"type":"always_ask"}}}]}`
 
 	rec := postAgentRequest(t, router, "/v1/agents", body)
 	assertAgentInvalidRequestError(t, rec)
@@ -2121,7 +2121,7 @@ func TestCreateAgentRejectsCrossArrayMissingReference(t *testing.T) {
 func TestUpdateAgentRejectsCrossArrayMissingReference(t *testing.T) {
 	router := newAgentTestRouter(t)
 	createRec := postAgentRequest(t, router, "/v1/agents",
-		`{"name":"xref-update","model":"anthropic/claude-opus-4-8","system":"v1"}`)
+		`{"name":"xref-update","model":"anthropic/claude-opus-5-5","system":"v1"}`)
 	if createRec.Code != http.StatusOK {
 		t.Fatalf("setup create: expected 200, got %d: %s", createRec.Code, createRec.Body.String())
 	}
@@ -2190,7 +2190,7 @@ func TestUpdateAgentToolFormatErrorWinsOverCrossArray(t *testing.T) {
 
 func TestCreateAgentToolFormatErrorWinsOverCrossArray(t *testing.T) {
 	router := newAgentTestRouter(t)
-	body := `{"name":"order","model":"anthropic/claude-opus-4-8",` +
+	body := `{"name":"order","model":"anthropic/claude-opus-5-5",` +
 		`"tools":[{"type":"tetral_agent_toolset","family":"claude","default_config":null},` +
 		`{"type":"mcp_toolset","mcp_server_name":"missing","default_config":{"permission_policy":{"type":"always_ask"}}}]}`
 

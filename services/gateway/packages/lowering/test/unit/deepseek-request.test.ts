@@ -9,7 +9,7 @@ import {
 import type { ProviderRequest, ProviderContextEntry } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { ProviderRequestLoweringError, classifyProviderStreamError } from "../../src/errors.js";
 import { lowerProviderRequest, remapOpenAICompatibleMessageMetadataForSDK, type ResolvedProviderRequestAttachment } from "../../src/request.js";
-import { DeepSeekV4ProRules } from "../../src/rules/deepseek.js";
+import { DeepSeekFlashRules } from "../../src/rules/deepseek.js";
 
 const deepSeekFixtureRoot = new URL("../fixtures/deepseek/", import.meta.url);
 const deepSeekFixtures = await loadDeepSeekFixtures();
@@ -22,7 +22,7 @@ describe("deepseek request lowering", () => {
       outputSchemaJson: JSON.stringify(schema),
     }));
 
-    expect(DeepSeekV4ProRules.structuredOutputStrategy).toBe("json_object");
+    expect(DeepSeekFlashRules.structuredOutputStrategy).toBe("json_object");
     expect(lowered.structuredOutput).toEqual({
       strategy: "json_object",
       schema: { kind: "ai-sdk-json-schema", schema },
@@ -51,10 +51,10 @@ describe("deepseek request lowering", () => {
     });
   }
 
-  test("deepseek-unsupported-media renders resolved unsupported media as a model-visible error text part", () => {
-    expect(DeepSeekV4ProRules.supportedMedia).toEqual({
+  test("deepseek-media-lowering lowers an image into a user image part and a PDF into a model-visible error text part", () => {
+    expect(DeepSeekFlashRules.supportedMedia).toEqual({
       exactMimes: [],
-      mimePrefixes: [],
+      mimePrefixes: ["image/"],
     });
 
     let caught: unknown;
@@ -82,18 +82,24 @@ describe("deepseek request lowering", () => {
       fatal: true,
     });
 
-    const attachment = resolvedAttachment({ transient: transientOrigin("att_image"), mime: "image/png", filename: "image.png" });
-    const lowered = lowerDeepSeekRequest(deepSeekRequest({ attachments: [attachment] }), { resolvedAttachments: [attachment] });
+    const attachments = [
+      resolvedAttachment({ transient: transientOrigin("att_image"), mime: "image/png", filename: "image.png", data: new Uint8Array([1, 2]) }),
+      resolvedAttachment({ transient: transientOrigin("att_pdf"), mime: "application/pdf", filename: "report.pdf", data: new Uint8Array([3, 4]) }),
+    ];
+    const lowered = lowerDeepSeekRequest(deepSeekRequest({ attachments }), { resolvedAttachments: attachments });
     expect(lowered.messages.at(-1)).toEqual({
       role: "user",
-      content: [{
-        type: "text",
-        text: "ERROR: cannot read attachment image.png (image/png) from /tmp/image.png: media is not supported by deepseek/deepseek-v4-pro.",
-      }],
+      content: [
+        { type: "image", image: new Uint8Array([1, 2]), mediaType: "image/png" },
+        {
+          type: "text",
+          text: "ERROR: cannot read attachment report.pdf (application/pdf) from /tmp/image.png: media is not supported by deepseek/deepseek-flash.",
+        },
+      ],
     });
   });
 
-  test("deepseek-unsupported-media never treats an empty plain-text attachment as unsupported media", () => {
+  test("deepseek-media-lowering never treats an empty plain-text attachment as unsupported media", () => {
     const attachment = resolvedAttachment({
       mime: "text/plain",
       filename: "empty.txt",
@@ -130,7 +136,7 @@ describe("deepseek request lowering", () => {
 
   test("deepseek-reasoning-remap remaps only per-message reasoning metadata to the SDK openaiCompatible key", () => {
     const lowered = lowerDeepSeekRequest(deepSeekRequest({
-      model: { providerId: "deepseek", modelId: "deepseek-v4-pro", variant: "high" },
+      model: { providerId: "deepseek", modelId: "deepseek-flash", variant: "high" },
       context: [{
         role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
         content: [
@@ -139,7 +145,7 @@ describe("deepseek request lowering", () => {
         ],
       }],
     }));
-    const sdkMessages = remapOpenAICompatibleMessageMetadataForSDK(lowered.messages, DeepSeekV4ProRules);
+    const sdkMessages = remapOpenAICompatibleMessageMetadataForSDK(lowered.messages, DeepSeekFlashRules);
 
     expect(lowered.messages).toEqual([{
       role: "assistant",
@@ -201,7 +207,7 @@ describe("deepseek request lowering", () => {
   });
 
   test("deepseek-error-mapping leaves provider-specific error overrides empty beyond generic classification", () => {
-    expect(DeepSeekV4ProRules.providerSpecificErrorRules).toEqual([]);
+    expect(DeepSeekFlashRules.providerSpecificErrorRules).toEqual([]);
   });
 
   test("deepseek-output-limit sends the catalog's documented model output limit when the request sets none", () => {
@@ -272,7 +278,7 @@ function lowerDeepSeekRequest(
   options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedAttachments?: readonly ResolvedProviderRequestAttachment[] } = 128_000,
 ) {
   const normalized = typeof options === "number" ? { modelOutputTokenLimit: options } : options;
-  return lowerProviderRequest(request, DeepSeekV4ProRules, {
+  return lowerProviderRequest(request, DeepSeekFlashRules, {
     modelOutputTokenLimit: normalized.modelOutputTokenLimit ?? 128_000,
     resolvedAttachments: normalized.resolvedAttachments,
   });
@@ -294,7 +300,7 @@ function deepSeekRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequ
     bindingGeneration: 1,
     runtimeProcessId: "process-test",
     runtimeBindingToken: "rtbt_v1.test",
-    model: { providerId: "deepseek", modelId: "deepseek-v4-pro", variant: "" },
+    model: { providerId: "deepseek", modelId: "deepseek-flash", variant: "" },
     system: [],
     context: [textMessage("hello")],
     tools: [],

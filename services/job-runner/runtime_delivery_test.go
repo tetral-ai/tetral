@@ -64,7 +64,7 @@ func TestRuntimeConfigRebuildsPreserveDataBytesWithinCommandFuses(t *testing.T) 
 	const policySession = "sesn_policy_fuse"
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", policySession, "thr_policy_fuse")
 	sessionfixture.SeedBridgeAPIAgentConfig(t, admin, "default", policySession,
-		`{"name":"agent","model":"anthropic/claude-opus-4-8","system":"Answer in <b>bold</b> & briefly.","tools":[],"mcp_servers":[],"metadata":{}}`)
+		`{"name":"agent","model":"anthropic/claude-opus-5-5","system":"Answer in <b>bold</b> & briefly.","tools":[],"mcp_servers":[],"metadata":{}}`)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET installed_tools_json=$1 WHERE workspace_id='default' AND id=$2`,
 		buildInstalledPolicy(low), policySession); err != nil {
 		t.Fatalf("install maximum policy: %v", err)

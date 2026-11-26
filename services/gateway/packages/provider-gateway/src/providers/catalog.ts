@@ -19,10 +19,18 @@ export interface GatewayModelCatalogEntry {
   readonly platformHosted: boolean;
   readonly modelContextWindowTokens: number;
   readonly modelOutputTokenLimit: number;
+  readonly imageCountLimit: number;
+  readonly imagePixelRule?: GatewayImagePixelRule | undefined;
+  readonly pdfPageLimit: number;
   readonly supplyModeLimitOverrides?: Readonly<Partial<Record<GatewaySupplyMode, {
     readonly contextWindowTokens: number;
     readonly inputLimitTokens?: number | undefined;
   }>>> | undefined;
+}
+
+export interface GatewayImagePixelRule {
+  readonly aboveImageCount: number;
+  readonly maxEdgePx: number;
 }
 
 export interface GatewayModelLimits {
@@ -34,8 +42,8 @@ export interface GatewayModelLimits {
 export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
   {
     providerId: "openai",
-    modelId: "gpt-5.5",
-    apiModelId: "gpt-5.5",
+    modelId: "gpt-6.2-astra",
+    apiModelId: "gpt-6.2-astra",
     supplyProviderId: "openai",
     providerFamily: "openai",
     supplyModes: ["openai-api-key", "openai-chatgpt-oauth"],
@@ -43,17 +51,13 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     platformHosted: true,
     modelContextWindowTokens: 1_050_000,
     modelOutputTokenLimit: 128_000,
-    supplyModeLimitOverrides: {
-      "openai-chatgpt-oauth": {
-        contextWindowTokens: 400_000,
-        inputLimitTokens: 272_000,
-      },
-    },
+    imageCountLimit: 1_500,
+    pdfPageLimit: 100,
   },
   {
     providerId: "openai",
-    modelId: "gpt-5.6-sol",
-    apiModelId: "gpt-5.6-sol",
+    modelId: "gpt-6.2-sol",
+    apiModelId: "gpt-6.2-sol",
     supplyProviderId: "openai",
     providerFamily: "openai",
     supplyModes: ["openai-api-key", "openai-chatgpt-oauth"],
@@ -61,17 +65,27 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     platformHosted: true,
     modelContextWindowTokens: 1_050_000,
     modelOutputTokenLimit: 128_000,
-    supplyModeLimitOverrides: {
-      "openai-chatgpt-oauth": {
-        contextWindowTokens: 500_000,
-        inputLimitTokens: 372_000,
-      },
-    },
+    imageCountLimit: 1_500,
+    pdfPageLimit: 100,
+  },
+  {
+    providerId: "openai",
+    modelId: "gpt-6-luna",
+    apiModelId: "gpt-6-luna",
+    supplyProviderId: "openai",
+    providerFamily: "openai",
+    supplyModes: ["openai-api-key", "openai-chatgpt-oauth"],
+    baseURLs: ["https://api.openai.com", "https://chatgpt.com/backend-api/codex/responses"],
+    platformHosted: true,
+    modelContextWindowTokens: 1_050_000,
+    modelOutputTokenLimit: 128_000,
+    imageCountLimit: 1_500,
+    pdfPageLimit: 100,
   },
   {
     providerId: "anthropic",
-    modelId: "claude-opus-4-8",
-    apiModelId: "claude-opus-4-8",
+    modelId: "claude-opus-5-5",
+    apiModelId: "claude-opus-5-5",
     supplyProviderId: "anthropic",
     providerFamily: "anthropic",
     supplyModes: ["anthropic-api-key"],
@@ -79,11 +93,14 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     platformHosted: true,
     modelContextWindowTokens: 1_000_000,
     modelOutputTokenLimit: 128_000,
+    imageCountLimit: 600,
+    imagePixelRule: { aboveImageCount: 20, maxEdgePx: 2_000 },
+    pdfPageLimit: 600,
   },
   {
     providerId: "anthropic",
-    modelId: "claude-fable-5",
-    apiModelId: "claude-fable-5",
+    modelId: "claude-fable-5-2",
+    apiModelId: "claude-fable-5-2",
     supplyProviderId: "anthropic",
     providerFamily: "anthropic",
     supplyModes: ["anthropic-api-key"],
@@ -91,11 +108,44 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     platformHosted: true,
     modelContextWindowTokens: 1_000_000,
     modelOutputTokenLimit: 128_000,
+    imageCountLimit: 600,
+    imagePixelRule: { aboveImageCount: 20, maxEdgePx: 2_000 },
+    pdfPageLimit: 600,
+  },
+  {
+    providerId: "anthropic",
+    modelId: "claude-sonnet-5-5",
+    apiModelId: "claude-sonnet-5-5",
+    supplyProviderId: "anthropic",
+    providerFamily: "anthropic",
+    supplyModes: ["anthropic-api-key"],
+    baseURLs: ["https://api.anthropic.com"],
+    platformHosted: true,
+    modelContextWindowTokens: 1_000_000,
+    modelOutputTokenLimit: 128_000,
+    imageCountLimit: 600,
+    imagePixelRule: { aboveImageCount: 20, maxEdgePx: 2_000 },
+    pdfPageLimit: 600,
+  },
+  {
+    providerId: "anthropic",
+    modelId: "claude-haiku-5-5",
+    apiModelId: "claude-haiku-5-5",
+    supplyProviderId: "anthropic",
+    providerFamily: "anthropic",
+    supplyModes: ["anthropic-api-key"],
+    baseURLs: ["https://api.anthropic.com"],
+    platformHosted: true,
+    modelContextWindowTokens: 1_000_000,
+    modelOutputTokenLimit: 128_000,
+    imageCountLimit: 600,
+    imagePixelRule: { aboveImageCount: 20, maxEdgePx: 2_000 },
+    pdfPageLimit: 600,
   },
   {
     providerId: "deepseek",
-    modelId: "deepseek-v4-pro",
-    apiModelId: "deepseek-v4-pro",
+    modelId: "deepseek-flash",
+    apiModelId: "deepseek-flash",
     supplyProviderId: "deepseek",
     providerFamily: "openai-compatible",
     supplyModes: ["deepseek-api-key"],
@@ -103,11 +153,14 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     platformHosted: true,
     modelContextWindowTokens: 1_000_000,
     modelOutputTokenLimit: 384_000,
+    imageCountLimit: 600,
+    imagePixelRule: { aboveImageCount: 14, maxEdgePx: 4_096 },
+    pdfPageLimit: 0,
   },
   {
     providerId: "moonshotai",
-    modelId: "kimi-k3",
-    apiModelId: "k3",
+    modelId: "kimi-k3.1-pro",
+    apiModelId: "k3.1-pro",
     supplyProviderId: "moonshotai",
     providerFamily: "anthropic",
     supplyModes: ["moonshotai-code-api-key"],
@@ -115,18 +168,22 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     platformHosted: false,
     modelContextWindowTokens: 1_048_576,
     modelOutputTokenLimit: 131_072,
+    imageCountLimit: 100,
+    pdfPageLimit: 0,
   },
   {
     providerId: "zai",
-    modelId: "glm-5.2",
-    apiModelId: "glm-5.2",
+    modelId: "glm-5.3",
+    apiModelId: "glm-5.3",
     supplyProviderId: "zai",
     providerFamily: "openai-compatible",
     supplyModes: ["zai-coding-api-key"],
     baseURLs: ["https://api.z.ai/api/coding/paas/v4"],
     platformHosted: false,
-    modelContextWindowTokens: 1_048_576,
-    modelOutputTokenLimit: 131_072,
+    modelContextWindowTokens: 1_000_000,
+    modelOutputTokenLimit: 128_000,
+    imageCountLimit: 0,
+    pdfPageLimit: 0,
   },
 ];
 

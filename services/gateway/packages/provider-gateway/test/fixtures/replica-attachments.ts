@@ -48,7 +48,7 @@ const started=await app.start();
 const client=new ProviderGatewayServiceClient(`127.0.0.1:${started.grpcPort}`,credentials.createInsecure());
 try{
  const request=validProviderRequest({workspaceId:"default",sessionId:"sesn_replica_attachment",sessionThreadId:"sthr_replica_attachment",bindingId:"bind_replica_attachment",bindingGeneration:1,runtimeProcessId,
-  model:{providerId:"anthropic",modelId:"claude-opus-4-8",variant:""},tools:[],limits:{maxOutputTokens:1024,timeoutMs:10000},
+  model:{providerId:"anthropic",modelId:"claude-opus-5-5",variant:""},tools:[],limits:{maxOutputTokens:1024,timeoutMs:10000},
   attachments:[{transient:{attachmentRef:"att_fixture_replica_transient",sourcePath:"sandbox:replica_transient.png",pageRange:"",detail:"auto"},mime:"image/png",filename:"replica_transient.png"}],
  });
  const payload=Buffer.from(JSON.stringify({v:1,workspace_id:request.workspaceId,session_id:request.sessionId,session_thread_id:request.sessionThreadId,binding_id:request.bindingId,binding_generation:request.bindingGeneration,runtime_pod_uid:podUID,runtime_process_id:runtimeProcessId,exp:Math.floor(Date.now()/1000)+300})).toString("base64url");

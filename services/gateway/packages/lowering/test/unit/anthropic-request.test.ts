@@ -9,7 +9,7 @@ import {
 import type { ProviderContextItem, ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { lowerProviderRequest, type ResolvedProviderRequestAttachment } from "../../src/request.js";
 import { classifyProviderStreamError, ProviderRequestLoweringError } from "../../src/errors.js";
-import { AnthropicOpus48Rules } from "../../src/rules/anthropic.js";
+import { AnthropicOpus55Rules } from "../../src/rules/anthropic.js";
 
 const approvalReviewerOutputSchemaJson = await readFile(
   new URL("../../../../../agent-runtime/assets/approval-reviewer-output-schema.json", import.meta.url),
@@ -225,9 +225,9 @@ describe("anthropic request lowering", () => {
     ]);
   });
 
-  test("anthropic-media-lowering lowers resolved image, PDF, and plain-text attachments into user media parts", () => {
-    expect(AnthropicOpus48Rules.supportedMedia).toEqual({
-      exactMimes: ["application/pdf", "text/plain"],
+  test("anthropic-media-lowering lowers image and PDF attachments into user media parts and plain text into a text part", () => {
+    expect(AnthropicOpus55Rules.supportedMedia).toEqual({
+      exactMimes: ["application/pdf"],
       mimePrefixes: ["image/"],
     });
     const attachments: ResolvedProviderRequestAttachment[] = [
@@ -246,7 +246,7 @@ describe("anthropic request lowering", () => {
       content: [
         { type: "image", image: new Uint8Array([1, 2]), mediaType: "image/png" },
         { type: "file", data: new Uint8Array([3, 4]), filename: "report.pdf", mediaType: "application/pdf" },
-        { type: "file", data: new TextEncoder().encode("hello"), filename: "notes.txt", mediaType: "text/plain" },
+        { type: "text", text: "[attachment: notes.txt (text/plain)]\nhello" },
       ],
       providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
     });
@@ -276,7 +276,7 @@ describe("anthropic request lowering", () => {
   });
 
   test("anthropic-adaptive-thinking emits adaptive summarized thinking with the ModelRef effort variant", () => {
-    const lowered = lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "xhigh" } }));
+    const lowered = lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "xhigh" } }));
 
     expect(lowered.options.providerOptions).toEqual({
       anthropic: {
@@ -285,17 +285,17 @@ describe("anthropic request lowering", () => {
         effort: "xhigh",
       },
     });
-    const defaultEffort = lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } }));
+    const defaultEffort = lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } }));
     expect(defaultEffort.options.providerOptions).toEqual({
       anthropic: {
         thinking: { type: "adaptive", display: "summarized" },
         sendReasoning: true,
-        effort: "xhigh",
+        effort: "medium",
       },
     });
-    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "standard" } }))).toThrow("unsupported model variant");
-    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "fast" } }))).toThrow("unsupported model variant");
-    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "turbo" } }))).toThrow();
+    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "standard" } }))).toThrow("unsupported model variant");
+    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "fast" } }))).toThrow("unsupported model variant");
+    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "turbo" } }))).toThrow();
   });
 
   test("anthropic-reasoning-metadata preserves Anthropic reasoning metadata and enables reasoning send-through", () => {
@@ -319,12 +319,10 @@ describe("anthropic request lowering", () => {
     expect((lowered.options.providerOptions.anthropic as Record<string, unknown>).sendReasoning).toBe(true);
   });
 
-  test("anthropic-beta-header sends the exact Anthropic beta header only for official Anthropic rules", () => {
+  test("anthropic-header-absence sends no anthropic-beta header", () => {
     const lowered = lowerAnthropicRequest(anthropicRequest());
 
-    expect(lowered.options.headers).toEqual({
-      "anthropic-beta": "interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14",
-    });
+    expect(lowered.options.headers).toEqual({});
   });
 
   test("anthropic-sampling-defaults omits temperature, top_p, and top_k sampling defaults", () => {
@@ -380,7 +378,7 @@ describe("anthropic request lowering", () => {
   });
 
   test("anthropic-error-mapping leaves provider-specific error overrides empty beyond generic classification", () => {
-    expect(AnthropicOpus48Rules.providerSpecificErrorRules).toEqual([]);
+    expect(AnthropicOpus55Rules.providerSpecificErrorRules).toEqual([]);
   });
 
   test("pins approval reviewer structured output to the configured Anthropic model rule", () => {
@@ -390,7 +388,7 @@ describe("anthropic request lowering", () => {
       outputSchemaJson: approvalReviewerOutputSchemaJson,
     }));
 
-    expect(AnthropicOpus48Rules.structuredOutputStrategy).toBe("native_json_schema");
+    expect(AnthropicOpus55Rules.structuredOutputStrategy).toBe("native_json_schema");
     expect(lowered.structuredOutput).toEqual({
       strategy: "native_json_schema",
       schema: { kind: "ai-sdk-json-schema", schema },
@@ -518,7 +516,7 @@ function lowerAnthropicRequest(
   options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedAttachments?: readonly ResolvedProviderRequestAttachment[] } = 16_384,
 ) {
   const normalized = typeof options === "number" ? { modelOutputTokenLimit: options } : options;
-  return lowerProviderRequest(request, AnthropicOpus48Rules, {
+  return lowerProviderRequest(request, AnthropicOpus55Rules, {
     modelOutputTokenLimit: normalized.modelOutputTokenLimit ?? 16_384,
     resolvedAttachments: normalized.resolvedAttachments,
   });
@@ -540,7 +538,7 @@ function anthropicRequest(overrides: Partial<ProviderRequest> = {}): ProviderReq
     bindingGeneration: 1,
     runtimeProcessId: "process-test",
     runtimeBindingToken: "rtbt_v1.test",
-    model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
+    model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
     system: [{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, text: "You are concise.", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE }],
     context: [textMessage("hello")],
     tools: [],

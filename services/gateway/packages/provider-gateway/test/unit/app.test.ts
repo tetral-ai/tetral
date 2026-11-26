@@ -184,7 +184,7 @@ function validConfig(): ProviderGatewayConfig {
 
 function validAnthropicProviderRequest() {
   const request = validProviderRequest({
-    model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
+    model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
     attachments: [],
   });
   return {

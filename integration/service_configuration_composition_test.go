@@ -22,10 +22,10 @@ func TestPostgreSQLSeparatedOwnersRuntimeConfiguration(t *testing.T) {
 	for _, name := range []string{"configured", "empty"} {
 		t.Run(name, func(t *testing.T) {
 			f := newSeparatedOwners(t, "config_"+name, false)
-			agent := `{"name":"original","model":"anthropic/claude-opus-4-8","system":null,"tools":[{"type":"tetral_agent_toolset","family":"gpt"},{"type":"mcp_toolset","mcp_server_name":"obsolete"}],"mcp_servers":[{"type":"url","name":"obsolete","url":"https://obsolete.example/mcp"}]}`
+			agent := `{"name":"original","model":"anthropic/claude-opus-5-5","system":null,"tools":[{"type":"tetral_agent_toolset","family":"gpt"},{"type":"mcp_toolset","mcp_server_name":"obsolete"}],"mcp_servers":[{"type":"url","name":"obsolete","url":"https://obsolete.example/mcp"}]}`
 			installed := `{"tools":[{"type":"tetral_agent_toolset","family":"claude"}],"mcp_servers":[]}`
 			if name == "configured" {
-				agent = `{"name":"original","model":"anthropic/claude-opus-4-8","system":"Operate as the session specialist.","tools":[{"type":"tetral_agent_toolset","family":"gpt"}],"mcp_servers":[]}`
+				agent = `{"name":"original","model":"anthropic/claude-opus-5-5","system":"Operate as the session specialist.","tools":[{"type":"tetral_agent_toolset","family":"gpt"}],"mcp_servers":[]}`
 				installed = `{"tools":[{"type":"tetral_agent_toolset","family":"claude"},{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
 			}
 			sessionfixture.SeedBridgeAPIAgentConfig(t, f.admin, "default", f.sessionID, agent)

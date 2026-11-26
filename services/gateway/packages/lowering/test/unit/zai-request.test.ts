@@ -8,11 +8,11 @@ import {
 import type { ProviderRequest, ProviderContextEntry } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { classifyProviderStreamError, ProviderRequestLoweringError } from "../../src/errors.js";
 import { lowerProviderRequest, remapOpenAICompatibleMessageMetadataForSDK, type ResolvedProviderRequestAttachment } from "../../src/request.js";
-import { ZaiGLM52Rules } from "../../src/rules/zai.js";
+import { ZaiGLM53Rules } from "../../src/rules/zai.js";
 
 describe("zai GLM request lowering", () => {
   test("zai-unsupported-media follows the openai-compatible unsupported-media rule", () => {
-    expect(ZaiGLM52Rules.supportedMedia).toEqual({
+    expect(ZaiGLM53Rules.supportedMedia).toEqual({
       exactMimes: [],
       mimePrefixes: [],
     });
@@ -48,7 +48,7 @@ describe("zai GLM request lowering", () => {
       role: "user",
       content: [{
         type: "text",
-        text: "ERROR: cannot read attachment image.png (image/png) from /tmp/image.png: media is not supported by zai/glm-5.2.",
+        text: "ERROR: cannot read attachment image.png (image/png) from /tmp/image.png: media is not supported by zai/glm-5.3.",
       }],
     });
   });
@@ -102,7 +102,7 @@ describe("zai GLM request lowering", () => {
 
   test("zai-reasoning-remap remaps per-message reasoning metadata to openaiCompatible only at the SDK boundary", () => {
     const lowered = lowerZaiRequest(zaiRequest({
-      model: { providerId: "zai", modelId: "glm-5.2", variant: "high" },
+      model: { providerId: "zai", modelId: "glm-5.3", variant: "high" },
       context: [{
         role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
         content: [
@@ -111,7 +111,7 @@ describe("zai GLM request lowering", () => {
         ],
       }],
     }));
-    const sdkMessages = remapOpenAICompatibleMessageMetadataForSDK(lowered.messages, ZaiGLM52Rules);
+    const sdkMessages = remapOpenAICompatibleMessageMetadataForSDK(lowered.messages, ZaiGLM53Rules);
 
     expect(lowered.messages[0]).toEqual({
       role: "assistant",
@@ -137,25 +137,25 @@ describe("zai GLM request lowering", () => {
     expect(lowered.options.providerOptions).toEqual({
       zai: {
         thinking: { type: "enabled", clear_thinking: false },
-        reasoningEffort: "high",
+        reasoningEffort: "max",
       },
     });
   });
 
   test("zai-effort-lowering routes only high and max reasoningEffort variants through zai providerOptions", () => {
     const high = lowerZaiRequest(zaiRequest({
-      model: { providerId: "zai", modelId: "glm-5.2", variant: "high" },
+      model: { providerId: "zai", modelId: "glm-5.3", variant: "high" },
     }));
     const max = lowerZaiRequest(zaiRequest({
-      model: { providerId: "zai", modelId: "glm-5.2", variant: "max" },
+      model: { providerId: "zai", modelId: "glm-5.3", variant: "max" },
     }));
     const defaultVariant = lowerZaiRequest(zaiRequest());
 
     expect(high.options.providerOptions.zai).toMatchObject({ reasoningEffort: "high" });
     expect(max.options.providerOptions.zai).toMatchObject({ reasoningEffort: "max" });
-    expect(defaultVariant.options.providerOptions.zai).toMatchObject({ reasoningEffort: "high" });
+    expect(defaultVariant.options.providerOptions.zai).toMatchObject({ reasoningEffort: "max" });
     expect(() => lowerZaiRequest(zaiRequest({
-      model: { providerId: "zai", modelId: "glm-5.2", variant: "medium" },
+      model: { providerId: "zai", modelId: "glm-5.3", variant: "medium" },
     }))).toThrow("unsupported model variant");
   });
 
@@ -205,7 +205,7 @@ describe("zai GLM request lowering", () => {
   });
 
   test("zai-error-mapping leaves provider-specific error overrides empty beyond generic classification", () => {
-    expect(ZaiGLM52Rules.providerSpecificErrorRules).toEqual([]);
+    expect(ZaiGLM53Rules.providerSpecificErrorRules).toEqual([]);
   });
 
   test("zai-output-limit sends the catalog's documented model output limit when the request sets none", () => {
@@ -220,7 +220,7 @@ function lowerZaiRequest(
   options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedAttachments?: readonly ResolvedProviderRequestAttachment[] } = 128_000,
 ) {
   const normalized = typeof options === "number" ? { modelOutputTokenLimit: options } : options;
-  return lowerProviderRequest(request, ZaiGLM52Rules, {
+  return lowerProviderRequest(request, ZaiGLM53Rules, {
     modelOutputTokenLimit: normalized.modelOutputTokenLimit ?? 128_000,
     resolvedAttachments: normalized.resolvedAttachments,
   });
@@ -242,7 +242,7 @@ function zaiRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
     bindingGeneration: 1,
     runtimeProcessId: "process-test",
     runtimeBindingToken: "rtbt_v1.test",
-    model: { providerId: "zai", modelId: "glm-5.2", variant: "" },
+    model: { providerId: "zai", modelId: "glm-5.3", variant: "" },
     system: [],
     context: [textMessage("hello")],
     tools: [],

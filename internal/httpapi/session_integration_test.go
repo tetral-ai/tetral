@@ -623,7 +623,7 @@ func seedSessionIntegrationReferences(t *testing.T, db *sql.DB, workspaceID work
 			"agv_http_session_"+string(rune('0'+version)),
 			sessionIntegrationAgentID,
 			version,
-			`{"name":"HTTP Session Agent","model":"anthropic/claude-opus-4-8"}`,
+			`{"name":"HTTP Session Agent","model":"anthropic/claude-opus-5-5"}`,
 			"hash-http-session-"+string(rune('0'+version)),
 		); err != nil {
 			t.Fatalf("seed agent version %d: %v", version, err)
@@ -657,7 +657,7 @@ func newSessionIntegrationAgent(version int) *agent.Agent {
 		Version: version,
 		AgentConfig: agent.AgentConfig{
 			Name:  "HTTP Session Agent",
-			Model: "anthropic/claude-opus-4-8",
+			Model: "anthropic/claude-opus-5-5",
 			Tools: agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
 		},
 		CreatedAt: now,

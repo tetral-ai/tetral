@@ -47,7 +47,7 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		t.Helper()
 		environment = id(t, post(t, "/v1/environments?beta=true", map[string]any{"name": "surface-" + t.Name(),
 			"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}}))
-		return environment, post(t, "/v1/agents?beta=true", map[string]any{"name": "surface-" + t.Name(), "model": "anthropic/claude-opus-4-8",
+		return environment, post(t, "/v1/agents?beta=true", map[string]any{"name": "surface-" + t.Name(), "model": "anthropic/claude-opus-5-5",
 			"approval_mode": "ask_for_approval", "tools": toolset})
 	}
 	session := func(t *testing.T, environment string, agent map[string]any, more map[string]any) map[string]any {
@@ -213,7 +213,7 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 			"environment_id": environment, "vault_ids": []string{vault}, "providers": map[string]any{"openai": map[string]any{"credential_id": other}}}, false, "")
 
 		valid := func(more map[string]any) map[string]any {
-			body := map[string]any{"name": "surface admission", "model": "anthropic/claude-opus-4-8", "tools": toolset}
+			body := map[string]any{"name": "surface admission", "model": "anthropic/claude-opus-5-5", "tools": toolset}
 			for name, value := range more {
 				body[name] = value
 			}

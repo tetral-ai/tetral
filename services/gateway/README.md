@@ -17,7 +17,7 @@ its existing minimum of two, maximum of ten and CPU target of 70 percent.
 
 `provider-gateway` terminates the Runtime-to-Gateway gRPC protocol
 (`ProviderGatewayService.StreamProviderRequest`), lowers a Tetral-internal
-request into the native API of a **closed seven-model catalog**, streams the
+request into the native API of a **closed ten-model catalog**, streams the
 provider response back as a normalized internal event set, and classifies
 provider failures into a bounded taxonomy. It resolves the request's credential
 by `request_kind` alone — never by inspecting messages or tools — decrypts it in
@@ -29,12 +29,47 @@ one durable write is sanctioned — provider OAuth rotation write-back through t
 credential update path. It never chooses or replaces a model; it uses exactly the
 `ModelRef` the runtime supplied.
 
-The seven catalog models (`packages/provider-gateway/src/providers/catalog.ts`):
-`anthropic/claude-opus-4-8`, `anthropic/claude-fable-5`, `openai/gpt-5.5`,
-`openai/gpt-5.6-sol`, `deepseek/deepseek-v4-pro`, `moonshotai/kimi-k3`,
-`zai/glm-5.2`. Any other model — including other models of the same providers —
-fails closed with `provider-error(code = provider_unavailable, retryable =
-false)`.
+The ten catalog models (`packages/provider-gateway/src/providers/catalog.ts`),
+in the lineup's order, are the table below. Any other model — including other
+models of the same providers and every model that left the lineup — fails
+closed with `provider-error(code = provider_unavailable, retryable = false)`
+before any provider request. The API holds the same IDs in the same order
+(`agent.SupportedModelIDs()`) and the same hosted providers
+(`agent.PlatformHostedProviders()`), and serves the same limits on
+`/v1/models`.
+
+| Model | Provider model ID | Platform-hosted | Context / output tokens | Images per request | PDF pages | Default effort |
+| --- | --- | --- | --- | --- | --- | --- |
+| `openai/gpt-6.2-astra` | `gpt-6.2-astra` | yes | 1,050,000 / 128,000 | 1,500 | 100 | `medium` |
+| `openai/gpt-6.2-sol` | `gpt-6.2-sol` | yes | 1,050,000 / 128,000 | 1,500 | 100 | `medium` |
+| `openai/gpt-6-luna` | `gpt-6-luna` | yes | 1,050,000 / 128,000 | 1,500 | 100 | `medium` |
+| `anthropic/claude-opus-5-5` | `claude-opus-5-5` | yes | 1,000,000 / 128,000 | 600; at most 2,000 px a side above 20 | 600 | `medium` |
+| `anthropic/claude-fable-5-2` | `claude-fable-5-2` | yes | 1,000,000 / 128,000 | 600; at most 2,000 px a side above 20 | 600 | `high` |
+| `anthropic/claude-sonnet-5-5` | `claude-sonnet-5-5` | yes | 1,000,000 / 128,000 | 600; at most 2,000 px a side above 20 | 600 | `high` |
+| `anthropic/claude-haiku-5-5` | `claude-haiku-5-5` | yes | 1,000,000 / 128,000 | 600; at most 2,000 px a side above 20 | 600 | `medium` |
+| `deepseek/deepseek-flash` | `deepseek-flash` | yes | 1,000,000 / 384,000 | 600; at most 4,096 px a side above 14 | 0 | `high` |
+| `moonshotai/kimi-k3.1-pro` | `k3.1-pro` | no | 1,048,576 / 131,072 | 100 | 0 | none |
+| `zai/glm-5.3` | `glm-5.3` | no | 1,000,000 / 128,000 | 0 | 0 | `max` |
+
+Where each value was read, on 2026-11-26, from the provider's own
+documentation:
+
+| Provider | Values | Source |
+| --- | --- | --- |
+| OpenAI | IDs, display names, context and output of Astra and Sol | https://developers.openai.com/api/docs/models/gpt-6.2-astra, https://developers.openai.com/api/docs/models/gpt-6.2-sol |
+| OpenAI | ID, display name, context, output and effort tiers of Luna | https://developers.openai.com/api/docs/models/gpt-6-luna |
+| OpenAI | release dates (Astra and Sol on November 17, Luna on September 22) | https://developers.openai.com/api/docs/changelog |
+| OpenAI | 1,500 images per request, 30,000 patches per image | https://developers.openai.com/api/docs/guides/images-vision |
+| OpenAI | PDF input with no page count stated, so the default of 100 pages | https://developers.openai.com/api/docs/guides/pdf-files, served as https://developers.openai.com/api/docs/guides/file-inputs |
+| Anthropic | IDs, display names, 1M context, 128K output | https://platform.claude.com/docs/en/about-claude/models/overview |
+| Anthropic | release dates, image and PDF bounds | https://platform.claude.com/docs/en/models/opus-5-5/overview, https://platform.claude.com/docs/en/models/fable-5-2/overview, https://platform.claude.com/docs/en/models/sonnet-5-5/overview, https://platform.claude.com/docs/en/models/haiku-5-5/overview |
+| DeepSeek | ID, version DeepSeek-V4.1-Flash-1017, 1M context, 384K output, image input | https://api-docs.deepseek.com/quick_start/pricing |
+| DeepSeek | 600 images per request, 4,096 px a side from 15 images | https://api-docs.deepseek.com/guides/vision |
+| DeepSeek | release date 2026-10-17 | https://api-docs.deepseek.com/updates |
+| Moonshot AI | ID `k3.1-pro`, context 1,048,576, image input; no output cap or image count stated, so the defaults of 131,072 tokens and 100 images | https://www.kimi.com/code/docs/en/kimi-code/models.html, https://platform.moonshot.ai/docs/models |
+| Moonshot AI | release date October 23, 2026 | https://www.kimi.com/code/docs/en/kimi-code/whats-new.html |
+| Z.ai | text-only input, 1M context, 128K output | https://docs.z.ai/guides/llm/glm-5.3 |
+| Z.ai | release date 2026-08-18 | https://docs.z.ai/release-notes/new-released |
 
 ## States & lifecycle
 
@@ -347,7 +382,7 @@ it preserves the stated invariants and passes the named suites.
   scrubbed ID, then allocate `_2`, `_3`, and later decimal suffixes while
   truncating the base as needed to keep the 128-character limit; this never
   splits the Assistant message. Tool cancellation lowers only the exact
-  `{type:"cancelled"}` conversation result. The seven-model set is closed.
+  `{type:"cancelled"}` conversation result. The ten-model set is closed.
 - **Conformance.** `packages/lowering/test/unit/*-request.test.ts` (per-rule,
   table-driven), `stream.test.ts`, `usage.test.ts`, `errors.test.ts`,
   `rules-invariants.test.ts`; the golden wire suite pins outbound bytes.
@@ -356,9 +391,10 @@ it preserves the stated invariants and passes the named suites.
 
 - **Contract.** `GatewayModelCatalog`, `lookupGatewayModel`, and
   `routeEffectiveGatewayModelLimits` in
-  `packages/provider-gateway/src/providers/catalog.ts` — the seven
+  `packages/provider-gateway/src/providers/catalog.ts` — the ten
   `(provider_id, model_id)` pairs, each with supply mode, `platformHosted` flag,
-  base URL, and per-model output/context limits. `finish` carries the
+  base URL, per-model output/context limits, image count, optional pixel rule
+  and PDF page limit. `finish` carries the
   route-effective limits so the runtime learns the route it is actually on (the
   same model can carry different effective windows on different supply routes).
 - **Lifecycle.** Static registry read at request time.
@@ -1587,13 +1623,6 @@ a session API key, OpenAI OAuth material, or a selected platform key.
 PostgreSQL implementation of the gateway's read-only credential store.
 Session reads run with workspace row-level security and preserve ambiguity by
 returning up to two bindings for fail-closed handling by the resolver.
-
-#### `loadActiveSessionProviderAuth`
-
-A session carries at most one bound provider credential. The query below
-selects LIMIT 2 (not LIMIT 1) as cheap ambiguity detection: if two or more
-matching session_provider_auth rows exist, the resolver sees rows.length > 1
-and fails closed (credentialUnavailable) rather than silently picking one.
 
 #### `CachedPlatformCredentialPool`
 

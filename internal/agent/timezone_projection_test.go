@@ -18,7 +18,7 @@ func TestAgentProjectionNormalizesScannedTimestampsToUTC(t *testing.T) {
 		"agnt_timezone",
 		"agev_timezone",
 		1,
-		`{"name":"timezone","instructions":"i","model":"anthropic/claude-fable-5"}`,
+		`{"name":"timezone","instructions":"i","model":"anthropic/claude-fable-5-2"}`,
 		sql.NullTime{Time: scanned, Valid: true},
 		scanned,
 		scanned,

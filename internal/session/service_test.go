@@ -623,7 +623,7 @@ func TestGetProjectsPublicSessionUsageDTO(t *testing.T) {
 			t.Fatalf("session agent leaked Agent resource field %q: %s", forbidden, projected["agent"])
 		}
 	}
-	if string(projectedAgent["model"]) != `{"id":"anthropic/claude-opus-4-8"}` || string(projectedAgent["multiagent"]) != "null" {
+	if string(projectedAgent["model"]) != `{"id":"anthropic/claude-opus-5-5"}` || string(projectedAgent["multiagent"]) != "null" {
 		t.Fatalf("session agent model/multiagent shape = %s", projected["agent"])
 	}
 	for _, forbidden := range []string{"input_total_tokens", "input_uncached_tokens", "reasoning_output_tokens", "provider_usage_json", "cache_creation_input_tokens", "request_count"} {
@@ -666,7 +666,7 @@ func TestThreadResponseProjectsThreadUsageDTO(t *testing.T) {
 		Version: 1,
 		AgentConfig: agent.AgentConfig{
 			Name:  "Agent",
-			Model: "anthropic/claude-opus-4-8",
+			Model: "anthropic/claude-opus-5-5",
 		},
 		CreatedAt: createdAt,
 		UpdatedAt: createdAt,
@@ -722,7 +722,7 @@ func TestThreadResponseStatsAreNullThisStage(t *testing.T) {
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}, &agent.Agent{
 		ID: "agent_stats_null", Type: "agent", Version: 1,
-		AgentConfig: agent.AgentConfig{Model: "openai/gpt-5.5"},
+		AgentConfig: agent.AgentConfig{Model: "openai/gpt-6.2-astra"},
 	}, nil, ApprovalModeAskForApproval)
 	if err != nil {
 		t.Fatalf("assembleThreadResponse: %v", err)
@@ -831,7 +831,7 @@ func TestCreateWithMCPConfigurationCommitsIdleSession(t *testing.T) {
 		Version: 1,
 		AgentConfig: agent.AgentConfig{
 			Name:  "MCP agent",
-			Model: "anthropic/claude-opus-4-8",
+			Model: "anthropic/claude-opus-5-5",
 			Tools: agent.RawArray{
 				json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`),
 				json.RawMessage(`{"type":"mcp_toolset","mcp_server_name":"github"}`),
@@ -1930,7 +1930,7 @@ func TestPublicThreadAPIsProjectSDKShapeAndArchiveLifecycle(t *testing.T) {
 	if listed.Data[1].ParentThreadID == nil || *listed.Data[1].ParentThreadID != "thread_main" {
 		t.Fatalf("parent_thread_id = %v; want thread_main", listed.Data[1].ParentThreadID)
 	}
-	if listed.Data[1].Type != "session_thread" || listed.Data[1].Agent.Type != "agent" || listed.Data[1].Agent.Model.ID != "anthropic/claude-opus-4-8" || listed.Data[1].Agent.Model.Speed != "" {
+	if listed.Data[1].Type != "session_thread" || listed.Data[1].Agent.Type != "agent" || listed.Data[1].Agent.Model.ID != "anthropic/claude-opus-5-5" || listed.Data[1].Agent.Model.Speed != "" {
 		t.Fatalf("thread DTO/agent projection = %+v", listed.Data[1])
 	}
 	if listed.Data[0].Usage.InputTokens != 11 || listed.Data[1].Usage.InputTokens != 22 {

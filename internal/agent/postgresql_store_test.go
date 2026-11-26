@@ -32,7 +32,7 @@ func basicAgentRequest() agent.CreateAgentRequest {
 	return agent.CreateAgentRequest{
 		AgentConfig: agent.AgentConfig{
 			Name:  "ci-agent",
-			Model: "anthropic/claude-opus-4-8",
+			Model: "anthropic/claude-opus-5-5",
 			Tools: basicAgentTools(),
 		},
 	}

@@ -1,6 +1,8 @@
+import { modelMediaSupport } from "@tetral/gateway-protocol/src/model-media.js";
+
 import type { ProviderRules } from "./rules.js";
 
-export const ZaiGLM52RuleIds = [
+export const ZaiGLMRuleIds = [
   "zai-unsupported-media",
   "zai-reasoning-remap",
   "zai-thinking-mode",
@@ -12,12 +14,12 @@ export const ZaiGLM52RuleIds = [
   "zai-output-cap",
 ] as const;
 
-export const ZaiGLM52DefaultEffort = "high" as const;
+export const ZaiGLM53DefaultEffort = "max" as const;
 
-export const ZaiGLM52Rules: ProviderRules = {
-  ruleIds: ZaiGLM52RuleIds,
+export const ZaiGLM53Rules: ProviderRules = {
+  ruleIds: ZaiGLMRuleIds,
   providerId: "zai",
-  modelId: "glm-5.2",
+  modelId: "glm-5.3",
   providerFamily: "openai-compatible",
   reasoning: {
     strategy: "provider-options",
@@ -27,10 +29,7 @@ export const ZaiGLM52Rules: ProviderRules = {
   },
   scrubToolCallIds: false,
   cacheControl: undefined,
-  supportedMedia: {
-    exactMimes: [],
-    mimePrefixes: [],
-  },
+  supportedMedia: modelMediaSupport("zai", "glm-5.3"),
   effort: {
     allowed: ["high", "max"],
     noEffortVariants: [""],
@@ -43,7 +42,7 @@ export const ZaiGLM52Rules: ProviderRules = {
   providerOptions: {
     zai: {
       thinking: { type: "enabled", clear_thinking: false },
-      reasoningEffort: ZaiGLM52DefaultEffort,
+      reasoningEffort: ZaiGLM53DefaultEffort,
     },
   },
   dynamicProviderOptions: undefined,

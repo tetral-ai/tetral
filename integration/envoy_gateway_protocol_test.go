@@ -275,7 +275,7 @@ func TestEnvoyGatewayTranslatedProtocol(t *testing.T) {
 					id      string
 					invalid bool
 				}{
-					{"/v1/models/openai/gpt-5.5", 200, "openai/gpt-5.5", false},
+					{"/v1/models/openai/gpt-6.2-astra", 200, "openai/gpt-6.2-astra", false},
 					{"/v1/models/openai/no-such-model", 404, "", false},
 					{"/v1/models/openai%2Fgpt-5.5", 400, "", true},
 				} {

@@ -226,14 +226,14 @@ describe("ProviderClientRegistry provider streaming", () => {
 
     await collectEvents(registry.stream({ request: anthropicRequest(), credential: platformAnthropicCredential() }));
 
-    expect(observed).toEqual([{ providerId: "anthropic", modelId: "claude-opus-4-8", warnings: [{ type: "unsupported", feature: "topK" }, { type: "other" }] }]);
+    expect(observed).toEqual([{ providerId: "anthropic", modelId: "claude-opus-5-5", warnings: [{ type: "unsupported", feature: "topK" }, { type: "other" }] }]);
   });
 
   test("lowers Anthropic requests into the pinned AI SDK v6 model input shape and raises provider events", async () => {
     const calls: GatewayModelStreamInput[] = [];
     const providerSettings: AnthropicProviderSettings[] = [];
     const request = anthropicRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "xhigh" },
+      model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "xhigh" },
       limits: { maxOutputTokens: 200_000, timeoutMs: 30_000 },
       attachments: [],
     });
@@ -271,20 +271,16 @@ describe("ProviderClientRegistry provider streaming", () => {
     expect(providerSettings).toEqual([{
       apiKey: "sk-session-anthropic",
       baseURL: "https://api.anthropic.com/v1",
-      headers: {
-        "anthropic-beta": "interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14",
-      },
+      headers: {},
       fetch: expect.any(Function),
     }]);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.onError).toEqual(expect.any(Function));
     expect(calls[0]).toMatchObject({
-      model: { provider: "anthropic", modelId: "claude-opus-4-8" },
+      model: { provider: "anthropic", modelId: "claude-opus-5-5" },
       maxOutputTokens: 128_000,
       maxRetries: 0,
-      headers: {
-        "anthropic-beta": "interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14",
-      },
+      headers: {},
       providerOptions: {
         anthropic: {
           thinking: { type: "adaptive", display: "summarized" },
@@ -346,7 +342,7 @@ describe("ProviderClientRegistry provider streaming", () => {
     }).stream({ request: anthropicRequest(), credential: sessionAnthropicCredential() }));
     expect(anthropicCalls[0]?.providerOptions?.anthropic).toEqual({
       thinking: { type: "adaptive", display: "summarized" },
-      effort: "xhigh",
+      effort: "medium",
       sendReasoning: true,
     });
 
@@ -400,7 +396,7 @@ describe("ProviderClientRegistry provider streaming", () => {
     }).stream({ request: zaiRequest(), credential: sessionZaiCredential() }));
     expect(zaiCalls[0]?.providerOptions?.zai).toEqual({
       thinking: { type: "enabled", clear_thinking: false },
-      reasoningEffort: "high",
+      reasoningEffort: "max",
     });
   });
 
@@ -411,7 +407,7 @@ describe("ProviderClientRegistry provider streaming", () => {
       resolvedAttachment({ transient: transientOrigin("att_pdf"), mime: "application/pdf", filename: "report.pdf", data: new Uint8Array([3, 4]) }),
     ];
     const request = anthropicRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
+      model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
       attachments,
     });
     const registry = new ProviderClientRegistry({
@@ -515,12 +511,12 @@ describe("ProviderClientRegistry provider streaming", () => {
     await collectEvents(registry.stream({ request: anthropicRequest({ attachments: [] }), credential: sessionAnthropicCredential() }));
     await providerSettings[0]?.fetch?.("https://api.anthropic.com/v1/messages", {
       headers: {
-        "anthropic-beta": "structured-outputs-2025-11-13,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14",
+        "anthropic-beta": "structured-outputs-2025-11-13",
       },
     });
 
     expect(observedHeaders).toEqual([{
-      "anthropic-beta": "structured-outputs-2025-11-13,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14",
+      "anthropic-beta": "structured-outputs-2025-11-13",
     }]);
   });
 
@@ -870,7 +866,7 @@ describe("ProviderClientRegistry provider streaming", () => {
     });
 
     const events = await collectEvents(registry.stream({
-      request: openAIRequest({ model: { providerId: "openai", modelId: "gpt-5.5", variant: "xhigh" } }),
+      request: openAIRequest({ model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "xhigh" } }),
       credential: sessionOpenAICredential(),
     }));
     await providerSettings[0]?.fetch?.("https://api.openai.com/v1/responses", {
@@ -887,7 +883,7 @@ describe("ProviderClientRegistry provider streaming", () => {
       fetch: expect.any(Function),
     }]);
     expect(calls[0]).toMatchObject({
-      model: { provider: "openai", modelId: "gpt-5.5" },
+      model: { provider: "openai", modelId: "gpt-6.2-astra" },
       maxRetries: 0,
       providerOptions: {
         openai: {
@@ -915,103 +911,6 @@ describe("ProviderClientRegistry provider streaming", () => {
       inputLimitTokens: undefined,
       outputTokenLimit: 128_000,
     });
-  });
-
-  test("serializes the GPT patch declaration through the frozen OpenAI Responses adapter", async () => {
-    const grammar = "start: PATCH";
-    const rawPatch = "*** Begin Patch\n*** Add File: note.txt\n+hello\n*** End Patch\n";
-    let capturedBody: Record<string, unknown> | undefined;
-    const registry = new ProviderClientRegistry({
-      fetch: Object.assign(async (input: Parameters<FetchFunction>[0], init?: Parameters<FetchFunction>[1]) => {
-        const request = new Request(input, init);
-        capturedBody = JSON.parse(await request.text()) as Record<string, unknown>;
-        const chunks = [
-          { type: "response.created", response: { id: "resp_patch", created_at: 1_786_000_000, model: "gpt-5.5", service_tier: null } },
-          { type: "response.output_item.added", output_index: 0, item: { type: "custom_tool_call", id: "item_patch", call_id: "call_patch", name: "apply_patch", input: "" } },
-          { type: "response.custom_tool_call_input.delta", item_id: "item_patch", output_index: 0, delta: rawPatch },
-          { type: "response.output_item.done", output_index: 0, item: { type: "custom_tool_call", id: "item_patch", call_id: "call_patch", name: "apply_patch", input: rawPatch, status: "completed" } },
-          { type: "response.completed", response: { incomplete_details: null, usage: { input_tokens: 5, input_tokens_details: { cached_tokens: 0 }, output_tokens: 4, output_tokens_details: { reasoning_tokens: 0 } }, service_tier: "default" } },
-        ];
-        return new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join(""), {
-          headers: { "content-type": "text/event-stream" },
-        });
-      }, { preconnect: () => {} }) satisfies FetchFunction,
-    });
-    const objectSchema = JSON.stringify({ type: "object", properties: {}, additionalProperties: false });
-    const events = await collectEvents(registry.stream({
-      request: openAIRequest({
-        context: [
-          {
-            role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
-            content: [{ text: { text: "apply this patch" } }],
-          },
-          {
-            role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
-            content: [
-              { toolCall: {
-                modelToolCallId: "call_history_patch",
-                name: "apply_patch",
-                inputJson: JSON.stringify(rawPatch),
-              } },
-              { toolResult: {
-                modelToolCallId: "call_history_patch",
-                completed: { outputJson: JSON.stringify({ status: "success", result: "done" }) },
-                error: undefined,
-                cancelled: undefined,
-              } },
-            ],
-          },
-        ],
-        tools: [
-          { name: "exec_command", description: "Execute a command", function: { inputSchemaJson: objectSchema } },
-          { name: "write_stdin", description: "Write command input", function: { inputSchemaJson: objectSchema } },
-          { name: "view_image", description: "View an image", function: { inputSchemaJson: objectSchema } },
-          { name: "apply_patch", description: "Apply a patch", freeform: { larkGrammar: grammar } },
-          { name: "web", description: "Use web search", function: { inputSchemaJson: objectSchema } },
-        ],
-      }),
-      credential: sessionOpenAICredential(),
-    }));
-
-    expect(events.map((event) => event.type)).toEqual([
-      NormalizedProviderEventType.ToolInputStart,
-      NormalizedProviderEventType.ToolInputDelta,
-      NormalizedProviderEventType.ToolInputEnd,
-      NormalizedProviderEventType.ToolCall,
-      NormalizedProviderEventType.Finish,
-    ]);
-    expect(events[1]?.toolInput?.text).toBe(rawPatch);
-    expect(JSON.parse(events[3]?.toolCall?.inputJson ?? "null")).toBe(rawPatch);
-    const tools = capturedBody?.tools as ReadonlyArray<Record<string, unknown>> | undefined;
-    expect(tools).toHaveLength(5);
-    expect(tools?.filter((tool) => ["exec_command", "write_stdin", "view_image"].includes(String(tool.name))))
-      .toEqual(expect.arrayContaining([
-        expect.objectContaining({ type: "function", name: "exec_command" }),
-        expect.objectContaining({ type: "function", name: "write_stdin" }),
-        expect.objectContaining({ type: "function", name: "view_image" }),
-      ]));
-    const patchTool = tools?.find((tool) => tool.name === "apply_patch");
-    expect(patchTool).toEqual({
-      type: "custom",
-      name: "apply_patch",
-      description: "Apply a patch",
-      format: { type: "grammar", syntax: "lark", definition: grammar },
-    });
-    expect(JSON.stringify(patchTool)).not.toContain("parameters");
-    expect(patchTool?.type).not.toBe("apply_patch");
-    const history = capturedBody?.input as ReadonlyArray<Record<string, unknown>> | undefined;
-    expect(history).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        type: "custom_tool_call",
-        call_id: "call_history_patch",
-        name: "apply_patch",
-        input: rawPatch,
-      }),
-      expect.objectContaining({
-        type: "custom_tool_call_output",
-        call_id: "call_history_patch",
-      }),
-    ]));
   });
 
   test("T6 streams OpenAI OAuth through the subscription transport with header swap and system instructions", async () => {
@@ -1092,13 +991,13 @@ describe("ProviderClientRegistry provider streaming", () => {
     expect(observedOAuthBody.input?.[0]?.content?.[0]?.id).toBe("part_1");
     expect(events[0]?.finish).toMatchObject({
       metadataJson: JSON.stringify({ credential_source: "session" }),
-      contextWindowTokens: 400_000,
-      inputLimitTokens: 272_000,
+      contextWindowTokens: 1_050_000,
+      inputLimitTokens: undefined,
       outputTokenLimit: 128_000,
     });
   });
 
-  test("GPT-5.6 Sol accepts ChatGPT OAuth supply through the subscription transport", async () => {
+  test("GPT-6.2 Sol accepts ChatGPT OAuth supply through the subscription transport", async () => {
     const calls: GatewayModelStreamInput[] = [];
     const providerSettings: OpenAIProviderSettings[] = [];
     const registry = new ProviderClientRegistry({
@@ -1115,7 +1014,7 @@ describe("ProviderClientRegistry provider streaming", () => {
 
     const events = await collectEvents(registry.stream({
       request: openAIRequest({
-        model: { providerId: "openai", modelId: "gpt-5.6-sol", variant: "" },
+        model: { providerId: "openai", modelId: "gpt-6.2-sol", variant: "" },
       }),
       credential: sessionOpenAIOAuthCredential(),
     }));
@@ -1123,8 +1022,8 @@ describe("ProviderClientRegistry provider streaming", () => {
     expect(events.at(-1)).toMatchObject({
       type: NormalizedProviderEventType.Finish,
       finish: {
-        contextWindowTokens: 500_000,
-        inputLimitTokens: 372_000,
+        contextWindowTokens: 1_050_000,
+        inputLimitTokens: undefined,
         outputTokenLimit: 128_000,
       },
     });
@@ -1134,7 +1033,7 @@ describe("ProviderClientRegistry provider streaming", () => {
       fetch: expect.any(Function),
     }]);
     expect(calls[0]).toMatchObject({
-      model: { provider: "openai", modelId: "gpt-5.6-sol" },
+      model: { provider: "openai", modelId: "gpt-6.2-sol" },
       providerOptions: {
         openai: {
           instructions: "You are concise.",
@@ -1340,7 +1239,7 @@ describe("ProviderClientRegistry provider streaming", () => {
       fetch: expect.any(Function),
     }]);
     expect(calls[0]).toMatchObject({
-      model: { provider: "moonshotai", modelId: "k3" },
+      model: { provider: "moonshotai", modelId: "k3.1-pro" },
       maxOutputTokens: 131_072,
       maxRetries: 0,
       providerOptions: {
@@ -1385,7 +1284,7 @@ describe("ProviderClientRegistry provider streaming", () => {
 
     const events = await collectEvents(registry.stream({
       request: deepSeekRequest({
-        model: { providerId: "deepseek", modelId: "deepseek-v4-pro", variant: "high" },
+        model: { providerId: "deepseek", modelId: "deepseek-flash", variant: "high" },
         context: [{
           role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
           content: [
@@ -1406,7 +1305,7 @@ describe("ProviderClientRegistry provider streaming", () => {
       fetch: expect.any(Function),
     }]);
     expect(calls[0]).toMatchObject({
-      model: { provider: "deepseek", modelId: "deepseek-v4-pro" },
+      model: { provider: "deepseek", modelId: "deepseek-flash" },
       maxOutputTokens: 1024,
       maxRetries: 0,
       providerOptions: {
@@ -1441,7 +1340,7 @@ describe("ProviderClientRegistry provider streaming", () => {
 
     const events = await collectEvents(registry.stream({
       request: zaiRequest({
-        model: { providerId: "zai", modelId: "glm-5.2", variant: "high" },
+        model: { providerId: "zai", modelId: "glm-5.3", variant: "high" },
         context: [{
           role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
           content: [
@@ -1463,8 +1362,8 @@ describe("ProviderClientRegistry provider streaming", () => {
       fetch: expect.any(Function),
     }]);
     expect(calls[0]).toMatchObject({
-      model: { provider: "zai", modelId: "glm-5.2" },
-      maxOutputTokens: 131_072,
+      model: { provider: "zai", modelId: "glm-5.3" },
+      maxOutputTokens: 128_000,
       maxRetries: 0,
       providerOptions: {
         zai: {
@@ -1642,7 +1541,7 @@ describe("ProviderClientRegistry provider streaming", () => {
 
 function anthropicRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   return validProviderRequest({
-    model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
+    model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
     attachments: [],
     ...overrides,
   });
@@ -1671,7 +1570,7 @@ function transientOrigin(attachmentRef: string): NonNullable<ResolvedProviderReq
 
 function kimiRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   return validProviderRequest({
-    model: { providerId: "moonshotai", modelId: "kimi-k3", variant: "" },
+    model: { providerId: "moonshotai", modelId: "kimi-k3.1-pro", variant: "" },
     attachments: [],
     ...overrides,
   });
@@ -1679,7 +1578,7 @@ function kimiRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest 
 
 function openAIRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   return validProviderRequest({
-    model: { providerId: "openai", modelId: "gpt-5.5", variant: "" },
+    model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "" },
     attachments: [],
     ...overrides,
   });
@@ -1687,7 +1586,7 @@ function openAIRequest(overrides: Partial<ProviderRequest> = {}): ProviderReques
 
 function deepSeekRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   return validProviderRequest({
-    model: { providerId: "deepseek", modelId: "deepseek-v4-pro", variant: "" },
+    model: { providerId: "deepseek", modelId: "deepseek-flash", variant: "" },
     attachments: [],
     ...overrides,
   });
@@ -1695,7 +1594,7 @@ function deepSeekRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequ
 
 function zaiRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   return validProviderRequest({
-    model: { providerId: "zai", modelId: "glm-5.2", variant: "" },
+    model: { providerId: "zai", modelId: "glm-5.3", variant: "" },
     system: [],
     attachments: [],
     ...overrides,

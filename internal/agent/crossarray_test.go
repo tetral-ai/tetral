@@ -7,7 +7,7 @@ import (
 )
 
 func crossArrayConfig(toolsRaw []string, serversRaw []string) AgentConfig {
-	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}.Normalize()
+	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	for _, tool := range toolsRaw {
 		cfg.Tools = append(cfg.Tools, json.RawMessage(tool))
 	}

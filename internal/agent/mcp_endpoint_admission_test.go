@@ -58,7 +58,7 @@ func TestMCPEndpointAdmissionMatchesRegisteredAdapters(t *testing.T) {
 func mcpAdmissionBody(t *testing.T, name, endpoint string) []byte {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
-		"name": "adapter admission", "model": "openai/gpt-5.5",
+		"name": "adapter admission", "model": "openai/gpt-6.2-astra",
 		"tools":       []map[string]string{{"type": "tetral_agent_toolset", "family": "gpt"}, {"type": "mcp_toolset", "mcp_server_name": name}},
 		"mcp_servers": []mcpServerURLEntry{{Type: "url", Name: name, URL: endpoint}},
 	})

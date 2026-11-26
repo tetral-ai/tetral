@@ -717,7 +717,7 @@ describe("OpenAI Responses golden wire path", () => {
 			const captured = mock.requests[0]!;
 			expect(captured.pathname).toBe("/v1/responses");
 			expect(captured.body).toMatchObject({
-				model: "gpt-5.6-sol",
+				model: "gpt-6.2-sol",
 				store: false,
 				reasoning: { effort: "medium", summary: "auto" },
 			});
@@ -760,7 +760,7 @@ describe("OpenAI Responses golden wire path", () => {
 			);
 			expect(captured.headers.authorization).toBe("Bearer oauth-access");
 			expect(captured.body).toMatchObject({
-				model: "gpt-5.6-sol",
+				model: "gpt-6.2-sol",
 				instructions: "Reply tersely and do not call tools.",
 				store: false,
 				reasoning: { effort: "medium", summary: "auto" },
@@ -805,7 +805,7 @@ describe("OpenAI Responses golden wire path", () => {
 			expect(captured.pathname).toBe("/v1/responses");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-openai");
 			expect(captured.body).toMatchObject({
-				model: "gpt-5.5",
+				model: "gpt-6.2-astra",
 				stream: true,
 				store: false,
 				prompt_cache_key: "sesn_live_openai_fixture",
@@ -906,7 +906,7 @@ describe("OpenAI Responses golden wire path", () => {
 				`Bearer ${OpenAIOAuthDummyAPIKey}`,
 			);
 			expect(captured.body).toMatchObject({
-				model: "gpt-5.5",
+				model: "gpt-6.2-astra",
 				stream: true,
 				store: false,
 				instructions:
@@ -1007,7 +1007,7 @@ describe("OpenAI Responses golden wire path", () => {
 			expect(captured.pathname).toBe("/v1/responses");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-openai");
 			expect(captured.body).toMatchObject({
-				model: "gpt-5.5",
+				model: "gpt-6.2-astra",
 				stream: true,
 				store: false,
 			});
@@ -1104,7 +1104,7 @@ describe("Anthropic golden wire path", () => {
 			expect(captured.headers["anthropic-beta"]).toBe(AnthropicBetaHeader);
 
 			expect(captured.body).toMatchObject({
-				model: "claude-opus-4-8",
+				model: "claude-opus-5-5",
 				stream: true,
 				max_tokens: 1024,
 				thinking: { type: "adaptive", display: "summarized" },
@@ -1508,7 +1508,7 @@ describe("Session provider golden wire path", () => {
 			expect(captured.pathname).toBe("/api/coding/paas/v4/chat/completions");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-zai");
 			expect(captured.body).toMatchObject({
-				model: "glm-5.2",
+				model: "glm-5.3",
 				stream: true,
 				stream_options: { include_usage: true },
 				max_tokens: 1024,
@@ -1792,7 +1792,7 @@ describe("Session provider golden wire path", () => {
 
 			expect(mock.requests).toHaveLength(1);
 			const captured = mock.requests[0]!;
-			expect(captured.body.model).toBe("deepseek-v4-pro");
+			expect(captured.body.model).toBe("deepseek-flash");
 			expect(captured.body.response_format).toEqual({ type: "json_object" });
 			expect(JSON.stringify(captured.body)).not.toContain("json_schema");
 			const messages = JSON.stringify(captured.body.messages);
@@ -1899,7 +1899,7 @@ describe("Session provider golden wire path", () => {
 			expect(captured.pathname).toBe("/chat/completions");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-deepseek");
 			expect(captured.body).toMatchObject({
-				model: "deepseek-v4-pro",
+				model: "deepseek-flash",
 				stream: true,
 			});
 			expect(result.events).toHaveLength(0);
@@ -1989,7 +1989,7 @@ describe("Session provider golden wire path", () => {
 			expect(captured.pathname).toBe("/api/coding/paas/v4/chat/completions");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-zai");
 			expect(captured.body).toMatchObject({
-				model: "glm-5.2",
+				model: "glm-5.3",
 				stream: true,
 			});
 			expect(result.events).toHaveLength(0);
@@ -2501,7 +2501,7 @@ function fixtureResponseBody(fixture: string, contentType?: string): string {
 function anthropicStructuredOutputFixture(): string {
 	return [
 		"event: message_start",
-		'data: {"type":"message_start","message":{"model":"claude-opus-4-8","id":"msg_structured","type":"message","role":"assistant","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}',
+		'data: {"type":"message_start","message":{"model":"claude-opus-5-5","id":"msg_structured","type":"message","role":"assistant","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}',
 		"",
 		"event: content_block_start",
 		'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
@@ -2523,11 +2523,11 @@ function anthropicStructuredOutputFixture(): string {
 
 function deepSeekStructuredOutputFixture(): string {
 	return [
-		'data: {"id":"chatcmpl-review","object":"chat.completion.chunk","created":1,"model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"usage":null}',
+		'data: {"id":"chatcmpl-review","object":"chat.completion.chunk","created":1,"model":"deepseek-flash","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"usage":null}',
 		"",
-		'data: {"id":"chatcmpl-review","object":"chat.completion.chunk","created":1,"model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"content":"{\\"risk_level\\":\\"low\\",\\"user_authorization\\":\\"high\\",\\"outcome\\":\\"allow\\",\\"rationale\\":\\"authorized\\"}"},"finish_reason":null}],"usage":null}',
+		'data: {"id":"chatcmpl-review","object":"chat.completion.chunk","created":1,"model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"{\\"risk_level\\":\\"low\\",\\"user_authorization\\":\\"high\\",\\"outcome\\":\\"allow\\",\\"rationale\\":\\"authorized\\"}"},"finish_reason":null}],"usage":null}',
 		"",
-		'data: {"id":"chatcmpl-review","object":"chat.completion.chunk","created":1,"model":"deepseek-v4-pro","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}',
+		'data: {"id":"chatcmpl-review","object":"chat.completion.chunk","created":1,"model":"deepseek-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}',
 		"",
 		"data: [DONE]",
 		"",
@@ -3092,7 +3092,7 @@ function kimiK3GoldenRequest(): ProviderRequest {
 	return validProviderRequest({
 		requestId: "req_live_k3_1",
 		modelRequestId: "mreq_live_k3_1",
-		model: { providerId: "moonshotai", modelId: "kimi-k3", variant: "" },
+		model: { providerId: "moonshotai", modelId: "kimi-k3.1-pro", variant: "" },
 		sessionId: "sesn_live_k3_fixture",
 		system: [
 			{
@@ -3208,7 +3208,7 @@ function kimiCacheHitGoldenRequest(): ProviderRequest {
 	return validProviderRequest({
 		requestId: "req_cache_hit_kimi_1",
 		modelRequestId: "mreq_cache_hit_kimi_1",
-		model: { providerId: "moonshotai", modelId: "kimi-k3", variant: "" },
+		model: { providerId: "moonshotai", modelId: "kimi-k3.1-pro", variant: "" },
 		sessionId: "sesn_cache_hit_kimi_fixture",
 		system: [
 			{
@@ -3250,7 +3250,7 @@ function zaiGoldenRequest(
 	return validProviderRequest({
 		requestId: "req_live_zai_1",
 		modelRequestId: "mreq_live_zai_1",
-		model: { providerId: "zai", modelId: "glm-5.2", variant: "high" },
+		model: { providerId: "zai", modelId: "glm-5.3", variant: "high" },
 		sessionId: "sesn_live_zai_fixture",
 		system: [
 			{
@@ -3303,7 +3303,7 @@ function deepSeekGoldenRequest(
 		modelRequestId: "mreq_live_deepseek_1",
 		model: {
 			providerId: "deepseek",
-			modelId: "deepseek-v4-pro",
+			modelId: "deepseek-flash",
 			variant: "high",
 		},
 		sessionId: "sesn_live_deepseek_fixture",

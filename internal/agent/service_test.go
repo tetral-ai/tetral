@@ -44,7 +44,7 @@ func countAgentVersions(t *testing.T, db *sql.DB, agentID string) int {
 func serviceCreateRequest() agent.CreateAgentRequest {
 	return agent.CreateAgentRequest{AgentConfig: agent.AgentConfig{
 		Name:  "service-agent",
-		Model: "anthropic/claude-opus-4-8",
+		Model: "anthropic/claude-opus-5-5",
 		Tools: basicAgentTools(),
 	}}
 }

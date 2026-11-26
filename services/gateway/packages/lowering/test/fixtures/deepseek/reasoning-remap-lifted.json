@@ -2,7 +2,7 @@
   "name": "reasoning is lifted out of content into the compat side-channel",
   "rule": "deepseek-reasoning-remap",
   "input": {
-    "model": { "provider_id": "deepseek", "model_id": "deepseek-v4-pro" },
+    "model": { "provider_id": "deepseek", "model_id": "deepseek-flash" },
     "context": [
       {
         "role": 2,

@@ -6,7 +6,7 @@ import {
 import type { ProviderRequest, ProviderContextEntry } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { ProviderRequestLoweringError, classifyProviderStreamError } from "../../src/errors.js";
 import { lowerProviderRequest, type ResolvedProviderRequestAttachment } from "../../src/request.js";
-import { OpenAIGPT55Rules } from "../../src/rules/openai.js";
+import { OpenAIGPT62AstraRules } from "../../src/rules/openai.js";
 
 describe("openai request lowering", () => {
   test("openai-reasoning-metadata preserves encrypted reasoning metadata and strips stateless item ids", () => {
@@ -57,7 +57,7 @@ describe("openai request lowering", () => {
   });
 
   test("openai-media-lowering lowers resolved image and PDF attachments into user media parts", () => {
-    expect(OpenAIGPT55Rules.supportedMedia).toEqual({
+    expect(OpenAIGPT62AstraRules.supportedMedia).toEqual({
       exactMimes: ["application/pdf"],
       mimePrefixes: ["image/"],
     });
@@ -121,7 +121,7 @@ describe("openai request lowering", () => {
 
   test("openai-effort-lowering routes effort variants through providerOptions.openai", () => {
     const lowered = lowerOpenAIRequest(openAIRequest({
-      model: { providerId: "openai", modelId: "gpt-5.5", variant: "xhigh" },
+      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "xhigh" },
     }));
 
     expect(lowered.options.providerOptions.openai).toMatchObject({
@@ -130,11 +130,11 @@ describe("openai request lowering", () => {
       include: ["reasoning.encrypted_content"],
     });
     const none = lowerOpenAIRequest(openAIRequest({
-      model: { providerId: "openai", modelId: "gpt-5.5", variant: "none" },
+      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "none" },
     }));
     expect(none.options.providerOptions.openai).toMatchObject({ reasoningEffort: "none" });
     expect(() => lowerOpenAIRequest(openAIRequest({
-      model: { providerId: "openai", modelId: "gpt-5.5", variant: "turbo" },
+      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "turbo" },
     }))).toThrow("unsupported model variant");
   });
 
@@ -165,21 +165,14 @@ describe("openai request lowering", () => {
     });
   });
 
-  test("openai-custom-tool lowering preserves the freeform grammar arm", () => {
-    const grammar = "start: PATCH";
-    const lowered = lowerOpenAIRequest(openAIRequest({
+  test("rejects freeform tools: every OpenAI tool is a JSON function", () => {
+    expect(() => lowerOpenAIRequest(openAIRequest({
       tools: [{
         name: "apply_patch",
         description: "Apply a patch",
-        freeform: { larkGrammar: grammar },
+        freeform: { larkGrammar: "start: PATCH" },
       }],
-    }));
-
-    expect(lowered.tools.apply_patch).toEqual({
-      kind: "freeform",
-      description: "Apply a patch",
-      larkGrammar: grammar,
-    });
+    }))).toThrow("does not support freeform tool declarations");
   });
 
   test("openai-base-reasoning applies base reasoning defaults when variant is absent", () => {
@@ -389,7 +382,7 @@ function lowerOpenAIRequest(
   request: ProviderRequest,
   options: { readonly modelOutputTokenLimit?: number; readonly resolvedAttachments?: readonly ResolvedProviderRequestAttachment[] } = {},
 ) {
-  return lowerProviderRequest(request, OpenAIGPT55Rules, {
+  return lowerProviderRequest(request, OpenAIGPT62AstraRules, {
     modelOutputTokenLimit: options.modelOutputTokenLimit ?? 128_000,
     resolvedAttachments: options.resolvedAttachments,
   });
@@ -411,7 +404,7 @@ function openAIRequest(overrides: Partial<ProviderRequest> = {}): ProviderReques
     bindingGeneration: 1,
     runtimeProcessId: "process-test",
     runtimeBindingToken: "rtbt_v1.test",
-    model: { providerId: "openai", modelId: "gpt-5.5", variant: "" },
+    model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "" },
     system: [],
     context: [textMessage("hello")],
     tools: [],

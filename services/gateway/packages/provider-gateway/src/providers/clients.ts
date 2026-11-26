@@ -261,7 +261,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
       messages: lowered.messages.map(toAIModelMessage),
       tools: toAITools(lowered.tools),
       ...(lowered.structuredOutput !== undefined ? { output: toAIOutput(lowered.structuredOutput) } : {}),
-      providerOptions: lowered.options.providerOptions as ProviderOptions,
+      providerOptions: anthropicProviderOptions(lowered.options.providerOptions, lowered.structuredOutput?.strategy),
       maxOutputTokens: lowered.options.maxOutputTokens,
       ...(lowered.options.temperature !== undefined ? { temperature: lowered.options.temperature } : {}),
       ...(lowered.options.topP !== undefined ? { topP: lowered.options.topP } : {}),
@@ -1082,6 +1082,17 @@ function toAITools(
       ...(definition.providerOptions !== undefined ? { providerOptions: definition.providerOptions as ProviderOptions } : {}),
     } as Tool<unknown, never>];
   })) as ToolSet;
+}
+
+function anthropicProviderOptions(
+  providerOptions: Readonly<Record<string, unknown>>,
+  structuredOutputStrategy: ProviderRules["structuredOutputStrategy"] | undefined,
+): ProviderOptions {
+  if (structuredOutputStrategy !== "native_json_schema") {
+    return providerOptions as ProviderOptions;
+  }
+  const anthropic = providerOptions.anthropic as Record<string, unknown> | undefined;
+  return { ...providerOptions, anthropic: { ...anthropic, structuredOutputMode: "outputFormat" } } as ProviderOptions;
 }
 
 function toAIOutput(structuredOutput: NonNullable<ReturnType<typeof lowerProviderRequest>["structuredOutput"]>): ReturnType<typeof Output.object> {

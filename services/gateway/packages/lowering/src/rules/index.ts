@@ -1,17 +1,20 @@
-import { AnthropicFable5Rules, AnthropicOpus48Rules } from "./anthropic.js";
-import { DeepSeekV4ProRules } from "./deepseek.js";
-import { MoonshotKimiK3Rules } from "./moonshotai.js";
-import { OpenAIGPT55Rules, OpenAIGPT56SolRules } from "./openai.js";
-import { ZaiGLM52Rules } from "./zai.js";
+import { AnthropicFable52Rules, AnthropicHaiku55Rules, AnthropicOpus55Rules, AnthropicSonnet55Rules } from "./anthropic.js";
+import { DeepSeekFlashRules } from "./deepseek.js";
+import { MoonshotKimiK31ProRules } from "./moonshotai.js";
+import { OpenAIGPT62AstraRules, OpenAIGPT62SolRules, OpenAIGPT6LunaRules } from "./openai.js";
+import { ZaiGLM53Rules } from "./zai.js";
 
 export const GatewayProviderRules = [
-  AnthropicOpus48Rules,
-  AnthropicFable5Rules,
-  DeepSeekV4ProRules,
-  MoonshotKimiK3Rules,
-  OpenAIGPT55Rules,
-  OpenAIGPT56SolRules,
-  ZaiGLM52Rules,
+  OpenAIGPT62AstraRules,
+  OpenAIGPT62SolRules,
+  OpenAIGPT6LunaRules,
+  AnthropicOpus55Rules,
+  AnthropicFable52Rules,
+  AnthropicSonnet55Rules,
+  AnthropicHaiku55Rules,
+  DeepSeekFlashRules,
+  MoonshotKimiK31ProRules,
+  ZaiGLM53Rules,
 ] as const;
 export const GatewayAuxiliaryRuleIds = ["OAI-OAUTH"] as const;
 
