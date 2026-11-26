@@ -16,6 +16,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -425,6 +426,88 @@ func TestAppendClientEventsBirthRemainsAtomicWhileLeaseRacesSessionOwner(t *test
 	if runtimeInputKindFromQueueJob(t, leased) != RuntimeInputKindInterruptControl {
 		t.Fatalf("post-birth input kind = %s; want interrupt", runtimeInputKindFromQueueJob(t, leased))
 	}
+}
+
+func TestAppendClientEventsRevalidatesAfterQueueLeaseOwnsSession(t *testing.T) {
+	runtime, admin := newSessionEventStoreTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	const sessionID = "sesn_event_lease_birth_race"
+	seedSessionEventSession(t, admin, workspace.DefaultID, sessionID)
+	seedSessionEventRunnableRuntime(t, admin, workspace.DefaultID, sessionID)
+	service := NewService(NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)))
+	seed, err := service.AppendClientEvents(ctx, workspace.DefaultID, sessionID, "idem_lease_birth_seed", messageAppendRequest("lease predecessor"))
+	if err != nil || len(seed.Data) != 1 {
+		t.Fatalf("seed lease predecessor = %#v/%v; want one event", seed, err)
+	}
+	seedJobs := readSessionEventQueueJobs(t, admin, sessionID)
+	if len(seedJobs) != 1 {
+		t.Fatalf("seed Queue jobs = %#v; want one", seedJobs)
+	}
+
+	lease, err := admin.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin Queue lease: %v", err)
+	}
+	defer func() { _ = lease.Rollback() }()
+	if err := storage.AcquireSessionRuntimeMutationLock(ctx, lease, string(workspace.DefaultID), sessionID); err != nil {
+		t.Fatalf("lease Session arbitration owner: %v", err)
+	}
+	if _, err := lease.ExecContext(ctx, `UPDATE queue_jobs
+		SET status='leased', lease_token='qlt_lease_birth_race', leased_by='bridge-lease-before-birth',
+		    leased_at=clock_timestamp(), leased_until=clock_timestamp() + interval '1 minute', attempt_count=attempt_count+1
+		WHERE workspace_id='default' AND id=$1 AND status='pending'`, seedJobs[0].id); err != nil {
+		t.Fatalf("lease predecessor: %v", err)
+	}
+
+	appendDone := make(chan error, 1)
+	go func() {
+		_, err := service.AppendClientEvents(ctx, workspace.DefaultID, sessionID, "idem_lease_birth_race", messageAppendRequest("born after lease"))
+		appendDone <- err
+	}()
+	waitForSessionRuntimeMutationLockWaiter(t, admin, workspace.DefaultID, sessionID)
+	if err := lease.Commit(); err != nil {
+		t.Fatalf("commit Queue lease: %v", err)
+	}
+	if err := <-appendDone; err != nil {
+		t.Fatalf("AppendClientEvents after Queue lease commit: %v", err)
+	}
+	jobs := readSessionEventQueueJobs(t, admin, sessionID)
+	if len(readSessionEventLedgerRows(t, admin, sessionID)) != 2 || len(jobs) != 2 {
+		t.Fatalf("post-lease atomic birth facts = events:%d jobs:%d; want 2/2", len(readSessionEventLedgerRows(t, admin, sessionID)), len(jobs))
+	}
+	if jobs[1].id == seedJobs[0].id || jobs[1].status != queue.StatusPending {
+		t.Fatalf("post-lease Queue custody = %#v; want distinct pending successor", jobs[1])
+	}
+}
+
+func waitForSessionRuntimeMutationLockWaiter(t testing.TB, admin *sql.DB, workspaceID workspace.ID, sessionID string) {
+	t.Helper()
+	resource, err := storage.SessionRuntimeMutationAdvisoryLockResource(string(workspaceID), sessionID)
+	if err != nil {
+		t.Fatalf("Session arbitration lock key: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var exists bool
+		if err := admin.QueryRow(`SELECT EXISTS (
+			SELECT 1
+			  FROM pg_locks
+			 WHERE locktype = 'advisory'
+			   AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			   AND classid::bigint = $1
+			   AND objid::bigint = $2
+			   AND objsubid = 2
+			   AND NOT granted
+		)`, int64(uint32(storage.SessionRuntimeMutationAdvisoryLockCategory)), int64(uint32(resource))).Scan(&exists); err != nil {
+			t.Fatalf("read Session arbitration lock waiters: %v", err)
+		}
+		if exists {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("AppendClientEvents did not wait behind the Session arbitration owner")
 }
 
 func TestAppendClientEventsRemainsDurableBehindLeasedInterruptBarrier(t *testing.T) {
