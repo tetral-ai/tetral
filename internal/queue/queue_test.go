@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -153,6 +154,28 @@ func TestNormalizeEnqueueRequestRejectsOversizedPayloadForEveryJobKind(t *testin
 				t.Fatalf("NormalizeEnqueueRequest error = %v; want all-kind payload-cap rejection", err)
 			}
 		})
+	}
+}
+
+func TestJobRunnerLeaseBatchCapacityIsDerivedFromScopedTransportConstants(t *testing.T) {
+	if MaxQueueJobPayloadBytes != 64*1024 {
+		t.Fatalf("max queue payload = %d; want 64 KiB reference fuse", MaxQueueJobPayloadBytes)
+	}
+	want := (sessionrpc.MaxQueueLeaseGRPCMessageBytes - QueueLeaseResponseFixedOverhead - jobRunnerLeaseRetryHintBytes) /
+		(MaxQueueJobPayloadBytes + QueueJobEnvelopeAllowance())
+	if got := MaxJobRunnerLeaseJobs(); got != want {
+		t.Fatalf("max job runner lease jobs = %d; want derived ceiling %d", got, want)
+	}
+	if err := ValidateJobRunnerLeaseBatchSize(MaxJobRunnerLeaseJobs()); err != nil {
+		t.Fatalf("ValidateJobRunnerLeaseBatchSize(maximum): %v", err)
+	}
+	if err := ValidateJobRunnerLeaseBatchSize(MaxJobRunnerLeaseJobs() + 1); !IsValidationError(err) {
+		t.Fatalf("ValidateJobRunnerLeaseBatchSize(over maximum) = %v; want validation error", err)
+	}
+	if err := ValidateLeaseJobRunnerJobsRequest(LeaseJobRunnerJobsRequest{
+		LeaseOwner: "job-runner", MaxJobs: MaxJobRunnerLeaseJobs() + 1, LeaseDuration: time.Minute,
+	}); !IsValidationError(err) {
+		t.Fatalf("ValidateLeaseJobRunnerJobsRequest(over maximum) = %v; want queue-boundary validation error", err)
 	}
 }
 
