@@ -1,4 +1,3 @@
-// Package tetralapi owns service-local public API dependency composition.
 package tetralapi
 
 import (
@@ -41,7 +40,6 @@ const (
 	defaultSessionEventBodyByteCap          int64 = 1 << 20
 )
 
-// RouterConfig carries public API composition dependencies.
 type RouterConfig struct {
 	RuntimeClient     *dbconnect.Client
 	RawDatabase       *sql.DB
@@ -52,12 +50,9 @@ type RouterConfig struct {
 	BlobStore         blob.BlobStore
 	PrincipalVerifier *auth.InternalPrincipalVerifier
 	HTTPMetrics       *workload.HTTPMetrics
-	// Metrics holds the api's own families, such as the upload budget's
-	// pressure point; nil keeps them in a registry nothing exports.
-	Metrics *workload.Registry
+	Metrics           *workload.Registry
 }
 
-// ProductionConfig carries startup inputs for the public API composition root.
 type ProductionConfig struct {
 	VaultKey    string
 	DataDir     string
@@ -68,13 +63,11 @@ type ProductionConfig struct {
 	Metrics     *workload.Registry
 }
 
-// Application is a fully bootstrapped public API application.
 type Application struct {
 	Handler http.Handler
 	Client  *dbconnect.Client
 }
 
-// Close releases application-owned resources.
 func (a *Application) Close() error {
 	if a == nil {
 		return nil
@@ -89,24 +82,19 @@ func (a *Application) Close() error {
 	return errors.Join(handlerErr, databaseErr)
 }
 
-// StartupDatabase is the opened DB state used during production bootstrap.
 type StartupDatabase struct {
 	OpenResult    dbconnect.OpenResult
 	RuntimeClient StartupRuntimeClient
 }
 
-// StartupRuntimeClient validates the serving role and live schema before the
-// public API exposes SQL-backed collaborators.
 type StartupRuntimeClient interface {
 	VerifySchema(context.Context) error
 	VerifyRuntimeRole(context.Context) error
 	Close() error
 }
 
-// StartupOpenFunc opens the startup database state.
 type StartupOpenFunc func(context.Context) (StartupDatabase, error)
 
-// OpenStartupDatabaseFromEnv opens the configured PostgreSQL database.
 func OpenStartupDatabaseFromEnv(ctx context.Context) (StartupDatabase, error) {
 	openResult, err := dbconnect.OpenProtectedDSNFromEnv(ctx)
 	if err != nil {
@@ -115,7 +103,6 @@ func OpenStartupDatabaseFromEnv(ctx context.Context) (StartupDatabase, error) {
 	return StartupDatabase{OpenResult: openResult, RuntimeClient: openResult.Client}, nil
 }
 
-// BuildProductionApplication initializes DB readiness and builds the router.
 func BuildProductionApplication(ctx context.Context, cfg ProductionConfig) (*Application, error) {
 	if err := validatePublicAPIConfig(cfg.VaultKey); err != nil {
 		return nil, err
@@ -145,7 +132,6 @@ func BuildProductionApplication(ctx context.Context, cfg ProductionConfig) (*App
 	return &Application{Handler: router, Client: database.OpenResult.Client}, nil
 }
 
-// PrepareStartupDatabase verifies schema and runtime role before serving.
 func PrepareStartupDatabase(ctx context.Context, open StartupOpenFunc) (StartupDatabase, error) {
 	database, err := open(ctx)
 	if err != nil {
@@ -169,9 +155,6 @@ type osEnv struct{}
 
 func (osEnv) Getenv(key string) string { return os.Getenv(key) }
 
-// BuildRouter constructs the production public API router. The returned handler
-// implements io.Closer for owned object-store resources; close it after joining
-// HTTP requests. An explicitly supplied BlobStore remains caller-owned.
 func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, resultErr error) {
 	if err := validatePublicAPIConfig(cfg.VaultKey); err != nil {
 		return nil, err
@@ -297,10 +280,6 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 	return router, nil
 }
 
-// buildDriveHandler serves the drive API on blobStore and starts this pod's
-// LISTEN connection for drive change notices until ctx ends or stop is
-// called. ctx is the process context, so open change streams end when
-// shutdown begins instead of holding the HTTP drain to its timeout.
 func buildDriveHandler(ctx context.Context, cfg RouterConfig, blobStore blob.BlobStore, uploadBudgetBytesPerMinute int64, pageTokenSecret []byte) (*httpapi.DriveHandler, func(), error) {
 	drives, err := drive.NewService(cfg.RuntimeClient, blobStore, cfg.DataDir)
 	if err != nil {
@@ -324,8 +303,6 @@ func buildDriveHandler(ctx context.Context, cfg RouterConfig, blobStore blob.Blo
 	return httpapi.NewDriveHandler(drives, budget, changes, pageTokenSecret), stop, nil
 }
 
-// ownedRouter keeps object-client cleanup, and the end of the drive change
-// listener, at the composition that created them.
 type ownedRouter struct {
 	http.Handler
 	stop      func()
@@ -346,22 +323,6 @@ func (r *ownedRouter) Close() error {
 	return r.closeErr
 }
 
-// asStartupConfigError re-expresses a config-VALIDATION error from a foreign
-// package (blob.ConfigError) or auth's WeakBootstrapKeyError
-// as a *workload.ConfigError carrying that error's safe static message, so the
-// startup-failure log classifies it config_error and names the problem in
-// startup.config_problem.
-//
-// This is the SINGLE conversion point for foreign config-validation errors. It
-// is applied ONLY at config-validation call sites (Bucket C); dependency and
-// construction sites (Bucket D — DB open, schema init, blob.NewProtectedS3BlobStore)
-// are NOT routed through it and
-// therefore stay startup_error. The contract is that every wrapped error's Error()
-// is already operator-safe (names a config KEY, never echoes a secret value);
-// blob ConfigError and WeakBootstrapKeyError both satisfy that.
-//
-// An error that is already a *workload.ConfigError passes through unchanged
-// (no double wrapping); nil returns nil so the helper is safe at a success path.
 func asStartupConfigError(err error) error {
 	if err == nil {
 		return nil
@@ -397,8 +358,6 @@ func buildOptionalBlobStore(ctx context.Context, suppliedBlobStore blob.BlobStor
 	}
 	cfg, err := blob.LoadConfig()
 	if err != nil {
-		// Bucket C: config validation. Convert the foreign blob ConfigError to a
-		// workload.ConfigError so startup classifies it config_error.
 		return nil, asStartupConfigError(err)
 	}
 	if err := cfg.AssertProductionReady(); err != nil {
@@ -406,7 +365,6 @@ func buildOptionalBlobStore(ctx context.Context, suppliedBlobStore blob.BlobStor
 	}
 	blobStore, err := blob.NewProtectedS3BlobStore(ctx, cfg)
 	if err != nil {
-		// Bucket D: client construction. Stays startup_error (not converted).
 		return nil, fmt.Errorf("blob store: %w", err)
 	}
 	return blobStore, nil
@@ -433,8 +391,6 @@ func loadRuntimeControlConfigFromEnv(env Env) (runtimeControlConfig, error) {
 	return config, nil
 }
 
-// loadDriveUploadBudgetFromEnv reads the per-minute amount of each
-// Workspace's upload budget, which the computer-hub shares.
 func loadDriveUploadBudgetFromEnv(env Env) (int64, error) {
 	raw := env.Getenv(envDriveUploadBudgetBytesPerMinute)
 	if raw == "" {
@@ -492,14 +448,6 @@ func loadPositiveInt64(env Env, key string, defaultValue int64) (int64, error) {
 	return value, nil
 }
 
-// EnsureDataDir creates a service-owned data directory with owner-only permissions.
-// The mode rejection is operator-misconfiguration: it names ENGINE_DATA_DIR and the
-// offending mode (both safe static text) as a ConfigError so startup logs the
-// diagnosis. The configured path itself is an operator-supplied value and is
-// deliberately NOT interpolated into the message — a path can carry a secret-
-// shaped segment, so only the env key name and the shape-validated mode appear.
-// The MkdirAll/Stat failures are filesystem failures and stay startup_error;
-// their cause is the operating system's error without the path.
 func EnsureDataDir(path string) error {
 	if err := os.MkdirAll(path, 0700); err != nil { //nolint:gosec // path is service config, validated by deployment ownership.
 		return fmt.Errorf("create data dir: %w", workload.WithoutPaths(err))
@@ -514,13 +462,6 @@ func EnsureDataDir(path string) error {
 	return nil
 }
 
-// ValidateVaultKey checks the AES-256-GCM key used for credential encryption.
-// All rejections are ConfigErrors: their messages name ENGINE_VAULT_KEY and its
-// required shape only, never the key material itself. The hex-decodability check
-// runs here so a 64-character-but-non-hex key is rejected up front with safe
-// static text, keeping the raw hex.DecodeString error inside
-// encryption.NewAES256GCMEncryptor — which echoes the offending byte —
-// unreachable for env-supplied keys.
 func ValidateVaultKey(key string) error {
 	if key == "" {
 		return workload.NewConfigError("ENGINE_VAULT_KEY environment variable is required")
@@ -534,7 +475,6 @@ func ValidateVaultKey(key string) error {
 	return nil
 }
 
-// AssertNoOldWorkerImports proves the public API composition no longer wires removed worker packages.
 func AssertNoOldWorkerImports(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

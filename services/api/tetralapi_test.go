@@ -83,9 +83,6 @@ func TestTetralAPIProductionRouterExercisesRepresentativeMatureFamilies(t *testi
 	}
 }
 
-// Replicas of the API answer one list between them: a page token one replica
-// issued is accepted by another built from the same configuration, for each
-// list whose service is given the page-token secret.
 func TestTetralAPIAPageTokenOfOneReplicaIsAcceptedByAnother(t *testing.T) {
 	var config tetralapi.RouterConfig
 	env := newTetralAPITestEnv(t, withTetralAPIBlobStore(blob.NewFakeBlobStore()), func(built *tetralapi.RouterConfig) { config = *built })
@@ -131,11 +128,6 @@ func TestTetralAPIAPageTokenOfOneReplicaIsAcceptedByAnother(t *testing.T) {
 	}
 }
 
-// A request the handler answers with a 5xx is recorded with the handler's
-// error as its cause. Layer 2: the production router on PostgreSQL, whose
-// event insert is made to fail. The request's prompt holds a marker: with
-// every record written at DEBUG, http.request.failed carries the store's
-// error and no record holds the marker.
 func TestTetralAPIAFailedRequestRecordsItsCauseAndNoneOfItsContent(t *testing.T) {
 	const marker = "MARKER_PROMPT"
 	var logs bytes.Buffer
@@ -169,8 +161,6 @@ func TestTetralAPIAFailedRequestRecordsItsCauseAndNoneOfItsContent(t *testing.T)
 	}
 }
 
-// An open drive change stream ends when the process context ends, as it
-// does when shutdown begins, so the HTTP drain does not wait for it.
 func TestTetralAPIDriveChangeStreamEndsWithTheProcessContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -241,9 +231,6 @@ func TestTetralAPIProductionRouterValidatesOwnedVaultConfig(t *testing.T) {
 }
 
 type tetralAPITestEnv struct {
-	// router holds each request and answer to Engine's OpenAPI file.
-	// unchecked is the same router for a request to a route this service
-	// does not own, whose answer the public edge never passes on.
 	router    http.Handler
 	unchecked http.Handler
 	admin     *sql.DB
@@ -262,8 +249,6 @@ func newTetralAPITestEnv(t *testing.T, options ...tetralAPITestOption) tetralAPI
 	return newTetralAPITestEnvWithContext(context.Background(), t, options...)
 }
 
-// newTetralAPITestEnvWithContext builds the router with ctx in the place of
-// the process context.
 func newTetralAPITestEnvWithContext(ctx context.Context, t *testing.T, options ...tetralAPITestOption) tetralAPITestEnv {
 	t.Helper()
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
