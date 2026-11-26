@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +28,6 @@ type S3API interface {
 	PutObject(ctx context.Context, in *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error)
 	GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 	HeadObject(ctx context.Context, in *s3.HeadObjectInput, opts ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
-	CopyObject(ctx context.Context, in *s3.CopyObjectInput, opts ...func(*s3.Options)) (*s3.CopyObjectOutput, error)
 	DeleteObject(ctx context.Context, in *s3.DeleteObjectInput, opts ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
 	ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
 }
@@ -135,9 +133,7 @@ func (s *S3BlobStore) Close() error {
 	return nil
 }
 
-// ListPrefix lists object keys beneath prefix. It is intentionally read-only;
-// callers that need teardown use DeletePrefix so the delete path keeps its
-// separate provider-error mapping.
+// ListPrefix lists object keys beneath prefix.
 func (s *S3BlobStore) ListPrefix(ctx context.Context, prefix string) ([]string, error) {
 	paginator := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(s.bucket),
@@ -248,30 +244,6 @@ func (s *S3BlobStore) HeadObject(ctx context.Context, key string) (ObjectMetadat
 	}, nil
 }
 
-// CopyObject copies an existing object to a new key using provider-side
-// S3-compatible copy semantics. The destination is create-only.
-func (s *S3BlobStore) CopyObject(ctx context.Context, sourceKey string, destinationKey string) error {
-	_, err := s.client.CopyObject(ctx, &s3.CopyObjectInput{
-		Bucket:            aws.String(s.bucket),
-		CopySource:        aws.String(copySourceForObject(s.bucket, sourceKey)),
-		Key:               aws.String(destinationKey),
-		IfNoneMatch:       aws.String("*"),
-		MetadataDirective: types.MetadataDirectiveCopy,
-	})
-	if err != nil {
-		return mapCopyErr(err, sourceKey)
-	}
-	return nil
-}
-
-func copySourceForObject(bucket string, key string) string {
-	segments := strings.Split(key, "/")
-	for i := range segments {
-		segments[i] = url.PathEscape(segments[i])
-	}
-	return url.PathEscape(bucket) + "/" + strings.Join(segments, "/")
-}
-
 func normalizeProviderETag(etag string) string {
 	return strings.Trim(etag, `"`)
 }
@@ -292,33 +264,6 @@ func (s *S3BlobStore) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
-// DeletePrefix lists and deletes every object whose key begins with
-// prefix.
-func (s *S3BlobStore) DeletePrefix(ctx context.Context, prefix string) error {
-	paginator := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
-		Bucket: aws.String(s.bucket),
-		Prefix: aws.String(prefix),
-	})
-	for paginator.HasMorePages() {
-		page, err := paginator.NextPage(ctx)
-		if err != nil {
-			return mapProviderErr("delete prefix", err)
-		}
-		for _, obj := range page.Contents {
-			if obj.Key == nil {
-				continue
-			}
-			if _, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
-				Bucket: aws.String(s.bucket),
-				Key:    obj.Key,
-			}); err != nil {
-				return mapDeleteErr(err, *obj.Key)
-			}
-		}
-	}
-	return nil
-}
-
 // mapPutErr converts a PutObject error into a typed value. The
 // create-only failure mode (`If-None-Match: *` collision) surfaces as
 // either an HTTP 412 PreconditionFailed or a provider-specific
@@ -334,26 +279,6 @@ func mapPutErr(err error) error {
 		return &DuplicateKeyError{}
 	}
 	return mapProviderErr("put", err)
-}
-
-// mapCopyErr converts CopyObject failures. A missing copy source is a
-// NotFoundError, while destination create-only conflicts remain
-// DuplicateKeyError.
-func mapCopyErr(err error, sourceKey string) error {
-	if err == nil {
-		return nil
-	}
-	if isPreconditionFailed(err) {
-		return &DuplicateKeyError{}
-	}
-	var nsk *types.NoSuchKey
-	if errors.As(err, &nsk) {
-		return &NotFoundError{Key: sourceKey}
-	}
-	if isAPIErrorCode(err, "NoSuchKey") || isHTTPStatus(err, http.StatusNotFound) {
-		return &NotFoundError{Key: sourceKey}
-	}
-	return mapProviderErr("copy", err)
 }
 
 // mapGetErr converts a GetObject error. NoSuchKey / 404 surface as
@@ -443,14 +368,6 @@ func isPreconditionFailed(err error) bool {
 		case "PreconditionFailed", "AlreadyExists", "ObjectExists", "Conflict":
 			return true
 		}
-	}
-	return false
-}
-
-func isAPIErrorCode(err error, code string) bool {
-	var apiErr smithy.APIError
-	if errors.As(err, &apiErr) {
-		return apiErr.ErrorCode() == code
 	}
 	return false
 }

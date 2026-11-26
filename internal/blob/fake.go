@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
-	"strings"
 	"sync"
 )
 
@@ -39,11 +38,6 @@ type FakeBlobStore struct {
 	// real provider error so the secret-safe error path can be
 	// asserted. nil means no-op.
 	deleteHook func(ctx context.Context, key string) error
-
-	// deletePrefixHook fires inside DeletePrefix before matching keys
-	// are removed. Tests use it to inject provider failures for
-	// durable GC retry paths. nil means no-op.
-	deletePrefixHook func(ctx context.Context, prefix string) error
 }
 
 // NewFakeBlobStore returns a FakeBlobStore with no objects and no
@@ -176,28 +170,6 @@ func (f *FakeBlobStore) HeadObject(ctx context.Context, key string) (ObjectMetad
 	return metadataForBytes(stored), nil
 }
 
-// CopyObject copies an existing key to a new key with create-only
-// semantics. It mirrors the S3-compatible provider-side copy contract
-// without exposing bytes to callers.
-func (f *FakeBlobStore) CopyObject(ctx context.Context, sourceKey string, destinationKey string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	source, ok := f.objects[sourceKey]
-	if !ok {
-		return &NotFoundError{Key: sourceKey}
-	}
-	if _, exists := f.objects[destinationKey]; exists {
-		return &DuplicateKeyError{Key: destinationKey}
-	}
-	copied := make([]byte, len(source))
-	copy(copied, source)
-	f.objects[destinationKey] = copied
-	return nil
-}
-
 // Delete removes the key and records the call. Missing keys surface
 // as NotFoundError so cleanup paths can distinguish "already gone"
 // from "transport failure". When deleteHook is set, its return value
@@ -219,29 +191,6 @@ func (f *FakeBlobStore) Delete(ctx context.Context, key string) error {
 		return &NotFoundError{Key: key}
 	}
 	delete(f.objects, key)
-	return nil
-}
-
-// DeletePrefix removes every object whose key starts with prefix.
-// Records each removed key in the deletes log so tests can assert the
-// exact set.
-func (f *FakeBlobStore) DeletePrefix(ctx context.Context, prefix string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.deletePrefixHook != nil {
-		if err := f.deletePrefixHook(ctx, prefix); err != nil {
-			return err
-		}
-	}
-	for key := range f.objects {
-		if strings.HasPrefix(key, prefix) {
-			f.deletes = append(f.deletes, key)
-			delete(f.objects, key)
-		}
-	}
 	return nil
 }
 
@@ -283,7 +232,7 @@ func (f *FakeBlobStore) Has(key string) bool {
 }
 
 // Deletes returns a copy of the recorded delete-key log. Test-only
-// accessor; the order is the order Delete/DeletePrefix were called.
+// accessor; the order is the order Delete was called.
 func (f *FakeBlobStore) Deletes() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -314,12 +263,4 @@ func (f *FakeBlobStore) SetDeleteHook(hook func(ctx context.Context, key string)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deleteHook = hook
-}
-
-// SetDeletePrefixHook installs a test hook that runs during DeletePrefix.
-// Passing nil clears the hook.
-func (f *FakeBlobStore) SetDeletePrefixHook(hook func(ctx context.Context, prefix string) error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.deletePrefixHook = hook
 }

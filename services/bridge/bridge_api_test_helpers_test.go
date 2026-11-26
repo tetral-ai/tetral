@@ -595,16 +595,8 @@ func (s *countingGetBlobStore) HeadObject(ctx context.Context, key string) (blob
 	return s.inner.HeadObject(ctx, key)
 }
 
-func (s *countingGetBlobStore) CopyObject(ctx context.Context, sourceKey string, destinationKey string) error {
-	return s.inner.CopyObject(ctx, sourceKey, destinationKey)
-}
-
 func (s *countingGetBlobStore) Delete(ctx context.Context, key string) error {
 	return s.inner.Delete(ctx, key)
-}
-
-func (s *countingGetBlobStore) DeletePrefix(ctx context.Context, prefix string) error {
-	return s.inner.DeletePrefix(ctx, prefix)
 }
 
 func mustLeaseBridgeQueueJob(t *testing.T, store *queue.PostgreSQLQueueStore, request queue.LeaseRequest) *queue.Job {

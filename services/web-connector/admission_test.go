@@ -208,13 +208,7 @@ func (panicBlobStore) Get(context.Context, string) (io.ReadCloser, error) {
 func (panicBlobStore) HeadObject(context.Context, string) (blob.ObjectMetadata, error) {
 	panic("blob access before admission")
 }
-func (panicBlobStore) CopyObject(context.Context, string, string) error {
-	panic("blob access before admission")
-}
 func (panicBlobStore) Delete(context.Context, string) error { panic("blob access before admission") }
-func (panicBlobStore) DeletePrefix(context.Context, string) error {
-	panic("blob access before admission")
-}
 
 // The mutex makes the actual RPC handler's output observable without depending
 // on transport activity as a synchronization contract.

@@ -1,7 +1,7 @@
 // Package blob defines the object-storage boundary Engine uses for drive
 // contents, stored images and other stored objects. The interface is consumed
 // by domain stores, and is implemented by an S3-compatible production adapter. A test fake
-// (FakeBlobStore in fake.go) exercises create-only writes, copy/head, and
+// (FakeBlobStore in fake.go) exercises create-only writes, head, and
 // bounded cleanup without a real bucket.
 //
 // Behavioral contract:
@@ -18,8 +18,7 @@
 //     win; a timeout does not establish whether the server deleted the object.
 //   - Get returns exact stored bytes for internal consumers; public APIs decide
 //     separately whether those bytes are exposed.
-//   - HeadObject reads an object's metadata, and CopyObject performs a
-//     create-only provider-side copy.
+//   - HeadObject reads an object's metadata.
 //
 // All methods take a context and return errors that map to typed
 // values defined here so the HTTP error layer can translate them
@@ -39,15 +38,11 @@ import (
 //     MUST honor create-only semantics (DuplicateKeyError on conflict)
 //     and MUST NOT overwrite existing bytes.
 //   - Get/HeadObject/Delete operate on a single key.
-//   - CopyObject copies sourceKey to destinationKey with create-only
-//     destination semantics.
 type BlobStore interface {
 	Put(ctx context.Context, key string, content io.Reader, size int64) error
 	Get(ctx context.Context, key string) (io.ReadCloser, error)
 	HeadObject(ctx context.Context, key string) (ObjectMetadata, error)
-	CopyObject(ctx context.Context, sourceKey string, destinationKey string) error
 	Delete(ctx context.Context, key string) error
-	DeletePrefix(ctx context.Context, prefix string) error
 }
 
 // ObjectMetadata is the comparable provider metadata returned by
