@@ -27,26 +27,6 @@ func NewPostgreSQLStore(client *dbconnect.Client) *PostgreSQLSessionEventStore {
 	return &PostgreSQLSessionEventStore{client: client}
 }
 
-// AppendClientEvents joins the short Session arbitration boundary, resolves
-// each event's target Thread, and atomically creates Event, Thread-owned Inbox,
-// and Queue custody. The Queue row keeps Session causal order but leases on the
-// target Thread lane. Delivery may bind that custody to a Runtime Pod, but it
-// never reconstructs an input from the event or turns admission into execution.
-//
-// With a supplied Idempotency-Key, after the Session locks it locks the key's
-// receipt and then reads the database clock as the admission time. A receipt
-// replays or conflicts only while admission time < created_at + 24 h; an
-// expired receipt, deleted by retention or not, is replaced by this admission
-// with created_at = updated_at = admission time. Without the header no receipt
-// is read, serialized or written.
-//
-// Besides the bounded MAX(sequence) aggregate, the append path reads stored
-// session_events only through childcontrol.ThreadOrAncestorClosingTx: it
-// share-locks and JSON-decodes every child-interrupt request event of the
-// target Thread and its ancestors to find pending ones and, for a committed
-// request, looks up the request's source Tool Use by event ID and joins its
-// result through the indexed tool_use_event_id relation; no result payload is
-// decoded.
 func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, workspaceID workspace.ID, sessionID string, events []preparedEvent, idempotency appendIdempotency, settings appendSettings) (*appendOutcome, error) {
 	if s == nil || s.client == nil {
 		return nil, &ValidationError{Message: "session event store is required"}
@@ -75,9 +55,6 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 			if err != nil {
 				return err
 			}
-			// The admission time is read only after the receipt lock is held,
-			// so a pruner or replacement that wins the lock is observed and a
-			// boundary crossed during the wait counts as expired.
 			if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&admissionTime); err != nil {
 				return err
 			}
@@ -93,8 +70,6 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 				return nil
 			}
 			if found {
-				// An expired receipt no longer deduplicates, whether or not
-				// retention has deleted it yet. This admission replaces it.
 				if _, err := tx.Exec(ctx,
 					`DELETE FROM session_event_idempotency_keys
 					  WHERE workspace_id = $1 AND session_id = $2 AND idempotency_key_digest = $3`,
@@ -152,7 +127,6 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 					return err
 				}
 				sessionVisible := publicEventSessionVisible(event.eventType, sessionThreadID, admission.mainThreadID)
-				// An admitted input stays unprocessed until Runtime commits it.
 				if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 					WorkspaceID: string(workspaceID), SessionID: sessionID, SessionThreadID: sessionThreadID,
 					EventID: eventID, Sequence: nextSequence, Type: event.eventType, PayloadJSON: string(event.payload),
@@ -261,8 +235,6 @@ func (s *PostgreSQLSessionEventStore) enqueueRuntimeInputJobs(ctx context.Contex
 				}
 			}
 			jobIndex++
-			// Durable timestamps are microsecond-precision, so jobs born by one request are spaced
-			// one microsecond apart to keep created_at ordering equal to insert order.
 			chunkTime := now.Add(time.Duration(jobIndex) * time.Microsecond)
 			if _, err := queue.EnqueueTx(ctx, tx, queue.EnqueueRequest{
 				WorkspaceID:    workspaceID,
@@ -597,9 +569,6 @@ func resolvePendingToolConfirmation(ctx context.Context, tx *dbconnect.Tx, works
 	return sessionThreadID, nil
 }
 
-// idempotencyReceiptLifetime is the exact receipt lifetime: a receipt is live
-// precisely while admission_time < created_at + 24 hours. Cleanup's receipt
-// retention uses the same age.
 const idempotencyReceiptLifetime = 24 * time.Hour
 
 type storedSessionEventIdempotency struct {
@@ -792,10 +761,6 @@ func nextEventSequence(ctx context.Context, tx *dbconnect.Tx, workspaceID worksp
 	return nextSequence, nil
 }
 
-// maxEventSequence returns the current highest sequence for one session-thread
-// event scope, or 0 when that ledger scope has no rows. It is a bounded
-// aggregate read: it does not select payloads, lock event rows, or scan by
-// session-global event order.
 func maxEventSequence(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, sessionThreadID string) (int64, error) {
 	var latestSequence int64
 	if err := tx.QueryRow(ctx,

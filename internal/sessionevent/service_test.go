@@ -225,11 +225,6 @@ func TestAppendClientEventsWritesWorkerNeutralLedgerOnly(t *testing.T) {
 	assertSessionEventLedgerHasNoSourceColumn(t, admin)
 }
 
-// One append reads the newest ledger row of its thread, not the thread's
-// history. PostgreSQL counts the rows each backend reads from a table, so the
-// store works on one connection and flushes its counters before they are
-// read. The planner needs the table's statistics to choose the bounded plan,
-// which a deployment's autovacuum keeps and this test gathers itself.
 func TestAppendReadsNoMoreOfTheLedgerAsItGrows(t *testing.T) {
 	runtime, admin := newSessionEventStoreTestDB(t)
 	runtime.SetMaxOpenConns(1)
@@ -1373,9 +1368,6 @@ type sessionEventStreamChange struct {
 	sessionVisible  bool
 }
 
-// newSessionEventStoreTestDB follows the internal/session skip-gate convention:
-// DB-backed session-event tests skip cleanly when TETRAL_TEST_DATABASE_URL is
-// unset rather than hard-failing like the internal/storage policy.
 func newSessionEventStoreTestDB(t *testing.T) (runtime, admin *sql.DB) {
 	t.Helper()
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
