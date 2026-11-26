@@ -103,8 +103,8 @@ internal services remain outside that check.
 
 | | Previous | Final |
 |---|---|---|
-| Role declaration keys for `tetral-db-prepare` | `api`, `auth`, `queue`, `bridge`, `cleanup`, `gateway`, `git_proxy`, `sandbox`, `event_stream`, plus `migration` | `api`, `auth`, `queue`, `bridge`, `cleanup`, `provider_gateway`, `mcp_connector`, `git_proxy`, `event_stream`, `job_runner`, plus `migration` |
-| `tetral-database` Secret keys | `bridge-url`, `cleanup-url`, `gateway-url`, `git-proxy-url`, `TETRAL_POSTGRES_DSN` | `bridge-url`, `cleanup-url`, `git-proxy-url`, `job-runner-url`, `mcp-connector-url`, `provider-gateway-url`, `TETRAL_POSTGRES_DSN` |
+| Role declaration keys for `tetral-db-prepare` | `api`, `auth`, `queue`, `bridge`, `cleanup`, `gateway`, `git_proxy`, `sandbox`, `event_stream`, plus `migration` | `api`, `auth`, `queue`, `bridge`, `cleanup`, `provider_gateway`, `mcp_connector`, `git_proxy`, `event_stream`, `job_runner`, `computer_hub`, plus `migration` |
+| `tetral-database` Secret keys | `bridge-url`, `cleanup-url`, `gateway-url`, `git-proxy-url`, `TETRAL_POSTGRES_DSN` | `bridge-url`, `cleanup-url`, `computer-hub-url`, `git-proxy-url`, `job-runner-url`, `mcp-connector-url`, `provider-gateway-url`, `TETRAL_POSTGRES_DSN` |
 | Job Runner database identity | a container in the Bridge Pod using `bridge-url` and the `bridge` role | its own Deployment using `job-runner-url` and the `job_runner` role |
 | Provider Gateway and MCP Connector | one combined `gateway` workload using `gateway-url` and the `gateway` role | separate workloads using `provider-gateway-url` with `provider_gateway`, and `mcp-connector-url` with `mcp_connector` |
 
