@@ -49,10 +49,10 @@ test.skipIf(databaseURL === undefined)("session credential lookup is scoped thro
     await app.unsafe(`SET search_path TO ${schema}`);
     const store = new SQLGatewayCredentialStore(app as unknown as GatewayCredentialSQL);
 
-    await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_rls", sessionId: "sesn_rls" })).resolves.toMatchObject([
+    await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_rls", sessionId: "sesn_rls", providerId: "anthropic" })).resolves.toMatchObject(
       { providerId: "anthropic", credentialId: "cred_rls", archived: false, revoked: false },
-    ]);
-    await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_other", sessionId: "sesn_rls" })).resolves.toEqual([]);
+    );
+    await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_other", sessionId: "sesn_rls", providerId: "anthropic" })).resolves.toBeUndefined();
   } finally {
     if (app !== undefined) {
       await app.close();

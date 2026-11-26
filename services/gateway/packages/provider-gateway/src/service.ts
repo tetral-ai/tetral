@@ -606,7 +606,7 @@ export class ProviderGatewayServiceShell {
             providerKeyFailure.classification.action === "quarantine" ||
             providerKeyFailure.classification.providerError.statusCode === 401 ||
             providerKeyFailure.classification.providerError.statusCode === 403
-              ? sessionCredentialUnavailableError(providerKeyFailure.classification.providerError.statusCode)
+              ? sessionCredentialRejectedError(providerKeyFailure.classification.providerError.statusCode)
               : providerKeyFailure.classification.providerError,
           ));
           return;
@@ -757,10 +757,10 @@ function platformCredentialPoolUnavailableError(statusCode: number | undefined):
   };
 }
 
-function sessionCredentialUnavailableError(statusCode: number | undefined): ProviderErrorInput {
+function sessionCredentialRejectedError(statusCode: number | undefined): ProviderErrorInput {
   return {
-    code: "provider_key_unavailable",
-    message: "The supplied provider credential is not usable.",
+    code: "credential_required",
+    message: "The provider rejected the Session's credential.",
     retryable: false,
     fatal: true,
     ...(statusCode === undefined ? {} : { statusCode }),

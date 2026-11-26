@@ -1185,8 +1185,8 @@ describe("ProviderGatewayServiceShell", () => {
     expect(attempts).toBe(1);
     expect(events).toHaveLength(1);
     expect(events[0]?.providerError?.error).toMatchObject({
-      code: "provider_key_unavailable",
-      message: "The supplied provider credential is not usable.",
+      code: "credential_required",
+      message: "The provider rejected the Session's credential.",
       retryable: false,
     });
     expect(JSON.stringify(events)).not.toMatch(/balance|session-key-canary|platform|pool/i);
@@ -1744,8 +1744,8 @@ describe("ProviderGatewayServiceShell", () => {
     expect(attempts).toBe(1);
     expect(events).toHaveLength(1);
     expect(events[0]?.providerError?.error).toMatchObject({
-      code: "provider_key_unavailable",
-      message: "The supplied provider credential is not usable.",
+      code: "credential_required",
+      message: "The provider rejected the Session's credential.",
       retryable: false,
       fatal: true,
       statusCode: 401,
@@ -1798,8 +1798,8 @@ describe("ProviderGatewayServiceShell", () => {
     const failed = await collectEvents(service.streamProviderRequest(request, metadata()));
     expect(failed).toHaveLength(1);
     expect(failed[0]?.providerError?.error).toMatchObject({
-      code: "provider_key_unavailable",
-      message: "The supplied provider credential is not usable.",
+      code: "credential_required",
+      message: "The provider rejected the Session's credential.",
       retryable: false,
       fatal: true,
       statusCode: 401,
@@ -2190,9 +2190,9 @@ async function productionCredentialResolver(
     () => new Uint8Array(12).fill(7),
   );
   const store: GatewayCredentialStore = {
-    async loadActiveSessionProviderAuth() {
-      return withSessionCredential
-        ? [{
+    async loadActiveSessionProviderAuth(input) {
+      return withSessionCredential && input.providerId === "openai"
+        ? {
             providerId: "openai",
             vaultId: "vlt_service",
             credentialId: "cred_service",
@@ -2203,8 +2203,8 @@ async function productionCredentialResolver(
             encryptedAuth,
             archived: false,
             revoked: false,
-          }]
-        : [];
+          }
+        : undefined;
     },
     async loadPlatformProviderKeyRows() {
       return [];
@@ -2433,7 +2433,7 @@ class RecordingPlatformCredentialPool implements PlatformCredentialPool {
 
 const EmptyCredentialStore: GatewayCredentialStore = {
   async loadActiveSessionProviderAuth() {
-    return [];
+    return undefined;
   },
   async loadPlatformProviderKeyRows(): Promise<readonly EncryptedPlatformProviderKeyRow[]> {
     return [];

@@ -36,7 +36,8 @@ export interface GatewayCredentialStore {
   readonly loadActiveSessionProviderAuth: (input: {
     readonly workspaceId: string;
     readonly sessionId: string;
-  }) => Promise<readonly SessionProviderAuthRow[]>;
+    readonly providerId: string;
+  }) => Promise<SessionProviderAuthRow | undefined>;
   readonly loadPlatformProviderKeyRows: () => Promise<readonly EncryptedPlatformProviderKeyRow[]>;
 }
 
@@ -149,10 +150,11 @@ export class SQLGatewayCredentialStore implements GatewayCredentialStore {
   async loadActiveSessionProviderAuth(input: {
     readonly workspaceId: string;
     readonly sessionId: string;
-  }): Promise<readonly SessionProviderAuthRow[]> {
+    readonly providerId: string;
+  }): Promise<SessionProviderAuthRow | undefined> {
     return await this.sqlSource.withSQL(async (sql) => {
       if (sql.begin === undefined) {
-        return [];
+        return undefined;
       }
       const rows = await sql.begin(async (tx) => {
         await setWorkspaceRLS(tx, input.workspaceId);
@@ -175,12 +177,12 @@ export class SQLGatewayCredentialStore implements GatewayCredentialStore {
            AND c.id = spa.credential_id
           WHERE spa.workspace_id = ${input.workspaceId}
             AND spa.session_id = ${input.sessionId}
+            AND spa.provider_id = ${input.providerId}
             AND spa.deleted_at IS NULL
-          ORDER BY spa.updated_at DESC
-          LIMIT 2
         `;
       });
-      return rows.map(sessionProviderAuthRowFromSQL);
+      const row = rows[0];
+      return row === undefined ? undefined : sessionProviderAuthRowFromSQL(row);
     });
   }
 
@@ -286,14 +288,11 @@ export class ProviderCredentialResolver {
       return failClosed("provider_unavailable", "Provider request kind is not supported for credential resolution.");
     }
 
-    const rows = await this.options.store.loadActiveSessionProviderAuth({
+    const row = await this.options.store.loadActiveSessionProviderAuth({
       workspaceId: request.workspaceId,
       sessionId: request.sessionId,
+      providerId: entry.providerId,
     });
-    if (rows.length > 1) {
-      return credentialUnavailable();
-    }
-    const row = rows[0];
     if (row === undefined) {
       return await this.resolvePlatform(entry, options);
     }

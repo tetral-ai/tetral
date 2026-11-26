@@ -67,15 +67,13 @@ describe("Gateway credential SQL store", () => {
     sql.begin = async <T>(fn: (tx: GatewayCredentialSQL) => Promise<T>): Promise<T> => await fn(sql);
     const store = new SQLGatewayCredentialStore(sql);
 
-    await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_1", sessionId: "sesn_1" })).resolves.toMatchObject([
-      {
-        providerId: "anthropic",
-        credentialAuthType: "provider_api_key",
-        encryptedAuth: encrypted,
-        archived: false,
-        revoked: false,
-      },
-    ]);
+    await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_1", sessionId: "sesn_1", providerId: "anthropic" })).resolves.toMatchObject({
+      providerId: "anthropic",
+      credentialAuthType: "provider_api_key",
+      encryptedAuth: encrypted,
+      archived: false,
+      revoked: false,
+    });
     await expect(store.loadPlatformProviderKeyRows()).resolves.toMatchObject([
       {
         keyId: "pfk_anthropic_1",
@@ -88,6 +86,7 @@ describe("Gateway credential SQL store", () => {
     expect(sqlCalls[0]).toContain("set_config('tetral.workspace_id'");
     expect(sqlCalls.join("\n")).toContain("SELECT");
     expect(sqlCalls.join("\n")).toContain("c.vault_id = spa.vault_id");
+    expect(sqlCalls.join("\n")).toContain("spa.provider_id = ?");
     expect(sqlCalls.join("\n")).not.toMatch(/\b(?:INSERT|UPDATE|DELETE)\b/);
   });
 });
@@ -479,9 +478,9 @@ class MemoryCredentialStore implements GatewayCredentialStore {
     this.platformRows = options.platformRows ?? [];
   }
 
-  async loadActiveSessionProviderAuth(): Promise<readonly SessionProviderAuthRow[]> {
+  async loadActiveSessionProviderAuth(input: { readonly providerId: string }): Promise<SessionProviderAuthRow | undefined> {
     this.sessionReadCount += 1;
-    return this.options.sessionRows ?? [];
+    return this.options.sessionRows?.find((row) => row.providerId === input.providerId);
   }
 
   async loadPlatformProviderKeyRows(): Promise<readonly EncryptedPlatformProviderKeyRow[]> {
