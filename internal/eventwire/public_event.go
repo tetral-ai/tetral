@@ -36,8 +36,6 @@ const (
 	eventTypeUserToolConfirmation           = "user.tool_confirmation"
 )
 
-// MarshalPublicEvent flattens the durable type-specific payload into the
-// fork-SDK Event union while keeping row-owned metadata authoritative.
 func MarshalPublicEvent(id string, eventType string, payload json.RawMessage, processedAt *string) ([]byte, error) {
 	fields := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(payload)) > 0 {
@@ -67,9 +65,6 @@ func MarshalPublicEvent(id string, eventType string, payload json.RawMessage, pr
 	return json.Marshal(fields)
 }
 
-// PublicEventTypes returns the Engine event producer set owned by this
-// projection. The compatibility gate derives its required fixtures from this
-// set and the frozen SDK registry rather than copying the SDK union.
 func PublicEventTypes() []string {
 	return []string{
 		eventTypeAgentMCPToolResult,
