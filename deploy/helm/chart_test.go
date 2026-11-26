@@ -249,15 +249,6 @@ func TestHelmChartGitProxyFQDNPolicyIsMutuallyExclusive(t *testing.T) {
 	}
 }
 
-// These six peer lists and two port values are cluster properties, not Tetral
-// properties: a
-// managed database, an ingress that is not a pod, a service CIDR other than
-// the kubeadm default, a DNS topology other than kube-system/kube-dns, and an
-// egress posture narrower than the public internet all have to be expressible
-// without editing the templates. Rendering the defaults proves nothing about
-// that, so this test overrides every peer list and port value and asserts each override
-// reaches exactly the policies that consume it - and that no policy keeps a
-// default peer behind.
 func TestHelmChartNetworkPeersAreOverridable(t *testing.T) {
 	helm := requireHelm(t)
 	chart := filepath.Join(engineRoot(t), "deploy", "helm", "tetral")
@@ -292,11 +283,6 @@ func TestHelmChartNetworkPeersAreOverridable(t *testing.T) {
 		"port: 25060":           0,
 		"port: 8443":            0,
 	}
-	// Both policy kinds are scanned, and occurrences are counted rather than
-	// policies: a per-policy tally cannot see a second hardcoded peer of the
-	// same class inside a policy that already carries an overridden one, and
-	// skipping CiliumNetworkPolicy is how the Cilium DNS selector stayed a
-	// literal while every plain NetworkPolicy was parameterized.
 	for _, object := range rendered {
 		kind, _ := object.value["kind"].(string)
 		if kind != "NetworkPolicy" && kind != "CiliumNetworkPolicy" {
@@ -392,8 +378,6 @@ func TestHelmChartRejectsInvalidNetworkAndGitProxyFQDNPolicyValues(t *testing.T)
 		{name: "externalEgressPorts-null-element", values: []string{"network.externalEgressPorts=[null]"}, wantInFail: "network.externalEgressPorts"},
 		{name: "externalEgressPorts-empty-object", values: []string{"network.externalEgressPorts=[{}]"}, wantInFail: "network.externalEgressPorts"},
 		{name: "git-proxy-fqdn-policy-not-boolean", values: []string{`cilium.gitProxyFQDNPolicy="enabled"`}, wantInFail: "cilium.gitProxyFQDNPolicy must be a boolean"},
-		// --set-json replaces the whole cilium map here; the chart currently has
-		// exactly these two keys, so the case fully specifies the intended state.
 		{name: "git-proxy-fqdn-policy-without-cilium", values: []string{`cilium={"enabled":false,"gitProxyFQDNPolicy":true}`}, wantInFail: "cilium.gitProxyFQDNPolicy=true requires cilium.enabled=true"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -408,8 +392,6 @@ func TestHelmChartRejectsInvalidNetworkAndGitProxyFQDNPolicyValues(t *testing.T)
 	}
 }
 
-// The hub refuses to start with a drain window over 15 seconds, so the chart
-// refuses one at render time, in whatever units the duration is written.
 func TestHelmChartBoundsTheComputerHubDrainWindow(t *testing.T) {
 	helm := requireHelm(t)
 	chart := filepath.Join(engineRoot(t), "deploy", "helm", "tetral")
@@ -424,8 +406,6 @@ func TestHelmChartBoundsTheComputerHubDrainWindow(t *testing.T) {
 	renderChart(t, helm, chart, "computerHub.streamDrainWindow=14s1000ms")
 }
 
-// The autoscaler owns the hub's replicas: a Deployment that also set them
-// would reset the hub to that count on every upgrade.
 func TestHelmChartLeavesComputerHubReplicasToItsAutoscaler(t *testing.T) {
 	helm := requireHelm(t)
 	objects := uniqueObjects(t, renderChart(t, helm, filepath.Join(engineRoot(t), "deploy", "helm", "tetral")))
@@ -570,9 +550,6 @@ func TestHelmReleaseRenderSeparatesWorkloadDigestsFromDaytonaSnapshotName(t *tes
 	}
 }
 
-// The edge renderings pass the manifest suite's edge checks. The default
-// rendering needs no run of that suite: it equals the composed manifests
-// object by object.
 func TestHelmChartEdgeRenderingsPassTheEdgeChecks(t *testing.T) {
 	helm := requireHelm(t)
 	root := engineRoot(t)
