@@ -12,38 +12,23 @@ configuration. This package owns no environment parsing,
 database connection pool, RPC server or worker lifecycle. Literal configuration
 vectors and cross-owner PostgreSQL compositions verify policy and payload facts.
 
-## Design notes
+## Configuration application
 
-### `config.go`
+`InterpretSessionSettings` (`config.go`) is the one input of both cold
+`LoadContext` and hot `runtime_config_update` delivery.
 
-#### `AgentConfig`
+The Job Runner applies a configuration update by sending the Runtime Pod the
+`ApplyRuntimeConfig` command, whose new `config_generation` carries the snapshot
+decoded here. Runtime acknowledges only after it has installed that generation
+into idle hot state, and the new policy then governs only stable tool calls that
+start after the acknowledgement or at a later cold `LoadContext`:
 
-Runtime agent config application is ACK-gated across the Bridge/Runtime Pod
-boundary. Job Runner applies a config update by sending the Runtime Pod
-control-path ApplyRuntimeConfig command; the installed snapshot decoded here
-is what a new config_generation carries. Application state table:
+| State | Meaning | Writer | Next |
+| --- | --- | --- | --- |
+| `delivered` | `ApplyRuntimeConfig` sent | Job Runner | `installed` |
+| `installed` | the generation is in idle hot state; Runtime acknowledges | Runtime Pod | `effective` |
+| `effective` | the policy governs later stable tool calls | Runtime Pod | none for this generation |
 
-```text
-state        meaning                              writer / gate            legal next
-delivered    ApplyRuntimeConfig command sent      Job Runner        installed
-installed    new config_generation in idle hot    Runtime Pod (only then   effective
-             state; Runtime ACKs                   does it ACK)
-effective    policy governs FUTURE stable tool    Runtime Pod              (terminal for
-             calls after the ACK (or a later                               this generation)
-```
-cold LoadContext)
-
-INVARIANT: the new policy never reinterprets the in-flight request turn,
-already-emitted agent.tool_use events, pending approvals, pending waits, or
-running tool fibers — it binds only stable tool calls that start after the
-ACK. Runtime does not ACK until the new config_generation is installed into
-idle hot state, so a losing/racing update can never take effect mid-turn.
-
-#### `InterpretSessionSettings`
-
-InterpretSessionSettings is the sole serializer input for cold LoadContext
-and hot runtime_config_update delivery. The caller reads the Session-pinned
-agent_version.config_json for system instructions and installed_tools_json,
-the Session's copy of its tools, for the MCP policy in its own transaction.
-Neither delivery path substitutes the original agent's tools for the
-Session's copy.
+The new policy never reinterprets the request turn in flight, emitted
+`agent.tool_use` events, pending approvals, pending waits or running tool
+fibers, so an update that loses a race never takes effect within a turn.
