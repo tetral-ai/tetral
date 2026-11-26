@@ -62,7 +62,7 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 	lifecycleStates := []string{"admitted", "active", "archiving", "archived", "deleted"}
 	for _, state := range lifecycleStates {
 		createStoreSessionWithPrimaryThread(t, fixtures, "sesn_lookup_"+state, "thr_lookup_"+state, "agent_lookup", "env_lookup", now)
-		seedLookupResource(t, admin, ws, "sesn_lookup_"+state, "sesrsc_lookup_"+state, "github_repository", nil, nil)
+		seedLookupResource(t, admin, ws, "sesn_lookup_"+state, "sesrsc_lookup_"+state, "github_repository", nil)
 		var archivedAt *time.Time
 		if state == "archived" {
 			archivedAt = &now
@@ -79,11 +79,10 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 	seedSessionThread(t, admin, ws, parent, "thr_lookup_internal", "thr_lookup_active", "subagent", "internal", "idle", now, nil)
 	seedSessionThread(t, admin, ws, parent, "thr_lookup_reviewer", "thr_lookup_active", "approval_reviewer", "public", "idle", now, nil)
 
-	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_detached", "github_repository", &now, nil)
-	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_pending_delete", "github_repository", nil, &now)
+	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_detached", "github_repository", &now)
 
 	createWorkspaceStoreSessionWithPrimaryThread(t, fixtures, foreign, "sesn_lookup_foreign", "thr_lookup_foreign", "agent_lookup_foreign", "env_lookup_foreign", now)
-	seedLookupResource(t, admin, foreign, "sesn_lookup_foreign", "sesrsc_lookup_foreign", "github_repository", nil, nil)
+	seedLookupResource(t, admin, foreign, "sesn_lookup_foreign", "sesrsc_lookup_foreign", "github_repository", nil)
 
 	const (
 		sessionMissing  = "session not found"
@@ -135,7 +134,6 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 		lookupCase{"foreign thread from another workspace", lookupThread(ws, "sesn_lookup_foreign", "thr_lookup_foreign"), "", threadMissing},
 
 		lookupCase{"detached resource", lookupResource(ws, parent, "sesrsc_lookup_detached"), "", resourceMissing},
-		lookupCase{"delete-requested resource", lookupResource(ws, parent, "sesrsc_lookup_pending_delete"), "", resourceMissing},
 		lookupCase{"resource under wrong parent", lookupResource(ws, otherParent, "sesrsc_lookup_active"), "", resourceMissing},
 		lookupCase{"foreign resource from its workspace", lookupResource(foreign, "sesn_lookup_foreign", "sesrsc_lookup_foreign"), "sesrsc_lookup_foreign", ""},
 		lookupCase{"foreign resource from another workspace", lookupResource(ws, "sesn_lookup_foreign", "sesrsc_lookup_foreign"), "", resourceMissing},
@@ -182,12 +180,12 @@ func assertOneReadOnlyLookupSelect(t *testing.T, statements []string) {
 }
 
 // seedLookupResource writes a Resource row.
-func seedLookupResource(t *testing.T, db *sql.DB, ws workspace.ID, sessionID string, resourceID string, resourceType string, detachedAt *time.Time, deleteRequestedAt *time.Time) {
+func seedLookupResource(t *testing.T, db *sql.DB, ws workspace.ID, sessionID string, resourceID string, resourceType string, detachedAt *time.Time) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_resources (workspace_id, session_id, resource_id, type, created_at, updated_at, detached_at, delete_requested_at)
-		 VALUES ($1, $2, $3, $4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', $5, $6)`,
-		string(ws), sessionID, resourceID, resourceType, nullableTestTime(detachedAt), nullableTestTime(deleteRequestedAt),
+		`INSERT INTO session_resources (workspace_id, session_id, resource_id, type, created_at, updated_at, detached_at)
+		 VALUES ($1, $2, $3, $4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', $5)`,
+		string(ws), sessionID, resourceID, resourceType, nullableTestTime(detachedAt),
 	); err != nil {
 		t.Fatalf("seed resource %s: %v", resourceID, err)
 	}

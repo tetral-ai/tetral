@@ -21,11 +21,10 @@ import (
 
 const gitProxyTestVaultKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-func TestPostgreSQLRepositoryTokenResolverExcludesDetachedAndDeletingRows(t *testing.T) {
+func TestPostgreSQLRepositoryTokenResolverExcludesDetachedRows(t *testing.T) {
 	env := newRepositoryTokenTestEnv(t)
 	env.seedSession(t, "sesn_visibility")
 	env.seedRepository(t, "sesn_visibility", "rsrc_detached", "https://github.com/tetral-ai/detached", tokenPointer("detached-token"))
-	env.seedRepository(t, "sesn_visibility", "rsrc_deleting", "https://github.com/tetral-ai/deleting", tokenPointer("deleting-token"))
 	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
 	if _, err := env.admin.ExecContext(context.Background(),
 		`UPDATE session_resources
@@ -35,29 +34,19 @@ func TestPostgreSQLRepositoryTokenResolverExcludesDetachedAndDeletingRows(t *tes
 	); err != nil {
 		t.Fatalf("detach resource: %v", err)
 	}
-	if _, err := env.admin.ExecContext(context.Background(),
-		`UPDATE session_resources
-		    SET delete_requested_at = $1
-		  WHERE workspace_id = $2 AND session_id = $3 AND resource_id = 'rsrc_deleting'`,
-		now, string(workspace.DefaultID), "sesn_visibility",
-	); err != nil {
-		t.Fatalf("mark resource deleting: %v", err)
-	}
 
-	for _, repo := range []string{"detached", "deleting"} {
-		resolution, err := env.resolver.ResolveRepositoryToken(context.Background(), RepositoryAuthRequest{
-			WorkspaceID: workspace.DefaultID,
-			SessionID:   "sesn_visibility",
-			ComputerID:  "comp_sesn_visibility",
-			Owner:       "tetral-ai",
-			Repo:        repo,
-		})
-		if err != nil {
-			t.Fatalf("ResolveRepositoryToken(%s): %v", repo, err)
-		}
-		if resolution.Mounted || resolution.Token != "" {
-			t.Fatalf("resolution(%s) = %+v; want not mounted", repo, resolution)
-		}
+	resolution, err := env.resolver.ResolveRepositoryToken(context.Background(), RepositoryAuthRequest{
+		WorkspaceID: workspace.DefaultID,
+		SessionID:   "sesn_visibility",
+		ComputerID:  "comp_sesn_visibility",
+		Owner:       "tetral-ai",
+		Repo:        "detached",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRepositoryToken: %v", err)
+	}
+	if resolution.Mounted || resolution.Token != "" {
+		t.Fatalf("resolution = %+v; want not mounted", resolution)
 	}
 }
 

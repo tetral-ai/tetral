@@ -270,9 +270,6 @@ func TestUpdateGitHubResourceTokenDuringActiveWork(t *testing.T) {
 			if got := string(store.sessions[stored.ID].Resources[0].GitHubRepository.AuthorizationTokenEncrypted); got != "encrypted:rotated" {
 				t.Fatalf("token did not rotate")
 			}
-			if store.resourceMutationCalls != 0 {
-				t.Fatalf("token rotation triggered resource rematerialization")
-			}
 		})
 	}
 }
@@ -1141,7 +1138,7 @@ func TestAddResourceRejectsGitHubRepositoryWithoutMutation(t *testing.T) {
 	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	store.sessions["sesn_test"] = testStoredSession(fixed)
 
-	_, err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", ResourceRequest{
+	err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", ResourceRequest{
 		Type:               string(ResourceTypeGitHubRepository),
 		GitHubURL:          "https://github.com/tetral-ai/tetral",
 		AuthorizationToken: "github-token",
@@ -1649,7 +1646,7 @@ func TestResourceMutationsRejectArchivedParentInsideWriteTransaction(t *testing.
 		}}
 		store.sessions["sesn_test"] = stored
 
-		_, err := service.DeleteResource(context.Background(), workspace.DefaultID, "sesn_test", "sesrsc_repo")
+		err := service.DeleteResource(context.Background(), workspace.DefaultID, "sesn_test", "sesrsc_repo")
 		if err == nil {
 			t.Fatal("DeleteResource must reject archived parent session")
 		}
@@ -2171,7 +2168,6 @@ func (v *recordingVaultValidator) ValidateVaultReferences(_ context.Context, ws 
 type recordingSessionStore struct {
 	sessions                   map[string]*Session
 	threads                    map[string]*Thread
-	materializedSessions       map[string]bool
 	providerAuth               map[string]SessionProviderAuthAdmission
 	providerCredentials        map[string]*ProviderCredentialForAdmission
 	runtimeConfigUpdates       []string
@@ -2191,17 +2187,15 @@ type recordingSessionStore struct {
 	archiveErr                 error
 	deleteErr                  error
 	updateSessionCalls         int
-	resourceMutationCalls      int
 	idempotencyRecords         map[instance.IdempotencyScope]computer.IdempotencyRecord
 }
 
 func newRecordingSessionStore() *recordingSessionStore {
 	return &recordingSessionStore{
-		sessions:             map[string]*Session{},
-		threads:              map[string]*Thread{},
-		materializedSessions: map[string]bool{},
-		providerAuth:         map[string]SessionProviderAuthAdmission{},
-		providerCredentials:  map[string]*ProviderCredentialForAdmission{},
+		sessions:            map[string]*Session{},
+		threads:             map[string]*Thread{},
+		providerAuth:        map[string]SessionProviderAuthAdmission{},
+		providerCredentials: map[string]*ProviderCredentialForAdmission{},
 	}
 }
 
@@ -2243,10 +2237,6 @@ func (s *recordingSessionStore) WithWorkspaceTxAndCleanup(_ context.Context, ws 
 	for id, thread := range s.threads {
 		threadSnapshot[id] = cloneThread(thread)
 	}
-	materializedSnapshot := map[string]bool{}
-	for id, materialized := range s.materializedSessions {
-		materializedSnapshot[id] = materialized
-	}
 	runtimeConfigUpdatesSnapshot := append([]string(nil), s.runtimeConfigUpdates...)
 	providerAuthSnapshot := map[string]SessionProviderAuthAdmission{}
 	for id, selector := range s.providerAuth {
@@ -2261,7 +2251,6 @@ func (s *recordingSessionStore) WithWorkspaceTxAndCleanup(_ context.Context, ws 
 		s.inTx = false
 		s.sessions = sessionSnapshot
 		s.threads = threadSnapshot
-		s.materializedSessions = materializedSnapshot
 		s.runtimeConfigUpdates = runtimeConfigUpdatesSnapshot
 		s.providerAuth = providerAuthSnapshot
 		s.providerCredentials = providerCredentialSnapshot
@@ -2274,7 +2263,6 @@ func (s *recordingSessionStore) WithWorkspaceTxAndCleanup(_ context.Context, ws 
 		}
 		s.sessions = sessionSnapshot
 		s.threads = threadSnapshot
-		s.materializedSessions = materializedSnapshot
 		s.runtimeConfigUpdates = runtimeConfigUpdatesSnapshot
 		s.providerAuth = providerAuthSnapshot
 		s.providerCredentials = providerCredentialSnapshot
@@ -2628,18 +2616,6 @@ func (tx *recordingSessionTx) RequireSessionUsableForMutation(_ context.Context,
 	}
 }
 
-func (tx *recordingSessionTx) RecordSessionResourceMutation(_ context.Context, sessionID string, _ time.Time) error {
-	tx.store.resourceMutationCalls++
-	sess, ok := tx.store.sessions[sessionID]
-	if !ok {
-		return &NotFoundError{Message: "session not found"}
-	}
-	if sess.Status == StatusRunning {
-		return &ConflictError{Message: "session must be idle for resource mutation", InvalidRequest: true}
-	}
-	return nil
-}
-
 func nullTimeFromTime(value *time.Time) sql.NullTime {
 	if value == nil {
 		return sql.NullTime{}
@@ -2818,7 +2794,7 @@ func (tx *recordingSessionTx) GetResource(_ context.Context, sessionID string, r
 		return nil, &NotFoundError{Message: "session not found"}
 	}
 	for _, resource := range sess.Resources {
-		if resource.ID == resourceID && resource.DetachedAt == nil && resource.DeleteRequestedAt == nil {
+		if resource.ID == resourceID && resource.DetachedAt == nil {
 			return cloneResource(resource), nil
 		}
 	}
@@ -2831,33 +2807,10 @@ func (tx *recordingSessionTx) UpdateGitHubRepositoryToken(_ context.Context, ses
 		return nil, &NotFoundError{Message: "session not found"}
 	}
 	for _, resource := range sess.Resources {
-		if resource.ID == resourceID && resource.DetachedAt == nil && resource.DeleteRequestedAt == nil &&
+		if resource.ID == resourceID && resource.DetachedAt == nil &&
 			resource.Type == ResourceTypeGitHubRepository && resource.GitHubRepository != nil {
 			resource.GitHubRepository.AuthorizationTokenEncrypted = append([]byte(nil), encryptedToken...)
 			resource.UpdatedAt = updatedAt
-			return cloneResource(resource), nil
-		}
-	}
-	return nil, &NotFoundError{Message: "session resource not found"}
-}
-
-func (tx *recordingSessionTx) RequestResourceDelete(_ context.Context, sessionID string, resourceID string, requestedAt time.Time) (*Resource, error) {
-	sess, ok := tx.store.sessions[sessionID]
-	if !ok {
-		return nil, &NotFoundError{Message: "session not found"}
-	}
-	for _, resource := range sess.Resources {
-		if resource.ID == resourceID && resource.DetachedAt == nil {
-			if resource.DeleteRequestedAt != nil {
-				return nil, &ConflictError{Message: "session resource deletion is already in progress", InvalidRequest: true}
-			}
-			if tx.store.materializedSessions[sessionID] {
-				resource.DeleteRequestedAt = &requestedAt
-			} else {
-				resource.DetachedAt = &requestedAt
-				resource.DeleteRequestedAt = nil
-			}
-			resource.UpdatedAt = requestedAt
 			return cloneResource(resource), nil
 		}
 	}
@@ -2871,7 +2824,6 @@ func (tx *recordingSessionTx) DetachResource(_ context.Context, sessionID string
 	}
 	for _, resource := range sess.Resources {
 		if resource.ID == resourceID {
-			resource.DeleteRequestedAt = nil
 			resource.DetachedAt = &detachedAt
 			resource.UpdatedAt = detachedAt
 			return cloneResource(resource), nil
@@ -2937,7 +2889,7 @@ func cloneResources(resources []*Resource) []*Resource {
 func activeResourceClones(resources []*Resource) []*Resource {
 	out := make([]*Resource, 0, len(resources))
 	for _, resource := range resources {
-		if resource == nil || resource.DetachedAt != nil || resource.DeleteRequestedAt != nil {
+		if resource == nil || resource.DetachedAt != nil {
 			continue
 		}
 		out = append(out, cloneResource(resource))
@@ -3010,7 +2962,7 @@ func (s *recordingSessionStore) LookupThread(ctx context.Context, ws workspace.I
 func (s *recordingSessionStore) LookupResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
 	if _, err := s.LookupSession(ctx, ws, sessionID); err == nil {
 		for _, value := range s.sessions[sessionID].Resources {
-			if value.ID == resourceID && value.DetachedAt == nil && value.DeleteRequestedAt == nil {
+			if value.ID == resourceID && value.DetachedAt == nil {
 				return value.ID, nil
 			}
 		}
@@ -3023,15 +2975,4 @@ func (s *recordingSessionStore) LookupSessionDeletion(_ context.Context, ws work
 		return "", &NotFoundError{Message: "session not found"}
 	}
 	return value.ID, nil
-}
-func (s *recordingSessionStore) LookupResourceDeletion(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
-	if _, err := s.LookupSessionDeletion(ctx, ws, sessionID); err != nil {
-		return "", err
-	}
-	for _, value := range s.sessions[sessionID].Resources {
-		if value.ID == resourceID && value.DetachedAt == nil {
-			return value.ID, nil
-		}
-	}
-	return "", &NotFoundError{Message: "session resource not found"}
 }

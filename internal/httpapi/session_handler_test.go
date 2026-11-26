@@ -1091,6 +1091,7 @@ func TestSessionNoBodyMutationRoutesRejectBodiesBeforeService(t *testing.T) {
 		path        string
 		calls       func(*recordingSessionMutationService) int
 		description string
+		emptyStatus int
 	}{
 		{
 			name:        "archive session",
@@ -1098,6 +1099,7 @@ func TestSessionNoBodyMutationRoutesRejectBodiesBeforeService(t *testing.T) {
 			path:        "/v1/sessions/sesn_test/archive?beta=true",
 			calls:       func(service *recordingSessionMutationService) int { return service.archiveCalls },
 			description: "Archive",
+			emptyStatus: http.StatusOK,
 		},
 		{
 			name:        "delete session",
@@ -1105,6 +1107,7 @@ func TestSessionNoBodyMutationRoutesRejectBodiesBeforeService(t *testing.T) {
 			path:        "/v1/sessions/sesn_test?beta=true",
 			calls:       func(service *recordingSessionMutationService) int { return service.deleteCalls },
 			description: "Delete",
+			emptyStatus: http.StatusOK,
 		},
 		{
 			name:        "delete resource",
@@ -1112,6 +1115,7 @@ func TestSessionNoBodyMutationRoutesRejectBodiesBeforeService(t *testing.T) {
 			path:        "/v1/sessions/sesn_test/resources/sesrsc_test?beta=true",
 			calls:       func(service *recordingSessionMutationService) int { return service.deleteResourceCalls },
 			description: "DeleteResource",
+			emptyStatus: http.StatusBadRequest,
 		},
 	}
 	for _, test := range tests {
@@ -1162,8 +1166,8 @@ func TestSessionNoBodyMutationRoutesRejectBodiesBeforeService(t *testing.T) {
 
 			router.ServeHTTP(recorder, request)
 
-			if recorder.Code != http.StatusOK {
-				t.Fatalf("status = %d; want 200 body=%s", recorder.Code, recorder.Body.String())
+			if recorder.Code != test.emptyStatus {
+				t.Fatalf("status = %d; want %d body=%s", recorder.Code, test.emptyStatus, recorder.Body.String())
 			}
 			if test.calls(service) != 1 {
 				t.Fatalf("%s calls = %d; want 1", test.description, test.calls(service))
@@ -1182,21 +1186,11 @@ func TestSessionResourceLifecycleConflictsUseInvalidRequestError(t *testing.T) {
 		calls     func(*recordingSessionMutationService) int
 	}{
 		{
-			name:   "add resource while session is not idle",
-			method: http.MethodPost,
-			path:   "/v1/sessions/sesn_test/resources?beta=true",
-			body:   `{"type":"github_repository"}`,
-			configure: func(service *recordingSessionMutationService) {
-				service.addResourceErr = &session.ConflictError{Message: "session must be idle for resource mutation", InvalidRequest: true}
-			},
-			calls: func(service *recordingSessionMutationService) int { return service.addResourceCalls },
-		},
-		{
 			name:   "delete resource running",
 			method: http.MethodDelete,
 			path:   "/v1/sessions/sesn_test/resources/sesrsc_test?beta=true",
 			configure: func(service *recordingSessionMutationService) {
-				service.deleteResourceErr = &session.ConflictError{Message: "session must be idle for resource mutation", InvalidRequest: true}
+				service.deleteResourceErr = &session.ConflictError{Message: "session must be idle for mutation", InvalidRequest: true}
 			},
 			calls: func(service *recordingSessionMutationService) int { return service.deleteResourceCalls },
 		},
@@ -1361,7 +1355,6 @@ type recordingSessionMutationService struct {
 	deleteResourceCalls int
 	archiveErr          error
 	deleteErr           error
-	addResourceErr      error
 	deleteResourceErr   error
 }
 
@@ -1392,11 +1385,8 @@ func (s *recordingSessionMutationService) Delete(ctx context.Context, ws workspa
 	return s.fakeSessionService.Delete(ctx, ws, sessionID)
 }
 
-func (s *recordingSessionMutationService) AddResource(ctx context.Context, ws workspace.ID, sessionID string, request session.ResourceRequest) (*session.ResourceResponse, error) {
+func (s *recordingSessionMutationService) AddResource(ctx context.Context, ws workspace.ID, sessionID string, request session.ResourceRequest) error {
 	s.addResourceCalls++
-	if s.addResourceErr != nil {
-		return nil, s.addResourceErr
-	}
 	return s.fakeSessionService.AddResource(ctx, ws, sessionID, request)
 }
 
@@ -1405,10 +1395,10 @@ func (s *recordingSessionMutationService) UpdateResource(_ context.Context, _ wo
 	return &session.ResourceResponse{ID: "sesrsc_test", Type: string(session.ResourceTypeGitHubRepository)}, nil
 }
 
-func (s *recordingSessionMutationService) DeleteResource(ctx context.Context, ws workspace.ID, sessionID string, resourceID string) (*session.ResourceDeleteResponse, error) {
+func (s *recordingSessionMutationService) DeleteResource(ctx context.Context, ws workspace.ID, sessionID string, resourceID string) error {
 	s.deleteResourceCalls++
 	if s.deleteResourceErr != nil {
-		return nil, s.deleteResourceErr
+		return s.deleteResourceErr
 	}
 	return s.fakeSessionService.DeleteResource(ctx, ws, sessionID, resourceID)
 }

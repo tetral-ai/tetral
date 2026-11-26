@@ -166,17 +166,13 @@ func resolvePublicResource(r *http.Request, ws workspace.ID, sessions *SessionHa
 		}
 		// Session-family mutations resolve only the canonical identity; the
 		// handler's business transaction rechecks eligibility and builds any
-		// response. Deletion keeps its own lookups so repeated Session delete
-		// and an in-progress resource delete reach their mutator.
+		// response. Session deletion keeps its own lookup so a repeated delete
+		// reaches its mutator.
 		if threadID := chi.URLParam(r, "thread_id"); threadID != "" {
 			resolved, err := sessions.service.LookupThread(ctx, ws, id, threadID)
 			return resourceReference(ws, "thread", resolved, err)
 		}
 		if resourceID := chi.URLParam(r, "resource_id"); resourceID != "" {
-			if r.Method == http.MethodDelete {
-				resolved, err := sessions.service.LookupResourceDeletion(ctx, ws, id, resourceID)
-				return resourceReference(ws, "session_resource", resolved, err)
-			}
 			resolved, err := sessions.service.LookupResource(ctx, ws, id, resourceID)
 			return resourceReference(ws, "session_resource", resolved, err)
 		}

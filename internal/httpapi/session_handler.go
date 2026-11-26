@@ -27,7 +27,6 @@ type sessionService interface {
 	LookupThread(context.Context, workspace.ID, string, string) (string, error)
 	LookupResource(context.Context, workspace.ID, string, string) (string, error)
 	LookupSessionDeletion(context.Context, workspace.ID, string) (string, error)
-	LookupResourceDeletion(context.Context, workspace.ID, string, string) (string, error)
 	Create(rctx context.Context, ws workspace.ID, request session.CreateRequest) (*session.Response, error)
 	Get(rctx context.Context, ws workspace.ID, sessionID string) (*session.Response, error)
 	List(rctx context.Context, ws workspace.ID, options session.ListOptions) (*session.ListResult, error)
@@ -37,11 +36,11 @@ type sessionService interface {
 	Update(rctx context.Context, ws workspace.ID, sessionID string, request session.UpdateRequest) (*session.Response, error)
 	Archive(rctx context.Context, ws workspace.ID, sessionID string) (*session.Response, error)
 	Delete(rctx context.Context, ws workspace.ID, sessionID string) (*session.DeleteResponse, error)
-	AddResource(rctx context.Context, ws workspace.ID, sessionID string, request session.ResourceRequest) (*session.ResourceResponse, error)
+	AddResource(rctx context.Context, ws workspace.ID, sessionID string, request session.ResourceRequest) error
 	ListResources(rctx context.Context, ws workspace.ID, sessionID string, options session.ResourceListOptions) (*session.ResourceListResult, error)
 	GetResource(rctx context.Context, ws workspace.ID, sessionID string, resourceID string) (*session.ResourceResponse, error)
 	UpdateResource(rctx context.Context, ws workspace.ID, sessionID string, resourceID string, token string) (*session.ResourceResponse, error)
-	DeleteResource(rctx context.Context, ws workspace.ID, sessionID string, resourceID string) (*session.ResourceDeleteResponse, error)
+	DeleteResource(rctx context.Context, ws workspace.ID, sessionID string, resourceID string) error
 	AddComputer(rctx context.Context, ws workspace.ID, sessionID string, request session.ComputerRequest, idempotency session.Idempotency) (*computer.Object, error)
 	GetComputer(rctx context.Context, ws workspace.ID, sessionID string, computerID string) (*computer.Object, error)
 	RemoveComputer(rctx context.Context, ws workspace.ID, sessionID string, computerID string) (*computer.Object, error)
@@ -651,12 +650,7 @@ func (h *SessionHandler) addResource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	response, err := h.service.AddResource(r.Context(), ws, chi.URLParam(r, "session_id"), httpRequest.toServiceRequest())
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	WriteJSON(w, r, http.StatusOK, response)
+	writeError(w, r, h.service.AddResource(r.Context(), ws, chi.URLParam(r, "session_id"), httpRequest.toServiceRequest()))
 }
 
 func (h *SessionHandler) updateResource(w http.ResponseWriter, r *http.Request) {
@@ -753,12 +747,7 @@ func (h *SessionHandler) deleteResource(w http.ResponseWriter, r *http.Request) 
 		writeError(w, r, err)
 		return
 	}
-	response, err := h.service.DeleteResource(r.Context(), ws, chi.URLParam(r, "session_id"), chi.URLParam(r, "resource_id"))
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	WriteJSON(w, r, http.StatusOK, response)
+	writeError(w, r, h.service.DeleteResource(r.Context(), ws, chi.URLParam(r, "session_id"), chi.URLParam(r, "resource_id")))
 }
 
 func (r resourceHTTPRequest) toServiceRequest() session.ResourceRequest {

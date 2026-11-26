@@ -76,7 +76,6 @@ func (r *PostgreSQLRepositoryTokenResolver) ResolveRepositoryToken(ctx context.C
 			    ) = $3
 			    AND sr.type = 'github_repository'
 			    AND sr.detached_at IS NULL
-			    AND sr.delete_requested_at IS NULL
 			    AND s.lifecycle_state <> 'deleted'
 			  ORDER BY gr.resource_id
 			  LIMIT 2`,

@@ -21,7 +21,7 @@ import postgresqlContractJSON from "../../../../../database/postgresql.json";
 
 /** Pins the checksum expected for PostgreSQL schema migration version one. */
 export const PostgreSQLSchemaVersionOneChecksum =
-	"6b485575abef0c5bfbaf30cb289d9f6844a638a92ff8371e075bf4668cdf93c3";
+	"a44abf9c4e1ee010fb8d901ede8d0a8ee7e76dd0e1f5e884be45486ce97acb25";
 
 const PostgreSQLSchemaRegistry = [
 	PostgreSQLSchemaVersionOneChecksum,

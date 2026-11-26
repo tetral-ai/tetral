@@ -201,15 +201,14 @@ type Thread struct {
 }
 
 type Resource struct {
-	ID                string
-	SessionID         string
-	WorkspaceID       workspace.ID
-	StorageSequence   int64
-	Type              ResourceType
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	DeleteRequestedAt *time.Time
-	DetachedAt        *time.Time
+	ID              string
+	SessionID       string
+	WorkspaceID     workspace.ID
+	StorageSequence int64
+	Type            ResourceType
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DetachedAt      *time.Time
 
 	GitHubRepository *GitHubRepositoryResource
 }

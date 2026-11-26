@@ -590,11 +590,11 @@ func (s *Service) Delete(ctx context.Context, ws workspace.ID, sessionID string)
 	return &DeleteResponse{ID: sessionID, Type: "session_deleted"}, nil
 }
 
-func (s *Service) AddResource(ctx context.Context, ws workspace.ID, sessionID string, request ResourceRequest) (*ResourceResponse, error) {
+func (s *Service) AddResource(ctx context.Context, ws workspace.ID, sessionID string, request ResourceRequest) error {
 	if request.Type == string(ResourceTypeGitHubRepository) {
-		return nil, &ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
+		return &ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
 	}
-	return nil, &ValidationError{Message: "invalid session resource type"}
+	return &ValidationError{Message: "invalid session resource type"}
 }
 
 func (s *Service) ListResources(ctx context.Context, ws workspace.ID, sessionID string, options ResourceListOptions) (*ResourceListResult, error) {
@@ -624,32 +624,20 @@ func (s *Service) GetResource(ctx context.Context, ws workspace.ID, sessionID st
 	return resourceResponse(resource), nil
 }
 
-func (s *Service) DeleteResource(ctx context.Context, ws workspace.ID, sessionID string, resourceID string) (*ResourceDeleteResponse, error) {
-	var response *ResourceDeleteResponse
-	err := s.store.WithRuntimeMutationTx(ctx, ws, sessionID, func(tx Transaction) error {
-		var mutationErr error
-		response, mutationErr = s.deleteResourceLocked(ctx, tx, ws, sessionID, resourceID)
-		return mutationErr
+func (s *Service) DeleteResource(ctx context.Context, ws workspace.ID, sessionID string, resourceID string) error {
+	return s.store.WithRuntimeMutationTx(ctx, ws, sessionID, func(tx Transaction) error {
+		if _, err := s.lockMutableSession(ctx, tx, sessionID); err != nil {
+			return err
+		}
+		current, err := tx.GetResource(ctx, sessionID, resourceID)
+		if err != nil {
+			return err
+		}
+		if current.Type == ResourceTypeGitHubRepository {
+			return &ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
+		}
+		return &ValidationError{Message: "invalid session resource type"}
 	})
-	return response, err
-}
-
-func (s *Service) deleteResourceLocked(ctx context.Context, tx Transaction, ws workspace.ID, sessionID string, resourceID string) (*ResourceDeleteResponse, error) {
-	now := s.clock().UTC()
-	if _, err := s.lockMutableSession(ctx, tx, sessionID); err != nil {
-		return nil, err
-	}
-	// A resource the read cannot find gets RequestResourceDelete's own answer.
-	if current, err := tx.GetResource(ctx, sessionID, resourceID); err == nil && current.Type == ResourceTypeGitHubRepository {
-		return nil, &ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
-	}
-	if _, err := tx.RequestResourceDelete(ctx, sessionID, resourceID, now); err != nil {
-		return nil, err
-	}
-	if err := tx.RecordSessionResourceMutation(ctx, sessionID, now); err != nil {
-		return nil, err
-	}
-	return &ResourceDeleteResponse{ID: resourceID, Type: "session_resource_deleted"}, nil
 }
 
 func (s *Service) lockMutableSession(ctx context.Context, tx Transaction, sessionID string) (*Session, error) {
@@ -950,9 +938,7 @@ func (s *Service) LookupThread(ctx context.Context, ws workspace.ID, sessionID, 
 	return s.store.LookupThread(ctx, ws, sessionID, threadID)
 }
 
-// LookupResource admits an attached Resource of the named nondeleted Session
-// whose deletion has not been requested. Deletion resolves through
-// LookupResourceDeletion.
+// LookupResource admits an attached Resource of the named nondeleted Session.
 func (s *Service) LookupResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
 	return s.store.LookupResource(ctx, ws, sessionID, resourceID)
 }
@@ -962,10 +948,4 @@ func (s *Service) LookupResource(ctx context.Context, ws workspace.ID, sessionID
 // Delete owns lifecycle eligibility and rechecks the row in its transaction.
 func (s *Service) LookupSessionDeletion(ctx context.Context, ws workspace.ID, sessionID string) (string, error) {
 	return s.store.LookupSessionDeletion(ctx, ws, sessionID)
-}
-
-// LookupResourceDeletion preserves delete-requested resource visibility for
-// repeated deletion while proving its actual session/workspace relationship.
-func (s *Service) LookupResourceDeletion(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
-	return s.store.LookupResourceDeletion(ctx, ws, sessionID, resourceID)
 }

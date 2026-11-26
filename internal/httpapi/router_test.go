@@ -108,7 +108,15 @@ func (fakeSessionService) Delete(context.Context, workspace.ID, string) (*sessio
 	return &session.DeleteResponse{ID: "sesn_router", Type: "session_deleted"}, nil
 }
 
-func (fakeSessionService) AddResource(context.Context, workspace.ID, string, session.ResourceRequest) (*session.ResourceResponse, error) {
+func (fakeSessionService) AddResource(context.Context, workspace.ID, string, session.ResourceRequest) error {
+	return &session.ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
+}
+
+func (fakeSessionService) ListResources(context.Context, workspace.ID, string, session.ResourceListOptions) (*session.ResourceListResult, error) {
+	return &session.ResourceListResult{Data: []*session.ResourceResponse{}}, nil
+}
+
+func (fakeSessionService) GetResource(context.Context, workspace.ID, string, string) (*session.ResourceResponse, error) {
 	now := time.Now().UTC()
 	return &session.ResourceResponse{
 		ID:        "sesrsc_router",
@@ -119,20 +127,12 @@ func (fakeSessionService) AddResource(context.Context, workspace.ID, string, ses
 	}, nil
 }
 
-func (fakeSessionService) ListResources(context.Context, workspace.ID, string, session.ResourceListOptions) (*session.ResourceListResult, error) {
-	return &session.ResourceListResult{Data: []*session.ResourceResponse{}}, nil
-}
-
-func (fakeSessionService) GetResource(context.Context, workspace.ID, string, string) (*session.ResourceResponse, error) {
-	return fakeSessionService{}.AddResource(context.Background(), workspace.DefaultID, "sesn_router", session.ResourceRequest{})
-}
-
 func (fakeSessionService) UpdateResource(context.Context, workspace.ID, string, string, string) (*session.ResourceResponse, error) {
 	return &session.ResourceResponse{ID: "sesrsc_router", Type: string(session.ResourceTypeGitHubRepository)}, nil
 }
 
-func (fakeSessionService) DeleteResource(context.Context, workspace.ID, string, string) (*session.ResourceDeleteResponse, error) {
-	return &session.ResourceDeleteResponse{ID: "sesrsc_router", Type: "session_resource_deleted"}, nil
+func (fakeSessionService) DeleteResource(context.Context, workspace.ID, string, string) error {
+	return &session.ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
 }
 
 func (fakeSessionService) AddComputer(context.Context, workspace.ID, string, session.ComputerRequest, session.Idempotency) (*computer.Object, error) {
@@ -520,8 +520,5 @@ func (fakeSessionService) LookupResource(_ context.Context, _ workspace.ID, _ st
 	return id, nil
 }
 func (fakeSessionService) LookupSessionDeletion(_ context.Context, _ workspace.ID, id string) (string, error) {
-	return id, nil
-}
-func (fakeSessionService) LookupResourceDeletion(_ context.Context, _ workspace.ID, _ string, id string) (string, error) {
 	return id, nil
 }

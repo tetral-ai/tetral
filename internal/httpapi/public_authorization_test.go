@@ -247,10 +247,6 @@ func (s *sessionGateOwner) LookupSessionDeletion(_ context.Context, ws workspace
 	return s.lookup("LookupSessionDeletion", ws, sessionID)
 }
 
-func (s *sessionGateOwner) LookupResourceDeletion(_ context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
-	return s.lookup("LookupResourceDeletion", ws, sessionID, resourceID)
-}
-
 func (s *sessionGateOwner) Create(ctx context.Context, ws workspace.ID, request session.CreateRequest) (*session.Response, error) {
 	s.record("Create", ws)
 	return s.fakeSessionService.Create(ctx, ws, request)
@@ -296,7 +292,7 @@ func (s *sessionGateOwner) Delete(ctx context.Context, ws workspace.ID, sessionI
 	return s.fakeSessionService.Delete(ctx, ws, sessionID)
 }
 
-func (s *sessionGateOwner) AddResource(ctx context.Context, ws workspace.ID, sessionID string, request session.ResourceRequest) (*session.ResourceResponse, error) {
+func (s *sessionGateOwner) AddResource(ctx context.Context, ws workspace.ID, sessionID string, request session.ResourceRequest) error {
 	s.record("AddResource", ws, sessionID)
 	return s.fakeSessionService.AddResource(ctx, ws, sessionID, request)
 }
@@ -316,7 +312,7 @@ func (s *sessionGateOwner) UpdateResource(ctx context.Context, ws workspace.ID, 
 	return s.fakeSessionService.UpdateResource(ctx, ws, sessionID, resourceID, token)
 }
 
-func (s *sessionGateOwner) DeleteResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (*session.ResourceDeleteResponse, error) {
+func (s *sessionGateOwner) DeleteResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) error {
 	s.record("DeleteResource", ws, sessionID, resourceID)
 	return s.fakeSessionService.DeleteResource(ctx, ws, sessionID, resourceID)
 }
@@ -385,11 +381,11 @@ func TestPublicAuthorizationSessionRoutesResolveIdentityOnly(t *testing.T) {
 		{"retrieve thread", http.MethodGet, threadPath, "", router, "", call("GetThread", threadIDs...), http.StatusOK},
 		{"list thread events", http.MethodGet, threadPath + "/events", "", router, "", call("ListThreadEvents", threadIDs...), http.StatusOK},
 		{"archive thread", http.MethodPost, threadPath + "/archive", "", router, call("LookupThread", threadIDs...), call("ArchiveThread", threadIDs...), http.StatusOK},
-		{"add resource", http.MethodPost, sessionPath + "/resources", `{"type":"github_repository"}`, router, call("LookupSession", sessionOnly...), call("AddResource", sessionOnly...), http.StatusOK},
+		{"add resource", http.MethodPost, sessionPath + "/resources", `{"type":"github_repository"}`, router, call("LookupSession", sessionOnly...), call("AddResource", sessionOnly...), http.StatusBadRequest},
 		{"list resources", http.MethodGet, sessionPath + "/resources", "", router, "", call("ListResources", sessionOnly...), http.StatusOK},
 		{"retrieve resource", http.MethodGet, resourcePath, "", router, "", call("GetResource", resourceIDs...), http.StatusOK},
 		{"update resource", http.MethodPost, resourcePath, `{"authorization_token":"gate_token"}`, router, call("LookupResource", resourceIDs...), call("UpdateResource", resourceIDs...), http.StatusOK},
-		{"delete resource", http.MethodDelete, resourcePath, "", router, call("LookupResourceDeletion", resourceIDs...), call("DeleteResource", resourceIDs...), http.StatusOK},
+		{"delete resource", http.MethodDelete, resourcePath, "", router, call("LookupResource", resourceIDs...), call("DeleteResource", resourceIDs...), http.StatusBadRequest},
 	}
 	serve := func(t *testing.T, route http.Handler, method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()

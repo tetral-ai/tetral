@@ -680,26 +680,6 @@ func (t *postgresqlTransaction) RequireSessionUsableForMutation(ctx context.Cont
 	return t.rejectRuntimeConfigUpdateRaces(ctx, sessionID)
 }
 
-func (t *postgresqlTransaction) RecordSessionResourceMutation(ctx context.Context, sessionID string, now time.Time) error {
-	if sessionID == "" {
-		return &ValidationError{Message: "session_id is required"}
-	}
-	if now.IsZero() {
-		now = storage.Now()
-	}
-	now = now.UTC()
-	if err := t.requireIdleRuntimeStatusForResourceMutation(ctx, sessionID); err != nil {
-		return err
-	}
-	_, err := t.tx.Exec(ctx,
-		`UPDATE sessions
-		    SET updated_at = $3
-		  WHERE workspace_id = $1 AND id = $2`,
-		string(t.workspaceID), sessionID, now,
-	)
-	return err
-}
-
 func (t *postgresqlTransaction) rawDBTx() (*dbconnect.Tx, error) {
 	adapter, ok := t.tx.(postgresqlTxAdapter)
 	if !ok || adapter.tx == nil {
@@ -1707,8 +1687,7 @@ func (t *postgresqlTransaction) UpdateGitHubRepositoryToken(ctx context.Context,
 		    AND sr.session_id = gr.session_id
 		    AND sr.resource_id = gr.resource_id
 		    AND sr.type = 'github_repository'
-		    AND sr.detached_at IS NULL
-		    AND sr.delete_requested_at IS NULL`,
+		    AND sr.detached_at IS NULL`,
 		encryptedToken,
 		string(t.workspaceID),
 		sessionID,
@@ -1756,7 +1735,6 @@ func (t *postgresqlTransaction) ListResources(ctx context.Context, sessionID str
 		  WHERE sr.workspace_id = $1
 		    AND sr.session_id = $2
 		    AND sr.detached_at IS NULL
-		    AND sr.delete_requested_at IS NULL
 		    AND ($3::bigint = 0 OR (sr.storage_sequence, sr.resource_id) > ($3::bigint, $4))
 		  ORDER BY sr.storage_sequence ASC, sr.resource_id ASC
 		  LIMIT $5`,
@@ -1828,7 +1806,6 @@ func (t *postgresqlTransaction) GetResource(ctx context.Context, sessionID strin
 		    AND sr.session_id = $2
 		    AND sr.resource_id = $3
 		    AND sr.detached_at IS NULL
-		    AND sr.delete_requested_at IS NULL
 		    AND EXISTS (
 			SELECT 1 FROM sessions s
 			 WHERE s.workspace_id = sr.workspace_id
@@ -1838,49 +1815,6 @@ func (t *postgresqlTransaction) GetResource(ctx context.Context, sessionID strin
 		string(t.workspaceID), sessionID, resourceID,
 	)
 	return scanResourceRow(row, t.workspaceID)
-}
-
-func (t *postgresqlTransaction) RequestResourceDelete(ctx context.Context, sessionID string, resourceID string, requestedAt time.Time) (*Resource, error) {
-	if err := t.requireIdleRuntimeStatusForResourceMutation(ctx, sessionID); err != nil {
-		return nil, err
-	}
-	row := t.tx.QueryRowScanner(ctx,
-		resourceSelectSQL+`
-		  WHERE sr.workspace_id = $1
-		    AND sr.session_id = $2
-		    AND sr.resource_id = $3
-		    AND sr.detached_at IS NULL`,
-		string(t.workspaceID), sessionID, resourceID,
-	)
-	resource, err := scanResourceRow(row, t.workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	if resource.DeleteRequestedAt != nil {
-		return nil, &ConflictError{Message: "session resource deletion is already in progress", InvalidRequest: true}
-	}
-	if requestedAt.IsZero() {
-		requestedAt = storage.Now()
-	}
-	result, err := t.tx.Exec(ctx,
-		`UPDATE session_resources
-		    SET detached_at = COALESCE(detached_at, $1),
-		        updated_at = $1
-		  WHERE workspace_id = $2
-		    AND session_id = $3
-		    AND resource_id = $4
-		    AND detached_at IS NULL`,
-		requestedAt, string(t.workspaceID), sessionID, resourceID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return nil, &NotFoundError{Message: "session resource not found"}
-	}
-	resource.DetachedAt = &requestedAt
-	resource.UpdatedAt = requestedAt
-	return resource, nil
 }
 
 func (t *postgresqlTransaction) DetachResource(ctx context.Context, sessionID string, resourceID string, detachedAt time.Time) (*Resource, error) {
@@ -2041,7 +1975,7 @@ func rejectUnusableSession(usable sessionUsability) error {
 func (t *postgresqlTransaction) loadActiveResources(ctx context.Context, sessionID string) ([]*Resource, error) {
 	rows, err := t.tx.QueryRows(ctx,
 		resourceSelectSQL+`
-		  WHERE sr.workspace_id = $1 AND sr.session_id = $2 AND sr.detached_at IS NULL AND sr.delete_requested_at IS NULL
+		  WHERE sr.workspace_id = $1 AND sr.session_id = $2 AND sr.detached_at IS NULL
 		  ORDER BY sr.storage_sequence ASC, sr.resource_id ASC`,
 		string(t.workspaceID), sessionID,
 	)
@@ -2072,7 +2006,7 @@ func sessionSelectSQL(alias string) string {
 }
 
 const resourceSelectSQL = `SELECT
-	sr.session_id, sr.resource_id, sr.type, sr.created_at, sr.updated_at, sr.detached_at, sr.delete_requested_at, sr.storage_sequence,
+	sr.session_id, sr.resource_id, sr.type, sr.created_at, sr.updated_at, sr.detached_at, sr.storage_sequence,
 	sgr.url, sgr.path, sgr.checkout_type, sgr.checkout_ref, sgr.git_identity_name, sgr.git_identity_email
 	FROM session_resources sr
 	LEFT JOIN session_github_repository_resources sgr
@@ -2414,7 +2348,6 @@ func scanResource(scanner interface{ Scan(dest ...any) error }, ws workspace.ID)
 		createdAt     time.Time
 		updatedAt     time.Time
 		detachedAt    sql.NullTime
-		deleteAt      sql.NullTime
 		sequence      int64
 		githubURL     nullableString
 		githubMount   nullableString
@@ -2424,7 +2357,7 @@ func scanResource(scanner interface{ Scan(dest ...any) error }, ws workspace.ID)
 		identityEmail nullableString
 	)
 	err := scanner.Scan(
-		&sessionID, &resourceID, &typeValue, &createdAt, &updatedAt, &detachedAt, &deleteAt, &sequence,
+		&sessionID, &resourceID, &typeValue, &createdAt, &updatedAt, &detachedAt, &sequence,
 		&githubURL, &githubMount, &checkoutType, &checkoutRef, &identityName, &identityEmail,
 	)
 	if dbconnect.IsNoRows(err) {
@@ -2440,21 +2373,15 @@ func scanResource(scanner interface{ Scan(dest ...any) error }, ws workspace.ID)
 		parsed := detachedAt.Time.UTC()
 		detached = &parsed
 	}
-	var deleteRequested *time.Time
-	if deleteAt.Valid {
-		parsed := deleteAt.Time.UTC()
-		deleteRequested = &parsed
-	}
 	resource := &Resource{
-		ID:                resourceID,
-		SessionID:         sessionID,
-		WorkspaceID:       ws,
-		StorageSequence:   sequence,
-		Type:              ResourceType(typeValue),
-		CreatedAt:         created,
-		UpdatedAt:         updated,
-		DetachedAt:        detached,
-		DeleteRequestedAt: deleteRequested,
+		ID:              resourceID,
+		SessionID:       sessionID,
+		WorkspaceID:     ws,
+		StorageSequence: sequence,
+		Type:            ResourceType(typeValue),
+		CreatedAt:       created,
+		UpdatedAt:       updated,
+		DetachedAt:      detached,
 	}
 	switch resource.Type {
 	case ResourceTypeGitHubRepository:
@@ -2631,7 +2558,7 @@ func (s *PostgreSQLSessionStore) LookupThread(ctx context.Context, ws workspace.
 }
 
 // LookupResource applies GetResource's visibility relation without assembling
-// the resource. Unlike LookupResourceDeletion it rejects a pending delete.
+// the resource.
 func (s *PostgreSQLSessionStore) LookupResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
 	var resolved string
 	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup_resource", func(tx *dbconnect.Tx) error {
@@ -2642,7 +2569,6 @@ func (s *PostgreSQLSessionStore) LookupResource(ctx context.Context, ws workspac
 			    AND sr.session_id = $2
 			    AND sr.resource_id = $3
 			    AND sr.detached_at IS NULL
-			    AND sr.delete_requested_at IS NULL
 			    AND EXISTS (
 			      SELECT 1
 			        FROM sessions s
@@ -2666,22 +2592,6 @@ func (s *PostgreSQLSessionStore) LookupSessionDeletion(ctx context.Context, ws w
 		err := tx.QueryRow(ctx, `SELECT id FROM sessions WHERE workspace_id=$1 AND id=$2`, string(ws), sessionID).Scan(&resolved)
 		if err == sql.ErrNoRows {
 			return &NotFoundError{Message: "session not found"}
-		}
-		return err
-	})
-	return resolved, err
-}
-
-func (s *PostgreSQLSessionStore) LookupResourceDeletion(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
-	var resolved string
-	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup_resource_deletion", func(tx *dbconnect.Tx) error {
-		// Match RequestResourceDelete's retained row relation, including a pending
-		// delete; detached resources remain unavailable.
-		err := tx.QueryRow(ctx, `SELECT sr.resource_id FROM session_resources sr
-   WHERE sr.workspace_id=$1 AND sr.session_id=$2 AND sr.resource_id=$3 AND sr.detached_at IS NULL
-   AND EXISTS (SELECT 1 FROM sessions s WHERE s.workspace_id=sr.workspace_id AND s.id=sr.session_id AND s.lifecycle_state<>'deleted')`, string(ws), sessionID, resourceID).Scan(&resolved)
-		if err == sql.ErrNoRows {
-			return &NotFoundError{Message: "session resource not found"}
 		}
 		return err
 	})

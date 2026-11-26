@@ -274,7 +274,8 @@ computers. A release publishes three images: `tetral`, `gateway` and
 `session_output_captures`, `sandbox_output_capture_operations`,
 `sandbox_output_capture_blobs`, `session_resource_prefix_gc`,
 `environment_artifacts` and `session_git_tickets`, nor the columns
-`sessions.environment_id` and `sessions.sandbox_resource_revision`. A Session's
+`sessions.environment_id`, `sessions.sandbox_resource_revision` and
+`session_resources.delete_requested_at`. A Session's
 Environment is the one its first cloud computer names. An Environment stores
 its packages and networking without any image build, and deleting an
 Environment that any computer names answers `400` with "environment has

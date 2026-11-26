@@ -93,11 +93,6 @@ type DeleteResponse struct {
 	Type string `json:"type"`
 }
 
-type ResourceDeleteResponse struct {
-	ID   string `json:"id"`
-	Type string `json:"type"`
-}
-
 type ListResult struct {
 	Data     []*Response `json:"data"`
 	NextPage *string     `json:"next_page"`

@@ -14,7 +14,6 @@ type Store interface {
 	LookupThread(context.Context, workspace.ID, string, string) (string, error)
 	LookupResource(context.Context, workspace.ID, string, string) (string, error)
 	LookupSessionDeletion(context.Context, workspace.ID, string) (string, error)
-	LookupResourceDeletion(context.Context, workspace.ID, string, string) (string, error)
 	WithWorkspaceTx(ctx context.Context, ws workspace.ID, fn func(Transaction) error) error
 	WithWorkspaceTxAndCleanup(ctx context.Context, ws workspace.ID, fn func(Transaction) error, onCommitFailure func()) error
 	WithRuntimeMutationTx(ctx context.Context, ws workspace.ID, sessionID string, fn func(Transaction) error) error
@@ -39,7 +38,6 @@ type Transaction interface {
 	LockSessionForDelete(ctx context.Context, sessionID string) (*Session, error)
 	ListSessions(ctx context.Context, options ListOptions) ([]*Session, bool, error)
 	RequireSessionUsableForMutation(ctx context.Context, sessionID string) error
-	RecordSessionResourceMutation(ctx context.Context, sessionID string, now time.Time) error
 	UpdateSession(ctx context.Context, sessionID string, update UpdateSession) (*Session, error)
 	GetProviderCredentialForAdmission(ctx context.Context, credentialID string, boundVaultIDs []string) (*ProviderCredentialForAdmission, error)
 	UpsertSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error
@@ -50,7 +48,6 @@ type Transaction interface {
 	ListResources(ctx context.Context, sessionID string, options ResourceListOptions) ([]*Resource, bool, error)
 	GetResource(ctx context.Context, sessionID string, resourceID string) (*Resource, error)
 	UpdateGitHubRepositoryToken(ctx context.Context, sessionID string, resourceID string, encryptedToken []byte, updatedAt time.Time) (*Resource, error)
-	RequestResourceDelete(ctx context.Context, sessionID string, resourceID string, requestedAt time.Time) (*Resource, error)
 	DetachResource(ctx context.Context, sessionID string, resourceID string, detachedAt time.Time) (*Resource, error)
 	ReattachResource(ctx context.Context, sessionID string, resourceID string, updatedAt time.Time) (*Resource, error)
 

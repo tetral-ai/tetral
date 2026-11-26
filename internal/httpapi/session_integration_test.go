@@ -319,6 +319,21 @@ func TestSessionIntegrationArchivedSessionRejectsResourceMutations(t *testing.T)
 			wantStatus:    http.StatusConflict,
 			wantErrorType: "invalid_request_error",
 		},
+		{
+			name:          "add resource",
+			method:        http.MethodPost,
+			path:          "/v1/sessions/" + created.ID + "/resources?beta=true",
+			body:          `{"type":"github_repository"}`,
+			wantStatus:    http.StatusBadRequest,
+			wantErrorType: "invalid_request_error",
+		},
+		{
+			name:          "delete github resource",
+			method:        http.MethodDelete,
+			path:          "/v1/sessions/" + created.ID + "/resources/" + githubResourceID + "?beta=true",
+			wantStatus:    http.StatusConflict,
+			wantErrorType: "invalid_request_error",
+		},
 	}
 	for _, mutation := range mutations {
 		t.Run(mutation.name, func(t *testing.T) {
@@ -703,15 +718,10 @@ func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 	if lifecycle != "active" {
 		t.Fatalf("denied delete lifecycle=%s", lifecycle)
 	}
-	// A deletion in progress is hidden from ordinary reads but must still reach
-	// the original mutator's 409 contract.
-	if _, err := env.admin.ExecContext(t.Context(), `UPDATE session_resources SET delete_requested_at=now() WHERE resource_id=$1`, resource.ID); err != nil {
-		t.Fatal(err)
-	}
-	assertHTTPStatus(t, signedPublicCall(t, router, signer, full, http.MethodGet, resourcePath, ""), http.StatusNotFound)
 	response := signedPublicCall(t, router, signer, full, http.MethodDelete, resourcePath, "")
-	assertHTTPStatus(t, response, http.StatusConflict)
+	assertHTTPStatus(t, response, http.StatusBadRequest)
 	assertErrorType(t, response, "invalid_request_error")
+	assertHTTPStatus(t, signedPublicCall(t, router, signer, full, http.MethodGet, resourcePath, ""), http.StatusOK)
 	assertHTTPStatus(t, signedPublicCall(t, router, signer, full, http.MethodDelete, sessionPath, ""), http.StatusOK)
 	eventsAfterDelete := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_events WHERE workspace_id=$1`, workspace.DefaultID)
 	jobsAfterDelete := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id=$1`, workspace.DefaultID)
@@ -734,24 +744,17 @@ func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 // Through the registered routes and the real Session owner on the API workload
 // role, identity-only lookups keep each mutation's lifecycle result: a public
 // Thread and an archived Session can be archived again, an archived Session
-// still reaches its business conflict, hidden or misparented Threads and a
-// pending resource deletion are absent for update but not for DELETE, another
-// workspace cannot resolve the Session, and a deleted Session is absent where
-// its business transaction would report a lifecycle conflict.
+// still reaches its business conflict, hidden or misparented Threads are
+// absent, another workspace cannot resolve the Session, and a deleted Session
+// is absent where its business transaction would report a lifecycle conflict.
 func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T) {
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	env := newSessionIntegrationEnvOn(t, storagetest.OpenWorkloadDB(t, admin, "api").DB, admin)
-	created := env.createSession(t, `{
-		"agent":{"type":"agent","id":"agent_http_session","version":2},
-		"environment_id":"env_http_session",
-		"vault_ids":[],
-		"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral.git","authorization_token":"github_token_lookup","checkout":{"type":"branch","name":"main"}}]
-	}`)
+	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"environment_id":"env_http_session","vault_ids":[]}`)
 	sibling := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
-	githubResource := findSessionIntegrationResource(t, created.Resources, string(session.ResourceTypeGitHubRepository))
 	mainThreads := map[string]string{}
 	for _, sessionID := range []string{created.ID, sibling.ID} {
 		var mainThreadID string
@@ -777,7 +780,6 @@ func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T
 	}
 	sessionPath := "/v1/sessions/" + created.ID + "?beta=true"
 	archivePath := "/v1/sessions/" + created.ID + "/archive?beta=true"
-	resourcePath := "/v1/sessions/" + created.ID + "/resources/" + githubResource.ID + "?beta=true"
 
 	assertHTTPStatus(t, env.request(http.MethodPost, threadArchive(created.ID, "thr_lookup_child"), ""), http.StatusOK)
 	assertHTTPStatus(t, env.request(http.MethodPost, threadArchive(created.ID, "thr_lookup_child"), ""), http.StatusOK)
@@ -789,14 +791,6 @@ func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T
 	} {
 		assertHTTPStatus(t, env.request(http.MethodPost, path, ""), http.StatusNotFound)
 	}
-
-	if _, err := admin.ExecContext(t.Context(), `UPDATE session_resources SET delete_requested_at = now() WHERE resource_id = $1`, githubResource.ID); err != nil {
-		t.Fatal(err)
-	}
-	assertHTTPStatus(t, env.request(http.MethodPost, resourcePath, `{"authorization_token":"github_token_lookup_rotated"}`), http.StatusNotFound)
-	pendingDelete := env.request(http.MethodDelete, resourcePath, "")
-	assertHTTPStatus(t, pendingDelete, http.StatusConflict)
-	assertErrorType(t, pendingDelete, "invalid_request_error")
 
 	assertHTTPStatus(t, env.request(http.MethodPost, archivePath, ""), http.StatusOK)
 	assertHTTPStatus(t, env.request(http.MethodPost, archivePath, ""), http.StatusOK)
