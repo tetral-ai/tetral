@@ -1,31 +1,3 @@
-// Package session pins each session's tetral_agent_toolset family and enforces it
-// across the session lifecycle; this file (service.go) holds that admission logic.
-//
-// OWNS:
-//   - The family lock: a session's tetral_agent_toolset family, fixed at create from
-//     the agent version and unchangeable by any later tools update.
-//
-// STATE MACHINE (the toolset family across one session):
-//
-//	create   Create resolves the agent version and requires its effective config to
-//	         carry exactly one tetral_agent_toolset (agent.TetralToolsetFamily); the
-//	         resolved Tools become the session's installed_tools_json, pinning the
-//	         family. Zero or duplicate tetral_agent_toolset -> 400.
-//	update   resolveRuntimeAgentConfigPatch treats a tools patch as a full replace but
-//	         requires the replacement to keep exactly one tetral_agent_toolset of the
-//	         pinned family (mismatch -> 400); mcp_toolset entries in the same array
-//	         replace freely.
-//
-// INVARIANTS:
-//   - Cardinality (exactly one tetral_agent_toolset; zero or duplicate rejected) is
-//     enforced by package internal/agent (TetralToolsetFamily,
-//     ValidateAndCanonicalizeConfig); this package adds the cross-update family lock
-//     that the agent layer alone does not express.
-//   - The pinned family never changes for the life of the session.
-//
-// UPDATE-WITH:
-//   - internal/agent (TetralToolsetFamily, ValidateAndCanonicalizeConfig).
-//   - service.go (Create, resolveRuntimeAgentConfigPatch).
 package session
 
 import (
@@ -98,9 +70,6 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 	if err := validateDriveBindings(request.Drives); err != nil {
 		return nil, err
 	}
-	// A committed creation keeps its identity when creation-only dependencies
-	// later change. The creation transaction still checks again to arbitrate
-	// concurrent requests that both observe no record here.
 	if request.Idempotency != nil {
 		var replayedID string
 		if err := s.idempotentTx(ctx, ws, "", func(tx Transaction) error {
@@ -194,8 +163,6 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 				return err
 			}
 		}
-		// The drive bindings are stored first, so a preparation issued for a
-		// new computer carries them.
 		if err := tx.CreateDriveBindings(ctx, sessionID, request.Drives); err != nil {
 			return err
 		}
@@ -549,9 +516,6 @@ func stringSliceContains(values []string, target string) bool {
 	return false
 }
 
-// Archive archives an idle Session under its runtime mutation lock, so no
-// thread starts while it is checked, and detaches its computers in the same
-// transaction (computer.DetachAll), so the archived Session lists none.
 func (s *Service) Archive(ctx context.Context, ws workspace.ID, sessionID string) (*Response, error) {
 	var archived *Session
 	if err := s.store.WithRuntimeMutationTx(ctx, ws, sessionID, func(tx Transaction) error {
@@ -571,9 +535,6 @@ func (s *Service) Archive(ctx context.Context, ws workspace.ID, sessionID string
 	return s.assemble(ctx, ws, archived)
 }
 
-// Delete deletes a Session that is not running under its runtime mutation
-// lock and detaches its computers in the same transaction
-// (computer.DetachAll).
 func (s *Service) Delete(ctx context.Context, ws workspace.ID, sessionID string) (*DeleteResponse, error) {
 	err := s.store.WithRuntimeMutationTx(ctx, ws, sessionID, func(tx Transaction) error {
 		if _, err := tx.LockSessionForDelete(ctx, sessionID); err != nil {
@@ -706,8 +667,6 @@ func (s *Service) UpdateResource(ctx context.Context, ws workspace.ID, sessionID
 		if err != nil {
 			return err
 		}
-		// The proxy reads the current credential on each request. Rotation does
-		// not change mounted resources or require an idle Runtime.
 		return nil
 	})
 	if err != nil {
@@ -917,31 +876,18 @@ func cloneMetadata(metadata map[string]string) map[string]string {
 	return out
 }
 
-// LookupSession, LookupThread and LookupResource resolve only the canonical
-// identity a public mutation authorizes; they assemble no response and load no
-// usage, agent version or provider authentication. A lookup is not a lock: the
-// mutation rechecks eligibility in its own transaction.
-//
-// LookupSession admits every Session except a deleted one, so archived and
-// archiving Sessions keep their handler-owned archive and conflict results.
 func (s *Service) LookupSession(ctx context.Context, ws workspace.ID, sessionID string) (string, error) {
 	return s.store.LookupSession(ctx, ws, sessionID)
 }
 
-// LookupThread admits a public, non-reviewer Thread of the named nondeleted
-// Session, including an archived Thread, so repeated archive stays idempotent.
 func (s *Service) LookupThread(ctx context.Context, ws workspace.ID, sessionID, threadID string) (string, error) {
 	return s.store.LookupThread(ctx, ws, sessionID, threadID)
 }
 
-// LookupResource admits an attached Resource of the named nondeleted Session.
 func (s *Service) LookupResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
 	return s.store.LookupResource(ctx, ws, sessionID, resourceID)
 }
 
-// LookupSessionDeletion resolves a tenant-owned target without applying public
-// read visibility: an already deleted session still supports idempotent delete.
-// Delete owns lifecycle eligibility and rechecks the row in its transaction.
 func (s *Service) LookupSessionDeletion(ctx context.Context, ws workspace.ID, sessionID string) (string, error) {
 	return s.store.LookupSessionDeletion(ctx, ws, sessionID)
 }

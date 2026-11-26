@@ -2371,8 +2371,6 @@ type recordingSessionTx struct {
 	workspaceID workspace.ID
 }
 
-// The computer methods record computers on the stored Session; the entry
-// checks run against PostgreSQL in the HTTP tests.
 func (tx *recordingSessionTx) CheckComputerEntries(_ context.Context, _ string, entries []computer.Entry) ([]computer.Checked, error) {
 	checked := make([]computer.Checked, len(entries))
 	for i, entry := range entries {
@@ -2451,8 +2449,6 @@ func (tx *recordingSessionTx) DetachComputers(_ context.Context, sessionID strin
 	return nil
 }
 
-// The drive binding methods record bindings on the stored Session; the
-// drive checks and sends run against PostgreSQL in the integration tests.
 func (tx *recordingSessionTx) DriveBindings(_ context.Context, sessionID string) ([]DriveBinding, error) {
 	if sess, ok := tx.store.sessions[sessionID]; ok {
 		return append([]DriveBinding{}, sess.Drives...), nil

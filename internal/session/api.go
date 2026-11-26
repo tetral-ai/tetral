@@ -28,10 +28,6 @@ type AgentReference struct {
 	Version *int
 }
 
-// CreateRequest is a Session creation. Computers holds the computers entry
-// list when ComputersPresent; without it, EnvironmentID names the one cloud
-// computer. Drives are the Session's drive bindings. Idempotency is set when
-// the request carried an Idempotency-Key.
 type CreateRequest struct {
 	Agent            AgentReference
 	EnvironmentID    string
@@ -69,10 +65,6 @@ type GitHubCheckout struct {
 	SHA  string `json:"sha,omitempty"`
 }
 
-// GitIdentity is the repository-local Git commit identity declared on one
-// github_repository resource. It is configuration, not authentication
-// material: it supplies the default author and committer for ordinary
-// git commit operations inside that mount and is returned unredacted.
 type GitIdentity struct {
 	Name  string `json:"name"`
 	Email string `json:"email"`
@@ -217,8 +209,6 @@ type ThreadAgentResponse struct {
 	MCPServers   agent.RawArray         `json:"mcp_servers"`
 }
 
-// MarshalJSON writes the tools with their resolved defaults, as the
-// Session's own agent does.
 func (value ThreadAgentResponse) MarshalJSON() ([]byte, error) {
 	tools, err := agent.ProjectToolsetsForResponse(value.Tools)
 	if err != nil {

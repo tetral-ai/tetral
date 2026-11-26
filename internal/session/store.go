@@ -60,9 +60,6 @@ type Transaction interface {
 	DetachComputers(ctx context.Context, sessionID string, now time.Time) error
 	FindComputerIdempotencyRecord(ctx context.Context, scope instance.IdempotencyScope) (computer.IdempotencyRecord, bool, error)
 	SaveComputerIdempotencyRecord(ctx context.Context, scope instance.IdempotencyScope, record computer.IdempotencyRecord) error
-	// Drive bindings. Every writer runs under the Session's runtime mutation
-	// lock; SetDriveBinding and DeleteDriveBinding run the idle check of
-	// resource mutations.
 	DriveBindings(ctx context.Context, sessionID string) ([]DriveBinding, error)
 	CreateDriveBindings(ctx context.Context, sessionID string, bindings []DriveBinding) error
 	SetDriveBinding(ctx context.Context, sessionID string, binding DriveBinding) error

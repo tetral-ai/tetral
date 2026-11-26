@@ -1,58 +1,3 @@
-// Package session owns the durable Session control-plane domain and store.
-//
-// OWNS:
-//   - Rows in sessions, session_threads, and session_resources.
-//   - The three status axes below plus the config_generation, approval_mode, and
-//     installed_tools_json columns on the session row.
-//   - Signed page tokens.
-//   - Enqueue of the runtime_config_update queue job on a runtime-visible config change.
-//
-// STATE MACHINE (three independent status axes on a session/thread):
-//
-//	LifecycleState — written by this package's store; new rows are created active:
-//	  active -> archiving -> archived   ArchiveSession; the archived step stamps
-//	                                    archived_at exactly once (COALESCE)
-//	  (non-deleted, non-archiving) -> deleted   DeleteSession (sets
-//	                                    delete_cleanup_id)
-//	  admitted and deleted are also defined values. A running session cannot be
-//	  archived; an archiving session cannot be deleted (409 conflict, a
-//	  transition is already in progress); running/rescheduling sessions cannot
-//	  be deleted.
-//
-//	Status (idle/running/rescheduling/terminated) — read as sessions.status
-//	when that is rescheduling or terminated, otherwise as
-//	session_runtime_status.status, the Session's status over all its threads.
-//	This package only seeds both at create:
-//	  idle <-> running                  runtimecontrol.RefreshSessionStatusTx
-//	  (idle|running) -> rescheduling    markPublicSessionReschedulingTx (package bridge)
-//	  rescheduling   -> running         markPublicSessionRunningTx (package bridge)
-//	  rescheduling   -> idle            markPublicSessionIdleTx (package bridge)
-//	  (non-terminated) -> terminated    CommitRuntimeTermination (terminal)
-//	  the marks never overwrite a terminated row (WHERE status <> 'terminated').
-//
-//	ThreadStatus — 7 internal values (running, idle, requires_action,
-//	closed_for_runtime, rescheduling, terminated, failed) projected to the 4-value
-//	public Status by publicThreadStatus (fold table at that function).
-//
-// INVARIANTS:
-//   - config_generation starts at 1 and advances only on a runtime-visible config
-//     change (approval_mode or the Tools/MCPServers overlay); each advance enqueues
-//     exactly one runtime_config_update job.
-//   - archived_at is set exactly once, when LifecycleState reaches archived.
-//   - The public Status is authored by the Runtime control paths in Bridge
-//     and Job Runner; this package seeds it to idle at create and never advances
-//     it thereafter. Operations allowed only while the Session is idle (computer
-//     addition, archive, resource mutation) check session_runtime_status.status
-//     under the Session's runtime mutation lock.
-//
-// UPDATE-WITH:
-//   - postgresql_store.go (CreateSession, ArchiveSession, DeleteSession, UpdateSession).
-//   - services/bridge/bridge_api_events.go (markPublicSessionRunningTx,
-//     markPublicSessionIdleTx, markPublicSessionReschedulingTx).
-//   - internal/runtimecontrol/session_status.go (RefreshSessionStatusTx) and
-//     termination.go (appendRuntimeTerminatedStatusTx).
-//   - computers.go and internal/computer (the computers of Session creation
-//     and the add route).
 package session
 
 import (
@@ -146,15 +91,10 @@ type Session struct {
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 	Resources          []*Resource
-	// Computers are the attached computers in addition order.
-	Computers []computer.Object
-	// Drives are the Session's drive bindings in UTF-8 byte order of
-	// drive_id.
-	Drives []DriveBinding
+	Computers          []computer.Object
+	Drives             []DriveBinding
 }
 
-// DriveBinding is one drive a Session binds, with its access, read_only or
-// read_write.
 type DriveBinding struct {
 	DriveID string `json:"drive_id"`
 	Access  string `json:"access"`
@@ -213,9 +153,6 @@ type Resource struct {
 	GitHubRepository *GitHubRepositoryResource
 }
 
-// GitHubRepositoryResource is one repository of a cloud computer. MountPath
-// is the resolved clone path: RequestedMountPath when the request named one,
-// otherwise <working_directory>/<repository name>.
 type GitHubRepositoryResource struct {
 	URL                         string
 	MountPath                   string
@@ -289,25 +226,6 @@ func validateThreadStatus(status ThreadStatus) error {
 	}
 }
 
-// publicThreadStatus collapses the 7 internal ThreadStatus values to the 4-value
-// public Status. The fold is many-to-one: three distinct internal states all
-// surface publicly as idle, so the public value alone cannot recover the internal
-// one. The internal meanings that justify the fold:
-//
-//	internal ThreadStatus   meaning                                   public Status
-//	---------------------   -------                                   -------------
-//	running                 runtime is actively progressing it        running
-//	rescheduling            runtime binding/rebinding in progress     rescheduling
-//	terminated              ended normally                            terminated
-//	failed                  ended in error                            terminated
-//	idle                    admitted, no runtime activity             idle
-//	requires_action         paused pending a required action          idle
-//	closed_for_runtime      detached from its runtime pod             idle
-//
-// The internal value is seeded idle here (CreatePrimaryThread) and advanced by the
-// runtime bridge (markPublicSessionRunningTx/IdleTx/ReschedulingTx,
-// runtime_termination). Reader of the fold: assembleThreadResponse.
-// UPDATE-WITH: session.go (validateThreadStatus), service.go (assembleThreadResponse).
 func publicThreadStatus(status ThreadStatus) (Status, error) {
 	if err := validateThreadStatus(status); err != nil {
 		return "", err

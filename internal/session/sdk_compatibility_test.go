@@ -12,7 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// T-COMPAT-SESS-3
 func TestSDKCompatibilityTCOMPATSession3ToolsFullReplaceKeepsPinnedFamily(t *testing.T) {
 	store := newRecordingSessionStore()
 	service := newTestService(store, &recordingVaultValidator{}, time.Now().UTC())
@@ -31,7 +30,6 @@ func TestSDKCompatibilityTCOMPATSession3ToolsFullReplaceKeepsPinnedFamily(t *tes
 	}
 }
 
-// T-COMPAT-SESS-15
 func TestSDKCompatibilityTCOMPATSession15ToolsReplacementRejectsMissingOrChangedFamily(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -51,7 +49,6 @@ func TestSDKCompatibilityTCOMPATSession15ToolsReplacementRejectsMissingOrChanged
 	}
 }
 
-// T-COMPAT-SESS-16
 func TestSDKCompatibilityTCOMPATSession16CreateRejectsPreLawAgent(t *testing.T) {
 	preLaw := testAgent(1)
 	preLaw.Tools = agent.RawArray{}
@@ -62,7 +59,6 @@ func TestSDKCompatibilityTCOMPATSession16CreateRejectsPreLawAgent(t *testing.T) 
 	assertSessionValidationMessage(t, err, "agent must declare exactly one tetral_agent_toolset entry; update the agent")
 }
 
-// T-COMPAT-SESS-17
 func TestSDKCompatibilityTCOMPATSession17RotatesOnlyGitHubResourceTokenWithoutEcho(t *testing.T) {
 	fixed := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
@@ -107,7 +103,6 @@ func TestSDKCompatibilityTCOMPATSession17RotatesOnlyGitHubResourceTokenWithoutEc
 	}
 }
 
-// T-COMPAT-SESS-18
 func TestSDKCompatibilityTCOMPATSession18RejectsDuplicateGitHubRepositoryComparisonKeys(t *testing.T) {
 	fixed := time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()

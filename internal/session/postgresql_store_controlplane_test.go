@@ -521,7 +521,6 @@ func TestPostgreSQLSessionStoreDeleteRevokesIdleRuntimeDeliveryLease(t *testing.
 	if err != nil {
 		t.Fatalf("enqueue Runtime input: %v", err)
 	}
-	// The Runner's direct lease: delete must also clear its provenance.
 	result, err := leaseJobRunnerJobsUntilLeased(ctx, queueStore, queue.LeaseJobRunnerJobsRequest{
 		LeaseOwner: "bridge-delete-race", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
@@ -583,8 +582,6 @@ func TestPostgreSQLSessionStoreDeleteRevokesIdleRuntimeDeliveryLease(t *testing.
 	if got := sessionStoreRowCount(t, admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND kind='session_delete_cleanup' AND status='pending'`); got != 1 {
 		t.Fatalf("delete cleanup jobs = %d; want 1", got)
 	}
-	// Treat the first successful transaction response as lost. Re-entering the
-	// production delete owner must replay the same tombstone and cleanup custody.
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
 		return tx.DeleteSession(ctx, sessionID)
 	}); err != nil {
@@ -655,7 +652,6 @@ func TestPostgreSQLSessionStoreDeleteOwnsIdleCleanupLeaseAtomically(t *testing.T
 			if err != nil {
 				t.Fatalf("enqueue cleanup: %v", err)
 			}
-			// The Runner's direct lease: delete must also clear its provenance.
 			result, err := leaseJobRunnerJobsUntilLeased(ctx, queueStore, queue.LeaseJobRunnerJobsRequest{
 				LeaseOwner: "cleanup-delete-" + suffix, MaxJobs: 1, LeaseDuration: time.Minute,
 			})
@@ -1424,9 +1420,6 @@ func seedThreadRuntimeInputQueueJob(t *testing.T, db *sql.DB, ws workspace.ID, s
 	}
 }
 
-// leaseJobRunnerJobsUntilLeased repeats the Runner's direct lease, as its loop
-// does, until a call leases a job: a call may lease nothing when PostgreSQL
-// exceeds a statement's local budget. A failure returns at once.
 func leaseJobRunnerJobsUntilLeased(ctx context.Context, store *queue.PostgreSQLQueueStore, request queue.LeaseJobRunnerJobsRequest) (queue.LeaseJobRunnerJobsResult, error) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {

@@ -52,7 +52,6 @@ func (s *PostgreSQLSessionStore) WithWorkspaceTx(ctx context.Context, ws workspa
 	if ws == "" {
 		return &ValidationError{Message: "workspace_id is required"}
 	}
-	// This boundary owns the literal diagnostic label for generic Session transactions.
 	var committed *postgresqlTransaction
 	err := s.client.WithWorkspaceTx(ctx, string(ws), "session.transaction", func(tx *dbconnect.Tx) error {
 		committed = &postgresqlTransaction{
@@ -1185,9 +1184,6 @@ func (t *postgresqlTransaction) DeleteSession(ctx context.Context, sessionID str
 	return t.enqueueSessionDeleteCleanup(ctx, sessionID, deleteCleanupID, timestamp)
 }
 
-// cancelSessionRuntimeCustodyForDelete revokes every current Runtime delivery
-// authority while the delete owner holds the common Session arbitration lock.
-// Queue rows are locked before Inbox rows to preserve the cross-table order.
 func cancelSessionRuntimeCustodyForDelete(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, now time.Time) error {
 	rows, err := tx.Query(ctx,
 		`SELECT id
@@ -1578,10 +1574,6 @@ func (t *postgresqlTransaction) rejectActiveThreadRuntimeInput(ctx context.Conte
 	return nil
 }
 
-// nonStartingInputDedupePatterns are LIKE patterns matching the dedupe keys of
-// the Session's runtime_input jobs of kinds that never start a run, whose
-// runtime input IDs start with the kind and a colon. Such an input never makes
-// an idle Session look busy.
 func nonStartingInputDedupePatterns(ws workspace.ID, sessionID string) []string {
 	kinds := queue.NonStartingRuntimeInputKinds()
 	patterns := make([]string, 0, len(kinds))
@@ -2469,10 +2461,6 @@ func nullableEmptyString(value string) any {
 	return value
 }
 
-// nullableNullTime hands a nullable durable timestamp to the driver as either a
-// time value or SQL NULL, without a string detour that would carry the process
-// timezone into the column.
-
 func nonNilMetadata(metadata map[string]string) map[string]string {
 	out := map[string]string{}
 	for key, value := range metadata {
@@ -2509,9 +2497,6 @@ func mapPostgreSQLSessionError(err error) error {
 	return err
 }
 
-// LookupSession, LookupThread and LookupResource each run one SELECT of the
-// canonical ID in a read-only workspace transaction. They state the workspace
-// predicate explicitly in addition to row-level security.
 func (s *PostgreSQLSessionStore) LookupSession(ctx context.Context, ws workspace.ID, sessionID string) (string, error) {
 	var resolved string
 	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup", func(tx *dbconnect.Tx) error {
@@ -2531,8 +2516,6 @@ func (s *PostgreSQLSessionStore) LookupSession(ctx context.Context, ws workspace
 	return resolved, err
 }
 
-// LookupThread does not filter archived_at: an archived public Thread remains
-// the target of a repeated archive.
 func (s *PostgreSQLSessionStore) LookupThread(ctx context.Context, ws workspace.ID, sessionID, threadID string) (string, error) {
 	var resolved string
 	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup_thread", func(tx *dbconnect.Tx) error {
@@ -2557,8 +2540,6 @@ func (s *PostgreSQLSessionStore) LookupThread(ctx context.Context, ws workspace.
 	return resolved, err
 }
 
-// LookupResource applies GetResource's visibility relation without assembling
-// the resource.
 func (s *PostgreSQLSessionStore) LookupResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
 	var resolved string
 	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup_resource", func(tx *dbconnect.Tx) error {
