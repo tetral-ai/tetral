@@ -18,9 +18,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// This checks the real SQL/role/transaction boundary independently of the
-// shared pure selection truth table. Runtime normalization is checked by the
-// Runtime composition tests, not inferred from this transport projection.
 func TestPostgreSQLContentColdContext(t *testing.T) {
 	t.Run("authoritative-installed-builtin-policy", func(t *testing.T) {
 		raw, err := os.ReadFile("../agent-runtime/testdata/installed-builtin-policy.json")
@@ -38,8 +35,6 @@ func TestPostgreSQLContentColdContext(t *testing.T) {
 			t.Run(vector.Name, func(t *testing.T) {
 				f := newContentDeclarationFixture(t)
 				f.store.RuntimeBindingTokenHMACKey = []byte("content-cold-context-test-signing-key")
-				// The stale agent declaration deliberately disagrees. The installed
-				// snapshot owns the cold family, defaults and per-tool overrides.
 				sessionfixture.SeedBridgeAPIAgentConfig(t, f.admin, "default", f.scope.SessionId, `{"name":"agent","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset","family":"gpt","default_config":{"permission_policy":{"type":"always_allow"}}}],"metadata":{}}`)
 				installed, err := json.Marshal(map[string]any{"tools": vector.InstalledTools, "mcp_servers": []any{}})
 				if err != nil {
@@ -71,8 +66,6 @@ func TestPostgreSQLContentColdContext(t *testing.T) {
 }
 
 func runContentColdContextVariants(t *testing.T) {
-	// The Runtime's tests hold what each pinned envelope restores; the
-	// terminated variants are fenced from LoadContext.
 	pinned := map[string]bool{"open": true, "success-end-pending-tool": true, "abnormal-end-retained-pending-tool": true, "closed": true, "exhausted": true, "latest-no-content": true, "no-content-end": true, "decided-allow": true, "decided-deny": true}
 	variants := []string{"open", "success-end-pending-tool", "abnormal-end-retained-pending-tool", "closed", "exhausted", "latest-no-content", "requires-action", "requires-action-reopened", "terminated-open", "terminated-after-end", "no-content-end", "decided-allow", "decided-deny"}
 	for _, variant := range variants {
@@ -169,9 +162,6 @@ func runContentColdContextVariants(t *testing.T) {
 			before := f.snapshot(t)
 			loaded, err := f.store.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: f.scope})
 			if variant == "terminated-open" || variant == "terminated-after-end" {
-				// Public cold admission remains fenced for a terminal Session.
-				// Exercise the actual scoped projection query separately, under
-				// the restricted Bridge role, without weakening that RPC fence.
 				if status.Code(err) != codes.FailedPrecondition || loaded != nil {
 					t.Fatalf("terminal LoadContext admission = %v/%v", loaded, err)
 				}
@@ -207,7 +197,7 @@ func runContentColdContextVariants(t *testing.T) {
 			}
 			wantMessages := 1
 			if variant == "terminated-open" || variant == "no-content-end" {
-				wantMessages = 0 // Abnormal unretained Assistant remains audit-only.
+				wantMessages = 0
 			}
 			if len(payload.Messages) != wantMessages || (wantMessages > 0 && (payload.Messages[0].MessageSequence != sequence || payload.Messages[0].ContextKind != "assistant")) {
 				t.Fatalf("durable Messages = %#v", payload.Messages)

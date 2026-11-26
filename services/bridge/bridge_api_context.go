@@ -23,8 +23,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// This file owns the Bridge context protocol-family boundary.
-
 func (s *PostgreSQLBridgeAPIStore) LoadContext(ctx context.Context, request *bridgev1.LoadContextRequest) (response *bridgev1.LoadContextResponse, resultErr error) {
 	phase := "request_validation"
 	defer func() {
@@ -594,8 +592,6 @@ func loadThreadMetadataForContextTx(
 	return thread, nil
 }
 
-// loadThreadPendingAgentMailTx restores only mail already handed to Runtime.
-// Queued mail remains Queue-owned and must enter through its ordered delivery.
 func loadThreadPendingAgentMailTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
