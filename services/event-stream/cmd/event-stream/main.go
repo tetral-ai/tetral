@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	internaleventstream "github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/transportsecurity"
@@ -43,6 +44,7 @@ type commandConfig struct {
 	PrincipalVerifier     *auth.InternalPrincipalVerifier
 	StreamConfig          eventstream.StreamConfig
 	NATSConfig            eventstream.NATSConfig
+	AttachmentConfig      eventstream.AttachmentConfig
 }
 
 func main() {
@@ -80,6 +82,10 @@ func configFromEnv(env envReader) (commandConfig, error) {
 	if err != nil {
 		return commandConfig{}, err
 	}
+	attachmentConfig, err := eventstream.AttachmentConfigFromEnv(env.Getenv)
+	if err != nil {
+		return commandConfig{}, workload.NewConfigError(err.Error())
+	}
 	return commandConfig{
 		HTTPTransport:         httpTransport,
 		ListenAddress:         listenAddress,
@@ -89,6 +95,7 @@ func configFromEnv(env envReader) (commandConfig, error) {
 		PrincipalVerifier:     principalVerifier,
 		StreamConfig:          streamConfig,
 		NATSConfig:            natsConfig,
+		AttachmentConfig:      attachmentConfig,
 	}, nil
 }
 
@@ -141,7 +148,16 @@ func run(ctx context.Context, env envReader, open openStartupFunc) error {
 	defer workload.ProcessCleanup(ctx, func() { _ = closeStartupDatabase(database) })
 	readiness := workload.NewReadiness()
 	httpMetrics := workload.NewHTTPMetrics("event-stream")
-	reader := internaleventstream.NewPostgreSQLReader(database.runtimeClient)
+	var attachmentBlobs blob.BlobStore
+	if cfg.AttachmentConfig.Blob != nil {
+		blobStore, err := blob.NewProtectedS3BlobStore(ctx, cfg.AttachmentConfig.Blob)
+		if err != nil {
+			return logStartupFailure(logger, fmt.Errorf("blob store: %w", err))
+		}
+		defer workload.ProcessCleanup(ctx, func() { _ = blobStore.Close() })
+		attachmentBlobs = blobStore
+	}
+	reader := internaleventstream.NewPostgreSQLReader(database.runtimeClient, internaleventstream.WithAttachments(attachmentBlobs, cfg.AttachmentConfig.Lifetime))
 	idleChecks := eventstream.NewIdleCoalescer(reader, cfg.StreamConfig.PollInterval, logger)
 	defer workload.ProcessCleanup(ctx, idleChecks.Close)
 	previewMetrics := eventstream.NewPreviewMetrics()

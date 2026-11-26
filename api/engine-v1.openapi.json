@@ -10767,7 +10767,7 @@
               }
             },
             "x-error-types": [
-              "invalid_request_error"
+              "request_too_large"
             ],
             "headers": {
               "request-id": {
@@ -15498,7 +15498,7 @@
             "description": "The result content returned by the tool.",
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/EngineToolResultTextBlock"
+              "$ref": "#/components/schemas/EngineToolResultContentBlock"
             }
           },
           "is_error": {
@@ -15777,7 +15777,7 @@
             "description": "The result content returned by the tool.",
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/EngineToolResultTextBlock"
+              "$ref": "#/components/schemas/EngineToolResultContentBlock"
             }
           },
           "is_error": {
@@ -21151,7 +21151,60 @@
           "user_id"
         ]
       },
-      "EngineAgentMCPServer": {
+      "EngineAgentCoreToolConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "enabled",
+          "permission_policy"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "exec_command",
+              "write_stdin",
+              "edit",
+              "view_image",
+              "web"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "permission_policy": {
+            "$ref": "#/components/schemas/EngineAgentPermissionPolicy"
+          }
+        }
+      },
+      "EngineAgentCoreToolConfigParams": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "exec_command",
+              "write_stdin",
+              "edit",
+              "view_image",
+              "web"
+            ],
+            "description": "At most once within `configs`."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "permission_policy": {
+            "$ref": "#/components/schemas/EngineAgentPermissionPolicy"
+          }
+        }
+      },
+      "EngineAgentCustomTool": {
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -21734,7 +21787,7 @@
           "default_config",
           "configs"
         ],
-        "description": "Fixed projection: default_config enabled/always_ask; configs read, grep, glob (family claude) or view_image (family gpt), each enabled/always_allow.",
+        "description": "`default_config` and each `configs` entry carry both fields resolved: a setting the client left out is the toolset's `default_config` value, then `enabled: true` and `permission_policy: auto`.",
         "properties": {
           "type": {
             "type": "string",
@@ -23825,15 +23878,167 @@
         "discriminator": {
           "propertyName": "type",
           "mapping": {
-            "text": "#/components/schemas/SessionTextBlock"
+            "text": "#/components/schemas/SessionTextBlock",
+            "image": "#/components/schemas/SessionImageBlock",
+            "document": "#/components/schemas/SessionDocumentBlock"
           }
         },
         "oneOf": [
           {
             "$ref": "#/components/schemas/SessionTextBlock"
+          },
+          {
+            "$ref": "#/components/schemas/SessionImageBlock"
+          },
+          {
+            "$ref": "#/components/schemas/SessionDocumentBlock"
           }
         ],
         "description": "A user content block."
+      },
+      "SessionImageBlock": {
+        "description": "An image, as base64 of image/jpeg, image/png, image/gif or image/webp: at most 10,000,000 bytes of base64 text, 8000 pixels on each side and 30,000 patches of 32x32 pixels.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "source"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "image"
+            ]
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "media_type",
+              "data"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "base64"
+                ]
+              },
+              "media_type": {
+                "type": "string",
+                "enum": [
+                  "image/jpeg",
+                  "image/png",
+                  "image/gif",
+                  "image/webp"
+                ]
+              },
+              "data": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "maxLength": 10000000
+              }
+            }
+          }
+        }
+      },
+      "SessionDocumentBlock": {
+        "description": "A document: base64 of an unencrypted application/pdf of at most 10,485,760 bytes, or text/plain text, which counts toward the event's 1,000,000 bytes of text.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "source"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "document"
+            ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "media_type",
+                  "data"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "base64"
+                    ]
+                  },
+                  "media_type": {
+                    "type": "string",
+                    "enum": [
+                      "application/pdf"
+                    ]
+                  },
+                  "data": {
+                    "type": "string",
+                    "contentEncoding": "base64"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "media_type",
+                  "data"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "text"
+                    ]
+                  },
+                  "media_type": {
+                    "type": "string",
+                    "enum": [
+                      "text/plain"
+                    ]
+                  },
+                  "data": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "EngineToolResultContentBlock": {
+        "description": "A block of a tool result: text, or an image or a document listed with its bytes while its attachment lives; an expired attachment is listed as the text [image expired] or [document expired].",
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "text": "#/components/schemas/EngineToolResultTextBlock",
+            "image": "#/components/schemas/SessionImageBlock",
+            "document": "#/components/schemas/SessionDocumentBlock"
+          }
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/EngineToolResultTextBlock"
+          },
+          {
+            "$ref": "#/components/schemas/SessionImageBlock"
+          },
+          {
+            "$ref": "#/components/schemas/SessionDocumentBlock"
+          }
+        ]
       }
     },
     "securitySchemes": {

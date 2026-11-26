@@ -9,8 +9,10 @@ import (
 	"errors"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/imagestore"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/storage"
@@ -19,17 +21,63 @@ import (
 
 type PostgreSQLSessionEventStore struct {
 	client                  *dbconnect.Client
+	blobs                   blob.BlobStore
 	beforeIdempotencyInsert func() error
 	beforeQueueJobInsert    func() error
 }
 
-func NewPostgreSQLStore(client *dbconnect.Client) *PostgreSQLSessionEventStore {
-	return &PostgreSQLSessionEventStore{client: client}
+type StoreOption func(*PostgreSQLSessionEventStore)
+
+func WithAttachmentBlobs(blobs blob.BlobStore) StoreOption {
+	return func(store *PostgreSQLSessionEventStore) { store.blobs = blobs }
+}
+
+func NewPostgreSQLStore(client *dbconnect.Client, options ...StoreOption) *PostgreSQLSessionEventStore {
+	store := &PostgreSQLSessionEventStore{client: client}
+	for _, option := range options {
+		option(store)
+	}
+	return store
+}
+
+func (s *PostgreSQLSessionEventStore) uploadAttachments(ctx context.Context, workspaceID workspace.ID, events []preparedEvent) error {
+	for eventIndex := range events {
+		for attachmentIndex := range events[eventIndex].attachments {
+			if s.blobs == nil {
+				return errors.New("sessionevent: an attachment needs the blob store")
+			}
+			attachment := &events[eventIndex].attachments[attachmentIndex]
+			upload, err := imagestore.Upload(ctx, s.client, s.blobs, workspaceID, attachment.mediaType, attachment.data)
+			if err != nil {
+				return err
+			}
+			attachment.upload = upload
+		}
+	}
+	return nil
+}
+
+func storedPayload(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID, threadID string, event preparedEvent) (json.RawMessage, error) {
+	if len(event.attachments) == 0 {
+		return event.payload, nil
+	}
+	references := make([]imagestore.Reference, 0, len(event.attachments))
+	for _, attachment := range event.attachments {
+		reference, err := imagestore.Store(ctx, tx, workspaceID, attachment.upload, sessionID, threadID)
+		if err != nil {
+			return nil, err
+		}
+		references = append(references, reference)
+	}
+	return json.Marshal(messagePayload{Content: storedContent(event.content, event.attachments, references)})
 }
 
 func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, workspaceID workspace.ID, sessionID string, events []preparedEvent, idempotency appendIdempotency, settings appendSettings) (*appendOutcome, error) {
 	if s == nil || s.client == nil {
 		return nil, &ValidationError{Message: "session event store is required"}
+	}
+	if err := s.uploadAttachments(ctx, workspaceID, events); err != nil {
+		return nil, err
 	}
 	var outcome *appendOutcome
 	err := s.client.WithWorkspaceTx(ctx, string(workspaceID), "sessionevent.append_client_events", func(tx *dbconnect.Tx) error {
@@ -126,10 +174,14 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 				if err != nil {
 					return err
 				}
+				payload, err := storedPayload(ctx, tx, workspaceID, sessionID, sessionThreadID, event)
+				if err != nil {
+					return err
+				}
 				sessionVisible := publicEventSessionVisible(event.eventType, sessionThreadID, admission.mainThreadID)
 				if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 					WorkspaceID: string(workspaceID), SessionID: sessionID, SessionThreadID: sessionThreadID,
-					EventID: eventID, Sequence: nextSequence, Type: event.eventType, PayloadJSON: string(event.payload),
+					EventID: eventID, Sequence: nextSequence, Type: event.eventType, PayloadJSON: string(payload),
 					Visibility: "public", SessionVisible: sessionVisible, CreatedAt: settings.now,
 				}); err != nil {
 					return err
@@ -141,7 +193,7 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 					ThreadID:    sessionThreadID,
 					Sequence:    nextSequence,
 					Type:        event.eventType,
-					Payload:     cloneRawMessage(event.payload),
+					Payload:     cloneRawMessage(payload),
 					CreatedAt:   settings.now,
 				})
 			}

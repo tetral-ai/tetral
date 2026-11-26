@@ -42,7 +42,7 @@ func TestSessionIntegrationRefusesUnknownResourceTypesAndNonTextBlocksWithoutRow
 
 	const unknownType = "invalid session resource type"
 	const fixedRepositories = "a computer's repositories are fixed once it is added; only the authorization_token can be updated"
-	const textOnly = "content block type must be text"
+	const unknownBlock = "content block type must be text, image or document"
 	requests := []struct {
 		name     string
 		outside  bool
@@ -59,9 +59,9 @@ func TestSessionIntegrationRefusesUnknownResourceTypesAndNonTextBlocksWithoutRow
 		{name: "resource addition with a github_repository", outside: true, path: "/v1/sessions/" + created.ID + "/resources?beta=true",
 			body:     `{"type":"github_repository","url":"https://github.com/tetral-ai/tetral.git","authorization_token":"github_token_unknown_input_added","checkout":{"type":"branch","name":"main"}}`,
 			wantText: fixedRepositories},
-		{name: "user message with an image block", outside: true, path: "/v1/sessions/" + created.ID + "/events?beta=true",
-			body:     `{"events":[{"type":"user.message","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]}`,
-			wantText: textOnly},
+		{name: "user message with an audio block", outside: true, path: "/v1/sessions/" + created.ID + "/events?beta=true",
+			body:     `{"events":[{"type":"user.message","content":[{"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":"UklGRg=="}}]}]}`,
+			wantText: unknownBlock},
 	}
 	for _, request := range requests {
 		t.Run(request.name, func(t *testing.T) {
@@ -79,11 +79,11 @@ func TestSessionIntegrationRefusesUnknownResourceTypesAndNonTextBlocksWithoutRow
 	}
 
 	_, err := events.AppendClientEvents(t.Context(), workspace.DefaultID, created.ID, sessionevent.NoIdempotencyKey, sessionevent.AppendRequest{
-		Events: []sessionevent.IncomingEvent{{Type: "user.message", Content: []sessionevent.ContentBlock{{Type: "image"}}}},
+		Events: []sessionevent.IncomingEvent{{Type: "user.message", Content: []sessionevent.ContentBlock{{Type: "audio"}}}},
 	})
 	var validation *sessionevent.ValidationError
-	if !errors.As(err, &validation) || validation.Message != textOnly {
-		t.Fatalf("event service answer to an image block = %v; want ValidationError %q", err, textOnly)
+	if !errors.As(err, &validation) || validation.Message != unknownBlock {
+		t.Fatalf("event service answer to an audio block = %v; want ValidationError %q", err, unknownBlock)
 	}
 
 	assertSessionIntegrationOwnedRowCounts(t, adminDB, workspace.DefaultID, counts)

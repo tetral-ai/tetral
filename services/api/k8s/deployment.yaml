@@ -106,6 +106,16 @@ spec:
                 configMapKeyRef:
                   name: api-config
                   key: TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE
+            - name: TETRAL_API_ATTACHMENT_LIFETIME_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: api-config
+                  key: TETRAL_API_ATTACHMENT_LIFETIME_SECONDS
+            - name: TETRAL_SESSION_EVENT_BODY_BYTE_CAP
+              valueFrom:
+                configMapKeyRef:
+                  name: api-config
+                  key: TETRAL_SESSION_EVENT_BODY_BYTE_CAP
             - name: TETRAL_BLOB_ENDPOINT
               valueFrom:
                 secretKeyRef:

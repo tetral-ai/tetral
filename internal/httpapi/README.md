@@ -26,12 +26,6 @@ RequestTooLargeError indicates the HTTP request body exceeded the
 per-route size cap. The centralized writeError envelope keeps
 request_id and the public `request_too_large` error type stable.
 
-#### `SessionEventRequestTooLargeError`
-
-SessionEventRequestTooLargeError is the Events API-specific 413
-classification. The shared SDK envelope for session events uses
-invalid_request_error even when HTTP status is 413.
-
 #### `writeInternalError`
 
 writeInternalError answers 500 api_error and records cause without

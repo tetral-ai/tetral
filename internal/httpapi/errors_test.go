@@ -225,25 +225,6 @@ func TestWriteErrorRequestTooLarge(t *testing.T) {
 	}
 }
 
-func TestWriteErrorSessionEventRequestTooLarge(t *testing.T) {
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
-
-	writeError(recorder, request, &SessionEventRequestTooLargeError{Message: "request body too large"})
-
-	if recorder.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("expected 413, got %d", recorder.Code)
-	}
-
-	var response errorResponse
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("invalid JSON: %v", err)
-	}
-	if response.Error.Type != "invalid_request_error" {
-		t.Errorf("expected error type invalid_request_error, got %s", response.Error.Type)
-	}
-}
-
 func TestWriteErrorAuthentication(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/", nil)

@@ -55,7 +55,7 @@ spec:
               value: {{ .Values.observability.deploymentEnvironment | quote }}
             - name: TETRAL_SERVICE_VERSION
               value: {{ .Values.observability.serviceVersion | quote }}
-{{ include "tetral.storeTLSEnv" (dict "root" . "database" true "blob" false "bun" false) | trim | indent 12 }}
+{{ include "tetral.storeTLSEnv" (dict "root" . "database" true "blob" true "bun" false) | trim | indent 12 }}
 {{ include "tetral.edgeHTTPEnv" (dict "root" .) | trim | indent 12 }}
 {{ include "tetral.previewEnv" . | trim | indent 12 }}
 {{ include "tetral.eventStreamPolicy" . | trim | indent 12 }}
@@ -73,6 +73,33 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.authInternalPrincipal | quote }}
                   key: public_key_b64
+            - name: TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS
+              value: {{ .Values.imageStore.lifetimeSeconds | int64 | quote }}
+            - name: TETRAL_BLOB_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.tetralBlob | quote }}
+                  key: endpoint
+            - name: TETRAL_BLOB_REGION
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.tetralBlob | quote }}
+                  key: region
+            - name: TETRAL_BLOB_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.tetralBlob | quote }}
+                  key: bucket
+            - name: TETRAL_BLOB_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.tetralBlob | quote }}
+                  key: access-key
+            - name: TETRAL_BLOB_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.tetralBlob | quote }}
+                  key: secret-key
           ports:
             - name: http
               containerPort: 8080
@@ -157,6 +184,8 @@ metadata:
     app.kubernetes.io/component: event-stream
     app.kubernetes.io/part-of: tetral
     app.kubernetes.io/managed-by: kustomize
+  annotations:
+    tetral.ai/egress-intent: "blob.example.internal"
 spec:
   podSelector:
     matchLabels:
@@ -187,6 +216,13 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.network.databasePort }}
+    - to:
+{{- toYaml .Values.network.externalEgressPeers | nindent 8 }}
+      ports:
+{{- range .Values.network.externalEgressPorts }}
+        - protocol: TCP
+          port: {{ . }}
+{{- end }}
     - to:
 {{- toYaml .Values.network.dnsPeers | nindent 8 }}
       ports:

@@ -22,8 +22,12 @@ as the request scope. Every query is keyed on that `workspace_id`, and
 `workspace_id` is the leading column of every table's primary key, so one
 workspace never reads another's rows.
 
-This service owns no durable tables. It reads five tables, writes nothing, and
-never calls Runtime Pod, Bridge, or Gateway. PostgreSQL is its authoritative dependency. Optional Core NATS subscriptions
+This service owns no durable tables. It reads six tables, writes nothing, and
+never calls Runtime Pod, Bridge, or Gateway. PostgreSQL is its authoritative dependency.
+The object store is its second: the bytes of a live image or document
+attachment that an event references are read from it through
+`imagestore.Resolve`, as the API does
+([attachment rendering](#attachment-rendering-internaleventwirerenderattachments)). Optional Core NATS subscriptions
 carry best-effort Session previews; no NATS payload is persisted. It does not admit events, consume queue jobs, execute
 tools, or drive Runtime — event admission (`POST /events`) and the runtime
 writers that stamp `processed_at` and append change rows all live outside this
@@ -264,7 +268,7 @@ deleted Session without that event is unreadable.
 
 | Step | Gate |
 | --- | --- |
-| Config | `TETRAL_EVENT_STREAM_HTTP_ADDR` and `TETRAL_EVENT_STREAM_METRICS_ADDR` must differ; `TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64` is required |
+| Config | `TETRAL_EVENT_STREAM_HTTP_ADDR` and `TETRAL_EVENT_STREAM_METRICS_ADDR` must differ; `TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64` is required; `TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS` is a positive integer; the `TETRAL_BLOB_*` settings, when present, load and pass the production checks of `internal/blob` |
 | `VerifySchema` | database schema matches before serving traffic |
 | `VerifyRuntimeRole` | the connection uses the read-only runtime role |
 | `MarkReady` | readiness is marked only after both verifications pass |
@@ -397,6 +401,36 @@ type retains only its wire-owned fields, so `span.model_request_end` keeps
   `TestMarshalPublicEventProjectsBridgeChildVariantsWithExactLineage`,
   `TestMarshalPublicEventRedactsInternalModelRequestEndFields`,
   `TestMarshalPublicEventOmitsPrimaryThreadAgentNameAliases`.
+
+### Attachment rendering (`internal/eventwire.RenderAttachments`)
+
+A stored `user.message`, `agent.tool_result`, `agent.mcp_tool_result` or
+`user.custom_tool_result` holds each image or document as a reference,
+`{"type":"attachment","attachment_id","media_type","size_bytes"}`, never its
+bytes. Both readers render such a payload before the public projection, after
+the page's rows are scanned, in one read-only transaction of their own
+(`WithAttachments(blobs, lifetime)` on `PostgreSQLReader`).
+
+| Reference | Rendered block |
+| --- | --- |
+| a row of `session_attachments` younger than the lifetime, an image or PDF | its `base64` source with the media type and the stored bytes |
+| the same, `text/plain` | a `text` source with the stored text |
+| a row older than the lifetime, a missing row, or no configured object store | a text block `[image expired]` or `[document expired]` |
+
+The lifetime is `TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS` here and
+`TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` in the API, both projected from the one
+Helm value `imageStore.lifetimeSeconds`, which also sets Bridge's collection, so
+a block turns into its expiry note when Bridge stops resolving it. The stream
+emits only change rows written after it opened; an event's blocks are rendered
+when it is read, so a list read after the lifetime shows the note in place of
+bytes that a stream emitted earlier.
+
+- **Conformance**: `TestListedAndStreamedMessagesCarryLiveBytesAndExpiryNotes`
+  and `TestAStoredMessageHoldsAttachmentReferencesAndNoBytes` in
+  `integration/message_attachments_test.go`;
+  `TestTheEventStreamReachesTheImageStoreAsTheAPIDoes` and
+  `TestEveryAttachmentReaderTakesItsLifetimeFromOneValue` in
+  `deploy/helm/blob_deadline_test.go`.
 
 ### Signed list page token (`pagination.go`)
 
@@ -531,6 +565,7 @@ when the original seed is down. It never replays old native subscription identit
 | `TETRAL_EVENT_STREAM_VIEWER_MAX_BYTES` / `VIEWER_MAX_FRAMES` | 262144 / 128 |
 | `TETRAL_EVENT_STREAM_SUBSCRIPTION_MAX_BYTES` / `SUBSCRIPTION_MAX_FRAMES` | 8388608 / 2048 |
 | `TETRAL_EVENT_STREAM_ACTIVE_REQUESTS` | 32 |
+| `TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS` | 3600 |
 
 `TETRAL_EVENT_STREAM_POLL_INTERVAL_MS` is the round interval of the shared idle
 checks, not a per-viewer timer. Timer values are positive milliseconds;

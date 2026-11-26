@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"time"
+
+	"github.com/tetral-ai/tetral/internal/blob"
 )
 
 type StreamConfig struct {
@@ -80,4 +82,36 @@ func (c StreamConfig) Validate() error {
 		return fmt.Errorf("viewer preview bounds exceed hub bounds")
 	}
 	return nil
+}
+
+const EnvAttachmentLifetimeSeconds = "TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS"
+
+const DefaultAttachmentLifetime = time.Hour
+
+type AttachmentConfig struct {
+	Blob     *blob.Config
+	Lifetime time.Duration
+}
+
+func AttachmentConfigFromEnv(getenv func(string) string) (AttachmentConfig, error) {
+	cfg := AttachmentConfig{Lifetime: DefaultAttachmentLifetime}
+	if raw := getenv(EnvAttachmentLifetimeSeconds); raw != "" {
+		seconds, err := strconv.Atoi(raw)
+		if err != nil || seconds <= 0 {
+			return AttachmentConfig{}, fmt.Errorf("%s must be a positive integer", EnvAttachmentLifetimeSeconds)
+		}
+		cfg.Lifetime = time.Duration(seconds) * time.Second
+	}
+	if !blob.ConfigPresent() {
+		return cfg, nil
+	}
+	blobConfig, err := blob.LoadConfig()
+	if err != nil {
+		return AttachmentConfig{}, err
+	}
+	if err := blobConfig.AssertProductionReady(); err != nil {
+		return AttachmentConfig{}, err
+	}
+	cfg.Blob = blobConfig
+	return cfg, nil
 }

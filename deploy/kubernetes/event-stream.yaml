@@ -72,6 +72,12 @@ spec:
               value: "tetral-postgres.tetral-system.svc.cluster.local"
             - name: TETRAL_DB_MAX_OPEN_CONNS
               value: "20"
+            - name: TETRAL_BLOB_DELETE_TIMEOUT_MS
+              value: "30000"
+            - name: TETRAL_BLOB_TLS_CA_PATH
+              value: /var/run/tetral/store-trust/object-store-ca.crt
+            - name: TETRAL_BLOB_TLS_SERVER_NAME
+              value: "tetral-object-store.tetral-system.svc.cluster.local"
             - name: TETRAL_HTTP_TRANSPORT
               value: "plaintext"
             - name: TETRAL_NATS_SERVERS
@@ -124,6 +130,33 @@ spec:
                 secretKeyRef:
                   name: "auth-internal-principal"
                   key: public_key_b64
+            - name: TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS
+              value: "3600"
+            - name: TETRAL_BLOB_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: "tetral-blob"
+                  key: endpoint
+            - name: TETRAL_BLOB_REGION
+              valueFrom:
+                secretKeyRef:
+                  name: "tetral-blob"
+                  key: region
+            - name: TETRAL_BLOB_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: "tetral-blob"
+                  key: bucket
+            - name: TETRAL_BLOB_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: "tetral-blob"
+                  key: access-key
+            - name: TETRAL_BLOB_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: "tetral-blob"
+                  key: secret-key
           ports:
             - name: http
               containerPort: 8080
@@ -226,6 +259,8 @@ metadata:
     app.kubernetes.io/component: event-stream
     app.kubernetes.io/part-of: tetral
     app.kubernetes.io/managed-by: kustomize
+  annotations:
+    tetral.ai/egress-intent: "blob.example.internal"
 spec:
   podSelector:
     matchLabels:
@@ -259,6 +294,12 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
     - to:
         - namespaceSelector:
             matchLabels:

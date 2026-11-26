@@ -15,6 +15,8 @@ data:
   TETRAL_SERVICE_VERSION: {{ .Values.observability.serviceVersion | quote }}
   ENGINE_DATA_DIR: /var/tetral/data
   TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE: {{ .Values.drives.uploadBudgetBytesPerMinute | int64 | quote }}
+  TETRAL_API_ATTACHMENT_LIFETIME_SECONDS: {{ .Values.imageStore.lifetimeSeconds | int64 | quote }}
+  TETRAL_SESSION_EVENT_BODY_BYTE_CAP: {{ .Values.api.sessionEventBodyByteCap | int64 | quote }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -113,6 +115,16 @@ spec:
                 configMapKeyRef:
                   name: api-config
                   key: TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE
+            - name: TETRAL_API_ATTACHMENT_LIFETIME_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: api-config
+                  key: TETRAL_API_ATTACHMENT_LIFETIME_SECONDS
+            - name: TETRAL_SESSION_EVENT_BODY_BYTE_CAP
+              valueFrom:
+                configMapKeyRef:
+                  name: api-config
+                  key: TETRAL_SESSION_EVENT_BODY_BYTE_CAP
             - name: TETRAL_BLOB_ENDPOINT
               valueFrom:
                 secretKeyRef:

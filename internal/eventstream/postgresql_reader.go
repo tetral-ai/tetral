@@ -3,23 +3,70 @@ package eventstream
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/httpapi"
+	"github.com/tetral-ai/tetral/internal/imagestore"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 const MaxStreamBatchSize = 100
 
 type PostgreSQLReader struct {
-	client          *dbconnect.Client
-	pageTokenSecret []byte
+	client             *dbconnect.Client
+	pageTokenSecret    []byte
+	blobs              blob.BlobStore
+	attachmentLifetime time.Duration
 }
 
 type ReaderOption func(*PostgreSQLReader)
+
+func WithAttachments(blobs blob.BlobStore, lifetime time.Duration) ReaderOption {
+	return func(r *PostgreSQLReader) {
+		r.blobs = blobs
+		r.attachmentLifetime = lifetime
+	}
+}
+
+func (r *PostgreSQLReader) RenderPayload(ctx context.Context, ws workspace.ID, sessionID, eventType string, payload json.RawMessage) (json.RawMessage, error) {
+	if !eventwire.CarriesAttachmentReference(eventType, payload) {
+		return payload, nil
+	}
+	var rendered json.RawMessage
+	err := r.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "eventstream.render_attachments", func(tx *dbconnect.Tx) error {
+		var err error
+		rendered, err = r.renderPayloadTx(ctx, tx, ws, sessionID, eventType, payload)
+		return err
+	})
+	return rendered, err
+}
+
+func (r *PostgreSQLReader) renderPayloadTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, eventType string, payload json.RawMessage) (json.RawMessage, error) {
+	return eventwire.RenderAttachments(eventType, payload, func(attachmentID string) (eventwire.ResolvedAttachment, bool, error) {
+		if r.blobs == nil {
+			return eventwire.ResolvedAttachment{}, false, nil
+		}
+		attachment, live, err := imagestore.Resolve(ctx, tx, r.blobs, ws, sessionID, attachmentID, r.attachmentLifetime)
+		return eventwire.ResolvedAttachment{MediaType: attachment.MediaType, Data: attachment.Data}, live, err
+	})
+}
+
+func (r *PostgreSQLReader) renderEventsTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID string, events []*Event) error {
+	for _, event := range events {
+		rendered, err := r.renderPayloadTx(ctx, tx, ws, sessionID, event.Type, event.Payload)
+		if err != nil {
+			return err
+		}
+		event.Payload = rendered
+	}
+	return nil
+}
 
 func WithPageTokenSecret(secret []byte) ReaderOption {
 	return func(r *PostgreSQLReader) {
@@ -111,6 +158,10 @@ func (r *PostgreSQLReader) ListSessionEvents(ctx context.Context, ws workspace.I
 
 		events, cursors, err := scanEventRows(rows, sessionID)
 		if err != nil {
+			return err
+		}
+		_ = rows.Close()
+		if err := r.renderEventsTx(ctx, tx, ws, sessionID, eventPointers(events)); err != nil {
 			return err
 		}
 		if len(events) > options.Limit {
@@ -216,6 +267,10 @@ func (r *PostgreSQLReader) ListThreadEvents(ctx context.Context, ws workspace.ID
 
 		events, cursors, err := scanEventRows(rows, sessionID)
 		if err != nil {
+			return err
+		}
+		_ = rows.Close()
+		if err := r.renderEventsTx(ctx, tx, ws, sessionID, eventPointers(events)); err != nil {
 			return err
 		}
 		if len(events) > options.Limit {
@@ -411,7 +466,15 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
 			}
 			changes = append(changes, change)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		_ = rows.Close()
+		events := make([]*Event, 0, len(changes))
+		for index := range changes {
+			events = append(events, &changes[index].Event)
+		}
+		return r.renderEventsTx(ctx, tx, scope.WorkspaceID, scope.SessionID, events)
 	})
 	if err != nil {
 		return nil, err
@@ -481,6 +544,14 @@ func ensureReadableThreadTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.
 		return &httpapi.NotFoundError{Message: "session thread not found"}
 	}
 	return nil
+}
+
+func eventPointers(events []Event) []*Event {
+	pointers := make([]*Event, 0, len(events))
+	for index := range events {
+		pointers = append(pointers, &events[index])
+	}
+	return pointers
 }
 
 type eventRowCursor struct {

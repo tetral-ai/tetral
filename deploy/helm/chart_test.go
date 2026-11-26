@@ -315,9 +315,9 @@ func TestHelmChartNetworkPeersAreOverridable(t *testing.T) {
 		"10.7.0.0/16":           12,
 		"edge-override-fixture": 5,
 		"dns-override-fixture":  14,
-		"203.0.113.0/24":        9,
+		"203.0.113.0/24":        10,
 		"port: 25060":           12,
-		"port: 8443":            9,
+		"port: 8443":            10,
 	}
 	for needle, expected := range want {
 		if overrides[needle] != expected {

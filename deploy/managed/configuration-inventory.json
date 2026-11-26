@@ -933,6 +933,7 @@
         "TETRAL_DATABASE_TLS_SERVER_NAME",
         "TETRAL_DEPLOYMENT_ENVIRONMENT",
         "TETRAL_EVENT_STREAM_ACTIVE_REQUESTS",
+        "TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS",
         "TETRAL_EVENT_STREAM_DATABASE_URL",
         "TETRAL_EVENT_STREAM_HEARTBEAT_INTERVAL_MS",
         "TETRAL_EVENT_STREAM_HTTP_ADDR",
@@ -959,12 +960,13 @@
         "viewer_frames": 128,
         "subscription_bytes": 8388608,
         "subscription_frames": 2048,
-        "active_requests": 32
+        "active_requests": 32,
+        "attachment_lifetime_seconds": 3600
       },
-      "units": "milliseconds, bytes, frames, requests",
+      "units": "milliseconds, bytes, frames, requests; attachment lifetime in seconds",
       "unset_zero": "Exact empty defaults; zero invalid.",
-      "constraints": "Timers<=60000/setup<=10000; bounded queues; viewer<=hub. Formal SSE framing/pagination constants stay domain-owned.",
-      "projection": "eventStream values and preview subscriber fields; existing actual parser proof retained.",
+      "constraints": "Timers<=60000/setup<=10000; bounded queues; viewer<=hub. Formal SSE framing/pagination constants stay domain-owned. The attachment lifetime is a positive integer number of seconds.",
+      "projection": "eventStream values and preview subscriber fields; existing actual parser proof retained. imageStore.lifetimeSeconds projects the attachment lifetime; the blob-transport Secret refs and blob TLS options give its reader the object store.",
       "proofs": [
         "services/event-stream/config_test.go",
         "deploy/helm/public_streaming_test.go"
@@ -1049,6 +1051,7 @@
         "ENGINE_DATA_DIR",
         "ENGINE_PORT",
         "ENGINE_VAULT_KEY",
+        "TETRAL_API_ATTACHMENT_LIFETIME_SECONDS",
         "TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE",
         "TETRAL_API_HTTP_ADDR",
         "TETRAL_API_METRICS_ADDR",
@@ -1056,11 +1059,14 @@
         "TETRAL_SESSION_EVENT_BODY_BYTE_CAP",
         "TETRAL_SESSION_EVENT_MAX_EVENTS_PER_REQUEST"
       ],
-      "defaults": {},
-      "units": "listener addresses, filesystem paths, workspace identities, bytes per minute",
+      "defaults": {
+        "attachment_lifetime_seconds": 3600,
+        "session_event_body_byte_cap": 32000000
+      },
+      "units": "listener addresses, filesystem paths, workspace identities, bytes per minute, attachment lifetime in seconds, body bytes",
       "unset_zero": "Owning startup parser supplies paths/listeners; boot workspace/key references required. An empty drive upload budget defaults to 500000000.",
-      "constraints": "Trusted HTTP transport complete and role-scope boot authority; schema/role versions are storage contract, CLI results are deliberate output. The drive upload budget is an integer of at least 65536.",
-      "projection": "API ConfigMap/Secret refs and native HTTP trust; database preparation remains explicit operator command. drives.uploadBudgetBytesPerMinute (default 500000000) through api-config.",
+      "constraints": "Trusted HTTP transport complete and role-scope boot authority; schema/role versions are storage contract, CLI results are deliberate output. The drive upload budget is an integer of at least 65536. The attachment lifetime and the session event body cap are positive integers.",
+      "projection": "API ConfigMap/Secret refs and native HTTP trust; database preparation remains explicit operator command. drives.uploadBudgetBytesPerMinute (default 500000000) through api-config. imageStore.lifetimeSeconds projects the attachment lifetime and api.sessionEventBodyByteCap (default 32000000) the session event body cap, both through api-config.",
       "proofs": [
         "services/api/config_validators_test.go",
         "services/api/startup_config_surface_test.go"

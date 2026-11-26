@@ -456,6 +456,8 @@ metadata:
     app.kubernetes.io/component: event-stream
     app.kubernetes.io/part-of: tetral
     app.kubernetes.io/managed-by: kustomize
+  annotations:
+    tetral.ai/egress-intent: "blob.example.internal"
 spec:
   podSelector:
     matchLabels:
@@ -489,6 +491,12 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
     - to:
         - namespaceSelector:
             matchLabels:
@@ -1261,6 +1269,8 @@ data:
   TETRAL_SERVICE_VERSION: "dev"
   ENGINE_DATA_DIR: /var/tetral/data
   TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE: "500000000"
+  TETRAL_API_ATTACHMENT_LIFETIME_SECONDS: "3600"
+  TETRAL_SESSION_EVENT_BODY_BYTE_CAP: "32000000"
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -2176,6 +2186,16 @@ spec:
                 configMapKeyRef:
                   name: api-config
                   key: TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE
+            - name: TETRAL_API_ATTACHMENT_LIFETIME_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: api-config
+                  key: TETRAL_API_ATTACHMENT_LIFETIME_SECONDS
+            - name: TETRAL_SESSION_EVENT_BODY_BYTE_CAP
+              valueFrom:
+                configMapKeyRef:
+                  name: api-config
+                  key: TETRAL_SESSION_EVENT_BODY_BYTE_CAP
             - name: TETRAL_BLOB_ENDPOINT
               valueFrom:
                 secretKeyRef:
@@ -2872,6 +2892,12 @@ spec:
               value: "tetral-postgres.tetral-system.svc.cluster.local"
             - name: TETRAL_DB_MAX_OPEN_CONNS
               value: "20"
+            - name: TETRAL_BLOB_DELETE_TIMEOUT_MS
+              value: "30000"
+            - name: TETRAL_BLOB_TLS_CA_PATH
+              value: /var/run/tetral/store-trust/object-store-ca.crt
+            - name: TETRAL_BLOB_TLS_SERVER_NAME
+              value: "tetral-object-store.tetral-system.svc.cluster.local"
             - name: TETRAL_HTTP_TRANSPORT
               value: "native-mtls"
             - name: TETRAL_HTTP_TLS_CA_PATH
@@ -2938,6 +2964,33 @@ spec:
                 secretKeyRef:
                   name: "auth-internal-principal"
                   key: public_key_b64
+            - name: TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS
+              value: "3600"
+            - name: TETRAL_BLOB_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: "tetral-blob"
+                  key: endpoint
+            - name: TETRAL_BLOB_REGION
+              valueFrom:
+                secretKeyRef:
+                  name: "tetral-blob"
+                  key: region
+            - name: TETRAL_BLOB_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: "tetral-blob"
+                  key: bucket
+            - name: TETRAL_BLOB_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: "tetral-blob"
+                  key: access-key
+            - name: TETRAL_BLOB_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: "tetral-blob"
+                  key: secret-key
           ports:
             - name: http
               containerPort: 8080

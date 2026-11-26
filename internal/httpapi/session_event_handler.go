@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -16,17 +17,20 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-const sessionEventBodyByteCap = 1 << 20
+const SessionEventBodyByteCap = 32_000_000
 const sessionEventIdempotencyKeyByteCap = 255
 
 type sessionEventService interface {
 	AppendClientEvents(context.Context, workspace.ID, string, string, sessionevent.AppendRequest) (*sessionevent.AppendResult, error)
 }
 
+type SessionEventPayloadRenderer func(ctx context.Context, ws workspace.ID, sessionID, eventType string, payload json.RawMessage) (json.RawMessage, error)
+
 type SessionEventHandler struct {
 	service     sessionEventService
 	bodyByteCap int64
 	limits      sessionevent.Limits
+	render      SessionEventPayloadRenderer
 }
 
 type SessionEventHandlerOption func(*SessionEventHandler)
@@ -39,6 +43,12 @@ func WithSessionEventBodyByteCap(byteCap int64) SessionEventHandlerOption {
 	}
 }
 
+func WithSessionEventPayloadRenderer(render SessionEventPayloadRenderer) SessionEventHandlerOption {
+	return func(h *SessionEventHandler) {
+		h.render = render
+	}
+}
+
 func WithSessionEventLimits(limits sessionevent.Limits) SessionEventHandlerOption {
 	return func(h *SessionEventHandler) {
 		h.limits = limits
@@ -48,7 +58,7 @@ func WithSessionEventLimits(limits sessionevent.Limits) SessionEventHandlerOptio
 func NewSessionEventHandler(service sessionEventService, options ...SessionEventHandlerOption) *SessionEventHandler {
 	handler := &SessionEventHandler{
 		service:     service,
-		bodyByteCap: sessionEventBodyByteCap,
+		bodyByteCap: SessionEventBodyByteCap,
 		limits:      sessionevent.DefaultLimits(),
 	}
 	for _, option := range options {
@@ -104,6 +114,16 @@ func (h *SessionEventHandler) appendClientEvents(w http.ResponseWriter, r *http.
 		appendedEvents = result.Data
 	}
 	responseEvents := publicSessionEventHTTPEvents(appendedEvents)
+	if h.render != nil {
+		for index := range responseEvents {
+			rendered, err := h.render(r.Context(), workspaceID, responseEvents[index].SessionID, responseEvents[index].Type, responseEvents[index].Payload)
+			if err != nil {
+				writeError(w, r, err)
+				return
+			}
+			responseEvents[index].Payload = rendered
+		}
+	}
 	WriteJSON(w, r, http.StatusOK, publicSessionEventHTTPResponse{Data: responseEvents})
 }
 
@@ -142,7 +162,7 @@ func (h *SessionEventHandler) readStrictSessionEventBody(w http.ResponseWriter, 
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			return nil, &SessionEventRequestTooLargeError{Message: "request body too large"}
+			return nil, &RequestTooLargeError{Message: fmt.Sprintf("request body exceeds the limit of %d bytes", h.bodyByteCap)}
 		}
 		return nil, err
 	}

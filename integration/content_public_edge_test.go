@@ -22,15 +22,32 @@ import (
 )
 
 func startContentPublicEdge(t *testing.T, pools *storagetest.WorkloadDB, objects blob.BlobStore) (string, string) {
-	return startContentPublicEdgeWithEvents(t, pools, objects, func(reader *internaleventstream.PostgreSQLReader, verifier *auth.InternalPrincipalVerifier, _ string) http.Handler {
+	return startContentPublicEdgeWithEvents(t, pools, objects, contentEventsRouter(t))
+}
+
+func contentEventsRouter(t *testing.T) func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler {
+	return func(reader *internaleventstream.PostgreSQLReader, verifier *auth.InternalPrincipalVerifier, _ string) http.Handler {
 		idle := eventstream.NewIdleCoalescer(reader, time.Millisecond, nil)
 		t.Cleanup(idle.Close)
 		return eventstream.NewRouter(reader, verifier, eventstream.WithIdleCoalescer(idle), eventstream.WithStreamCompletedCheckLimit(1))
-	})
+	}
+}
+
+type publicEdgeSettings struct {
+	env                publicEdgeEnv
+	attachmentLifetime time.Duration
 }
 
 func startContentPublicEdgeWithEvents(t *testing.T, pools *storagetest.WorkloadDB, objects blob.BlobStore, eventsFactory func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string) {
 	t.Helper()
+	return startConfiguredPublicEdge(t, pools, objects, publicEdgeSettings{}, eventsFactory)
+}
+
+func startConfiguredPublicEdge(t *testing.T, pools *storagetest.WorkloadDB, objects blob.BlobStore, settings publicEdgeSettings, eventsFactory func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string) {
+	t.Helper()
+	if settings.attachmentLifetime == 0 {
+		settings.attachmentLifetime = time.Hour
+	}
 	privateKey, err := auth.GenerateEd25519PrivateKeyBase64()
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +76,7 @@ func startContentPublicEdgeWithEvents(t *testing.T, pools *storagetest.WorkloadD
 	if err := os.Chmod(dataDirectory, 0700); err != nil {
 		t.Fatal(err)
 	}
-	apiRouter, err := tetralapi.BuildRouter(ctx, tetralapi.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(apiPool), RawDatabase: apiPool, VaultKey: publicEdgeVaultKey, DataDir: dataDirectory, Env: publicEdgeEnv{}, BlobStore: objects, PrincipalVerifier: verifier})
+	apiRouter, err := tetralapi.BuildRouter(ctx, tetralapi.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(apiPool), RawDatabase: apiPool, VaultKey: publicEdgeVaultKey, DataDir: dataDirectory, Env: settings.env, BlobStore: objects, PrincipalVerifier: verifier})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +87,8 @@ func startContentPublicEdgeWithEvents(t *testing.T, pools *storagetest.WorkloadD
 	})
 	apiServer := httptest.NewServer(apiRouter)
 	t.Cleanup(apiServer.Close)
-	reader := internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "event_stream", nil)), internaleventstream.WithPageTokenSecret([]byte(publicEdgeVaultKey)))
+	reader := internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "event_stream", nil)), internaleventstream.WithPageTokenSecret([]byte(publicEdgeVaultKey)),
+		internaleventstream.WithAttachments(objects, settings.attachmentLifetime))
 	events := httptest.NewServer(eventsFactory(reader, verifier, signer.PublicKeyBase64()))
 	t.Cleanup(events.Close)
 	edge, err := newPublicEdge(authServer.URL, apiServer.URL, events.URL, startEdgeAuthorization(t, authPool, signer, time.Minute))

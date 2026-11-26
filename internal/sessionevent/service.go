@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -113,6 +114,8 @@ type preparedEvent struct {
 	id             string
 	eventType      string
 	payload        json.RawMessage
+	content        []ContentBlock
+	attachments    []preparedAttachment
 	targetThreadID string
 	toolUseEventID string
 	toolResult     string
@@ -160,16 +163,28 @@ func prepareIncomingEvents(request AppendRequest, limits Limits) ([]preparedEven
 			if len(event.Content) == 0 {
 				return nil, &ValidationError{Message: "user.message content must be a non-empty array"}
 			}
-			for _, block := range event.Content {
-				if err := validateContentBlock(block); err != nil {
+			var attachments []preparedAttachment
+			textBytes := 0
+			for index, block := range event.Content {
+				if block.Type == ContentBlockTypeText {
+					textBytes += len(block.Text)
+					continue
+				}
+				data, blockText, err := admitSourcedBlock(block)
+				if err != nil {
 					return nil, err
 				}
+				textBytes += blockText
+				attachments = append(attachments, preparedAttachment{block: index, mediaType: block.Source.MediaType, data: data})
+			}
+			if textBytes > EventTextByteLimit {
+				return nil, &ValidationError{Message: fmt.Sprintf("the text of a user.message is %d bytes; the limit is %d bytes", textBytes, EventTextByteLimit)}
 			}
 			payload, err := json.Marshal(messagePayload{Content: event.Content})
 			if err != nil {
 				return nil, err
 			}
-			prepared = append(prepared, preparedEvent{eventType: EventTypeUserMessage, payload: payload})
+			prepared = append(prepared, preparedEvent{eventType: EventTypeUserMessage, payload: payload, content: event.Content, attachments: attachments})
 		case EventTypeUserInterrupt:
 			if len(event.Content) != 0 {
 				return nil, &ValidationError{Message: "user.interrupt must not include content"}
@@ -211,15 +226,6 @@ func prepareIncomingEvents(request AppendRequest, limits Limits) ([]preparedEven
 		}
 	}
 	return prepared, nil
-}
-
-func validateContentBlock(block ContentBlock) error {
-	switch block.Type {
-	case ContentBlockTypeText:
-		return nil
-	default:
-		return &ValidationError{Message: "content block type must be text"}
-	}
 }
 
 func prepareAppendIdempotency(rawKey string, request AppendRequest) (appendIdempotency, error) {
@@ -442,7 +448,9 @@ func decodeContentBlock(raw json.RawMessage) (ContentBlock, error) {
 			return ContentBlock{}, &ValidationError{Message: "content block text must be a string"}
 		}
 		return ContentBlock{Type: blockType, Text: text}, nil
+	case ContentBlockTypeImage, ContentBlockTypeDocument:
+		return decodeSourcedBlock(blockType, fields)
 	default:
-		return ContentBlock{}, &ValidationError{Message: "content block type must be text"}
+		return ContentBlock{}, &ValidationError{Message: "content block type must be text, image or document"}
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/auth"
@@ -37,7 +38,9 @@ const (
 	envSessionEventMaxEventsPerRequest            = "TETRAL_SESSION_EVENT_MAX_EVENTS_PER_REQUEST"
 	envTetralAuthInternalPrincipalPublicKey       = "TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64"
 	envDriveUploadBudgetBytesPerMinute            = "TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE"
-	defaultSessionEventBodyByteCap          int64 = 1 << 20
+	envAttachmentLifetimeSeconds                  = "TETRAL_API_ATTACHMENT_LIFETIME_SECONDS"
+	defaultSessionEventBodyByteCap          int64 = httpapi.SessionEventBodyByteCap
+	defaultAttachmentLifetimeSeconds              = 3600
 )
 
 type RouterConfig struct {
@@ -229,18 +232,21 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 	vaultService := vault.NewService(vaultStore, credentialStore)
 
 	sessionEventService := sessionevent.NewService(
-		sessionevent.NewPostgreSQLStore(cfg.RuntimeClient),
+		sessionevent.NewPostgreSQLStore(cfg.RuntimeClient, sessionevent.WithAttachmentBlobs(blobStore)),
 		sessionevent.WithLimits(runtimeControlConfig.SessionEventLimits),
+	)
+	eventReader := eventstream.NewPostgreSQLReader(
+		cfg.RuntimeClient,
+		eventstream.WithPageTokenSecret(eventPageTokenSecret),
+		eventstream.WithAttachments(blobStore, runtimeControlConfig.AttachmentLifetime),
 	)
 	sessionEventHandler := httpapi.NewSessionEventHandler(
 		sessionEventService,
 		httpapi.WithSessionEventBodyByteCap(runtimeControlConfig.SessionEventBodyByteCap),
 		httpapi.WithSessionEventLimits(runtimeControlConfig.SessionEventLimits),
+		httpapi.WithSessionEventPayloadRenderer(eventReader.RenderPayload),
 	)
-	sessionEventListHandler := eventstream.NewListHandler(eventstream.NewPostgreSQLReader(
-		cfg.RuntimeClient,
-		eventstream.WithPageTokenSecret(eventPageTokenSecret),
-	))
+	sessionEventListHandler := eventstream.NewListHandler(eventReader)
 
 	agentService := agent.NewService(
 		agentStore,
@@ -374,6 +380,7 @@ type runtimeControlConfig struct {
 	SessionEventBodyByteCap int64
 	MaxEventsPerRequest     int
 	SessionEventLimits      sessionevent.Limits
+	AttachmentLifetime      time.Duration
 }
 
 func loadRuntimeControlConfigFromEnv(env Env) (runtimeControlConfig, error) {
@@ -385,6 +392,11 @@ func loadRuntimeControlConfigFromEnv(env Env) (runtimeControlConfig, error) {
 	if config.MaxEventsPerRequest, err = loadPositiveInt(env, envSessionEventMaxEventsPerRequest, config.MaxEventsPerRequest); err != nil {
 		return runtimeControlConfig{}, err
 	}
+	lifetimeSeconds, err := loadPositiveInt(env, envAttachmentLifetimeSeconds, defaultAttachmentLifetimeSeconds)
+	if err != nil {
+		return runtimeControlConfig{}, err
+	}
+	config.AttachmentLifetime = time.Duration(lifetimeSeconds) * time.Second
 	config.SessionEventLimits = sessionevent.Limits{
 		MaxEventsPerRequest: config.MaxEventsPerRequest,
 	}
@@ -409,6 +421,7 @@ func defaultRuntimeControlConfig() runtimeControlConfig {
 		SessionEventBodyByteCap: defaultSessionEventBodyByteCap,
 		MaxEventsPerRequest:     limits.MaxEventsPerRequest,
 		SessionEventLimits:      limits,
+		AttachmentLifetime:      defaultAttachmentLifetimeSeconds * time.Second,
 	}
 }
 

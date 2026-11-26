@@ -46,8 +46,9 @@ func NewRuntimeInputID() string {
 }
 
 type ContentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	Type   string         `json:"type"`
+	Text   string         `json:"text,omitempty"`
+	Source *ContentSource `json:"source,omitempty"`
 }
 
 func (b ContentBlock) MarshalJSON() ([]byte, error) {
@@ -57,6 +58,11 @@ func (b ContentBlock) MarshalJSON() ([]byte, error) {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		}{Type: b.Type, Text: b.Text})
+	case ContentBlockTypeImage, ContentBlockTypeDocument:
+		return json.Marshal(struct {
+			Type   string         `json:"type"`
+			Source *ContentSource `json:"source"`
+		}{Type: b.Type, Source: b.Source})
 	default:
 		type contentBlockAlias ContentBlock
 		return json.Marshal(contentBlockAlias(b))

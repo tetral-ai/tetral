@@ -8,6 +8,8 @@ metadata:
     app.kubernetes.io/component: event-stream
     app.kubernetes.io/part-of: tetral
     app.kubernetes.io/managed-by: kustomize
+  annotations:
+    tetral.ai/egress-intent: "blob.example.internal"
 spec:
   podSelector:
     matchLabels:
@@ -41,6 +43,12 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
     - to:
         - namespaceSelector:
             matchLabels:

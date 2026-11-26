@@ -452,3 +452,6 @@ authIssuerNetwork:
 # readable after it is stored; Bridge collects it afterwards.
 imageStore:
   lifetimeSeconds: 3600
+
+api:
+  sessionEventBodyByteCap: 32000000

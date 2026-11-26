@@ -836,9 +836,11 @@ func TestKubernetesManifestEventStreamAndCleanupRestrictEgress(t *testing.T) {
 		"port: 5432",
 		"kubernetes.io/metadata.name: kube-system",
 		"port: 53",
+		`tetral.ai/egress-intent: "blob.example.internal"`,
 	} {
 		requireContains(t, eventStream, required)
 	}
+	requireNetworkPolicyEgressIPBlock(t, eventStream, 443, "0.0.0.0/0")
 	for _, forbidden := range []string{
 		"bridge",
 		"agent-runtime",

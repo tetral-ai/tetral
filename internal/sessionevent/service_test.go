@@ -89,36 +89,29 @@ func TestAppendClientEventsPreservesEmptyTextBlockField(t *testing.T) {
 	}})
 }
 
-func TestDecodeAppendRequestRejectsNonFileMediaSourcesWithUploadFirstMessage(t *testing.T) {
-	for _, sourceType := range []string{"base64", "url"} {
+func TestDecodeAppendRequestRefusesAnImageSourceOtherThanBase64(t *testing.T) {
+	for _, sourceType := range []string{"url", "file"} {
 		t.Run(sourceType, func(t *testing.T) {
 			_, err := DecodeAppendRequest([]byte(fmt.Sprintf(
-				`{"events":[{"type":"user.message","content":[{"type":"image","source":{"type":%q,"data":"ignored"}}]}]}`,
+				`{"events":[{"type":"user.message","content":[{"type":"image","source":{"type":%q,"url":"https://example.com/a.png"}}]}]}`,
 				sourceType,
 			)))
 			var validation *ValidationError
-			if !errors.As(err, &validation) {
-				t.Fatalf("error = %T %v; want ValidationError", err, err)
-			}
-			want := "content block type must be text"
-			if validation.Message != want {
-				t.Fatalf("message = %q; want %q", validation.Message, want)
+			if !errors.As(err, &validation) || validation.Message != "image block source.type must be base64" {
+				t.Fatalf("error = %v; want the base64 source reason", err)
 			}
 		})
 	}
 }
 
-func TestPrepareIncomingEventsRejectsMissingFileSourceWithoutPanicking(t *testing.T) {
+func TestPrepareIncomingEventsRefusesAnImageWithoutSource(t *testing.T) {
 	_, err := prepareIncomingEvents(AppendRequest{Events: []IncomingEvent{{
 		Type:    EventTypeUserMessage,
 		Content: []ContentBlock{{Type: "image"}},
 	}}}, DefaultLimits())
 	var validation *ValidationError
-	if !errors.As(err, &validation) {
-		t.Fatalf("error = %T %v; want ValidationError", err, err)
-	}
-	if validation.Message != "content block type must be text" {
-		t.Fatalf("message = %q; want text-only content block type", validation.Message)
+	if !errors.As(err, &validation) || validation.Message != "image block source is required" {
+		t.Fatalf("error = %v; want the missing source reason", err)
 	}
 }
 

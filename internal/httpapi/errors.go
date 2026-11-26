@@ -55,12 +55,6 @@ type RequestTooLargeError struct {
 
 func (e *RequestTooLargeError) Error() string { return e.Message }
 
-type SessionEventRequestTooLargeError struct {
-	Message string
-}
-
-func (e *SessionEventRequestTooLargeError) Error() string { return e.Message }
-
 type UnavailableError struct {
 	Message string
 }
@@ -130,7 +124,6 @@ func classifyError(err error) errorClassification {
 	var conflict *ConflictError
 	var auth *AuthenticationError
 	var tooLarge *RequestTooLargeError
-	var sessionEventTooLarge *SessionEventRequestTooLargeError
 
 	var sessionNotFound *sessionErrors.NotFoundError
 	var sessionValidation *sessionErrors.ValidationError
@@ -195,8 +188,6 @@ func classifyError(err error) errorClassification {
 		return classified(http.StatusUnauthorized, "authentication_error", "missing workspace context")
 	case errors.As(err, &tooLarge):
 		return classified(http.StatusRequestEntityTooLarge, "request_too_large", tooLarge.Message)
-	case errors.As(err, &sessionEventTooLarge):
-		return classified(http.StatusRequestEntityTooLarge, "invalid_request_error", sessionEventTooLarge.Message)
 	case errors.As(err, &notImpl):
 		return classified(http.StatusNotImplemented, "not_implemented", notImpl.Message)
 	case errors.As(err, &notFound):

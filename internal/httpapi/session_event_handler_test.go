@@ -309,10 +309,6 @@ func TestSessionEventIngressAcceptsUserInterrupt(t *testing.T) {
 }
 
 func TestSessionEventIngressRejectsRemovedTypeAndInterruptContent(t *testing.T) {
-	// The removed legacy interrupt type is now an unknown event type and is
-	// rejected through the unknown-type path. The acceptance proof keeps the old
-	// token name out of production code while pinning the rejection behavior:
-	// only the supported user input union is accepted.
 	for _, testCase := range []struct {
 		name string
 		body string
@@ -415,7 +411,7 @@ func TestSessionEventIngressStrictBodyRejectsBeforeService(t *testing.T) {
 func TestSessionEventIngressOversizedBodyRejectsBeforeService(t *testing.T) {
 	service := &recordingSessionEventHTTPService{}
 	router := newSessionEventHTTPRouter(service)
-	body := `{"events":[{"type":"user.message","content":[{"type":"text","text":"` + strings.Repeat("x", 1<<20) + `"}]}]}`
+	body := `{"events":[{"type":"user.message","content":[{"type":"text","text":"` + strings.Repeat("x", httpapi.SessionEventBodyByteCap) + `"}]}]}`
 	request := httptest.NewRequest(http.MethodPost, "/v1/sessions/sesn_big/events?beta=true", strings.NewReader(body))
 	request.Header.Set("x-api-key", testAPIKey)
 	request.Header.Set("Idempotency-Key", sessionEventHTTPIdempotencyKey)
@@ -426,7 +422,7 @@ func TestSessionEventIngressOversizedBodyRejectsBeforeService(t *testing.T) {
 	if recorder.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d; want 413 body=%s", recorder.Code, recorder.Body.String())
 	}
-	assertErrorType(t, recorder, "invalid_request_error")
+	assertErrorType(t, recorder, "request_too_large")
 	if len(service.calls) != 0 {
 		t.Fatalf("service calls = %d; want 0", len(service.calls))
 	}
@@ -459,7 +455,10 @@ func TestSessionEventIngressUsesConfiguredBodyCapAndBatchLimit(t *testing.T) {
 	if tooLargeRecorder.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("too-large status = %d body=%s; want 413", tooLargeRecorder.Code, tooLargeRecorder.Body.String())
 	}
-	assertErrorType(t, tooLargeRecorder, "invalid_request_error")
+	assertErrorType(t, tooLargeRecorder, "request_too_large")
+	if !strings.Contains(tooLargeRecorder.Body.String(), "request body exceeds the limit of 128 bytes") {
+		t.Fatalf("too-large body=%s; want the configured limit named", tooLargeRecorder.Body.String())
+	}
 	if len(service.calls) != 0 {
 		t.Fatalf("service calls after configured body cap rejection = %d; want 0", len(service.calls))
 	}
@@ -477,8 +476,6 @@ func TestSessionEventIngressUsesConfiguredBodyCapAndBatchLimit(t *testing.T) {
 	}
 }
 
-// An omitted header reaches admission as the explicit no-key value, never as a
-// minted key, so admission stores no receipt for it.
 func TestSessionEventIngressPassesMissingIdempotencyKeyAsNoKey(t *testing.T) {
 	service := &recordingSessionEventHTTPService{
 		result: testSessionEventHTTPResult("sevt_http_no_idem", "sesn_no_idem"),
@@ -640,8 +637,6 @@ func newSessionEventHTTPRouter(service *recordingSessionEventHTTPService) http.H
 	return httpapi.NewRouter(httpapi.NewSessionHandler(&sessionEventHTTPFacts{}), "", httpapi.WithAuthenticator(authenticator), httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(service)))
 }
 
-// The ingress fixture supplies an explicit trusted Session owner, just as the
-// production API wires its Session handler alongside event admission.
 type sessionEventHTTPFacts struct {
 	fakeSessionService
 	lookupCalls int

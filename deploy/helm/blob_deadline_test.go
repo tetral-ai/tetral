@@ -6,11 +6,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/blob"
 	bridge "github.com/tetral-ai/tetral/services/bridge"
+	eventstream "github.com/tetral-ai/tetral/services/event-stream"
 )
 
 func TestBlobDeleteDeadlineProjection(t *testing.T) {
@@ -49,7 +53,7 @@ func TestBlobDeleteDeadlineProjection(t *testing.T) {
 	}
 }
 
-func TestBridgeAttachmentLifetimeNumericValuesFile(t *testing.T) {
+func TestEveryAttachmentReaderTakesItsLifetimeFromOneValue(t *testing.T) {
 	helm := requireHelm(t)
 	chart := filepath.Join(engineRoot(t), "deploy/helm/tetral")
 	for _, seconds := range []int64{3600, 31536000, 63072000} {
@@ -63,9 +67,69 @@ func TestBridgeAttachmentLifetimeNumericValuesFile(t *testing.T) {
 				t.Fatalf("render: %v %s", err, output)
 			}
 			envs := configurationEnvironments(t, uniqueObjects(t, decodeManifestObjects(t, bytes.NewReader(output), "numeric values file")))
+			lifetime := time.Duration(seconds) * time.Second
 			cfg, err := bridge.BridgeAPIConfigFromEnv(envs["bridge"])
-			if err != nil || cfg.AttachmentLifetime != time.Duration(seconds)*time.Second {
-				t.Fatalf("numeric lifetime: %s %v", cfg.AttachmentLifetime, err)
+			if err != nil || cfg.AttachmentLifetime != lifetime {
+				t.Fatalf("Bridge lifetime: %s %v", cfg.AttachmentLifetime, err)
+			}
+			stream, err := eventstream.AttachmentConfigFromEnv(func(key string) string { return envs["event-stream"][key] })
+			if err != nil || stream.Lifetime != lifetime {
+				t.Fatalf("event stream lifetime: %s %v", stream.Lifetime, err)
+			}
+			if got := envs["api"]["TETRAL_API_ATTACHMENT_LIFETIME_SECONDS"]; got != fmt.Sprint(seconds) {
+				t.Fatalf("API lifetime = %q; want %d", got, seconds)
+			}
+		})
+	}
+}
+
+func TestTheEventStreamReachesTheImageStoreAsTheAPIDoes(t *testing.T) {
+	helm := requireHelm(t)
+	chart := filepath.Join(engineRoot(t), "deploy/helm/tetral")
+	for profile, values := range map[string][]string{"default": nil, "hardened": {"transport.profile=hardened"}} {
+		t.Run(profile, func(t *testing.T) {
+			objects := uniqueObjects(t, renderChart(t, helm, chart, values...))
+			envs := configurationEnvironments(t, objects)
+			blobKeys := 0
+			for key, value := range envs["api"] {
+				if !strings.HasPrefix(key, "TETRAL_BLOB_") {
+					continue
+				}
+				blobKeys++
+				if envs["event-stream"][key] != value {
+					t.Fatalf("event stream %s = %q; the API has %q", key, envs["event-stream"][key], value)
+				}
+			}
+			if blobKeys == 0 || envs["event-stream"][blob.EnvTLSCAPath] == "" {
+				t.Fatal("the API's blob settings and blob TLS are not rendered")
+			}
+			if envs["event-stream"]["TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS"] == "" {
+				t.Fatal("the event stream has no attachment lifetime")
+			}
+			policy := func(name string) map[string]any {
+				object := objects["networking.k8s.io/v1|NetworkPolicy|tetral-system|"+name]
+				if object == nil {
+					t.Fatalf("no NetworkPolicy %s", name)
+				}
+				return object
+			}
+			api, stream := policy("api"), policy("event-stream")
+			intent := func(object map[string]any) any {
+				return configurationAt(object, "metadata", "annotations", "tetral.ai/egress-intent")
+			}
+			if intent(api) == nil || !reflect.DeepEqual(intent(stream), intent(api)) {
+				t.Fatalf("event stream egress intent %v; the API has %v", intent(stream), intent(api))
+			}
+			var blobEgress any
+			for _, rule := range configurationList(configurationAt(api, "spec", "egress")) {
+				for _, port := range configurationList(configurationMap(rule)["ports"]) {
+					if fmt.Sprint(configurationMap(port)["port"]) == "443" {
+						blobEgress = rule
+					}
+				}
+			}
+			if blobEgress == nil || !slices.ContainsFunc(configurationList(configurationAt(stream, "spec", "egress")), func(rule any) bool { return reflect.DeepEqual(rule, blobEgress) }) {
+				t.Fatalf("event stream egress %v lacks the API's blob egress %v", configurationAt(stream, "spec", "egress"), blobEgress)
 			}
 		})
 	}

@@ -391,18 +391,35 @@ this README does not restate that matrix.
 A rejected input writes no `session_events` row, pending-approval row, or queue
 job.
 
-`user.message` content is the SDK block array. The admitted block type is
-`text`:
+`user.message` content is the SDK block array of `text`, `image` and
+`document` blocks. Every check runs before anything is stored; a size reason
+names its limit:
 
 | Check | Rule / failure |
 | --- | --- |
-| Block type | `text`; any other, `image` and `document` included → `400` "content block type must be text". |
+| Block type | `text`, `image` or `document`; any other → `400` "content block type must be text, image or document". |
+| Image source | `{type: "base64", media_type, data}` with `image/jpeg`, `image/png`, `image/gif` or `image/webp`; another source type or media type → `400`. |
+| Image data | standard base64 of at most 10,000,000 bytes of text, whose decoded bytes are of `media_type` (the header is read with the standard decoders and `golang.org/x/image/webp`), at most 8000 pixels on each side and at most 30,000 patches of 32×32 pixels (⌈width ÷ 32⌉ × ⌈height ÷ 32⌉); malformed base64, a mismatched or unreadable image or a bound passed → `400`. |
+| Document source | `{type: "base64", media_type: "application/pdf", data}` or `{type: "text", media_type: "text/plain", data}`; another source → `400`. |
+| PDF | decoded bytes at most 10,485,760, opened by `pdfcount.Count` without encryption or password; a larger, encrypted or unreadable PDF → `400`. |
+| Event text | the text blocks and the `data` of the `text/plain` documents of one event sum to at most 1,000,000 UTF-8 bytes → else `400`. |
 | Batch size | ≤ `TETRAL_SESSION_EVENT_MAX_EVENTS_PER_REQUEST` (default 32) events → `400` "events exceeds the per-request limit". |
-| Body bytes | ≤ `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` (default 1 MiB) → `413 invalid_request_error` "request body too large". |
+| Body bytes | ≤ `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` (default 32,000,000, Helm `api.sessionEventBodyByteCap`) → `413 request_too_large` "request body exceeds the limit of N bytes", the answer of every route to a body over its limit. |
 
 Both admission caps are startup env config validated positive
 (`services/api/cmd/tetral-api`; zero or negative fails closed before the
-process serves). Admitted blocks are stored verbatim.
+process serves). Text blocks are stored verbatim. Each image and document is
+uploaded through `imagestore.Upload` before the admission transaction and
+stored through `imagestore.Store` in it, for the message's Session and main
+thread; the stored payload and the stored answer of a keyed request hold the
+reference `{"type": "attachment", "attachment_id", "media_type", "size_bytes"}`
+in the block's source in place of `data`, and no other copy of the bytes
+exists. The same bytes posted twice are two rows over one object. The list and
+the answer of the POST render the reference back through the event stream's
+reader: the bytes while the row is younger than
+`TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` (default 3600, Helm
+`imageStore.lifetimeSeconds`), else `[image expired]` or `[document expired]`
+(`services/event-stream/README.md`).
 
 Batch order is preserved in per-thread `session_events.sequence` and the
 session-global `insert_stream_position`, both allocated in batch order inside
@@ -454,11 +471,11 @@ Events API errors use the shared SDK envelope:
 
 | Situation | HTTP status and error type |
 | --- | --- |
-| Unsupported event type, invalid batch shape, invalid content block, over-count batch, or a Cloud-rejected `user.tool_result` / `user.custom_tool_result` | `400 invalid_request_error` |
+| Unsupported event type, invalid batch shape, invalid content block or attachment, text over its total, over-count batch, or a Cloud-rejected `user.tool_result` / `user.custom_tool_result` | `400 invalid_request_error` |
 | Missing or invisible session, thread, or referenced event | `404 not_found_error` |
 | Pending approval missing, expired, already `resolving`, or the thread blocked by an unresolved external wait | `409 invalid_request_error` |
 | `Idempotency-Key` reused with a different canonical request | `409 invalid_request_error` |
-| Request body over `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` | `413 invalid_request_error` |
+| Request body over `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` | `413 request_too_large` |
 | Admission transaction, `session_events` write, or same-transaction `queue_jobs` write fails | `5xx api_error` |
 
 ### Resource lifecycle (session-scoped)
