@@ -1234,10 +1234,7 @@ func TestPostgreSQLInterruptCommitCancelsAdmissionFirstReviewerCustodyAtomically
 		`["`+interruptEventID+`"]`, "accepted", bindingID, podUID, 1, 1)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, parentID, interruptID, "interrupt_control", interruptEventID, 1, queue.DefaultMaxAttempts, time.Now().UTC())
-	interruptLease := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "reviewer-admission-first-interrupt",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
-	})
+	interruptLease := mustLeaseBridgeQueueJob(t, queueStore, "reviewer-admission-first-interrupt")
 	committed, err := store.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
 		Scope: scope, RuntimeInputId: interruptID, InterruptLeaseRef: sessionfixture.BridgeInterruptLeaseRef(interruptLease),
 	})
@@ -1301,10 +1298,7 @@ func TestPostgreSQLTargetedInterruptCancelsOnlyItsReviewerCustody(t *testing.T) 
 		`["`+interruptEvent+`"]`, "accepted", bindingID, podUID, 1, 1)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, childID, interruptID, "interrupt_control", interruptEvent, 1, queue.DefaultMaxAttempts, time.Now().UTC())
-	interruptLease := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "reviewer-targeted-interrupt",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
-	})
+	interruptLease := mustLeaseBridgeQueueJob(t, queueStore, "reviewer-targeted-interrupt")
 	committed, err := store.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
 		Scope: sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, podUID), RuntimeInputId: interruptID,
 		InterruptLeaseRef: sessionfixture.BridgeInterruptLeaseRef(interruptLease),

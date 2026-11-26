@@ -801,10 +801,7 @@ func leaseCleanupRuntimeJobForTest(t *testing.T, runtime *sql.DB, job jobrunner.
 	}); err != nil {
 		t.Fatalf("enqueue cleanup test job: %v", err)
 	}
-	leased, err := store.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindCleanupSession},
-		LeaseOwner: "bridge-cleanup-test", MaxJobs: 1, LeaseDuration: time.Minute,
-	})
+	leased, err := leaseJobRunnerJobs(store, "bridge-cleanup-test", 1)
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease cleanup test job = %#v/%v", leased, err)
 	}

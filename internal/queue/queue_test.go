@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -157,29 +156,6 @@ func TestNormalizeEnqueueRequestRejectsOversizedPayloadForEveryJobKind(t *testin
 	}
 }
 
-func TestLeaseBatchCapacityIsDerivedFromScopedTransportConstants(t *testing.T) {
-	if MaxQueueJobPayloadBytes != 64*1024 {
-		t.Fatalf("max queue payload = %d; want 64 KiB reference fuse", MaxQueueJobPayloadBytes)
-	}
-	want := (sessionrpc.MaxQueueLeaseGRPCMessageBytes - QueueLeaseResponseFixedOverhead) /
-		(MaxQueueJobPayloadBytes + QueueJobEnvelopeAllowance())
-	if got := MaxQueueLeaseJobs(); got != want {
-		t.Fatalf("max queue lease jobs = %d; want derived ceiling %d", got, want)
-	}
-	if err := ValidateLeaseBatchSize(MaxQueueLeaseJobs()); err != nil {
-		t.Fatalf("ValidateLeaseBatchSize(maximum): %v", err)
-	}
-	if err := ValidateLeaseBatchSize(MaxQueueLeaseJobs() + 1); !IsValidationError(err) {
-		t.Fatalf("ValidateLeaseBatchSize(over maximum) = %v; want validation error", err)
-	}
-	if err := ValidateLeaseRequest(LeaseRequest{
-		WorkspaceID: "ws_batch_cap", Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge",
-		MaxJobs: MaxQueueLeaseJobs() + 1, LeaseDuration: time.Minute,
-	}); !IsValidationError(err) {
-		t.Fatalf("ValidateLeaseRequest(over maximum) = %v; want queue-boundary validation error", err)
-	}
-}
-
 func TestQueueAcceptBoundariesRejectEveryOversizedVariableRequestField(t *testing.T) {
 	basePayload := []byte(`{"workspace_id":"ws_bounds","session_id":"sesn_bounds","cleanup_job_id":"cleanup_bounds"}`)
 	base := EnqueueRequest{
@@ -213,25 +189,6 @@ func TestQueueAcceptBoundariesRejectEveryOversizedVariableRequestField(t *testin
 			_, err := NormalizeEnqueueRequest(request)
 			if !IsValidationError(err) || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("NormalizeEnqueueRequest error = %v; want %s bound", err, test.want)
-			}
-		})
-	}
-
-	for _, test := range []struct {
-		name    string
-		request LeaseRequest
-		want    string
-	}{
-		{name: "workspace", request: LeaseRequest{
-			WorkspaceID: workspace.ID(strings.Repeat("w", workspace.MaxWorkspaceIDBytes+1)), Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute,
-		}, want: "workspace_id"},
-		{name: "lease owner", request: LeaseRequest{
-			WorkspaceID: "ws_bounds", Kinds: []string{KindRuntimeInput}, LeaseOwner: strings.Repeat("l", MaxQueueLeaseOwnerBytes+1), MaxJobs: 1, LeaseDuration: time.Minute,
-		}, want: "lease_owner"},
-	} {
-		t.Run("lease "+test.name, func(t *testing.T) {
-			if err := ValidateLeaseRequest(test.request); !IsValidationError(err) || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("ValidateLeaseRequest error = %v; want %s bound", err, test.want)
 			}
 		})
 	}

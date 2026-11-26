@@ -29,12 +29,12 @@ func TestPostgreSQLReplicaQueueMaintenanceCancellation(t *testing.T) {
 			initial := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtimeDB))
 			first := enqueueReplicaQueueConfig(t, initial, "default", "maintenance_a", 1)
 			second := enqueueReplicaQueueConfig(t, initial, "default", "maintenance_b", 1)
-			original, err := initial.Lease(watchdog, queue.LeaseRequest{WorkspaceID: "default", Kinds: []string{queue.KindRuntimeConfigUpdate}, LeaseOwner: "abandoned", MaxJobs: 2, LeaseDuration: 50 * time.Millisecond, Now: time.Now()})
+			original, err := leaseJobRunnerJobs(initial, "abandoned", 2)
 			if err != nil || len(original) != 2 {
 				t.Fatalf("initial leases=%d/%v", len(original), err)
 			}
-			awaitReplicaQueueExpiry(watchdog, t, admin, first)
-			awaitReplicaQueueExpiry(watchdog, t, admin, second)
+			expireReplicaQueueLease(watchdog, t, admin, first)
+			expireReplicaQueueLease(watchdog, t, admin, second)
 			barrier := &queueReclaimCommitBarrier{entered: make(chan struct{}), exited: make(chan struct{}), release: make(chan struct{})}
 			barrier.armed.Store(true)
 			var releaseOnce sync.Once
@@ -137,8 +137,8 @@ func TestPostgreSQLReplicaQueueMaintenanceCancellation(t *testing.T) {
 			for _, id := range []string{first, second} {
 				assertReplicaQueueState(watchdog, t, admin, "default", id, queue.StatusPending)
 			}
-			replacementRPC := serveQueueReplica(t, replacement, nil)
-			recovered := leaseReplicaQueue(watchdog, t, replacementRPC, time.Second)
+			replacementRPC := serveQueueReplica(t, queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(replacementPool)), nil)
+			recovered := leaseReplicaQueue(watchdog, t, replacementRPC, 2)
 			if len(recovered) != 2 {
 				t.Fatalf("recovered batch size=%d; want two", len(recovered))
 			}

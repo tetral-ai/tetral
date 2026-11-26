@@ -31,9 +31,8 @@ func TestPostgreSQLInterruptFinalizerLosingLeaseAfterReclaimWritesNothing(t *tes
 
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, inputID, "interrupt_control", eventID, 1, 1, now)
-	first := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "stale-finalizer",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now,
+	first := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "stale-finalizer", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
 	staleJob, err := DecodeRuntimeJob(queueJobProto(first))
 	if err != nil {
@@ -48,9 +47,8 @@ func TestPostgreSQLInterruptFinalizerLosingLeaseAfterReclaimWritesNothing(t *tes
 	}); err != nil || reclaimed != 1 {
 		t.Fatalf("reclaim first interrupt lease = %d/%v; want 1/nil", reclaimed, err)
 	}
-	current := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "current-finalizer",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
+	current := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "current-finalizer", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
 	if current.LeaseToken == first.LeaseToken {
 		t.Fatal("reclaimed interrupt lease reused its old token")
@@ -111,9 +109,8 @@ func TestPostgreSQLJobRunnerLosingInterruptLeaseBeforeReplayCannotCancelMessages
 	// lower-sequence message remains a pending fence target.
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, interruptID, "interrupt_control", interruptEvent, 4, 3, now)
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, messageID, "messages", messageEvent, 3, queue.DefaultMaxAttempts, now.Add(time.Second))
-	first := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "stale-runner",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now,
+	first := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "stale-runner", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
 	if _, err := admin.ExecContext(context.Background(), `UPDATE queue_jobs SET leased_until=clock_timestamp()-interval '1 second'
 		WHERE workspace_id='default' AND id=$1`, first.ID); err != nil {
@@ -124,9 +121,8 @@ func TestPostgreSQLJobRunnerLosingInterruptLeaseBeforeReplayCannotCancelMessages
 	}); err != nil || reclaimed != 1 {
 		t.Fatalf("reclaim stale JobRunner lease = %d/%v; want 1/nil", reclaimed, err)
 	}
-	current := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "current-runner",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
+	current := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "current-runner", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
 	if current.ID != first.ID || current.LeaseToken == first.LeaseToken {
 		t.Fatalf("current interrupt lease = %s/%s; want reclaimed %s with a new token", current.ID, current.LeaseToken, first.ID)
@@ -175,9 +171,8 @@ func TestPostgreSQLInterruptLeaseLossAfterReplayStopsBeforePreparationAndSend(t 
 
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, inputID, "interrupt_control", eventID, 1, 3, time.Now().UTC().Add(-time.Minute))
-	first := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "post-replay-stale-runner",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
+	first := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "post-replay-stale-runner", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
 	job, err := DecodeRuntimeJob(queueJobProto(first))
 	if err != nil {
@@ -197,9 +192,8 @@ func TestPostgreSQLInterruptLeaseLossAfterReplayStopsBeforePreparationAndSend(t 
 	}); err != nil || reclaimed != 1 {
 		t.Fatalf("reclaim post-replay lease = %d/%v; want 1/nil", reclaimed, err)
 	}
-	current := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "post-replay-current-runner",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
+	current := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "post-replay-current-runner", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
 	if current.ID != first.ID || current.LeaseToken == first.LeaseToken {
 		t.Fatalf("current interrupt lease = %s/%s; want reclaimed %s with a new token", current.ID, current.LeaseToken, first.ID)
@@ -444,9 +438,8 @@ func TestPostgreSQLJobRunnerFinalInterruptFenceRejectsPostPlanLeaseTakeover(t *t
 	}); err != nil || reclaimed != 1 {
 		t.Fatalf("reclaim post-plan interrupt lease = %d/%v; want 1/nil", reclaimed, err)
 	}
-	current := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "post-plan-current",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
+	current := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "post-plan-current", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
 	if current.ID != oldJobID || current.LeaseToken == oldLeaseToken {
 		t.Fatalf("post-plan takeover identity = %s/%s; want same job and a new token", current.ID, current.LeaseToken)
@@ -641,9 +634,8 @@ func TestPostgreSQLMalformedInterruptFinalizationRollbackPreservesExactLease(t *
 	})
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, inputID, "interrupt_control", eventID, 1, 1, time.Now().UTC().Add(-time.Minute))
-	leased := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "malformed-interrupt-rollback",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
+	leased := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "malformed-interrupt-rollback", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
 	if _, err := admin.ExecContext(context.Background(), `CREATE FUNCTION fail_malformed_interrupt_terminal_event() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN IF NEW.type = 'session.error' THEN RAISE EXCEPTION 'synthetic malformed interrupt rollback'; END IF; RETURN NEW; END $$;
@@ -694,9 +686,8 @@ func TestPostgreSQLMalformedInterruptResponseLossReplaysTerminalResult(t *testin
 	})
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, inputID, "interrupt_control", eventID, 1, 1, time.Now().UTC().Add(-time.Minute))
-	leased := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "malformed-interrupt-replay",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
+	leased := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "malformed-interrupt-replay", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	lease := malformedRuntimeInputLease(queueJobProto(leased))

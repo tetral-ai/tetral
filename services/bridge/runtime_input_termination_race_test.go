@@ -204,15 +204,9 @@ func runInputCommitTerminationRace(t *testing.T, commitFirst bool) {
 	if err != nil {
 		t.Fatalf("enqueue accepted input Queue lineage: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "bridge-input-termination-race",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
-	if err != nil || len(leased) != 1 {
-		t.Fatalf("lease accepted input Queue lineage = %#v, %v; want one", leased, err)
-	}
+	leased := mustLeaseBridgeQueueJob(t, queueStore, "bridge-input-termination-race")
 	if acked, err := queueStore.Ack(context.Background(), queue.AckRequest{
-		WorkspaceID: workspace.DefaultID, JobID: leased[0].ID, LeaseToken: leased[0].LeaseToken, Now: now.Add(2 * time.Second),
+		WorkspaceID: workspace.DefaultID, JobID: leased.ID, LeaseToken: leased.LeaseToken, Now: now.Add(2 * time.Second),
 	}); err != nil || !acked {
 		t.Fatalf("ACK accepted input Queue lineage = %t, %v; want true", acked, err)
 	}

@@ -14,15 +14,6 @@ type issuedLeaseQueueFixture struct {
 	job *queuev1.QueueJob
 }
 
-func (q *issuedLeaseQueueFixture) Lease(context.Context, *queuev1.LeaseRequest) (*queuev1.LeaseResponse, error) {
-	job := q.job
-	q.job = nil
-	if job == nil {
-		return &queuev1.LeaseResponse{}, nil
-	}
-	return &queuev1.LeaseResponse{Jobs: []*queuev1.QueueJob{job}}, nil
-}
-
 // LeaseJobRunnerJobs returns the issued lease once to the Job Runner.
 func (q *issuedLeaseQueueFixture) LeaseJobRunnerJobs(context.Context, *queuev1.LeaseJobRunnerJobsRequest) (*queuev1.LeaseJobRunnerJobsResponse, error) {
 	job := q.job

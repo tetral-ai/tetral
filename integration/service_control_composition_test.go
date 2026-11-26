@@ -354,7 +354,7 @@ func TestPostgreSQLSeparatedOwnersCustodyReplay(t *testing.T) {
 		if count, err := f.queue.ReclaimExpiredLeases(f.ctx, queue.ReclaimExpiredLeasesRequest{WorkspaceID: workspace.DefaultID, Kind: queue.KindRuntimeInput, Limit: 1}); err != nil || count != 1 {
 			t.Fatalf("actual Queue reclaim=%d/%v", count, err)
 		}
-		reclaimed, err := f.queue.Lease(f.ctx, queue.LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "new-owner", MaxJobs: 1, LeaseDuration: time.Minute})
+		reclaimed, err := leaseJobRunnerJobs(f.queue, "new-owner", 1)
 		if err != nil || len(reclaimed) != 1 {
 			t.Fatalf("reclaimed exact input lease=%v/%v", reclaimed, err)
 		}

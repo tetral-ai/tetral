@@ -599,13 +599,22 @@ func (s *countingGetBlobStore) Delete(ctx context.Context, key string) error {
 	return s.inner.Delete(ctx, key)
 }
 
-func mustLeaseBridgeQueueJob(t *testing.T, store *queue.PostgreSQLQueueStore, request queue.LeaseRequest) *queue.Job {
+func mustLeaseBridgeQueueJob(t *testing.T, store *queue.PostgreSQLQueueStore, owner string) *queue.Job {
 	t.Helper()
-	jobs, err := store.Lease(context.Background(), request)
-	if err != nil || len(jobs) != 1 {
-		t.Fatalf("lease Queue job = %#v/%v; want exactly one", jobs, err)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		result, err := store.LeaseJobRunnerJobs(context.Background(), queue.LeaseJobRunnerJobsRequest{
+			LeaseOwner: owner, MaxJobs: 1, LeaseDuration: time.Minute,
+		})
+		if err == nil && len(result.Jobs) == 0 && time.Now().Before(deadline) {
+			time.Sleep(result.RetryAfter)
+			continue
+		}
+		if err != nil || len(result.Jobs) != 1 {
+			t.Fatalf("lease Queue job = %#v/%v; want exactly one", result, err)
+		}
+		return result.Jobs[0]
 	}
-	return jobs[0]
 }
 
 func seedActiveInterruptQueueCustody(

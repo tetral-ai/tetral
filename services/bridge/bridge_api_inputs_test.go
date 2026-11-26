@@ -21,7 +21,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workload/workloadtest"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -72,10 +71,7 @@ func TestPostgreSQLWriteRequestEndAtomicallyCommitsActiveRunInterrupt(t *testing
 		`["evt_atomic_active_interrupt"]`, "accepted", bindingID, podUID, interruptSequence, interruptSequence)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, interruptID, "interrupt_control", "evt_atomic_active_interrupt", interruptSequence, queue.DefaultMaxAttempts, time.Now().UTC())
-	interruptLease := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "atomic-active-interrupt",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
-	})
+	interruptLease := mustLeaseBridgeQueueJob(t, queueStore, "atomic-active-interrupt")
 	ended, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_atomic_active_end", ModelRequestId: modelRequestID,
 		FinishReason: "cancelled", UsageJson: `{}`,
@@ -142,10 +138,7 @@ func TestPostgreSQLInterruptCommitCancelsTheAcceptedInputsTheRuntimeDrops(t *tes
 		`["`+eventID+`"]`, "accepted", bindingID, podUID, 4, 4)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, childID, interruptID, "interrupt_control", eventID, 4, queue.DefaultMaxAttempts, time.Now().UTC())
-	interruptLease := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "interrupt-drops-accepted",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
-	})
+	interruptLease := mustLeaseBridgeQueueJob(t, queueStore, "interrupt-drops-accepted")
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	committed, err := store.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
 		Scope: sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, podUID), RuntimeInputId: interruptID,

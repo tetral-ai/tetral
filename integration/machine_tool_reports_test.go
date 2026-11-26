@@ -256,8 +256,7 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 		}
 		control := admitted.GetCommitted().GetControlOperationId()
 		queueStore := queue.NewPostgreSQLStore(f.owner)
-		lease := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{WorkspaceID: f.ws, Kinds: []string{queue.KindRuntimeInput},
-			LeaseOwner: "machine-tools-close", MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC()})
+		lease := mustLeaseBridgeQueueJob(t, queueStore, "machine-tools-close")
 		job, err := jobrunner.DecodeRuntimeJob(queueJobProto(lease))
 		if err != nil {
 			t.Fatal(err)

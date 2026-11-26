@@ -253,7 +253,8 @@ func TestPostgreSQLRuntimePlacementDiagnosticReasons(t *testing.T) {
 			if _, e := q.Enqueue(context.Background(), enqueue); e != nil {
 				t.Fatal(e)
 			}
-			leased, e := q.Lease(context.Background(), queue.LeaseRequest{WorkspaceID: "default", Kinds: []string{queue.KindRuntimeRecovery}, LeaseOwner: "diagnostic-runner", MaxJobs: 1, LeaseDuration: time.Minute})
+			leaseResult, e := leaseJobRunnerJobsUntilLeased(context.Background(), q, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "diagnostic-runner", MaxJobs: 1, LeaseDuration: time.Minute})
+			leased := leaseResult.Jobs
 			if e != nil || len(leased) != 1 {
 				t.Fatalf("actual Queue capability=%v/%v", leased, e)
 			}
@@ -465,7 +466,8 @@ func TestPostgreSQLRuntimePlacementDiagnosticReasons(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				leased, err := q.Lease(ctx, queue.LeaseRequest{WorkspaceID: "default", Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "input-diagnostic-runner", MaxJobs: 1, LeaseDuration: time.Minute})
+				leaseResult, err := leaseJobRunnerJobsUntilLeased(ctx, q, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "input-diagnostic-runner", MaxJobs: 1, LeaseDuration: time.Minute})
+				leased := leaseResult.Jobs
 				if err != nil || len(leased) != 1 {
 					t.Fatalf("actual input Queue capability=%v/%v", leased, err)
 				}

@@ -11,7 +11,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
@@ -127,10 +126,7 @@ func TestPostgreSQLAgentMailPrepareLocksSessionBeforeInbox(t *testing.T) {
 func leaseCompletionMailRuntimeJob(t *testing.T, runtime *sql.DB) jobrunner.RuntimeJob {
 	t.Helper()
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "completion-mail-production-test",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
-	})
+	leased, err := leaseJobRunnerJobs(queueStore, "completion-mail-production-test", 1)
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease completion-mail Queue custody = %#v/%v", leased, err)
 	}

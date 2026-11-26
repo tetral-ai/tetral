@@ -74,10 +74,7 @@ func TestPostgreSQLJobRunnerReclaimsRejectedTaskNotificationAndACKsWithoutRuntim
 	if err != nil {
 		t.Fatalf("enqueue task notification Queue job: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "rejection-before-crash",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	leased, err := leaseJobRunnerJobs(queueStore, "rejection-before-crash", 1)
 	if err != nil || len(leased) != 1 || leased[0].ID != queued.ID {
 		t.Fatalf("lease task notification Queue job = %#v/%v", leased, err)
 	}
@@ -149,10 +146,7 @@ func TestPostgreSQLTaskNotificationRejectionBeforeAcceptanceFinalizationACKsOwne
 	if err != nil {
 		t.Fatalf("enqueue task notification Queue job: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "task-rejection-acceptance",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	leased, err := leaseJobRunnerJobs(queueStore, "task-rejection-acceptance", 1)
 	if err != nil || len(leased) != 1 || leased[0].ID != queued.ID {
 		t.Fatalf("lease task notification Queue job = %#v/%v", leased, err)
 	}

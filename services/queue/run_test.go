@@ -74,7 +74,7 @@ func TestQueueRunJoinsMaintenanceAndRPCBeforeReturning(t *testing.T) {
 			defer func() { _ = conn.Close() }()
 			rpcDone := make(chan error, 1)
 			go func() {
-				_, err := queuev1.NewQueueServiceClient(conn).Lease(watchdog, &queuev1.LeaseRequest{WorkspaceId: "default", Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "barrier", MaxJobs: 1, LeaseDurationMs: 1000})
+				_, err := queuev1.NewQueueServiceClient(conn).LeaseJobRunnerJobs(watchdog, &queuev1.LeaseJobRunnerJobsRequest{LeaseOwner: "barrier", MaxJobs: 1, LeaseDurationMs: 5000})
 				rpcDone <- err
 			}()
 			waitQueueBarrier(watchdog, t, store.rpcEntered, "RPC entered")
@@ -174,6 +174,16 @@ func (s *barrierQueueStore) Lease(ctx context.Context, _ queue.LeaseRequest) ([]
 		return nil, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+func (s *barrierQueueStore) LeaseJobRunnerJobs(ctx context.Context, _ queue.LeaseJobRunnerJobsRequest) (queue.LeaseJobRunnerJobsResult, error) {
+	close(s.rpcEntered)
+	defer close(s.rpcExited)
+	select {
+	case <-s.release:
+		return queue.LeaseJobRunnerJobsResult{}, nil
+	case <-ctx.Done():
+		return queue.LeaseJobRunnerJobsResult{}, ctx.Err()
 	}
 }
 func (s *barrierQueueStore) ReclaimExpiredLeases(ctx context.Context, _ queue.ReclaimExpiredLeasesRequest) (int, error) {

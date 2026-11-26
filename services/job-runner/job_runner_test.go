@@ -186,10 +186,10 @@ func TestPostgreSQLJobRunnerHeartbeatLossYieldsToReclaimedExactOwner(t *testing.
 	}); err != nil || reclaimed != 1 {
 		t.Fatalf("reclaim heartbeat lease = %d/%v; want 1/nil", reclaimed, err)
 	}
-	newLeases, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput},
+	newLease, err := leaseJobRunnerJobsUntilLeased(context.Background(), queueStore, queue.LeaseJobRunnerJobsRequest{
 		LeaseOwner: "heartbeat-new-owner", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
+	newLeases := newLease.Jobs
 	if err != nil || len(newLeases) != 1 || newLeases[0].ID != queued.ID {
 		t.Fatalf("lease reclaimed heartbeat job = %#v/%v; want %s", newLeases, err, queued.ID)
 	}
@@ -1190,7 +1190,7 @@ func TestRunJobRunnerLoopWakesFromCommittedPostgreSQLRuntimeInput(t *testing.T) 
 	listenerDone := make(chan error, 1)
 	readySnapshot := wake.Snapshot()
 	go func() {
-		listenerDone <- queue.RunNotificationListener(listenerCtx, queue.PostgreSQLNotificationListener{Client: client}, queue.ConsumerClassJobRunner, wake, nil)
+		listenerDone <- queue.RunNotificationListenerWithSignals(listenerCtx, queue.PostgreSQLNotificationListener{Client: client}, queue.ConsumerClassJobRunner, wake, nil, nil)
 	}()
 	readyCtx, cancelReady := context.WithTimeout(context.Background(), time.Second)
 	defer cancelReady()
@@ -1658,6 +1658,30 @@ func leaseJobRunnerJobsUntilLeased(ctx context.Context, store *queue.PostgreSQLQ
 		}
 		if err := waitToLeaseAgain(ctx, deadline, result.RetryAfter, "no job leased"); err != nil {
 			return result, err
+		}
+	}
+}
+
+func leaseJobRunnerJobOrNone(ctx context.Context, store *queue.PostgreSQLQueueStore, request queue.LeaseJobRunnerJobsRequest) ([]*queue.Job, error) {
+	deadline := time.Now().Add(10 * time.Second)
+	cleanEmptyCalls := 0
+	for {
+		result, err := store.LeaseJobRunnerJobs(ctx, request)
+		if err != nil {
+			return nil, fmt.Errorf("lease Job Runner job: %w", err)
+		}
+		if len(result.Jobs) > 0 {
+			return result.Jobs, nil
+		}
+		if result.LockTimeouts == 0 && result.StatementTimeouts == 0 && result.DiscoveryTimeoutOperation == "" {
+			if cleanEmptyCalls++; cleanEmptyCalls == 2 {
+				return nil, nil
+			}
+			continue
+		}
+		cleanEmptyCalls = 0
+		if err := waitToLeaseAgain(ctx, deadline, result.RetryAfter, "no settled lease result"); err != nil {
+			return nil, err
 		}
 	}
 }

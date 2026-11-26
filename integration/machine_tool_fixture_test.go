@@ -766,8 +766,7 @@ func (s *toolSession) interrupt() map[string]*bridgev1.RuntimeInterruptToolResul
 	s.f.exec(`UPDATE session_runtime_inbox SET binding_generation=$2 WHERE runtime_input_id=$1`, inputID, s.scope.Binding.BindingGeneration)
 	queueStore := queue.NewPostgreSQLStore(s.f.owner)
 	enqueueInterruptExhaustionJob(s.f.t, queueStore, s.id, s.thread, inputID, "interrupt_control", eventID, sequence, queue.DefaultMaxAttempts, time.Now().UTC())
-	lease := mustLeaseBridgeQueueJob(s.f.t, queueStore, queue.LeaseRequest{WorkspaceID: s.f.ws, Kinds: []string{queue.KindRuntimeInput},
-		LeaseOwner: "machine-tools-interrupt", MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC()})
+	lease := mustLeaseBridgeQueueJob(s.f.t, queueStore, "machine-tools-interrupt")
 	committed, err := s.f.runtime.Bridge.CommitInputs(s.f.ctx, &bridgev1.CommitInputsRequest{Scope: s.scope, RuntimeInputId: inputID,
 		InterruptLeaseRef: sessionfixture.BridgeInterruptLeaseRef(lease)})
 	if err != nil || committed.GetCommitted().GetInterrupt() == nil {

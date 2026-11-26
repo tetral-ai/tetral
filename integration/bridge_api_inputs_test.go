@@ -12,7 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -50,14 +49,7 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsInterAgentMessageExactlyOnc
 	childScope := sessionfixture.BridgeAPIScope("sesn_bridge_inter_agent", childThreadID, "bind_bridge_inter_agent", 1, "pod_uid_inter_agent")
 	runtimeInputID := runtimecontrol.CompletionRuntimeInputID(deliveryID)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID:   workspace.ID("default"),
-		Kinds:         []string{queue.KindRuntimeInput},
-		LeaseOwner:    "inter-agent-vertical",
-		MaxJobs:       1,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(time.Second),
-	})
+	leased, err := leaseJobRunnerJobs(queueStore, "inter-agent-vertical", 1)
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease resolved inter-agent wake = %#v/%v; want one", leased, err)
 	}

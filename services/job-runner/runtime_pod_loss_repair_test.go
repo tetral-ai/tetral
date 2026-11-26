@@ -727,8 +727,8 @@ func TestPostgreSQLRuntimePodLossSweepIsolatesEarlyPageFailureWithListenerConnec
 	listenerDone := make(chan error, 1)
 	readySnapshot := wake.Snapshot()
 	go func() {
-		listenerDone <- queue.RunNotificationListener(
-			listenerCtx, queue.PostgreSQLNotificationListener{Client: client}, queue.ConsumerClassJobRunner, wake, nil,
+		listenerDone <- queue.RunNotificationListenerWithSignals(
+			listenerCtx, queue.PostgreSQLNotificationListener{Client: client}, queue.ConsumerClassJobRunner, wake, nil, nil,
 		)
 	}()
 	readyCtx, cancelReady := context.WithTimeout(context.Background(), 2*time.Second)

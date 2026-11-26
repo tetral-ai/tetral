@@ -44,7 +44,8 @@ func TestPostgreSQLRuntimeHandoffRecoveryExactSourceAndLease(t *testing.T) {
 		t.Fatalf("release=%v", released)
 	}
 	queueStore := queue.NewPostgreSQLStore(client)
-	leased, err := queueStore.Lease(ctx, queue.LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeRecovery}, LeaseOwner: "replacement-runner", MaxJobs: 1, LeaseDuration: time.Minute})
+	leaseResult, err := leaseJobRunnerJobsUntilLeased(ctx, queueStore, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "replacement-runner", MaxJobs: 1, LeaseDuration: time.Minute})
+	leased := leaseResult.Jobs
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease=%v error=%v", leased, err)
 	}

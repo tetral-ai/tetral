@@ -33,11 +33,11 @@ func TestQueueServerLogsSuccessfulLeaseWaitAndDurableIdentity(t *testing.T) {
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
 	// The database clock runs an hour ahead of the producer's and the Queue's.
 	leasedAt := now.Add(time.Hour)
-	store := &recordingStore{leaseJobs: []*queue.Job{{
+	store := &recordingStore{jobRunnerResult: queue.LeaseJobRunnerJobsResult{Jobs: []*queue.Job{{
 		ID: "qjob_observed", WorkspaceID: "ws_observed", Kind: queue.KindRuntimeInput,
 		PartitionKey: "session:ws_observed:sesn_observed", CreatedAt: now.Add(-time.Hour),
 		AvailableAt: now.Add(-2 * time.Second), ReadyAt: leasedAt.Add(-500 * time.Millisecond), LeasedAt: &leasedAt, AttemptCount: 2,
-	}}}
+	}}}}
 	var logs bytes.Buffer
 	server := NewServer(store, slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	nowCalls := 0
@@ -48,11 +48,10 @@ func TestQueueServerLogsSuccessfulLeaseWaitAndDurableIdentity(t *testing.T) {
 		}
 		return now.Add(25 * time.Millisecond)
 	}
-	if _, err := server.Lease(context.Background(), &queuev1.LeaseRequest{
-		WorkspaceId: "ws_observed", Kinds: []string{queue.KindRuntimeInput},
-		LeaseOwner: "job-runner", MaxJobs: 1, LeaseDurationMs: 1000,
+	if _, err := server.LeaseJobRunnerJobs(context.Background(), &queuev1.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "job-runner", MaxJobs: 1, LeaseDurationMs: 30000,
 	}); err != nil {
-		t.Fatalf("Lease: %v", err)
+		t.Fatalf("LeaseJobRunnerJobs: %v", err)
 	}
 	for _, want := range []string{
 		`"msg":"queue.job.leased"`, `"workspace.id":"ws_observed"`,
@@ -71,7 +70,7 @@ func TestQueueServerLogsSuccessfulLeaseWaitAndDurableIdentity(t *testing.T) {
 func TestQueueServiceGeneratedClientLeasesAndFencesTransitions(t *testing.T) {
 	now := time.Date(2026, 7, 1, 16, 0, 0, 0, time.UTC)
 	store := &recordingStore{
-		leaseJobs: []*queue.Job{{
+		jobRunnerResult: queue.LeaseJobRunnerJobsResult{Jobs: []*queue.Job{{
 			ID:             "qjob_rpc",
 			WorkspaceID:    workspace.ID("ws_queue_rpc"),
 			Kind:           queue.KindRuntimeInput,
@@ -89,30 +88,25 @@ func TestQueueServiceGeneratedClientLeasesAndFencesTransitions(t *testing.T) {
 			AttemptCount:   1,
 			MaxAttempts:    10,
 			TraceContext:   "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
-		}},
+		}}},
 	}
 	conn, cleanup := newQueueClientConn(t, store, now)
 	defer cleanup()
 	client := queuev1.NewQueueServiceClient(conn)
 
-	lease, err := client.Lease(context.Background(), &queuev1.LeaseRequest{
-		WorkspaceId:     "ws_queue_rpc",
-		Kinds:           []string{queue.KindRuntimeInput, queue.KindRuntimeConfigUpdate, queue.KindCleanupSession},
+	lease, err := client.LeaseJobRunnerJobs(context.Background(), &queuev1.LeaseJobRunnerJobsRequest{
 		LeaseOwner:      "bridge",
 		MaxJobs:         1,
 		LeaseDurationMs: 60000,
 	})
 	if err != nil {
-		t.Fatalf("Lease: %v", err)
+		t.Fatalf("LeaseJobRunnerJobs: %v", err)
 	}
-	if len(lease.GetJobs()) != 1 || lease.GetJobs()[0].GetId() != "qjob_rpc" || lease.GetJobs()[0].GetPayloadJson() == "" || lease.GetJobs()[0].GetTraceContext() != store.leaseJobs[0].TraceContext {
+	if len(lease.GetJobs()) != 1 || lease.GetJobs()[0].GetId() != "qjob_rpc" || lease.GetJobs()[0].GetPayloadJson() == "" || lease.GetJobs()[0].GetTraceContext() != store.jobRunnerResult.Jobs[0].TraceContext {
 		t.Fatalf("Lease response = %#v; want one durable-reference job carrying its trace context", lease.GetJobs())
 	}
-	if store.leaseRequest.LeaseDuration != time.Minute || store.leaseRequest.Now != now {
-		t.Fatalf("stored lease request = %#v; want duration/now from service", store.leaseRequest)
-	}
-	if len(store.leaseRequest.Kinds) != 3 || store.leaseRequest.Kinds[1] != queue.KindRuntimeConfigUpdate {
-		t.Fatalf("stored lease kinds = %v; want runtime-facing kind set", store.leaseRequest.Kinds)
+	if store.jobRunnerRequest.LeaseDuration != time.Minute {
+		t.Fatalf("stored lease request = %#v; want duration from service", store.jobRunnerRequest)
 	}
 
 	ack, err := client.Ack(context.Background(), &queuev1.AckRequest{
@@ -164,56 +158,6 @@ func TestQueueServiceGeneratedClientLeasesAndFencesTransitions(t *testing.T) {
 
 // maximalTraceContext is a traceparent at its fixed 55-byte length.
 var maximalTraceContext = "00-" + strings.Repeat("a", 32) + "-" + strings.Repeat("b", 16) + "-01"
-
-func TestQueueLeaseCarriesMaximumLegalBatchWithinScopedFuse(t *testing.T) {
-	now := time.Date(294276, 12, 31, 23, 59, 59, 999999999, time.UTC)
-	const payloadPrefix = `{"payload":"`
-	const payloadSuffix = `"}`
-	maxPayload := []byte(payloadPrefix + strings.Repeat("x", queue.MaxQueueJobPayloadBytes-len(payloadPrefix)-len(payloadSuffix)) + payloadSuffix)
-	if len(maxPayload) != queue.MaxQueueJobPayloadBytes {
-		t.Fatalf("maximum payload bytes = %d; want %d", len(maxPayload), queue.MaxQueueJobPayloadBytes)
-	}
-	jobs := make([]*queue.Job, 0, queue.MaxQueueLeaseJobs())
-	for index := 0; index < queue.MaxQueueLeaseJobs(); index++ {
-		suffix := fmt.Sprintf("%016x", index)
-		jobs = append(jobs, &queue.Job{
-			ID:             queue.JobIDPrefix + suffix,
-			WorkspaceID:    workspace.ID(strings.Repeat("w", workspace.MaxWorkspaceIDBytes)),
-			Kind:           queue.KindRuntimeInput,
-			PartitionKey:   strings.Repeat("p", queue.MaxQueuePartitionKeyBytes-len(suffix)) + suffix,
-			DedupeKey:      strings.Repeat("d", queue.MaxQueueDedupeKeyBytes-len(suffix)) + suffix,
-			PayloadVersion: int(^uint32(0) >> 1),
-			PayloadJSON:    append([]byte(nil), maxPayload...),
-			Status:         queue.StatusLeased,
-			Priority:       int(^uint32(0) >> 1),
-			AvailableAt:    now,
-			LeasedBy:       strings.Repeat("l", queue.MaxQueueLeaseOwnerBytes),
-			LeaseToken:     "qlt_" + strings.Repeat("a", queue.MaxQueueLeaseTokenBytes-len("qlt_")-len(suffix)) + suffix,
-			LeasedAt:       &now,
-			LeasedUntil:    timePtr(now.Add(time.Minute)),
-			AttemptCount:   int(^uint32(0) >> 1),
-			MaxAttempts:    int(^uint32(0) >> 1),
-			TraceContext:   maximalTraceContext,
-		})
-	}
-	store := &recordingStore{leaseJobs: jobs}
-	conn, cleanup := newQueueClientConn(t, store, now)
-	defer cleanup()
-
-	response, err := queuev1.NewQueueServiceClient(conn).Lease(context.Background(), &queuev1.LeaseRequest{
-		WorkspaceId: strings.Repeat("w", workspace.MaxWorkspaceIDBytes), Kinds: []string{queue.KindRuntimeInput},
-		LeaseOwner: strings.Repeat("l", queue.MaxQueueLeaseOwnerBytes), MaxJobs: int32(queue.MaxQueueLeaseJobs()), LeaseDurationMs: 60000,
-	})
-	if err != nil {
-		t.Fatalf("Lease maximum legal batch: %v", err)
-	}
-	if got := len(response.GetJobs()); got != queue.MaxQueueLeaseJobs() {
-		t.Fatalf("leased jobs = %d; want derived maximum %d", got, queue.MaxQueueLeaseJobs())
-	}
-	if got := proto.Size(response); got > sessionrpc.MaxQueueLeaseGRPCMessageBytes {
-		t.Fatalf("serialized Lease response = %d bytes; exceeds scoped %d-byte fuse", got, sessionrpc.MaxQueueLeaseGRPCMessageBytes)
-	}
-}
 
 func TestQueueJobRunnerLeaseCarriesMaximumAcceptedBatchWithinScopedFuse(t *testing.T) {
 	now := time.Date(294276, 12, 31, 23, 59, 59, 999999999, time.UTC)
@@ -406,23 +350,6 @@ func TestQueueJobVariableFieldCensusMatchesLeaseArithmetic(t *testing.T) {
 	}
 }
 
-func TestQueueServiceValidationErrorsMapToInvalidArgument(t *testing.T) {
-	conn, cleanup := newQueueClientConn(t, &recordingStore{}, time.Now())
-	defer cleanup()
-	client := queuev1.NewQueueServiceClient(conn)
-
-	_, err := client.Lease(context.Background(), &queuev1.LeaseRequest{
-		WorkspaceId:     "ws_queue_rpc",
-		Kinds:           []string{queue.KindRuntimeInput},
-		LeaseOwner:      "bridge",
-		MaxJobs:         1,
-		LeaseDurationMs: 0,
-	})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("Lease invalid duration error = %v; want InvalidArgument", err)
-	}
-}
-
 func TestPositiveMillisDurationRejectsOverflow(t *testing.T) {
 	maxSafeMillis := int64(math.MaxInt64) / int64(time.Millisecond)
 	if got, err := positiveMillisDuration(maxSafeMillis, "lease_duration_ms"); err != nil || got != time.Duration(maxSafeMillis)*time.Millisecond {
@@ -530,7 +457,7 @@ func TestHealthyEmptyLeasePollingIsQuietAtDefaultLevel(t *testing.T) {
 	store := &recordingStore{}
 	server := NewServer(store, workload.NewLogger(&output, "queue", "test", "unit"))
 	for n := 0; n < 1000; n++ {
-		response, err := server.Lease(context.Background(), &queuev1.LeaseRequest{WorkspaceId: "ws_observed", Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "job-runner", MaxJobs: 1, LeaseDurationMs: 1000})
+		response, err := server.LeaseJobRunnerJobs(context.Background(), &queuev1.LeaseJobRunnerJobsRequest{LeaseOwner: "job-runner", MaxJobs: 1, LeaseDurationMs: 30000})
 		if err != nil || len(response.GetJobs()) != 0 {
 			t.Fatalf("empty poll %d: %v %+v", n, err, response)
 		}

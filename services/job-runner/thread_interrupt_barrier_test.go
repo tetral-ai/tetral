@@ -52,8 +52,9 @@ func TestPostgreSQLThreadInterruptBarrierDefersExactInflightCustody(t *testing.T
 	if err != nil {
 		t.Fatalf("enqueue runtime input: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{WorkspaceID: workspace.DefaultID,
-		Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "barrier-stale-owner", MaxJobs: 1, LeaseDuration: time.Minute, Now: now})
+	leaseResult, err := leaseJobRunnerJobsUntilLeased(context.Background(), queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "barrier-stale-owner", MaxJobs: 1, LeaseDuration: time.Minute})
+	leased := leaseResult.Jobs
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease runtime input = %#v/%v", leased, err)
 	}

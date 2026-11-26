@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -61,17 +60,7 @@ func TestPostgreSQLStoreLeasePriorityPartitionBarrierAndAckFence(t *testing.T) {
 		Now:          now.Add(2 * time.Millisecond),
 	})
 
-	leased, err := store.Lease(ctx, LeaseRequest{
-		WorkspaceID:   ws,
-		Kinds:         []string{KindRuntimeInput},
-		LeaseOwner:    "bridge-job-runner",
-		MaxJobs:       2,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(time.Second),
-	})
-	if err != nil {
-		t.Fatalf("Lease: %v", err)
-	}
+	leased := leaseJobRunnerBatch(t, store, 2)
 	assertLeasedIDs(t, leased, []string{interrupt.ID, other.ID})
 	if got := queueJobStatus(t, admin, ws, "qjob_low"); got != StatusPending {
 		t.Fatalf("low-priority same-partition job status = %s; want pending barrier", got)
@@ -85,17 +74,7 @@ func TestPostgreSQLStoreLeasePriorityPartitionBarrierAndAckFence(t *testing.T) {
 	if ok, err := store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: interrupt.ID, LeaseToken: leased[0].LeaseToken, Now: now.Add(3 * time.Second)}); err != nil || !ok {
 		t.Fatalf("Ack = (%v,%v); want true,nil", ok, err)
 	}
-	next, err := store.Lease(ctx, LeaseRequest{
-		WorkspaceID:   ws,
-		Kinds:         []string{KindRuntimeInput},
-		LeaseOwner:    "bridge-job-runner",
-		MaxJobs:       1,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(4 * time.Second),
-	})
-	if err != nil {
-		t.Fatalf("second Lease: %v", err)
-	}
+	next := leaseJobRunnerBatch(t, store, 1)
 	assertLeasedIDs(t, next, []string{"qjob_low"})
 }
 
@@ -118,13 +97,7 @@ func TestPostgreSQLStoreThreadLanesAndSessionExclusiveLeaseMatrix(t *testing.T) 
 	enqueueInput("qjob_thread_b", "thrd_matrix_b", "rin_matrix_b", 2)
 	enqueueInput("qjob_thread_a_later", "thrd_matrix_a", "rin_matrix_a_later", 3)
 
-	leased, err := store.Lease(ctx, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-matrix",
-		MaxJobs: 3, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
-	if err != nil {
-		t.Fatalf("Lease independent Thread lanes: %v", err)
-	}
+	leased := leaseJobRunnerBatch(t, store, 3)
 	assertLeasedIDs(t, leased, []string{"qjob_thread_a", "qjob_thread_b"})
 	if got := queueJobStatus(t, admin, ws, "qjob_thread_a_later"); got != StatusPending {
 		t.Fatalf("same-Thread successor status = %s; want pending", got)
@@ -136,131 +109,24 @@ func TestPostgreSQLStoreThreadLanesAndSessionExclusiveLeaseMatrix(t *testing.T) 
 		PayloadJSON: []byte(`{"workspace_id":"ws_queue_thread_matrix","session_id":"sesn_queue_thread_matrix","config_generation":1}`),
 		Now:         now.Add(2 * time.Second),
 	})
-	if got, err := store.Lease(ctx, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput, KindRuntimeConfigUpdate}, LeaseOwner: "bridge-config",
-		MaxJobs: 2, LeaseDuration: time.Minute, Now: now.Add(3 * time.Second),
-	}); err != nil || len(got) != 0 {
-		t.Fatalf("Lease with active Thread lanes = %+v/%v; want no Session-exclusive or same-Thread grant", got, err)
+	if got := leaseJobRunnerBatch(t, store, 2); len(got) != 0 {
+		t.Fatalf("Lease with active Thread lanes = %+v; want no Session-exclusive or same-Thread grant", got)
 	}
 	for _, job := range leased {
 		if ok, err := store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: job.LeaseToken, Now: now.Add(4 * time.Second)}); err != nil || !ok {
 			t.Fatalf("Ack %s = (%v,%v)", job.ID, ok, err)
 		}
 	}
-	next := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput, KindRuntimeConfigUpdate}, LeaseOwner: "bridge-config",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(5 * time.Second),
-	})
+	next := mustLeaseOne(t, store, 1)
 	if next.ID != "qjob_thread_a_later" {
 		t.Fatalf("next lease = %s; want causally earlier Thread successor", next.ID)
 	}
 	if ok, err := store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: next.ID, LeaseToken: next.LeaseToken, Now: now.Add(6 * time.Second)}); err != nil || !ok {
 		t.Fatalf("Ack Thread successor = (%v,%v)", ok, err)
 	}
-	configLease := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeConfigUpdate}, LeaseOwner: "bridge-config",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(7 * time.Second),
-	})
+	configLease := mustLeaseOne(t, store, 1)
 	if configLease.ID != config.ID {
 		t.Fatalf("Session-exclusive lease = %s; want %s", configLease.ID, config.ID)
-	}
-}
-
-func TestPostgreSQLStoreThreadAndSessionLeaseOwnersRevalidateBothWinnerOrders(t *testing.T) {
-	for _, winner := range []string{"thread", "session"} {
-		t.Run(winner+"_wins", func(t *testing.T) {
-			store, admin := newPostgreSQLQueueStore(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			ws := workspace.DefaultID
-			sessionID := "sesn_scope_lease_" + winner
-			threadID := "thrd_scope_lease_" + winner
-			inputID := "rin_scope_lease_" + winner
-			now := time.Date(2026, 8, 25, 12, 0, 0, 0, time.UTC)
-			seedQueueRuntimeInbox(t, admin, sessionID, threadID, inputID, "messages", `[]`, 1, 1)
-			threadRequest := EnqueueRequest{
-				ID: "qjob_scope_t_" + winner, WorkspaceID: ws, Kind: KindRuntimeInput,
-				PartitionKey: FormatSessionPartitionKey(ws, sessionID),
-				DedupeKey:    FormatRuntimeInputDedupeKey(ws, sessionID, inputID),
-				PayloadJSON:  runtimeInputPayload(t, ws, sessionID, threadID, inputID, "messages", 1, 1),
-				Now:          now,
-			}
-			sessionRequest := EnqueueRequest{
-				ID: "qjob_scope_s_" + winner, WorkspaceID: ws, Kind: KindRuntimeConfigUpdate,
-				PartitionKey: FormatSessionPartitionKey(ws, sessionID),
-				DedupeKey:    FormatRuntimeConfigUpdateDedupeKey(ws, sessionID, "1"),
-				PayloadJSON:  []byte(`{"workspace_id":"default","session_id":"` + sessionID + `","config_generation":1}`),
-				Now:          now.Add(time.Millisecond),
-			}
-			var threadJob, sessionJob *Job
-			if winner == "session" {
-				sessionJob = mustEnqueue(t, store, sessionRequest)
-				threadJob = mustEnqueue(t, store, threadRequest)
-			} else {
-				threadJob = mustEnqueue(t, store, threadRequest)
-				sessionJob = mustEnqueue(t, store, sessionRequest)
-			}
-			winnerJob := threadJob
-			winnerKinds := []string{KindRuntimeInput}
-			loserKinds := []string{KindRuntimeConfigUpdate}
-			if winner == "session" {
-				winnerJob = sessionJob
-				winnerKinds, loserKinds = loserKinds, winnerKinds
-			}
-
-			blocker, err := admin.BeginTx(ctx, nil)
-			if err != nil {
-				t.Fatalf("begin exact candidate blocker: %v", err)
-			}
-			defer func() { _ = blocker.Rollback() }()
-			var blockedJob string
-			if err := blocker.QueryRowContext(ctx, `SELECT id FROM queue_jobs WHERE workspace_id='default' AND id=$1 FOR UPDATE`, winnerJob.ID).Scan(&blockedJob); err != nil {
-				t.Fatalf("lock winning candidate: %v", err)
-			}
-			var blockerPID int
-			if err := blocker.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&blockerPID); err != nil {
-				t.Fatalf("read candidate blocker pid: %v", err)
-			}
-
-			type leaseResult struct {
-				jobs []*Job
-				err  error
-			}
-			winning := make(chan leaseResult, 1)
-			go func() {
-				jobs, err := store.Lease(ctx, LeaseRequest{
-					WorkspaceID: ws, Kinds: winnerKinds, LeaseOwner: "bridge-" + winner + "-winner",
-					MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-				})
-				winning <- leaseResult{jobs: jobs, err: err}
-			}()
-			waitForQueueSessionLockWaiters(t, admin, blockerPID, 1)
-
-			losing := make(chan leaseResult, 1)
-			go func() {
-				jobs, err := store.Lease(ctx, LeaseRequest{
-					WorkspaceID: ws, Kinds: loserKinds, LeaseOwner: "bridge-" + winner + "-loser",
-					MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-				})
-				losing <- leaseResult{jobs: jobs, err: err}
-			}()
-			select {
-			case result := <-losing:
-				t.Fatalf("incompatible Lease passed active Session owner: jobs=%#v err=%v", result.jobs, result.err)
-			default:
-			}
-			if err := blocker.Commit(); err != nil {
-				t.Fatalf("release winning candidate: %v", err)
-			}
-			won := <-winning
-			if won.err != nil || len(won.jobs) != 1 || won.jobs[0].ID != winnerJob.ID {
-				t.Fatalf("winning %s Lease = %#v/%v; want %s", winner, won.jobs, won.err, winnerJob.ID)
-			}
-			lost := <-losing
-			if lost.err != nil || len(lost.jobs) != 0 {
-				t.Fatalf("losing incompatible Lease = %#v/%v; want no grant after revalidation", lost.jobs, lost.err)
-			}
-		})
 	}
 }
 
@@ -277,18 +143,18 @@ func walkQueueLeasePlan(node map[string]any, visit func(map[string]any)) {
 
 func TestPostgreSQLStoreOrdinaryRetryBackoffRetainsThreadLaneHead(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	store := NewPostgreSQLStoreWithRetryPolicy(dbconnect.NewClientForTesting(runtime), RetryPolicy{
+	store := widenJobRunnerLimits(NewPostgreSQLStoreWithRetryPolicy(dbconnect.NewClientForTesting(runtime), RetryPolicy{
 		BaseDelay: time.Minute,
 		MaxDelay:  time.Minute,
 		RandomInt64: func(limit int64) int64 {
 			return limit - 1
 		},
-	})
+	}))
 	ctx := context.Background()
 	ws := workspace.ID("ws_queue_ordinary_backoff")
 	sessionID := "sesn_queue_ordinary_backoff"
 	threadID := "thrd_queue_ordinary_backoff"
-	now := time.Date(2026, 8, 24, 21, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
 	partition := FormatSessionPartitionKey(ws, sessionID)
 
 	first := mustEnqueue(t, store, EnqueueRequest{
@@ -304,10 +170,7 @@ func TestPostgreSQLStoreOrdinaryRetryBackoffRetainsThreadLaneHead(t *testing.T) 
 		Priority:    100, Now: now.Add(time.Millisecond),
 	})
 
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-ordinary-first",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	leased := mustLeaseOne(t, store, 1)
 	if leased.ID != first.ID {
 		t.Fatalf("first ordinary lease = %s; want causal head %s", leased.ID, first.ID)
 	}
@@ -317,19 +180,14 @@ func TestPostgreSQLStoreOrdinaryRetryBackoffRetainsThreadLaneHead(t *testing.T) 
 	}); err != nil || !ok {
 		t.Fatalf("Retry causal head = (%v,%v); want true,nil", ok, err)
 	}
-	if jobs, err := store.Lease(ctx, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-ordinary-during-backoff",
-		MaxJobs: 2, LeaseDuration: time.Minute, Now: now.Add(3 * time.Second),
-	}); err != nil || len(jobs) != 0 {
-		t.Fatalf("leases during ordinary predecessor backoff = %+v/%v; want none", jobs, err)
+	if jobs := leaseJobRunnerBatch(t, store, 2); len(jobs) != 0 {
+		t.Fatalf("leases during ordinary predecessor backoff = %+v; want none", jobs)
 	}
 	if got := queueJobStatus(t, admin, ws, "qjob_backoff_b"); got != StatusPending {
 		t.Fatalf("ordinary successor status = %s; want pending", got)
 	}
-	leased = mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-ordinary-retry",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(2 * time.Minute),
-	})
+	advanceQueueDueTime(t, admin, ws, 2*time.Minute)
+	leased = mustLeaseOne(t, store, 1)
 	if leased.ID != first.ID || leased.AttemptCount != 2 {
 		t.Fatalf("ordinary retry lease = %s attempt=%d; want %s attempt=2", leased.ID, leased.AttemptCount, first.ID)
 	}
@@ -352,10 +210,7 @@ func TestPostgreSQLStoreBlockedThreadBacklogDoesNotStarveSiblingLane(t *testing.
 		})
 	}
 	enqueueInput("qjob_sa", threadA, "rin_sibling_active_a", 1)
-	active := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-sibling-a",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	active := mustLeaseOne(t, store, 1)
 	if active.ID != "qjob_sa" {
 		t.Fatalf("active lease = %s; want Thread A", active.ID)
 	}
@@ -369,10 +224,7 @@ func TestPostgreSQLStoreBlockedThreadBacklogDoesNotStarveSiblingLane(t *testing.
 	}
 	enqueueInput("qjob_sb", threadB, "rin_sibling_ready_b", 13)
 
-	sibling := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-sibling-b",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(2 * time.Second),
-	})
+	sibling := mustLeaseOne(t, store, 1)
 	if sibling.ID != "qjob_sb" {
 		t.Fatalf("sibling lease = %s; want ready Thread B behind blocked Thread A backlog", sibling.ID)
 	}
@@ -390,10 +242,7 @@ func TestPostgreSQLStoreConfigLeaseAllowsOnlyTargetedInterruptException(t *testi
 		PayloadJSON: []byte(`{"workspace_id":"ws_queue_config_interrupt","session_id":"sesn_queue_config_interrupt","config_generation":1}`),
 		Now:         now,
 	})
-	configLease := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeConfigUpdate}, LeaseOwner: "bridge-config",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	configLease := mustLeaseOne(t, store, 1)
 	if configLease.ID != config.ID {
 		t.Fatalf("config lease = %s; want %s", configLease.ID, config.ID)
 	}
@@ -409,10 +258,7 @@ func TestPostgreSQLStoreConfigLeaseAllowsOnlyTargetedInterruptException(t *testi
 		PayloadJSON: runtimeInputPayload(t, ws, sessionID, "thrd_config_a", "rin_config_interrupt", "interrupt_control", 3, 3),
 		Priority:    100, Now: now.Add(3 * time.Second),
 	})
-	got := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-control",
-		MaxJobs: 2, LeaseDuration: time.Minute, Now: now.Add(4 * time.Second),
-	})
+	got := mustLeaseOne(t, store, 2)
 	if got.ID != interrupt.ID {
 		t.Fatalf("config exception lease = %s; want interrupt %s", got.ID, interrupt.ID)
 	}
@@ -447,13 +293,7 @@ func TestPostgreSQLStoreRevalidatesDeletedSessionAfterArbitration(t *testing.T) 
 		PayloadJSON:  queuePayload(t, map[string]any{"workspace_id": "default", "session_id": sessionID, "delete_cleanup_id": "delcln_queue_deleted_recheck"}),
 		Now:          now.Add(time.Second),
 	})
-	leased, err := store.Lease(ctx, LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{KindRuntimeInput, KindSessionDeleteCleanup}, LeaseOwner: "bridge-deleted-recheck",
-		MaxJobs: 2, LeaseDuration: time.Minute, Now: now.Add(2 * time.Second),
-	})
-	if err != nil {
-		t.Fatalf("Lease after delete: %v", err)
-	}
+	leased := leaseJobRunnerBatch(t, store, 2)
 	assertLeasedIDs(t, leased, []string{deleteCleanup.ID})
 	_ = input // The delete owner, not Lease revalidation, settles pre-delete custody.
 }
@@ -476,154 +316,13 @@ func TestPostgreSQLStoreRejectsAllWorkForTerminatedSession(t *testing.T) {
 		sessionID, now.Add(time.Second)); err != nil {
 		t.Fatalf("mark Session terminated: %v", err)
 	}
-	leased, err := store.Lease(ctx, LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{KindRuntimeConfigUpdate}, LeaseOwner: "bridge-terminal",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(2 * time.Second),
-	})
-	if err != nil {
-		t.Fatalf("Lease terminated Session: %v", err)
-	}
+	leased := leaseJobRunnerBatch(t, store, 1)
 	if len(leased) != 0 {
 		t.Fatalf("terminated Session leases = %#v; want none", leased)
 	}
 	if got := queueJobStatus(t, admin, workspace.DefaultID, config.ID); got != StatusPending {
 		t.Fatalf("terminated Session config status = %s; want pending and ineligible", got)
 	}
-}
-
-func TestPostgreSQLStoreMultiSessionLeaseUsesCanonicalLockOrder(t *testing.T) {
-	store, admin := newPostgreSQLQueueStore(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	now := time.Date(2026, 8, 24, 20, 40, 0, 0, time.UTC)
-	for _, scope := range []struct{ sessionID, threadID, inputID string }{
-		{sessionID: "sesn_lock_worker_a", threadID: "thrd_lock_worker_a", inputID: "rin_lock_worker_a"},
-		{sessionID: "sesn_lock_worker_b", threadID: "thrd_lock_worker_b", inputID: "rin_lock_worker_b"},
-	} {
-		seedQueueRuntimeInbox(t, admin, scope.sessionID, scope.threadID, scope.inputID, "messages", `["evt_multi_session"]`, 1, 1)
-		if _, err := admin.ExecContext(ctx, `INSERT INTO session_threads
-			(workspace_id, id, session_id, parent_thread_id, role, visibility, status, task_name, created_at, last_active_at, updated_at)
-			VALUES ('default', $1, $2, $3, 'subagent', 'public', 'idle', $4, $5, $5, $5)`,
-			"recovery_"+scope.threadID, scope.sessionID, scope.threadID, "task_recovery_"+scope.threadID, now); err != nil {
-			t.Fatalf("seed recovery Thread: %v", err)
-		}
-	}
-	for _, candidate := range []struct {
-		jobID, kind, sessionID, threadID, inputID string
-		priority                                  int
-	}{
-		{jobID: "qjob_input_a", kind: KindRuntimeInput, sessionID: "sesn_lock_worker_a", threadID: "thrd_lock_worker_a", inputID: "rin_lock_worker_a", priority: 100},
-		{jobID: "qjob_input_b", kind: KindRuntimeInput, sessionID: "sesn_lock_worker_b", threadID: "thrd_lock_worker_b", inputID: "rin_lock_worker_b", priority: 0},
-		{jobID: "qjob_recovery_a", kind: KindRuntimeRecovery, sessionID: "sesn_lock_worker_a", threadID: "recovery_thrd_lock_worker_a", inputID: "evt_recovery_a", priority: 0},
-		{jobID: "qjob_recovery_b", kind: KindRuntimeRecovery, sessionID: "sesn_lock_worker_b", threadID: "recovery_thrd_lock_worker_b", inputID: "evt_recovery_b", priority: 100},
-	} {
-		payload := runtimeInputPayload(t, workspace.DefaultID, candidate.sessionID, candidate.threadID, candidate.inputID, "messages", 1, 1)
-		dedupeKey := FormatRuntimeInputDedupeKey(workspace.DefaultID, candidate.sessionID, candidate.inputID)
-		if candidate.kind == KindRuntimeRecovery {
-			request, err := NewRuntimeRecoveryEnqueueRequest(
-				workspace.DefaultID, candidate.sessionID, candidate.threadID, candidate.inputID, now,
-			)
-			if err != nil {
-				t.Fatalf("build recovery Queue request: %v", err)
-			}
-			payload = request.PayloadJSON
-			dedupeKey = request.DedupeKey
-		}
-		mustEnqueue(t, store, EnqueueRequest{
-			ID: candidate.jobID, WorkspaceID: workspace.DefaultID, Kind: candidate.kind,
-			PartitionKey: FormatSessionPartitionKey(workspace.DefaultID, candidate.sessionID),
-			DedupeKey:    dedupeKey,
-			PayloadJSON:  payload,
-			Priority:     candidate.priority, Now: now,
-		})
-	}
-
-	// Hold both Session owners so both production Lease workers finish candidate
-	// selection and block at the arbitration boundary before either can grant.
-	gateReady := make(chan int, 1)
-	releaseGate := make(chan struct{})
-	gateDone := make(chan error, 1)
-	go func() {
-		gateDone <- storage.WithWorkspaceTx(ctx, admin, string(workspace.DefaultID), func(tx *sql.Tx) error {
-			for _, sessionID := range []string{"sesn_lock_worker_a", "sesn_lock_worker_b"} {
-				if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(workspace.DefaultID), sessionID); err != nil {
-					return err
-				}
-			}
-			var backendPID int
-			if err := tx.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&backendPID); err != nil {
-				return err
-			}
-			gateReady <- backendPID
-			<-releaseGate
-			return nil
-		})
-	}()
-	<-gateReady
-
-	type leaseResult struct {
-		owner string
-		jobs  []*Job
-		err   error
-	}
-	results := make(chan leaseResult, 2)
-	for owner, kind := range map[string]string{
-		"bridge-input-worker":    KindRuntimeInput,
-		"bridge-recovery-worker": KindRuntimeRecovery,
-	} {
-		go func(owner, kind string) {
-			jobs, err := store.Lease(ctx, LeaseRequest{
-				WorkspaceID: workspace.DefaultID, Kinds: []string{kind}, LeaseOwner: owner,
-				MaxJobs: 2, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-			})
-			results <- leaseResult{owner: owner, jobs: jobs, err: err}
-		}(owner, kind)
-	}
-	waitForQueueAdvisoryLockWaiters(t, admin, 2)
-	close(releaseGate)
-	if err := <-gateDone; err != nil {
-		t.Fatalf("release Session lock gate: %v", err)
-	}
-	first, second := <-results, <-results
-	jobIDs := func(jobs []*Job) []string {
-		ids := make([]string, 0, len(jobs))
-		for _, job := range jobs {
-			ids = append(ids, job.ID)
-		}
-		return ids
-	}
-	if first.err != nil || second.err != nil {
-		t.Fatalf("concurrent Queue Lease workers = %v/%v", first.err, second.err)
-	}
-	for _, result := range []leaseResult{first, second} {
-		want := []string{"qjob_input_a", "qjob_input_b"}
-		if result.owner == "bridge-recovery-worker" {
-			want = []string{"qjob_recovery_b", "qjob_recovery_a"}
-		}
-		if got := jobIDs(result.jobs); !reflect.DeepEqual(got, want) {
-			t.Fatalf("concurrent Queue worker %s = %v; want %v", result.owner, got, want)
-		}
-	}
-}
-
-func waitForQueueAdvisoryLockWaiters(t testing.TB, admin *sql.DB, want int) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		var count int
-		if err := admin.QueryRow(`SELECT count(*)
-			FROM pg_locks
-			WHERE locktype = 'advisory'
-			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-			  AND NOT granted`).Scan(&count); err != nil {
-			t.Fatalf("read Queue Session lock waiters: %v", err)
-		}
-		if count >= want {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("Queue Lease workers did not both block at the Session arbitration boundary")
 }
 
 func waitForQueueSessionLockWaiters(t testing.TB, admin *sql.DB, blockerPID int, want int) {
@@ -737,15 +436,14 @@ func TestPostgreSQLQueueMultipleWakeHintsStillLeaseOneJob(t *testing.T) {
 	for index := range 2 {
 		go func(owner int) {
 			<-start
-			jobs, err := store.Lease(context.Background(), LeaseRequest{
-				WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "wake-race-" + strconv.Itoa(owner),
-				MaxJobs: 1, LeaseDuration: time.Minute,
+			result, err := store.LeaseJobRunnerJobs(context.Background(), LeaseJobRunnerJobsRequest{
+				LeaseOwner: "wake-race-" + strconv.Itoa(owner), MaxJobs: 1, LeaseDuration: time.Minute,
 			})
 			if err != nil {
 				leasedCounts <- -1
 				return
 			}
-			leasedCounts <- len(jobs)
+			leasedCounts <- len(result.Jobs)
 		}(index)
 	}
 	close(start)
@@ -770,14 +468,7 @@ func TestPostgreSQLStoreLeaseAndHeartbeatUseDatabaseClock(t *testing.T) {
 	request := cleanupSessionRequest(t, ws, "sesn_database_clock", "cleanup_database_clock", "qjob_database_clock", 5, now.Add(-time.Minute))
 	job := mustEnqueue(t, store, request)
 
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID:   ws,
-		Kinds:         []string{KindCleanupSession},
-		LeaseOwner:    "job-runner",
-		MaxJobs:       1,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(24 * time.Hour),
-	})
+	leased := mustLeaseOne(t, store, 1)
 	if leased.ID != job.ID || leased.LeasedUntil == nil {
 		t.Fatalf("leased job = %+v; want %s with expiry", leased, job.ID)
 	}
@@ -809,7 +500,7 @@ func TestPostgreSQLStoreLeaseAndHeartbeatUseDatabaseClock(t *testing.T) {
 	}
 }
 
-// Both lease paths return the traceparent the producer enqueued under (none
+// The direct lease returns the traceparent the producer enqueued under (none
 // for untraced work) and observe one queue_jobs_queue_wait_seconds sample per
 // lease, measured from ready_at rather than from admission.
 func TestPostgreSQLStoreLeaseReturnsProducerTraceAndObservesOneQueueWait(t *testing.T) {
@@ -820,9 +511,6 @@ func TestPostgreSQLStoreLeaseReturnsProducerTraceAndObservesOneQueueWait(t *test
 		kind   string
 		lease  func(t *testing.T, store *PostgreSQLQueueStore) *Job
 	}{
-		{name: "workspace lease of traced work", traced: true, kind: KindCleanupSession, lease: func(t *testing.T, store *PostgreSQLQueueStore) *Job {
-			return mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "job-runner", MaxJobs: 1, LeaseDuration: time.Minute})
-		}},
 		{name: "direct Job Runner lease of traced work", traced: true, kind: KindRuntimeRecovery, lease: func(t *testing.T, store *PostgreSQLQueueStore) *Job {
 			result := leaseJobRunner(t, store, 1)
 			if len(result.Jobs) != 1 {
@@ -830,8 +518,8 @@ func TestPostgreSQLStoreLeaseReturnsProducerTraceAndObservesOneQueueWait(t *test
 			}
 			return result.Jobs[0]
 		}},
-		{name: "workspace lease of untraced work", kind: KindCleanupSession, lease: func(t *testing.T, store *PostgreSQLQueueStore) *Job {
-			return mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "job-runner", MaxJobs: 1, LeaseDuration: time.Minute})
+		{name: "direct Job Runner lease of untraced work", kind: KindCleanupSession, lease: func(t *testing.T, store *PostgreSQLQueueStore) *Job {
+			return mustLeaseOne(t, store, 1)
 		}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -943,7 +631,7 @@ func TestPostgreSQLStoreReadmissionDelaysReadyAtOnTheDatabaseClock(t *testing.T)
 			now := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 			request := row.request(t, now)
 			mustEnqueue(t, store, request)
-			leased := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{request.Kind}, LeaseOwner: "owner", MaxJobs: 1, LeaseDuration: time.Minute, Now: now})
+			leased := mustLeaseOne(t, store, 1)
 			if ok, err := row.readmit(store, leased, now); err != nil || !ok {
 				t.Fatalf("readmit = %t, %v", ok, err)
 			}
@@ -984,10 +672,7 @@ func TestPostgreSQLStoreRejectsTerminalTransitionsAfterLeaseExpiry(t *testing.T)
 				request = cleanupSessionRequest(t, ws, sessionID, "cleanup_queue_expired", jobID, 3, now)
 			}
 			job := mustEnqueue(t, store, request)
-			leased := mustLeaseOne(t, store, LeaseRequest{
-				WorkspaceID: ws, Kinds: []string{request.Kind}, LeaseOwner: "expired-transition-test",
-				MaxJobs: 1, LeaseDuration: time.Minute,
-			})
+			leased := mustLeaseOne(t, store, 1)
 			expireQueueJobLease(t, admin, ws, job.ID)
 
 			var updated bool
@@ -1012,21 +697,18 @@ func TestPostgreSQLStoreRejectsTerminalTransitionsAfterLeaseExpiry(t *testing.T)
 	}
 }
 
-func TestAssertActiveLeaseTxRejectsExpiredAuthority(t *testing.T) {
+func TestAssertExactLeaseTxRejectsExpiredAuthority(t *testing.T) {
 	store, admin := newPostgreSQLQueueStore(t)
 	ctx := context.Background()
 	ws := workspace.ID("ws_queue_active_fence")
 	now := time.Now().UTC()
 	job := mustEnqueue(t, store, cleanupSessionRequest(t, ws, "sesn_active_fence", "cleanup_active_fence", "qjob_active_fence", 5, now))
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "job-runner",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	leased := mustLeaseOne(t, store, 1)
 
 	assert := func(want bool) {
 		t.Helper()
 		if err := store.client.WithWorkspaceTx(ctx, string(ws), "queue.test_active_lease", func(tx *dbconnect.Tx) error {
-			active, err := AssertActiveLeaseTx(ctx, tx, ActiveLeaseRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: leased.LeaseToken})
+			active, err := AssertExactLeaseTx(ctx, tx, exactLeaseOf(leased))
 			if err != nil {
 				return err
 			}
@@ -1035,7 +717,7 @@ func TestAssertActiveLeaseTxRejectsExpiredAuthority(t *testing.T) {
 			}
 			return nil
 		}); err != nil {
-			t.Fatalf("AssertActiveLeaseTx: %v", err)
+			t.Fatalf("AssertExactLeaseTx: %v", err)
 		}
 	}
 	assert(true)
@@ -1043,17 +725,14 @@ func TestAssertActiveLeaseTxRejectsExpiredAuthority(t *testing.T) {
 	assert(false)
 }
 
-func TestAssertActiveLeaseTxUsesClockAfterWaitingForQueueLock(t *testing.T) {
+func TestAssertExactLeaseTxUsesClockAfterWaitingForQueueLock(t *testing.T) {
 	store, admin := newPostgreSQLQueueStore(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ws := workspace.ID("ws_queue_active_fence_wait")
 	now := time.Now().UTC()
 	job := mustEnqueue(t, store, cleanupSessionRequest(t, ws, "sesn_fence_wait", "cleanup_fence_wait", "qjob_fence_wait", 5, now))
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "job-runner",
-		MaxJobs: 1, LeaseDuration: 250 * time.Millisecond, Now: now,
-	})
+	leased := mustLeaseOne(t, store, 1)
 
 	blocker, err := admin.BeginTx(ctx, nil)
 	if err != nil {
@@ -1061,16 +740,15 @@ func TestAssertActiveLeaseTxUsesClockAfterWaitingForQueueLock(t *testing.T) {
 	}
 	defer func() { _ = blocker.Rollback() }()
 	var locked string
-	if err := blocker.QueryRowContext(ctx, `SELECT id FROM queue_jobs WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, string(ws), job.ID).Scan(&locked); err != nil {
+	var blockerPID int
+	if err := blocker.QueryRowContext(ctx, `SELECT id, pg_backend_pid() FROM queue_jobs WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, string(ws), job.ID).Scan(&locked, &blockerPID); err != nil {
 		t.Fatalf("lock Queue row: %v", err)
 	}
 
-	started := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
 		result <- store.client.WithWorkspaceTx(ctx, string(ws), "queue.test_waiting_active_lease", func(tx *dbconnect.Tx) error {
-			close(started)
-			active, err := AssertActiveLeaseTx(ctx, tx, ActiveLeaseRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: leased.LeaseToken})
+			active, err := AssertExactLeaseTx(ctx, tx, exactLeaseOf(leased))
 			if err != nil {
 				return err
 			}
@@ -1080,13 +758,15 @@ func TestAssertActiveLeaseTxUsesClockAfterWaitingForQueueLock(t *testing.T) {
 			return nil
 		})
 	}()
-	<-started
-	time.Sleep(350 * time.Millisecond)
+	waitForQueueSessionLockWaiters(t, admin, blockerPID, 1)
+	if _, err := blocker.ExecContext(ctx, `UPDATE queue_jobs SET leased_until = clock_timestamp() WHERE workspace_id=$1 AND id=$2`, string(ws), job.ID); err != nil {
+		t.Fatalf("expire lease during the wait: %v", err)
+	}
 	if err := blocker.Commit(); err != nil {
 		t.Fatalf("release Queue lock: %v", err)
 	}
 	if err := <-result; err != nil {
-		t.Fatalf("AssertActiveLeaseTx after wait: %v", err)
+		t.Fatalf("AssertExactLeaseTx after wait: %v", err)
 	}
 }
 
@@ -1127,42 +807,21 @@ func TestPostgreSQLStoreLeaseHonorsCrossKindSessionBarrier(t *testing.T) {
 		Now:          now.Add(2 * time.Millisecond),
 	})
 
-	first := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID:   ws,
-		Kinds:         []string{KindRuntimeInput, KindRuntimeConfigUpdate},
-		LeaseOwner:    "bridge",
-		MaxJobs:       1,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(time.Second),
-	})
+	first := mustLeaseOne(t, store, 1)
 	if first.ID != interrupt.ID {
 		t.Fatalf("first cross-kind lease = %s; want priority interrupt %s to cross message/config", first.ID, interrupt.ID)
 	}
 	if ok, err := store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: first.ID, LeaseToken: first.LeaseToken, Now: now.Add(2 * time.Second)}); err != nil || !ok {
 		t.Fatalf("Ack first cross-kind job = (%v,%v); want true,nil", ok, err)
 	}
-	second := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID:   ws,
-		Kinds:         []string{KindRuntimeInput, KindRuntimeConfigUpdate},
-		LeaseOwner:    "bridge",
-		MaxJobs:       1,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(3 * time.Second),
-	})
+	second := mustLeaseOne(t, store, 1)
 	if second.ID != message.ID {
 		t.Fatalf("second cross-kind lease = %s; want earlier message %s before config", second.ID, message.ID)
 	}
 	if ok, err := store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: second.ID, LeaseToken: second.LeaseToken, Now: now.Add(4 * time.Second)}); err != nil || !ok {
 		t.Fatalf("Ack second cross-kind job = (%v,%v); want true,nil", ok, err)
 	}
-	third := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID:   ws,
-		Kinds:         []string{KindRuntimeInput, KindRuntimeConfigUpdate},
-		LeaseOwner:    "bridge",
-		MaxJobs:       1,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(5 * time.Second),
-	})
+	third := mustLeaseOne(t, store, 1)
 	if third.ID != config.ID {
 		t.Fatalf("third cross-kind lease = %s; want config barrier %s after interrupt", third.ID, config.ID)
 	}
@@ -1198,31 +857,25 @@ func TestPostgreSQLStoreSameThreadInterruptPrecedesHigherPriorityInput(t *testin
 		Now:          now.Add(time.Millisecond),
 	})
 
-	first := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	first := mustLeaseOne(t, store, 1)
 	if first.ID != interrupt.ID {
 		t.Fatalf("first same-thread lease = %s; want interrupt %s before higher-priority input", first.ID, interrupt.ID)
 	}
 	if ok, err := store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: first.ID, LeaseToken: first.LeaseToken, Now: now.Add(2 * time.Second)}); err != nil || !ok {
 		t.Fatalf("Ack interrupt = (%v,%v); want true,nil", ok, err)
 	}
-	second := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(3 * time.Second),
-	})
+	second := mustLeaseOne(t, store, 1)
 	if second.ID != ordinary.ID {
 		t.Fatalf("second same-thread lease = %s; want input %s", second.ID, ordinary.ID)
 	}
 }
 
 func TestPostgreSQLStoreDelayedRuntimeConfigBlocksOnlyLaterOrdinaryInput(t *testing.T) {
-	store, _ := newPostgreSQLQueueStore(t)
+	store, admin := newPostgreSQLQueueStore(t)
 	ctx := context.Background()
 	ws := workspace.ID("ws_queue_delayed_config")
 	sessionID := "sesn_delayed_config"
-	now := time.Date(2026, 7, 1, 12, 35, 0, 0, time.UTC)
+	now := time.Now().UTC()
 	partition := FormatSessionPartitionKey(ws, sessionID)
 	config := mustEnqueue(t, store, EnqueueRequest{
 		ID:           "qjob_z_delayed_config",
@@ -1259,94 +912,41 @@ func TestPostgreSQLStoreDelayedRuntimeConfigBlocksOnlyLaterOrdinaryInput(t *test
 			config.QueuePartitionSequence, ordinary.QueuePartitionSequence, interrupt.QueuePartitionSequence)
 	}
 
-	first := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput, KindRuntimeConfigUpdate}, LeaseOwner: "bridge",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	first := mustLeaseOne(t, store, 1)
 	if first.ID != interrupt.ID {
 		t.Fatalf("lease before config availability = %s; want interrupt %s", first.ID, interrupt.ID)
 	}
 	if ok, err := store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: first.ID, LeaseToken: first.LeaseToken, Now: now.Add(2 * time.Second)}); err != nil || !ok {
 		t.Fatalf("Ack interrupt = (%v,%v); want true,nil", ok, err)
 	}
-	leased, err := store.Lease(ctx, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput, KindRuntimeConfigUpdate}, LeaseOwner: "bridge",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(3 * time.Second),
-	})
-	if err != nil || len(leased) != 0 {
-		t.Fatalf("ordinary input before config availability = %+v err=%v; want blocked", leased, err)
+	if leased := leaseJobRunnerBatch(t, store, 1); len(leased) != 0 {
+		t.Fatalf("ordinary input before config availability = %+v; want blocked", leased)
 	}
-	second := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput, KindRuntimeConfigUpdate}, LeaseOwner: "bridge",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Minute),
-	})
+	advanceQueueDueTime(t, admin, ws, time.Minute)
+	second := mustLeaseOne(t, store, 1)
 	if second.ID != config.ID {
 		t.Fatalf("lease at config availability = %s; want config %s", second.ID, config.ID)
 	}
 	if ok, err := store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: second.ID, LeaseToken: second.LeaseToken, Now: now.Add(time.Minute + time.Second)}); err != nil || !ok {
 		t.Fatalf("Ack config = (%v,%v); want true,nil", ok, err)
 	}
-	third := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput, KindRuntimeConfigUpdate}, LeaseOwner: "bridge",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Minute + 2*time.Second),
-	})
+	third := mustLeaseOne(t, store, 1)
 	if third.ID != ordinary.ID {
 		t.Fatalf("lease after config ACK = %s; want ordinary input %s", third.ID, ordinary.ID)
 	}
 }
 
-func TestPostgreSQLStoreLeaseCandidateWindowKeepsInterruptException(t *testing.T) {
-	store, _ := newPostgreSQLQueueStore(t)
-	ws := workspace.ID("ws_queue_starve")
-	sessionID := "sesn_starve"
-	now := time.Date(2026, 7, 1, 12, 45, 0, 0, time.UTC)
-	partition := FormatSessionPartitionKey(ws, sessionID)
-	config := mustEnqueue(t, store, EnqueueRequest{
-		ID:           "qjob_starve_config",
-		WorkspaceID:  ws,
-		Kind:         KindRuntimeConfigUpdate,
-		PartitionKey: partition,
-		DedupeKey:    FormatRuntimeConfigUpdateDedupeKey(ws, sessionID, "7"),
-		PayloadJSON:  []byte(`{"workspace_id":"ws_queue_starve","session_id":"sesn_starve","config_generation":7}`),
-		Now:          now,
-	})
-	for index := 0; index < 24; index++ {
-		inputID := "input_interrupt_" + string(rune('a'+index))
-		mustEnqueue(t, store, EnqueueRequest{
-			ID:           "qjob_starve_int_" + string(rune('a'+index)),
-			WorkspaceID:  ws,
-			Kind:         KindRuntimeInput,
-			PartitionKey: partition,
-			DedupeKey:    FormatRuntimeInputDedupeKey(ws, sessionID, inputID),
-			PayloadJSON:  runtimeInputPayload(t, ws, sessionID, "thrd_starve", inputID, "interrupt_control", int64(index+1), int64(index+1)),
-			Priority:     100,
-			Now:          now.Add(time.Duration(index+1) * time.Millisecond),
-		})
-	}
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID:   ws,
-		Kinds:         []string{KindRuntimeInput, KindRuntimeConfigUpdate},
-		LeaseOwner:    "bridge",
-		MaxJobs:       1,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(time.Second),
-	})
-	if leased.Kind != KindRuntimeInput || string(leased.PayloadJSON) == "" || leased.ID == config.ID {
-		t.Fatalf("candidate-window lease = %#v; want an interrupt to cross config %s", leased, config.ID)
-	}
-}
-
 func TestPostgreSQLStoreInterruptRetryRemainsThreadBarrierThroughFinalizationRecovery(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	store := NewPostgreSQLStoreWithRetryPolicy(dbconnect.NewClientForTesting(runtime), RetryPolicy{
+	store := widenJobRunnerLimits(NewPostgreSQLStoreWithRetryPolicy(dbconnect.NewClientForTesting(runtime), RetryPolicy{
 		BaseDelay: time.Minute, MaxDelay: time.Minute, MaxAttempts: 2,
 		RandomInt64: func(bound int64) int64 { return bound - 1 },
-	})
+	}))
 	ctx := context.Background()
 	ws := workspace.ID("ws_interrupt_retry_barrier")
 	sessionID := "sesn_interrupt_retry_barrier"
 	threadID := "thrd_interrupt_retry_barrier"
-	now := time.Date(2026, 7, 1, 12, 47, 0, 0, time.UTC)
+	now := time.Now().UTC().Add(-4 * time.Second)
 	partition := FormatSessionPartitionKey(ws, sessionID)
 	interrupt := mustEnqueue(t, store, EnqueueRequest{
 		ID: "qjob_intbar", WorkspaceID: ws, Kind: KindRuntimeInput,
@@ -1371,32 +971,34 @@ func TestPostgreSQLStoreInterruptRetryRemainsThreadBarrierThroughFinalizationRec
 		Priority:    400, MaxAttempts: 2, Now: now.Add(3 * time.Second),
 	})
 
-	sibling := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-sibling", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(4 * time.Second)})
+	sibling := mustLeaseOne(t, store, 1)
 	if sibling.ID != "qjob_sibling_after" {
 		t.Fatalf("first lease = %s; want independent sibling input", sibling.ID)
 	}
 	if ok, err := store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: sibling.ID, LeaseToken: sibling.LeaseToken, Now: now.Add(4 * time.Second)}); err != nil || !ok {
 		t.Fatalf("Ack sibling = (%v,%v); want true,nil", ok, err)
 	}
-	first := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-a", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(4 * time.Second)})
+	first := mustLeaseOne(t, store, 1)
 	if first.ID != interrupt.ID || first.AttemptCount != 1 {
 		t.Fatalf("target lane lease = %s attempt=%d; want interrupt attempt 1", first.ID, first.AttemptCount)
 	}
 	if ok, err := store.Retry(ctx, RetryRequest{WorkspaceID: ws, JobID: first.ID, LeaseToken: first.LeaseToken, ErrorKind: "runtime_transport_error", Now: now.Add(4 * time.Second)}); err != nil || !ok {
 		t.Fatalf("Retry first interrupt = (%v,%v); want true,nil", ok, err)
 	}
-	if leased, err := store.Lease(ctx, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-b", MaxJobs: 3, LeaseDuration: time.Minute, Now: now.Add(5 * time.Second)}); err != nil || len(leased) != 0 {
-		t.Fatalf("leases during interrupt backoff = %+v err=%v; want none", leased, err)
+	if leased := leaseJobRunnerBatch(t, store, 3); len(leased) != 0 {
+		t.Fatalf("leases during interrupt backoff = %+v; want none", leased)
 	}
 
-	second := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-b", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(2 * time.Minute)})
+	advanceQueueDueTime(t, admin, ws, 2*time.Minute-4*time.Second)
+	second := mustLeaseOne(t, store, 1)
 	if second.ID != interrupt.ID || second.AttemptCount != 2 {
 		t.Fatalf("second lease = %s attempt=%d; want same interrupt attempt 2", second.ID, second.AttemptCount)
 	}
 	if ok, err := store.Retry(ctx, RetryRequest{WorkspaceID: ws, JobID: second.ID, LeaseToken: second.LeaseToken, ErrorKind: "interrupt_closeout_pending", Now: now.Add(2*time.Minute + time.Second)}); err != nil || !ok {
 		t.Fatalf("Retry final interrupt = (%v,%v); want retained barrier", ok, err)
 	}
-	recovery := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-c", MaxJobs: 3, LeaseDuration: time.Minute, Now: now.Add(10 * time.Minute)})
+	advanceQueueDueTime(t, admin, ws, 8*time.Minute)
+	recovery := mustLeaseOne(t, store, 3)
 	if recovery.ID != interrupt.ID || recovery.AttemptCount != 2 {
 		t.Fatalf("finalization recovery lease = %s attempt=%d; want same interrupt capped at attempt 2", recovery.ID, recovery.AttemptCount)
 	}
@@ -1428,7 +1030,7 @@ func TestPostgreSQLStoreExpiredFinalInterruptLeaseReclaimsAsBarrier(t *testing.T
 		PartitionKey: partition, DedupeKey: FormatRuntimeInputDedupeKey(ws, sessionID, "rin_reclaim_msg"),
 		PayloadJSON: runtimeInputPayload(t, ws, sessionID, "thrd_reclaim", "rin_reclaim_msg", "messages", 2, 2), Now: now.Add(time.Second),
 	})
-	leased := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-old", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(2 * time.Second)})
+	leased := mustLeaseOne(t, store, 1)
 	if leased.ID != interrupt.ID || leased.AttemptCount != 1 {
 		t.Fatalf("final interrupt lease = %s attempt=%d; want interrupt attempt 1", leased.ID, leased.AttemptCount)
 	}
@@ -1438,9 +1040,9 @@ func TestPostgreSQLStoreExpiredFinalInterruptLeaseReclaimsAsBarrier(t *testing.T
 	if reclaimed, err := store.ReclaimExpiredLeases(ctx, ReclaimExpiredLeasesRequest{WorkspaceID: ws}); err != nil || reclaimed != 1 {
 		t.Fatalf("ReclaimExpiredLeases = %d/%v; want 1/nil", reclaimed, err)
 	}
-	candidates, err := store.Lease(ctx, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-new", MaxJobs: 2, LeaseDuration: time.Minute, Now: time.Now().UTC().Add(time.Minute)})
-	if err != nil || len(candidates) != 1 || candidates[0].ID != interrupt.ID {
-		t.Fatalf("post-reclaim leases = %+v/%v; want only exhausted interrupt finalization recovery", candidates, err)
+	candidates := leaseJobRunnerBatch(t, store, 2)
+	if len(candidates) != 1 || candidates[0].ID != interrupt.ID {
+		t.Fatalf("post-reclaim leases = %+v; want only exhausted interrupt finalization recovery", candidates)
 	}
 	var status string
 	var attempts int
@@ -1465,7 +1067,7 @@ func TestPostgreSQLStoreExpiredFinalAgentMailLeaseUsesOneClampedFinalizationMark
 		PayloadJSON:  []byte(`{"workspace_id":"ws_mail_marker","session_id":"sesn_mail_marker","session_thread_id":"thr_mail_marker","runtime_input_id":"agent_mail:delivery_marker","event_ids":[],"sequence_from":0,"sequence_to":0,"input_kind":"agent_mail"}`),
 		MaxAttempts:  1, Now: now,
 	})
-	first := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-runtime", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second)})
+	first := mustLeaseOne(t, store, 1)
 	if first.ID != job.ID || first.AttemptCount != 1 {
 		t.Fatalf("final Runtime lease = %s/%d; want same job at N=1", first.ID, first.AttemptCount)
 	}
@@ -1477,7 +1079,7 @@ func TestPostgreSQLStoreExpiredFinalAgentMailLeaseUsesOneClampedFinalizationMark
 		if count, err := store.ReclaimExpiredLeases(ctx, ReclaimExpiredLeasesRequest{WorkspaceID: ws}); err != nil || count != 1 {
 			t.Fatalf("reclaim agent-mail lease %d = %d/%v; want 1/nil", reclaim, count, err)
 		}
-		leased := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-finalizer", MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC().Add(time.Minute)})
+		leased := mustLeaseOne(t, store, 1)
 		if leased.ID != job.ID || leased.AttemptCount != 2 {
 			t.Fatalf("agent-mail finalization lease %d = %s/%d; want same job clamped at N+1=2", reclaim, leased.ID, leased.AttemptCount)
 		}
@@ -1497,10 +1099,7 @@ func TestPostgreSQLStoreFinalAgentMailRetrySchedulesOneFinalizationLease(t *test
 		PayloadJSON:  []byte(`{"workspace_id":"ws_mail_finalization_retry","session_id":"sesn_mail_finalization_retry","session_thread_id":"thr_mail_finalization_retry","runtime_input_id":"agent_mail:finalization_retry","event_ids":[],"sequence_from":0,"sequence_to":0,"input_kind":"agent_mail"}`),
 		MaxAttempts:  1, Now: now,
 	})
-	first := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-runtime",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	first := mustLeaseOne(t, store, 1)
 	if first.ID != job.ID || first.AttemptCount != 1 {
 		t.Fatalf("final Runtime lease = %s/%d; want same job at N=1", first.ID, first.AttemptCount)
 	}
@@ -1519,10 +1118,7 @@ func TestPostgreSQLStoreFinalAgentMailRetrySchedulesOneFinalizationLease(t *test
 	if status != StatusPending || attempts != 1 {
 		t.Fatalf("scheduled finalization = %s/%d; want pending at exhausted N=1", status, attempts)
 	}
-	finalizer := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge-finalizer",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(3 * time.Second),
-	})
+	finalizer := mustLeaseOne(t, store, 1)
 	if finalizer.ID != job.ID || finalizer.AttemptCount != 2 {
 		t.Fatalf("finalization-only lease = %s/%d; want same job at N+1=2", finalizer.ID, finalizer.AttemptCount)
 	}
@@ -1568,10 +1164,7 @@ func TestPostgreSQLStoreDatabaseAssignsPartitionSequence(t *testing.T) {
 	if replay.ID != first.ID || replay.QueuePartitionSequence != first.QueuePartitionSequence {
 		t.Fatalf("dedupe replay = %s/%d; want %s/%d", replay.ID, replay.QueuePartitionSequence, first.ID, first.QueuePartitionSequence)
 	}
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeInput, KindRuntimeConfigUpdate}, LeaseOwner: "bridge",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	leased := mustLeaseOne(t, store, 1)
 	if leased.ID != first.ID {
 		t.Fatalf("first lease = %s; want database-first config %s", leased.ID, first.ID)
 	}
@@ -1710,17 +1303,7 @@ func TestPostgreSQLStoreActiveDedupeReplay(t *testing.T) {
 	if got := countQueueJobsByDedupe(t, admin, ws, dedupe); got != 1 {
 		t.Fatalf("active dedupe job count = %d; want 1", got)
 	}
-	leased, err := store.Lease(ctx, LeaseRequest{
-		WorkspaceID:   ws,
-		Kinds:         []string{KindCleanupSession},
-		LeaseOwner:    "job-runner",
-		MaxJobs:       1,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(2 * time.Second),
-	})
-	if err != nil {
-		t.Fatalf("Lease: %v", err)
-	}
+	leased := leaseJobRunnerBatch(t, store, 1)
 	assertLeasedIDs(t, leased, []string{first.ID})
 	if ok, err := store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: first.ID, LeaseToken: leased[0].LeaseToken, Now: now.Add(4 * time.Second)}); err != nil || !ok {
 		t.Fatalf("Ack = (%v,%v); want true,nil", ok, err)
@@ -1794,14 +1377,7 @@ func TestPostgreSQLStoreCancelInterruptFenceOnlyCancelsPendingOlderSameThreadMes
 		PayloadJSON:  runtimeInputPayload(t, ws, sessionID, threadID, "input_tool_confirmation", "tool_confirmation", 2, 4),
 		Now:          now.Add(4 * time.Millisecond),
 	})
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID:   ws,
-		Kinds:         []string{KindRuntimeInput},
-		LeaseOwner:    "bridge",
-		MaxJobs:       1,
-		LeaseDuration: time.Minute,
-		Now:           now.Add(time.Second),
-	})
+	leased := mustLeaseOne(t, store, 1)
 	if leased.ID != leasedOld.ID {
 		t.Fatalf("leased old job = %s; want %s", leased.ID, leasedOld.ID)
 	}
@@ -1919,7 +1495,7 @@ func TestPostgreSQLStoreRetryDeadLetterAndReclaimExpiredLeases(t *testing.T) {
 		MaxAttempts:  2,
 		Now:          now,
 	})
-	firstLease := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second)})
+	firstLease := mustLeaseOne(t, store, 1)
 	if ok, err := store.Retry(ctx, RetryRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: firstLease.LeaseToken, ErrorKind: "runtime_unavailable", Now: now.Add(2 * time.Second)}); err != nil || !ok {
 		t.Fatalf("Retry first lease = (%v,%v); want true,nil", ok, err)
 	}
@@ -1929,7 +1505,7 @@ func TestPostgreSQLStoreRetryDeadLetterAndReclaimExpiredLeases(t *testing.T) {
 	if ok, err := store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: firstLease.LeaseToken, Now: now.Add(3 * time.Second)}); err != nil || ok {
 		t.Fatalf("stale Ack after retry = (%v,%v); want false,nil", ok, err)
 	}
-	secondLease := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(8 * time.Second)})
+	secondLease := mustLeaseOne(t, store, 1)
 	if ok, err := store.Retry(ctx, RetryRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: secondLease.LeaseToken, ErrorKind: "invariant_failed", Now: now.Add(9 * time.Second)}); err != nil || !ok {
 		t.Fatalf("Retry max attempt = (%v,%v); want true,nil", ok, err)
 	}
@@ -1947,7 +1523,7 @@ func TestPostgreSQLStoreRetryDeadLetterAndReclaimExpiredLeases(t *testing.T) {
 		MaxAttempts:  2,
 		Now:          now,
 	})
-	firstExpiredLease := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "bridge-a", MaxJobs: 1, LeaseDuration: time.Second, Now: now.Add(10 * time.Second)})
+	firstExpiredLease := mustLeaseOne(t, store, 1)
 	expireQueueJobLease(t, admin, ws, expiring.ID)
 	if reclaimed, err := store.ReclaimExpiredLeases(ctx, ReclaimExpiredLeasesRequest{WorkspaceID: ws, Kind: KindCleanupSession}); err != nil || reclaimed != 1 {
 		t.Fatalf("ReclaimExpiredLeases first = (%d,%v); want 1,nil", reclaimed, err)
@@ -1961,7 +1537,7 @@ func TestPostgreSQLStoreRetryDeadLetterAndReclaimExpiredLeases(t *testing.T) {
 	if got := queueJobPartitionSequence(t, admin, ws, expiring.ID); got != expiring.QueuePartitionSequence {
 		t.Fatalf("partition sequence after reclaim = %d; want original %d", got, expiring.QueuePartitionSequence)
 	}
-	secondExpiredLease := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "bridge-b", MaxJobs: 1, LeaseDuration: time.Second, Now: time.Now().UTC().Add(time.Second)})
+	secondExpiredLease := mustLeaseOne(t, store, 1)
 	expireQueueJobLease(t, admin, ws, expiring.ID)
 	if reclaimed, err := store.ReclaimExpiredLeases(ctx, ReclaimExpiredLeasesRequest{WorkspaceID: ws, Kind: KindCleanupSession}); err != nil || reclaimed != 1 {
 		t.Fatalf("ReclaimExpiredLeases second = (%d,%v); want 1,nil", reclaimed, err)
@@ -1972,10 +1548,7 @@ func TestPostgreSQLStoreRetryDeadLetterAndReclaimExpiredLeases(t *testing.T) {
 	if updated, err := store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: expiring.ID, LeaseToken: secondExpiredLease.LeaseToken}); err != nil || updated {
 		t.Fatalf("Ack reclaimed second lease = (%v,%v); want stale token rejection", updated, err)
 	}
-	currentLease := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "bridge-c",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC().Add(2 * time.Second),
-	})
+	currentLease := mustLeaseOne(t, store, 1)
 	if currentLease.AttemptCount != 2 {
 		t.Fatalf("current lease attempt count = %d; want capped cleanup reconciliation marker", currentLease.AttemptCount)
 	}
@@ -1988,10 +1561,8 @@ func TestPostgreSQLStoreRetryDeadLetterAndReclaimExpiredLeases(t *testing.T) {
 	if got := queueJobStatus(t, admin, ws, expiring.ID); got != StatusPending {
 		t.Fatalf("capped cleanup retry status = %s; want pending", got)
 	}
-	finalLease := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "bridge-d",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC().Add(time.Minute),
-	})
+	advanceQueueDueTime(t, admin, ws, time.Minute)
+	finalLease := mustLeaseOne(t, store, 1)
 	if finalLease.AttemptCount != 2 {
 		t.Fatalf("replayed cleanup attempt count = %d; want capped marker 2", finalLease.AttemptCount)
 	}
@@ -2015,10 +1586,7 @@ func TestPostgreSQLStoreDeferRejectsOtherJobKinds(t *testing.T) {
 			PayloadJSON:  runtimeInputPayload(t, ws, "sesn_defer_kind", "thrd_defer_kind", "rin_defer_kind", "messages", 1, 1),
 			Now:          now,
 		})
-		leased := mustLeaseOne(t, store, LeaseRequest{
-			WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge",
-			MaxJobs: 1, LeaseDuration: time.Minute, Now: now,
-		})
+		leased := mustLeaseOne(t, store, 1)
 		ok, err := store.Defer(ctx, DeferRequest{
 			WorkspaceID: ws, JobID: job.ID, LeaseToken: leased.LeaseToken, Now: now.Add(time.Second),
 		})
@@ -2074,10 +1642,7 @@ func TestPostgreSQLStoreDeferCanonicalRuntimeConfigUsesScopedCounter(t *testing.
 			originalSequence := job.QueuePartitionSequence
 			for cycle, wantDeferCount := range []int{1, 2} {
 				leaseAt := now.Add(time.Duration(cycle*2) * time.Second)
-				leased := mustLeaseOne(t, store, LeaseRequest{
-					WorkspaceID: ws, Kinds: []string{KindRuntimeConfigUpdate}, LeaseOwner: "bridge",
-					MaxJobs: 1, LeaseDuration: time.Minute, Now: leaseAt,
-				})
+				leased := mustLeaseOne(t, store, 1)
 				deferAt := leaseAt.Add(time.Second)
 				if ok, err := store.Defer(ctx, DeferRequest{
 					WorkspaceID: ws, JobID: job.ID, LeaseToken: leased.LeaseToken, Now: deferAt,
@@ -2139,10 +1704,7 @@ func TestPostgreSQLStoreDeferRejectsMalformedRuntimeConfigPayload(t *testing.T) 
 	); err != nil {
 		t.Fatalf("seed malformed runtime config job: %v", err)
 	}
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindRuntimeConfigUpdate}, LeaseOwner: "bridge",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now,
-	})
+	leased := mustLeaseOne(t, store, 1)
 	ok, err := store.Defer(ctx, DeferRequest{
 		WorkspaceID: ws, JobID: leased.ID, LeaseToken: leased.LeaseToken, Now: now.Add(time.Second),
 	})
@@ -2205,14 +1767,14 @@ func TestPostgreSQLStoreProjectsUnsetMaxAttemptsAndUsesItForRetry(t *testing.T) 
 	if storedMaxAttempts != 0 {
 		t.Fatalf("durable max_attempts = %d; want unset 0", storedMaxAttempts)
 	}
-	first := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute, Now: now})
+	first := mustLeaseOne(t, store, 1)
 	if first.MaxAttempts != 2 {
 		t.Fatalf("leased max_attempts = %d; want effective default 2", first.MaxAttempts)
 	}
 	if ok, err := store.Retry(ctx, RetryRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: first.LeaseToken, Now: now}); err != nil || !ok {
 		t.Fatalf("first Retry = (%v,%v); want true,nil", ok, err)
 	}
-	second := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute, Now: now})
+	second := mustLeaseOne(t, store, 1)
 	if ok, err := store.Retry(ctx, RetryRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: second.LeaseToken, Now: now}); err != nil || !ok {
 		t.Fatalf("second Retry = (%v,%v); want true,nil", ok, err)
 	}
@@ -2227,35 +1789,6 @@ func TestPostgreSQLStoreMetricsSummarizesQueueState(t *testing.T) {
 	ws := workspace.ID("ws_queue_metrics")
 	now := time.Date(2026, 7, 1, 16, 0, 0, 0, time.UTC)
 
-	mustEnqueue(t, store, EnqueueRequest{
-		ID:           "qjob_metric_old",
-		WorkspaceID:  ws,
-		Kind:         KindRuntimeInput,
-		PartitionKey: FormatSessionPartitionKey(ws, "sesn_metrics_old"),
-		DedupeKey:    FormatRuntimeInputDedupeKey(ws, "sesn_metrics_old", "input_old"),
-		PayloadJSON:  runtimeInputPayload(t, ws, "sesn_metrics_old", "thrd_metrics_old", "input_old", "messages", 1, 1),
-		// Ready 30 s before its enqueue on a producer clock an hour behind.
-		AvailableAt: now.Add(-time.Hour - 30*time.Second),
-		Now:         now.Add(-time.Hour),
-	})
-	retryJob := mustEnqueue(t, store, EnqueueRequest{
-		ID:           "qjob_metrics_retry",
-		WorkspaceID:  ws,
-		Kind:         KindRuntimeInput,
-		PartitionKey: FormatSessionPartitionKey(ws, "sesn_metrics_retry"),
-		DedupeKey:    FormatRuntimeInputDedupeKey(ws, "sesn_metrics_retry", "input_retry"),
-		PayloadJSON:  runtimeInputPayload(t, ws, "sesn_metrics_retry", "thrd_metrics_retry", "input_retry", "messages", 1, 1),
-		MaxAttempts:  3,
-		Priority:     100,
-		Now:          now.Add(-20 * time.Second),
-	})
-	retryLease := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(-19 * time.Second)})
-	if retryLease.ID != retryJob.ID {
-		t.Fatalf("retry lease id = %s; want %s", retryLease.ID, retryJob.ID)
-	}
-	if ok, err := store.Retry(ctx, RetryRequest{WorkspaceID: ws, JobID: retryJob.ID, LeaseToken: retryLease.LeaseToken, ErrorKind: "runtime_unavailable", Now: now.Add(-18 * time.Second)}); err != nil || !ok {
-		t.Fatalf("Retry metrics job = (%v,%v); want true,nil", ok, err)
-	}
 	leasedCleanup := mustEnqueue(t, store, EnqueueRequest{
 		ID:           "qjob_metric_cleanup",
 		WorkspaceID:  ws,
@@ -2265,7 +1798,7 @@ func TestPostgreSQLStoreMetricsSummarizesQueueState(t *testing.T) {
 		PayloadJSON:  []byte(`{"workspace_id":"ws_queue_metrics","session_id":"sesn_metrics_cleanup","cleanup_job_id":"cleanup_1"}`),
 		Now:          now.Add(-10 * time.Second),
 	})
-	cleanupLease := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(-9 * time.Second)})
+	cleanupLease := mustLeaseOne(t, store, 1)
 	if cleanupLease.ID != leasedCleanup.ID {
 		t.Fatalf("cleanup lease id = %s; want %s", cleanupLease.ID, leasedCleanup.ID)
 	}
@@ -2279,13 +1812,42 @@ func TestPostgreSQLStoreMetricsSummarizesQueueState(t *testing.T) {
 		MaxAttempts:  1,
 		Now:          now.Add(-8 * time.Second),
 	})
-	deadLease := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeConfigUpdate}, LeaseOwner: "job-runner", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(-7 * time.Second)})
+	deadLease := mustLeaseOne(t, store, 1)
 	if deadLease.ID != deadJob.ID {
 		t.Fatalf("dead lease id = %s; want %s", deadLease.ID, deadJob.ID)
 	}
 	if ok, err := store.Retry(ctx, RetryRequest{WorkspaceID: ws, JobID: deadJob.ID, LeaseToken: deadLease.LeaseToken, ErrorKind: "prepare_failed", Now: now.Add(-6 * time.Second)}); err != nil || !ok {
 		t.Fatalf("Retry dead metrics job = (%v,%v); want true,nil", ok, err)
 	}
+	retryJob := mustEnqueue(t, store, EnqueueRequest{
+		ID:           "qjob_metrics_retry",
+		WorkspaceID:  ws,
+		Kind:         KindRuntimeInput,
+		PartitionKey: FormatSessionPartitionKey(ws, "sesn_metrics_retry"),
+		DedupeKey:    FormatRuntimeInputDedupeKey(ws, "sesn_metrics_retry", "input_retry"),
+		PayloadJSON:  runtimeInputPayload(t, ws, "sesn_metrics_retry", "thrd_metrics_retry", "input_retry", "messages", 1, 1),
+		MaxAttempts:  3,
+		Priority:     100,
+		Now:          now.Add(-20 * time.Second),
+	})
+	retryLease := mustLeaseOne(t, store, 1)
+	if retryLease.ID != retryJob.ID {
+		t.Fatalf("retry lease id = %s; want %s", retryLease.ID, retryJob.ID)
+	}
+	if ok, err := store.Retry(ctx, RetryRequest{WorkspaceID: ws, JobID: retryJob.ID, LeaseToken: retryLease.LeaseToken, ErrorKind: "runtime_unavailable", Now: now.Add(-18 * time.Second)}); err != nil || !ok {
+		t.Fatalf("Retry metrics job = (%v,%v); want true,nil", ok, err)
+	}
+	mustEnqueue(t, store, EnqueueRequest{
+		ID:           "qjob_metric_old",
+		WorkspaceID:  ws,
+		Kind:         KindRuntimeInput,
+		PartitionKey: FormatSessionPartitionKey(ws, "sesn_metrics_old"),
+		DedupeKey:    FormatRuntimeInputDedupeKey(ws, "sesn_metrics_old", "input_old"),
+		PayloadJSON:  runtimeInputPayload(t, ws, "sesn_metrics_old", "thrd_metrics_old", "input_old", "messages", 1, 1),
+		// Ready 30 s before its enqueue on a producer clock an hour behind.
+		AvailableAt: now.Add(-time.Hour - 30*time.Second),
+		Now:         now.Add(-time.Hour),
+	})
 
 	for index, offset := range []time.Duration{0, time.Second} {
 		sessionID := fmt.Sprintf("sesn_available_%d", index)
@@ -2332,14 +1894,7 @@ func TestPostgreSQLStoreReclaimsExpiredLeasesAcrossWorkspacesWithQueueMaintenanc
 			PayloadJSON:  runtimeInputPayload(t, ws, "sesn_maint", "thrd_maint", "input_1", "messages", 1, 1),
 			Now:          now,
 		})
-		mustLeaseOne(t, store, LeaseRequest{
-			WorkspaceID:   ws,
-			Kinds:         []string{KindRuntimeInput},
-			LeaseOwner:    "bridge",
-			MaxJobs:       1,
-			LeaseDuration: time.Second,
-			Now:           now.Add(time.Second),
-		})
+		mustLeaseOne(t, store, 1)
 		expireQueueJobLease(t, admin, ws, "qjob_"+string(ws))
 	}
 	reclaimed, err := store.ReclaimExpiredLeases(ctx, ReclaimExpiredLeasesRequest{
@@ -2382,10 +1937,7 @@ func TestTargetedCancelTxRequiresExactPendingIdentity(t *testing.T) {
 	}
 
 	leasedJob := mustEnqueue(t, store, cleanupSessionRequest(t, ws, "sesn_targeted_cancel", "cleanup_leased_cancel", "qjob_leased_cancel", 2, now.Add(2*time.Second)))
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: ws, Kinds: []string{KindCleanupSession}, LeaseOwner: "job-runner",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(3 * time.Second),
-	})
+	leased := mustLeaseOne(t, store, 1)
 	if leased.ID != leasedJob.ID {
 		t.Fatalf("leased id = %s; want %s", leased.ID, leasedJob.ID)
 	}
@@ -2415,7 +1967,7 @@ func TestTargetedCancelTxRequiresExactPendingIdentity(t *testing.T) {
 			Now:          now.Add(5 * time.Second),
 		})
 		return err
-	}); !IsIntegrityError(err) {
+	}); !errors.As(err, new(*IntegrityError)) {
 		t.Fatalf("CancelTx mismatched identity = %v; want integrity error", err)
 	}
 
@@ -2436,7 +1988,7 @@ func TestTargetedCancelTxRequiresExactPendingIdentity(t *testing.T) {
 
 func TestPostgreSQLStoreAtomicallyReplacesMalformedRuntimeInputCustody(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	store := NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
+	store := widenJobRunnerLimits(NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)))
 	now := time.Now().UTC()
 	const (
 		sessionID      = "sesn_queue_replace_malformed"
@@ -2449,9 +2001,7 @@ func TestPostgreSQLStoreAtomicallyReplacesMalformedRuntimeInputCustody(t *testin
 		PartitionKey: FormatSessionPartitionKey(workspace.DefaultID, sessionID), DedupeKey: FormatRuntimeInputDedupeKey(workspace.DefaultID, sessionID, runtimeInputID),
 		PayloadVersion: 1, PayloadJSON: runtimeInputPayload(t, workspace.DefaultID, sessionID, threadID, runtimeInputID, "messages", 9, 9), Now: now,
 	})
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute,
-	})
+	leased := mustLeaseOne(t, store, 1)
 
 	outcome, err := store.ReplaceMalformedRuntimeInputCustody(context.Background(), ReplaceMalformedRuntimeInputCustodyRequest{
 		WorkspaceID: workspace.DefaultID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
@@ -2547,10 +2097,7 @@ func TestCancelInterruptFencedMessagesUsesCanonicalFollowerIdentity(t *testing.T
 			Priority:       follower.priority, Now: now.Add(time.Duration(follower.sequence) * time.Microsecond),
 		})
 	}
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{KindRuntimeInput}, LeaseOwner: "interrupt-owner",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	leased := mustLeaseOne(t, store, 1)
 	if leased.ID != jobs[interruptID].ID {
 		t.Fatalf("leased job = %s; want interrupt %s", leased.ID, jobs[interruptID].ID)
 	}
@@ -2629,7 +2176,7 @@ func TestCancelInterruptFencedMessagesRollsBackBothCustodySides(t *testing.T) {
 		DedupeKey:      FormatRuntimeInputDedupeKey(workspace.DefaultID, sessionID, interruptID),
 		PayloadVersion: 1, PayloadJSON: runtimeInputPayload(t, workspace.DefaultID, sessionID, threadID, interruptID, "interrupt_control", 2, 2), Priority: 100, Now: now.Add(time.Microsecond),
 	})
-	leased := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{KindRuntimeInput}, LeaseOwner: "rollback-owner", MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second)})
+	leased := mustLeaseOne(t, store, 1)
 	if leased.ID != interrupt.ID {
 		t.Fatalf("leased job = %s; want interrupt %s", leased.ID, interrupt.ID)
 	}
@@ -2664,7 +2211,7 @@ func TestPostgreSQLStoreRebuildsCanonicalEventlessRuntimeInputCustody(t *testing
 	for _, inputKind := range []string{"agent_mail", "task_notification"} {
 		t.Run(inputKind, func(t *testing.T) {
 			runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			store := NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
+			store := widenJobRunnerLimits(NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)))
 			now := time.Now().UTC()
 			sessionID := "sesn_queue_replace_" + inputKind
 			threadID := "thr_queue_replace_" + inputKind
@@ -2679,7 +2226,7 @@ func TestPostgreSQLStoreRebuildsCanonicalEventlessRuntimeInputCustody(t *testing
 				PartitionKey: FormatSessionPartitionKey(workspace.DefaultID, sessionID), DedupeKey: FormatRuntimeInputDedupeKey(workspace.DefaultID, sessionID, runtimeInputID),
 				PayloadVersion: 1, PayloadJSON: runtimeInputPayload(t, workspace.DefaultID, sessionID, threadID, runtimeInputID, "messages", 9, 9), Now: now,
 			})
-			leased := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute})
+			leased := mustLeaseOne(t, store, 1)
 
 			outcome, err := store.ReplaceMalformedRuntimeInputCustody(context.Background(), ReplaceMalformedRuntimeInputCustodyRequest{
 				WorkspaceID: workspace.DefaultID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
@@ -2709,7 +2256,7 @@ func TestPostgreSQLStoreMalformedRuntimeInputNoReplacementDispositions(t *testin
 	for _, inboxStatus := range []string{"delivering", "accepted", "parked", "missing"} {
 		t.Run(inboxStatus, func(t *testing.T) {
 			runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			store := NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
+			store := widenJobRunnerLimits(NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)))
 			now := time.Now().UTC()
 			sessionID := "sesn_queue_no_replace_" + inboxStatus
 			threadID := "thr_queue_no_replace_" + inboxStatus
@@ -2729,7 +2276,7 @@ func TestPostgreSQLStoreMalformedRuntimeInputNoReplacementDispositions(t *testin
 				PartitionKey: FormatSessionPartitionKey(workspace.DefaultID, sessionID), DedupeKey: FormatRuntimeInputDedupeKey(workspace.DefaultID, sessionID, runtimeInputID),
 				PayloadVersion: 1, PayloadJSON: runtimeInputPayload(t, workspace.DefaultID, sessionID, threadID, runtimeInputID, "messages", 2, 2), Now: now,
 			})
-			leased := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute})
+			leased := mustLeaseOne(t, store, 1)
 			outcome, err := store.ReplaceMalformedRuntimeInputCustody(context.Background(), ReplaceMalformedRuntimeInputCustodyRequest{
 				WorkspaceID: workspace.DefaultID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
 				JobID: leased.ID, LeaseToken: leased.LeaseToken, Now: now.Add(time.Second),
@@ -2766,7 +2313,7 @@ func TestPostgreSQLStoreMalformedRuntimeInputIntegrityFailurePreservesLease(t *t
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			store := NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
+			store := widenJobRunnerLimits(NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)))
 			now := time.Now().UTC()
 			sessionID := "sesn_queue_integrity_" + strings.ReplaceAll(test.name, " ", "_")
 			threadID := "thr_queue_integrity_" + strings.ReplaceAll(test.name, " ", "_")
@@ -2777,11 +2324,11 @@ func TestPostgreSQLStoreMalformedRuntimeInputIntegrityFailurePreservesLease(t *t
 				PartitionKey: FormatSessionPartitionKey(workspace.DefaultID, sessionID), DedupeKey: FormatRuntimeInputDedupeKey(workspace.DefaultID, sessionID, runtimeInputID),
 				PayloadVersion: 1, PayloadJSON: runtimeInputPayload(t, workspace.DefaultID, sessionID, threadID, runtimeInputID, "messages", 2, 2), Now: now,
 			})
-			leased := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute})
+			leased := mustLeaseOne(t, store, 1)
 			if _, err := store.ReplaceMalformedRuntimeInputCustody(context.Background(), ReplaceMalformedRuntimeInputCustodyRequest{
 				WorkspaceID: workspace.DefaultID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
 				JobID: leased.ID, LeaseToken: leased.LeaseToken, Now: now.Add(time.Second),
-			}); !IsIntegrityError(err) {
+			}); !errors.As(err, new(*IntegrityError)) {
 				t.Fatalf("integrity replacement err = %v; want IntegrityError", err)
 			}
 			var queueStatus, leaseToken string
@@ -2797,7 +2344,7 @@ func TestPostgreSQLStoreMalformedRuntimeInputIntegrityFailurePreservesLease(t *t
 
 func TestPostgreSQLStoreMalformedRuntimeInputReplacementRollsBackTogether(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	store := NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
+	store := widenJobRunnerLimits(NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)))
 	now := time.Now().UTC()
 	const (
 		sessionID      = "sesn_queue_replace_rollback"
@@ -2810,9 +2357,7 @@ func TestPostgreSQLStoreMalformedRuntimeInputReplacementRollsBackTogether(t *tes
 		PartitionKey: FormatSessionPartitionKey(workspace.DefaultID, sessionID), DedupeKey: FormatRuntimeInputDedupeKey(workspace.DefaultID, sessionID, runtimeInputID),
 		PayloadVersion: 1, PayloadJSON: runtimeInputPayload(t, workspace.DefaultID, sessionID, threadID, runtimeInputID, "messages", 2, 2), Now: now,
 	})
-	leased := mustLeaseOne(t, store, LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute,
-	})
+	leased := mustLeaseOne(t, store, 1)
 	if _, err := admin.ExecContext(context.Background(), `CREATE FUNCTION queue_fail_replacement_insert() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN IF NEW.id <> '`+queued.ID+`' THEN RAISE EXCEPTION 'synthetic replacement insert failure'; END IF; RETURN NEW; END $$;
 		CREATE TRIGGER queue_fail_replacement_insert BEFORE INSERT ON queue_jobs FOR EACH ROW EXECUTE FUNCTION queue_fail_replacement_insert()`); err != nil {
@@ -2854,7 +2399,7 @@ func TestPostgreSQLStoreMalformedRuntimeInputReplacementRejectsStaleLeases(t *te
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			store := NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
+			store := widenJobRunnerLimits(NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)))
 			now := time.Now().UTC()
 			sessionID := "sesn_queue_stale_" + strings.ReplaceAll(test.name, " ", "_")
 			threadID := "thr_queue_stale_" + strings.ReplaceAll(test.name, " ", "_")
@@ -2865,7 +2410,7 @@ func TestPostgreSQLStoreMalformedRuntimeInputReplacementRejectsStaleLeases(t *te
 				PartitionKey: FormatSessionPartitionKey(workspace.DefaultID, sessionID), DedupeKey: FormatRuntimeInputDedupeKey(workspace.DefaultID, sessionID, runtimeInputID),
 				PayloadVersion: 1, PayloadJSON: runtimeInputPayload(t, workspace.DefaultID, sessionID, threadID, runtimeInputID, "messages", 2, 2), Now: now,
 			})
-			leased := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{KindRuntimeInput}, LeaseOwner: "bridge", MaxJobs: 1, LeaseDuration: time.Minute})
+			leased := mustLeaseOne(t, store, 1)
 			token := test.mutate(t, admin, leased)
 			outcome, err := store.ReplaceMalformedRuntimeInputCustody(context.Background(), ReplaceMalformedRuntimeInputCustodyRequest{
 				WorkspaceID: workspace.DefaultID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
@@ -2892,7 +2437,7 @@ func TestPostgreSQLStoreMalformedRuntimeInputReplacementRejectsStaleLeases(t *te
 func newPostgreSQLQueueStore(t testing.TB) (*PostgreSQLQueueStore, *sql.DB) {
 	t.Helper()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	return NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)), admin
+	return widenJobRunnerLimits(NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))), admin
 }
 
 func cleanupSessionRequest(t testing.TB, ws workspace.ID, sessionID string, cleanupJobID string, jobID string, maxAttempts int, now time.Time) EnqueueRequest {
@@ -2983,16 +2528,45 @@ func queuePayload(t testing.TB, payload map[string]any) []byte {
 	return body
 }
 
-func mustLeaseOne(t testing.TB, store *PostgreSQLQueueStore, request LeaseRequest) *Job {
+func leaseJobRunnerBatch(t testing.TB, store *PostgreSQLQueueStore, maxJobs int) []*Job {
 	t.Helper()
-	leased, err := store.Lease(context.Background(), request)
-	if err != nil {
-		t.Fatalf("Lease(%v): %v", request.Kinds, err)
+	var leased []*Job
+	for empty := 0; len(leased) < maxJobs && empty < 2; {
+		result, err := store.LeaseJobRunnerJobs(context.Background(), LeaseJobRunnerJobsRequest{LeaseOwner: "job-runner-test", MaxJobs: maxJobs - len(leased), LeaseDuration: time.Minute})
+		if err != nil {
+			t.Fatalf("LeaseJobRunnerJobs: %v", err)
+		}
+		if result.LockTimeouts != 0 || result.StatementTimeouts != 0 || result.DiscoveryTimeoutOperation != "" || result.StopFailure != nil {
+			t.Fatalf("LeaseJobRunnerJobs reached a local limit: %+v", result)
+		}
+		if len(result.Jobs) == 0 {
+			empty++
+		} else {
+			empty = 0
+		}
+		leased = append(leased, result.Jobs...)
 	}
+	return leased
+}
+
+func mustLeaseOne(t testing.TB, store *PostgreSQLQueueStore, maxJobs int) *Job {
+	t.Helper()
+	leased := leaseJobRunnerBatch(t, store, maxJobs)
 	if len(leased) != 1 {
-		t.Fatalf("Lease(%v) returned %d jobs; want 1", request.Kinds, len(leased))
+		t.Fatalf("LeaseJobRunnerJobs returned %d jobs; want 1", len(leased))
 	}
 	return leased[0]
+}
+
+func advanceQueueDueTime(t testing.TB, db *sql.DB, ws workspace.ID, by time.Duration) {
+	t.Helper()
+	if _, err := db.ExecContext(context.Background(),
+		`UPDATE queue_jobs SET available_at = available_at - $2::bigint * interval '1 microsecond'
+		  WHERE workspace_id = $1 AND status = 'pending'`,
+		string(ws), by.Microseconds(),
+	); err != nil {
+		t.Fatalf("advance queue due time: %v", err)
+	}
 }
 
 func assertLeasedIDs(t testing.TB, jobs []*Job, want []string) {

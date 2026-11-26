@@ -510,11 +510,9 @@ func TestJobRunnerLeaseLocalTimeoutDoesNotFailTheCall(t *testing.T) {
 	}
 }
 
-// The direct lease and workspace-scoped Lease evaluate one eligibility
-// predicate. Each case runs Lease limited to the candidate kind, so blockers of
-// other kinds are not returned by that call, then the exact direct lease on an
-// identical fixture in other Sessions.
-func TestJobRunnerExactLeaseMatchesWorkspaceLeaseEligibility(t *testing.T) {
+// The exact direct lease applies the lease eligibility predicate and attempt
+// bookkeeping to one candidate per case; blockers of every kind count.
+func TestJobRunnerExactLeaseEligibility(t *testing.T) {
 	type blocker struct {
 		kind, thread, control, status string
 		sequence                      int64
@@ -601,16 +599,6 @@ func TestJobRunnerExactLeaseMatchesWorkspaceLeaseEligibility(t *testing.T) {
 				return candidateID
 			}
 
-			legacyID := build("l")
-			leased, err := store.Lease(context.Background(), LeaseRequest{WorkspaceID: ws, Kinds: []string{tc.kind}, LeaseOwner: "matrix-legacy", MaxJobs: 16, LeaseDuration: time.Minute, Now: now})
-			if err != nil {
-				t.Fatalf("Lease: %v", err)
-			}
-			legacyLeased := false
-			for _, job := range leased {
-				legacyLeased = legacyLeased || job.ID == legacyID
-			}
-
 			directID := build("d")
 			job, outcome, err := store.leaseJobRunnerCandidate(context.Background(), ws.String(),
 				jobRunnerCandidate{key: jobRunnerKey{id: directID}, kind: tc.kind, causalSessionID: "sesn_matrix_d"},
@@ -619,19 +607,18 @@ func TestJobRunnerExactLeaseMatchesWorkspaceLeaseEligibility(t *testing.T) {
 				t.Fatalf("direct exact lease outcome=%v err=%v; want a committed or ineligible decision", outcome, err)
 			}
 			directLeased := outcome == jobRunnerLeaseCommitted
-			if legacyLeased != tc.wantLeased || directLeased != tc.wantLeased {
-				t.Fatalf("leased legacy=%t direct=%t; want %t", legacyLeased, directLeased, tc.wantLeased)
+			if directLeased != tc.wantLeased {
+				t.Fatalf("leased direct=%t; want %t", directLeased, tc.wantLeased)
 			}
 			if !tc.wantLeased {
 				return
 			}
-			legacyAttempts, legacyPrevious := queueJobAttemptState(t, admin, legacyID)
 			directAttempts, directPrevious := queueJobAttemptState(t, admin, directID)
-			if legacyAttempts != tc.wantAttemptAfter || directAttempts != tc.wantAttemptAfter || job.AttemptCount != tc.wantAttemptAfter {
-				t.Fatalf("attempts legacy=%d direct=%d; want %d", legacyAttempts, directAttempts, tc.wantAttemptAfter)
+			if directAttempts != tc.wantAttemptAfter || job.AttemptCount != tc.wantAttemptAfter {
+				t.Fatalf("attempts direct=%d; want %d", directAttempts, tc.wantAttemptAfter)
 			}
-			if legacyPrevious.Valid || !directPrevious.Valid || int(directPrevious.Int64) != tc.attempts {
-				t.Fatalf("lease provenance legacy=%v direct=%v; want none for Lease and %d for the direct lease", legacyPrevious, directPrevious, tc.attempts)
+			if !directPrevious.Valid || int(directPrevious.Int64) != tc.attempts {
+				t.Fatalf("lease provenance direct=%v; want %d for the direct lease", directPrevious, tc.attempts)
 			}
 		})
 	}
@@ -1090,11 +1077,10 @@ func TestReleaseUnstartedJobComparesExpiryWithTimeAfterRowLock(t *testing.T) {
 	}
 }
 
-// Defer clears direct-lease provenance and a workspace-scoped Lease never
-// records it, so neither the deferred token nor the later Lease token can be
+// Defer clears direct-lease provenance, so the deferred token cannot be
 // refunded.
-func TestReleaseUnstartedJobRefundsNeitherDeferredNorWorkspaceLeaseTokens(t *testing.T) {
-	store, admin, _ := newJobRunnerTestStore(t, nil)
+func TestReleaseUnstartedJobDoesNotRefundADeferredToken(t *testing.T) {
+	store, _, _ := newJobRunnerTestStore(t, nil)
 	ctx := context.Background()
 	ws := workspace.ID("ws_jr_release_defer")
 	payload := `{"workspace_id":"ws_jr_release_defer","session_id":"sesn_release_defer","config_generation":4}`
@@ -1103,19 +1089,11 @@ func TestReleaseUnstartedJobRefundsNeitherDeferredNorWorkspaceLeaseTokens(t *tes
 	if deferred, err := store.Defer(ctx, DeferRequest{WorkspaceID: ws, JobID: direct.ID, LeaseToken: direct.LeaseToken}); err != nil || !deferred {
 		t.Fatalf("Defer = %v/%v", deferred, err)
 	}
-	legacy := mustLeaseOne(t, store, LeaseRequest{WorkspaceID: ws, Kinds: []string{KindRuntimeConfigUpdate}, LeaseOwner: "sandbox-style", MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC().Add(time.Hour)})
 	if released, err := store.ReleaseUnstartedJob(ctx, ReleaseUnstartedJobRequest{WorkspaceID: ws, JobID: direct.ID, LeaseToken: direct.LeaseToken}); err != nil || released {
 		t.Fatalf("release of the deferred direct token = %v/%v; want not updated", released, err)
 	}
-	if _, err := store.ReleaseUnstartedJob(ctx, ReleaseUnstartedJobRequest{WorkspaceID: ws, JobID: legacy.ID, LeaseToken: legacy.LeaseToken}); !IsPreconditionError(err) {
-		t.Fatalf("release of a Lease token = %v; want a precondition failure", err)
-	}
-	if _, err := store.ReleaseUnstartedJob(ctx, ReleaseUnstartedJobRequest{WorkspaceID: ws, JobID: legacy.ID}); !IsValidationError(err) {
+	if _, err := store.ReleaseUnstartedJob(ctx, ReleaseUnstartedJobRequest{WorkspaceID: ws, JobID: direct.ID}); !IsValidationError(err) {
 		t.Fatalf("release without a token = %v; want invalid input", err)
-	}
-	attempts, previous := queueJobAttemptState(t, admin, legacy.ID)
-	if attempts != 1 || previous.Valid || queueJobStatus(t, admin, ws, legacy.ID) != StatusLeased {
-		t.Fatalf("after refused releases attempts=%d provenance=%v; want the Lease custody unchanged", attempts, previous)
 	}
 }
 

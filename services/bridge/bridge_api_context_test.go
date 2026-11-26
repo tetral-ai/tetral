@@ -115,19 +115,13 @@ func TestLoadContextConsumesExactLiveRecoveryLeaseBeforeColdFacts(t *testing.T) 
 	if _, err := queueStore.Enqueue(context.Background(), enqueue); err != nil {
 		t.Fatalf("enqueue recovery Queue job: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeRecovery}, LeaseOwner: "context-loader",
-		MaxJobs: 1, LeaseDuration: time.Minute,
-	})
-	if err != nil || len(leased) != 1 {
-		t.Fatalf("lease recovery Queue job = %#v/%v", leased, err)
-	}
+	leased := mustLeaseBridgeQueueJob(t, queueStore, "context-loader")
 	request := &bridgev1.LoadContextRequest{
 		Scope:         sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID),
 		SourceEventId: sourceID,
 		RecoveryLeaseRef: &bridgev1.RecoveryLeaseRef{
-			JobId: leased[0].ID, LeaseToken: leased[0].LeaseToken,
-			PartitionKey: leased[0].PartitionKey, DedupeKey: leased[0].DedupeKey,
+			JobId: leased.ID, LeaseToken: leased.LeaseToken,
+			PartitionKey: leased.PartitionKey, DedupeKey: leased.DedupeKey,
 		},
 	}
 	store := NewPostgreSQLBridgeAPIStore(client)
@@ -139,7 +133,7 @@ func TestLoadContextConsumesExactLiveRecoveryLeaseBeforeColdFacts(t *testing.T) 
 	}
 	if _, err := admin.ExecContext(context.Background(),
 		`UPDATE queue_jobs SET leased_until=clock_timestamp()-interval '1 second'
-		 WHERE workspace_id='default' AND id=$1`, leased[0].ID); err != nil {
+		 WHERE workspace_id='default' AND id=$1`, leased.ID); err != nil {
 		t.Fatalf("expire recovery lease: %v", err)
 	}
 	if _, err := store.LoadContext(context.Background(), request); status.Code(err) != codes.FailedPrecondition {

@@ -67,7 +67,7 @@ func TestTerminalInputSettlementRestoresIdleCleanup(t *testing.T) {
 				}
 				f.sender.result = jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}
 			} else {
-				leased, err := f.queue.Lease(f.ctx, queue.LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "terminal-cleanup", MaxJobs: 1, LeaseDuration: time.Minute})
+				leased, err := leaseJobRunnerJobs(f.queue, "terminal-cleanup", 1)
 				if err != nil || len(leased) != 1 {
 					t.Fatalf("lease input = %v/%v", leased, err)
 				}
@@ -270,7 +270,7 @@ func TestInterruptCancellationProcessesOnlySelectedEvents(t *testing.T) {
 			}
 			appendEvent("interrupt", sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserInterrupt})
 			newer := appendEvent("newer", message)
-			leased, err := f.queue.Lease(f.ctx, queue.LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "interrupt-events", MaxJobs: 1, LeaseDuration: time.Minute})
+			leased, err := leaseJobRunnerJobs(f.queue, "interrupt-events", 1)
 			if err != nil || len(leased) != 1 {
 				t.Fatalf("lease interrupt = %v/%v", leased, err)
 			}
@@ -317,7 +317,7 @@ func TestFirstIdleCleanupWaitsForOpenInput(t *testing.T) {
 	if _, err := events.AppendClientEvents(f.ctx, workspace.DefaultID, f.sessionID, "open-input", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "pending"}}}}}); err != nil {
 		t.Fatal(err)
 	}
-	leased, err := f.queue.Lease(f.ctx, queue.LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "first-idle", MaxJobs: 1, LeaseDuration: time.Minute})
+	leased, err := leaseJobRunnerJobs(f.queue, "first-idle", 1)
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease first input = %v/%v", leased, err)
 	}

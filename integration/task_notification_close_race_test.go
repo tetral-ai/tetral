@@ -63,10 +63,7 @@ func runTaskNotificationCloseLeaseRace(t *testing.T, admissionFirst bool) {
 	if err != nil {
 		t.Fatalf("enqueue task notification Queue custody: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "bridge-task-close-race",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	leased, err := leaseJobRunnerJobs(queueStore, "bridge-task-close-race", 1)
 	if err != nil || len(leased) != 1 || leased[0].ID != queued.ID {
 		t.Fatalf("lease task notification = %#v, %v; want %s", leased, err, queued.ID)
 	}
@@ -210,20 +207,14 @@ func runTaskNotificationCloseLeaseRace(t *testing.T, admissionFirst bool) {
 		}); err != nil || reclaimed != 1 {
 			t.Fatalf("reclaim expired task notification lease = %d, %v; want one", reclaimed, err)
 		}
-		takeover, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-			WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "bridge-task-close-takeover",
-			MaxJobs: 1, LeaseDuration: time.Minute, Now: takeoverNow,
-		})
+		takeover, err := leaseJobRunnerJobs(queueStore, "bridge-task-close-takeover", 1)
 		if err != nil || len(takeover) != 1 {
 			t.Fatalf("take over close-race Queue work = %#v, %v; want one", takeover, err)
 		}
 		if takeover[0].ID != queued.ID {
 			commitAndACKControl(takeover[0], takeoverNow.Add(time.Second))
 			controlQueueSettled = true
-			takeover, err = queueStore.Lease(context.Background(), queue.LeaseRequest{
-				WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "bridge-task-close-takeover",
-				MaxJobs: 1, LeaseDuration: time.Minute, Now: takeoverNow.Add(2 * time.Second),
-			})
+			takeover, err = leaseJobRunnerJobs(queueStore, "bridge-task-close-takeover", 1)
 			if err != nil || len(takeover) != 1 || takeover[0].ID != queued.ID {
 				t.Fatalf("take over expired task notification after control = %#v, %v; want %s", takeover, err, queued.ID)
 			}
@@ -239,10 +230,7 @@ func runTaskNotificationCloseLeaseRace(t *testing.T, admissionFirst bool) {
 	}
 
 	if !controlQueueSettled {
-		controlLease, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-			WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "bridge-child-close-control",
-			MaxJobs: 1, LeaseDuration: time.Minute, Now: controlLeaseNow.Add(3 * time.Second),
-		})
+		controlLease, err := leaseJobRunnerJobs(queueStore, "bridge-child-close-control", 1)
 		if err != nil || len(controlLease) != 1 || controlLease[0].ID == queued.ID {
 			t.Fatalf("lease committed child-close control = %#v, %v; want control job", controlLease, err)
 		}

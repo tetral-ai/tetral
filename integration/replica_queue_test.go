@@ -35,19 +35,20 @@ func TestPostgreSQLReplicaQueueReceipts(t *testing.T) {
 			defer cancel()
 			runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			var stores [3]*queue.PostgreSQLQueueStore
+			var observers [3]*replicaLeaseObserver
 			var clients [3]queuev1.QueueServiceClient
 			fault := &queueReplicaResponseFault{}
 			for i := range stores {
 				pool := storagetest.OpenRuntimeRoleDBWithTracer(t, runtimeDB, nil)
 				stores[i] = queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(pool))
-				clients[i] = serveQueueReplica(t, stores[i], fault)
+				observers[i] = &replicaLeaseObserver{PostgreSQLQueueStore: stores[i]}
+				clients[i] = serveQueueReplica(t, observers[i], fault)
 			}
 			first := enqueueReplicaQueueConfig(t, stores[0], "default", "replica", 1)
 			switch scenario {
 			case "cross_replica_transitions":
 				second := enqueueReplicaQueueConfig(t, stores[0], "default", "replica", 2)
-				other := enqueueReplicaQueueConfig(t, stores[0], "other-workspace", "isolated", 1)
-				leased := leaseReplicaQueue(ctx, t, clients[0], time.Second)
+				leased := leaseReplicaQueue(ctx, t, clients[0], 1)
 				if len(leased) != 1 || leased[0].GetId() != first {
 					t.Fatal("first replica did not acquire original job")
 				}
@@ -55,7 +56,7 @@ func TestPostgreSQLReplicaQueueReceipts(t *testing.T) {
 				if err != nil || !hb.GetUpdated() {
 					t.Fatalf("cross-replica heartbeat=%v/%v", hb, err)
 				}
-				if jobs := leaseReplicaQueue(ctx, t, clients[2], time.Second); len(jobs) != 0 {
+				if jobs := leaseConclusiveReplicaQueue(ctx, t, clients[2], observers[2]); len(jobs) != 0 {
 					t.Fatal("another replica crossed the Session-exclusive lease barrier")
 				}
 				denied, err := clients[2].Ack(ctx, &queuev1.AckRequest{WorkspaceId: "other-workspace", JobId: first, LeaseToken: leased[0].GetLeaseToken()})
@@ -63,35 +64,42 @@ func TestPostgreSQLReplicaQueueReceipts(t *testing.T) {
 					t.Fatalf("cross-workspace acknowledgement=%v/%v", denied, err)
 				}
 				ackReplicaQueue(ctx, t, clients[2], leased[0], true)
-				next := leaseReplicaQueue(ctx, t, clients[1], time.Second)
+				next := leaseReplicaQueue(ctx, t, clients[1], 1)
 				if len(next) != 1 || next[0].GetId() != second {
 					t.Fatal("next Session position did not become available after committed ACK")
 				}
 				ackReplicaQueue(ctx, t, clients[0], next[0], true)
 				assertReplicaQueueState(ctx, t, admin, "default", first, queue.StatusAcknowledged)
-				assertReplicaQueueState(ctx, t, admin, "other-workspace", other, queue.StatusPending)
 			case "lost_lease_response":
-				cut := fault.arm("Lease")
+				cut := fault.arm("LeaseJobRunnerJobs")
 				lostCtx, stop := context.WithCancel(ctx)
 				defer stop()
 				done := make(chan error, 1)
-				go func() { _, err := clients[0].Lease(lostCtx, replicaLeaseRequest(300*time.Millisecond)); done <- err }()
+				go func() {
+					for {
+						r, err := clients[0].LeaseJobRunnerJobs(lostCtx, replicaLeaseRequest())
+						if err != nil || len(r.GetJobs()) != 0 || !awaitReplicaLeaseRetry(lostCtx, r) {
+							done <- err
+							return
+						}
+					}
+				}()
 				awaitReplicaQueueBarrier(ctx, t, cut, "committed Lease response")
 				var oldToken string
 				if err := admin.QueryRowContext(ctx, `SELECT lease_token FROM queue_jobs WHERE workspace_id='default' AND id=$1 AND status='leased'`, first).Scan(&oldToken); err != nil || oldToken == "" {
 					t.Fatalf("lost Lease did not commit one durable token: %v", err)
 				}
-				if next := leaseReplicaQueue(ctx, t, clients[1], time.Second); len(next) != 0 {
+				if next := leaseConclusiveReplicaQueue(ctx, t, clients[1], observers[1]); len(next) != 0 {
 					t.Fatal("unseen lease was redelivered before expiry")
 				}
 				stop()
 				awaitReplicaQueueError(ctx, t, done)
-				awaitReplicaQueueExpiry(ctx, t, admin, first)
+				expireReplicaQueueLease(ctx, t, admin, first)
 				reclaimed, err := stores[2].ReclaimExpiredLeases(ctx, queue.ReclaimExpiredLeasesRequest{Limit: 10})
 				if err != nil || reclaimed != 1 {
 					t.Fatalf("replacement reclaim=%d/%v", reclaimed, err)
 				}
-				next := leaseReplicaQueue(ctx, t, clients[1], time.Second)
+				next := leaseReplicaQueue(ctx, t, clients[1], 1)
 				if len(next) != 1 || next[0].GetId() != first || next[0].GetLeaseToken() == oldToken {
 					t.Fatal("reclaim did not issue a fresh token for the same job")
 				}
@@ -102,7 +110,7 @@ func TestPostgreSQLReplicaQueueReceipts(t *testing.T) {
 				}
 				ackReplicaQueue(ctx, t, clients[2], next[0], true)
 			case "lost_ack_response":
-				leased := leaseReplicaQueue(ctx, t, clients[0], time.Second)
+				leased := leaseReplicaQueue(ctx, t, clients[0], 1)
 				if len(leased) != 1 {
 					t.Fatal("missing original lease")
 				}
@@ -122,7 +130,7 @@ func TestPostgreSQLReplicaQueueReceipts(t *testing.T) {
 				if n, err := stores[0].ReclaimExpiredLeases(ctx, queue.ReclaimExpiredLeasesRequest{Limit: 10}); err != nil || n != 0 {
 					t.Fatalf("lost ACK resurrected completed work: %d/%v", n, err)
 				}
-				if next := leaseReplicaQueue(ctx, t, clients[2], time.Second); len(next) != 0 {
+				if next := leaseConclusiveReplicaQueue(ctx, t, clients[2], observers[2]); len(next) != 0 {
 					t.Fatal("completed job leased again after ACK response loss")
 				}
 			}
@@ -146,12 +154,29 @@ func (f *queueReplicaResponseFault) arm(method string) <-chan struct{} {
 func (f *queueReplicaResponseFault) intercept(ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	response, err := handler(ctx, request)
 	cut := f.next.Load()
-	if err == nil && cut != nil && strings.HasSuffix(info.FullMethod, "/"+cut.method) && f.next.CompareAndSwap(cut, nil) {
+	if err == nil && cut != nil && strings.HasSuffix(info.FullMethod, "/"+cut.method) && replicaResponseCommitted(response) && f.next.CompareAndSwap(cut, nil) {
 		close(cut.committed)
 		<-ctx.Done()
 		return nil, status.Error(codes.Canceled, "fixture dropped committed response")
 	}
 	return response, err
+}
+func replicaResponseCommitted(response any) bool {
+	leased, ok := response.(*queuev1.LeaseJobRunnerJobsResponse)
+	return !ok || len(leased.GetJobs()) != 0
+}
+
+type replicaLeaseObserver struct {
+	*queue.PostgreSQLQueueStore
+	inconclusive atomic.Int64
+}
+
+func (s *replicaLeaseObserver) LeaseJobRunnerJobs(ctx context.Context, request queue.LeaseJobRunnerJobsRequest) (queue.LeaseJobRunnerJobsResult, error) {
+	result, err := s.PostgreSQLQueueStore.LeaseJobRunnerJobs(ctx, request)
+	if result.LockTimeouts != 0 || result.StatementTimeouts != 0 || result.DiscoveryTimeoutOperation != "" || result.StopFailure != nil {
+		s.inconclusive.Add(1)
+	}
+	return result, err
 }
 
 func serveQueueReplica(t *testing.T, store tetralqueue.Store, fault *queueReplicaResponseFault) queuev1.QueueServiceClient {
@@ -194,16 +219,46 @@ func enqueueReplicaQueueConfig(t *testing.T, store *queue.PostgreSQLQueueStore, 
 	}
 	return job.ID
 }
-func replicaLeaseRequest(duration time.Duration) *queuev1.LeaseRequest {
-	return &queuev1.LeaseRequest{WorkspaceId: "default", Kinds: []string{queue.KindRuntimeConfigUpdate}, LeaseOwner: "replica-fixture", MaxJobs: 10, LeaseDurationMs: duration.Milliseconds()}
+func replicaLeaseRequest() *queuev1.LeaseJobRunnerJobsRequest {
+	return &queuev1.LeaseJobRunnerJobsRequest{LeaseOwner: "replica-fixture", MaxJobs: 10, LeaseDurationMs: queue.MinJobRunnerLeaseDuration.Milliseconds()}
 }
-func leaseReplicaQueue(ctx context.Context, t *testing.T, c queuev1.QueueServiceClient, duration time.Duration) []*queuev1.QueueJob {
+func leaseReplicaQueue(ctx context.Context, t *testing.T, c queuev1.QueueServiceClient, want int) []*queuev1.QueueJob {
 	t.Helper()
-	r, err := c.Lease(ctx, replicaLeaseRequest(duration))
-	if err != nil {
-		t.Fatal(err)
+	var leased []*queuev1.QueueJob
+	for {
+		r, err := c.LeaseJobRunnerJobs(ctx, replicaLeaseRequest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		leased = append(leased, r.GetJobs()...)
+		if len(leased) >= want || !awaitReplicaLeaseRetry(ctx, r) {
+			return leased
+		}
 	}
-	return r.GetJobs()
+}
+func leaseConclusiveReplicaQueue(ctx context.Context, t *testing.T, c queuev1.QueueServiceClient, observer *replicaLeaseObserver) []*queuev1.QueueJob {
+	t.Helper()
+	for {
+		before := observer.inconclusive.Load()
+		r, err := c.LeaseJobRunnerJobs(ctx, replicaLeaseRequest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.GetJobs()) != 0 || observer.inconclusive.Load() == before {
+			return r.GetJobs()
+		}
+		if !awaitReplicaLeaseRetry(ctx, r) {
+			t.Fatal("no conclusive Job Runner lease call before the deadline")
+		}
+	}
+}
+func awaitReplicaLeaseRetry(ctx context.Context, r *queuev1.LeaseJobRunnerJobsResponse) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(min(time.Duration(r.GetRetryAfterMs())*time.Millisecond, 10*time.Millisecond)):
+		return true
+	}
 }
 func ackReplicaQueue(ctx context.Context, t *testing.T, c queuev1.QueueServiceClient, job *queuev1.QueueJob, want bool) {
 	t.Helper()
@@ -238,23 +293,14 @@ func assertReplicaQueueState(ctx context.Context, t *testing.T, db *sql.DB, ws, 
 		t.Fatalf("durable Queue state=%s/%v; want %s", got, err, want)
 	}
 }
-func awaitReplicaQueueExpiry(ctx context.Context, t *testing.T, db *sql.DB, id string) {
+func expireReplicaQueueLease(ctx context.Context, t *testing.T, db *sql.DB, id string) {
 	t.Helper()
-	ticker := time.NewTicker(5 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		var expired bool
-		if err := db.QueryRowContext(ctx, `SELECT leased_until <= clock_timestamp() FROM queue_jobs WHERE workspace_id='default' AND id=$1`, id).Scan(&expired); err != nil {
-			t.Fatal(err)
-		}
-		if expired {
-			return
-		}
-		select {
-		case <-ticker.C:
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
+	result, err := db.ExecContext(ctx, `UPDATE queue_jobs SET leased_until=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND id=$1 AND status='leased'`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expired, err := result.RowsAffected(); err != nil || expired != 1 {
+		t.Fatalf("expired leases=%d/%v; want one", expired, err)
 	}
 }
 func assertReplicaQueueStaleToken(ctx context.Context, t *testing.T, clients [3]queuev1.QueueServiceClient, id, token string) {

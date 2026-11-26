@@ -230,10 +230,10 @@ func completionMailRuntimeJob(sessionID string, threadID string, runtimeInputID 
 func leaseCompletionMailRuntimeJob(t *testing.T, runtime *sql.DB) RuntimeJob {
 	t.Helper()
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "completion-mail-production-test",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
+	leaseResult, err := leaseJobRunnerJobsUntilLeased(context.Background(), queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "completion-mail-production-test", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
+	leased := leaseResult.Jobs
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease completion-mail Queue custody = %#v/%v", leased, err)
 	}

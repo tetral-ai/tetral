@@ -194,12 +194,11 @@ func TestPostgreSQLRuntimePodLossLeavesExhaustedInterruptForCurrentLeaseTerminal
 	if _, err := queueStore.Enqueue(context.Background(), request); err != nil {
 		t.Fatalf("enqueue interrupt barrier: %v", err)
 	}
-	leaseRequest := queue.LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "bridge-old", MaxJobs: 1, LeaseDuration: time.Minute, Now: now}
+	leaseRequest := queue.LeaseJobRunnerJobsRequest{LeaseOwner: "bridge-old", MaxJobs: 1, LeaseDuration: time.Minute}
 	first := mustLeaseBridgeQueueJob(t, queueStore, leaseRequest)
 	if ok, err := queueStore.Retry(context.Background(), queue.RetryRequest{WorkspaceID: workspace.DefaultID, JobID: jobID, LeaseToken: first.LeaseToken, ErrorKind: "runtime_transport_error", Now: now.Add(time.Second)}); err != nil || !ok {
 		t.Fatalf("retry first interrupt attempt = %t/%v", ok, err)
 	}
-	leaseRequest.Now = now.Add(3 * time.Second)
 	second := mustLeaseBridgeQueueJob(t, queueStore, leaseRequest)
 	if second.AttemptCount != 2 {
 		t.Fatalf("second interrupt attempt = %d; want 2", second.AttemptCount)
@@ -272,10 +271,10 @@ func TestPostgreSQLRuntimePodLossReplacesOnlyAcknowledgedQueueCustody(t *testing
 	if _, err := queueStore.Enqueue(context.Background(), request); err != nil {
 		t.Fatalf("enqueue original Queue job: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "bridge-acked-custody",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
+	leaseResult, err := leaseJobRunnerJobsUntilLeased(context.Background(), queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "bridge-acked-custody", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
+	leased := leaseResult.Jobs
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease original Queue job = %#v, %v; want one", leased, err)
 	}
@@ -351,10 +350,10 @@ func TestPostgreSQLRuntimeDeliveryAcknowledgesReclaimedJobAlreadyAcceptedByLiveB
 	if _, err := queueStore.Enqueue(context.Background(), request); err != nil {
 		t.Fatalf("enqueue reclaimed Queue job: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "bridge-reclaimed-live",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
+	leaseResult, err := leaseJobRunnerJobsUntilLeased(context.Background(), queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "bridge-reclaimed-live", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
+	leased := leaseResult.Jobs
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease reclaimed Queue job = %#v, %v; want one", leased, err)
 	}
@@ -439,9 +438,10 @@ func handOffLostRuntimeInputsForTest(t *testing.T, runtime *sql.DB, sessionID st
 	return handedOff
 }
 
-func mustLeaseBridgeQueueJob(t *testing.T, store *queue.PostgreSQLQueueStore, request queue.LeaseRequest) *queue.Job {
+func mustLeaseBridgeQueueJob(t *testing.T, store *queue.PostgreSQLQueueStore, request queue.LeaseJobRunnerJobsRequest) *queue.Job {
 	t.Helper()
-	jobs, err := store.Lease(context.Background(), request)
+	result, err := leaseJobRunnerJobsUntilLeased(context.Background(), store, request)
+	jobs := result.Jobs
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("lease Queue job = %#v/%v; want exactly one", jobs, err)
 	}

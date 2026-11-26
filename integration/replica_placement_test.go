@@ -58,7 +58,7 @@ func TestPostgreSQLReplicaPlacementBinding(t *testing.T) {
 			if _, err := queueStore.Enqueue(ctx, enqueue); err != nil {
 				t.Fatal(err)
 			}
-			leased, err := queueStore.Lease(ctx, queue.LeaseRequest{WorkspaceID: "default", Kinds: []string{queue.KindRuntimeRecovery}, LeaseOwner: "placement-fixture", MaxJobs: 1, LeaseDuration: time.Minute})
+			leased, err := leaseJobRunnerJobs(queueStore, "placement-fixture", 1)
 			if err != nil || len(leased) != 1 {
 				t.Fatalf("actual Queue lease=%v/%v", leased, err)
 			}

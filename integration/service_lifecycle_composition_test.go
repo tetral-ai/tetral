@@ -98,7 +98,7 @@ func TestPostgreSQLSeparatedOwnersResourceLifecycle(t *testing.T) {
 			wake := queue.NewWakeSignal()
 			runnerListener := &separatedReadyListener{NotificationListener: queue.PostgreSQLNotificationListener{Client: f.runner.Client}, ready: make(chan struct{})}
 			runnerNotify := separatedStartRun(f.ctx, t, func(ctx context.Context) error {
-				return queue.RunNotificationListener(ctx, runnerListener, queue.ConsumerClassJobRunner, wake, nil)
+				return queue.RunNotificationListenerWithSignals(ctx, runnerListener, queue.ConsumerClassJobRunner, wake, nil, nil)
 			})
 			runnerWork := separatedStartRun(f.ctx, t, func(ctx context.Context) error { return jobrunner.RunJobRunnerLoop(ctx, worker, nil, wake) })
 			bridgeListen := separatedStartRun(f.ctx, t, f.bridge.RunExecutionResultListener)

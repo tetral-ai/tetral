@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"testing"
-	"time"
 
 	"github.com/tetral-ai/tetral/internal/queue"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -23,7 +22,7 @@ func TestPostgreSQLSeparatedOwnersTransactionRollback(t *testing.T) {
 		if _, err := f.queue.Enqueue(f.ctx, queue.EnqueueRequest{ID: "qjob_sep_cleanup", WorkspaceID: "default", Kind: job.Kind, PartitionKey: queue.FormatSessionPartitionKey("default", f.sessionID), DedupeKey: queue.FormatCleanupSessionDedupeKey("default", f.sessionID, job.CleanupJobID), PayloadVersion: 1, PayloadJSON: []byte(job.PayloadJSON), MaxAttempts: 1}); err != nil {
 			t.Fatal(err)
 		}
-		leases, err := f.queue.Lease(f.ctx, queue.LeaseRequest{WorkspaceID: "default", Kinds: []string{queue.KindCleanupSession}, LeaseOwner: "separated-cleanup", MaxJobs: 1, LeaseDuration: time.Minute})
+		leases, err := leaseJobRunnerJobs(f.queue, "separated-cleanup", 1)
 		if err != nil || len(leases) != 1 {
 			t.Fatalf("actual cleanup lease=%v/%v", leases, err)
 		}

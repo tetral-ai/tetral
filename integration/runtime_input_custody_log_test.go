@@ -50,10 +50,7 @@ func TestPostgreSQLAcceptanceTimeTaskNotificationParkingLogsCommittedCustody(t *
 	if _, err := queueStore.Enqueue(context.Background(), enqueue); err != nil {
 		t.Fatalf("enqueue task notification Queue custody: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "bridge-accept-park-log",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	leased, err := leaseJobRunnerJobs(queueStore, "bridge-accept-park-log", 1)
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease task notification = %#v, %v; want one", leased, err)
 	}
@@ -141,10 +138,7 @@ func TestPostgreSQLPrepareTaskNotificationParksQueuedCustodyBeforeRuntimeResolut
 	if _, err := queueStore.Enqueue(context.Background(), enqueue); err != nil {
 		t.Fatalf("enqueue task notification Queue custody: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "bridge-prepare-park",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	leased, err := leaseJobRunnerJobs(queueStore, "bridge-prepare-park", 1)
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease task notification = %#v, %v; want one", leased, err)
 	}

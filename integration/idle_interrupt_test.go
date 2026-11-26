@@ -2,10 +2,8 @@ package integration
 
 import (
 	"testing"
-	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
@@ -64,7 +62,7 @@ func TestUnboundInterruptAwaitingApprovalUsesRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leased, err := f.queue.Lease(f.ctx, queue.LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "approval-interrupt", MaxJobs: 1, LeaseDuration: time.Minute})
+	leased, err := leaseJobRunnerJobs(f.queue, "approval-interrupt", 1)
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease approval interrupt = %v/%v", leased, err)
 	}

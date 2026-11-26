@@ -71,10 +71,7 @@ func TestRuntimeRecoveryChildFinalExhaustionSkipsMailAfterParentCloseAdmission(t
 		WHERE workspace_id='default' AND id=$1`, queued.ID); err != nil {
 		t.Fatalf("set recovery attempt ceiling: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeRecovery}, LeaseOwner: "closing-parent-recovery-finalizer",
-		MaxJobs: 1, LeaseDuration: time.Minute,
-	})
+	leased, err := leaseJobRunnerJobs(queueStore, "closing-parent-recovery-finalizer", 1)
 	if err != nil || len(leased) != 1 || leased[0].ID != queued.ID {
 		t.Fatalf("lease recovery final attempt = %#v/%v", leased, err)
 	}
@@ -369,17 +366,18 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndFollowerDeliv
 		t.Fatalf("receipt-pending facts = Queue %s follower %s Inbox %s interrupt calls/requests %d/%d",
 			interruptQueueStatus, followerQueueStatus, interruptInboxStatus, sender.interruptCalls, len(sender.requests))
 	}
-	// Probe before the persisted retry deadline, even if the randomized delay
-	// already elapsed before this test reached Lease.
+	// Probe before the persisted retry deadline, held in the future even if the
+	// randomized delay already elapsed before this test reached the lease.
 	// The follower must already be time-eligible.
 	probeAt := interruptAvailableAt.Add(-time.Microsecond)
 	if followerAvailableAt.After(probeAt) {
 		t.Fatal("follower is not yet time-eligible for the barrier probe")
 	}
-	blockedFollowers, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "receipt-pending-follower-proof",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: probeAt,
-	})
+	if _, err := admin.ExecContext(context.Background(), `UPDATE queue_jobs SET available_at=GREATEST(available_at, clock_timestamp()+interval '1 hour')
+		WHERE workspace_id='default' AND id=$1`, interruptJob.JobID); err != nil {
+		t.Fatalf("hold interrupt retry deadline: %v", err)
+	}
+	blockedFollowers, err := leaseConclusiveJobRunnerJobs(queueStore, "receipt-pending-follower-proof")
 	if err != nil || len(blockedFollowers) != 0 {
 		t.Fatalf("follower leases before interrupt receipt = %#v/%v; want none", blockedFollowers, err)
 	}
@@ -387,10 +385,7 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndFollowerDeliv
 		WHERE workspace_id='default' AND id=$1`, interruptJob.JobID); err != nil {
 		t.Fatalf("make interrupt retry available: %v", err)
 	}
-	receiptLease := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "receipt-response-lost",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
-	})
+	receiptLease := mustLeaseBridgeQueueJob(t, queueStore, "receipt-response-lost")
 	if receiptLease.ID != interruptJob.JobID || receiptLease.AttemptCount != 2 {
 		t.Fatalf("receipt lease = %s attempt %d; want interrupt %s attempt 2", receiptLease.ID, receiptLease.AttemptCount, interruptJob.JobID)
 	}

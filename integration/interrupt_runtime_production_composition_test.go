@@ -83,10 +83,7 @@ func TestPostgreSQLAcceptedMessageQueueResidueDoesNotFreezeInterrupt(t *testing.
 	}
 
 	queueStore := queue.NewPostgreSQLStore(client)
-	messageLease := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "accepted-residue-delivery",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
-	})
+	messageLease := mustLeaseBridgeQueueJob(t, queueStore, "accepted-residue-delivery")
 	messageJob, err := jobrunner.DecodeRuntimeJob(queueJobProto(messageLease))
 	if err != nil {
 		t.Fatalf("decode accepted-residue message lease: %v", err)

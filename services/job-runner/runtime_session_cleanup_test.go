@@ -75,10 +75,10 @@ func TestPostgreSQLSessionDeleteRevokesPausedRuntimeWorkerBeforeDurableEffects(t
 	if err != nil {
 		t.Fatalf("enqueue paused Runtime worker: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput},
+	leaseResult, err := leaseJobRunnerJobsUntilLeased(context.Background(), queueStore, queue.LeaseJobRunnerJobsRequest{
 		LeaseOwner: "delete-paused-worker", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
+	leased := leaseResult.Jobs
 	if err != nil || len(leased) != 1 || leased[0].ID != queued.ID {
 		t.Fatalf("lease paused Runtime worker = %#v/%v; want %s", leased, err, queued.ID)
 	}

@@ -321,10 +321,7 @@ func TestPostgreSQLRuntimePodLossReplacementCommitsTheSameAcceptedInputOnce(t *t
 	if _, err := queueStore.Enqueue(context.Background(), request); err != nil {
 		t.Fatalf("enqueue original input custody: %v", err)
 	}
-	originalLease, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "bridge-pod-loss-original",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(time.Second),
-	})
+	originalLease, err := leaseJobRunnerJobs(queueStore, "bridge-pod-loss-original", 1)
 	if err != nil || len(originalLease) != 1 {
 		t.Fatalf("lease original input custody = %#v, %v; want one", originalLease, err)
 	}
@@ -349,10 +346,7 @@ func TestPostgreSQLRuntimePodLossReplacementCommitsTheSameAcceptedInputOnce(t *t
 	if repaired, err := repairRuntimePodLoss(context.Background(), store); err != nil || repaired != 1 {
 		t.Fatalf("repair accepted input after proven Pod loss = %d, %v; want one", repaired, err)
 	}
-	replacementLease, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "bridge-pod-loss-replacement",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: now.Add(3 * time.Second),
-	})
+	replacementLease, err := leaseJobRunnerJobs(queueStore, "bridge-pod-loss-replacement", 1)
 	if err != nil || len(replacementLease) != 1 || replacementLease[0].ID == originalJobID {
 		t.Fatalf("lease replacement input custody = %#v, %v; want one new job", replacementLease, err)
 	}
@@ -416,11 +410,50 @@ func handOffLostRuntimeInputsForTest(t *testing.T, runtime *sql.DB, sessionID st
 	}
 	return handedOff
 }
-func mustLeaseBridgeQueueJob(t testing.TB, store *queue.PostgreSQLQueueStore, request queue.LeaseRequest) *queue.Job {
+func mustLeaseBridgeQueueJob(t testing.TB, store *queue.PostgreSQLQueueStore, owner string) *queue.Job {
 	t.Helper()
-	jobs, err := store.Lease(context.Background(), request)
+	jobs, err := leaseJobRunnerJobs(store, owner, 1)
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("lease Queue job = %#v/%v; want exactly one", jobs, err)
 	}
 	return jobs[0]
+}
+
+func leaseJobRunnerJobs(store *queue.PostgreSQLQueueStore, owner string, want int) ([]*queue.Job, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var leased []*queue.Job
+	for {
+		result, err := store.LeaseJobRunnerJobs(ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: owner, MaxJobs: want - len(leased), LeaseDuration: time.Minute})
+		leased = append(leased, result.Jobs...)
+		if err != nil || len(leased) >= want {
+			return leased, err
+		}
+		if err := awaitJobRunnerLeaseRetry(ctx, result); err != nil {
+			return leased, err
+		}
+	}
+}
+
+func leaseConclusiveJobRunnerJobs(store *queue.PostgreSQLQueueStore, owner string) ([]*queue.Job, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for {
+		result, err := store.LeaseJobRunnerJobs(ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: owner, MaxJobs: 1, LeaseDuration: time.Minute})
+		if err != nil || len(result.Jobs) != 0 || (result.LockTimeouts == 0 && result.StatementTimeouts == 0 && result.DiscoveryTimeoutOperation == "" && result.StopFailure == nil) {
+			return result.Jobs, err
+		}
+		if err := awaitJobRunnerLeaseRetry(ctx, result); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func awaitJobRunnerLeaseRetry(ctx context.Context, result queue.LeaseJobRunnerJobsResult) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(min(result.RetryAfter, 10*time.Millisecond)):
+		return nil
+	}
 }

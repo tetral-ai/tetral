@@ -178,10 +178,9 @@ func awaitDriveSyncChildClose(t *testing.T, f driveSyncChild) string {
 		t.Fatalf("read the child's interrupt control: %v", err)
 	}
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.runtime))
-	leased, err := queueStore.Lease(f.ctx, queue.LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput},
-		LeaseOwner: "drive-sync-close", MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC().Add(time.Hour)})
-	if err != nil || len(leased) != 1 || leased[0].DedupeKey != queue.FormatRuntimeInputDedupeKey(workspace.DefaultID, f.sessionID, controlInputID) {
-		t.Fatalf("lease = %+v, %v; want the interrupt control's job", leased, err)
+	leased := mustLeaseBridgeQueueJob(t, queueStore, "drive-sync-close")
+	if leased.DedupeKey != queue.FormatRuntimeInputDedupeKey(workspace.DefaultID, f.sessionID, controlInputID) {
+		t.Fatalf("lease = %+v; want the interrupt control's job", leased)
 	}
 	if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_runtime_inbox SET status='accepted',binding_id=$2,binding_generation=1,target_pod_uid=$3
 		WHERE workspace_id='default' AND runtime_input_id=$1`, controlInputID, f.bindingID, f.podUID); err != nil {
@@ -189,11 +188,11 @@ func awaitDriveSyncChildClose(t *testing.T, f driveSyncChild) string {
 	}
 	childScope := runtimecontrol.ScopeForThread(parentScope, f.childID)
 	if response, err := f.store.CommitInputs(f.ctx, &bridgev1.CommitInputsRequest{Scope: childScope, RuntimeInputId: controlInputID,
-		InterruptLeaseRef: &bridgev1.InterruptLeaseRef{JobId: leased[0].ID, LeaseToken: leased[0].LeaseToken, PartitionKey: leased[0].PartitionKey, DedupeKey: leased[0].DedupeKey},
+		InterruptLeaseRef: &bridgev1.InterruptLeaseRef{JobId: leased.ID, LeaseToken: leased.LeaseToken, PartitionKey: leased.PartitionKey, DedupeKey: leased.DedupeKey},
 	}); err != nil || response.GetCommitted() == nil {
 		t.Fatalf("commit the interrupt control = %+v, %v; want committed", response, err)
 	}
-	if acked, err := queueStore.Ack(f.ctx, queue.AckRequest{WorkspaceID: workspace.DefaultID, JobID: leased[0].ID, LeaseToken: leased[0].LeaseToken,
+	if acked, err := queueStore.Ack(f.ctx, queue.AckRequest{WorkspaceID: workspace.DefaultID, JobID: leased.ID, LeaseToken: leased.LeaseToken,
 		Now: time.Now().UTC().Add(time.Hour)}); err != nil || !acked {
 		t.Fatalf("ACK the interrupt control = %v, %v", acked, err)
 	}

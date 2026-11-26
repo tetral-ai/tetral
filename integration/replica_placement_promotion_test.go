@@ -69,7 +69,7 @@ func TestPostgreSQLReplicaPlacementPromotionRaces(t *testing.T) {
 			if _, err := q.Enqueue(ctx, enqueue); err != nil {
 				t.Fatal(err)
 			}
-			leased, err := q.Lease(ctx, queue.LeaseRequest{WorkspaceID: "default", Kinds: []string{queue.KindRuntimeRecovery}, LeaseOwner: "placement-race", MaxJobs: 1, LeaseDuration: time.Minute})
+			leased, err := leaseJobRunnerJobs(q, "placement-race", 1)
 			if err != nil || len(leased) != 1 {
 				t.Fatalf("actual Queue capability=%v/%v", leased, err)
 			}

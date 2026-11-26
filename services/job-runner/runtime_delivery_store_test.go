@@ -48,10 +48,10 @@ func TestPrepareRuntimeRecoveryRequiresExactLiveQueueLeaseBeforeMutation(t *test
 	if _, err := queueStore.Enqueue(context.Background(), enqueue); err != nil {
 		t.Fatalf("enqueue recovery Queue job: %v", err)
 	}
-	leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeRecovery}, LeaseOwner: "recovery-lease-fence",
-		MaxJobs: 1, LeaseDuration: time.Minute,
+	leaseResult, err := leaseJobRunnerJobsUntilLeased(context.Background(), queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "recovery-lease-fence", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
+	leased := leaseResult.Jobs
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease recovery Queue job = %#v/%v", leased, err)
 	}
@@ -132,10 +132,10 @@ func TestRuntimeRecoveryRevalidatesReclaimedLeaseBeforeBindingAndRuntime(t *test
 	}
 	lease := func(owner string) RuntimeJob {
 		t.Helper()
-		leased, err := queueStore.Lease(context.Background(), queue.LeaseRequest{
-			WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeRecovery}, LeaseOwner: owner,
-			MaxJobs: 1, LeaseDuration: time.Minute,
+		leaseResult, err := leaseJobRunnerJobsUntilLeased(context.Background(), queueStore, queue.LeaseJobRunnerJobsRequest{
+			LeaseOwner: owner, MaxJobs: 1, LeaseDuration: time.Minute,
 		})
+		leased := leaseResult.Jobs
 		if err != nil || len(leased) != 1 {
 			t.Fatalf("lease recovery as %s = %#v/%v", owner, leased, err)
 		}
@@ -1170,9 +1170,8 @@ func TestPostgreSQLRuntimeDeliveryStoreBuildsControlPayloadsFromSourceEvents(t *
 
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, "sesn_bridge_control_delivery", "thr_bridge_control_delivery", "rin_bridge_interrupt", "interrupt_control", "sevt_interrupt_control", 2, 3, time.Now().UTC().Add(-time.Minute))
-	leasedInterrupt := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "control-payload-test",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
+	leasedInterrupt := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "control-payload-test", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
 	interruptJob, err := DecodeRuntimeJob(queueJobProto(leasedInterrupt))
 	if err != nil {
@@ -1509,8 +1508,8 @@ func (f *machineMessageFixture) write(change string, commit bool) {
 // processing of it; it reports false when the Queue has none to lease.
 func (f *machineMessageFixture) deliverNext() bool {
 	f.t.Helper()
-	leased, err := f.queue.Lease(f.ctx, queue.LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput},
-		LeaseOwner: "machine-message-test", MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC()})
+	leased, err := leaseJobRunnerJobOrNone(f.ctx, f.queue, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "machine-message-test", MaxJobs: 1, LeaseDuration: time.Minute})
 	if err != nil {
 		f.t.Fatalf("lease runtime_input: %v", err)
 	}
@@ -1541,8 +1540,9 @@ func (f *machineMessageFixture) cleanUpIdle(podGone bool) {
 	}); err != nil {
 		f.t.Fatalf("enqueue the idle cleanup: %v", err)
 	}
-	leased, err := f.queue.Lease(f.ctx, queue.LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindCleanupSession},
-		LeaseOwner: "machine-message-test", MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC()})
+	leaseResult, err := leaseJobRunnerJobsUntilLeased(f.ctx, f.queue, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "machine-message-test", MaxJobs: 1, LeaseDuration: time.Minute})
+	leased := leaseResult.Jobs
 	if err != nil || len(leased) != 1 {
 		f.t.Fatalf("lease the idle cleanup = %v, %v", leased, err)
 	}
@@ -2053,8 +2053,9 @@ func TestBindingReleaseLeavesAcceptedMessages(t *testing.T) {
 		t.Fatalf("processed %d jobs; want one", processed)
 	}
 	f.write(computer.ChangeReplaced, true)
-	leased, err := f.queue.Lease(f.ctx, queue.LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput},
-		LeaseOwner: "machine-message-test", MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC()})
+	leaseResult, err := leaseJobRunnerJobsUntilLeased(f.ctx, f.queue, queue.LeaseJobRunnerJobsRequest{
+		LeaseOwner: "machine-message-test", MaxJobs: 1, LeaseDuration: time.Minute})
+	leased := leaseResult.Jobs
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease the delivering message = %v/%v", leased, err)
 	}

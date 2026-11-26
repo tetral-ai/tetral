@@ -47,10 +47,7 @@ func runInterruptReceiptExhaustionRace(t *testing.T, receiptFirst bool) {
 	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, inputID, "interrupt_control", `["`+eventID+`"]`, "accepted", bindingID, podUID, 1, 1)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, inputID, "interrupt_control", eventID, 1, 1, time.Now().UTC().Add(-time.Minute))
-	leased := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-		WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "interrupt-race",
-		MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
-	})
+	leased := mustLeaseBridgeQueueJob(t, queueStore, "interrupt-race")
 	job, err := jobrunner.DecodeRuntimeJob(queueJobProto(leased))
 	if err != nil {
 		t.Fatalf("decode interrupt race lease: %v", err)

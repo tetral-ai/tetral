@@ -18,7 +18,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -142,10 +141,7 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 		queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "queue", nil)))
 		enqueueInterruptExhaustionJob(t, queueStore, f.scope.SessionId, f.scope.SessionThreadId, "rin_relation_interrupt", "interrupt_control",
 			"evt_relation_interrupt", sequence, queue.DefaultMaxAttempts, time.Now().UTC())
-		lease := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-			WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "relation-interrupt",
-			MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
-		})
+		lease := mustLeaseBridgeQueueJob(t, queueStore, "relation-interrupt")
 		ended, err := f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{
 			Scope: f.scope, RuntimeWriteId: "relation-interrupt-end", ModelRequestId: "request",
 			FinishReason: "cancelled", UsageJson: `{}`, IsError: true, ErrorKind: "runtime_interrupted",
@@ -634,10 +630,7 @@ func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing
 				"interrupt_control", `["evt_race_interrupt"]`, "accepted", f.scope.Binding.BindingId, f.scope.Binding.TargetPodUid, sequence, sequence)
 			enqueueInterruptExhaustionJob(t, queueStore, f.scope.SessionId, f.scope.SessionThreadId, "rin_race_interrupt", "interrupt_control",
 				"evt_race_interrupt", sequence, queue.DefaultMaxAttempts, time.Now().UTC())
-			lease := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseRequest{
-				WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "race-interrupt",
-				MaxJobs: 1, LeaseDuration: time.Minute, Now: time.Now().UTC(),
-			})
+			lease := mustLeaseBridgeQueueJob(t, queueStore, "race-interrupt")
 			response, err := f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{
 				Scope: f.scope, RuntimeWriteId: "race-interrupt-end", ModelRequestId: "request",
 				FinishReason: "cancelled", UsageJson: `{}`, IsError: true, ErrorKind: "runtime_interrupted",

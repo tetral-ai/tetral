@@ -177,7 +177,7 @@ func (f *separatedOwners) input(t *testing.T) (jobrunner.RuntimeJob, *queue.Job)
 	if _, err := service.AppendClientEvents(f.ctx, workspace.DefaultID, f.sessionID, "separated-input", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "exercise separated owners"}}}}}); err != nil {
 		t.Fatal(err)
 	}
-	leased, err := f.queue.Lease(f.ctx, queue.LeaseRequest{WorkspaceID: workspace.DefaultID, Kinds: []string{queue.KindRuntimeInput}, LeaseOwner: "separation-input", MaxJobs: 1, LeaseDuration: time.Minute})
+	leased, err := leaseJobRunnerJobs(f.queue, "separation-input", 1)
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("actual input custody lease=%v/%v", leased, err)
 	}

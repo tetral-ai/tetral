@@ -644,14 +644,12 @@ func enqueueExhaustionJob(t *testing.T, store *queue.PostgreSQLQueueStore, job R
 func enqueueAndLeaseExhaustionJob(t *testing.T, store *queue.PostgreSQLQueueStore, job RuntimeJob, now time.Time) *queue.Job {
 	t.Helper()
 	enqueueExhaustionJob(t, store, job, now)
-	leased, err := store.Lease(context.Background(), queue.LeaseRequest{
-		WorkspaceID:   workspace.DefaultID,
-		Kinds:         []string{queue.KindRuntimeInput},
+	result, err := leaseJobRunnerJobsUntilLeased(context.Background(), store, queue.LeaseJobRunnerJobsRequest{
 		LeaseOwner:    "bridge-test",
 		MaxJobs:       1,
 		LeaseDuration: time.Minute,
-		Now:           now,
 	})
+	leased := result.Jobs
 	if err != nil || len(leased) != 1 {
 		t.Fatalf("lease exhaustion job = %d/%v; want one", len(leased), err)
 	}
