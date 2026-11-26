@@ -55,7 +55,6 @@ func TestMigrateSchemaCreatesVersionOneTables(t *testing.T) {
 		"source_kind",
 		"idempotency_key",
 	})
-	// The schema seeds no workspace; the default one is a test fixture.
 	var workspaces int
 	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM workspaces`).Scan(&workspaces); err != nil || workspaces != 0 {
 		t.Errorf("workspaces after the migration = %d, %v; want none", workspaces, err)
@@ -1269,9 +1268,6 @@ func TestSessionEventIdempotencySchemaShapeAndRLS(t *testing.T) {
 	assertForeignKeyCascade(t, db, schema, "session_event_idempotency_keys", "sessions")
 }
 
-// A feed watermark row names either the Session feed ('session', no Thread) or
-// exactly one existing Thread of its Session ('thread:<id>'), and only a
-// positive position.
 func TestSessionEventFeedRetentionShape(t *testing.T) {
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_feed", "sesn_feed")

@@ -1,8 +1,3 @@
-// Package sessionfixture seeds Session, Thread, Tool, Runtime delivery and
-// Session resource rows and builds Bridge API request values for the Bridge,
-// Job Runner and cross-service integration tests. Helpers write synthetic rows
-// through the caller's database handle and fail the test on error; this
-// package is imported only by tests.
 package sessionfixture
 
 import (
@@ -21,8 +16,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// BridgeToolDeclarationForTest returns a built-in Tool declaration with an
-// explicit route capability.
 func BridgeToolDeclarationForTest(modelToolCallID, toolName, inputJSON, permission, routeCapability string) *bridgev1.RuntimeToolDeclaration {
 	return &bridgev1.RuntimeToolDeclaration{
 		EventKind:                bridgev1.RuntimeToolEventKind_RUNTIME_TOOL_EVENT_KIND_TOOL,
@@ -34,9 +27,6 @@ func BridgeToolDeclarationForTest(modelToolCallID, toolName, inputJSON, permissi
 	}
 }
 
-// BridgeToolDeclarationWithRouteForTest returns a built-in Tool declaration
-// whose route capability is selected from toolName; unlisted tools use
-// machine_tool.
 func BridgeToolDeclarationWithRouteForTest(modelToolCallID, toolName, inputJSON, permission string) *bridgev1.RuntimeToolDeclaration {
 	routeCapability := "machine_tool"
 	switch toolName {
@@ -62,8 +52,6 @@ func BridgeToolDeclarationWithRouteForTest(modelToolCallID, toolName, inputJSON,
 	return BridgeToolDeclarationForTest(modelToolCallID, toolName, inputJSON, permission, routeCapability)
 }
 
-// BridgeAPIScope returns a default-workspace Runtime scope whose binding names
-// the Runtime process "process_"+podUID.
 func BridgeAPIScope(sessionID string, threadID string, bindingID string, generation int64, podUID string) *bridgev1.RuntimeScope {
 	return &bridgev1.RuntimeScope{
 		WorkspaceId:     "default",
@@ -73,9 +61,6 @@ func BridgeAPIScope(sessionID string, threadID string, bindingID string, generat
 	}
 }
 
-// JSONPathValue decodes raw as a JSON object and returns the value at the
-// dot-separated path, failing the test when a segment is missing or crosses a
-// non-object value.
 func JSONPathValue(t *testing.T, raw string, path string) any {
 	t.Helper()
 	var payload map[string]any
@@ -96,8 +81,6 @@ func JSONPathValue(t *testing.T, raw string, path string) any {
 	return current
 }
 
-// JSONPathString returns the string at path in the JSON object raw and fails the test
-// when that value is not a string.
 func JSONPathString(t *testing.T, raw string, path string) string {
 	t.Helper()
 	value := JSONPathValue(t, raw, path)
@@ -108,8 +91,6 @@ func JSONPathString(t *testing.T, raw string, path string) string {
 	return stringValue
 }
 
-// BridgePublicMessageJSONForTest returns the public agent-mail message content
-// JSON for text.
 func BridgePublicMessageJSONForTest(t *testing.T, text string) string {
 	t.Helper()
 	raw, err := runtimecontrol.PublicAgentMailMessageJSON(text)
@@ -119,18 +100,14 @@ func BridgePublicMessageJSONForTest(t *testing.T, text string) string {
 	return raw
 }
 
-// BridgeAPIInt64 returns a pointer to value.
 func BridgeAPIInt64(value int64) *int64 {
 	return &value
 }
 
-// BridgeTextContextDeltaForTest returns a Runtime context delta with one text part.
 func BridgeTextContextDeltaForTest(text string) *bridgev1.RuntimeContextDelta {
 	return &bridgev1.RuntimeContextDelta{Parts: []*bridgev1.RuntimeContextPart{{Content: &bridgev1.RuntimeContextPart_Text{Text: &bridgev1.RuntimeContextText{Text: text}}}}}
 }
 
-// BridgeCompletedToolSettlementForTest returns a completed settlement for toolUseEventID
-// whose output is the untruncated text textValue.
 func BridgeCompletedToolSettlementForTest(toolUseEventID, textValue string) *bridgev1.RuntimeToolSettlement {
 	return &bridgev1.RuntimeToolSettlement{
 		ToolUseEventId: toolUseEventID,
@@ -142,8 +119,6 @@ func BridgeCompletedToolSettlementForTest(toolUseEventID, textValue string) *bri
 	}
 }
 
-// BridgeErrorToolSettlementForTest returns a tool_error settlement for toolUseEventID
-// carrying message.
 func BridgeErrorToolSettlementForTest(toolUseEventID, message string) *bridgev1.RuntimeToolSettlement {
 	return &bridgev1.RuntimeToolSettlement{
 		ToolUseEventId: toolUseEventID,
@@ -155,8 +130,6 @@ func BridgeErrorToolSettlementForTest(toolUseEventID, message string) *bridgev1.
 	}
 }
 
-// BridgeToolSettlementRequestForTest returns a SettleToolResult request for settlement
-// in scope.
 func BridgeToolSettlementRequestForTest(
 	scope *bridgev1.RuntimeScope,
 	settlement *bridgev1.RuntimeToolSettlement,
@@ -164,8 +137,6 @@ func BridgeToolSettlementRequestForTest(
 	return &bridgev1.SettleToolResultRequest{Scope: scope, Settlement: settlement}
 }
 
-// BridgeRequireToolSettlementOutcomeForTest fails the test unless response has the
-// outcome want: committed, duplicate or stale.
 func BridgeRequireToolSettlementOutcomeForTest(
 	t *testing.T,
 	response *bridgev1.SettleToolResultResponse,
@@ -191,8 +162,6 @@ func BridgeRequireToolSettlementOutcomeForTest(
 	}
 }
 
-// BridgeTaskNotificationRequestForTest returns a CommitTaskNotificationResult request
-// for runtimeInputID in scope.
 func BridgeTaskNotificationRequestForTest(t *testing.T, scope *bridgev1.RuntimeScope, runtimeInputID string) *bridgev1.CommitTaskNotificationResultRequest {
 	t.Helper()
 	return &bridgev1.CommitTaskNotificationResultRequest{
@@ -200,8 +169,6 @@ func BridgeTaskNotificationRequestForTest(t *testing.T, scope *bridgev1.RuntimeS
 	}
 }
 
-// BridgeInterruptLeaseRef returns the interrupt lease reference of job, or nil when job
-// is nil.
 func BridgeInterruptLeaseRef(job *queue.Job) *bridgev1.InterruptLeaseRef {
 	if job == nil {
 		return nil
@@ -211,8 +178,6 @@ func BridgeInterruptLeaseRef(job *queue.Job) *bridgev1.InterruptLeaseRef {
 	}
 }
 
-// BridgeInterAgentMessageJSON returns the JSON of an inter-agent message that delivers
-// messageJSON from sourceThreadID.
 func BridgeInterAgentMessageJSON(t *testing.T, deliveryID string, sourceThreadID string, sourceToolUseEventID string, messageJSON string) string {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{
@@ -227,8 +192,6 @@ func BridgeInterAgentMessageJSON(t *testing.T, deliveryID string, sourceThreadID
 	return string(raw)
 }
 
-// BridgeInterAgentSentEventJSON returns the payload JSON of an
-// agent.thread_message_sent event from sourceThreadID to targetThreadID.
 func BridgeInterAgentSentEventJSON(t *testing.T, deliveryID string, sourceThreadID string, targetThreadID string, targetTaskName string, sourceToolUseEventID string, messageJSON string) string {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{
@@ -246,9 +209,6 @@ func BridgeInterAgentSentEventJSON(t *testing.T, deliveryID string, sourceThread
 	return string(raw)
 }
 
-// RuntimePodLostBinding returns the Runtime binding that pod-loss fixtures use for
-// sessionID: a fixed namespace, Pod name and Pod IP, with the Pod UID and Runtime
-// process ID derived from sessionID.
 func RuntimePodLostBinding(sessionID string, bindingID string, generation int64) runtimecontrol.Binding {
 	return runtimecontrol.Binding{
 		BindingID:         bindingID,
@@ -261,9 +221,6 @@ func RuntimePodLostBinding(sessionID string, bindingID string, generation int64)
 	}
 }
 
-// SeedBridgeAPISession inserts the workspace when absent, then an agent, its
-// version 1, an environment, an idle Session with a detached cloud computer of
-// that environment, and its public main Thread. The IDs derive from sessionID.
 func SeedBridgeAPISession(t testing.TB, db *sql.DB, workspaceID string, sessionID string, threadID string) {
 	t.Helper()
 	agentID := "agent_" + sessionID
@@ -290,9 +247,6 @@ func SeedBridgeAPISession(t testing.TB, db *sql.DB, workspaceID string, sessionI
 	}
 }
 
-// SeedBridgeAPIDurableToolMessage inserts the assistant message carrying the
-// tool call for toolUseEventID and stamps that event with its model request,
-// call-ID relation column and running declaration projection.
 func SeedBridgeAPIDurableToolMessage(
 	t *testing.T,
 	db *sql.DB,
@@ -356,8 +310,6 @@ func SeedBridgeAPIDurableToolMessage(
 	}
 }
 
-// SeedBridgeAPIAllowedToolRoute projects a Tool Use event as an allowed
-// running declaration and inserts its resolving pending Tool Use row.
 func SeedBridgeAPIAllowedToolRoute(
 	t *testing.T,
 	db *sql.DB,
@@ -414,8 +366,6 @@ func SeedBridgeAPIAllowedToolRoute(
 	}
 }
 
-// SeedBridgeAPIAgentConfig replaces the configuration of the version 1 agent
-// that SeedBridgeAPISession created for sessionID.
 func SeedBridgeAPIAgentConfig(t *testing.T, db *sql.DB, workspaceID string, sessionID string, configJSON string) {
 	t.Helper()
 	result, err := db.ExecContext(context.Background(),
@@ -436,8 +386,6 @@ func SeedBridgeAPIAgentConfig(t *testing.T, db *sql.DB, workspaceID string, sess
 	}
 }
 
-// SeedBridgeAPIInternalReviewerThread inserts an idle internal
-// approval-reviewer Thread under parentThreadID.
 func SeedBridgeAPIInternalReviewerThread(t *testing.T, db *sql.DB, workspaceID string, sessionID string, parentThreadID string, reviewerThreadID string) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
@@ -455,8 +403,6 @@ func SeedBridgeAPIInternalReviewerThread(t *testing.T, db *sql.DB, workspaceID s
 	}
 }
 
-// SeedBridgeAPIChildThread inserts an idle public subagent Thread under
-// parentThreadID with task name "task_"+childThreadID.
 func SeedBridgeAPIChildThread(t *testing.T, db *sql.DB, workspaceID string, sessionID string, parentThreadID string, childThreadID string) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
@@ -475,8 +421,6 @@ func SeedBridgeAPIChildThread(t *testing.T, db *sql.DB, workspaceID string, sess
 	}
 }
 
-// SeedBridgeAPIRuntimeInbox inserts a Runtime Inbox row targeted at bindingID
-// generation 1 on podUID.
 func SeedBridgeAPIRuntimeInbox(t testing.TB, db *sql.DB, workspaceID string, sessionID string, threadID string, runtimeInputID string, inputKind string, eventsJSON string, status string, bindingID string, podUID string, sequenceFrom int64, sequenceTo int64) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
@@ -490,8 +434,6 @@ func SeedBridgeAPIRuntimeInbox(t testing.TB, db *sql.DB, workspaceID string, ses
 	}
 }
 
-// NextBridgeAPIEventSequenceForTest returns the next session_events sequence of
-// a default-workspace Thread.
 func NextBridgeAPIEventSequenceForTest(t testing.TB, db *sql.DB, sessionID string, threadID string) int64 {
 	t.Helper()
 	var sequence int64
@@ -507,11 +449,6 @@ func NextBridgeAPIEventSequenceForTest(t testing.TB, db *sql.DB, sessionID strin
 	return sequence
 }
 
-// RequireEventsProcessedForTest fails unless the Session holds events of each
-// type and every one of them is processed (processed_at set) when processed
-// is true, or none is when it is false: a producer stamps an event processed
-// as it writes it, except an admitted input, which stays unprocessed until
-// Runtime commits it.
 func RequireEventsProcessedForTest(t testing.TB, db *sql.DB, sessionID string, processed bool, eventTypes ...string) {
 	t.Helper()
 	for _, eventType := range eventTypes {
@@ -529,8 +466,6 @@ func RequireEventsProcessedForTest(t testing.TB, db *sql.DB, sessionID string, p
 	}
 }
 
-// SeedBridgeAPIStreamChange inserts a stream change for eventID, points the
-// event's latest_stream_position at it and returns that stream position.
 func SeedBridgeAPIStreamChange(t *testing.T, db *sql.DB, workspaceID string, sessionID string, threadID string, eventID string, revision int64, visibility string, sessionVisible bool) int64 {
 	t.Helper()
 	var streamPosition int64
@@ -554,8 +489,6 @@ func SeedBridgeAPIStreamChange(t *testing.T, db *sql.DB, workspaceID string, ses
 	return streamPosition
 }
 
-// SetBridgeAPIPendingApprovalStatus sets the status of the pending Tool Use
-// toolUseEventID.
 func SetBridgeAPIPendingApprovalStatus(t *testing.T, db *sql.DB, workspaceID string, sessionID string, threadID string, toolUseEventID string, status string) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
@@ -576,8 +509,6 @@ func SetBridgeAPIPendingApprovalStatus(t *testing.T, db *sql.DB, workspaceID str
 	}
 }
 
-// SeedBridgeAPITaskNotificationInbox inserts an accepted task_notification Runtime
-// Inbox row targeted at bindingID generation 1 on podUID.
 func SeedBridgeAPITaskNotificationInbox(t *testing.T, db *sql.DB, workspaceID string, sessionID string, threadID string, runtimeInputID string, bindingID string, podUID string) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
@@ -590,8 +521,6 @@ func SeedBridgeAPITaskNotificationInbox(t *testing.T, db *sql.DB, workspaceID st
 	}
 }
 
-// SeedAgentMailCustody gives a default-workspace agent-mail delivery its queued Runtime
-// Inbox row and its Runtime input Queue job, enqueued through the Queue store.
 func SeedAgentMailCustody(t *testing.T, db *sql.DB, sessionID string, targetThreadID string, deliveryID string, now time.Time) {
 	t.Helper()
 	runtimeInputID := runtimecontrol.CompletionRuntimeInputID(deliveryID)
@@ -621,8 +550,6 @@ func SeedAgentMailCustody(t *testing.T, db *sql.DB, sessionID string, targetThre
 	}
 }
 
-// SeedRuntimePodLostStatusFence sets a running default-workspace Runtime status
-// for bindingID at generation.
 func SeedRuntimePodLostStatusFence(t *testing.T, db *sql.DB, sessionID string, bindingID string, generation int64) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
@@ -636,8 +563,6 @@ func SeedRuntimePodLostStatusFence(t *testing.T, db *sql.DB, sessionID string, b
 	}
 }
 
-// BridgeTransientAttachmentStatus returns the status of a default-workspace transient
-// attachment.
 func BridgeTransientAttachmentStatus(t *testing.T, db *sql.DB, attachmentRef string) string {
 	t.Helper()
 	var statusValue string
