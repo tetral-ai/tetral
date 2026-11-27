@@ -709,7 +709,7 @@ func appendPreparedRuntimeAssistantContextTx(
 		return durableContextWrite{}, status.Error(codes.InvalidArgument, "assistant context append is incomplete")
 	}
 	switch eventType {
-	case "agent.message", "agent.tool_use", "agent.mcp_tool_use", "model_request", "internal_tool_repair":
+	case "agent.message", "agent.tool_use", "agent.mcp_tool_use", "model_request":
 	default:
 		return durableContextWrite{}, status.Error(codes.InvalidArgument, "event cannot append assistant context")
 	}

@@ -1061,7 +1061,6 @@
       "audience": "operators",
       "labels": {
         "kind": [
-          "internal_tool_repair",
           "reasoning",
           "request_end",
           "text",
