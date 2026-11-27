@@ -45,13 +45,15 @@ func TestStateRowsNeedTheirRequestAndOutliveTheirEvents(t *testing.T) {
 		`INSERT INTO session_model_requests (workspace_id, session_id, session_thread_id, model_request_id, request_kind, start_event_id, start_sequence, state, started_at)
 		 VALUES ('workspace_state_rows', 'sesn_state_rows', 'thr_state_rows', 'mreq_state_rows', 'agent_provider_request', '` + eventID + `', 1, 'open', now())`,
 		`INSERT INTO session_tool_calls (workspace_id, session_id, session_thread_id, tool_use_event_id, model_request_id, model_tool_call_id,
-		   tool_name, route_capability, evaluated_permission, decision, status, canonical_execution_input, created_at, updated_at)
+		   tool_name, route_capability, evaluated_permission, decision, status, canonical_execution_input, result_event_id, created_at, updated_at)
 		 VALUES ('workspace_state_rows', 'sesn_state_rows', 'thr_state_rows', '` + eventID + `', 'mreq_state_rows', 'call_state_rows',
-		   'exec_command', 'machine_tool', 'allow', 'allow', 'resolving', '{}', now(), now())`,
+		   'exec_command', 'machine_tool', 'allow', 'allow', 'resolved', '{}', '` + eventID + `', now(), now())`,
 		`INSERT INTO session_runtime_tool_results (workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind, normalized_input_hash,
-		   tool_name, input_json, ack_status, model_tool_call_id, execution_state, task_id, created_at, updated_at)
+		   tool_name, input_json, ack_status, model_tool_call_id, execution_state, task_id, result_json,
+		   consumed_by_terminal_event_id, consumption_reason, created_at, updated_at)
 		 VALUES ('workspace_state_rows', 'sesn_state_rows', 'thr_state_rows', '` + eventID + `', 'machine_tool', 'hash',
-		   'exec_command', '{}', 'committed', 'call_state_rows', 'pending', 'task_state_rows', now(), now())`,
+		   'exec_command', '{}', 'committed', 'call_state_rows', 'consumed', 'task_state_rows', '{}',
+		   '` + eventID + `', 'conversation_tool_result', now(), now())`,
 		`INSERT INTO session_thread_context_prefixes (workspace_id, session_id, child_thread_id, parent_thread_id, parent_boundary_event_id, entries_json, created_at)
 		 VALUES ('workspace_state_rows', 'sesn_state_rows', 'thr_state_rows_child', 'thr_state_rows', '` + eventID + `', '[]', now())`,
 	} {
@@ -65,8 +67,8 @@ func TestStateRowsNeedTheirRequestAndOutliveTheirEvents(t *testing.T) {
 	var remaining int
 	if err := admin.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM session_model_requests WHERE workspace_id='workspace_state_rows' AND start_event_id=$1) +
-		(SELECT count(*) FROM session_tool_calls WHERE workspace_id='workspace_state_rows' AND tool_use_event_id=$1) +
-		(SELECT count(*) FROM session_runtime_tool_results WHERE workspace_id='workspace_state_rows' AND tool_use_event_id=$1) +
+		(SELECT count(*) FROM session_tool_calls WHERE workspace_id='workspace_state_rows' AND tool_use_event_id=$1 AND result_event_id=$1) +
+		(SELECT count(*) FROM session_runtime_tool_results WHERE workspace_id='workspace_state_rows' AND tool_use_event_id=$1 AND consumed_by_terminal_event_id=$1) +
 		(SELECT count(*) FROM session_thread_context_prefixes WHERE workspace_id='workspace_state_rows' AND parent_boundary_event_id=$1)`,
 		eventID).Scan(&remaining); err != nil {
 		t.Fatal(err)
