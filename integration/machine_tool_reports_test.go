@@ -249,6 +249,7 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 		f := s.f
 		source := seedBridgeAPIChildLifecycleToolSource(t, f.admin, s.id, s.thread, "evt_close_"+c.thread)
 		sessionfixture.SeedBridgeAPIDurableToolMessage(t, f.admin, string(f.ws), s.id, s.thread, "mreq_"+source, source, "call_"+source, "close_agent")
+		f.exec(`UPDATE session_model_requests SET state='completed', ended_at=clock_timestamp() WHERE session_id=$1 AND model_request_id=$2`, s.id, "mreq_"+source)
 		admitted, err := f.runtime.Bridge.AdmitChildInterrupt(f.ctx, &bridgev1.AdmitChildInterruptRequest{Scope: s.scope, SourceToolUseEventId: source,
 			TargetChildThreadId: c.thread, Action: bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE})
 		if err != nil || admitted.GetCommitted().GetControlOperationId() == "" {
@@ -305,6 +306,7 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 			closeChild(t, s, c)
 		}
 		endRequest(t, s)
+		s.finishIdle()
 		if release {
 			if err := f.runtime.Drain(f.ctx); err != nil {
 				t.Fatal(err)

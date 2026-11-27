@@ -1,0 +1,200 @@
+package integration
+
+import (
+	"testing"
+	"time"
+
+	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/kubernetes"
+	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
+	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
+)
+
+func (s *rowsSession) loseThePod() {
+	s.t.Helper()
+	clock, resolver := s.runner.Clock, s.runner.TargetResolver
+	now := time.Now().UTC()
+	s.runner.Clock = func() time.Time { return now }
+	s.runner.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod, Snapshot: func() kubernetes.BindingVisibilitySnapshot {
+		return kubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
+	}}
+	if _, err := repairRuntimePodLoss(s.ctx, s.runner); err != nil {
+		s.t.Fatalf("pod-loss repair: %v", err)
+	}
+	s.runner.Clock, s.runner.TargetResolver = clock, resolver
+	if bindings := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`); bindings != 0 {
+		s.t.Fatalf("the repair left %d bindings", bindings)
+	}
+	s.generation++
+	s.bind()
+	for s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND status='pending' AND payload_json::jsonb->>'session_id'=$1`) > 0 {
+		s.ack(s.leaseJob("a recovery", func(job *queue.Job) bool { return job.Kind == queue.KindRuntimeRecovery }))
+	}
+}
+
+func (s *rowsSession) events(eventType string) int {
+	s.t.Helper()
+	return s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type=$2`, eventType)
+}
+
+func (s *rowsSession) threadEvents(threadID, eventType string) int {
+	s.t.Helper()
+	return s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND type=$3`, threadID, eventType)
+}
+
+func (s *rowsSession) requestRow(requestID string) string {
+	s.t.Helper()
+	var state, errorKind string
+	if err := s.admin.QueryRowContext(s.ctx, `SELECT state, COALESCE(error_kind, '') FROM session_model_requests
+		WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$2`, s.sessionID, requestID).Scan(&state, &errorKind); err != nil {
+		s.t.Fatal(err)
+	}
+	return state + "/" + errorKind
+}
+
+func (s *rowsSession) recoveries(threadID string) int {
+	s.t.Helper()
+	return s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery'
+		AND payload_json::jsonb->>'session_id'=$1 AND payload_json::jsonb->>'session_thread_id'=$2`, threadID)
+}
+
+func TestAStoredInterruptEndsOnlyTheRunItInterrupted(t *testing.T) {
+	s := newRowsSession(t)
+	s.openRun(s.mainID, "first")
+	s.start(s.mainID, "mreq_first", 1)
+	interruptID := s.interrupt(s.mainID)
+	s.deliver(interruptID)
+	job := s.leaseInput(interruptID)
+	if committed, err := s.bridge.CommitInputs(s.ctx, commitInterruptRequest(s, interruptID, interruptLease(job))); err != nil || committed.GetCommitted() == nil {
+		t.Fatalf("the interrupt's commit = %v, %v", committed, err)
+	}
+	if acked, err := s.queue.Ack(s.ctx, queue.AckRequest{WorkspaceID: job.WorkspaceID, JobID: job.ID, LeaseToken: job.LeaseToken, Now: time.Now().UTC()}); err != nil || !acked {
+		t.Fatalf("the interrupt's ACK = %t, %v", acked, err)
+	}
+	if row := s.threadRow(s.mainID); !row.RunInterrupted || !row.RunID.Valid {
+		t.Fatalf("the thread before the loss = %+v; want its run interrupted", row)
+	}
+	idles := s.threadEvents(s.mainID, "session.status_idle")
+
+	s.loseThePod()
+	if row := s.threadRow(s.mainID); row.Status != "idle" || row.RunID.Valid || row.RunInterrupted || row.StopReason.String != "end_turn" {
+		t.Fatalf("the thread after the first repair = %+v; want idle with end_turn", row)
+	}
+	if got := s.threadEvents(s.mainID, "session.status_idle"); got != idles+1 {
+		t.Fatalf("the first repair wrote %d idles of the thread; want one", got-idles)
+	}
+
+	s.openRun(s.mainID, "second")
+	s.start(s.mainID, "mreq_second", 2)
+	s.loseThePod()
+	row := s.threadRow(s.mainID)
+	if row.Status != "rescheduling" || !row.RunID.Valid || row.RunInterrupted || row.Attempts != "1/0" || !row.RetryAt {
+		t.Fatalf("the thread after the second repair = %+v; want the new run rescheduled with one attempt", row)
+	}
+	if state := s.requestRow("mreq_second"); state != "failed/runtime_pod_lost" {
+		t.Fatalf("the new run's request after the second repair = %s; want failed by the loss", state)
+	}
+	if state := s.requestRow("mreq_first"); state != "interrupted/" {
+		t.Fatalf("the interrupted run's request = %s; want interrupted", state)
+	}
+	if got := s.threadEvents(s.mainID, "session.status_idle"); got != idles+1 {
+		t.Fatalf("the second repair wrote %d more idles of the thread; want none", got-idles-1)
+	}
+}
+
+func TestAPodLossKeepsTheOwedErrorOfATurn(t *testing.T) {
+	failTheTurn := func(s *rowsSession, withCall bool) (runID, requestID, toolUseEventID string) {
+		runID, _ = s.openRun(s.mainID, "hello")
+		requestID = id.New("mreq_")
+		s.start(s.mainID, requestID, 1)
+		if withCall {
+			toolUseEventID = s.call(s.mainID, requestID, id.New("call_"), "Bash", `{"command":"make"}`, "allow")
+		}
+		if response := s.end(s.mainID, &bridgev1.WriteRequestEndRequest{
+			ModelRequestId: requestID, FinishReason: "error", IsError: true, ErrorKind: "provider_error",
+			TurnError: &bridgev1.TurnError{ErrorType: "provider_error", Message: "The provider failed.", RetryStatus: "exhausted", StopReason: "retries_exhausted"},
+		}); response.GetCommitted() == nil {
+			t.Fatalf("the failed end = %v", response)
+		}
+		return runID, requestID, toolUseEventID
+	}
+
+	t.Run("no call without a result", func(t *testing.T) {
+		s := newRowsSession(t)
+		_, requestID, _ := failTheTurn(s, false)
+		if row := s.threadRow(s.mainID); !row.TurnError.Valid || row.Status != "running" {
+			t.Fatalf("the thread before the loss = %+v; want the error owed", row)
+		}
+		s.loseThePod()
+		row := s.threadRow(s.mainID)
+		if row.Status != "idle" || row.RunID.Valid || row.TurnError.Valid || row.StopReason.String != "retries_exhausted" || row.Attempts != "0/0" {
+			t.Fatalf("the thread after the repair = %+v; want idle with the stored reason and no attempt", row)
+		}
+		if errors := s.events("session.error"); errors != 1 {
+			t.Fatalf("%d session.error events; want one", errors)
+		}
+		var payload string
+		if err := s.admin.QueryRowContext(s.ctx, `SELECT payload_json FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='session.error'`, s.sessionID).Scan(&payload); err != nil {
+			t.Fatal(err)
+		}
+		if sessionfixture.JSONPathString(t, payload, "error.message") != "The provider failed." {
+			t.Fatalf("the session.error = %s; want the stored content", payload)
+		}
+		if state := s.requestRow(requestID); state != "failed/provider_error" {
+			t.Fatalf("the failed request after the repair = %s; want unchanged", state)
+		}
+	})
+
+	t.Run("a call without a result", func(t *testing.T) {
+		s := newRowsSession(t)
+		runID, requestID, toolUseEventID := failTheTurn(s, true)
+		s.loseThePod()
+		row := s.threadRow(s.mainID)
+		if !row.TurnError.Valid || row.RunID.String != runID || row.Status != "running" || row.Attempts != "0/0" {
+			t.Fatalf("the thread after the repair = %+v; want the run and its owed error kept", row)
+		}
+		if errors := s.events("session.error"); errors != 0 {
+			t.Fatalf("%d session.error events before the call's result; want none", errors)
+		}
+		if call := s.callRow(toolUseEventID); call.Result != "" {
+			t.Fatalf("the call after the repair = %+v; want no result", call)
+		}
+		if recoveries := s.recoveries(s.mainID); recoveries != 1 {
+			t.Fatalf("%d recoveries; want one", recoveries)
+		}
+		loaded := s.load(s.mainID)
+		if loaded.GetThread().GetTurnError() == nil || loaded.GetThread().GetRunId() != runID {
+			t.Fatalf("the recovered thread's load = %v; want the owed error and the run", loaded.GetThread())
+		}
+		if state := s.requestRow(requestID); state != "failed/provider_error" {
+			t.Fatalf("the failed request after the repair = %s; want unchanged", state)
+		}
+		withoutResult := false
+		for _, call := range loaded.GetWaitingCalls() {
+			withoutResult = withoutResult || call.GetToolUseEventId() == toolUseEventID
+		}
+		for _, call := range loaded.GetMachineCalls() {
+			withoutResult = withoutResult || call.GetToolUseEventId() == toolUseEventID
+		}
+		if !withoutResult {
+			t.Fatalf("the recovered load names no call %s without a result: waiting %v machine %v", toolUseEventID, loaded.GetWaitingCalls(), loaded.GetMachineCalls())
+		}
+
+		settled, err := s.bridge.SettleToolResult(s.ctx, &bridgev1.SettleToolResultRequest{Scope: s.scope(s.mainID), Settlement: &bridgev1.RuntimeToolSettlement{
+			ToolUseEventId: toolUseEventID,
+			Outcome:        &bridgev1.RuntimeToolSettlement_Completed{Completed: &bridgev1.RuntimeToolCompleted{OutputJson: `{"text":"built","truncated":false}`}},
+		}})
+		if err != nil || settled.GetCommitted() == nil {
+			t.Fatalf("the call's result on the recovered thread = %v, %v", settled, err)
+		}
+		if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
+			t.Fatalf("the closing write = %v", response)
+		}
+		row = s.threadRow(s.mainID)
+		if row.Status != "idle" || row.TurnError.Valid || row.StopReason.String != "retries_exhausted" || s.events("session.error") != 1 {
+			t.Fatalf("after the closing write: thread %+v with %d errors; want idle with the stored reason and one error", row, s.events("session.error"))
+		}
+	})
+}

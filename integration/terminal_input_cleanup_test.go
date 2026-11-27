@@ -220,8 +220,10 @@ func TestIdleCleanupSchedulingPreservesExistingOwnership(t *testing.T) {
 func seedAcceptedCleanupMail(f *inputRedeliveryFixture, consumed bool) {
 	f.t.Helper()
 	f.exec(`INSERT INTO session_runtime_inbox
-		(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,status,binding_id,binding_generation,target_pod_uid,created_at,updated_at,committed_at)
-		SELECT 'default',$1,$2,'agent_mail:previous','agent_mail','[]','accepted',binding_id,binding_generation,agent_runtime_pod_uid,clock_timestamp(),clock_timestamp(),
+		(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,status,binding_id,binding_generation,target_pod_uid,
+		 mail_delivery_id,mail_source_thread_id,mail_cause,created_at,updated_at,committed_at)
+		SELECT 'default',$1,$2,'agent_mail:previous','agent_mail','[]','accepted',binding_id,binding_generation,agent_runtime_pod_uid,
+		'mail_previous',$2,'send_message',clock_timestamp(),clock_timestamp(),
 		CASE WHEN $3 THEN clock_timestamp() END FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, f.sessionID, f.mainID, consumed)
 }
 

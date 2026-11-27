@@ -59,7 +59,8 @@ func TestPostgreSQLRuntimeTerminationReceiptOwnsReplayAfterUnbinding(t *testing.
 		t.Fatalf("open durable Runtime turn = %#v/%v", running, err)
 	}
 	const deliveryID = "mail_termination_replay_binding"
-	sessionfixture.SeedAgentMailCustody(t, fixture.admin, fixture.sessionID, fixture.threadID, deliveryID, time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC))
+	sessionfixture.SeedBridgeAPIChildThread(t, fixture.admin, "default", fixture.sessionID, fixture.threadID, "thr_termination_replay_child")
+	seedCompletionMailSentAt(t, fixture.admin, fixture.sessionID, fixture.threadID, "thr_termination_replay_child", deliveryID, 1, "2026-01-01T00:01:00Z")
 	const cleanupJobID = "cleanup_termination_replay_binding"
 	if _, err := fixture.admin.ExecContext(context.Background(),
 		`UPDATE session_runtime_status

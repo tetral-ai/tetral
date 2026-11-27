@@ -14,7 +14,7 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-func TestPostgreSQLPodLossAfterRetryStartSettlesConsumedReschedule(t *testing.T) {
+func TestPostgreSQLPodLossAfterRetryStartReschedulesTheRetry(t *testing.T) {
 	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
 		sessionID   = "sesn_consumed_reschedule_pod_loss"
@@ -59,10 +59,10 @@ func TestPostgreSQLPodLossAfterRetryStartSettlesConsumedReschedule(t *testing.T)
 		(SELECT count(*) FROM session_model_requests WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2
 		  AND model_request_id=$3 AND state='failed' AND error_kind='runtime_pod_lost')`,
 		sessionID, threadID, retryID).Scan(&sessionStatus, &threadStatus, &runtimeStatus, &providerAttempts, &retryEnds); err != nil {
-		t.Fatalf("read consumed reschedule closeout: %v", err)
+		t.Fatalf("read the repaired retry: %v", err)
 	}
-	if sessionStatus != "idle" || threadStatus != "idle" || runtimeStatus != "idle" || providerAttempts != 0 || retryEnds != 1 {
-		t.Fatalf("consumed reschedule closeout session/thread/runtime/attempts/retry ends = %s/%s/%s/%d/%d",
+	if sessionStatus != "rescheduling" || threadStatus != "rescheduling" || providerAttempts != 2 || retryEnds != 1 {
+		t.Fatalf("pod loss of the retry: session/thread/runtime/attempts/retry ends = %s/%s/%s/%d/%d; want the retry failed and a second attempt rescheduled",
 			sessionStatus, threadStatus, runtimeStatus, providerAttempts, retryEnds)
 	}
 	var bindings int
@@ -72,9 +72,9 @@ func TestPostgreSQLPodLossAfterRetryStartSettlesConsumedReschedule(t *testing.T)
 		(SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1),
 		binding_id, binding_generation FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1`,
 		sessionID).Scan(&bindings, &runtimeBindingID, &runtimeBindingGeneration); err != nil {
-		t.Fatalf("read consumed reschedule binding release: %v", err)
+		t.Fatalf("read the binding release: %v", err)
 	}
 	if bindings != 0 || runtimeBindingID.Valid || runtimeBindingGeneration.Valid {
-		t.Fatalf("consumed reschedule retained binding rows/id/generation = %d/%v/%v; want no binding", bindings, runtimeBindingID, runtimeBindingGeneration)
+		t.Fatalf("the repair retained binding rows/id/generation = %d/%v/%v; want no binding", bindings, runtimeBindingID, runtimeBindingGeneration)
 	}
 }

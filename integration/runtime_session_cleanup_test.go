@@ -390,7 +390,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionTreeFenceClassifiesQuiescen
 		)
 		seedBridgeCleanupTreeFixture(t, runtime, admin, sessionID, mainID, childID, cleanupID, false)
 		if _, err := admin.ExecContext(context.Background(),
-			`UPDATE session_threads SET status = 'requires_action' WHERE workspace_id = 'default' AND session_id = $1 AND id = $2`,
+			`UPDATE session_threads SET status = 'idle', stop_reason = 'requires_action', stop_reason_event_ids = ARRAY['sevt_cleanup_tree_wait'] WHERE workspace_id = 'default' AND session_id = $1 AND id = $2`,
 			sessionID, childID); err != nil {
 			t.Fatalf("mark child requires_action: %v", err)
 		}
@@ -415,7 +415,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionTreeFenceClassifiesQuiescen
 		)
 		seedBridgeCleanupTreeFixture(t, runtime, admin, sessionID, mainID, childID, cleanupID, false)
 		if _, err := admin.ExecContext(context.Background(),
-			`UPDATE session_threads SET status = 'requires_action' WHERE workspace_id = 'default' AND session_id = $1 AND id = $2`,
+			`UPDATE session_threads SET status = 'idle', stop_reason = 'requires_action', stop_reason_event_ids = ARRAY['sevt_cleanup_tree_wait'] WHERE workspace_id = 'default' AND session_id = $1 AND id = $2`,
 			sessionID, childID); err != nil {
 			t.Fatalf("mark child requires_action: %v", err)
 		}
@@ -685,9 +685,11 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 		t.Fatal("LoadContext omitted cleanup approval tool part")
 	}
 
-	sessionfixture.SetBridgeAPIPendingApprovalStatus(
-		t, admin, "default", sessionID, threadID, toolUseEventID, "resolving",
-	)
+	if _, err := admin.ExecContext(context.Background(),
+		`UPDATE session_tool_calls SET status = 'resolving', decision = 'deny', deny_message = 'not safe'
+		  WHERE workspace_id = 'default' AND session_id = $1 AND tool_use_event_id = $2`, sessionID, toolUseEventID); err != nil {
+		t.Fatalf("accept cleanup approval denial: %v", err)
+	}
 	confirmationEventID := "evt_cleanup_cold_approval_deny"
 	confirmationSequence := sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, sessionID, threadID)
 	seedBridgeAPIEvent(
@@ -706,6 +708,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 	); err != nil {
 		t.Fatalf("seed cleanup approval confirmation inbox: %v", err)
 	}
+	sessionfixture.FillInboxContentFromEventsForTest(t, admin, "default", sessionID, "rin_cleanup_cold_approval_deny")
 	if _, err := bridgeStore.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
 		Scope: recoveryScope, RuntimeInputId: "rin_cleanup_cold_approval_deny",
 	}); err != nil {

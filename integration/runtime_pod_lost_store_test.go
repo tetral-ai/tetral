@@ -178,8 +178,18 @@ func TestPostgreSQLRuntimeDeliveryStoreRepairsLostRuntimePodBeforeBindingReplace
 		    AND model_request_id = 'mrq_pod_loss'`).Scan(&requestEndEventID, &requestEndPayload); err != nil {
 		t.Fatalf("read pod-loss request end: %v", err)
 	}
-	if !strings.Contains(requestEndPayload, `"error_kind":"runtime_pod_lost"`) {
-		t.Fatalf("pod-loss request end payload = %s; want runtime_pod_lost", requestEndPayload)
+	if strings.Contains(requestEndPayload, "error_kind") || !strings.Contains(requestEndPayload, `"is_error":true`) {
+		t.Fatalf("pod-loss request end payload = %s; want a public error end", requestEndPayload)
+	}
+	var requestState, requestErrorKind string
+	if err := admin.QueryRowContext(context.Background(),
+		`SELECT state, error_kind FROM session_model_requests
+		  WHERE workspace_id = 'default' AND session_id = 'sesn_bridge_pod_loss' AND model_request_id = 'mrq_pod_loss'`,
+	).Scan(&requestState, &requestErrorKind); err != nil {
+		t.Fatalf("read pod-loss request row: %v", err)
+	}
+	if requestState != "failed" || requestErrorKind != "runtime_pod_lost" {
+		t.Fatalf("pod-loss request row = %s/%s; want failed/runtime_pod_lost", requestState, requestErrorKind)
 	}
 	var liveToolResultCount int
 	if err := admin.QueryRowContext(context.Background(),
@@ -204,8 +214,15 @@ func TestPostgreSQLRuntimeDeliveryStoreRepairsLostRuntimePodBeforeBindingReplace
 		    AND tool_use_event_id = 'evt_pod_loss_closed_tool'`).Scan(&closedToolResultCount); err != nil {
 		t.Fatalf("read closed-request pod-loss tool result: %v", err)
 	}
-	if closedToolResultCount != 1 {
-		t.Fatalf("closed-request pod-loss tool result count = %d; want 1", closedToolResultCount)
+	var closedToolStatus string
+	if err := admin.QueryRowContext(context.Background(),
+		`SELECT status FROM session_tool_calls
+		  WHERE workspace_id = 'default' AND session_id = 'sesn_bridge_pod_loss' AND tool_use_event_id = 'evt_pod_loss_closed_tool'`,
+	).Scan(&closedToolStatus); err != nil {
+		t.Fatalf("read closed-request pod-loss tool call: %v", err)
+	}
+	if closedToolResultCount != 0 || closedToolStatus != "resolving" {
+		t.Fatalf("closed-request pod-loss tool call = %s with %d results; want the direct call kept as seeded", closedToolStatus, closedToolResultCount)
 	}
 	var pendingStatus string
 	var resultEventID sql.NullString

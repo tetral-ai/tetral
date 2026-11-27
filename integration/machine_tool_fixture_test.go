@@ -327,6 +327,7 @@ type toolSession struct {
 	thread    string
 	scope     *bridgev1.RuntimeScope
 	request   string
+	turn      string
 	calls     int
 	computers int
 }
@@ -351,6 +352,7 @@ func (f *machineTools) session() *toolSession {
 	s.scope = scope
 	f.exec(`UPDATE session_runtime_status SET status='running',binding_id=$2,binding_generation=$3 WHERE workspace_id=$4 AND session_id=$1`,
 		s.id, scope.Binding.BindingId, scope.Binding.BindingGeneration, string(f.ws))
+	s.openTurn()
 	s.startRequest(scope)
 	return s
 }
@@ -379,12 +381,25 @@ func (s *toolSession) in(thread string) *toolSession {
 // durable turn a termination of the thread names.
 func (s *toolSession) openTurn() string {
 	s.f.t.Helper()
+	if s.turn != "" {
+		return s.turn
+	}
 	running, err := s.f.runtime.Bridge.WriteEvent(s.f.ctx, &bridgev1.WriteEventRequest{Scope: s.scope,
 		RuntimeWriteId: "rwrite_running_" + s.thread, EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`})
 	if err != nil || running.GetCommitted() == nil {
 		s.f.t.Fatalf("open the turn of %s = %v, %v", s.thread, running, err)
 	}
-	return running.GetCommitted().GetEventId()
+	s.turn = running.GetCommitted().GetEventId()
+	return s.turn
+}
+
+func (s *toolSession) finishIdle() {
+	s.f.t.Helper()
+	idle, err := s.f.runtime.Bridge.FinishIdle(s.f.ctx, &bridgev1.FinishIdleRequest{Scope: s.scope, RunId: s.turn,
+		StopReason: &bridgev1.IdleStopReason{Type: "end_turn"}})
+	if err != nil || idle.GetCommitted() == nil {
+		s.f.t.Fatalf("finish the run of %s = %v, %v", s.thread, idle, err)
+	}
 }
 
 // child seeds a subagent thread of s's thread and returns a copy of s scoped
@@ -397,6 +412,7 @@ func (s *toolSession) child(name string) (*toolSession, string) {
 	seedBridgeAPIEvent(s.f.t, s.f.admin, string(s.f.ws), s.id, thread, "evt_created_"+thread, 1, "session.thread_created",
 		`{"type":"session.thread_created","parent_thread_id":`+quoteJSON(s.thread)+`,"source_tool_use_event_id":"evt_spawn_`+thread+`"}`)
 	child := *s
+	child.turn = ""
 	child.thread, child.scope = thread, proto.Clone(s.scope).(*bridgev1.RuntimeScope)
 	child.scope.SessionThreadId = thread
 	turn := child.openTurn()

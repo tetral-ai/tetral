@@ -82,6 +82,13 @@ func seedBridgeAPIOpenDurableTurn(
 		t.Fatalf("inspect open durable turn: %v", err)
 	}
 	if exists {
+		if _, err := db.ExecContext(context.Background(),
+			`UPDATE session_threads SET status='running', run_id=$4, run_interrupted=FALSE
+			  WHERE workspace_id=$1 AND session_id=$2 AND id=$3 AND run_id IS NULL`,
+			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), durableTurnID,
+		); err != nil {
+			t.Fatalf("open the run of the durable turn: %v", err)
+		}
 		return
 	}
 	var role string
@@ -123,11 +130,12 @@ func seedBridgeAPIOpenDurableTurn(
 	)
 	if _, err := db.ExecContext(context.Background(),
 		`UPDATE session_threads
-		    SET status='running'
+		    SET status='running', run_id=$4, run_interrupted=FALSE, stop_reason=NULL, stop_reason_event_ids='{}'
 		  WHERE workspace_id=$1 AND session_id=$2 AND id=$3`,
 		scope.GetWorkspaceId(),
 		scope.GetSessionId(),
 		scope.GetSessionThreadId(),
+		durableTurnID,
 	); err != nil {
 		t.Fatalf("mark durable turn thread running: %v", err)
 	}

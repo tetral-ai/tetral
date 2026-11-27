@@ -968,11 +968,11 @@ func TestRuntimeTerminationClosesItsMachineCalls(t *testing.T) {
 	f := newMachineTools(t)
 	closed := func(s *toolSession, use string, record map[string]any) {
 		t.Helper()
-		got := f.row(`SELECT r.execution_state, r.consumption_reason, r.result_json, count(e.event_id) AS results,
+		got := f.row(`SELECT r.execution_state, r.result_json, count(e.event_id) AS results,
 			bool_and(e.event_id = r.consumed_by_terminal_event_id) AS linked
 			FROM session_runtime_tool_results r LEFT JOIN session_events e ON e.session_id=r.session_id
 			 AND e.session_thread_id=r.session_thread_id AND e.tool_use_event_id=r.tool_use_event_id AND e.type='agent.tool_result'
-			WHERE r.session_id=$1 AND r.tool_use_event_id=$2 GROUP BY r.execution_state, r.consumption_reason, r.result_json`, s.id, use)
+			WHERE r.session_id=$1 AND r.tool_use_event_id=$2 GROUP BY r.execution_state, r.result_json`, s.id, use)
 		var settled map[string]any
 		_ = json.Unmarshal([]byte(got["result_json"].(string)), &settled)
 		for key, want := range record {
@@ -980,7 +980,7 @@ func TestRuntimeTerminationClosesItsMachineCalls(t *testing.T) {
 				t.Fatalf("call %s settled %v; want %s %v", use, settled, key, want)
 			}
 		}
-		if got["execution_state"] != "consumed" || got["consumption_reason"] != "runtime_terminated" || got["results"] != float64(1) || got["linked"] != true {
+		if got["execution_state"] != "consumed" || got["results"] != float64(1) || got["linked"] != true {
 			t.Fatalf("call %s = %v; want consumed by its one termination result", use, got)
 		}
 	}

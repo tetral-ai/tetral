@@ -176,6 +176,20 @@ func FillInboxContentFromEventsForTest(t testing.TB, db *sql.DB, workspaceID str
 	); err != nil {
 		t.Fatalf("fill inbox content of %s: %v", runtimeInputID, err)
 	}
+	if _, err := db.ExecContext(context.Background(),
+		`UPDATE session_runtime_inbox inbox
+		    SET content_json = jsonb_build_array(event.payload_json::jsonb -> 'message')::text,
+		        mail_delivery_id = event.payload_json::jsonb ->> 'delivery_id',
+		        mail_source_thread_id = event.payload_json::jsonb ->> 'source_thread_id'
+		   FROM session_events event
+		  WHERE inbox.workspace_id = $1 AND inbox.session_id = $2 AND inbox.runtime_input_id = $3
+		    AND inbox.content_json IS NULL AND inbox.input_kind = 'agent_mail'
+		    AND event.workspace_id = inbox.workspace_id AND event.session_id = inbox.session_id
+		    AND event.event_id = inbox.event_ids_json::jsonb ->> 0 AND event.payload_json::jsonb ? 'message'`,
+		workspaceID, sessionID, runtimeInputID,
+	); err != nil {
+		t.Fatalf("fill agent mail content of %s: %v", runtimeInputID, err)
+	}
 }
 
 func SeedMessageForTest(t testing.TB, db *sql.DB, workspaceID, sessionID, threadID, messageID string, sequence int64, kind string, parts ...string) {

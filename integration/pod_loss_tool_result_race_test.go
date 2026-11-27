@@ -25,6 +25,7 @@ func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 			f := newSeparatedOwners(t, "pod_loss_result_"+first, false)
 			scope := f.declare(t)
 			separatedActiveFence(t, f, scope)
+			seedBridgeAPIOpenDurableTurn(t, f.admin, scope, "evt_race_run_"+first)
 			seedBridgeAPIRequestStart(t, f.bridge, scope, "rwrite_race_start", "mreq_race", runtimecontrol.RequestKindAgentProviderRequest, 0)
 			declared, err := f.bridge.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{
 				Scope: scope, RuntimeWriteId: "rwrite_race_delivery", ModelRequestId: "mreq_race",
@@ -122,37 +123,30 @@ func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 					t.Fatalf("losing settlement = %v; want typed stale", value.settlement)
 				}
 			}
-			var referencing int
+			stored := func() int {
+				return f.count(t, `SELECT count(*) FROM session_events WHERE session_id=$1 AND tool_use_event_id=$2`, f.sessionID, toolID)
+			}
+			want := "delivered-by-runtime"
+			if first == "recovery" {
+				if n := stored(); n != 0 {
+					t.Fatalf("after the repair: %d results; want the call kept without one", n)
+				}
+				replacement := declareReplacementScope(t, f.bridge.Client, f.runner.Client, scope)
+				late, err := f.bridge.SettleToolResult(f.ctx, sessionfixture.BridgeToolSettlementRequestForTest(replacement, sessionfixture.BridgeCompletedToolSettlementForTest(toolID, "delivered-by-replacement")))
+				if err != nil || late.GetCommitted() == nil {
+					t.Fatalf("the replacement's settlement of the kept call = %v/%v; want committed", late, err)
+				}
+				want = "delivered-by-replacement"
+			}
 			var resultID, payload string
-			if err := f.admin.QueryRowContext(f.ctx, `SELECT
-				(SELECT count(*) FROM session_events WHERE session_id=$1 AND tool_use_event_id=$2),
-				(SELECT event_id FROM session_events WHERE session_id=$1 AND tool_use_event_id=$2),
-				(SELECT payload_json FROM session_events WHERE session_id=$1 AND tool_use_event_id=$2)`,
-				f.sessionID, toolID).Scan(&referencing, &resultID, &payload); err != nil {
+			if err := f.admin.QueryRowContext(f.ctx, `SELECT event_id, payload_json FROM session_events WHERE session_id=$1 AND tool_use_event_id=$2`,
+				f.sessionID, toolID).Scan(&resultID, &payload); err != nil {
 				t.Fatalf("read one Tool result for %s: %v", toolID, err)
 			}
-			wantPayload := `"delivered-by-runtime"`
-			if first == "recovery" {
-				wantPayload = `"runtime_pod_lost_delivery_failed"`
-			}
-			if referencing != 1 || !strings.Contains(payload, wantPayload) {
-				t.Fatalf("after %s first: results %d payload %s, result %s",
-					first, referencing, payload, resultID)
+			if n := stored(); n != 1 || !strings.Contains(payload, want) {
+				t.Fatalf("after %s first: results %d payload %s, result %s", first, n, payload, resultID)
 			}
 			sessionfixture.RequireToolRelationFactsForTest(t, f.admin, "default", f.sessionID)
-			if first == "recovery" {
-				// The stale outcome above came from the retired binding. A
-				// replacement Runtime that settles the same Tool Use is stale
-				// because its result already exists.
-				replacement := declareReplacementScope(t, f.bridge.Client, f.runner.Client, scope)
-				late, err := f.bridge.SettleToolResult(f.ctx, sessionfixture.BridgeToolSettlementRequestForTest(replacement, sessionfixture.BridgeCompletedToolSettlementForTest(toolID, "late-replacement")))
-				if err != nil || late.GetStale() == nil {
-					t.Fatalf("replacement settlement after Pod-loss result = %v/%v; want typed stale", late, err)
-				}
-				if f.count(t, `SELECT count(*) FROM session_events WHERE session_id=$1 AND tool_use_event_id=$2`, f.sessionID, toolID) != 1 {
-					t.Fatal("replacement settlement added a second result")
-				}
-			}
 			if parts := f.count(t, `SELECT count(*) FROM session_message_parts WHERE session_id=$1 AND part_kind='tool_result' AND model_tool_call_id='call_race_delivery'`, f.sessionID); parts != 1 {
 				t.Fatalf("after %s first: stored result parts = %d; want exactly one", first, parts)
 			}

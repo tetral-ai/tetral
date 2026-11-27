@@ -95,6 +95,7 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 			}
 			separatedActiveFence(t, f, scope)
 			requestID := "mreq_race"
+			seedBridgeAPIOpenDurableTurn(t, f.admin, scope, "evt_race_run_"+thread)
 			seedBridgeAPIRequestStart(t, f.bridge, scope, "rwrite_race_start", requestID, runtimecontrol.RequestKindAgentProviderRequest, 0)
 			toolID := separatedDeclareTool(t, f, scope, requestID, "call_race", "allow")
 			separatedRouteFacts(t, f, scope, toolID, "before_race")
@@ -105,6 +106,7 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 			sessionfixture.SeedBridgeAPIChildThread(t, f.admin, "default", f.sessionID, f.threadID, "thr_preserved_sibling")
 			sibling := proto.Clone(scope).(*bridgev1.RuntimeScope)
 			sibling.SessionThreadId = "thr_preserved_sibling"
+			seedBridgeAPIOpenDurableTurn(t, f.admin, sibling, "evt_sibling_run_"+thread)
 			seedBridgeAPIRequestStart(t, f.bridge, sibling, "rwrite_sibling_start", "mreq_sibling", runtimecontrol.RequestKindAgentProviderRequest, 0)
 			acceptedID := separatedDeclareTool(t, f, sibling, "mreq_sibling", "call_accepted", "allow")
 			approvalID := separatedDeclareTool(t, f, sibling, "mreq_sibling", "call_approval", "ask")
@@ -224,8 +226,17 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 			if f.count(t, `SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, f.sessionID) != 1 || f.count(t, `SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1 AND binding_id=$2 AND binding_generation=$3 AND agent_runtime_pod_uid=$4`, f.sessionID, replacement.Binding.BindingId, replacement.Binding.BindingGeneration, replacement.Binding.TargetPodUid) != 1 {
 				t.Fatal("current binding does not match actual replacement receipt identity")
 			}
-			if bytes, _ := protojson.Marshal(f.cold(t, replacement)); !strings.Contains(string(bytes), toolID) || !strings.Contains(string(bytes), "runtime_pod_lost") {
-				t.Fatal("replacement cold context lost original pair or loss boundary")
+			loaded := f.cold(t, replacement)
+			pair := ""
+			for _, entry := range loaded.GetEntries() {
+				for _, part := range entry.GetPartsJson() {
+					if strings.Contains(part, `"modelToolCallId":"call_race"`) {
+						pair += sessionfixture.JSONPathString(t, part, "type") + ","
+					}
+				}
+			}
+			if pair != "tool_call,tool_result," || loaded.GetLatestEndedRequest().GetModelRequestId() != requestID || loaded.GetLatestEndedRequest().GetErrorKind() != "runtime_pod_lost" {
+				t.Fatalf("replacement cold context: pair %q, latest ended %v; want the call's pair and the loss", pair, loaded.GetLatestEndedRequest())
 			}
 			late, lateErr := f.bridge.SettleToolResult(f.ctx, sessionfixture.BridgeToolSettlementRequestForTest(scope, sessionfixture.BridgeCompletedToolSettlementForTest(toolID, "late-forbidden")))
 			if lateErr != nil || late.GetStale() == nil {

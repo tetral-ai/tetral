@@ -137,8 +137,8 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsInterAgentMessageExactlyOnc
 	}
 	if receivedVisibility != "public" || !receivedSessionVisible ||
 		sessionfixture.JSONPathString(t, receivedPayloadJSON, "source_thread_id") != "thr_bridge_inter_agent_parent" ||
-		sessionfixture.JSONPathString(t, receivedPayloadJSON, "source_tool_use_event_id") != sourceToolUseEventID {
-		t.Fatalf("received event = visibility %s sessionVisible %v payload %s; want public parent attribution", receivedVisibility, receivedSessionVisible, receivedPayloadJSON)
+		strings.Contains(receivedPayloadJSON, "source_tool_use_event_id") {
+		t.Fatalf("received event = visibility %s sessionVisible %v payload %s; want public parent attribution and no internal field", receivedVisibility, receivedSessionVisible, receivedPayloadJSON)
 	}
 	if !strings.Contains(receivedPayloadJSON, `"source_task_name":null`) {
 		t.Fatalf("received event payload = %s; want null callable name for primary source", receivedPayloadJSON)
