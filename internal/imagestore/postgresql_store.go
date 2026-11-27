@@ -15,16 +15,8 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// uploadCheckDelay is how long after an upload its entry keeps the bytes
-// for a Store that has not committed.
 const uploadCheckDelay = time.Hour
 
-// Upload puts data, of mediaType, in the blob store of ws before the caller's
-// transaction. Its own transaction, under the advisory lock of the content,
-// records an upload entry that keeps the bytes until uploadCheckDelay after
-// the database clock, and commits; it then puts the bytes at their blob key,
-// an existing object counting as stored. A failed put leaves the entry to
-// the collection.
 func Upload(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, ws workspace.ID, mediaType string, data []byte) (Uploaded, error) {
 	if !mediaTypes[mediaType] {
 		return Uploaded{}, fmt.Errorf("imagestore: unsupported media type %q", mediaType)
@@ -49,10 +41,6 @@ func Upload(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore,
 	return upload, nil
 }
 
-// Store records upload as an attachment of thread threadID of sessionID in
-// tx, the caller's transaction, and returns its reference: it inserts the row
-// and deletes the upload's entry, so the row takes over keeping the bytes
-// when tx commits. It takes no content lock.
 func Store(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, upload Uploaded, sessionID, threadID string) (Reference, error) {
 	reference := Reference{AttachmentID: id.New("att_"), MediaType: upload.MediaType, SizeBytes: upload.SizeBytes}
 	if _, err := tx.Exec(ctx, `INSERT INTO session_attachments (workspace_id,attachment_id,session_id,session_thread_id,media_type,size_bytes,content_sha256)
@@ -65,9 +53,6 @@ func Store(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, upload Upload
 	return reference, nil
 }
 
-// Resolve reads, in tx, attachmentID of sessionID while it is live, and its
-// bytes. found is false for an unknown ID, another Session's attachment and
-// an expired one alike.
 func Resolve(ctx context.Context, tx *dbconnect.Tx, blobs blob.BlobStore, ws workspace.ID, sessionID, attachmentID string, lifetime time.Duration) (attachment Attachment, found bool, err error) {
 	var hash string
 	err = tx.QueryRow(ctx, `SELECT media_type, content_sha256 FROM session_attachments
@@ -82,7 +67,15 @@ func Resolve(ctx context.Context, tx *dbconnect.Tx, blobs blob.BlobStore, ws wor
 	reader, err := blobs.Get(ctx, blobKey(string(ws), hash))
 	var notFound *blob.NotFoundError
 	if errors.As(err, &notFound) {
-		// The row expired after the read and its bytes were collected.
+		var live bool
+		if liveErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_attachments
+			WHERE workspace_id=$1 AND attachment_id=$2 AND session_id=$3 AND created_at + make_interval(secs => $4) > clock_timestamp())`,
+			string(ws), attachmentID, sessionID, lifetime.Seconds()).Scan(&live); liveErr != nil {
+			return Attachment{}, false, liveErr
+		}
+		if live {
+			return Attachment{}, false, fmt.Errorf("imagestore: the content of live attachment %s is missing: %w", attachmentID, err)
+		}
 		return Attachment{}, false, nil
 	}
 	if err != nil {
@@ -95,21 +88,11 @@ func Resolve(ctx context.Context, tx *dbconnect.Tx, blobs blob.BlobStore, ws wor
 	return attachment, true, nil
 }
 
-// CollectResult counts what one collection pass deleted: rows, and contents
-// or upload entries it could not release.
 type CollectResult struct {
 	Deleted, Failed int
-	// FirstFailure is the error of the first item counted in Failed.
-	FirstFailure error
+	FirstFailure    error
 }
 
-// CollectExpired deletes at most limit rows past lifetime, across
-// Workspaces, and the blob of each of their contents that no row or upload
-// entry of its Workspace names any more. Each content's expired rows and its
-// blob go in one transaction of its Workspace under the content's lock, so a
-// pass that stops midway leaves every unreleased blob still named. It then
-// releases at most limit upload entries past check_after, oldest first, the
-// same way.
 func CollectExpired(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, lifetime time.Duration, limit int) (CollectResult, error) {
 	type content struct{ workspaceID, hash string }
 	expired := map[content][]string{}
@@ -176,11 +159,6 @@ func CollectExpired(ctx context.Context, client *dbconnect.Client, blobs blob.Bl
 	return result, err
 }
 
-// releaseDueUploads releases at most limit upload entries past check_after,
-// across Workspaces, oldest first, each in a transaction of its Workspace
-// under its content's lock that deletes the entry and the blob no row or
-// other entry names. It returns how many it could not release and the first
-// of their errors.
 func releaseDueUploads(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, limit int) (int, error, error) {
 	type due struct{ workspaceID, uploadID, hash string }
 	var dues []due
@@ -231,10 +209,6 @@ func releaseDueUploads(ctx context.Context, client *dbconnect.Client, blobs blob
 	return failed, firstFailure, nil
 }
 
-// DeleteSession deletes every row of sessionID and the blob of each of its
-// contents that no other row or upload entry of ws names, one content per
-// transaction under
-// its lock, so a deletion that stops midway leaves the rest for its retry.
 func DeleteSession(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, ws workspace.ID, sessionID string) error {
 	var hashes []string
 	err := client.WithWorkspaceReadOnlyTx(ctx, string(ws), "imagestore.session_contents", func(tx *dbconnect.Tx) error {
@@ -271,17 +245,11 @@ func DeleteSession(ctx context.Context, client *dbconnect.Client, blobs blob.Blo
 	return nil
 }
 
-// lockContent takes the advisory lock of contentSHA256 in workspaceID for the
-// rest of tx.
 func lockContent(ctx context.Context, tx *dbconnect.Tx, workspaceID, contentSHA256 string) error {
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1, $2)", contentLockCategory, contentLockResource(workspaceID, contentSHA256))
 	return err
 }
 
-// releaseBlob deletes the blob of contentSHA256 when no row and no upload
-// entry of workspaceID names it; the caller holds the content's lock. One
-// statement reads both, so a Store committing meanwhile is seen either
-// before, through its entry, or after, through its row.
 func releaseBlob(ctx context.Context, tx *dbconnect.Tx, blobs blob.BlobStore, workspaceID, contentSHA256 string) error {
 	var named bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_attachments WHERE workspace_id=$1 AND content_sha256=$2)

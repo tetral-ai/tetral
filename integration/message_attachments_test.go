@@ -484,6 +484,66 @@ func TestTheFirstAnswerOfAnAttachmentPostReadsNoObjectBack(t *testing.T) {
 	e.assertListed(t, "the acknowledged message once the store is reachable", live)
 }
 
+func TestALiveAttachmentWhoseBytesCannotBeReadIsAReadFailureAndNeverExpired(t *testing.T) {
+	for _, failure := range []string{"the store is unreachable", "the object is missing while its row is live"} {
+		t.Run(failure, func(t *testing.T) {
+			e := startAttachmentEdge(t, nil)
+			picture := pngFile(t, 100, 100, 0)
+			key := ""
+			e.d.open(t, "viewer", e.session, nil, "")
+			if failure == "the store is unreachable" {
+				e.objects.unreachable.Store(true)
+			} else {
+				e.objects.SetPutHook(func(_ context.Context, missing string) error {
+					key = missing
+					return &blob.DuplicateKeyError{Key: missing}
+				})
+			}
+			e.d.request(t, http.MethodPost, e.eventsPath(), e.message(textBlock("look"), imageBlock("image/png", picture)))
+
+			deadline := time.Now().Add(30 * time.Second)
+			snapshot := e.d.snapshot(t, "viewer")
+			for ; !snapshot.Ended; snapshot = e.d.snapshot(t, "viewer") {
+				if time.Now().After(deadline) {
+					t.Fatalf("the stream carried %v and did not end", snapshot.Events)
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+			for _, event := range snapshot.Events {
+				if encoded, _ := json.Marshal(event); publicEventType(event) == "user.message" || strings.Contains(string(encoded), "expired") {
+					t.Fatalf("the stream carried %s; want it to end before the unreadable message", encoded)
+				}
+			}
+			page := e.eventsPath() + "&limit=20"
+			for pages := 0; ; pages++ {
+				status, body := e.d.raw(t, http.MethodGet, page, nil, nil)
+				if strings.Contains(string(body), "expired") || strings.Contains(string(body), `"type":"user.message"`) {
+					t.Fatalf("list page %d = %d %s; want no expiry note and no unreadable message", pages, status, body)
+				}
+				if status != http.StatusOK {
+					break
+				}
+				var listed publicProjectionPage
+				if err := json.Unmarshal(body, &listed); err != nil || listed.Next == nil || pages == 20 {
+					t.Fatalf("list page %d = %d %s; want the pages to end at a read failure", pages, status, body)
+				}
+				page = e.eventsPath() + "&limit=20&page=" + url.QueryEscape(*listed.Next)
+			}
+
+			if failure == "the store is unreachable" {
+				e.objects.unreachable.Store(false)
+			} else {
+				e.objects.SetPutHook(nil)
+				if err := e.objects.Put(context.Background(), key, bytes.NewReader(picture), int64(len(picture))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.assertListed(t, "the message once its bytes are readable again", []any{textBlock("look"),
+				map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(picture)}}})
+		})
+	}
+}
+
 func (e attachmentEdge) assertListed(t *testing.T, label string, want []any) {
 	t.Helper()
 	var content any
