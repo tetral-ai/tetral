@@ -252,7 +252,7 @@ func TestAStoredMessageHoldsAttachmentReferencesAndNoBytes(t *testing.T) {
 		MediaType string
 		Size      int64
 	}
-	stored := map[string]reference{}
+	var listed []reference
 	rows, err := e.admin.QueryContext(context.Background(), `SELECT attachment_id, media_type, size_bytes FROM session_attachments WHERE session_id=$1`, e.session)
 	if err != nil {
 		t.Fatal(err)
@@ -263,18 +263,29 @@ func TestAStoredMessageHoldsAttachmentReferencesAndNoBytes(t *testing.T) {
 		if err := rows.Scan(&row.ID, &row.MediaType, &row.Size); err != nil {
 			t.Fatal(err)
 		}
-		stored[row.MediaType] = row
+		listed = append(listed, row)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
+	}
+	stored := map[string]reference{}
+	for _, row := range listed {
+		stored[row.MediaType] = row
 	}
 	want := []reference{
 		{MediaType: "image/png", Size: int64(len(picture))},
 		{MediaType: "application/pdf", Size: int64(len(document))},
 		{MediaType: "text/plain", Size: int64(len(text))},
 	}
-	if len(stored) != len(want) {
-		t.Fatalf("attachment rows = %v; want one of each of %v", stored, want)
+	if len(listed) != len(want) || len(stored) != len(want) {
+		t.Fatalf("attachment rows = %v; want one of each of %v", listed, want)
+	}
+	if blobs := e.objects.Len(); blobs != len(want) {
+		t.Fatalf("the object store holds %d objects; want one for each attachment, %d", blobs, len(want))
+	}
+	var messages int
+	if err := e.admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_events WHERE session_id=$1 AND type='user.message'`, e.session).Scan(&messages); err != nil || messages != 1 {
+		t.Fatalf("the two keyed postings stored %d messages, %v; want one", messages, err)
 	}
 	expected := make([]any, 0, len(want))
 	for _, item := range want {
