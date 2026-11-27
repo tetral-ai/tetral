@@ -63,7 +63,7 @@ func newRowsSessionIn(t *testing.T, admin *sql.DB, workloads *storagetest.Worklo
 func newRowsSessionOn(t *testing.T, admin *sql.DB, workloads *storagetest.WorkloadDB, podUID string) *rowsSession {
 	t.Helper()
 	s := &rowsSession{t: t, ctx: context.Background(), admin: admin, workloads: workloads}
-	s.sessions, s.sessionID, s.mainID = createRowsSession(t, s.ctx, admin, dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "api", nil)))
+	s.sessions, s.sessionID, s.mainID = createRowsSession(s.ctx, t, admin, dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "api", nil)))
 	s.store = agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(workloads.DB))
 	s.store.RuntimeBindingTokenHMACKey = []byte("stored-rows-integration-signing-key")
 	s.bridge = agentruntimebridge.NewBridgeAPIServer(s.store)
@@ -75,7 +75,7 @@ func newRowsSessionOn(t *testing.T, admin *sql.DB, workloads *storagetest.Worklo
 	return s
 }
 
-func createRowsSession(t *testing.T, ctx context.Context, admin *sql.DB, client *dbconnect.Client) (sessions *session.Service, sessionID, mainID string) {
+func createRowsSession(ctx context.Context, t *testing.T, admin *sql.DB, client *dbconnect.Client) (sessions *session.Service, sessionID, mainID string) {
 	t.Helper()
 	if _, err := workspace.NewSeeder(admin).Seed(ctx, workspace.DefaultID, "default"); err != nil {
 		t.Fatal(err)

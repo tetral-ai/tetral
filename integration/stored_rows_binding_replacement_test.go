@@ -40,7 +40,7 @@ func TestADeliveryAfterAPodLossRepairsTheLostBindingBeforeItBindsAnotherPod(t *t
 	s.runner.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{
 		Snapshot: func() kubernetes.BindingVisibilitySnapshot {
 			return kubernetes.NewBindingVisibilitySnapshotStateWithCandidatesForTest(true,
-				kubernetes.BoundRuntimePod{Namespace: lost.Namespace, PodName: lost.PodName, PodUID: lost.PodUID, PodIP: lost.PodIP},
+				kubernetes.BoundRuntimePod(lost),
 				kubernetes.BindingVisibilityDeleted, []kubernetes.BindingCandidate{rowsPod(newPod)})
 		},
 		GetPod:     fixtureConfirmedMissingRuntimePod,
