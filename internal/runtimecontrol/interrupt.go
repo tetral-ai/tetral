@@ -168,37 +168,17 @@ func sortActiveInterruptCustody(active []activeInterruptCustody) {
 	})
 }
 
-func activeThreadInterruptDeliveryBarrierTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	workspaceID string,
-	sessionID string,
-	sessionThreadID string,
-) (bool, error) {
-	active, err := lockActiveInterruptCustodyTx(ctx, tx, workspaceID, sessionID, sessionThreadID)
+func RequireModelRequestStartAllowedTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
+	active, err := lockActiveInterruptCustodyTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId())
 	if err != nil {
-		return false, err
-	}
-	for _, custody := range active {
-		switch custody.inboxStatus {
-		case "queued", "delivering", "accepted":
-		case "committed":
-			return true, nil
-		case "cancelled", "dead_lettered":
-			return false, status.Error(codes.FailedPrecondition, "active interrupt Queue custody conflicts with terminal Inbox custody")
-		default:
-			return false, status.Errorf(codes.FailedPrecondition, "interrupt Inbox has invalid custody status %q", custody.inboxStatus)
-		}
-	}
-	return false, nil
-}
-
-func RequireThreadInputDeliveryAllowedTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
-	active, err := activeThreadInterruptDeliveryBarrierTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId())
-	if err != nil || !active {
 		return err
 	}
-	return ThreadInterruptBarrierStaleError(status.Error(codes.FailedPrecondition, "thread interrupt delivery barrier is active"))
+	for _, custody := range active {
+		if custody.inboxStatus == "delivering" || custody.inboxStatus == "accepted" {
+			return status.Error(codes.FailedPrecondition, "a model request cannot start while the thread's interrupt is delivered and not committed")
+		}
+	}
+	return nil
 }
 
 type interruptCloseoutContextKey struct{}

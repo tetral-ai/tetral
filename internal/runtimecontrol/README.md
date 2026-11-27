@@ -227,11 +227,10 @@ mailbox row before a Queue row. An empty thread list means every thread of the
 Session. A thread with more than one active interrupt has as its barrier
 the one first in `accept_order`.
 
-An interrupt bars the delivery of other inputs to its thread while its mailbox
-row is `queued`, `delivering` or `accepted`, and after its commit while its
-Queue job is still pending, so a command planned earlier cannot start a run
-before Job Runner acknowledges the interrupt. A `cancelled` or `dead_lettered`
-mailbox row under an active Queue job is refused as a conflict.
+An interrupt bars the commit of other inputs of its thread while its mailbox
+row is `queued`, `delivering` or `accepted`, and its barrier ends at its
+commit. A `cancelled` or `dead_lettered` mailbox row under an active Queue job
+is refused as a conflict.
 
 The interrupt's commit cancels the thread's `accepted` messages, rejections
 and tool confirmations that sit below the interrupt in `accept_order` and that
@@ -246,19 +245,28 @@ termination, and Bridge's child, reviewer and machine-call writes (a spawn, a
 mail, a close, a resume, a reviewer's input and a machine call's admission) are
 committed while an interrupt of the thread or of their target is accepted and
 not committed, since the Runtime that holds the thread asks for that commit
-itself. `LockThreadMutationTx` reads the barrier, and the commit of inputs and
+itself. The start of a model request is the exception:
+`RequireModelRequestStartAllowedTx` refuses it with `FailedPrecondition` while
+an interrupt of the thread is sent to the Runtime (`delivering` or `accepted`)
+and not committed, and a `queued` interrupt refuses no start
+(`TestWritesThatNoRunMayMakeAreRefusedAndNotAnsweredStale`, `services/bridge`).
+`LockThreadMutationTx` reads the barrier, and the commit of inputs and
 of a task notification's result answers it `barrier_stale`. An interrupt's
 closeout passes the barrier inside one transaction by its context authority,
 minted only by `ValidateInterruptLeaseRefTx` or the exhaustion of the final
 lease.
 
-After the interrupt's commit, `RequireThreadInputDeliveryAllowedTx` holds the
-delivery barrier until Job Runner acknowledges the interrupt's Queue job: the
-commit of an input other than the interrupt answers `barrier_stale`, and Bridge
-refuses the start of a model request on the thread. The Queue leases no later
-job of the Session's partition while the interrupt's job is pending, and leases
-the next one after the acknowledgment, so only an input delivered before the
-interrupt's commit can meet this window.
+After the interrupt's commit, the commit of another input of the thread and
+the start of a model request are no longer refused. An input that the
+interrupt's commit cancelled stays `cancelled`, and its commit is refused as
+not deliverable
+(`TestAnInputThatAnInterruptsCommitCancelledStaysCancelledAndTheNextInputIsCommittedOnce`,
+`integration`). The Queue leases no later job of the thread while the
+interrupt's job is pending, so an input after the interrupt in the mailbox is
+delivered after Job Runner acknowledges that job and is committed once; one
+that the Runtime holds before that acknowledgment is committed once as well
+(`TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndCommitsAFollowerSetDeliveringBySQLOnce`,
+`integration`), and its later job is acknowledged with no delivery.
 
 ## Idle cleanup (`idle_cleanup.go`)
 

@@ -103,8 +103,6 @@ func (s *PostgreSQLBridgeAPIStore) CommitInputs(ctx context.Context, request *br
 			mutationCtx = runtimecontrol.WithInterruptCloseout(ctx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), key)
 		} else if request.GetInterruptLeaseRef() != nil {
 			return status.Error(codes.InvalidArgument, "interrupt lease authority is not valid for ordinary input")
-		} else if err := runtimecontrol.RequireThreadInputDeliveryAllowedTx(ctx, tx, request.GetScope()); err != nil {
-			return err
 		}
 		threadScope, err := runtimecontrol.LockThreadMutationTx(mutationCtx, tx, request.GetScope())
 		if err != nil {

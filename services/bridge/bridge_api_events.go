@@ -176,9 +176,7 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 			return err
 		}
 		if requestStart != nil {
-			if err := runtimecontrol.RequireThreadInputDeliveryAllowedTx(ctx, tx, request.GetScope()); runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
-				return status.Error(codes.FailedPrecondition, "a model request cannot start after the thread's interrupt is committed")
-			} else if err != nil {
+			if err := runtimecontrol.RequireModelRequestStartAllowedTx(ctx, tx, request.GetScope()); err != nil {
 				return err
 			}
 		}

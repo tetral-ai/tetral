@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
@@ -258,7 +260,7 @@ func TestPostgreSQLRuntimeDeliveryStoreBuildsTaskNotificationFromBackgroundTask(
 	}
 }
 
-func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndFollowerDelivery(t *testing.T) {
+func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndCommitsAFollowerSetDeliveringBySQLOnce(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
 		sessionID        = "sesn_bridge_interrupt_replay_fence"
@@ -391,19 +393,26 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndFollowerDeliv
 	if err != nil || committed.GetCommitted() == nil {
 		t.Fatalf("commit late closeout before retry = %#v/%v", committed, err)
 	}
+	followerMessages := func() int {
+		t.Helper()
+		var count int
+		if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_messages
+			WHERE workspace_id='default' AND session_id=$1 AND input_key LIKE $2 || ':%'`, sessionID, messageJob.RuntimeInputID).Scan(&count); err != nil {
+			t.Fatalf("count follower Messages: %v", err)
+		}
+		return count
+	}
 	preAckFollower, err := apiStore.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
 		Scope: sender.scope, RuntimeInputId: messageJob.RuntimeInputID,
 	})
-	if err != nil || preAckFollower.GetBarrierStale() == nil {
-		t.Fatalf("pre-ACK follower CommitInputs = %#v/%v; want delivery-barrier stale", preAckFollower, err)
+	if err != nil || preAckFollower.GetCommitted() == nil || followerMessages() != 1 {
+		t.Fatalf("pre-ACK follower CommitInputs = %#v/%v with %d Messages; want committed with one", preAckFollower, err, followerMessages())
 	}
-	var preACKMessages int
-	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_messages
-		WHERE workspace_id='default' AND session_id=$1`, sessionID).Scan(&preACKMessages); err != nil {
-		t.Fatalf("count pre-ACK follower Messages: %v", err)
-	}
-	if preACKMessages != 0 {
-		t.Fatalf("pre-ACK follower Messages = %d; want 0", preACKMessages)
+	repeatedFollower, err := apiStore.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
+		Scope: sender.scope, RuntimeInputId: messageJob.RuntimeInputID,
+	})
+	if err != nil || !proto.Equal(repeatedFollower, preAckFollower) || followerMessages() != 1 {
+		t.Fatalf("repeated pre-ACK follower CommitInputs = %#v/%v with %d Messages; want the stored answer and one", repeatedFollower, err, followerMessages())
 	}
 	if _, err := admin.ExecContext(context.Background(), `UPDATE queue_jobs SET leased_until=clock_timestamp()-interval '1 second'
 		WHERE workspace_id='default' AND id=$1`, receiptLease.ID); err != nil {
@@ -443,13 +452,10 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndFollowerDeliv
 	).Scan(&followerQueueStatus, &followerInboxStatus); err != nil {
 		t.Fatalf("read delivered follower: %v", err)
 	}
-	if followerQueueStatus != queue.StatusAcknowledged || followerInboxStatus != "accepted" ||
-		sender.interruptCalls != 1 || len(sender.requests) != 2 {
-		t.Fatalf("follower facts = Queue %s Inbox %s interrupt calls %d total requests %d; want acknowledged/accepted/1/2",
+	if followerQueueStatus != queue.StatusAcknowledged || followerInboxStatus != "committed" || followerMessages() != 1 ||
+		sender.interruptCalls != 1 || len(sender.requests) != 1 {
+		t.Fatalf("follower facts = Queue %s Inbox %s interrupt calls %d total requests %d; want acknowledged/committed/1/1 and one Message",
 			followerQueueStatus, followerInboxStatus, sender.interruptCalls, len(sender.requests))
-	}
-	if _, ok := sender.requests[1].(*agentruntimev1.AcceptInputRequest); !ok {
-		t.Fatalf("second Runtime request = %T; want exact follower AcceptInput", sender.requests[1])
 	}
 }
 

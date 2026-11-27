@@ -111,19 +111,29 @@ func TestWritesThatNoRunMayMakeAreRefusedAndNotAnsweredStale(t *testing.T) {
 		refused(t, "the declaration", response.GetStale() != nil, err)
 	})
 
-	t.Run("a request start after the interrupt's commit", func(t *testing.T) {
+	t.Run("a request start while the thread's interrupt is delivered and not committed", func(t *testing.T) {
 		f := newStateFixture(t)
 		f.openRun("hello")
 		interrupt := f.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserInterrupt})[0]
+		through := int64(1)
+		start := func(requestID string) (*bridgev1.WriteEventResponse, error) {
+			return f.client.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{
+				Scope: f.scope, RuntimeWriteId: f.writeID("start"), ModelRequestId: requestID, EventType: "span.model_request_start",
+				PayloadJson: `{"type":"span.model_request_start"}`, ContextThroughMessageSequence: &through, RequestKind: "agent_provider_request",
+			})
+		}
+		if response, err := start("r-queued"); err != nil || response.GetCommitted() == nil {
+			t.Fatalf("the request start while the interrupt is queued = %v, %v; want committed", response, err)
+		}
+		f.complete("r-queued")
 		f.deliver(interrupt)
+		response, err := start("r-while")
+		refused(t, "the request start", response.GetStale() != nil, err)
 		if response := f.commitInterrupt(interrupt, f.leaseInterrupt(interrupt)); response.GetCommitted() == nil {
 			t.Fatalf("the interrupt's commit = %v", response)
 		}
-		through := int64(1)
-		response, err := f.client.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{
-			Scope: f.scope, RuntimeWriteId: f.writeID("start"), ModelRequestId: "r-after", EventType: "span.model_request_start",
-			PayloadJson: `{"type":"span.model_request_start"}`, ContextThroughMessageSequence: &through, RequestKind: "agent_provider_request",
-		})
-		refused(t, "the request start", response.GetStale() != nil, err)
+		if response, err := start("r-after"); err != nil || response.GetCommitted() == nil {
+			t.Fatalf("the request start after the interrupt's commit = %v, %v; want committed", response, err)
+		}
 	})
 }
