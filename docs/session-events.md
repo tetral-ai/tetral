@@ -18,8 +18,9 @@ stored after that moment, and an earlier event again when its stored state
 changes after it. A model request's finished `agent.message` is sent when the
 request ends, together with the request's end: a request that ends after the
 stream opened has its `agent.message` sent on that stream, even when the
-request started, and the message was stored, before the stream opened. No other
-event from before the opening is sent; the list holds it. Live text previews
+request started, and the message was stored, before the stream opened. Apart
+from an earlier event whose stored state changes and such an `agent.message`,
+no event from before the opening is sent; the list holds it. Live text previews
 (`event_deltas[]=agent.message`, delivered as `event_start` and `event_delta`)
 are sent only for model requests that start after the stream opened, so a
 request that was already running shows no preview on that stream, only its
@@ -33,11 +34,18 @@ To miss nothing, open the stream before you read the list.
 An event can arrive on the stream again when its stored state changes, and it
 can arrive on both the stream and the list. It is the same event every time.
 Keep one copy per event `id` and replace it with the newer one. For example, a
-`user.message` that the agent has not processed yet holds `processed_at: null`;
-when the agent has processed it, the same `id` arrives again with
-`processed_at` set. The first copy a client reads can already hold
-`processed_at`, when the agent processed the message before the client read
-it. The list shows only the latest state of each event.
+`user.message` that Engine has not finished handling holds
+`processed_at: null`; when Engine has finished handling it, the same `id`
+arrives again with `processed_at` set. The first copy a client reads can
+already hold `processed_at`, when Engine finished the message before the client
+read it. The list shows only the latest state of each event.
+
+`processed_at` means that Engine has finished handling the event. It does not
+mean that the agent read the message. Engine also finishes a message the agent
+never takes up, in two cases: an interrupt cancels a message sent before it
+that the agent had not yet taken up, and Engine gives up a message whose
+deliveries to the agent run out. Such a message holds `processed_at` and is
+not part of the agent's history.
 
 ## Images and documents
 
@@ -77,9 +85,10 @@ ID.
    a PNG block (`POST /v1/sessions/{session_id}/events`). The answer holds the
    admitted event with its `id`.
 2. The stream sends that `user.message` with the image. The client shows it.
-   Its `processed_at` is `null` if the agent has not processed it yet.
+   Its `processed_at` is `null` if Engine has not finished handling it yet.
 3. If that copy holds `processed_at: null`, the stream sends the same `id`
-   again with `processed_at` set once the agent has processed the message, and
+   again with `processed_at` set once Engine has finished handling the
+   message, and
    the client replaces its copy. Then the agent's
    events arrive.
 4. The user reloads the page. The client opens a new stream and reads the list
