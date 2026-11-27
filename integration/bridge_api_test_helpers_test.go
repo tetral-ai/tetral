@@ -477,6 +477,20 @@ func seedBridgeAPIUserMessageEvent(t *testing.T, db *sql.DB, workspaceID string,
 	sessionfixture.SeedBridgeAPIStreamChange(t, db, workspaceID, sessionID, threadID, eventID, 1, "public", true)
 }
 
+func seedQueuedBridgeAPIInput(t *testing.T, db *sql.DB, sessionID string, threadID string, runtimeInputID string, inputKind string, eventID string, sequence int64) {
+	t.Helper()
+	if _, err := db.ExecContext(context.Background(),
+		`INSERT INTO session_runtime_inbox (
+			workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
+			event_ids_json, sequence_from, sequence_to, status, created_at, updated_at
+		) VALUES ('default', $1, $2, $3, $4, jsonb_build_array($5::text)::text, $6, $6, 'queued', '2026-01-01T00:31:00Z', '2026-01-01T00:31:00Z')`,
+		sessionID, threadID, runtimeInputID, inputKind, eventID, sequence,
+	); err != nil {
+		t.Fatalf("seed queued runtime input: %v", err)
+	}
+	sessionfixture.FillInboxContentFromEventsForTest(t, db, "default", sessionID, runtimeInputID)
+}
+
 func seedBridgeAPIToolConfirmationEvent(t *testing.T, db *sql.DB, workspaceID string, sessionID string, threadID string, eventID string, sequence int64, toolUseEventID string, decision string) {
 	t.Helper()
 	payload, err := json.Marshal(map[string]string{

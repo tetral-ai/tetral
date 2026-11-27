@@ -460,8 +460,8 @@ Conformance (`integration/runtime_session_cleanup_test.go`):
 `...TreeFenceClassifiesQuiescentAndBusyThreads`,
 `...FinalizesWhenRuntimePodProvenGone`,
 `...KeepsResolvingConfirmationAfterClaim`,
-`...IgnoresPreIdleUnprocessedInputByStreamFence`,
-`...RejectsPostIdleChildInputByStreamFence`.
+`...ClaimsOverAMessageEventWithoutItsMailboxRow`,
+`...RejectsAChildMessageQueuedInItsMailbox`.
 
 ### Metrics export (`metrics.go`, `metrics_exporter.go`)
 

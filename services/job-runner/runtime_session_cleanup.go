@@ -516,7 +516,7 @@ func cleanupHasWaitingInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID
 			  FROM session_runtime_inbox
 			 WHERE workspace_id = $1
 			   AND session_id = $2
-			   AND status IN ('queued', 'delivering', 'accepted')
+			   AND status = 'queued'
 			   AND input_kind IN ('messages', 'interrupt_control', 'tool_confirmation')
 		)`,
 		workspaceID,

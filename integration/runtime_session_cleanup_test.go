@@ -54,6 +54,8 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsNewInputBeforeClaim(
 		"sevt_cleanup_before_claim",
 		sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, "sesn_bridge_cleanup_preclaim", "thr_bridge_cleanup_preclaim"),
 	)
+	seedQueuedBridgeAPIInput(t, admin, "sesn_bridge_cleanup_preclaim", "thr_bridge_cleanup_preclaim", "input_cleanup_before_claim", "messages", "sevt_cleanup_before_claim",
+		sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, "sesn_bridge_cleanup_preclaim", "thr_bridge_cleanup_preclaim")-1)
 
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
@@ -191,7 +193,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionKeepsResolvingConfirmationA
 	}
 }
 
-func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionIgnoresPreIdleUnprocessedInputByStreamFence(t *testing.T) {
+func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionClaimsOverAMessageEventWithoutItsMailboxRow(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_cleanup_preidle", "thr_bridge_cleanup_preidle_main")
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", "sesn_bridge_cleanup_preidle", "thr_bridge_cleanup_preidle_main", "thr_bridge_cleanup_preidle_child")
@@ -238,7 +240,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionIgnoresPreIdleUnprocessedIn
 	}
 }
 
-func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsPostIdleChildInputByStreamFence(t *testing.T) {
+func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsAChildMessageQueuedInItsMailbox(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_cleanup_child_postidle", "thr_bridge_cleanup_child_postidle_main")
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", "sesn_bridge_cleanup_child_postidle", "thr_bridge_cleanup_child_postidle_main", "thr_bridge_cleanup_child_postidle_child")
@@ -264,6 +266,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsPostIdleChildInputBy
 		t.Fatalf("mark cleanup enqueued: %v", err)
 	}
 	seedBridgeAPIUserMessageEvent(t, admin, "default", "sesn_bridge_cleanup_child_postidle", "thr_bridge_cleanup_child_postidle_child", "sevt_cleanup_child_postidle_message", 1)
+	seedQueuedBridgeAPIInput(t, admin, "sesn_bridge_cleanup_child_postidle", "thr_bridge_cleanup_child_postidle_child", "input_cleanup_child_postidle", "messages", "sevt_cleanup_child_postidle_message", 1)
 
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
@@ -420,6 +423,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionTreeFenceClassifiesQuiescen
 			t.Fatalf("mark child requires_action: %v", err)
 		}
 		seedBridgeAPIToolConfirmationEvent(t, admin, "default", sessionID, childID, "sevt_cleanup_tree_confirmation", 1, "sevt_cleanup_tree_wait", "allow")
+		seedQueuedBridgeAPIInput(t, admin, sessionID, childID, "input_cleanup_tree_confirmation", "tool_confirmation", "sevt_cleanup_tree_confirmation", 1)
 		store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 		store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
 		plan, err := store.PrepareRuntimeCommand(context.Background(), cleanupTreeJob(sessionID, cleanupID))
