@@ -5,14 +5,33 @@ import (
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/queue"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
 func (s *rowsSession) commitInterrupt(threadID, inputID string) {
 	s.t.Helper()
-	s.deliver(inputID)
-	lease := interruptLease(s.leaseInput(inputID))
-	response, err := s.bridge.CommitInputs(s.ctx, &bridgev1.CommitInputsRequest{Scope: s.scope(threadID), RuntimeInputId: inputID, InterruptLeaseRef: lease})
+	s.commitDeliveredInterrupt(threadID, inputID, s.deliverInterrupt(inputID))
+}
+
+func (s *rowsSession) deliverInterrupt(inputID string) *queue.Job {
+	s.t.Helper()
+	leased := s.leaseInput(inputID)
+	s.prepareInterrupt(leased)
+	return leased
+}
+
+func (s *rowsSession) prepareInterrupt(leased *queue.Job) {
+	s.t.Helper()
+	plan, err := s.runner.PrepareRuntimeCommand(s.ctx, s.runtimeJob(leased))
+	if err != nil || plan.Interrupt == nil {
+		s.t.Fatalf("Job Runner's delivery of the interrupt's job %s = %+v, %v", leased.ID, plan, err)
+	}
+}
+
+func (s *rowsSession) commitDeliveredInterrupt(threadID, inputID string, leased *queue.Job) {
+	s.t.Helper()
+	response, err := s.bridge.CommitInputs(s.ctx, &bridgev1.CommitInputsRequest{Scope: s.scope(threadID), RuntimeInputId: inputID, InterruptLeaseRef: interruptLease(leased)})
 	if err != nil || response.GetCommitted() == nil {
 		s.t.Fatalf("the interrupt's commit on %s = %v, %v", threadID, response, err)
 	}

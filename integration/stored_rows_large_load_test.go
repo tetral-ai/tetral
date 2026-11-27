@@ -10,8 +10,12 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tetral-ai/tetral/internal/agent"
+	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
+	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -155,7 +159,11 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 		t.Fatalf("the second client's load for the deletion = %v, %v", reload.GetContinuation(), err)
 	}
 	pending := reload.GetContinuation()
-	s.exec(`UPDATE sessions SET lifecycle_state='deleted' WHERE workspace_id='default' AND id=$1`, s.sessionID)
+	apiClient := dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "api", nil))
+	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(apiClient)), nil, session.NewPostgreSQLSessionStore(apiClient), nil)
+	if _, err := sessions.Delete(s.ctx, workspace.DefaultID, s.sessionID); err != nil {
+		t.Fatalf("the API's deletion of the Session: %v", err)
+	}
 	if _, err := s.bridge.ReadInputContent(s.ctx, &bridgev1.ReadInputContentRequest{Scope: second, Continuation: pending}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("the read of the deleted Session: %v; want FailedPrecondition", err)
 	}

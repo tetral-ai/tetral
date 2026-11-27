@@ -70,8 +70,7 @@ func TestAStoredInterruptEndsOnlyTheRunItInterrupted(t *testing.T) {
 	s.openRun(s.mainID, "first")
 	s.start(s.mainID, "mreq_first", 1)
 	interruptID := s.interrupt(s.mainID)
-	s.deliver(interruptID)
-	job := s.leaseInput(interruptID)
+	job := s.deliverInterrupt(interruptID)
 	if committed, err := s.bridge.CommitInputs(s.ctx, commitInterruptRequest(s, interruptID, interruptLease(job))); err != nil || committed.GetCommitted() == nil {
 		t.Fatalf("the interrupt's commit = %v, %v", committed, err)
 	}

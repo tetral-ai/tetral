@@ -68,7 +68,7 @@ func TestAnInterruptAcrossAPodLossCancelsOnlyWhatNoRunTook(t *testing.T) {
 			} else if got := s.mailbox(second); got != "accepted" {
 				t.Fatalf("the second input after the Queue's cancellation = %s; want accepted", got)
 			}
-			s.deliver(interrupt)
+			s.prepareInterrupt(leased)
 
 			loaded := s.load(s.mainID)
 			inputs := map[string]*bridgev1.LoadedInput{}

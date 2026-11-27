@@ -55,7 +55,7 @@ func TestAnInterruptCancelsByTheOrderOfTheMailbox(t *testing.T) {
 		if got := s.inputRows(queued, accepted); got != "[cancelled run=false job=cancelled][accepted run=false job=acknowledged]" {
 			t.Fatalf("the rows after the Queue's cancellation = %s", got)
 		}
-		s.deliver(interrupt)
+		s.prepareInterrupt(leased)
 		committed, err := s.bridge.CommitInputs(s.ctx, commitInterruptRequest(s, interrupt, interruptLease(leased)))
 		if err != nil || committed.GetCommitted() == nil {
 			t.Fatalf("the interrupt's commit = %v, %v", committed, err)
