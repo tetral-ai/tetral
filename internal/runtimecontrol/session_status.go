@@ -50,6 +50,29 @@ func RefreshSessionStatusTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, 
 	return nil
 }
 
+func WriteFurtherSessionIdleTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {
+	var published bool
+	err := tx.QueryRow(ctx, `SELECT srs.status_event_id IS NOT NULL FROM session_runtime_status srs
+		JOIN sessions s ON s.workspace_id=srs.workspace_id AND s.id=srs.session_id
+		WHERE srs.workspace_id=$1 AND srs.session_id=$2 AND srs.status='idle' AND s.status<>'terminated'
+		AND NOT EXISTS (SELECT 1 FROM session_threads thread
+		  WHERE thread.workspace_id=$1 AND thread.session_id=$2 AND thread.status IN ('running','rescheduling'))
+		FOR UPDATE OF srs`, workspaceID, sessionID).Scan(&published)
+	if dbconnect.IsNoRows(err) || (err == nil && !published) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	eventID, err := insertSessionIdleEventTx(ctx, tx, workspaceID, sessionID, now)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE session_runtime_status SET status_event_id=$3,updated_at=$4 WHERE workspace_id=$1 AND session_id=$2`,
+		workspaceID, sessionID, eventID, now)
+	return err
+}
+
 func insertSessionIdleEventTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) (string, error) {
 	stopReason, err := sessionIdleStopReasonTx(ctx, tx, workspaceID, sessionID)
 	if err != nil {

@@ -96,6 +96,9 @@ func CommitInterruptTx(
 		}); err != nil {
 			return InterruptCommit{}, err
 		}
+		if err := WriteFurtherSessionIdleTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now); err != nil {
+			return InterruptCommit{}, err
+		}
 	}
 	if commit.StateBefore == ThreadDeleted {
 		return commit, nil
