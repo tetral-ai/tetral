@@ -284,6 +284,7 @@
         "queue_partition_counters": ["SELECT", "INSERT", "UPDATE"],
         "sessions": ["SELECT"],
         "session_threads": ["SELECT", "UPDATE"],
+        "session_tool_calls": ["SELECT"],
         "session_runtime_bindings": ["SELECT", "UPDATE"],
         "tetral_schema_migrations": ["SELECT"]
       },

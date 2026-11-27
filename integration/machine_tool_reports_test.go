@@ -212,10 +212,10 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 		}
 		sessionfixture.BridgeRequireToolSettlementOutcomeForTest(t, settled, "committed")
 	}
-	closeChild := func(t *testing.T, s, c *toolSession) {
+	commitClose := func(t *testing.T, s, c *toolSession) (control, source string) {
 		t.Helper()
 		f := s.f
-		source := seedBridgeAPIChildLifecycleToolSource(t, f.admin, s.id, s.thread, "evt_close_"+c.thread)
+		source = seedBridgeAPIChildLifecycleToolSource(t, f.admin, s.id, s.thread, "evt_close_"+c.thread)
 		sessionfixture.SeedBridgeAPIDurableToolMessage(t, f.admin, string(f.ws), s.id, s.thread, "mreq_"+source, source, "call_"+source, "close_agent")
 		f.exec(`UPDATE session_model_requests SET state='completed', ended_at=clock_timestamp() WHERE session_id=$1 AND model_request_id=$2`, s.id, "mreq_"+source)
 		admitted, err := f.runtime.Bridge.AdmitChildInterrupt(f.ctx, &bridgev1.AdmitChildInterruptRequest{Scope: s.scope, SourceToolUseEventId: source,
@@ -223,7 +223,7 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 		if err != nil || admitted.GetCommitted().GetControlOperationId() == "" {
 			t.Fatalf("admit the close = %v, %v", admitted, err)
 		}
-		control := admitted.GetCommitted().GetControlOperationId()
+		control = admitted.GetCommitted().GetControlOperationId()
 		queueStore := queue.NewPostgreSQLStore(f.owner)
 		lease := mustLeaseBridgeQueueJob(t, queueStore, "machine-tools-close")
 		job, err := jobrunner.DecodeRuntimeJob(queueJobProto(lease))
@@ -241,6 +241,12 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 		if acked, err := queueStore.Ack(f.ctx, queue.AckRequest{WorkspaceID: f.ws, JobID: lease.ID, LeaseToken: lease.LeaseToken, Now: time.Now().UTC()}); err != nil || !acked {
 			t.Fatalf("ACK the close's interrupt = %t, %v", acked, err)
 		}
+		return control, source
+	}
+	closeChild := func(t *testing.T, s, c *toolSession) {
+		t.Helper()
+		f := s.f
+		control, source := commitClose(t, s, c)
 		if awaited, err := f.runtime.Bridge.AwaitChildInterrupt(f.ctx, &bridgev1.AwaitChildInterruptRequest{Scope: s.scope, ControlOperationId: control}); err != nil || awaited.GetCompleted() == nil {
 			t.Fatalf("await the close = %v, %v", awaited, err)
 		}
@@ -313,6 +319,28 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 		}
 	}
 
+	t.Run("terminal report while the close's interrupt is committed and its call has no result", func(t *testing.T) {
+		f := newMachineTools(t)
+		s := f.session()
+		c, _ := s.child("worker")
+		computerID, stream := s.preparedUserComputer("laptop")
+		use, task := c.admitted(computerID, "sleep 600")
+		instruction, _ := stream.execute()
+		runningReport := execution(stream.connectionID, "report_running", instruction, "running", 1, execEnvelope("running", task, ""))
+		terminal := execution(stream.connectionID, "report_terminal", instruction, "terminal", 2, execEnvelope("success", task, "done"))
+		stream.held(enginetest.CaseRanThenEnded, instruction, runningReport, terminal)
+		stream.acked(runningReport, "report_running")
+		settle(t, c, use, "running in the background")
+		endRequest(t, c, use)
+		_, source := commitClose(t, s, c)
+		if n := f.count(`SELECT count(*) FROM session_tool_calls WHERE tool_use_event_id=$1 AND result_event_id IS NULL`, source); n != 1 {
+			t.Fatalf("%d close calls without a result; want 1", n)
+		}
+		stream.acked(terminal, "report_terminal")
+		if status := f.row(`SELECT status FROM session_background_tasks WHERE task_id=$1`, task)["status"]; status != "completed" {
+			t.Fatalf("background task is %v; want completed", status)
+		}
+	})
 	for _, byReport := range []bool{true, false} {
 		t.Run(map[bool]string{true: "terminal report", false: "connection end"}[byReport], func(t *testing.T) {
 			r := start(t, true, true, byReport)

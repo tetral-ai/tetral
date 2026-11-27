@@ -12,6 +12,8 @@ The mailbox rows are read without a row lock: a control row is inserted only
 under that lock, and a row that stops fencing while the read runs only keeps
 the answer on the side that refuses new work. The read therefore needs no
 `UPDATE` grant on `session_runtime_inbox`, which Computer Hub's role lacks.
+The call rows are read the same way, so each producer's role needs only
+`SELECT` on `session_tool_calls`; Computer Hub's role holds it for this read.
 
 | Function | A Thread is fenced when |
 | --- | --- |
