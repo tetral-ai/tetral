@@ -1,0 +1,437 @@
+package agentruntimebridge
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/metadata"
+
+	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
+	"github.com/tetral-ai/tetral/internal/workspace"
+	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+)
+
+type stateFixture struct {
+	t        *testing.T
+	ctx      context.Context
+	admin    *sql.DB
+	workload *storagetest.WorkloadDB
+	store    *PostgreSQLBridgeAPIStore
+	client   bridgev1.AgentRuntimeBridgeServiceClient
+	scope    *bridgev1.RuntimeScope
+	api      *sessionevent.Service
+	queue    *queue.PostgreSQLQueueStore
+	writes   int
+}
+
+func newStateFixture(t *testing.T) *stateFixture {
+	t.Helper()
+	if strings.TrimSpace(os.Getenv(storagetest.EnvTestDatabaseURL)) == "" {
+		t.Fatal("stored state requires its declared PostgreSQL dependency")
+	}
+	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+	workload := storagetest.OpenWorkloadDB(t, admin, "bridge")
+	sessionID, threadID, bindingID, podUID := id.New("sesn_"), id.New("sthr_"), id.New("bind_"), id.New("pod_")
+	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(workload.DB))
+	store.RuntimeBindingTokenHMACKey = []byte("stored-state-test-signing-key")
+	client, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(store), podUID)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	t.Cleanup(cancel)
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer sandbox-production-runtime-token")
+	return &stateFixture{
+		t: t, ctx: ctx, admin: admin, workload: workload, store: store, client: client,
+		scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID),
+		api:   sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(workload.OpenWorkload(t, "api", nil)))),
+		queue: queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(workload.OpenWorkload(t, "job_runner", nil))),
+	}
+}
+
+func (f *stateFixture) writeID(name string) string {
+	f.writes++
+	return fmt.Sprintf("%s-%d", name, f.writes)
+}
+
+func (f *stateFixture) accept(events ...sessionevent.IncomingEvent) []string {
+	f.t.Helper()
+	appended, err := f.api.AppendClientEvents(context.Background(), workspace.DefaultID, f.scope.SessionId, id.New("idem_"), sessionevent.AppendRequest{Events: events})
+	if err != nil {
+		f.t.Fatalf("the API accepts %d events: %v", len(events), err)
+	}
+	eventIDs := make([]string, 0, len(appended.Data))
+	for _, event := range appended.Data {
+		eventIDs = append(eventIDs, event.ID)
+	}
+	rows, err := f.admin.QueryContext(f.ctx, `SELECT runtime_input_id FROM session_runtime_inbox
+		WHERE workspace_id='default' AND session_id=$1 AND EXISTS (
+		  SELECT 1 FROM jsonb_array_elements_text(event_ids_json::jsonb) e WHERE e = ANY($2::text[]))
+		ORDER BY accept_order`, f.scope.SessionId, eventIDs)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var inputIDs []string
+	for rows.Next() {
+		var inputID string
+		if err := rows.Scan(&inputID); err != nil {
+			f.t.Fatal(err)
+		}
+		inputIDs = append(inputIDs, inputID)
+	}
+	if err := rows.Err(); err != nil || len(inputIDs) == 0 {
+		f.t.Fatalf("mailbox rows of the accepted events = %v, %v", inputIDs, err)
+	}
+	return inputIDs
+}
+
+func userMessage(text string) sessionevent.IncomingEvent {
+	return sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: "text", Text: text}}}
+}
+
+func toolConfirmation(toolUseID string, result string) sessionevent.IncomingEvent {
+	return sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: toolUseID, Result: result}
+}
+
+func (f *stateFixture) message(text string) string {
+	f.t.Helper()
+	return f.accept(userMessage(text))[0]
+}
+
+func (f *stateFixture) deliver(inputIDs ...string) {
+	f.t.Helper()
+	binding := f.scope.GetBinding()
+	if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_runtime_inbox
+		SET status='delivering', binding_id=$3, binding_generation=$4, target_pod_uid=$5
+		WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id = ANY($2::text[]) AND status='queued'`,
+		f.scope.SessionId, inputIDs, binding.GetBindingId(), binding.GetBindingGeneration(), binding.GetTargetPodUid()); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *stateFixture) running(inputIDs ...string) string {
+	f.t.Helper()
+	response, err := f.client.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{
+		Scope: f.scope, RuntimeWriteId: f.writeID("running"), EventType: "session.status_running",
+		PayloadJson: `{"type":"session.status_running"}`, RunInputIds: inputIDs,
+	})
+	if err != nil || response.GetCommitted() == nil {
+		f.t.Fatalf("the running event = %v, %v", response, err)
+	}
+	return response.GetCommitted().GetEventId()
+}
+
+func (f *stateFixture) commit(inputID string) *bridgev1.CommitInputsResponse {
+	f.t.Helper()
+	response, err := f.client.CommitInputs(f.ctx, &bridgev1.CommitInputsRequest{Scope: f.scope, RuntimeInputId: inputID})
+	if err != nil {
+		f.t.Fatalf("commit %s: %v", inputID, err)
+	}
+	return response
+}
+
+func (f *stateFixture) leaseInterrupt(inputID string) *bridgev1.InterruptLeaseRef {
+	f.t.Helper()
+	dedupe := queue.FormatRuntimeInputDedupeKey(workspace.DefaultID, f.scope.SessionId, inputID)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		result, err := f.queue.LeaseJobRunnerJobs(context.Background(), queue.LeaseJobRunnerJobsRequest{LeaseOwner: "stored-state", MaxJobs: 10, LeaseDuration: time.Minute})
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		for _, job := range result.Jobs {
+			if job.DedupeKey == dedupe {
+				return &bridgev1.InterruptLeaseRef{JobId: job.ID, LeaseToken: job.LeaseToken, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey}
+			}
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("no lease of the interrupt's job %s", dedupe)
+		}
+		time.Sleep(result.RetryAfter)
+	}
+}
+
+func (f *stateFixture) interrupt() (string, *bridgev1.InterruptLeaseRef) {
+	f.t.Helper()
+	inputID := f.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserInterrupt})[0]
+	f.deliver(inputID)
+	return inputID, f.leaseInterrupt(inputID)
+}
+
+func (f *stateFixture) commitInterrupt(inputID string, lease *bridgev1.InterruptLeaseRef) *bridgev1.CommitInputsResponse {
+	f.t.Helper()
+	response, err := f.client.CommitInputs(f.ctx, &bridgev1.CommitInputsRequest{Scope: f.scope, RuntimeInputId: inputID, InterruptLeaseRef: lease})
+	if err != nil {
+		f.t.Fatalf("commit the interrupt %s: %v", inputID, err)
+	}
+	return response
+}
+
+func (f *stateFixture) start(requestID string, through int64) string {
+	f.t.Helper()
+	return f.startKind(requestID, runtimecontrol.RequestKindAgentProviderRequest, through)
+}
+
+func (f *stateFixture) startKind(requestID, kind string, through int64) string {
+	f.t.Helper()
+	response, err := f.client.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{
+		Scope: f.scope, RuntimeWriteId: f.writeID("start"), ModelRequestId: requestID, EventType: "span.model_request_start",
+		PayloadJson:                   fmt.Sprintf(`{"type":"span.model_request_start","model_request_id":%q}`, requestID),
+		ContextThroughMessageSequence: &through, RequestKind: kind,
+	})
+	if err != nil || response.GetCommitted() == nil {
+		f.t.Fatalf("start %s = %v, %v", requestID, response, err)
+	}
+	return response.GetCommitted().GetEventId()
+}
+
+func textPart(text string) *bridgev1.RuntimeContextPart {
+	return &bridgev1.RuntimeContextPart{Content: &bridgev1.RuntimeContextPart_Text{Text: &bridgev1.RuntimeContextText{Text: text}}}
+}
+
+func signedReasoningPart(text string) *bridgev1.RuntimeContextPart {
+	return &bridgev1.RuntimeContextPart{Content: &bridgev1.RuntimeContextPart_Reasoning{Reasoning: &bridgev1.RuntimeContextReasoning{
+		Text: text, ProviderMetadataJson: bridgeString(`{"anthropic":{"signature":"sig_` + text + `"}}`),
+	}}}
+}
+
+func (f *stateFixture) text(requestID, text string) int64 {
+	f.t.Helper()
+	return f.parts(requestID, textPart(text))
+}
+
+func (f *stateFixture) parts(requestID string, parts ...*bridgev1.RuntimeContextPart) int64 {
+	f.t.Helper()
+	payload, err := json.Marshal(map[string]any{"type": "agent.message", "content": []map[string]string{{"type": "text", "text": "reply"}}})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	response, err := f.client.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{
+		Scope: f.scope, RuntimeWriteId: f.writeID("message"), ModelRequestId: requestID, EventType: "agent.message",
+		PayloadJson: string(payload), AssistantContextDelta: &bridgev1.RuntimeContextDelta{Parts: parts},
+		PreallocatedEventId: bridgeString(fmt.Sprintf("evt_%032x", f.writes)),
+	})
+	if err != nil || response.GetCommitted() == nil {
+		f.t.Fatalf("reply parts of %s = %v, %v", requestID, response, err)
+	}
+	return response.GetCommitted().GetAssignedMessageSequence()
+}
+
+func (f *stateFixture) declare(requestID string, declaration *bridgev1.RuntimeToolDeclaration) string {
+	f.t.Helper()
+	response, err := f.client.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{
+		Scope: f.scope, RuntimeWriteId: f.writeID("tool"), ModelRequestId: requestID, ToolDeclaration: declaration,
+	})
+	if err != nil || response.GetCommitted() == nil {
+		f.t.Fatalf("declare %s = %v, %v", declaration.GetModelToolCallId(), response, err)
+	}
+	return response.GetCommitted().GetEventId()
+}
+
+func (f *stateFixture) call(requestID, callID, toolName, inputJSON, permission string) string {
+	f.t.Helper()
+	return f.declare(requestID, sessionfixture.BridgeToolDeclarationWithRouteForTest(callID, toolName, inputJSON, permission))
+}
+
+func stateUsage() *bridgev1.RequestUsage {
+	return &bridgev1.RequestUsage{InputTokens: 10, OutputTokens: 4}
+}
+
+func (f *stateFixture) end(request *bridgev1.WriteRequestEndRequest) *bridgev1.WriteRequestEndResponse {
+	f.t.Helper()
+	request.Scope = f.scope
+	if request.RuntimeWriteId == "" {
+		request.RuntimeWriteId = f.writeID("end")
+	}
+	if request.Usage == nil {
+		request.Usage = stateUsage()
+	}
+	response, err := f.client.WriteRequestEnd(f.ctx, request)
+	if err != nil {
+		f.t.Fatalf("end %s = %v", request.GetModelRequestId(), err)
+	}
+	return response
+}
+
+func (f *stateFixture) complete(requestID string) {
+	f.t.Helper()
+	if response := f.end(&bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "stop"}); response.GetCommitted() == nil {
+		f.t.Fatalf("end %s = %v; want committed", requestID, response)
+	}
+}
+
+func (f *stateFixture) fail(requestID, errorKind string, reschedule *bridgev1.RequestEndReschedule, turnError *bridgev1.TurnError) *bridgev1.WriteRequestEndResponse {
+	f.t.Helper()
+	return f.end(&bridgev1.WriteRequestEndRequest{
+		ModelRequestId: requestID, FinishReason: "error", IsError: true, ErrorKind: errorKind,
+		Reschedule: reschedule, TurnError: turnError,
+	})
+}
+
+func (f *stateFixture) result(toolUseEventID, outputJSON string) {
+	f.t.Helper()
+	response, err := f.client.SettleToolResult(f.ctx, &bridgev1.SettleToolResultRequest{Scope: f.scope, Settlement: &bridgev1.RuntimeToolSettlement{
+		ToolUseEventId: toolUseEventID,
+		Outcome:        &bridgev1.RuntimeToolSettlement_Completed{Completed: &bridgev1.RuntimeToolCompleted{OutputJson: outputJSON}},
+	}})
+	if err != nil || response.GetCommitted() == nil {
+		f.t.Fatalf("result of %s = %v, %v", toolUseEventID, response, err)
+	}
+}
+
+func (f *stateFixture) idle(runID, stopReason string, eventIDs ...string) *bridgev1.FinishIdleResponse {
+	f.t.Helper()
+	response, err := f.client.FinishIdle(f.ctx, &bridgev1.FinishIdleRequest{
+		Scope: f.scope, RunId: runID, StopReason: &bridgev1.IdleStopReason{Type: stopReason, EventIds: eventIDs},
+	})
+	if err != nil {
+		f.t.Fatalf("idle of %s = %v", runID, err)
+	}
+	return response
+}
+
+func (f *stateFixture) load() *bridgev1.LoadContextResponse {
+	f.t.Helper()
+	response, err := f.client.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: f.scope})
+	if err != nil {
+		f.t.Fatalf("cold load: %v", err)
+	}
+	return response
+}
+
+func (f *stateFixture) mailbox(inputID string) (status string, runID sql.NullString) {
+	f.t.Helper()
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT status, run_id FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id=$1`, inputID).Scan(&status, &runID); err != nil {
+		f.t.Fatal(err)
+	}
+	return status, runID
+}
+
+func (f *stateFixture) count(query string, args ...any) int {
+	f.t.Helper()
+	var n int
+	if err := f.admin.QueryRowContext(f.ctx, query, append([]any{f.scope.SessionId}, args...)...).Scan(&n); err != nil {
+		f.t.Fatalf("%s: %v", query, err)
+	}
+	return n
+}
+
+func loadedParts(t *testing.T, entry *bridgev1.LoadedEntry) []map[string]any {
+	t.Helper()
+	parts := make([]map[string]any, 0, len(entry.GetPartsJson()))
+	for _, raw := range entry.GetPartsJson() {
+		var part map[string]any
+		if err := json.Unmarshal([]byte(raw), &part); err != nil {
+			t.Fatalf("entry part %s: %v", raw, err)
+		}
+		parts = append(parts, part)
+	}
+	return parts
+}
+
+func partKinds(t *testing.T, entry *bridgev1.LoadedEntry) string {
+	t.Helper()
+	kinds := make([]string, 0)
+	for _, part := range loadedParts(t, entry) {
+		kinds = append(kinds, fmt.Sprint(part["type"]))
+	}
+	return strings.Join(kinds, ",")
+}
+
+func entryKinds(response *bridgev1.LoadContextResponse) string {
+	kinds := make([]string, 0, len(response.GetEntries()))
+	for _, entry := range response.GetEntries() {
+		kind := entry.GetKind()
+		if entry.Source != nil {
+			kind += "/" + entry.GetSource()
+		}
+		kinds = append(kinds, kind)
+	}
+	return strings.Join(kinds, ",")
+}
+
+func requestStates(response *bridgev1.LoadContextResponse) string {
+	states := make([]string, 0)
+	for _, request := range response.GetOpenRequests() {
+		states = append(states, request.GetModelRequestId()+"="+request.GetState())
+	}
+	if ended := response.GetLatestEndedRequest(); ended != nil {
+		states = append(states, "ended:"+ended.GetModelRequestId()+"="+ended.GetState())
+	}
+	return strings.Join(states, ",")
+}
+
+func waitingCalls(response *bridgev1.LoadContextResponse) string {
+	calls := make([]string, 0)
+	for _, call := range response.GetWaitingCalls() {
+		calls = append(calls, call.GetModelToolCallId()+"="+call.GetStatus()+"@"+call.GetModelRequestId())
+	}
+	return strings.Join(calls, ",")
+}
+
+func (f *stateFixture) openRun(text string) (runID, inputID string) {
+	f.t.Helper()
+	inputID = f.message(text)
+	f.deliver(inputID)
+	runID = f.running(inputID)
+	f.commit(inputID)
+	return runID, inputID
+}
+
+func (f *stateFixture) plainEntries() []string {
+	f.t.Helper()
+	rows, err := f.admin.QueryContext(f.ctx, `SELECT m.sequence, m.kind, COALESCE(m.source, ''), COALESCE(m.input_key, ''), COALESCE(m.model_request_id, ''),
+		COALESCE((SELECT string_agg(p.data_json, '|' ORDER BY p.part_index) FROM session_message_parts p
+		  WHERE p.workspace_id = m.workspace_id AND p.message_id = m.message_id), '')
+		FROM session_messages m
+		WHERE m.workspace_id = 'default' AND m.session_id = $1 AND m.session_thread_id = $2
+		  AND m.sequence >= COALESCE((SELECT MAX(c.sequence) FROM session_messages c
+		    WHERE c.workspace_id = m.workspace_id AND c.session_id = m.session_id AND c.session_thread_id = m.session_thread_id AND c.kind = 'compaction'), 0)
+		ORDER BY m.sequence`, f.scope.SessionId, f.scope.SessionThreadId)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var entries []string
+	for rows.Next() {
+		var sequence int64
+		var kind, source, key, request, parts string
+		if err := rows.Scan(&sequence, &kind, &source, &key, &request, &parts); err != nil {
+			f.t.Fatal(err)
+		}
+		entries = append(entries, fmt.Sprintf("%d %s %s %s %s %s", sequence, kind, source, key, request, parts))
+	}
+	if err := rows.Err(); err != nil {
+		f.t.Fatal(err)
+	}
+	return entries
+}
+
+func loadedEntries(loaded *bridgev1.LoadContextResponse) []string {
+	var entries []string
+	for _, entry := range loaded.GetEntries() {
+		entries = append(entries, fmt.Sprintf("%d %s %s %s %s %s", entry.GetSequence(), entry.GetKind(), entry.GetSource(), entry.GetInputKey(), entry.GetModelRequestId(), strings.Join(entry.GetPartsJson(), "|")))
+	}
+	return entries
+}
+
+func (f *stateFixture) requestRow(requestID string) (state string, errorKind sql.NullString, runID sql.NullString) {
+	f.t.Helper()
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT state, error_kind, run_id FROM session_model_requests WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$2`,
+		f.scope.SessionId, requestID).Scan(&state, &errorKind, &runID); err != nil {
+		f.t.Fatal(err)
+	}
+	return state, errorKind, runID
+}
