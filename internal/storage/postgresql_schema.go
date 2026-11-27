@@ -145,8 +145,8 @@ const (
 				AND session_thread_id IS NOT NULL
 				AND model_request_id IS NOT NULL AND model_request_id <> '')
 			OR (type = 'agent.tool_result'
-				AND ((model_tool_call_id IS NOT NULL AND model_tool_call_id <> '' AND tool_use_event_id IS NULL)
-					OR (model_tool_call_id IS NULL AND tool_use_event_id IS NOT NULL AND tool_use_event_id <> ''))
+				AND model_tool_call_id IS NULL
+				AND tool_use_event_id IS NOT NULL AND tool_use_event_id <> ''
 				AND session_thread_id IS NOT NULL
 				AND model_request_id IS NOT NULL AND model_request_id <> '')
 			OR (type = 'agent.mcp_tool_result'
@@ -1011,7 +1011,6 @@ END $$`
 	createPostgreSQLSessionThreadsReviewerTrunkIndex        = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_threads_reviewer_trunk_unique ON session_threads(workspace_id, session_id, parent_thread_id) WHERE role = 'approval_reviewer' AND is_trunk`
 	createPostgreSQLSessionEventsSessionSequenceIndex       = `CREATE INDEX IF NOT EXISTS idx_session_events_session_sequence ON session_events(workspace_id, session_id, sequence)`
 	createPostgreSQLSessionEventsInsertStreamPositionIndex  = `CREATE INDEX IF NOT EXISTS idx_session_events_insert_stream_position ON session_events(workspace_id, session_id, insert_stream_position)`
-	createPostgreSQLSessionEventsPendingClientIndex         = `CREATE INDEX IF NOT EXISTS idx_session_events_pending_client ON session_events(workspace_id, session_id, sequence) WHERE processed_at IS NULL`
 	createPostgreSQLSessionEventsThreadTypeSequenceIndex    = `CREATE INDEX IF NOT EXISTS idx_session_events_thread_type_sequence ON session_events(workspace_id, session_id, session_thread_id, type, sequence)`
 	createPostgreSQLSessionEventsThreadRequestTypeIndex     = `CREATE INDEX IF NOT EXISTS idx_session_events_thread_request_type ON session_events(workspace_id, session_id, session_thread_id, model_request_id, type, sequence) WHERE model_request_id IS NOT NULL`
 	createPostgreSQLSessionEventsThreadRunningIndex         = `CREATE INDEX IF NOT EXISTS idx_session_events_thread_running_sequence ON session_events(workspace_id, session_id, session_thread_id, sequence) WHERE type IN ('session.status_running', 'session.thread_status_running')`
@@ -1166,7 +1165,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_threads_reviewer_trunk_unique", createPostgreSQLSessionThreadsReviewerTrunkIndex},
 		{"index_session_events_session_sequence", createPostgreSQLSessionEventsSessionSequenceIndex},
 		{"index_session_events_insert_stream_position", createPostgreSQLSessionEventsInsertStreamPositionIndex},
-		{"index_session_events_pending_client", createPostgreSQLSessionEventsPendingClientIndex},
 		{"index_session_events_thread_type_sequence", createPostgreSQLSessionEventsThreadTypeSequenceIndex},
 		{"index_session_events_thread_request_type", createPostgreSQLSessionEventsThreadRequestTypeIndex},
 		{"index_session_events_thread_running_sequence", createPostgreSQLSessionEventsThreadRunningIndex},

@@ -538,9 +538,11 @@ func TestSessionEventsSchemaMatchesDraftLedger(t *testing.T) {
 			t.Fatalf("session_events has source-shaped check constraint %q", constraint)
 		}
 	}
-	predicate := readIndexPredicate(t, db, schema, "idx_session_events_pending_client")
-	if predicate == "" || !strings.Contains(predicate, "processed_at IS NULL") || strings.Contains(predicate, "source") {
-		t.Fatalf("pending index predicate = %q; want processed_at IS NULL without source filter", predicate)
+	var pendingIndexes int
+	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM pg_class index_class
+		JOIN pg_namespace namespace ON namespace.oid = index_class.relnamespace
+		WHERE namespace.nspname = $1 AND index_class.relname = 'idx_session_events_pending_client'`, schema).Scan(&pendingIndexes); err != nil || pendingIndexes != 0 {
+		t.Fatalf("idx_session_events_pending_client = %d, %v; want no such index", pendingIndexes, err)
 	}
 	if columns := readIndexColumns(t, db, schema, "idx_session_events_insert_stream_position"); !equalStringSlices(columns, []string{"workspace_id", "session_id", "insert_stream_position"}) {
 		t.Fatalf("idx_session_events_insert_stream_position columns = %v; want workspace/session/insert_stream_position", columns)
