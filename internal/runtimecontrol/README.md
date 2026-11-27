@@ -147,6 +147,7 @@ as idle. A terminated Session's status never changes.
 | `idle` | `running` | `RefreshSessionStatusTx`, writing `session.status_running` |
 | `running` | `idle` | `RefreshSessionStatusTx`, writing `session.status_idle` and arming `cleanup_after` |
 | any | `idle` | `appendRuntimeTerminatedStatusTx` when the main thread terminates the Session |
+| `idle` | `idle` | `WriteFurtherSessionIdleTx`, when an interrupt's commit ends a wait for the client: one further `session.status_idle`, so the latest idle names no call that no longer waits |
 
 `RefreshSessionStatusTx` runs after its caller changed a thread's status, under
 the Session's runtime mutation lock. Its callers are Bridge (`WriteEvent` of a
