@@ -165,7 +165,6 @@
         "TestPostgreSQLRuntimeDeliveryStoreCleanupSessionClaimsOverAMessageEventWithoutItsMailboxRow": 416,
         "TestPostgreSQLRuntimeDeliveryStoreCleanupSessionKeepsResolvingConfirmationAfterClaim": 436,
         "TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSettlement": 582,
-        "TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsNewInputBeforeClaim": 426,
         "TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsAChildMessageQueuedInItsMailbox": 409,
         "TestPostgreSQLRuntimeDeliveryStoreCleanupSessionReschedulesWhenChildStartsBeforeFinalize": 425,
         "TestPostgreSQLRuntimeDeliveryStoreCleanupSessionReschedulesWhileChildRuns": 409,

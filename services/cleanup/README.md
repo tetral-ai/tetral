@@ -461,7 +461,9 @@ Conformance (`integration/runtime_session_cleanup_test.go`):
 `...FinalizesWhenRuntimePodProvenGone`,
 `...KeepsResolvingConfirmationAfterClaim`,
 `...ClaimsOverAMessageEventWithoutItsMailboxRow`,
-`...RejectsAChildMessageQueuedInItsMailbox`.
+`...RejectsAChildMessageQueuedInItsMailbox`;
+`integration/stored_rows_cleanup_test.go`:
+`TestACleanupClaimIsStaleWhileAMessageWaitsInTheMailbox`.
 
 ### Metrics export (`metrics.go`, `metrics_exporter.go`)
 

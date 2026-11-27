@@ -306,12 +306,11 @@ durable, wake-fenced confirmation). A busy result **reschedules at both
 enforcement points** (clearing `cleanup_job_id`, `cleanup_claimed_at`,
 `cleanup_enqueued_at` and pushing `cleanup_after` forward); a bare stale result at
 finalize would strand `cleanup_job_id` set on a past-due row forever. Before
-the claim, a `queued` mailbox row of a message, an interrupt or a tool
-confirmation makes the claim stale (`cleanupHasWaitingInputTx` in
-`runtime_session_cleanup.go`): no Runtime holds that input yet, and it would
-start a run. A `delivering` row does not, since finalize hands it back to Queue
-with its job, and an `accepted` row is the pod's to refuse. The cleanup thread
-is the Session's main thread. The pod-side eviction refusal (`session_busy`
+the claim, a mailbox row of a message, an interrupt or a tool confirmation
+that is `queued`, `delivering` or `accepted` makes the claim stale
+(`cleanupHasWaitingInputTx` in `runtime_session_cleanup.go`): each of them
+still has a run to start, whether its job waits out a retry or the Runtime
+already holds it. The cleanup thread is the Session's main thread. The pod-side eviction refusal (`session_busy`
 while any run slot is active or any thread's accepted-input queue is non-empty)
 remains the final authority.
 
