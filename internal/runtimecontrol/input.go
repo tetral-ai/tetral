@@ -250,16 +250,21 @@ func SettleStaleTaskNotificationInputTx(ctx context.Context, tx *dbconnect.Tx, s
 }
 
 func CommitTaskNotificationInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID string, now time.Time) (bool, error) {
+	runID, err := ThreadRunIDTx(ctx, tx, scope)
+	if err != nil {
+		return false, err
+	}
 	result, err := tx.Exec(ctx,
 		`UPDATE session_runtime_inbox
-		    SET status = 'committed', committed_at = COALESCE(committed_at, $8), updated_at = $8
+		    SET status = 'committed', committed_at = COALESCE(committed_at, $8), updated_at = $8,
+		        run_id = COALESCE(run_id, NULLIF($9, ''))
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
 		    AND runtime_input_id = $4 AND binding_id = $5 AND binding_generation = $6
 		    AND target_pod_uid = $7 AND input_kind = 'task_notification'
 		    AND status IN ('delivering', 'accepted')`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
 		runtimeInputID, scope.GetBinding().GetBindingId(),
-		scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetPodUid(), now,
+		scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetPodUid(), now, runID,
 	)
 	if err != nil {
 		return false, err

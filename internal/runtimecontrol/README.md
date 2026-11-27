@@ -167,7 +167,7 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 | `session_runtime_inbox` | task notification inserted | `TaskNotificationInboxTx` | runtimecontrol |
 | `session_runtime_inbox` | input taken by a run | `OpenThreadRunTx` | Bridge |
 | `session_runtime_inbox` | → `committed` | `CommitInputTx`, `CommitInterruptTx` | Bridge, Job Runner |
-| `session_runtime_inbox` | task notification → `committed` | `CommitTaskNotificationInputTx`, `SettleStaleTaskNotificationInputTx` | Bridge |
+| `session_runtime_inbox` | task notification → `committed`, named by the thread's open run when its entry is written | `CommitTaskNotificationInputTx`, `SettleStaleTaskNotificationInputTx` | Bridge |
 | `session_runtime_inbox` | task notification → `dead_lettered` | `DeadLetterTaskNotificationInputTx` | Bridge |
 | `session_runtime_inbox` | task notification → `parked` and back to `queued` | `ParkTaskNotificationInboxTx`, `RequeueParkedTaskNotificationTx` | Bridge, Job Runner |
 | `session_runtime_inbox` | `accepted` → `cancelled` below an interrupt | `CancelInterruptedAcceptedInputsTx` | runtimecontrol |
