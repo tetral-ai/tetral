@@ -205,6 +205,14 @@ its `committed_at` records that a run consumed it; it does not hold the timer.
 `IdleCleanupDelay` is the one delay that the closeout and delivery schedules
 share.
 
+## Reschedule budgets (`reschedule_budget.go`)
+
+`RescheduleBudgetsFromEnv` reads `TETRAL_PROVIDER_RESCHEDULE_BUDGET` (default
+3) and `TETRAL_COMPACTION_RESCHEDULE_BUDGET` (default 2) for Bridge and Job
+Runner, which read them from the same `bridge-config` entries. A budget is an
+integer from 0 to 10; an empty value takes the default, and any other value is
+a configuration error that stops the service.
+
 ## Inputs that never start a run (`non_starting_input.go`)
 
 `AppendNonStartingInputTx` is the one writer of a new mailbox row of a kind

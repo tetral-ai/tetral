@@ -573,8 +573,10 @@ counts one attempt through `runtimecontrol.CountRetryAttemptTx` against
 `TETRAL_PROVIDER_RESCHEDULE_BUDGET` (default 3), or against
 `TETRAL_COMPACTION_RESCHEDULE_BUDGET` (default 2) for a summary request
 (`runtime_pod_lost.go`). Its Deployment reads both from the `bridge-config`
-entries that Bridge's request end reads, so both count against one number; an
-empty value takes the default, and zero is a valid budget.
+entries that Bridge's request end reads, and both services parse them with
+`runtimecontrol.RescheduleBudgetsFromEnv`, so both count against one number:
+an empty value takes the default, a budget is an integer from 0 to 10, and a
+service refuses to start on any other value.
 
 Every settlement that puts a thread idle or running again (pod-loss repair, a
 failed delivery, recovery activation) ends by calling

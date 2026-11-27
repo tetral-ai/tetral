@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 )
 
 type configTestEnv map[string]string
@@ -36,9 +37,9 @@ func TestBridgeAPIConfigRequiresMCPConnectorRoute(t *testing.T) {
 		value string
 		want  string
 	}{
-		{name: "provider negative", key: EnvProviderRescheduleBudget, value: "-1", want: " must be an integer between 0 and 10"},
-		{name: "provider too large", key: EnvProviderRescheduleBudget, value: "11", want: " must be an integer between 0 and 10"},
-		{name: "compaction malformed", key: EnvCompactionRescheduleBudget, value: "two", want: " must be an integer between 0 and 10"},
+		{name: "provider negative", key: runtimecontrol.EnvProviderRescheduleBudget, value: "-1", want: " must be an integer between 0 and 10"},
+		{name: "provider too large", key: runtimecontrol.EnvProviderRescheduleBudget, value: "11", want: " must be an integer between 0 and 10"},
+		{name: "compaction malformed", key: runtimecontrol.EnvCompactionRescheduleBudget, value: "two", want: " must be an integer between 0 and 10"},
 		{name: "attachment lifetime zero", key: EnvAttachmentLifetimeSeconds, value: "0", want: " must be a positive integer"},
 		{name: "attachment lifetime with a unit", key: EnvAttachmentLifetimeSeconds, value: "1h", want: " must be a positive integer"},
 	} {

@@ -18,23 +18,11 @@ const EnvBridgeAPIGRPCAddress = "TETRAL_BRIDGE_API_GRPC_ADDR"
 
 const EnvRuntimeBindingTokenHMACKey = "TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY" //nolint:gosec // G101: env-var name, not a credential value
 
-const EnvProviderRescheduleBudget = "TETRAL_PROVIDER_RESCHEDULE_BUDGET"
-
-const EnvCompactionRescheduleBudget = "TETRAL_COMPACTION_RESCHEDULE_BUDGET"
-
 const EnvDatabaseURL = "TETRAL_DATABASE_URL"
 
-// EnvAttachmentLifetimeSeconds is how long an image store attachment stays
-// live after it is stored, in whole seconds.
 const EnvAttachmentLifetimeSeconds = "TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS"
 
-// DefaultAttachmentLifetime is the attachment lifetime when
-// EnvAttachmentLifetimeSeconds is unset.
 const DefaultAttachmentLifetime = time.Hour
-
-const defaultProviderRescheduleBudget = int64(3)
-
-const defaultCompactionRescheduleBudget = int64(2)
 
 type Env interface {
 	Getenv(string) string
@@ -53,24 +41,19 @@ func BridgeAPIConfigFromEnv(env Env) (BridgeAPIConfig, error) {
 		return BridgeAPIConfig{}, workload.NewConfigError("environment is required")
 	}
 	cfg := BridgeAPIConfig{
-		ProviderRescheduleBudget:   defaultProviderRescheduleBudget,
-		CompactionRescheduleBudget: defaultCompactionRescheduleBudget,
+		ProviderRescheduleBudget:   runtimecontrol.DefaultProviderRescheduleBudget,
+		CompactionRescheduleBudget: runtimecontrol.DefaultCompactionRescheduleBudget,
 		AttachmentLifetime:         DefaultAttachmentLifetime,
 	}
 	poolConfig, poolErr := dbconnect.PoolConfigFromEnv(env.Getenv)
 	if poolErr != nil {
 		return BridgeAPIConfig{}, workload.NewConfigError("database pool config invalid: " + poolErr.Error())
 	}
-	// The result listener holds one connection for its lifetime; RPCs must
-	// still be able to borrow a connection to read and settle durable results.
 	if poolConfig.MaxOpenConns < 2 {
 		return BridgeAPIConfig{}, workload.NewConfigError(dbconnect.EnvDBMaxOpenConns + " must be at least 2 for the bridge API (one connection is reserved for result notifications)")
 	}
 	var err error
-	if cfg.ProviderRescheduleBudget, err = parseBoundedRescheduleBudget(env.Getenv(EnvProviderRescheduleBudget), EnvProviderRescheduleBudget, defaultProviderRescheduleBudget); err != nil {
-		return BridgeAPIConfig{}, err
-	}
-	if cfg.CompactionRescheduleBudget, err = parseBoundedRescheduleBudget(env.Getenv(EnvCompactionRescheduleBudget), EnvCompactionRescheduleBudget, defaultCompactionRescheduleBudget); err != nil {
+	if cfg.ProviderRescheduleBudget, cfg.CompactionRescheduleBudget, err = runtimecontrol.RescheduleBudgetsFromEnv(env.Getenv); err != nil {
 		return BridgeAPIConfig{}, err
 	}
 	if raw := strings.TrimSpace(env.Getenv(EnvAttachmentLifetimeSeconds)); raw != "" {
@@ -87,18 +70,6 @@ func BridgeAPIConfigFromEnv(env Env) (BridgeAPIConfig, error) {
 		return BridgeAPIConfig{}, err
 	}
 	return cfg, nil
-}
-
-func parseBoundedRescheduleBudget(raw string, key string, fallback int64) (int64, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return fallback, nil
-	}
-	value, err := strconv.ParseInt(trimmed, 10, 64)
-	if err != nil || value < 0 || value > 10 {
-		return 0, workload.NewConfigError(key + " must be an integer between 0 and 10")
-	}
-	return value, nil
 }
 
 func RuntimeBindingTokenHMACKeyFromEnv(env Env) ([]byte, error) {

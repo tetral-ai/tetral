@@ -21,7 +21,7 @@ type runtimeRetryBudgets struct {
 
 func (s *PostgreSQLRuntimeDeliveryStore) retryBudgets() runtimeRetryBudgets {
 	if s == nil {
-		return runtimeRetryBudgets{ProviderReschedule: defaultProviderRescheduleBudget, CompactionReschedule: defaultCompactionRescheduleBudget}
+		return runtimeRetryBudgets{ProviderReschedule: runtimecontrol.DefaultProviderRescheduleBudget, CompactionReschedule: runtimecontrol.DefaultCompactionRescheduleBudget}
 	}
 	return s.RetryBudgets
 }

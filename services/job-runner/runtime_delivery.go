@@ -762,7 +762,7 @@ func NewPostgreSQLRuntimeDeliveryStore(client *dbconnect.Client, runtimeGRPCPort
 		RuntimeGRPCPort: runtimeGRPCPort,
 		TargetResolver:  resolver,
 		Clock:           func() time.Time { return storage.Now() },
-		RetryBudgets:    runtimeRetryBudgets{ProviderReschedule: defaultProviderRescheduleBudget, CompactionReschedule: defaultCompactionRescheduleBudget},
+		RetryBudgets:    runtimeRetryBudgets{ProviderReschedule: runtimecontrol.DefaultProviderRescheduleBudget, CompactionReschedule: runtimecontrol.DefaultCompactionRescheduleBudget},
 	}
 }
 

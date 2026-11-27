@@ -10,6 +10,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
@@ -241,5 +242,39 @@ func TestJobRunnerConfigPinsRuntimePlacementKeys(t *testing.T) {
 		if _, err := JobRunnerConfigFromEnv(env); err == nil {
 			t.Fatalf("invalid placement settings %v accepted", invalid)
 		}
+	}
+}
+
+func TestJobRunnerConfigReadsTheRescheduleBudgetsThatBridgeReads(t *testing.T) {
+	for _, test := range []struct {
+		key, value string
+		want       int64
+		refused    bool
+	}{
+		{key: runtimecontrol.EnvProviderRescheduleBudget, value: "0", want: 0},
+		{key: runtimecontrol.EnvProviderRescheduleBudget, value: "10", want: 10},
+		{key: runtimecontrol.EnvProviderRescheduleBudget, value: "11", refused: true},
+		{key: runtimecontrol.EnvProviderRescheduleBudget, value: "-1", refused: true},
+		{key: runtimecontrol.EnvCompactionRescheduleBudget, value: "10", want: 10},
+		{key: runtimecontrol.EnvCompactionRescheduleBudget, value: "20", refused: true},
+	} {
+		t.Run(test.key+"="+test.value, func(t *testing.T) {
+			env := validJobRunnerConfigEnv()
+			env[test.key] = test.value
+			cfg, err := JobRunnerConfigFromEnv(env)
+			if test.refused {
+				if err == nil || !strings.Contains(err.Error(), test.key+" must be an integer between 0 and 10") {
+					t.Fatalf("JobRunnerConfigFromEnv with %s=%s = %v; want the bound refused", test.key, test.value, err)
+				}
+				return
+			}
+			got := cfg.ProviderRescheduleBudget
+			if test.key == runtimecontrol.EnvCompactionRescheduleBudget {
+				got = cfg.CompactionRescheduleBudget
+			}
+			if err != nil || got != test.want {
+				t.Fatalf("JobRunnerConfigFromEnv with %s=%s = %d, %v; want %d", test.key, test.value, got, err, test.want)
+			}
+		})
 	}
 }

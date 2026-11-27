@@ -104,8 +104,8 @@ func NewPostgreSQLBridgeAPIStore(client *dbconnect.Client) *PostgreSQLBridgeAPIS
 		LifecyclePolicy:            DefaultBridgeLifecyclePolicy(),
 		Clock:                      func() time.Time { return storage.Now() },
 		RuntimeBindingTokenTTL:     defaultRuntimeBindingTokenTTL,
-		ProviderRescheduleBudget:   defaultProviderRescheduleBudget,
-		CompactionRescheduleBudget: defaultCompactionRescheduleBudget,
+		ProviderRescheduleBudget:   runtimecontrol.DefaultProviderRescheduleBudget,
+		CompactionRescheduleBudget: runtimecontrol.DefaultCompactionRescheduleBudget,
 	}
 }
 
@@ -171,14 +171,14 @@ func (s *PostgreSQLBridgeAPIStore) providerRescheduleBudget() int64 {
 	if s != nil && s.ProviderRescheduleBudget >= 0 {
 		return s.ProviderRescheduleBudget
 	}
-	return defaultProviderRescheduleBudget
+	return runtimecontrol.DefaultProviderRescheduleBudget
 }
 
 func (s *PostgreSQLBridgeAPIStore) compactionRescheduleBudget() int64 {
 	if s != nil && s.CompactionRescheduleBudget >= 0 {
 		return s.CompactionRescheduleBudget
 	}
-	return defaultCompactionRescheduleBudget
+	return runtimecontrol.DefaultCompactionRescheduleBudget
 }
 
 type bridgeOperation struct {
