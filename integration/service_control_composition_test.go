@@ -304,7 +304,7 @@ func TestPostgreSQLSeparatedOwnersCustodyReplay(t *testing.T) {
 			t.Fatalf("identical RPC replay=%v/%v original=%s", replayed, err, committedEvent)
 		}
 		divergent := proto.Clone(request).(*bridgev1.WriteEventRequest)
-		divergent.PayloadJson = `{"type":"span.model_request_start","changed":true}`
+		divergent.ContextThroughMessageSequence = sessionfixture.BridgeAPIInt64(1)
 		if _, err := client.WriteEvent(f.ctx, divergent); status.Code(err) != codes.AlreadyExists {
 			t.Fatalf("divergent replay=%v; want conflict", err)
 		}
