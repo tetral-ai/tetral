@@ -145,8 +145,11 @@ handoff, and records its Queue ID; `IDLE` Threads get no job. A Thread is
 or `rescheduling`, or it is idle with `requires_action` and none of the calls
 its stop reason names is `pending` or `resolving`. A Thread that waits for the
 client's answer or for the delivery of an accepted answer is `IDLE`, whether the
-answer allows or denies; the answer's row and its job stay as they are, and
-under the next binding the answer has one effect: the call goes on once and
+answer allows or denies. A `queued` answer's row and its job stay as they are;
+an answer delivered under the released binding that no run took goes back
+to `queued` with one new pending `runtime_input` job beside its
+acknowledged one (`HandBackQuiescedRuntimeInputsTx`). Either way, under the
+next binding the answer has one effect: the call goes on once and
 gets one result, however many deliveries that takes. A release is refused as
 not checkpointed (`checkpointThreadsTx`) while a thread has an open model
 request, a call without a result other than an `ask` call that is `pending` or

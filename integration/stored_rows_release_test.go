@@ -179,12 +179,36 @@ func TestTheReleaseLeavesAClosedChildIdle(t *testing.T) {
 }
 
 func TestTheReleaseKeepsAnAcceptedAnswerOfEitherDecisionForTheNextBinding(t *testing.T) {
-	for _, decision := range []string{"allow", "deny"} {
-		t.Run(decision, func(t *testing.T) {
+	for _, c := range []struct {
+		decision  string
+		delivered bool
+	}{
+		{"allow", false},
+		{"deny", false},
+		{"allow", true},
+		{"deny", true},
+	} {
+		name := c.decision + ", queued"
+		if c.delivered {
+			name = c.decision + ", delivered and not committed"
+		}
+		decision := c.decision
+		t.Run(name, func(t *testing.T) {
 			s := newRowsSession(t)
 			_, call := s.waitForApproval(s.mainID, "read the file")
 			answer := s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: call, Result: decision})[0]
+			lostBinding := s.bindingID
+			want, spent := "[queued run=false job=pending]", ""
+			if c.delivered {
+				if plan := s.acceptByTheRuntime(answer); plan.AttemptedBinding.BindingID != lostBinding {
+					t.Fatalf("the answer was delivered under %s; want the current binding %s", plan.AttemptedBinding.BindingID, lostBinding)
+				}
+				want, spent = "[accepted run=false job=acknowledged]", "acknowledged,"
+			}
 			before := s.inputRows(answer)
+			if before != want {
+				t.Fatalf("the answer before the release = %s; want %s", before, want)
+			}
 			released := s.release()
 			if len(released.GetThreads()) != 1 || released.GetThreads()[0].GetDisposition() != bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE {
 				t.Fatalf("the release's threads = %v; want the main thread idle", released.GetThreads())
@@ -192,8 +216,8 @@ func TestTheReleaseKeepsAnAcceptedAnswerOfEitherDecisionForTheNextBinding(t *tes
 			if got := s.recoveryJobs(s.mainID); len(got) != 0 {
 				t.Fatalf("the recovery jobs = %v; want none", got)
 			}
-			if after := s.inputRows(answer); after != before || before != "[queued run=false job=pending]" {
-				t.Fatalf("the answer across the release = %s, then %s; want it queued with its one pending job, unchanged", before, after)
+			if after := s.inputRows(answer); after != "[queued run=false job="+spent+"pending]" {
+				t.Fatalf("the answer across the release = %s, then %s; want it queued with one pending job", before, after)
 			}
 			s.startNewPod()
 			plan := s.acceptByTheRuntime(answer)
@@ -204,8 +228,8 @@ func TestTheReleaseKeepsAnAcceptedAnswerOfEitherDecisionForTheNextBinding(t *tes
 			if committed := s.commit(s.mainID, answer); committed.GetCommitted() == nil {
 				t.Fatalf("the run's commit of the answer = %v", committed)
 			}
-			if got := s.inputRows(answer); got != "[committed run=true job=acknowledged]" {
-				t.Fatalf("the answer after its delivery = %s; want committed by the run, with its one job acknowledged", got)
+			if got := s.inputRows(answer); got != "[committed run=true job="+spent+"acknowledged]" {
+				t.Fatalf("the answer after its delivery = %s; want committed by the run, with its pending job acknowledged", got)
 			}
 			if n := s.count(`SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND input_key=$2`, answer); n != 1 {
 				t.Fatalf("%d entries of the answer; want one", n)
