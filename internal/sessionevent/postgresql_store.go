@@ -598,31 +598,11 @@ func resolvePendingToolConfirmation(ctx context.Context, tx *dbconnect.Tx, works
 	if decision == string(ToolConfirmationResultDeny) && denyMessage != "" {
 		storedDenyMessage = denyMessage
 	}
-	result, err := tx.Exec(ctx,
-		`UPDATE session_tool_calls
-		    SET status = 'resolving',
-		        decision = $4,
-		        deny_message = $5,
-		        updated_at = $6
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND tool_use_event_id = $3
-		    AND status = 'pending'`,
-		string(workspaceID),
-		sessionID,
-		toolUseEventID,
-		decision,
-		storedDenyMessage,
-		now,
-	)
+	resolved, err := runtimecontrol.ResolvePendingToolConfirmationTx(ctx, tx, string(workspaceID), sessionID, toolUseEventID, decision, storedDenyMessage, now)
 	if err != nil {
 		return "", err
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return "", err
-	}
-	if affected != 1 {
+	if !resolved {
 		return "", &ConflictError{Message: "pending approval is not pending"}
 	}
 	return sessionThreadID, nil
