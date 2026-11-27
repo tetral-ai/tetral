@@ -357,8 +357,10 @@ rows.
   and retains the same barrier and attempt identity. Proven pod loss may
   transfer that identity only while attempts remain. At exhaustion, the exact
   live Queue lease owner replays a receipt or terminalizes the target Thread;
-  only main-Thread exhaustion terminalizes the Session. Neither path sends the
-  interrupt to a replacement Runtime.
+  only main-Thread exhaustion terminalizes the Session. An interrupt that the
+  Runtime committed while its interrupted run still owes its closeout is
+  terminalized the same way, and its mailbox row stays `committed`. Neither path
+  sends the interrupt to a replacement Runtime.
 - **Inputs that never start a run.** A `machine_message` input (a change to one
   of the Session's computers, written by `internal/computer.WriteMachineMessageTx`)
   and a `drive_sync` input (a machine's drive sync report, written by

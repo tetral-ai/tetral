@@ -1861,6 +1861,14 @@ func finalizeInterruptDeliveryTerminalTx(
 		if inboxBindingID.Valid || inboxBindingGeneration.Valid || inboxPodUID.Valid {
 			return RuntimeDeliveryResult{}, runtimecontrol.InvalidRuntimeFinalizationIdentity("queued interrupt Inbox has attempted binding custody")
 		}
+	} else if inboxStatus == "committed" {
+		pendingCloseout, err := committedInterruptCloseoutNeedsRuntimeTx(ctx, tx, job)
+		if err != nil {
+			return RuntimeDeliveryResult{}, err
+		}
+		if !pendingCloseout {
+			return RuntimeDeliveryResult{}, runtimecontrol.InvalidRuntimeFinalizationIdentity("interrupt Inbox custody is not terminalizable")
+		}
 	} else if inboxStatus != "delivering" && inboxStatus != "accepted" {
 		return RuntimeDeliveryResult{}, runtimecontrol.InvalidRuntimeFinalizationIdentity("interrupt Inbox custody is not terminalizable")
 	}
