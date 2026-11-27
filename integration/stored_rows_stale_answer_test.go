@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
@@ -76,6 +77,25 @@ func TestBridgeAnswersStaleOnlyToAPodWithoutTheBindingOrForADeletedSessionAndWri
 			t.Fatalf("the stale answers changed the rows:\n%s\nto\n%s", before, after)
 		}
 	})
+}
+
+func TestTheChildWritesOfARunAreCommittedWhileItsThreadsInterruptWaitsForItsCommit(t *testing.T) {
+	s := newRowsSession(t)
+	s.openRun(s.mainID, "delegate")
+	requestID := id.New("mreq_")
+	s.start(s.mainID, requestID, s.through(s.mainID))
+	interrupt := s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserInterrupt})[0]
+	child, spawned := s.spawn(requestID, "worker", "do the task")
+	sent := s.send(requestID, child, "and one more thing")
+	if got := mailCauses(s.mailRows(child)); got == "" {
+		t.Fatalf("the child's mailbox after the spawn and the send is empty")
+	}
+	s.commitInterrupt(s.mainID, interrupt)
+	for _, call := range []string{spawned, sent} {
+		if row := s.callRow(call); row.Status == "" {
+			t.Fatalf("the call %s has no row after the interrupt's commit", call)
+		}
+	}
 }
 
 func TestTheMainThreadsTerminationEndsTheBindingSoEveryLaterNewWriteIsStale(t *testing.T) {

@@ -649,7 +649,7 @@ func TestPostgreSQLDeliverInterAgentMailQueueFailureRollsBackAllMailState(t *tes
 	}
 }
 
-func TestPostgreSQLInterruptBarrierDistinguishesSiblingMailFromInterruptedEffects(t *testing.T) {
+func TestPostgreSQLMailIsCommittedWhileAnInterruptOfItsSourceOrTargetIsQueued(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
 		sessionID     = "sesn_interrupt_actor_effects"
@@ -662,7 +662,6 @@ func TestPostgreSQLInterruptBarrierDistinguishesSiblingMailFromInterruptedEffect
 		preSourceID   = "evt_interrupt_actor_pre_mail"
 		siblingSource = "evt_interrupt_actor_sibling_mail"
 		lateSourceID  = "evt_interrupt_actor_late_mail"
-		childSourceID = "evt_interrupt_actor_late_child"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, siblingID)
@@ -674,12 +673,9 @@ func TestPostgreSQLInterruptBarrierDistinguishesSiblingMailFromInterruptedEffect
 		`{"type":"agent.tool_use","name":"send_message","input":{"task_name":"task_`+siblingID+`","message":"external sibling mail waits"},"evaluated_permission":"allow"}`)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, siblingID, lateSourceID, sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, sessionID, siblingID), "agent.tool_use",
 		`{"type":"agent.tool_use","name":"send_message","input":{"task_name":"task_`+grandchildID+`","message":"must be rejected"},"evaluated_permission":"allow"}`)
-	seedBridgeAPIEvent(t, admin, "default", sessionID, siblingID, childSourceID, sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, sessionID, siblingID), "agent.tool_use",
-		`{"type":"agent.tool_use","name":"spawn_agent","input":{"task_name":"late-child","prompt":"must be rejected"},"evaluated_permission":"allow"}`)
 	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", sessionID, mainID, preSourceID)
 	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", sessionID, mainID, siblingSource)
 	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", sessionID, siblingID, lateSourceID)
-	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", sessionID, siblingID, childSourceID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	mainScope := sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, podUID)
 	siblingScope := sessionfixture.BridgeAPIScope(sessionID, siblingID, bindingID, 1, podUID)
@@ -712,31 +708,25 @@ func TestPostgreSQLInterruptBarrierDistinguishesSiblingMailFromInterruptedEffect
 	}
 	lateRequest := &bridgev1.DeliverInterAgentMailRequest{
 		Scope: siblingScope, DeliveryId: runtimecontrol.AgentMailDeliveryID(lateSourceID, grandchildID), TargetThreadId: grandchildID,
-		SourceToolUseEventId: lateSourceID, Content: "must be rejected",
+		SourceToolUseEventId: lateSourceID, Content: "sent by the interrupted thread",
 	}
-	if _, err := store.DeliverInterAgentMail(context.Background(), lateRequest); !runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
-		t.Fatalf("interrupted-source mail error = %v; want interrupt barrier stale", err)
+	if response, err := store.DeliverInterAgentMail(context.Background(), lateRequest); err != nil || response.GetCommitted() == nil {
+		t.Fatalf("mail from the thread whose interrupt is queued = %#v/%v; want committed", response, err)
 	}
-	if _, err := store.CreateSubagentThread(context.Background(), &bridgev1.CreateSubagentThreadRequest{
-		Scope: siblingScope, SourceToolUseEventId: childSourceID, TaskName: "late-child", AgentType: "worker", InitialPrompt: "must be stale",
-	}); !runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
-		t.Fatalf("interrupted-source child error = %v; want interrupt barrier stale", err)
-	}
-	var sent, received, inbox, queued, lateOperations, lateChildren int
+	var sent, received, inbox, queued, lateOperations int
 	if err := admin.QueryRowContext(context.Background(), `SELECT
 		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='agent.thread_message_sent'),
 		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='agent.thread_message_received'),
 		(SELECT count(*) FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND input_kind='agent_mail'),
 		(SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND partition_key=$2 AND payload_json::jsonb->>'input_kind'='agent_mail'),
-		(SELECT count(*) FROM session_bridge_operations WHERE workspace_id='default' AND session_id=$1 AND idempotency_key IN ($3,$4)),
-		(SELECT count(*) FROM session_threads WHERE workspace_id='default' AND session_id=$1 AND task_name='late-child')`,
-		sessionID, queue.FormatSessionPartitionKey(workspace.DefaultID, sessionID), lateRequest.GetDeliveryId(), childSourceID,
-	).Scan(&sent, &received, &inbox, &queued, &lateOperations, &lateChildren); err != nil {
-		t.Fatalf("read interrupt actor effects: %v", err)
+		(SELECT count(*) FROM session_bridge_operations WHERE workspace_id='default' AND session_id=$1 AND idempotency_key=$3)`,
+		sessionID, queue.FormatSessionPartitionKey(workspace.DefaultID, sessionID), lateRequest.GetDeliveryId(),
+	).Scan(&sent, &received, &inbox, &queued, &lateOperations); err != nil {
+		t.Fatalf("read the mail rows: %v", err)
 	}
-	if sent != 2 || received != 2 || inbox != 2 || queued != 2 || lateOperations != 0 || lateChildren != 0 {
-		t.Fatalf("interrupt actor effects sent/received/inbox/queue/late_ops/late_children = %d/%d/%d/%d/%d/%d; want 2/2/2/2/0/0",
-			sent, received, inbox, queued, lateOperations, lateChildren)
+	if sent != 3 || received != 3 || inbox != 3 || queued != 3 || lateOperations != 1 {
+		t.Fatalf("mail sent/received/inbox/queue/late_ops = %d/%d/%d/%d/%d; want 3/3/3/3/1",
+			sent, received, inbox, queued, lateOperations)
 	}
 	sessionfixture.RequireEventsProcessedForTest(t, admin, sessionID, true, "agent.thread_message_sent")
 	sessionfixture.RequireEventsProcessedForTest(t, admin, sessionID, false, "agent.thread_message_received")
@@ -1087,7 +1077,7 @@ func TestPostgreSQLAdmitApprovalReviewInputResolvesCommittedReplayBeforeInterrup
 	}
 }
 
-func TestPostgreSQLAdmitApprovalReviewInputRejectsInterruptFirstWithoutCustody(t *testing.T) {
+func TestPostgreSQLAdmitApprovalReviewInputIsCommittedWhileTheParentsInterruptIsQueued(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
 		sessionID  = "sesn_reviewer_admission_interrupt_first"
@@ -1114,20 +1104,20 @@ func TestPostgreSQLAdmitApprovalReviewInputRejectsInterruptFirstWithoutCustody(t
 		Scope:            sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, podUID),
 		ReviewerThreadId: reviewerID, ReviewId: "arvw_reviewer_admission_interrupt_first",
 	})
-	if err != nil || response.GetStale() == nil {
-		t.Fatalf("interrupt-first Reviewer admission = %#v/%v; want typed stale", response, err)
+	if err != nil || response.GetCommitted() == nil {
+		t.Fatalf("Reviewer admission behind the queued interrupt = %#v/%v; want committed", response, err)
 	}
 	var reviewerInboxRows int
 	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_runtime_inbox
 		WHERE workspace_id='default' AND session_id=$1 AND input_kind='approval_review'`, sessionID).Scan(&reviewerInboxRows); err != nil {
 		t.Fatalf("count interrupt-first Reviewer custody: %v", err)
 	}
-	if reviewerInboxRows != 0 {
-		t.Fatalf("interrupt-first Reviewer custody rows = %d; want zero", reviewerInboxRows)
+	if reviewerInboxRows != 1 {
+		t.Fatalf("Reviewer custody rows behind the queued interrupt = %d; want one", reviewerInboxRows)
 	}
 }
 
-func TestPostgreSQLReviewerEnsureRejectsInterruptFirstWithTypedStale(t *testing.T) {
+func TestPostgreSQLReviewerEnsureIsCommittedWhileTheParentsInterruptIsQueued(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
 		sessionID   = "sesn_reviewer_ensure_interrupt_first"
@@ -1153,14 +1143,14 @@ func TestPostgreSQLReviewerEnsureRejectsInterruptFirstWithTypedStale(t *testing.
 	trunk, err := server.EnsureApprovalReviewerTrunk(context.Background(), &bridgev1.EnsureApprovalReviewerTrunkRequest{
 		Scope: scope, EnsureOperationId: "aprv_ensure_interrupt_first",
 	})
-	if err != nil || trunk.GetStale() == nil {
-		t.Fatalf("interrupt-first Reviewer trunk ensure = %#v/%v; want typed stale", trunk, err)
+	if err != nil || trunk.GetCommitted() == nil {
+		t.Fatalf("Reviewer trunk ensure behind the queued interrupt = %#v/%v; want committed", trunk, err)
 	}
 	sidecar, err := server.EnsureApprovalReviewerSidecar(context.Background(), &bridgev1.EnsureApprovalReviewerSidecarRequest{
 		Scope: scope, ReviewId: "arvw_ensure_interrupt_first",
 	})
-	if err != nil || sidecar.GetStale() == nil {
-		t.Fatalf("interrupt-first Reviewer sidecar ensure = %#v/%v; want typed stale", sidecar, err)
+	if err != nil || sidecar.GetCommitted() == nil {
+		t.Fatalf("Reviewer sidecar ensure behind the queued interrupt = %#v/%v; want committed", sidecar, err)
 	}
 
 	var reviewerThreads, operations, reviewerInputs int
@@ -1170,10 +1160,10 @@ func TestPostgreSQLReviewerEnsureRejectsInterruptFirstWithTypedStale(t *testing.
 		(SELECT count(*) FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND input_kind='approval_review')`,
 		sessionID,
 	).Scan(&reviewerThreads, &operations, &reviewerInputs); err != nil {
-		t.Fatalf("read interrupt-first Reviewer ensure residue: %v", err)
+		t.Fatalf("read the Reviewer rows: %v", err)
 	}
-	if reviewerThreads != 0 || operations != 0 || reviewerInputs != 0 {
-		t.Fatalf("interrupt-first Reviewer ensure residue threads/operations/inputs = %d/%d/%d; want zero", reviewerThreads, operations, reviewerInputs)
+	if reviewerThreads != 2 || operations != 2 || reviewerInputs != 0 {
+		t.Fatalf("Reviewer threads/operations/inputs behind the queued interrupt = %d/%d/%d; want 2/2/0", reviewerThreads, operations, reviewerInputs)
 	}
 }
 

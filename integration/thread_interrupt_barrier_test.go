@@ -56,7 +56,7 @@ func TestPostgreSQLThreadInterruptBarrierRejectsLateMessageCommit(t *testing.T) 
 	}
 }
 
-func TestPostgreSQLThreadInterruptBarrierAdmitsARequestStartBeforeItsCommitAndRejectsChildLifecycle(t *testing.T) {
+func TestPostgreSQLThreadInterruptBarrierAdmitsARequestStartBeforeItsCommit(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
 		sessionID      = "sesn_interrupt_barrier_lifecycle"
@@ -87,21 +87,13 @@ func TestPostgreSQLThreadInterruptBarrierAdmitsARequestStartBeforeItsCommitAndRe
 	if err != nil || started.GetCommitted() == nil {
 		t.Fatalf("Request Start before the interrupt's commit = %#v/%v; want committed", started, err)
 	}
-	created, err := store.CreateSubagentThread(context.Background(), &bridgev1.CreateSubagentThreadRequest{
-		Scope: scope, SourceToolUseEventId: "evt_interrupt_barrier_spawn", TaskName: "blocked", AgentType: "worker", InitialPrompt: "blocked first mail",
-	})
-	if err == nil || created != nil || !runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
-		t.Fatalf("successor child lifecycle = %#v/%v; want private barrier-stale result", created, err)
+	var starts int
+	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_events
+		WHERE workspace_id='default' AND session_id=$1 AND type='span.model_request_start'`, sessionID).Scan(&starts); err != nil {
+		t.Fatalf("read the request starts: %v", err)
 	}
-
-	var starts, threads int
-	if err := admin.QueryRowContext(context.Background(), `SELECT
-		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='span.model_request_start'),
-		(SELECT count(*) FROM session_threads WHERE workspace_id='default' AND session_id=$1)`, sessionID).Scan(&starts, &threads); err != nil {
-		t.Fatalf("read blocked lifecycle facts: %v", err)
-	}
-	if starts != 1 || threads != 1 {
-		t.Fatalf("lifecycle facts = starts:%d threads:%d; want 1/1", starts, threads)
+	if starts != 1 {
+		t.Fatalf("request starts = %d; want 1", starts)
 	}
 }
 

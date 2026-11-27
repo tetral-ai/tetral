@@ -495,7 +495,7 @@ changes provider-context eligibility while retaining the original audit events.
   with the exact ordered durable parent Message references selected from
   public `fork_turns`.
   `CreateSubagentThread` verifies the exact public executable Tool route, live
-  parent scope, mutation barrier, reference custody and bounds, and source-event
+  parent scope, reference custody and bounds, and source-event
   idempotency without parsing Tool business arguments. The Tool Use may belong
   to an open provider request: Bridge snapshots exactly the referenced Messages
   before its durable Assistant boundary and commits the
@@ -625,9 +625,12 @@ changes provider-context eligibility while retaining the original audit events.
   its complete sandbox policy and its visible limits, which lower the text the
   tool's reports show per stream; an unset limit keeps the tool's default. It
   checks the scope, the
-  process, the thread mutation fence and the durable route (`resolving`,
+  process and the durable route (`resolving`,
   `allow`, route capability `machine_tool`) as every Bridge-owned executor
-  does, then calls `runtimecontrol.AdmitToolCallTx` in the same transaction,
+  does; a retired process may still replay an admission it recorded, which is
+  answered `duplicate` before any effect. An interrupt of the thread that is
+  accepted and not committed does not hold the call back. It then calls
+  `runtimecontrol.AdmitToolCallTx` in the same transaction,
   within `TETRAL_BRIDGE_ADMISSION_TIMEOUT_MS`. The outcomes are `admitted` and
   `duplicate` with the call's `task_id`, `too_large` naming the limit exceeded
   and the size in bytes (input over 4,194,304 bytes, instruction metadata over

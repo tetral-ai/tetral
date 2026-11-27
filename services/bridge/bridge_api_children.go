@@ -66,9 +66,6 @@ func (s *PostgreSQLBridgeAPIStore) CreateSubagentThread(ctx context.Context, req
 		if err := proof.requireCurrent(tx); err != nil {
 			return err
 		}
-		if err := runtimecontrol.RequireThreadMutationAllowedTx(ctx, tx, request.GetScope()); err != nil {
-			return err
-		}
 		if err := lockExecutableToolRouteTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId(), "child_create"); err != nil {
 			return err
 		}
@@ -139,9 +136,6 @@ func (s *PostgreSQLBridgeAPIStore) EnsureApprovalReviewerTrunk(ctx context.Conte
 		if err := proof.requireCurrent(tx); err != nil {
 			return err
 		}
-		if err := runtimecontrol.RequireThreadMutationAllowedTx(ctx, tx, request.GetScope()); err != nil {
-			return err
-		}
 		parentThreadID := request.GetScope().GetSessionThreadId()
 		if err := requireOpenChildParentTx(ctx, tx, request.GetScope(), parentThreadID); err != nil {
 			return err
@@ -193,9 +187,6 @@ func (s *PostgreSQLBridgeAPIStore) EnsureApprovalReviewerSidecar(ctx context.Con
 			return nil
 		}
 		if err := proof.requireCurrent(tx); err != nil {
-			return err
-		}
-		if err := runtimecontrol.RequireThreadMutationAllowedTx(ctx, tx, request.GetScope()); err != nil {
 			return err
 		}
 		parentThreadID := request.GetScope().GetSessionThreadId()
@@ -263,9 +254,6 @@ func (s *PostgreSQLBridgeAPIStore) AdmitApprovalReviewInput(ctx context.Context,
 		} else if !dbconnect.IsNoRows(err) {
 			return err
 		}
-		if err := runtimecontrol.RequireThreadMutationAllowedTx(ctx, tx, request.GetScope()); err != nil {
-			return err
-		}
 		isTrunk, err := validateApprovalReviewerAdmissionTargetTx(ctx, tx, request, false)
 		if err != nil {
 			return err
@@ -311,7 +299,7 @@ func (s *PostgreSQLBridgeAPIStore) AdmitApprovalReviewInput(ctx context.Context,
 		}
 		return nil
 	}); err != nil {
-		if runtimecontrol.IsConversationMutationStaleError(err) {
+		if runtimecontrol.IsScopeSupersededError(err) {
 			return &bridgev1.AdmitApprovalReviewInputResponse{Outcome: &bridgev1.AdmitApprovalReviewInputResponse_Stale{
 				Stale: &bridgev1.AdmitApprovalReviewInputStale{},
 			}}, nil
@@ -446,9 +434,6 @@ func (s *PostgreSQLBridgeAPIStore) DeliverInterAgentMail(ctx context.Context, re
 			return nil
 		}
 		if err := proof.requireCurrent(tx); err != nil {
-			return err
-		}
-		if err := runtimecontrol.RequireThreadMutationAllowedTx(ctx, tx, request.GetScope()); err != nil {
 			return err
 		}
 		if err := lockExecutableToolRouteTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId(), "child_message"); err != nil {
@@ -718,7 +703,7 @@ func (s *PostgreSQLBridgeAPIStore) closeChildLifecycle(
 		}
 		lockedThreads := make(map[string]runtimecontrol.ThreadMutationScope, len(targetIDs))
 		for _, targetID := range targetIDs {
-			mutation, err := runtimecontrol.LockThreadMutationTx(ctx, tx, runtimecontrol.ScopeForThread(scope, targetID))
+			mutation, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, runtimecontrol.ScopeForThread(scope, targetID))
 			if err != nil {
 				return err
 			}
@@ -779,7 +764,7 @@ func (s *PostgreSQLBridgeAPIStore) closeChildLifecycle(
 		}
 		return nil
 	}); err != nil {
-		if runtimecontrol.IsConversationMutationStaleError(err) {
+		if runtimecontrol.IsScopeSupersededError(err) {
 			return &closeChildLifecycleResult{stale: true}, nil
 		}
 		return nil, err
@@ -924,7 +909,7 @@ func (s *PostgreSQLBridgeAPIStore) MarkChildThreadActive(ctx context.Context, re
 		if err := lockExecutableToolRouteTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId(), "child_resume"); err != nil {
 			return err
 		}
-		threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, childScope)
+		threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, childScope)
 		if err != nil {
 			return err
 		}
@@ -978,7 +963,7 @@ func (s *PostgreSQLBridgeAPIStore) MarkChildThreadActive(ctx context.Context, re
 		return nil
 	})
 	if err != nil {
-		if runtimecontrol.IsConversationMutationStaleError(err) {
+		if runtimecontrol.IsScopeSupersededError(err) {
 			return &bridgev1.MarkChildThreadActiveResponse{Outcome: &bridgev1.MarkChildThreadActiveResponse_Stale{Stale: &bridgev1.MarkChildThreadActiveStale{}}}, nil
 		}
 		return nil, err
@@ -1768,7 +1753,7 @@ func insertChildThreadCreatedEventTx(
 	taskName string,
 	now time.Time,
 ) (string, int64, error) {
-	threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, scope)
+	threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, scope)
 	if err != nil {
 		return "", 0, err
 	}

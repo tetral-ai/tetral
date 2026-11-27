@@ -240,13 +240,16 @@ no run took (`CancelInterruptedAcceptedInputsTx`). The `queued` and
 any delivery or commit of it.
 
 The writes of a run take the thread row with `LockThreadMutationRowTx`, which
-reads no barrier: an event, a call's result, a request end, an idle and a
-termination are committed while an interrupt of the thread is accepted and not
-committed, since the Runtime that holds the thread asks for that commit itself.
-`LockThreadMutationTx` reads the barrier, and the commit of inputs answers it
-`barrier_stale`. An interrupt's closeout passes the barrier inside one
-transaction by its context authority, minted only by
-`ValidateInterruptLeaseRefTx` or the exhaustion of the final lease.
+reads no barrier: an event, a call's result, a request end, an idle, a
+termination, and Bridge's child, reviewer and machine-call writes (a spawn, a
+mail, a close, a resume, a reviewer's input and a machine call's admission) are
+committed while an interrupt of the thread or of their target is accepted and
+not committed, since the Runtime that holds the thread asks for that commit
+itself. `LockThreadMutationTx` reads the barrier, and the commit of inputs and
+of a task notification's result answers it `barrier_stale`. An interrupt's
+closeout passes the barrier inside one transaction by its context authority,
+minted only by `ValidateInterruptLeaseRefTx` or the exhaustion of the final
+lease.
 
 ## Idle cleanup (`idle_cleanup.go`)
 

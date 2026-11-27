@@ -185,7 +185,7 @@ func (s BridgeAPIServer) EnsureApprovalReviewerTrunk(ctx context.Context, reques
 		return nil, err
 	}
 	response, err := store.EnsureApprovalReviewerTrunk(ctx, request)
-	if runtimecontrol.IsConversationMutationStaleError(err) {
+	if runtimecontrol.IsScopeSupersededError(err) {
 		return &bridgev1.EnsureApprovalReviewerTrunkResponse{Outcome: &bridgev1.EnsureApprovalReviewerTrunkResponse_Stale{
 			Stale: &bridgev1.EnsureApprovalReviewerTrunkStale{},
 		}}, nil
@@ -199,7 +199,7 @@ func (s BridgeAPIServer) EnsureApprovalReviewerSidecar(ctx context.Context, requ
 		return nil, err
 	}
 	response, err := store.EnsureApprovalReviewerSidecar(ctx, request)
-	if runtimecontrol.IsConversationMutationStaleError(err) {
+	if runtimecontrol.IsScopeSupersededError(err) {
 		return &bridgev1.EnsureApprovalReviewerSidecarResponse{Outcome: &bridgev1.EnsureApprovalReviewerSidecarResponse_Stale{
 			Stale: &bridgev1.EnsureApprovalReviewerSidecarStale{},
 		}}, nil
