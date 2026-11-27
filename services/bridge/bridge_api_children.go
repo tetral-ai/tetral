@@ -828,7 +828,7 @@ func settleChildCloseRuntimeInputsTx(
 			WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
 			 AND status IN ('queued','delivering','accepted')
 			 AND input_kind <> 'approval_review'
-			ORDER BY created_at,runtime_input_id FOR UPDATE`,
+			ORDER BY accept_order FOR UPDATE`,
 			scope.GetWorkspaceId(), scope.GetSessionId(), targetID)
 		if err != nil {
 			return childCloseCustodyTransitions{}, err
@@ -1050,7 +1050,7 @@ func resumeTaskNotificationsTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		WHERE inbox.workspace_id=$1 AND inbox.session_id=$2 AND inbox.session_thread_id=$3
 		 AND inbox.input_kind='task_notification' AND inbox.status='parked'
 		 AND task.terminal_event_id IS NULL
-		ORDER BY inbox.created_at, inbox.runtime_input_id
+		ORDER BY inbox.accept_order
 		FOR UPDATE OF inbox`, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId())
 	if err != nil {
 		return err
