@@ -19,10 +19,12 @@ binding of a Session through Job Runner's delivery store
 client as its only Runtime pod and reading its placement load from an
 endpoint the client serves) and loads it with `LoadContext`. Before each
 machine-bound call it writes the model request start and the tool-use event
-with decision `allow` and route capability `machine_tool` (`machine_control`
-for `write_stdin`), as the Runtime does, then calls `AdmitToolCall`,
-`AdmitToolControl` or `CancelToolCall`. It runs no SQL of its own; the
-delivery store runs Job Runner's.
+with the permission its test names (`allow` when it names none) and route
+capability `machine_tool` (`machine_control` for `write_stdin`), as the Runtime
+does, then calls `AdmitToolCall`, `AdmitToolControl` or `CancelToolCall`.
+`Accept` takes a leased input's delivery as the Runtime's acceptance: Job
+Runner's preparation, then its record of the acceptance. It runs no SQL of its
+own; the delivery store runs Job Runner's.
 
 `Developer` (`developer.go`) is a client of the public API in a developer's
 or a Controller's place, held to Engine's OpenAPI file (`api/`); see "The

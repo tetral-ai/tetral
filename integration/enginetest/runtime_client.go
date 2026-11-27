@@ -119,9 +119,13 @@ type ToolUse struct {
 	Tool            string
 	InputJSON       string
 	RouteCapability string
+	Permission      string
 }
 
 func (r *Runtime) DeclareToolUse(ctx context.Context, scope *bridgev1.RuntimeScope, use ToolUse) (string, error) {
+	if use.Permission == "" {
+		use.Permission = "allow"
+	}
 	response, err := r.Bridge.WriteEvent(ctx, &bridgev1.WriteEventRequest{
 		Scope:          scope,
 		RuntimeWriteId: use.WriteID,
@@ -131,7 +135,7 @@ func (r *Runtime) DeclareToolUse(ctx context.Context, scope *bridgev1.RuntimeSco
 			ModelToolCallId:          use.ModelToolCallID,
 			ToolName:                 use.Tool,
 			PublicExecutionInputJson: use.InputJSON,
-			EvaluatedPermission:      "allow",
+			EvaluatedPermission:      use.Permission,
 			RouteCapability:          use.RouteCapability,
 		},
 	})
@@ -170,4 +174,15 @@ func (r *Runtime) Drain(ctx context.Context) error {
 
 func (r *Runtime) Prepare(ctx context.Context, job jobrunner.RuntimeJob) (jobrunner.RuntimeCommandPlan, error) {
 	return r.delivery.PrepareRuntimeCommand(ctx, job)
+}
+
+func (r *Runtime) Accept(ctx context.Context, job jobrunner.RuntimeJob) (bool, error) {
+	plan, err := r.delivery.PrepareRuntimeCommand(ctx, job)
+	if err != nil {
+		return false, err
+	}
+	if plan.AttemptedBinding.BindingID == "" {
+		return false, fmt.Errorf("delivery of %s names no binding: %+v", job.RuntimeInputID, plan)
+	}
+	return r.delivery.MarkRuntimeInputAccepted(ctx, job, plan.AttemptedBinding)
 }
