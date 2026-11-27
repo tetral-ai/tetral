@@ -377,6 +377,10 @@ const (
 		mail_delivery_id TEXT,
 		mail_source_thread_id TEXT,
 		mail_cause TEXT,
+		control_operation_id TEXT,
+		control_action TEXT,
+		control_disposition TEXT,
+		control_source_tool_use_event_id TEXT,
 		sequence_from BIGINT,
 		sequence_to BIGINT,
 		status TEXT NOT NULL,
@@ -400,6 +404,12 @@ const (
 			(input_kind = 'agent_mail' AND COALESCE(mail_delivery_id, '') <> '' AND COALESCE(mail_source_thread_id, '') <> ''
 				AND COALESCE(mail_cause, '') IN ('spawn_agent', 'send_message', 'child_completion'))
 			OR (input_kind <> 'agent_mail' AND mail_delivery_id IS NULL AND mail_source_thread_id IS NULL AND mail_cause IS NULL)
+		),
+		CONSTRAINT session_runtime_inbox_control_shape CHECK (
+			(control_operation_id IS NULL AND control_action IS NULL AND control_disposition IS NULL AND control_source_tool_use_event_id IS NULL)
+			OR (input_kind = 'interrupt_control' AND control_operation_id <> '' AND control_action IN ('interrupt', 'close')
+				AND control_disposition IN ('pending_control', 'already_closed', 'preserved_failed', 'preserved_terminated')
+				AND control_source_tool_use_event_id <> '')
 		),
 		CONSTRAINT session_runtime_inbox_sequence_shape CHECK (
 			(sequence_from IS NULL AND sequence_to IS NULL)
@@ -1014,6 +1024,7 @@ END $$`
 	createPostgreSQLSessionModelRequestsThreadIndex         = `CREATE INDEX IF NOT EXISTS idx_session_model_requests_thread ON session_model_requests(workspace_id, session_id, session_thread_id, start_sequence)`
 	createPostgreSQLSessionToolCallsStatusIndex             = `CREATE INDEX IF NOT EXISTS idx_session_tool_calls_status ON session_tool_calls(workspace_id, session_id, session_thread_id, status)`
 	createPostgreSQLSessionMessagePartsToolIdentityIndex    = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_message_parts_tool_identity ON session_message_parts(workspace_id, message_id, part_kind, model_tool_call_id) WHERE model_tool_call_id IS NOT NULL`
+	createPostgreSQLSessionRuntimeInboxControlIndex         = `CREATE INDEX IF NOT EXISTS session_runtime_inbox_control_lookup ON session_runtime_inbox(workspace_id, session_id, control_source_tool_use_event_id, control_operation_id) WHERE control_operation_id IS NOT NULL`
 	createPostgreSQLSessionRuntimeInboxAttachmentIndex      = `CREATE INDEX IF NOT EXISTS session_runtime_inbox_attachment_authority_lookup ON session_runtime_inbox(workspace_id, session_id, session_thread_id, runtime_input_id) INCLUDE (input_kind, status)`
 	createPostgreSQLBackgroundTasksStatusIndex              = `CREATE INDEX IF NOT EXISTS idx_session_background_tasks_status ON session_background_tasks(workspace_id, session_id, status, updated_at)`
 	createPostgreSQLBridgeOperationsRuntimeWriteIndex       = `CREATE INDEX IF NOT EXISTS idx_session_bridge_operations_runtime_write ON session_bridge_operations(workspace_id, session_id, runtime_write_id) WHERE runtime_write_id IS NOT NULL`
@@ -1169,6 +1180,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_tool_calls_status", createPostgreSQLSessionToolCallsStatusIndex},
 		{"index_session_message_parts_tool_identity", createPostgreSQLSessionMessagePartsToolIdentityIndex},
 		{"index_session_runtime_inbox_attachment_authority", createPostgreSQLSessionRuntimeInboxAttachmentIndex},
+		{"index_session_runtime_inbox_control_lookup", createPostgreSQLSessionRuntimeInboxControlIndex},
 		{"index_session_runtime_inbox_accepted_binding", createPostgreSQLSessionRuntimeInboxAcceptedBindingIndex},
 		{"index_session_background_tasks_status", createPostgreSQLBackgroundTasksStatusIndex},
 		{"index_session_runtime_status_cleanup_global_due", createPostgreSQLRuntimeStatusCleanupGlobalDueIndex},

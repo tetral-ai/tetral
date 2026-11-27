@@ -258,33 +258,27 @@ func (s *PostgreSQLBridgeAPIStore) logCommittedThreadInterrupt(ctx context.Conte
 	if s == nil || s.Logger == nil || request == nil || request.GetRuntimeInputId() == "" {
 		return
 	}
-	var payloadJSON string
+	var rootID, operationID string
 	var targetCount int
 	if err := s.withScopeReadOnlyTx(ctx, request.GetScope(), "agentruntimebridge.interrupt_log_identity", func(tx *dbconnect.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT payload_json FROM session_events
-			WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND type=$4
-			  AND payload_json::jsonb->>'runtime_input_id'=$5`,
-			request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), runtimecontrol.ChildInterruptRequestedEventType, request.GetRuntimeInputId(),
-		).Scan(&payloadJSON); err != nil {
-			return err
-		}
-		var payload childInterruptEventPayload
-		if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `SELECT count(*) FROM session_events
-			WHERE workspace_id=$1 AND session_id=$2 AND type=$3
-			  AND payload_json::jsonb->>'source_tool_use_event_id'=$4`,
-			request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), runtimecontrol.ChildInterruptRequestedEventType, payload.SourceToolUseEventID,
-		).Scan(&targetCount)
+		return tx.QueryRow(ctx, `SELECT control.control_operation_id,
+			COALESCE((SELECT target.session_thread_id FROM session_runtime_inbox target
+			  JOIN session_threads thread ON thread.workspace_id=target.workspace_id AND thread.session_id=target.session_id AND thread.id=target.session_thread_id
+			  JOIN session_tool_calls source ON source.workspace_id=target.workspace_id AND source.session_id=target.session_id
+			   AND source.tool_use_event_id=target.control_source_tool_use_event_id AND source.session_thread_id=thread.parent_thread_id
+			  WHERE target.workspace_id=control.workspace_id AND target.session_id=control.session_id
+			   AND target.control_operation_id=control.control_operation_id LIMIT 1), ''),
+			(SELECT count(*) FROM session_runtime_inbox target WHERE target.workspace_id=control.workspace_id AND target.session_id=control.session_id
+			   AND target.control_source_tool_use_event_id=control.control_source_tool_use_event_id)
+			FROM session_runtime_inbox control
+			WHERE control.workspace_id=$1 AND control.session_id=$2 AND control.session_thread_id=$3 AND control.runtime_input_id=$4
+			  AND control.control_operation_id IS NOT NULL`,
+			request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), request.GetRuntimeInputId(),
+		).Scan(&operationID, &rootID, &targetCount)
 	}); err != nil {
 		return
 	}
-	var payload childInterruptEventPayload
-	if json.Unmarshal([]byte(payloadJSON), &payload) != nil {
-		return
-	}
-	logThreadControlEvent(s.Logger, event, request.GetScope(), payload.RootChildThreadID, payload.ControlOperationID, targetCount, projectionCount, durationMS)
+	logThreadControlEvent(s.Logger, event, request.GetScope(), rootID, operationID, targetCount, projectionCount, durationMS)
 }
 
 func childInterruptTargetIDsTx(ctx context.Context, tx *dbconnect.Tx, command childControlCommand) ([]string, error) {
@@ -339,44 +333,90 @@ func validateDeclaredPublicSubagentTargetTx(ctx context.Context, tx *dbconnect.T
 }
 
 func loadCommittedChildControlCommandTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, operationID string) (childControlCommand, error) {
-	var payloadJSON string
-	if err := tx.QueryRow(ctx, `SELECT event.payload_json
-		FROM session_events event
-		JOIN session_threads root
-		  ON root.workspace_id=event.workspace_id AND root.session_id=event.session_id
-		 AND root.id=event.payload_json::jsonb ->> 'root_child_thread_id'
-		 AND root.parent_thread_id=$3
-		WHERE event.workspace_id=$1 AND event.session_id=$2 AND event.type=$4
-		 AND event.payload_json::jsonb ->> 'control_operation_id'=$5
-		ORDER BY event.event_id LIMIT 1 FOR SHARE OF event`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimecontrol.ChildInterruptRequestedEventType, operationID,
-	).Scan(&payloadJSON); dbconnect.IsNoRows(err) {
-		return childControlCommand{}, status.Error(codes.FailedPrecondition, "child interrupt control operation is unknown")
-	} else if err != nil {
+	rows, err := readChildControlRowsTx(ctx, tx, scope, "target.control_operation_id=$4", operationID)
+	if err != nil {
 		return childControlCommand{}, err
 	}
-	var payload childInterruptEventPayload
-	if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil || payload.ControlOperationID != operationID {
+	if len(rows) == 0 {
+		return childControlCommand{}, status.Error(codes.FailedPrecondition, "child interrupt control operation is unknown")
+	}
+	root, ok := childControlRoot(rows)
+	if !ok {
 		return childControlCommand{}, status.Error(codes.FailedPrecondition, "child interrupt control operation is malformed")
 	}
-	action, err := childControlActionFromName(payload.Action)
+	action, err := childControlActionFromName(root.action)
 	if err != nil {
 		return childControlCommand{}, err
 	}
-	command, err := declaredChildControlCommand(scope, payload.SourceToolUseEventID, payload.RootChildThreadID, action)
+	command, err := declaredChildControlCommand(scope, root.sourceID, root.threadID, action)
 	if err != nil {
 		return childControlCommand{}, err
-	}
-	if payload.IncludeDescendants != command.includeDescendants || payload.DeclarationDigest != command.declarationDigest {
-		return childControlCommand{}, status.Error(codes.FailedPrecondition, "child interrupt declaration digest is invalid")
 	}
 	command.controlOperationID = operationID
 	return command, nil
 }
 
+type childControlRow struct {
+	threadID       string
+	runtimeInputID string
+	disposition    string
+	action         string
+	sourceID       string
+	operationID    string
+	eventIDs       []string
+	sequence       int64
+	root           bool
+}
+
+func readChildControlRowsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, filter string, value string) ([]childControlRow, error) {
+	rows, err := tx.Query(ctx, `SELECT target.session_thread_id, target.runtime_input_id, target.control_disposition, target.control_action,
+		target.control_source_tool_use_event_id, target.control_operation_id, target.event_ids_json, COALESCE(target.sequence_from, 0),
+		thread.parent_thread_id IS NOT DISTINCT FROM $3
+		FROM session_runtime_inbox target
+		JOIN session_threads thread
+		  ON thread.workspace_id=target.workspace_id AND thread.session_id=target.session_id AND thread.id=target.session_thread_id
+		WHERE target.workspace_id=$1 AND target.session_id=$2 AND target.input_kind='interrupt_control'
+		 AND EXISTS (SELECT 1 FROM session_tool_calls source WHERE source.workspace_id=target.workspace_id AND source.session_id=target.session_id
+		   AND source.session_thread_id=$3 AND source.tool_use_event_id=target.control_source_tool_use_event_id)
+		 AND `+filter+`
+		ORDER BY target.session_thread_id FOR UPDATE OF target`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), value)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []childControlRow
+	for rows.Next() {
+		var row childControlRow
+		var eventIDsJSON string
+		if err := rows.Scan(&row.threadID, &row.runtimeInputID, &row.disposition, &row.action, &row.sourceID, &row.operationID, &eventIDsJSON, &row.sequence, &row.root); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(eventIDsJSON), &row.eventIDs); err != nil || len(row.eventIDs) != 1 {
+			return nil, status.Error(codes.FailedPrecondition, "stored child interrupt census is invalid")
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+func childControlRoot(rows []childControlRow) (childControlRow, bool) {
+	var root childControlRow
+	roots := 0
+	for _, row := range rows {
+		if row.action != rows[0].action || row.sourceID != rows[0].sourceID || row.operationID != rows[0].operationID {
+			return childControlRow{}, false
+		}
+		if row.root {
+			root, roots = row, roots+1
+		}
+	}
+	return root, roots == 1
+}
+
 func childControlSourceTerminalTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, sourceID string) (bool, error) {
 	var terminal bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_events WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND type IN ('agent.tool_result','agent.mcp_tool_result') AND tool_use_event_id=$4)`,
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_tool_calls WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4 AND result_event_id IS NOT NULL)`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), sourceID).Scan(&terminal)
 	return terminal, err
 }
@@ -430,17 +470,24 @@ func insertChildInterruptTargetTx(ctx context.Context, tx *dbconnect.Tx, command
 		return nil, err
 	}
 	target := &bridgev1.ChildInterruptTarget{ChildThreadId: targetID, Disposition: disposition}
+	eventIDs, _ := json.Marshal([]string{eventID})
+	inputStatus, committedAt := "queued", (*time.Time)(nil)
+	if disposition != bridgev1.ChildInterruptDisposition_CHILD_INTERRUPT_DISPOSITION_PENDING_CONTROL {
+		inputStatus, committedAt = "committed", &now
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,sequence_from,sequence_to,
+		control_operation_id,control_action,control_disposition,control_source_tool_use_event_id,status,created_at,updated_at,committed_at)
+		VALUES ($1,$2,$3,$4,'interrupt_control',$5,$6,$6,$7,$8,$9,$10,$11,$12,$12,$13)`,
+		command.scope.GetWorkspaceId(), command.scope.GetSessionId(), targetID, runtimeInputID, string(eventIDs), sequence,
+		command.controlOperationID, childControlActionName(command.action), dispositionName, command.sourceToolUseEventID, inputStatus, now, committedAt); err != nil {
+		return nil, err
+	}
 	if disposition != bridgev1.ChildInterruptDisposition_CHILD_INTERRUPT_DISPOSITION_PENDING_CONTROL {
 		return target, nil
 	}
 	target.RuntimeInputId = &runtimeInputID
 	target.InterruptEventId = &eventID
 	target.InterruptEventSequence = &sequence
-	eventIDs, _ := json.Marshal([]string{eventID})
-	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,sequence_from,sequence_to,status,created_at,updated_at) VALUES ($1,$2,$3,$4,'interrupt_control',$5,$6,$6,'queued',$7,$7)`,
-		command.scope.GetWorkspaceId(), command.scope.GetSessionId(), targetID, runtimeInputID, string(eventIDs), sequence, now); err != nil {
-		return nil, err
-	}
 	payloadBytes, err := json.Marshal(runtimecontrol.InputQueuePayload{
 		WorkspaceID: command.scope.GetWorkspaceId(), SessionID: command.scope.GetSessionId(), SessionThreadID: targetID,
 		RuntimeInputID: runtimeInputID, EventIDs: []string{eventID}, SequenceFrom: sequence, SequenceTo: sequence, InputKind: "interrupt_control",
@@ -456,104 +503,53 @@ func insertChildInterruptTargetTx(ctx context.Context, tx *dbconnect.Tx, command
 }
 
 func readChildInterruptCensusTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, operationID string) ([]*bridgev1.ChildInterruptTarget, bool, error) {
-	rows, err := tx.Query(ctx, `SELECT event.session_thread_id,event.event_id,event.sequence,event.payload_json
-		FROM session_events event
-		JOIN session_threads root
-		  ON root.workspace_id=event.workspace_id AND root.session_id=event.session_id
-		 AND root.id=event.payload_json::jsonb ->> 'root_child_thread_id'
-		 AND root.parent_thread_id=$3
-		WHERE event.workspace_id=$1 AND event.session_id=$2 AND event.type=$4
-		 AND event.payload_json::jsonb ->> 'control_operation_id'=$5
-		ORDER BY event.session_thread_id FOR UPDATE OF event`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimecontrol.ChildInterruptRequestedEventType, operationID)
+	rows, err := readChildControlRowsTx(ctx, tx, scope, "target.control_operation_id=$4", operationID)
 	if err != nil {
 		return nil, false, err
 	}
-	defer func() { _ = rows.Close() }()
 	var targets []*bridgev1.ChildInterruptTarget
-	for rows.Next() {
-		var threadID, eventID, payloadJSON string
-		var sequence int64
-		if err := rows.Scan(&threadID, &eventID, &sequence, &payloadJSON); err != nil {
-			return nil, false, err
-		}
-		var payload childInterruptEventPayload
-		if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil || payload.TargetThreadID != threadID {
-			return nil, false, status.Error(codes.FailedPrecondition, "stored child interrupt census is invalid")
-		}
-		disposition := childInterruptDisposition(payload.Disposition)
+	for _, row := range rows {
+		disposition := childInterruptDisposition(row.disposition)
 		if disposition == bridgev1.ChildInterruptDisposition_CHILD_INTERRUPT_DISPOSITION_UNSPECIFIED {
 			return nil, false, status.Error(codes.FailedPrecondition, "stored child interrupt disposition is invalid")
 		}
-		target := &bridgev1.ChildInterruptTarget{ChildThreadId: threadID, Disposition: disposition}
+		target := &bridgev1.ChildInterruptTarget{ChildThreadId: row.threadID, Disposition: disposition}
 		if disposition == bridgev1.ChildInterruptDisposition_CHILD_INTERRUPT_DISPOSITION_PENDING_CONTROL {
-			if payload.RuntimeInputID == "" {
-				return nil, false, status.Error(codes.FailedPrecondition, "stored child interrupt input identity is missing")
-			}
-			target.RuntimeInputId, target.InterruptEventId, target.InterruptEventSequence = &payload.RuntimeInputID, &eventID, &sequence
+			runtimeInputID, eventID, sequence := row.runtimeInputID, row.eventIDs[0], row.sequence
+			target.RuntimeInputId, target.InterruptEventId, target.InterruptEventSequence = &runtimeInputID, &eventID, &sequence
 		}
 		targets = append(targets, target)
 	}
-	return targets, len(targets) > 0, rows.Err()
+	return targets, len(targets) > 0, nil
 }
 
 func readChildInterruptCensusBySourceTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, sourceID string) ([]*bridgev1.ChildInterruptTarget, string, bool, error) {
-	var operationID string
-	err := tx.QueryRow(ctx, `SELECT event.payload_json::jsonb ->> 'control_operation_id'
-		FROM session_events event
-		JOIN session_threads root
-		  ON root.workspace_id=event.workspace_id AND root.session_id=event.session_id
-		 AND root.id=event.payload_json::jsonb ->> 'root_child_thread_id'
-		 AND root.parent_thread_id=$3
-		WHERE event.workspace_id=$1 AND event.session_id=$2 AND event.type=$4
-		 AND event.payload_json::jsonb ->> 'source_tool_use_event_id'=$5
-		ORDER BY event.event_id LIMIT 1 FOR UPDATE OF event`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimecontrol.ChildInterruptRequestedEventType, sourceID,
-	).Scan(&operationID)
-	if dbconnect.IsNoRows(err) {
-		return nil, "", false, nil
-	}
-	if err != nil {
+	rows, err := readChildControlRowsTx(ctx, tx, scope, "target.control_source_tool_use_event_id=$4", sourceID)
+	if err != nil || len(rows) == 0 {
 		return nil, "", false, err
 	}
-	if operationID == "" {
-		return nil, "", false, status.Error(codes.FailedPrecondition, "stored child interrupt control operation is missing")
-	}
-	targets, ok, err := readChildInterruptCensusTx(ctx, tx, scope, operationID)
-	return targets, operationID, ok, err
+	targets, ok, err := readChildInterruptCensusTx(ctx, tx, scope, rows[0].operationID)
+	return targets, rows[0].operationID, ok, err
 }
 
 func validateStoredChildInterruptRequestTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, sourceID, rootID string, action bridgev1.ChildControlAction, descendants bool, declarationDigest string) error {
-	rows, err := tx.Query(ctx, `SELECT event.payload_json
-		FROM session_events event
-		JOIN session_threads root
-		  ON root.workspace_id=event.workspace_id AND root.session_id=event.session_id
-		 AND root.id=event.payload_json::jsonb ->> 'root_child_thread_id'
-		 AND root.parent_thread_id=$3
-		WHERE event.workspace_id=$1 AND event.session_id=$2 AND event.type=$4
-		 AND event.payload_json::jsonb ->> 'source_tool_use_event_id'=$5 FOR SHARE OF event`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimecontrol.ChildInterruptRequestedEventType, sourceID)
+	rows, err := readChildControlRowsTx(ctx, tx, scope, "target.control_source_tool_use_event_id=$4", sourceID)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rows.Close() }()
-	count := 0
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return err
-		}
-		var payload childInterruptEventPayload
-		if err := json.Unmarshal([]byte(raw), &payload); err != nil || payload.RootChildThreadID != rootID || payload.Action != childControlActionName(action) || payload.IncludeDescendants != descendants || payload.SourceToolUseEventID != sourceID || payload.DeclarationDigest != declarationDigest {
-			return status.Error(codes.AlreadyExists, "child interrupt idempotency conflict")
-		}
-		count++
+	if len(rows) == 0 {
+		return status.Error(codes.FailedPrecondition, "stored child interrupt census is missing")
 	}
-	if err := rows.Err(); err != nil {
+	root, ok := childControlRoot(rows)
+	if !ok {
+		return status.Error(codes.FailedPrecondition, "stored child interrupt census is invalid")
+	}
+	stored, err := declaredChildControlCommand(scope, sourceID, root.threadID, action)
+	if err != nil {
 		return err
 	}
-	if count == 0 {
-		return status.Error(codes.FailedPrecondition, "stored child interrupt census is missing")
+	if root.threadID != rootID || root.action != childControlActionName(action) || stored.includeDescendants != descendants || stored.declarationDigest != declarationDigest {
+		return status.Error(codes.AlreadyExists, "child interrupt idempotency conflict")
 	}
 	return nil
 }

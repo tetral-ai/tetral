@@ -508,8 +508,16 @@ changes provider-context eligibility while retaining the original audit events.
   exact direct public subagent plus interrupt/close action (or resume target).
   Bridge checks the route capability and parent-child ownership mechanically;
   interrupt targets only the declared child, close freezes that child and its
-  descendants, and resume targets exactly that child. Committed operation
-  replay validates the stored declaration digest without requiring an
+  descendants, and resume targets exactly that child. An accepted interrupt or
+  close stores one control row for each target (`bridge_api_child_interrupt.go`):
+  a mailbox row of kind `interrupt_control` with the command's
+  `control_operation_id`, `control_action`, the target's `control_disposition`
+  and the asking call in `control_source_tool_use_event_id`. A target that
+  needs a delivery gets the row `queued` with its Queue job; any other target
+  gets it `committed` in the same transaction. A repeat of the admission, the
+  wait for the command and the close read the command and its targets from
+  these rows, and the root target is the one whose parent is the asking thread;
+  the declaration digest is derived from the rows again, without requiring an
   executable route or decoding the source Tool input again.
 - **Lifecycle.** At most one terminal end per `model_request_id` (pod close and
   repair close both check inside the transaction, serialized on the start-row

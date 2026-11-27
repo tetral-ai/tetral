@@ -634,11 +634,13 @@ func TestPostgreSQLTaskNotificationCloseFenceFollowsSourceToolResult(t *testing.
 			if source == "answered" {
 				answerToolUseForRelationTest(t, f.admin, f.scope, sourceID)
 			}
-			seedBridgeAPIEvent(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, childID, "evt_close_fence_control", 1,
-				"agent.thread_interrupt_requested",
-				`{"root_child_thread_id":"`+childID+`","action":"close","source_tool_use_event_id":"`+sourceID+`","runtime_input_id":"close_fence_input","disposition":"pending_control"}`)
 			sessionfixture.SeedBridgeAPIRuntimeInbox(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, childID, "close_fence_input",
 				"interrupt_control", `[]`, "committed", f.scope.Binding.BindingId, f.scope.Binding.TargetPodUid, 1, 1)
+			if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_runtime_inbox SET control_operation_id='ctrl_close_fence', control_action='close',
+				control_disposition='pending_control', control_source_tool_use_event_id=$2 WHERE workspace_id=$1 AND runtime_input_id='close_fence_input'`,
+				f.scope.WorkspaceId, sourceID); err != nil {
+				t.Fatalf("store the close's control row: %v", err)
+			}
 			const taskID = "task_close_fence"
 			seedBridgeAPINotifiableBackgroundTask(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, childID, f.scope.Binding.BindingId, taskID, "evt_close_fence_task_source")
 			settleBridgeAPIBackgroundTask(t, f.admin, f.scope.SessionId, taskID, "completed",

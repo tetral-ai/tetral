@@ -15,9 +15,10 @@ The caller holds the Session mutation lock, so no admission races the read.
 | `ThreadOrAncestorClosingOrClosedTx` | as above, or the Thread or an ancestor is `closed_for_runtime`; a producer whose result must wait in parked custody after a child closed uses it, while reactivation uses the first so it can reopen the closed subtree |
 
 A failed or terminated Thread is never fenced. Each pending interrupt or close
-of the Thread or an ancestor is one candidate: its target Thread, its action,
-the Tool Use that asked for it and its mailbox row. A candidate fences while its
-mailbox row is `queued`, `delivering`, `accepted` or `parked`. Once the row is
-`committed`, it stops fencing when the asking call's `session_tool_calls` row
+of the Thread or an ancestor is one candidate: its control row, the mailbox row
+of kind `interrupt_control` whose `control_disposition` is `pending_control`,
+with its target Thread, its `control_action` and the Tool Use that asked for it
+(`control_source_tool_use_event_id`). A candidate fences while its row is
+`queued`, `delivering`, `accepted` or `parked`. Once the row is `committed`, it stops fencing when the asking call's `session_tool_calls` row
 has its `result_event_id`, or, for a close, when the target Thread is
 `closed_for_runtime`. A cancelled or dead-lettered row never fences.

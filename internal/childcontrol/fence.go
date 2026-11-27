@@ -50,20 +50,14 @@ func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 		SELECT parent.id,parent.parent_thread_id,parent.status FROM session_threads parent JOIN ancestors child ON child.parent_thread_id=parent.id
 		 WHERE parent.workspace_id=$1 AND parent.session_id=$2
 	)
-	SELECT event.session_thread_id,
-	       event.payload_json::jsonb ->> 'action',
-	       event.payload_json::jsonb ->> 'source_tool_use_event_id',
-	       COALESCE(inbox.status,'')
-	  FROM session_events event
-	  JOIN ancestors ON ancestors.id=event.session_thread_id
-	  LEFT JOIN session_runtime_inbox inbox
-	    ON inbox.workspace_id=event.workspace_id
-	   AND inbox.runtime_input_id=event.payload_json::jsonb ->> 'runtime_input_id'
-	 WHERE event.workspace_id=$1 AND event.session_id=$2
-	   AND event.type='agent.thread_interrupt_requested'
-	   AND event.payload_json::jsonb ->> 'disposition'='pending_control'
+	SELECT inbox.session_thread_id, inbox.control_action, inbox.control_source_tool_use_event_id, inbox.status
+	  FROM session_runtime_inbox inbox
+	  JOIN ancestors ON ancestors.id=inbox.session_thread_id
+	 WHERE inbox.workspace_id=$1 AND inbox.session_id=$2
+	   AND inbox.input_kind='interrupt_control'
+	   AND inbox.control_disposition='pending_control'
 	   AND ancestors.status NOT IN ('failed','terminated')
-	 FOR SHARE OF event`, workspaceID, sessionID, threadID)
+	 FOR SHARE OF inbox`, workspaceID, sessionID, threadID)
 	if err != nil {
 		return false, err
 	}

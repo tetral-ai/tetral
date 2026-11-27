@@ -581,7 +581,7 @@ func TestDraftDurableRuntimeTablesExist(t *testing.T) {
 			"created_at", "updated_at", "terminal_at",
 		},
 		"session_runtime_inbox": {
-			"workspace_id", "session_id", "session_thread_id", "runtime_input_id", "accept_order", "input_kind", "rejection_reason_code", "event_ids_json", "content_json", "run_id", "mail_delivery_id", "mail_source_thread_id", "mail_cause", "sequence_from", "sequence_to", "status", "binding_id", "binding_generation", "target_pod_uid", "created_at", "updated_at", "committed_at",
+			"workspace_id", "session_id", "session_thread_id", "runtime_input_id", "accept_order", "input_kind", "rejection_reason_code", "event_ids_json", "content_json", "run_id", "mail_delivery_id", "mail_source_thread_id", "mail_cause", "control_operation_id", "control_action", "control_disposition", "control_source_tool_use_event_id", "sequence_from", "sequence_to", "status", "binding_id", "binding_generation", "target_pod_uid", "created_at", "updated_at", "committed_at",
 		},
 		"session_runtime_status": {
 			"workspace_id", "session_id", "status", "status_event_id", "idle_since",
