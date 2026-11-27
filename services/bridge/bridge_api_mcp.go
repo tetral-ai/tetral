@@ -20,8 +20,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 )
 
-// This file owns the Bridge mcp protocol-family boundary.
-
 func (s *PostgreSQLBridgeAPIStore) ClaimMcpToolResult(ctx context.Context, request *bridgev1.ClaimMcpToolResultRequest) (*bridgev1.ClaimMcpToolResultResponse, error) {
 	if err := validateMCPClaimTarget(request.GetScope(), request.GetToolUseEventId(), request.GetClaimId()); err != nil {
 		return nil, err
@@ -74,10 +72,6 @@ func (s *PostgreSQLBridgeAPIStore) ClaimMcpToolResult(ctx context.Context, reque
 	return response, nil
 }
 
-// RelinquishMcpToolResult releases one exact, known-not-to-have-committed MCP
-// execution attempt. Ambiguous commit outcomes never use this operation: a
-// stored/consumed result or a different active claim is returned as stale and
-// remains authoritative.
 func (s *PostgreSQLBridgeAPIStore) RelinquishMcpToolResult(ctx context.Context, request *bridgev1.RelinquishMcpToolResultRequest) (*bridgev1.RelinquishMcpToolResultResponse, error) {
 	if err := validateMCPClaimTarget(request.GetScope(), request.GetToolUseEventId(), request.GetClaimId()); err != nil {
 		return nil, err
@@ -296,9 +290,6 @@ func (s *PostgreSQLBridgeAPIStore) CommitMcpToolResult(ctx context.Context, requ
 			return err
 		}
 		if replayed {
-			// This invocation generated its attachment after preflight. A concurrent
-			// commit won the durable identity, so only the attachment named by the
-			// replay response remains authoritative.
 			cleanupReplayedBlob = attachment != nil &&
 				response.GetDuplicate().GetAttachmentRef() != attachment.GetAttachmentRef()
 			return nil
@@ -486,9 +477,6 @@ func claimMCPToolResultTx(ctx context.Context, tx *dbconnect.Tx, proof lockedRun
 	return claimExistingMCPToolResultTx(ctx, tx, proof, request, tool, existing, now)
 }
 
-// claimExistingMCPToolResultTx replays a completed claim under the receipt
-// proof alone; any new claim or renewal first requires current process
-// authority on that same proof.
 func claimExistingMCPToolResultTx(ctx context.Context, tx *dbconnect.Tx, proof lockedRuntimeScope, request *bridgev1.ClaimMcpToolResultRequest, tool runtimecontrol.DurableToolExecution, existing runtimeToolResult, now time.Time) (*bridgev1.ClaimMcpToolResultResponse, error) {
 	if !sameMCPToolResult(existing, tool) {
 		return nil, status.Error(codes.AlreadyExists, "mcp tool use id conflicts with existing result")

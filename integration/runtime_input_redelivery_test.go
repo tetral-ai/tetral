@@ -123,8 +123,6 @@ func TestDeliveringInputsReachReplacementRuntimeAfterPodLoss(t *testing.T) {
 	}
 }
 
-// inputRedeliveryFixture composes Queue, placement and Bridge against installed
-// database roles; the Runtime transport is controlled to reproduce Pod loss.
 type inputRedeliveryFixture struct {
 	t                 *testing.T
 	ctx               context.Context

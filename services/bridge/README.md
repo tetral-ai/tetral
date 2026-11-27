@@ -687,7 +687,14 @@ changes provider-context eligibility while retaining the original audit events.
 - **Invariants a replacement must preserve.** The mcp-connector never writes the
   attachment store — Bridge is the sole writer, and attachment creation cannot
   be split from commit by a crash. Persisted results carry text, metadata, and
-  `attachment_ref` capabilities only, never raw or base64 media.
+  `attachment_ref` capabilities only, never raw or base64 media. Relinquish is
+  for an attempt known not to have committed; an ambiguous commit outcome never
+  relinquishes, and a stored or consumed result or another active claim answers
+  it as stale and stays authoritative. A replay of a completed claim needs only
+  the receipt proof; a new claim or a renewal also needs current process
+  authority on that proof. When a concurrent commit won the result after an
+  invocation made its attachment, only the attachment the replay names is
+  authoritative.
 - **Conformance.** `bridge_api_mcp_test.go`, `mcp_connector_production_composition_test.go`,
   plus the cross-owner compositions under `integration/`.
 

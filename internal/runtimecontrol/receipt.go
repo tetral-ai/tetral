@@ -68,7 +68,6 @@ func RequestHash(parts ...string) string {
 
 const AckCommitted = "committed"
 
-// Receipt identities shared by RPC closeout and Runner custody replay.
 const (
 	ChildInterruptRequestedEventType      = "agent.thread_interrupt_requested"
 	AckRejected                           = "rejected"
