@@ -94,6 +94,32 @@ The pinned identity is in `internal/schemaidentity`; a DDL change changes it.
   `-priority`: unary minus is not leakproof, so under row-level security a range
   bound on the expression runs as a filter after the policy instead of an index
   condition.
+- Job Runner repair discovery reads raw Runtime binding membership across
+  Workspaces in binding primary-key order. Its `runner_discovery` policies admit
+  only `SELECT`, on `session_runtime_bindings`, `session_runtime_status`,
+  `sessions`, `session_runtime_inbox`, `session_threads`, `session_tool_calls`
+  and `session_model_requests`, and only while the purpose setting
+  `tetral.runner_discovery` is set by one of the two `SECURITY DEFINER`
+  functions, which run as the table owner; a serving role that sets the flag
+  itself still sees only its own Workspace. `runtime_processes` is global and has
+  no Workspace policy. `tetral_job_runner_binding_upper()` is one reverse
+  primary-key seek. `tetral_job_runner_binding_page(...)` selects at most the
+  given limit of raw bindings in the key range (after, upper] in a
+  `MATERIALIZED` common table expression, so the limit holds before any join;
+  separate first and later statements keep the position an index condition. A
+  page returns identifiers, the binding target, the active flag and process
+  facts, never a receipt, payload or conversation content; a missing process is
+  `process_registered = false`, never an omitted row. The active flag is true
+  only when the runtime status names the exact binding and its Session exists,
+  and then the binding is running, its Session is rescheduling, an accepted
+  Inbox row targets the exact binding and Pod, or a thread of the Session that
+  is not in a run owes work: it ended `requires_action` with no queued,
+  delivering or accepted interrupt, no named call `pending` and no named
+  `resolving` call whose answer still waits in the Inbox, or it ended otherwise with an open
+  model request. The model-request probe is fenced with `OFFSET 0`, because
+  PostgreSQL 18 would otherwise turn the correlated probe into a hashed plan
+  that scans the table. A partly `NULL` or empty position, a missing upper bound
+  and a limit outside 1..128 are refused with `invalid_parameter_value`.
 
 ## Locks
 

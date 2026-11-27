@@ -2,13 +2,7 @@ package storage
 
 import "fmt"
 
-// Job Runner repair discovery reads raw Runtime binding membership across
-// Workspaces in binding primary-key order. Only the two security-definer
-// functions below, executing as the actual table owner with the
-// tetral.runner_discovery purpose flag set, pass these SELECT-only policies; a
-// serving role that sets the flag itself still sees only its own Workspace.
-// runtime_processes is a global table without Workspace RLS.
-var jobRunnerDiscoveryPolicyTables = []string{"session_runtime_bindings", "session_runtime_status", "sessions", "session_runtime_inbox"}
+var jobRunnerDiscoveryPolicyTables = []string{"session_runtime_bindings", "session_runtime_status", "sessions", "session_runtime_inbox", "session_threads", "session_tool_calls", "session_model_requests"}
 
 func jobRunnerDiscoveryPolicy(table string) string {
 	return fmt.Sprintf(`CREATE POLICY runner_discovery ON %s
@@ -16,10 +10,8 @@ func jobRunnerDiscoveryPolicy(table string) string {
  USING (current_setting('tetral.runner_discovery', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.%s'::regclass))`, table, table)
 }
 
-// The accepted-Inbox predicate of the binding page probes this exact identity.
 const createPostgreSQLSessionRuntimeInboxAcceptedBindingIndex = `CREATE INDEX idx_session_runtime_inbox_accepted_binding ON session_runtime_inbox(workspace_id, session_id, binding_id, binding_generation, target_pod_uid) WHERE status = 'accepted'`
 
-// The upper bound of a discovery cycle is one reverse primary-key seek.
 const createPostgreSQLJobRunnerBindingUpperFunction = `CREATE FUNCTION public.tetral_job_runner_binding_upper()
 RETURNS TABLE(workspace_id text, session_id text)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
@@ -31,10 +23,6 @@ AS $$ BEGIN
   LIMIT 1;
 END $$`
 
-// jobRunnerBindingPage selects at most $5 raw binding rows of the key range
-// (after, upper] before any eligibility join; the MATERIALIZED CTE keeps that
-// LIMIT ahead of the per-row status, Session, Inbox and process lookups.
-// Separate first and later statements keep the position an index condition.
 func jobRunnerBindingPage(afterBound bool) string {
 	lower := ""
 	if afterBound {
@@ -59,6 +47,37 @@ func jobRunnerBindingPage(afterBound bool) string {
                      WHERE inbox.workspace_id = raw.workspace_id AND inbox.session_id = raw.session_id
                        AND inbox.binding_id = raw.binding_id AND inbox.binding_generation = raw.binding_generation
                        AND inbox.target_pod_uid = raw.agent_runtime_pod_uid AND inbox.status = 'accepted')
+                  OR (session.lifecycle_state <> 'deleted' AND EXISTS (
+                    SELECT 1 FROM public.session_threads thread
+                     WHERE thread.workspace_id = raw.workspace_id AND thread.session_id = raw.session_id
+                       AND thread.run_id IS NULL AND thread.status NOT IN ('terminated', 'failed', 'closed_for_runtime')
+                       AND CASE WHEN thread.stop_reason = 'requires_action' THEN
+                             NOT EXISTS (
+                               SELECT 1 FROM public.session_runtime_inbox interrupt
+                                WHERE interrupt.workspace_id = thread.workspace_id AND interrupt.session_id = thread.session_id
+                                  AND interrupt.session_thread_id = thread.id AND interrupt.input_kind = 'interrupt_control'
+                                  AND interrupt.status IN ('queued', 'delivering', 'accepted'))
+                             AND NOT EXISTS (
+                               SELECT 1 FROM public.session_tool_calls call
+                                WHERE call.workspace_id = thread.workspace_id AND call.session_id = thread.session_id
+                                  AND call.session_thread_id = thread.id AND call.tool_use_event_id = ANY(thread.stop_reason_event_ids)
+                                  AND call.status = 'pending')
+                             AND NOT EXISTS (
+                               SELECT 1 FROM public.session_tool_calls call
+                                JOIN public.session_runtime_inbox answer
+                                  ON answer.workspace_id = call.workspace_id AND answer.session_id = call.session_id
+                                 AND answer.session_thread_id = call.session_thread_id AND answer.input_kind = 'tool_confirmation'
+                                 AND answer.status NOT IN ('committed', 'cancelled', 'dead_lettered')
+                                 AND answer.content_json::jsonb -> 0 ->> 'tool_use_id' = call.tool_use_event_id
+                                WHERE call.workspace_id = thread.workspace_id AND call.session_id = thread.session_id
+                                  AND call.session_thread_id = thread.id AND call.tool_use_event_id = ANY(thread.stop_reason_event_ids)
+                                  AND call.status = 'resolving')
+                           ELSE EXISTS (
+                             SELECT 1 FROM public.session_model_requests request
+                              WHERE request.workspace_id = thread.workspace_id AND request.session_id = thread.session_id
+                                AND request.session_thread_id = thread.id AND request.state = 'open'
+                              OFFSET 0)
+                           END))
              FROM public.session_runtime_status runtime
              JOIN public.sessions session
                ON session.workspace_id = runtime.workspace_id AND session.id = runtime.session_id
@@ -77,14 +96,6 @@ func jobRunnerBindingPage(afterBound bool) string {
    ORDER BY raw.workspace_id, raw.session_id`
 }
 
-// The page returns identifiers, binding target, the active flag and process
-// facts only; never a receipt, payload or conversation content. The active flag
-// is true only when runtime status matches the exact binding identity and its
-// Session exists, and then the binding is running, its Session is
-// rescheduling, or an accepted Inbox row targets the exact binding and Pod. A
-// missing process is process_registered=false, never an omitted row. A partly
-// NULL or empty position, a missing upper bound and a limit outside 1..128 are
-// rejected with invalid_parameter_value.
 var createPostgreSQLJobRunnerBindingPageFunction = `CREATE FUNCTION public.tetral_job_runner_binding_page(text, text, text, text, integer)
 RETURNS TABLE(workspace_id text, session_id text, binding_id text, binding_generation bigint,
  agent_runtime_namespace text, agent_runtime_pod_name text, agent_runtime_pod_uid text,

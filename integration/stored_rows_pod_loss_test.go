@@ -25,19 +25,26 @@ func (s *rowsSession) loseThePod() {
 
 func (s *rowsSession) repairThePod() {
 	s.t.Helper()
+	s.runTheRepair()
+	if bindings := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`); bindings != 0 {
+		s.t.Fatalf("the repair left %d bindings", bindings)
+	}
+}
+
+func (s *rowsSession) runTheRepair() jobrunner.RuntimePodLossRepairRun {
+	s.t.Helper()
 	clock, resolver := s.runner.Clock, s.runner.TargetResolver
 	now := time.Now().UTC()
 	s.runner.Clock = func() time.Time { return now }
 	s.runner.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod, Snapshot: func() kubernetes.BindingVisibilitySnapshot {
 		return kubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
 	}}
-	if _, err := repairRuntimePodLoss(s.ctx, s.runner); err != nil {
+	run := jobrunner.NewRuntimePodLossRepair(s.runner, nil, nil).RepairRun(s.ctx)
+	s.runner.Clock, s.runner.TargetResolver = clock, resolver
+	if err := run.Err(); err != nil {
 		s.t.Fatalf("pod-loss repair: %v", err)
 	}
-	s.runner.Clock, s.runner.TargetResolver = clock, resolver
-	if bindings := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`); bindings != 0 {
-		s.t.Fatalf("the repair left %d bindings", bindings)
-	}
+	return run
 }
 
 func (s *rowsSession) events(eventType string) int {
@@ -202,4 +209,42 @@ func TestAPodLossKeepsTheOwedErrorOfATurn(t *testing.T) {
 			t.Fatalf("after the closing write: thread %+v with %d errors; want idle with the stored reason and one error", row, s.events("session.error"))
 		}
 	})
+}
+
+func TestAPodLossRepairsAnIdleSessionOnlyWhenAThreadOwesWork(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		setup    func(*rowsSession)
+		repaired bool
+	}{
+		{"every waited call ended", func(s *rowsSession) { s.endEveryWaitedCall() }, true},
+		{"a call waits for its approval", func(s *rowsSession) { s.waitForApproval(s.mainID, "read the file") }, false},
+		{"the turn ended", func(s *rowsSession) {
+			runID, _ := s.openRun(s.mainID, "hello")
+			if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
+				s.t.Fatalf("the closing idle = %v", response)
+			}
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newRowsSession(t)
+			c.setup(s)
+			if status := s.queryString(`SELECT status FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1`); status != "idle" {
+				t.Fatalf("the Session's runtime status before the loss = %s; want idle", status)
+			}
+			before := s.threadRows(s.mainID)
+			run := s.runTheRepair()
+			bindings := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`)
+			jobs := s.recoveryJobs(s.mainID)
+			if c.repaired && (run.Candidates != 1 || run.Repaired != 1 || bindings != 0 || len(jobs) != 1) {
+				t.Fatalf("the repair = %+v with %d bindings and recovery jobs %v; want the Session repaired and one recovery of its thread", run, bindings, jobs)
+			}
+			if !c.repaired && (run.Candidates != 0 || run.Repaired != 0 || bindings != 1 || len(jobs) != 0) {
+				t.Fatalf("the repair = %+v with %d bindings and recovery jobs %v; want the binding kept for the next delivery and no recovery", run, bindings, jobs)
+			}
+			if after := s.threadRows(s.mainID); after != before {
+				t.Fatalf("the repair changed the thread's rows:\n%s\nto\n%s", before, after)
+			}
+		})
+	}
 }

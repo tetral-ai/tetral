@@ -431,7 +431,54 @@ func runtimePodLossSessionActiveTx(
 	if dbconnect.IsNoRows(err) {
 		return false, nil
 	}
-	return active, err
+	if err != nil || active {
+		return active, err
+	}
+	return runtimePodLossThreadOwesWorkTx(ctx, tx, workspaceID, sessionID, binding)
+}
+
+func runtimePodLossThreadOwesWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, binding runtimecontrol.Binding) (bool, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT id FROM session_threads WHERE workspace_id = $1 AND session_id = $2 ORDER BY id`,
+		workspaceID, sessionID,
+	)
+	if err != nil {
+		return false, err
+	}
+	threadIDs := make([]string, 0)
+	for rows.Next() {
+		var threadID string
+		if err := rows.Scan(&threadID); err != nil {
+			_ = rows.Close()
+			return false, err
+		}
+		threadIDs = append(threadIDs, threadID)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return false, err
+	}
+	_ = rows.Close()
+	for _, threadID := range threadIDs {
+		scope := runtimePodLostRepairScope(workspaceID, sessionID, threadID, binding)
+		thread, err := runtimecontrol.ReadThreadRowTx(ctx, tx, scope)
+		if err != nil {
+			return false, err
+		}
+		facts, err := runtimecontrol.ThreadFactsTx(ctx, tx, scope, thread)
+		if err != nil {
+			return false, err
+		}
+		switch facts.State() {
+		case runtimecontrol.ThreadContinuationDue, runtimecontrol.ThreadClosingDue:
+			return true, nil
+		case runtimecontrol.ThreadIdleDone:
+			if facts.OpenRequest {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func runtimePodLostStaleFenceError(message string) runtimecontrol.PreparationError {

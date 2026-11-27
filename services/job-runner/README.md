@@ -228,14 +228,21 @@ Discovery pages raw binding membership across workspaces in
 A cycle captures its upper key first. A page selects at most 128 raw bindings
 before joining runtime status, Session state, accepted Inbox and process facts,
 and reports each binding as active when its exact binding runs, its Session is
-rescheduling, or an accepted Inbox names that exact binding. The page query
+rescheduling, an accepted Inbox names that exact binding, or a thread of the
+Session that is not in a run owes work (a `requires_action` stop with no
+pending interrupt, no named call `pending` and no named `resolving` call whose
+answer still waits in the Inbox, or another stop with an open model request). The page query
 runs in a read-only repeatable-read transaction under a one-second limit, the
 watcher snapshot is taken after that query, and the transaction closes before
 any mutation. An active binding whose registered process is past startup and
-noncurrent, not visibly reusable or not accepting is nominated. Running
-Runtime status or a rescheduling Session admits proactive closeout; an idle
-retained binding remains for the next input to replace through the same
-Session lock and binding-generation/process fence.
+noncurrent, not visibly reusable or not accepting is nominated. Under the
+Session lock the mutation decides again: running Runtime status, a rescheduling
+Session, an accepted Inbox of the binding, or a thread whose stored facts
+(`runtimecontrol.ThreadFactsTx`) are due a continuation or a closing, or idle
+with an open model request, admits proactive closeout, which queues one
+recovery job per such thread. An idle retained binding with nothing owed
+remains for the next input to replace through the same Session lock and
+binding-generation/process fence.
 
 The owner keeps one page of nominated candidates and drains them before reading
 another page; a run performs at most 8 candidate mutations (3 seconds each)
@@ -637,7 +644,9 @@ Acquisition and repair controls are `job_runner_slots_test.go` (slot refill,
 release after closure, retry hint and capped backoff, slot gauges),
 `runtime_pod_loss_repair_test.go` (startup, signal and deadline runs; bounded
 pages and mutations), `runtime_binding_discovery_test.go` (the discovery
-functions under the installed role) and the composed
+functions under the installed role, the Runner's only cross-Workspace reads,
+including a plan check that the page limits a primary-key range scan and probes
+one index per raw row) and the composed
 `integration/job_runner_loop_developer_test.go`, which drives `RunJobRunnerLoop`
 over the generated Queue client with work admitted through the public API in
 two Workspaces, the

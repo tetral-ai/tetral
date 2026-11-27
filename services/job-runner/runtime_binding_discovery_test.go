@@ -18,11 +18,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 )
 
-// The two binding discovery functions are the Runner's only cross-Workspace
-// reads. Under the real Job Runner role they page raw binding membership in key
-// order with the exact active predicate; its own direct reads, a spoofed purpose
-// flag, a shadowed search path or a function owned by anyone but the table owner
-// reveal nothing, and other workloads cannot execute them.
 func TestJobRunnerBindingDiscoveryFunctionBoundary(t *testing.T) {
 	ctx := context.Background()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
@@ -201,8 +196,6 @@ func TestJobRunnerBindingDiscoveryFunctionBoundary(t *testing.T) {
 			if !ownerMatches || !definer || !fixedPath || publicExecute {
 				t.Fatalf("%s owner=table owner %t definer %t fixed path %t public %t", function, ownerMatches, definer, fixedPath, publicExecute)
 			}
-			// Owned by any role other than the table owner, the function fails
-			// the owner predicate and discovers nothing.
 			//nolint:gosec // G202: only the quoted installer-owned role identifier is concatenated.
 			if _, err := admin.Exec(`ALTER FUNCTION ` + function + ` OWNER TO ` + pgx.Identifier{runnerRole}.Sanitize()); err != nil {
 				t.Fatal(err)
@@ -217,10 +210,6 @@ func TestJobRunnerBindingDiscoveryFunctionBoundary(t *testing.T) {
 	})
 }
 
-// Under the real Job Runner role, with sequential scans and sorts disabled and
-// a generic plan, the binding page applies its LIMIT to a primary-key range
-// scan inside the materialized raw CTE, and each joined fact is an index probe
-// per raw row, so eligibility never widens the rows read.
 func TestJobRunnerBindingPageLimitsRawRowsBeforeEligibility(t *testing.T) {
 	ctx := context.Background()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
@@ -232,7 +221,7 @@ func TestJobRunnerBindingPageLimitsRawRowsBeforeEligibility(t *testing.T) {
 		}
 		seedDiscoveryBinding(t, admin, "default", fmt.Sprintf("sesn_plan_%02d", index), status, 0)
 	}
-	if _, err := admin.Exec(`ANALYZE session_runtime_bindings; ANALYZE session_runtime_status; ANALYZE sessions; ANALYZE session_runtime_inbox; ANALYZE runtime_processes`); err != nil {
+	if _, err := admin.Exec(`ANALYZE session_runtime_bindings; ANALYZE session_runtime_status; ANALYZE sessions; ANALYZE session_runtime_inbox; ANALYZE runtime_processes; ANALYZE session_threads; ANALYZE session_tool_calls; ANALYZE session_model_requests`); err != nil {
 		t.Fatal(err)
 	}
 	var runnerRole string
@@ -295,7 +284,7 @@ func TestJobRunnerBindingPageLimitsRawRowsBeforeEligibility(t *testing.T) {
 		if page.afterSession != nil && strings.Count(evidence.rawIndexCond, "ROW(workspace_id, session_id)") != 2 {
 			t.Fatalf("%s page bounds are not index conditions: %q\n%s", page.name, evidence.rawIndexCond, notices.raw())
 		}
-		for _, relation := range []string{"session_runtime_status", "sessions", "runtime_processes"} {
+		for _, relation := range []string{"session_runtime_status", "sessions", "runtime_processes", "session_threads"} {
 			if loops, ok := evidence.probes[relation]; !ok || loops > 8 {
 				t.Fatalf("%s page joins %s with %v index probes; want one per raw row\n%s", page.name, relation, loops, notices.raw())
 			}
@@ -361,8 +350,6 @@ func (n *discoveryNoticeLog) raw() string {
 	return strings.Join(n.messages, "\n---\n")
 }
 
-// pagePlan returns the nested plan auto_explain logged for the function's first
-// or continuation page statement.
 func (n *discoveryNoticeLog) pagePlan(t *testing.T, continuation bool) map[string]any {
 	t.Helper()
 	n.mu.Lock()
@@ -387,9 +374,6 @@ func (n *discoveryNoticeLog) pagePlan(t *testing.T, continuation bool) map[strin
 	return nil
 }
 
-// seedDiscoveryBinding creates a Session with a binding and, unless
-// runtimeStatus is empty, a runtime status row; generationOffset makes the
-// status point at another binding generation.
 func seedDiscoveryBinding(t *testing.T, admin *sql.DB, workspaceID string, sessionID string, runtimeStatus string, generationOffset int64) {
 	t.Helper()
 	sessionfixture.SeedBridgeAPISession(t, admin, workspaceID, sessionID, "thrd_"+sessionID)
@@ -413,8 +397,6 @@ func seedDiscoveryBinding(t *testing.T, admin *sql.DB, workspaceID string, sessi
 	}
 }
 
-// seedDiscoveryAcceptedInbox accepts one input for the Session's binding;
-// podUID overrides the target Pod.
 func seedDiscoveryAcceptedInbox(t *testing.T, admin *sql.DB, sessionID string, podUID string) {
 	t.Helper()
 	if podUID == "" {
