@@ -966,6 +966,7 @@ func (s *PostgreSQLBridgeAPIStore) CommitRuntimeTermination(ctx context.Context,
 		if err != nil {
 			return err
 		}
+		duplicate = result.Repeated
 		resultJSON, err := runtimecontrol.MarshalJSON(result)
 		if err != nil {
 			return err

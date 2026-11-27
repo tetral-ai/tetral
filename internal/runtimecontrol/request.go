@@ -15,6 +15,7 @@ import (
 type RuntimeTerminationResult struct {
 	FailureEventID  string `json:"failure_event_id"`
 	CloseoutEventID string `json:"closeout_event_id"`
+	Repeated        bool   `json:"-"`
 }
 
 func SettleRuntimeTerminationTx(
@@ -27,6 +28,10 @@ func SettleRuntimeTerminationTx(
 	failureJSON string,
 	now time.Time,
 ) (RuntimeTerminationResult, RuntimeTerminationCustodyTransitions, error) {
+	if threadScope.Status == "failed" || threadScope.Status == "terminated" {
+		first, err := firstRuntimeTerminationTx(ctx, tx, scope)
+		return first, RuntimeTerminationCustodyTransitions{}, err
+	}
 	if err := closeRuntimeTerminationSpansTx(ctx, tx, scope, failure, now); err != nil {
 		return RuntimeTerminationResult{}, RuntimeTerminationCustodyTransitions{}, err
 	}
@@ -118,4 +123,25 @@ type Usage struct {
 	OutputTotal     int64
 	OutputReasoning *int64
 	Total           *int64
+}
+
+func firstRuntimeTerminationTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (RuntimeTerminationResult, error) {
+	result := RuntimeTerminationResult{Repeated: true}
+	err := tx.QueryRow(ctx,
+		`SELECT closeout.event_id, failure.event_id
+		   FROM session_events closeout
+		   JOIN session_events failure
+		     ON failure.workspace_id = closeout.workspace_id AND failure.session_id = closeout.session_id
+		    AND failure.session_thread_id = closeout.session_thread_id AND failure.type = 'session.error'
+		    AND failure.runtime_write_id = closeout.runtime_write_id || ':error'
+		  WHERE closeout.workspace_id = $1 AND closeout.session_id = $2 AND closeout.session_thread_id = $3
+		    AND closeout.type IN ('session.thread_status_terminated', 'session.status_terminated')
+		  ORDER BY closeout.sequence
+		  LIMIT 1`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
+	).Scan(&result.CloseoutEventID, &result.FailureEventID)
+	if dbconnect.IsNoRows(err) {
+		return RuntimeTerminationResult{}, status.Error(codes.FailedPrecondition, "runtime thread ended without a termination of its own")
+	}
+	return result, err
 }
