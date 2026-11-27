@@ -15,10 +15,11 @@ import (
 func (s *rowsSession) loseThePod() {
 	s.t.Helper()
 	s.repairThePod()
-	s.generation++
-	s.bind()
+	s.startNewPod()
 	for s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND status='pending' AND payload_json::jsonb->>'session_id'=$1`) > 0 {
-		s.ack(s.leaseJob("a recovery", func(job *queue.Job) bool { return job.Kind == queue.KindRuntimeRecovery }))
+		leased := s.leaseRecovery()
+		s.prepare(leased)
+		s.ack(leased)
 	}
 }
 

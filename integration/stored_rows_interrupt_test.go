@@ -60,9 +60,7 @@ func TestAnInterruptEndsAWaitingCallWhetherOrNotARuntimeHoldsTheSession(t *testi
 		t.Fatalf("the cold load after the repeat: thread %v, waiting %v", loaded.GetThread(), loaded.GetWaitingCalls())
 	}
 
-	unbound := newRowsSessionIn(t, bound.admin, bound.workloads)
-	unbound.unbind()
-	unbound.bindOn(bound.podUID)
+	unbound := newRowsSessionOn(t, bound.admin, bound.workloads, bound.podUID)
 	_, unboundCall := unbound.waitForApproval(unbound.mainID, "read the file")
 	unbound.unbind()
 	unboundInterrupt := unbound.interrupt(unbound.mainID)

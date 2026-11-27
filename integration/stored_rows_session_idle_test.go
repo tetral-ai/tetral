@@ -137,6 +137,7 @@ func TestTheSessionIdleIsBuiltFromTheThreadRows(t *testing.T) {
 
 	t.Run("end_turn while the main thread has not idled", func(t *testing.T) {
 		s := newRowsSession(t)
+		s.configure()
 		child := s.child(id.New("sthr_"))
 		childRun, _ := s.openRun(child, "")
 		s.exhaustRetries(child, childRun)

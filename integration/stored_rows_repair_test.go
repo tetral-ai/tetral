@@ -149,8 +149,8 @@ func TestThePodLossRepairRecoversEachThreadWithOwedWork(t *testing.T) {
 				return
 			}
 
-			s.generation++
-			s.bind()
+			s.startNewPod()
+			s.deliverUnanswered(s.leaseRecovery())
 			repair()
 			jobs := s.recoveryJobs(s.mainID)
 			if len(jobs) != 2 {

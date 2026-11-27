@@ -27,6 +27,7 @@ func TestAnInterruptCancelsByTheOrderOfTheMailbox(t *testing.T) {
 	for _, position := range []string{"before", "after"} {
 		t.Run("the interrupt's event "+position+" the messages", func(t *testing.T) {
 			s := newRowsSession(t)
+			s.configure()
 			first := s.message("first")
 			interrupt := s.interrupt(s.mainID)
 			second := s.message("second")

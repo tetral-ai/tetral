@@ -39,8 +39,8 @@ func TestTheLatestRecoveryJobOfAThreadHasAuthorityWhicheverLossOrReleaseQueuedIt
 			s := newRowsSession(t)
 			s.openRun(s.mainID, "hello")
 			c.first(s)
-			s.generation++
-			s.bind()
+			s.startNewPod()
+			s.deliverUnanswered(s.leaseRecovery())
 			c.second(s)
 			jobs := s.recoveryJobs(s.mainID)
 			if len(jobs) != 2 {

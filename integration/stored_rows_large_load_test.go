@@ -91,6 +91,7 @@ func (s *rowsSession) loadAll(scope *bridgev1.RuntimeScope, beforeEachPage func(
 
 func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 	s := newRowsSession(t)
+	s.configure()
 	var accepted []string
 	var inputIDs []string
 	for request := range 3 {
@@ -116,8 +117,8 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 			}
 		}
 		for _, inputID := range got.order {
-			if got.statuses[inputID] != "queued" {
-				t.Fatalf("%s: the row of %s is %q; want its status queued", name, inputID, got.statuses[inputID])
+			if stored := s.mailbox(inputID); got.statuses[inputID] != stored {
+				t.Fatalf("%s: the row of %s is %q; want its stored status %q", name, inputID, got.statuses[inputID], stored)
 			}
 		}
 	}
@@ -143,8 +144,8 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 	checkAnswerSize(t, "LoadContext", again)
 
 	s.unbind()
-	s.generation++
-	s.bind()
+	s.startNewPod()
+	s.prepare(s.leaseInput(inputIDs[0]))
 	second := s.scope(s.mainID)
 	secondLoad := s.loadAll(second, nil)
 	compare("the second client's load", secondLoad, all)
