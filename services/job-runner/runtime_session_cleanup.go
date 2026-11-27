@@ -43,9 +43,7 @@ func (c cleanupSessionClaim) binding() runtimecontrol.Binding {
 type cleanupSessionClaim struct {
 	WorkspaceID       string
 	SessionID         string
-	SessionThreadID   string
 	CleanupJobID      string
-	IdleEventID       string
 	BindingID         string
 	BindingGeneration int64
 	PodUID            string
@@ -227,7 +225,6 @@ type sessionDeleteCleanupState struct {
 	DeleteCleanupID string
 	Binding         runtimecontrol.Binding
 	HasBinding      bool
-	SessionThreadID string
 }
 
 func (s *PostgreSQLRuntimeDeliveryStore) prepareSessionDeleteCleanupCommandTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, port int, now time.Time) (RuntimeCommandPlan, error) {
@@ -269,7 +266,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareSessionDeleteCleanupCommandTx(ct
 
 func loadSessionDeleteCleanupStateTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, lock bool) (sessionDeleteCleanupState, bool, error) {
 	state := sessionDeleteCleanupState{WorkspaceID: job.WorkspaceID, SessionID: job.SessionID, DeleteCleanupID: job.DeleteCleanupID}
-	query := `SELECT lifecycle_state, delete_cleanup_id, COALESCE(main_thread_id, '')
+	query := `SELECT lifecycle_state, delete_cleanup_id
 		          FROM sessions
 		         WHERE workspace_id = $1 AND id = $2`
 	if lock {
@@ -277,7 +274,7 @@ func loadSessionDeleteCleanupStateTx(ctx context.Context, tx *dbconnect.Tx, job 
 	}
 	var lifecycleState string
 	var storedDeleteCleanupID sql.NullString
-	if err := tx.QueryRow(ctx, query, job.WorkspaceID, job.SessionID).Scan(&lifecycleState, &storedDeleteCleanupID, &state.SessionThreadID); dbconnect.IsNoRows(err) {
+	if err := tx.QueryRow(ctx, query, job.WorkspaceID, job.SessionID).Scan(&lifecycleState, &storedDeleteCleanupID); dbconnect.IsNoRows(err) {
 		return state, true, nil
 	} else if err != nil {
 		return state, false, err
@@ -424,8 +421,7 @@ func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob
 		return cleanupSessionClaim{}, false, runtimecontrol.PreparationError{Kind: "cleanup_idle_fence_invalid", Message: "cleanup idle fence is missing", Retryable: false}
 	}
 
-	threadID := mainThreadID.String
-	if threadID == "" {
+	if mainThreadID.String == "" {
 		return cleanupSessionClaim{}, false, runtimecontrol.PreparationError{Kind: "cleanup_idle_fence_invalid", Message: "cleanup thread fence is missing", Retryable: false}
 	}
 	if options.RejectNewerInput {
@@ -469,9 +465,7 @@ func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob
 	return cleanupSessionClaim{
 		WorkspaceID:       job.WorkspaceID,
 		SessionID:         job.SessionID,
-		SessionThreadID:   threadID,
 		CleanupJobID:      job.CleanupJobID,
-		IdleEventID:       statusEventID.String,
 		BindingID:         binding.BindingID,
 		BindingGeneration: binding.BindingGeneration,
 		PodUID:            binding.PodUID,
@@ -625,7 +619,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeSessionDeleteCleanup(ctx contex
 		}
 		if state.HasBinding {
 			claim := cleanupSessionClaim{
-				WorkspaceID: job.WorkspaceID, SessionID: job.SessionID, SessionThreadID: state.SessionThreadID,
+				WorkspaceID: job.WorkspaceID, SessionID: job.SessionID,
 				CleanupJobID: job.DeleteCleanupID,
 				BindingID:    state.Binding.BindingID, BindingGeneration: state.Binding.BindingGeneration,
 				PodUID: state.Binding.PodUID, RuntimeProcessID: state.Binding.RuntimeProcessID, PodIP: state.Binding.PodIP, PodName: state.Binding.PodName,
