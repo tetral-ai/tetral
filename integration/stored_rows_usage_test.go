@@ -98,8 +98,11 @@ func TestUsageCountsEndedRequestsAndTheStreamShowsOnlyProviderAnswers(t *testing
 	summaryEnd := s.queryString(`SELECT event_id FROM session_events WHERE workspace_id='default' AND session_id=$1 AND model_request_id='mreq_summary' AND type='span.model_request_end'`)
 	s.idle(s.mainID, runID, "end_turn")
 
-	reviewer := id.New("sthr_")
-	sessionfixture.SeedBridgeAPIInternalReviewerThread(t, s.admin, "default", s.sessionID, s.mainID, reviewer)
+	trunk, err := s.bridge.EnsureApprovalReviewerTrunk(s.ctx, &bridgev1.EnsureApprovalReviewerTrunkRequest{Scope: s.scope(s.mainID), EnsureOperationId: id.New("ensure_")})
+	if err != nil || trunk.GetCommitted() == nil {
+		t.Fatalf("the reviewer trunk = %v, %v", trunk, err)
+	}
+	reviewer := trunk.GetCommitted().GetReviewerThreadId()
 	reviewRun, _ := s.openRun(reviewer, "")
 	s.startKind(reviewer, "mreq_review", runtimecontrol.RequestKindApprovalReviewer, 0)
 	s.answer(reviewer, "mreq_review", "approve")
