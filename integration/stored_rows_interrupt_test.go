@@ -60,6 +60,8 @@ func TestAnInterruptEndsAWaitingCallWhetherOrNotARuntimeHoldsTheSession(t *testi
 	}
 
 	unbound := newRowsSessionIn(t, bound.admin, bound.workloads)
+	unbound.unbind()
+	unbound.bindOn(bound.podUID)
 	_, unboundCall := unbound.waitForApproval(unbound.mainID, "read the file")
 	unbound.unbind()
 	unboundInterrupt := unbound.interrupt(unbound.mainID)
