@@ -1503,9 +1503,9 @@ func requireOpenChildParentTx(ctx context.Context, tx *dbconnect.Tx, scope *brid
 func loadDeclaredSubagentPrefixTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, sourceToolUseEventID string, messageSequences []int64) (*threadContextPrefixEnvelope, error) {
 	var modelRequestID string
 	if err := tx.QueryRow(ctx, `SELECT model_request_id
-		FROM session_events
-		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND event_id=$4
-		 AND type='agent.tool_use' AND visibility='public' AND model_request_id IS NOT NULL
+		FROM session_tool_calls
+		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4
+		 AND model_request_id IS NOT NULL
 		FOR SHARE`, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), sourceToolUseEventID).Scan(&modelRequestID); dbconnect.IsNoRows(err) {
 		return nil, status.Error(codes.FailedPrecondition, "sub-agent source Tool boundary is missing")
 	} else if err != nil {
@@ -1525,15 +1525,13 @@ func loadDeclaredSubagentPrefixTx(ctx context.Context, tx *dbconnect.Tx, scope *
 		rows, err := tx.Query(ctx, `WITH requested AS (
 			SELECT sequence, ordinality
 			FROM unnest($5::bigint[]) WITH ORDINALITY AS selected(sequence, ordinality)
-		) SELECT m.kind,m.sequence,`+runtimecontrol.StoredMessageContentSQL+`,
+		) SELECT m.kind,m.sequence,m.source,m.input_key,`+runtimecontrol.StoredMessageContentSQL+`,
 			CASE WHEN m.kind <> 'assistant' THEN true
 			     WHEN m.model_request_id IS NULL THEN false
 			     ELSE EXISTS (
-			       SELECT 1 FROM session_events ended
+			       SELECT 1 FROM session_model_requests ended
 			       WHERE ended.workspace_id=m.workspace_id AND ended.session_id=m.session_id
-			        AND ended.session_thread_id=m.session_thread_id
-			        AND ended.model_request_id=m.model_request_id
-			        AND ended.type='span.model_request_end'
+			        AND ended.model_request_id=m.model_request_id AND ended.state <> 'open'
 			     )
 			END AS sealed
 		FROM requested
@@ -1550,10 +1548,10 @@ func loadDeclaredSubagentPrefixTx(ctx context.Context, tx *dbconnect.Tx, scope *
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var kind string
-			var content sql.NullString
+			var source, inputKey, content sql.NullString
 			var sequence int64
 			var sealed bool
-			if err := rows.Scan(&kind, &sequence, &content, &sealed); err != nil {
+			if err := rows.Scan(&kind, &sequence, &source, &inputKey, &content, &sealed); err != nil {
 				return nil, err
 			}
 			if !sealed {
@@ -1567,7 +1565,8 @@ func loadDeclaredSubagentPrefixTx(ctx context.Context, tx *dbconnect.Tx, scope *
 			if err != nil {
 				return nil, err
 			}
-			entries = append(entries, bridgeRuntimeContextEntry{MessageSequence: sequence, ContextKind: kind, Parts: parts})
+			entries = append(entries, bridgeRuntimeContextEntry{MessageSequence: sequence, ContextKind: kind,
+				Source: source.String, InputKey: inputKey.String, Parts: parts})
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
@@ -1628,7 +1627,7 @@ func loadDurablePrefixEntriesThroughTx(ctx context.Context, tx *dbconnect.Tx, sc
 	rows, err := tx.Query(ctx, `WITH latest_compaction AS (
 		SELECT MAX(sequence) AS boundary_sequence FROM session_messages
 		 WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND kind='compaction' AND sequence <= $4
-	) SELECT m.kind,m.sequence,`+runtimecontrol.StoredMessageContentSQL+`
+	) SELECT m.kind,m.sequence,m.source,m.input_key,`+runtimecontrol.StoredMessageContentSQL+`
 	FROM session_messages m CROSS JOIN latest_compaction c
 	`+runtimecontrol.StoredMessagePartsJoinSQL+`
 	WHERE m.workspace_id=$1 AND m.session_id=$2 AND m.session_thread_id=$3 AND m.sequence <= $4
@@ -1645,9 +1644,9 @@ func loadDurablePrefixEntriesThroughTx(ctx context.Context, tx *dbconnect.Tx, sc
 	var kinds []string
 	for rows.Next() {
 		var kind string
-		var content sql.NullString
+		var source, inputKey, content sql.NullString
 		var sequence int64
-		if err := rows.Scan(&kind, &sequence, &content); err != nil {
+		if err := rows.Scan(&kind, &sequence, &source, &inputKey, &content); err != nil {
 			return nil, nil, err
 		}
 		raw, err := runtimecontrol.StoredMessageContentJSON(content)
@@ -1658,7 +1657,8 @@ func loadDurablePrefixEntriesThroughTx(ctx context.Context, tx *dbconnect.Tx, sc
 		if err != nil {
 			return nil, nil, err
 		}
-		entries = append(entries, bridgeRuntimeContextEntry{MessageSequence: sequence, ContextKind: kind, Parts: parts})
+		entries = append(entries, bridgeRuntimeContextEntry{MessageSequence: sequence, ContextKind: kind,
+			Source: source.String, InputKey: inputKey.String, Parts: parts})
 		kinds = append(kinds, kind)
 	}
 	return entries, kinds, rows.Err()

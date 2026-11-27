@@ -415,6 +415,12 @@ func loadThreadForkCopyTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1
 	}
 	for _, entry := range stored {
 		loaded := &bridgev1.LoadedEntry{Sequence: entry.MessageSequence, Kind: entry.ContextKind}
+		if entry.Source != "" {
+			loaded.Source = &entry.Source
+		}
+		if entry.InputKey != "" {
+			loaded.InputKey = &entry.InputKey
+		}
 		for _, part := range entry.Parts {
 			loaded.PartsJson = append(loaded.PartsJson, string(part))
 		}
@@ -839,6 +845,8 @@ func loadThreadRuntimeConfigJSONTx(ctx context.Context, tx *dbconnect.Tx, scope 
 type bridgeRuntimeContextEntry struct {
 	MessageSequence int64             `json:"messageSequence"`
 	ContextKind     string            `json:"contextKind"`
+	Source          string            `json:"source,omitempty"`
+	InputKey        string            `json:"inputKey,omitempty"`
 	Parts           []json.RawMessage `json:"parts"`
 }
 

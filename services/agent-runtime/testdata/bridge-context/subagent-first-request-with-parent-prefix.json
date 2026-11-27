@@ -15,6 +15,8 @@
       {
         "sequence": "1",
         "kind": "user",
+        "source": "user",
+        "input_key": "input_msg_actor_production_user",
         "parts_json": [
           "{\"text\":\"safe parent prefix text\",\"type\":\"text\"}"
         ]
