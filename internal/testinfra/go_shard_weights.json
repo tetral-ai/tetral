@@ -170,7 +170,7 @@
         "TestPostgreSQLRuntimeDeliveryStoreCleanupSessionReschedulesWhileChildRuns": 409,
         "TestPostgreSQLRuntimeDeliveryStoreCleanupSessionTreeFenceClassifiesQuiescentAndBusyThreads": 1194,
         "TestPostgreSQLRuntimeDeliveryStoreConcurrentQueuedInboxFinalizationLinearizes": 259,
-        "TestPostgreSQLRuntimeDeliveryStoreRepairsLostRuntimePodBeforeBindingReplacement": 513,
+        "TestADeliveryAfterAPodLossRepairsTheLostBindingBeforeItBindsAnotherPod": 513,
         "TestPostgreSQLRuntimePodLossReplacementCommitsTheSameAcceptedInputOnce": 384,
         "TestPostgreSQLRuntimePodLossReplacementQueueCustodyPreservesInboxOrder": 472,
         "TestPostgreSQLRuntimeTerminationClosesMainAndSiblingToolRoutesAtomically": 456,

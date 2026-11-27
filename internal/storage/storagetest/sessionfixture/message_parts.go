@@ -147,21 +147,6 @@ func AppendAssistantMessagePartsForTest(t testing.TB, db *sql.DB, workspaceID st
 	}
 }
 
-func ReplaceAssistantMessagePartsForTest(t testing.TB, db *sql.DB, workspaceID string, sessionID string, threadID string, modelRequestID string, parts ...string) {
-	t.Helper()
-	var messageID string
-	var sequence int64
-	if err := db.QueryRowContext(context.Background(),
-		`DELETE FROM session_messages
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND model_request_id = $4
-		  RETURNING message_id, sequence`,
-		workspaceID, sessionID, threadID, modelRequestID,
-	).Scan(&messageID, &sequence); err != nil {
-		t.Fatalf("remove assistant message of %s: %v", modelRequestID, err)
-	}
-	SeedAssistantMessagePartsForTest(t, db, workspaceID, sessionID, threadID, messageID, sequence, modelRequestID, parts...)
-}
-
 func FillInboxContentFromEventsForTest(t testing.TB, db *sql.DB, workspaceID string, sessionID string, runtimeInputID string) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
