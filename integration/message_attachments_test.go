@@ -454,6 +454,36 @@ func TestAListPageRendersOnlyItsOwnEventsAndItsCursorNamesTheNext(t *testing.T) 
 	}
 }
 
+func TestTheFirstAnswerOfAnAttachmentPostReadsNoObjectBack(t *testing.T) {
+	e := startAttachmentEdge(t, nil)
+	picture, text := pngFile(t, 100, 100, 0), "the note that rides along"
+	body, err := json.Marshal(e.message(textBlock("look"), imageBlock("image/png", picture), plainTextBlock(text)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := []any{
+		textBlock("look"),
+		map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(picture)}},
+		map[string]any{"type": "document", "source": map[string]any{"type": "text", "media_type": "text/plain", "data": text}},
+	}
+	e.objects.unreachable.Store(true)
+	status, answer := e.d.raw(t, http.MethodPost, e.eventsPath(), body, nil)
+	var acknowledged publicProjectionPage
+	if err := json.Unmarshal(answer, &acknowledged); err != nil || status != http.StatusOK || len(acknowledged.Data) != 1 ||
+		!reflect.DeepEqual(acknowledged.Data[0]["content"], live) {
+		t.Fatalf("the answer while the object store is unreachable = %d %s; want 200 with the message's content", status, answer)
+	}
+	var messages int
+	if err := e.admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_events WHERE session_id=$1 AND type='user.message'`, e.session).Scan(&messages); err != nil {
+		t.Fatal(err)
+	}
+	if messages != 1 {
+		t.Fatalf("stored messages = %d; want 1", messages)
+	}
+	e.objects.unreachable.Store(false)
+	e.assertListed(t, "the acknowledged message once the store is reachable", live)
+}
+
 func (e attachmentEdge) assertListed(t *testing.T, label string, want []any) {
 	t.Helper()
 	var content any

@@ -12,6 +12,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/imagestore"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
@@ -58,7 +59,7 @@ func (s *PostgreSQLSessionEventStore) uploadAttachments(ctx context.Context, wor
 	return nil
 }
 
-func storedPayload(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID, threadID string, event preparedEvent) (json.RawMessage, error) {
+func storedPayload(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID, threadID string, event preparedEvent, admitted map[string]eventwire.ResolvedAttachment) (json.RawMessage, error) {
 	if len(event.attachments) == 0 {
 		return event.payload, nil
 	}
@@ -68,6 +69,7 @@ func storedPayload(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.
 		if err != nil {
 			return nil, err
 		}
+		admitted[reference.AttachmentID] = eventwire.ResolvedAttachment{MediaType: attachment.mediaType, Data: attachment.data}
 		references = append(references, reference)
 	}
 	return json.Marshal(messagePayload{Content: storedContent(event.content, event.attachments, references)})
@@ -153,6 +155,7 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 			return err
 		}
 		appended := make([]*Event, 0, len(events))
+		admitted := map[string]eventwire.ResolvedAttachment{}
 		nextSequences := make(map[string]int64)
 		for eventIndex, event := range events {
 			sessionThreadIDs := targetThreadIDsByEvent[eventIndex]
@@ -175,7 +178,7 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 				if err != nil {
 					return err
 				}
-				payload, err := storedPayload(ctx, tx, workspaceID, sessionID, sessionThreadID, event)
+				payload, err := storedPayload(ctx, tx, workspaceID, sessionID, sessionThreadID, event, admitted)
 				if err != nil {
 					return err
 				}
@@ -231,7 +234,7 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 				return err
 			}
 		}
-		outcome = &appendOutcome{events: appended}
+		outcome = &appendOutcome{events: appended, admitted: admitted}
 		return nil
 	})
 	if err != nil {

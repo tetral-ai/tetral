@@ -416,9 +416,12 @@ stored through `imagestore.Store` in it, for the message's Session and main
 thread; the stored payload and the stored answer of a keyed request hold the
 reference `{"type": "attachment", "attachment_id", "media_type", "size_bytes"}`
 in the block's source in place of `data`, and no other copy of the bytes
-exists. The same bytes posted twice are two rows over one object. The list and
-the answer of the POST render the reference back through the event stream's
-reader, which bounds each list page by the rendered bytes of its events at
+exists. The same bytes posted twice are two rows over one object. The first
+answer of a POST renders each reference from the bytes the admission just
+stored, so it reads no object back and a store read that fails after the commit
+cannot turn a stored message into an error. The list and the answer of a keyed
+replay render the reference back through the event stream's reader, which
+bounds each list page by the rendered bytes of its events at
 `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` (`services/event-stream/README.md`, list
 reader), so a page can hold fewer events than its `limit` and names the rest
 with `next_page`: the bytes while the row is younger than

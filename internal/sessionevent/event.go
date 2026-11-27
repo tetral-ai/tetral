@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -97,7 +98,9 @@ type Event struct {
 }
 
 type AppendResult struct {
-	Data []*Event
+	Data     []*Event
+	Replayed bool
+	Admitted map[string]eventwire.ResolvedAttachment
 }
 
 func RuntimeInputPartitionKey(workspaceID workspace.ID, sessionID string) string {

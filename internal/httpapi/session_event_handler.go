@@ -109,22 +109,38 @@ func (h *SessionEventHandler) appendClientEvents(w http.ResponseWriter, r *http.
 		writeError(w, r, err)
 		return
 	}
-	var appendedEvents []*sessionevent.Event
-	if result != nil {
-		appendedEvents = result.Data
+	if result == nil {
+		result = &sessionevent.AppendResult{}
 	}
-	responseEvents := publicSessionEventHTTPEvents(appendedEvents)
-	if h.render != nil {
-		for index := range responseEvents {
-			rendered, err := h.render(r.Context(), workspaceID, responseEvents[index].SessionID, responseEvents[index].Type, responseEvents[index].Payload)
-			if err != nil {
-				writeError(w, r, err)
-				return
-			}
-			responseEvents[index].Payload = rendered
+	responseEvents := publicSessionEventHTTPEvents(result.Data)
+	for index := range responseEvents {
+		event := &responseEvents[index]
+		var rendered json.RawMessage
+		switch {
+		case !result.Replayed:
+			rendered, err = eventwire.RenderAttachments(event.Type, event.Payload, admittedAttachments(result.Admitted))
+		case h.render != nil:
+			rendered, err = h.render(r.Context(), workspaceID, event.SessionID, event.Type, event.Payload)
+		default:
+			rendered = event.Payload
 		}
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		event.Payload = rendered
 	}
 	WriteJSON(w, r, http.StatusOK, publicSessionEventHTTPResponse{Data: responseEvents})
+}
+
+func admittedAttachments(admitted map[string]eventwire.ResolvedAttachment) eventwire.AttachmentResolver {
+	return func(attachmentID string) (eventwire.ResolvedAttachment, bool, error) {
+		attachment, ok := admitted[attachmentID]
+		if !ok {
+			return eventwire.ResolvedAttachment{}, false, fmt.Errorf("attachment %s is not among the admitted content", attachmentID)
+		}
+		return attachment, true, nil
+	}
 }
 
 func (h *SessionEventHandler) decodeStrictSessionEventBody(w http.ResponseWriter, r *http.Request) (sessionevent.AppendRequest, error) {

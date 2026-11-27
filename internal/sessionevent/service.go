@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/storage"
 
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -107,7 +108,7 @@ func (s *Service) AppendClientEvents(ctx context.Context, workspaceID workspace.
 	if outcome == nil {
 		return &AppendResult{}, nil
 	}
-	return &AppendResult{Data: outcome.events}, nil
+	return &AppendResult{Data: outcome.events, Replayed: outcome.replayed, Admitted: outcome.admitted}, nil
 }
 
 type preparedEvent struct {
@@ -134,6 +135,7 @@ type appendIdempotency struct {
 type appendOutcome struct {
 	events   []*Event
 	replayed bool
+	admitted map[string]eventwire.ResolvedAttachment
 }
 
 type messagePayload struct {
