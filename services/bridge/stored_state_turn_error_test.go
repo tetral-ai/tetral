@@ -95,6 +95,10 @@ func TestTurnErrorAfterCompactionStandsUntilTheClosingWrite(t *testing.T) {
 	if _, _, request := f.requestRow("r1"); request.String != runID || next == runID {
 		t.Fatalf("r1 run after the new run = %v; want %s", request, runID)
 	}
+	loaded = f.load()
+	if ended := loaded.GetLatestEndedRequest(); ended.GetModelRequestId() != "r1" || ended.GetRunId() != runID || loaded.GetThread().GetRunId() != next {
+		t.Fatalf("the cold load after the new run = request %v, thread %v; want r1 under %s and the thread under %s", ended, loaded.GetThread(), runID, next)
+	}
 }
 
 func TestTurnErrorIsPublishedOnceByTheClosingWrite(t *testing.T) {

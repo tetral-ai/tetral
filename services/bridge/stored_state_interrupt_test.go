@@ -140,4 +140,9 @@ func TestEachClosingWriteOfATurnAnswersItsOwnRepeat(t *testing.T) {
 	if firstIdle.GetCommitted().GetIdleEventId() == lastIdle.GetCommitted().GetIdleEventId() {
 		t.Fatal("two closing writes share one idle")
 	}
+	var callStatus, decision string
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT status, COALESCE(decision,'') FROM session_tool_calls WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`,
+		f.scope.SessionId, call).Scan(&callStatus, &decision); err != nil || callStatus != "resolved" || decision != "allow" {
+		t.Fatalf("the answered call after the repeats = %s/%s, %v; want resolved with allow", callStatus, decision, err)
+	}
 }

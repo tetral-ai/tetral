@@ -85,7 +85,24 @@ func TestEachConfirmationOfARequestHasItsOwnRowAndJob(t *testing.T) {
 	if strings.Join(keys, ",") != first+","+second {
 		t.Fatalf("the rows answer %v in accepted order; want %s then %s", keys, first, second)
 	}
-	if got, want := s.confirmationRows(), inputIDs[0]+"=queued/pending,"+inputIDs[1]+"=queued/pending"; got != want {
+	want := inputIDs[0] + "=queued/pending," + inputIDs[1] + "=queued/pending"
+	if got := s.confirmationRows(); got != want {
 		t.Fatalf("the rows and jobs of the request = %s; want %s", got, want)
+	}
+
+	if row := s.callRow(first); row.Status != "resolving" || row.Decision.String != "allow" {
+		t.Fatalf("the answered call = %+v; want resolving with allow", row)
+	}
+	_, err = s.api.AppendClientEvents(s.ctx, workspace.DefaultID, s.sessionID, id.New("idem_"), sessionevent.AppendRequest{
+		Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: first, Result: "deny"}},
+	})
+	if !errors.As(err, &conflict) {
+		t.Fatalf("a confirmation of a call that holds its decision = %v; want a conflict", err)
+	}
+	if got := s.confirmationRows(); got != want {
+		t.Fatalf("the rows and jobs after the refused confirmation = %s; want %s", got, want)
+	}
+	if row := s.callRow(first); row.Status != "resolving" || row.Decision.String != "allow" {
+		t.Fatalf("the answered call after the refused confirmation = %+v; want resolving with allow", row)
 	}
 }

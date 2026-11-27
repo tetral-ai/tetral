@@ -51,8 +51,7 @@ func newStateFixture(t *testing.T) *stateFixture {
 	sessionID, threadID, bindingID, podUID := id.New("sesn_"), id.New("sthr_"), id.New("bind_"), id.New("pod_")
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(workload.DB))
-	store.RuntimeBindingTokenHMACKey = []byte("stored-state-test-signing-key")
+	store := newStateBridgeStore(workload)
 	client, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(store), podUID)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
@@ -69,6 +68,12 @@ func newStateFixture(t *testing.T) *stateFixture {
 		}),
 		leased: map[string]*queue.Job{},
 	}
+}
+
+func newStateBridgeStore(workload *storagetest.WorkloadDB) *PostgreSQLBridgeAPIStore {
+	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(workload.DB))
+	store.RuntimeBindingTokenHMACKey = []byte("stored-state-test-signing-key")
+	return store
 }
 
 func (f *stateFixture) writeID(name string) string {
@@ -368,7 +373,8 @@ func (f *stateFixture) idle(runID, stopReason string, eventIDs ...string) *bridg
 
 func (f *stateFixture) load() *bridgev1.LoadContextResponse {
 	f.t.Helper()
-	response, err := f.client.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: f.scope})
+	fresh, _ := startSandboxProductionBoundaryBridgeClient(f.t, NewBridgeAPIServer(newStateBridgeStore(f.workload)), f.scope.GetBinding().GetTargetPodUid())
+	response, err := fresh.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: f.scope})
 	if err != nil {
 		f.t.Fatalf("cold load: %v", err)
 	}
