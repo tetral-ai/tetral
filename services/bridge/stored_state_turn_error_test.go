@@ -213,3 +213,46 @@ func TestFailureKindIsAStoredRequestFact(t *testing.T) {
 		t.Fatalf("two failures share the kind %q", first.String)
 	}
 }
+
+func TestTheClosingIdleClearsTheAttemptsOfItsTurnAndAWaitKeepsThem(t *testing.T) {
+	for _, stopReason := range []string{"end_turn", "retries_exhausted"} {
+		f := newStateFixture(t)
+		runID, _ := f.openRun("hello")
+		f.start("r1", 1)
+		f.fail("r1", "context_overflow", nil, nil)
+		f.startKind("s1", runtimecontrol.RequestKindCompactionSummary, 1)
+		f.fail("s1", "provider_error", retryOnce(), nil)
+		f.compact("s2", 1)
+		f.start("r2", 1)
+		f.fail("r2", "provider_error", retryOnce(), nil)
+		f.start("r3", 1)
+		call := f.call("r3", "call-1", "Read", `{"path":"one"}`, "ask")
+		if response := f.end(&bridgev1.WriteRequestEndRequest{ModelRequestId: "r3", FinishReason: "tool_calls"}); response.GetCommitted() == nil {
+			t.Fatalf("%s: end of the request that asks = %v", stopReason, response)
+		}
+		before := f.load().GetThread()
+		if before.GetProviderAttempts() != 1 || before.GetCompactionAttempts() != 1 {
+			t.Fatalf("%s: the turn's attempts before its wait = %d/%d; want 1/1", stopReason, before.GetProviderAttempts(), before.GetCompactionAttempts())
+		}
+		f.idle(runID, "requires_action", call)
+		if waiting := f.load().GetThread(); waiting.GetProviderAttempts() != 1 || waiting.GetCompactionAttempts() != 1 {
+			t.Fatalf("%s: the attempts after the wait = %d/%d; want 1/1", stopReason, waiting.GetProviderAttempts(), waiting.GetCompactionAttempts())
+		}
+
+		answer := f.accept(toolConfirmation(call, "allow"))[0]
+		f.deliver(answer)
+		next := f.running(answer)
+		f.commit(answer)
+		f.result(call, `{"text":"read","truncated":false}`)
+		f.start("r4", 2)
+		if stopReason == "end_turn" {
+			f.end(&bridgev1.WriteRequestEndRequest{ModelRequestId: "r4", FinishReason: "end_turn"})
+		} else {
+			f.fail("r4", "provider_error", nil, turnError(stopReason))
+		}
+		f.idle(next, stopReason)
+		if closed := f.load().GetThread(); closed.GetProviderAttempts() != 0 || closed.GetCompactionAttempts() != 0 {
+			t.Fatalf("%s: the attempts after the closing idle = %d/%d; want 0/0", stopReason, closed.GetProviderAttempts(), closed.GetCompactionAttempts())
+		}
+	}
+}
