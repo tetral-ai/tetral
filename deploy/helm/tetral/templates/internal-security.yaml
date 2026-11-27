@@ -35,13 +35,11 @@ spec:
         - source:
             principals:
 {{- range $caller := $receiver.callers }}
-              # Canonical inventory retains full URI; Istio adds its prefix.
               - {{ $caller | replace "spiffe://cluster.local/" (printf "spiffe://%s/" $.Values.routing.trustDomain) | trimPrefix "spiffe://" | quote }}
 {{- end }}
       to:
         - operation:
             ports: [{{ $receiver.port | quote }}]
-    # Probes and nonbusiness listeners retain their owning NetworkPolicy.
     - to:
         - operation:
             notPorts: [{{ $receiver.port | quote }}]

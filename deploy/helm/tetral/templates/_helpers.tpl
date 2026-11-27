@@ -42,7 +42,6 @@ sidecar.istio.io/userVolumeMount: '[{"name":"runtime-direct-leaf","mountPath":"/
 {{- else if eq .role "job-runner" }}
 traffic.sidecar.istio.io/excludeOutboundPorts: {{ if eq $root.Values.transport.profile "hardened" }}"19443"{{ else }}"19090"{{ end }}
 {{- else if and (eq .role "provider-gateway") $root.Values.preview.enabled }}
-# Native NATS security and reconnect are owned by its official client.
 traffic.sidecar.istio.io/excludeOutboundPorts: "4222"
 {{- end }}
 {{- end -}}

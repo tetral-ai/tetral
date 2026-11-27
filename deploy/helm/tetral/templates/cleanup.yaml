@@ -72,8 +72,6 @@ spec:
               configMap:
                 name: {{ .Values.transport.storeTrustConfigMap | quote }}
 ---
-# The daily drive cleanup runs apart from the per-minute CronJob, so a long
-# drive run never delays a phase.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -188,8 +186,6 @@ spec:
           port: 53
 {{- include "tetral.otlpEgress" . }}
 ---
-# Only the drive CronJob reaches the blob store; the per-minute cleanup keeps
-# database, DNS and OTLP egress alone.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

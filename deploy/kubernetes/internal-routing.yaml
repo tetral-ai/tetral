@@ -282,8 +282,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/LoadContext"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -301,8 +299,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadInputContent"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -320,8 +316,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/RefreshRuntimeBindingToken"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -339,8 +333,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitInputs"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -358,8 +350,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitTaskNotificationResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -377,8 +367,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/WriteEvent"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -396,8 +384,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/SettleToolResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -415,8 +401,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/WriteRequestEnd"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -434,8 +418,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/FinishIdle"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -453,8 +435,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CreateSubagentThread"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -472,8 +452,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/EnsureApprovalReviewerTrunk"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -491,8 +469,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/EnsureApprovalReviewerSidecar"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -510,8 +486,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitApprovalReviewInput"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -529,8 +503,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveChildThread"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -548,8 +520,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ListChildThreads"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -567,8 +537,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/DeliverInterAgentMail"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -586,8 +554,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadAgentMail"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -605,8 +571,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitChildInterrupt"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -624,8 +588,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitChildInterrupt"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -643,8 +605,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CloseChildControl"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -662,8 +622,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CloseApprovalReviewer"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -681,8 +639,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/MarkChildThreadActive"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -700,8 +656,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -719,8 +673,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitToolControl"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -738,8 +690,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -757,8 +707,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -776,8 +724,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AuthorizeWebToolExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -795,8 +741,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveTransientAttachment"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -814,8 +758,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveAttachment"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -833,8 +775,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ClaimMcpToolResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -852,8 +792,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitMcpToolResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -871,8 +809,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/RelinquishMcpToolResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -890,8 +826,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitRuntimeTermination"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -909,8 +843,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/RegisterRuntimeProcess"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -928,8 +860,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReportRuntimeProcess"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -947,8 +877,6 @@ spec:
             app.kubernetes.io/name: agent-runtime
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReleaseRuntimeBinding"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1002,8 +930,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/LoadContext"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1021,8 +947,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadInputContent"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1040,8 +964,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/RefreshRuntimeBindingToken"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1059,8 +981,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitInputs"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1078,8 +998,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitTaskNotificationResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1097,8 +1015,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/WriteEvent"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1116,8 +1032,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/SettleToolResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1135,8 +1049,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/WriteRequestEnd"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1154,8 +1066,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/FinishIdle"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1173,8 +1083,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CreateSubagentThread"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1192,8 +1100,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/EnsureApprovalReviewerTrunk"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1211,8 +1117,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/EnsureApprovalReviewerSidecar"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1230,8 +1134,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitApprovalReviewInput"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1249,8 +1151,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveChildThread"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1268,8 +1168,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ListChildThreads"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1287,8 +1185,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/DeliverInterAgentMail"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1306,8 +1202,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadAgentMail"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1325,8 +1219,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitChildInterrupt"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1344,8 +1236,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitChildInterrupt"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1363,8 +1253,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CloseChildControl"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1382,8 +1270,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CloseApprovalReviewer"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1401,8 +1287,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/MarkChildThreadActive"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1420,8 +1304,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1439,8 +1321,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitToolControl"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1458,8 +1338,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1477,8 +1355,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1496,8 +1372,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AuthorizeWebToolExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1515,8 +1389,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveTransientAttachment"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1534,8 +1406,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveAttachment"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1553,8 +1423,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ClaimMcpToolResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1572,8 +1440,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitMcpToolResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1591,8 +1457,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/RelinquishMcpToolResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1610,8 +1474,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitRuntimeTermination"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1629,8 +1491,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/RegisterRuntimeProcess"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1648,8 +1508,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReportRuntimeProcess"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1667,8 +1525,6 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReleaseRuntimeBinding"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1747,8 +1603,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/LoadContext"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1766,8 +1620,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadInputContent"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1785,8 +1637,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/RefreshRuntimeBindingToken"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1804,8 +1654,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitInputs"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1823,8 +1671,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitTaskNotificationResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1842,8 +1688,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/WriteEvent"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1861,8 +1705,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/SettleToolResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1880,8 +1722,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/WriteRequestEnd"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1899,8 +1739,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/FinishIdle"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1918,8 +1756,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CreateSubagentThread"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1937,8 +1773,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/EnsureApprovalReviewerTrunk"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1956,8 +1790,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/EnsureApprovalReviewerSidecar"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1975,8 +1807,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitApprovalReviewInput"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -1994,8 +1824,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveChildThread"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2013,8 +1841,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ListChildThreads"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2032,8 +1858,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/DeliverInterAgentMail"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2051,8 +1875,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadAgentMail"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2070,8 +1892,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitChildInterrupt"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2089,8 +1909,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitChildInterrupt"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2108,8 +1926,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CloseChildControl"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2127,8 +1943,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CloseApprovalReviewer"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2146,8 +1960,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/MarkChildThreadActive"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2165,8 +1977,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2184,8 +1994,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitToolControl"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2203,8 +2011,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2222,8 +2028,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2241,8 +2045,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AuthorizeWebToolExecution"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2260,8 +2062,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveTransientAttachment"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2279,8 +2079,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveAttachment"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2298,8 +2096,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ClaimMcpToolResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2317,8 +2113,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitMcpToolResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2336,8 +2130,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/RelinquishMcpToolResult"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2355,8 +2147,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitRuntimeTermination"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2374,8 +2164,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/RegisterRuntimeProcess"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2393,8 +2181,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReportRuntimeProcess"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0
@@ -2412,8 +2198,6 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReleaseRuntimeBinding"
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0

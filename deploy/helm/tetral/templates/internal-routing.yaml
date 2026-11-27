@@ -58,8 +58,6 @@ spec:
             app.kubernetes.io/name: {{ $path.source }}
           uri:
             exact: {{ $method.path | quote }}
-      # The application descriptor owns configurable per-method deadlines.
-      # Disable an independent proxy timer so it cannot shorten those deadlines.
       timeout: 0s
       retries:
         attempts: 0

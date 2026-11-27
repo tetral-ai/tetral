@@ -385,6 +385,22 @@ milliseconds.
 - `imageStore.lifetimeSeconds` is how long an image or document attachment
   stays readable after it is stored; Bridge collects it afterwards.
 
+### Notes on rendered objects
+
+- Each internal route sets `timeout: 0s` and `retries.attempts: 0`: the
+  application descriptor owns the configurable deadline of each method, and an
+  independent proxy timer would shorten it.
+- An `AuthorizationPolicy` names each caller by its full SPIFFE URI in the
+  canonical inventory; the rendered principal drops the `spiffe://` prefix,
+  which Istio adds. Probes and listeners other than the receiving port keep the
+  `NetworkPolicy` of their owner.
+- The daily drive cleanup is its own `CronJob`, apart from the per-minute
+  cleanup, so a long drive run never delays a phase. Only the drive `CronJob`
+  reaches the blob store; the per-minute cleanup keeps database, DNS and OTLP
+  egress alone.
+- With the preview enabled, the Provider Gateway sidecar excludes outbound port
+  `4222`: the official NATS client owns its security and reconnect.
+
 ## Database preparation and compatible rollout
 
 Database preparation is a separate deployment step. Run `tetral-db-prepare`

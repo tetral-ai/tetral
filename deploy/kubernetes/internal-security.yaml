@@ -167,16 +167,12 @@ spec:
     - from:
         - source:
             principals:
-              # Canonical inventory retains full URI; Istio adds its prefix.
               - "cluster.local/ns/tetral-agent-runtime/sa/agent-runtime"
-              # Canonical inventory retains full URI; Istio adds its prefix.
               - "cluster.local/ns/tetral-system/sa/mcp-connector"
-              # Canonical inventory retains full URI; Istio adds its prefix.
               - "cluster.local/ns/tetral-system/sa/provider-gateway"
       to:
         - operation:
             ports: ["9090"]
-    # Probes and nonbusiness listeners retain their owning NetworkPolicy.
     - to:
         - operation:
             notPorts: ["9090"]
@@ -195,12 +191,10 @@ spec:
     - from:
         - source:
             principals:
-              # Canonical inventory retains full URI; Istio adds its prefix.
               - "cluster.local/ns/tetral-agent-runtime/sa/agent-runtime"
       to:
         - operation:
             ports: ["9091"]
-    # Probes and nonbusiness listeners retain their owning NetworkPolicy.
     - to:
         - operation:
             notPorts: ["9091"]
@@ -219,12 +213,10 @@ spec:
     - from:
         - source:
             principals:
-              # Canonical inventory retains full URI; Istio adds its prefix.
               - "cluster.local/ns/tetral-agent-runtime/sa/agent-runtime"
       to:
         - operation:
             ports: ["9090"]
-    # Probes and nonbusiness listeners retain their owning NetworkPolicy.
     - to:
         - operation:
             notPorts: ["9090"]

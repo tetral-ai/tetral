@@ -33,7 +33,6 @@ spec:
         sidecar.istio.io/nativeSidecar: "true"
         sidecar.istio.io/proxyImage: "docker.io/istio/proxyv2:1.31.1@sha256:d86cba0dd1eb15c00b6901c69ce5ae3d2d5f8427a47751098cf8c3ab2a4a62e9"
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true,"terminationDrainDuration":"5s"}'
-        # Native NATS security and reconnect are owned by its official client.
         traffic.sidecar.istio.io/excludeOutboundPorts: "4222"
       labels:
         app.kubernetes.io/name: provider-gateway
