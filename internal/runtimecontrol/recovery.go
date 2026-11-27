@@ -20,27 +20,28 @@ func VerifyRecoverySourceTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, 
 		return false, PreparationError{Kind: "invalid_runtime_job_payload", Message: "runtime recovery requires exactly one source", Retryable: false}
 	}
 	if payload.HandoffID != "" {
-		var exists bool
+		var recorded bool
 		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM session_runtime_handoff_threads thread JOIN session_runtime_handoffs handoff USING(workspace_id,session_id,handoff_id)
-   WHERE thread.workspace_id=$1 AND thread.session_id=$2 AND thread.session_thread_id=$3 AND thread.handoff_id=$4 AND thread.disposition='recover' AND thread.queue_job_id=$5 AND NOT EXISTS(SELECT 1 FROM session_runtime_handoffs later WHERE later.workspace_id=handoff.workspace_id AND later.session_id=handoff.session_id AND later.binding_generation>handoff.binding_generation))`, workspaceID, payload.SessionID, payload.SessionThreadID, payload.HandoffID, queueJobID).Scan(&exists)
-		return exists, err
+   WHERE thread.workspace_id=$1 AND thread.session_id=$2 AND thread.session_thread_id=$3 AND thread.handoff_id=$4 AND thread.disposition='recover' AND thread.queue_job_id=$5 AND NOT EXISTS(SELECT 1 FROM session_runtime_handoffs later WHERE later.workspace_id=handoff.workspace_id AND later.session_id=handoff.session_id AND later.binding_generation>handoff.binding_generation))`, workspaceID, payload.SessionID, payload.SessionThreadID, payload.HandoffID, queueJobID).Scan(&recorded)
+		if err != nil || !recorded {
+			return false, err
+		}
 	}
-	var authority bool
+	var latest bool
 	err := tx.QueryRow(ctx,
 		`SELECT NOT EXISTS (
 		    SELECT 1 FROM queue_jobs later
 		     WHERE later.workspace_id = job.workspace_id AND later.kind = job.kind
 		       AND later.partition_key = job.partition_key
 		       AND later.payload_json::jsonb ->> 'session_thread_id' = $3
-		       AND later.payload_json::jsonb ? 'source_event_id'
 		       AND later.queue_partition_sequence > job.queue_partition_sequence)
 		   FROM queue_jobs job
 		  WHERE job.workspace_id = $1 AND job.id = $2 AND job.kind = 'runtime_recovery'
 		    AND job.payload_json::jsonb ->> 'session_thread_id' = $3`,
 		workspaceID, queueJobID, payload.SessionThreadID,
-	).Scan(&authority)
+	).Scan(&latest)
 	if dbconnect.IsNoRows(err) {
 		return false, nil
 	}
-	return authority, err
+	return latest, err
 }

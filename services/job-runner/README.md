@@ -428,9 +428,11 @@ rows.
   lease, `runtimecontrol.VerifyRecoverySourceTx` accepts a handoff source only
   while the exact handoff Thread row has the `RECOVER` disposition and records
   this leased job's Queue ID, and no later handoff of the Session has a higher
-  binding generation. An event source must still exist on the same Thread with
-  a recoverable event type. A source that is no longer current is acknowledged
-  as a duplicate without a Runtime call.
+  binding generation. Whatever its source, a job is current only while no
+  later `runtime_recovery` job of the same Thread stands in the Session's
+  partition: the job of the latest release or repair is the Thread's one
+  recovery, whether a handoff or a pod loss queued it. A source that is no
+  longer current is acknowledged as a duplicate without a Runtime call.
 - **Delivery.** Activation resolves the current binding through the
   process-aware target resolver, marks the Session running and sends
   `RecoverThread` to the bound Pod with the source and a `RecoveryLeaseRef`
