@@ -1,27 +1,53 @@
 package agentruntimebridge
 
 import (
+	"fmt"
 	"testing"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
 func (f *stateFixture) child(name string) *stateFixture {
 	f.t.Helper()
-	threadID := f.scope.GetSessionThreadId() + "_" + name
-	sessionfixture.SeedBridgeAPIChildThread(f.t, f.admin, "default", f.scope.GetSessionId(), f.scope.GetSessionThreadId(), threadID)
-	seedBridgeAPIEvent(f.t, f.admin, "default", f.scope.GetSessionId(), threadID, "evt_created_"+threadID, 1, "session.thread_created",
-		`{"type":"session.thread_created"}`)
-	sessionfixture.SeedChildLineageForTest(f.t, f.admin, "default", f.scope.GetSessionId(), threadID, "evt_spawn_"+threadID)
+	requestID := "spawn_" + name
+	f.start(requestID, f.latestSequence())
+	source := f.call(requestID, "call_"+name, "spawn_agent", fmt.Sprintf(`{"task_name":%q,"prompt":"do the task"}`, name), "allow")
+	created, err := f.client.CreateSubagentThread(f.ctx, &bridgev1.CreateSubagentThreadRequest{
+		Scope: f.scope, SourceToolUseEventId: source, TaskName: name, AgentType: "worker", InitialPrompt: "do the task",
+	})
+	if err != nil || created.GetCommitted().GetChildThreadId() == "" {
+		f.t.Fatalf("spawn %s = %v, %v", name, created, err)
+	}
+	f.result(source, `{"text":"spawned","truncated":false}`)
+	if response := f.end(&bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "tool_calls"}); response.GetCommitted() == nil {
+		f.t.Fatalf("the end of the request that spawns %s = %v", name, response)
+	}
 	child := *f
 	child.scope = proto.Clone(f.scope).(*bridgev1.RuntimeScope)
-	child.scope.SessionThreadId = threadID
+	child.scope.SessionThreadId = created.GetCommitted().GetChildThreadId()
+	var opening string
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT runtime_input_id FROM session_runtime_inbox
+		WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND status='queued'`, f.scope.GetSessionId(), child.scope.GetSessionThreadId()).Scan(&opening); err != nil {
+		f.t.Fatalf("the opening mail of %s: %v", name, err)
+	}
+	child.deliver(opening)
+	child.running(opening)
+	child.commit(opening)
 	return &child
+}
+
+func (f *stateFixture) latestSequence() int64 {
+	f.t.Helper()
+	var sequence int64
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT COALESCE(MAX(sequence), 0) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2`,
+		f.scope.GetSessionId(), f.scope.GetSessionThreadId()).Scan(&sequence); err != nil {
+		f.t.Fatal(err)
+	}
+	return sequence
 }
 
 func (f *stateFixture) terminate() {
@@ -49,8 +75,7 @@ func TestAProviderFailureEndsTheRequestAndItsThreadInOneWrite(t *testing.T) {
 	f.openRun("hello")
 
 	child := f.child("worker")
-	child.running()
-	child.start("c1", 0)
+	child.start("c1", child.latestSequence())
 	if loaded := child.load(); requestStates(loaded) != "c1=open" || loaded.GetThread().GetStatus() != "running" {
 		t.Fatalf("the child before its termination: requests %s thread %v", requestStates(loaded), loaded.GetThread())
 	}
@@ -67,14 +92,13 @@ func TestAProviderFailureEndsTheRequestAndItsThreadInOneWrite(t *testing.T) {
 	}
 
 	unsent := f.child("unsent")
-	unsent.running()
-	unsent.start("u1", 0)
+	unsent.start("u1", unsent.latestSequence())
 	if loaded := unsent.load(); requestStates(loaded) != "u1=open" || loaded.GetThread().GetStatus() != "running" {
 		t.Fatalf("the cold load without the termination: requests %s thread %v", requestStates(loaded), loaded.GetThread())
 	}
 
-	f.start("m1", 1)
-	if loaded := f.load(); requestStates(loaded) != "m1=open" || loaded.GetThread().GetStatus() != "running" {
+	f.start("m1", f.latestSequence())
+	if loaded := f.load(); requestStates(loaded) != "m1=open,ended:spawn_unsent=completed" || loaded.GetThread().GetStatus() != "running" {
 		t.Fatalf("the main thread's load before its termination: requests %s thread %v", requestStates(loaded), loaded.GetThread())
 	}
 	f.terminate()
