@@ -13,12 +13,18 @@ a page reload or a dropped connection. Two operations serve the events:
 The list is the history: it returns the Session's stored events, and a client
 that reloads or reconnects reads the history from the list.
 
-The stream starts when the connection opens. It sends events that are written
-or changed after that moment, and it sends nothing from before it. Live text
-previews (`event_deltas[]=agent.message`, delivered as `event_start` and
-`event_delta`) are sent only for model requests that start after the stream
-opened. A preview is not stored and is never sent again. The finished
-`agent.message` arrives as an ordinary event, and the list holds it.
+The stream starts when the connection opens. It sends each event that is
+stored after that moment, and an earlier event again when its stored state
+changes after it. A model request's finished `agent.message` is sent when the
+request ends, together with the request's end: a request that ends after the
+stream opened has its `agent.message` sent on that stream, even when the
+request started, and the message was stored, before the stream opened. No other
+event from before the opening is sent; the list holds it. Live text previews
+(`event_deltas[]=agent.message`, delivered as `event_start` and `event_delta`)
+are sent only for model requests that start after the stream opened, so a
+request that was already running shows no preview on that stream, only its
+finished `agent.message`. A preview is not stored and is never sent again. The
+finished `agent.message` arrives as an ordinary event, and the list holds it.
 
 To miss nothing, open the stream before you read the list.
 
@@ -64,8 +70,10 @@ ID.
    with `processed_at` set. The client replaces its copy. Then the agent's
    events arrive.
 4. The user reloads the page. The client opens a new stream and reads the list
-   from its first page. Live previews from before the reload are gone, and the
-   finished `agent.message` is in the list.
+   from its first page. Live previews from before the reload are gone. An
+   `agent.message` whose request ended before the reload is in the list; if the
+   request was still running at the reload, the new stream sends its
+   `agent.message` when the request ends, with no preview of it.
 5. Within the lifetime, the listed `user.message` holds the PNG. Two hours
    later, with the default lifetime, it holds the text block `[image expired]`
    in its place. If the product must still show the picture, it must have saved

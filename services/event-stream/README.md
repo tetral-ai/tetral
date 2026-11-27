@@ -123,8 +123,12 @@ Thread is readable, public authorization, registration with the
 then a final exact feed head read (the greater of the newest retained visible
 change and the feed's `pruned_through`) as the opening cursor, and only then
 the SSE response headers. Change rows that already existed before that opening
-mark are never replayed. The thread stream is the same loop scoped to one
-`session_thread_id`.
+mark are never replayed, with one exception: the End group of a request whose
+`span.model_request_end` follows the mark publishes every complete
+`agent.message` of that request, including one whose deferred change row
+precedes the mark (`TestUsageCountsEndedRequestsAndTheStreamShowsOnlyProviderAnswers`
+opens a stream during the request). The thread stream is the same loop scoped
+to one `session_thread_id`.
 
 | State | Trigger | Action |
 | --- | --- | --- |

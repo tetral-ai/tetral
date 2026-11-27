@@ -55,9 +55,26 @@ func TestUsageCountsEndedRequestsAndTheStreamShowsOnlyProviderAnswers(t *testing
 		t.Fatalf("the usage while the request is open = %s; before it %s", open, before)
 	}
 	message := s.answer(s.mainID, "mreq_answer", "the answer")
+	late := subscribeToSessionStream(t, s)
 	cacheRead := int64(3)
 	providerEnd := s.end(s.mainID, &bridgev1.WriteRequestEndRequest{ModelRequestId: "mreq_answer", FinishReason: "end_turn",
 		Usage: &bridgev1.RequestUsage{InputTokens: 10, OutputTokens: 4, CacheReadInputTokens: &cacheRead}}).GetCommitted().GetRequestEndEventId()
+	servedLate := map[string]bool{}
+	lateDeadline := time.After(30 * time.Second)
+	for !servedLate[providerEnd] {
+		select {
+		case frame, open := <-late:
+			if !open {
+				t.Fatal("the stream opened during the request closed")
+			}
+			servedLate[frame.ID] = true
+		case <-lateDeadline:
+			t.Fatalf("the stream opened during the request served %v and not the request's end %s", servedLate, providerEnd)
+		}
+	}
+	if !servedLate[message] || servedLate[runID] {
+		t.Fatalf("the stream opened during the request served %v; want the request's message %s, stored before it opened, and not the run's start %s", servedLate, message, runID)
+	}
 	var after session.Usage
 	if err := json.Unmarshal([]byte(usage()), &after); err != nil {
 		t.Fatal(err)
