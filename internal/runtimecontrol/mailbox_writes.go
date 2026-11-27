@@ -68,3 +68,31 @@ func InsertChildControlInputTx(ctx context.Context, tx *dbconnect.Tx, input Chil
 		input.ControlOperationID, input.ControlAction, input.ControlDisposition, input.SourceToolUseEventID, status, input.Now, committedAt)
 	return err
 }
+
+func StoreApprovalReviewContentTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID, contentJSON string, now time.Time) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE session_runtime_inbox SET content_json = $4, updated_at = $5
+		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3`,
+		workspaceID, sessionID, runtimeInputID, contentJSON, now,
+	)
+	return err
+}
+
+func CancelAcceptedApprovalReviewInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, parentThreadID string, now time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE session_runtime_inbox inbox
+		SET status = 'cancelled', updated_at = $4
+		WHERE inbox.workspace_id = $1
+		  AND inbox.session_id = $2
+		  AND inbox.input_kind = 'approval_review'
+		  AND inbox.status = 'accepted'
+		  AND EXISTS (
+		      SELECT 1 FROM session_threads reviewer
+		       WHERE reviewer.workspace_id = inbox.workspace_id
+		         AND reviewer.session_id = inbox.session_id
+		         AND reviewer.id = inbox.session_thread_id
+		         AND reviewer.role = 'approval_reviewer'
+		         AND reviewer.parent_thread_id = $3
+		  )`,
+		workspaceID, sessionID, parentThreadID, now)
+	return err
+}

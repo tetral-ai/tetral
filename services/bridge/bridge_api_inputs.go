@@ -226,27 +226,12 @@ func commitInputDeclarationTx(
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(ctx,
-			`UPDATE session_runtime_inbox SET content_json = $4, updated_at = $5
-			  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3`,
-			scope.GetWorkspaceId(), scope.GetSessionId(), key, contentJSON, now,
-		); err != nil {
+		if err := runtimecontrol.StoreApprovalReviewContentTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), key, contentJSON, now); err != nil {
 			return nil, err
 		}
 		mailbox.ContentJSON = sql.NullString{String: contentJSON, Valid: true}
 	case "agent_mail":
 		if err := runtimecontrol.RequireAgentMailInputTargetTx(ctx, tx, scope); err != nil {
-			return nil, err
-		}
-	case "tool_confirmation":
-		items, err := runtimecontrol.InputContentItems(mailbox.ContentJSON.String)
-		if err != nil {
-			return nil, err
-		}
-		if len(items) != 1 {
-			return nil, status.Error(codes.FailedPrecondition, "tool confirmation source is malformed")
-		}
-		if err := recordToolConfirmationDecisionTx(ctx, tx, scope, string(items[0]), now); err != nil {
 			return nil, err
 		}
 	}
@@ -304,22 +289,7 @@ func cancelAcceptedApprovalReviewInputsTx(
 	scope *bridgev1.RuntimeScope,
 	now time.Time,
 ) error {
-	_, err := tx.Exec(ctx, `UPDATE session_runtime_inbox inbox
-		SET status = 'cancelled', updated_at = $4
-		WHERE inbox.workspace_id = $1
-		  AND inbox.session_id = $2
-		  AND inbox.input_kind = 'approval_review'
-		  AND inbox.status = 'accepted'
-		  AND EXISTS (
-		      SELECT 1 FROM session_threads reviewer
-		       WHERE reviewer.workspace_id = inbox.workspace_id
-		         AND reviewer.session_id = inbox.session_id
-		         AND reviewer.id = inbox.session_thread_id
-		         AND reviewer.role = 'approval_reviewer'
-		         AND reviewer.parent_thread_id = $3
-		  )`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), now)
-	return err
+	return runtimecontrol.CancelAcceptedApprovalReviewInputsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), now)
 }
 
 func commitInputsKindUsesRuntimeInbox(inputKind string) bool {
@@ -444,51 +414,4 @@ func requireApprovalReviewerInputTargetTx(ctx context.Context, tx *dbconnect.Tx,
 		return status.Error(codes.FailedPrecondition, "approval review input must target an internal reviewer thread")
 	}
 	return nil
-}
-
-func recordToolConfirmationDecisionTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, contentJSON string, now time.Time) error {
-	var content struct {
-		ToolUseID   string `json:"tool_use_id"`
-		Result      string `json:"result"`
-		DenyMessage string `json:"deny_message"`
-	}
-	if err := json.Unmarshal([]byte(contentJSON), &content); err != nil {
-		return status.Error(codes.FailedPrecondition, "tool confirmation source is malformed")
-	}
-	if content.ToolUseID == "" || (content.Result != "allow" && content.Result != "deny") || (content.Result == "allow" && content.DenyMessage != "") {
-		return status.Error(codes.FailedPrecondition, "tool confirmation source is malformed")
-	}
-	var denyMessage any
-	if content.Result == "deny" && content.DenyMessage != "" {
-		denyMessage = content.DenyMessage
-	}
-	var callStatus string
-	var decision, storedDenyMessage sql.NullString
-	err := tx.QueryRow(ctx,
-		`SELECT status, decision, deny_message FROM session_tool_calls
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4
-		  FOR UPDATE`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), content.ToolUseID,
-	).Scan(&callStatus, &decision, &storedDenyMessage)
-	if dbconnect.IsNoRows(err) {
-		return status.Error(codes.FailedPrecondition, "tool confirmation call is not committable")
-	}
-	if err != nil {
-		return err
-	}
-	switch callStatus {
-	case "resolved", "cancelled":
-		return nil
-	case "resolving":
-		if decision.String == content.Result && storedDenyMessage.String == content.DenyMessage {
-			return nil
-		}
-		return status.Error(codes.FailedPrecondition, "tool confirmation call is not committable")
-	}
-	_, err = tx.Exec(ctx,
-		`UPDATE session_tool_calls SET decision = $5, deny_message = $6, status = 'resolving', updated_at = $7
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4 AND status = 'pending'`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), content.ToolUseID, content.Result, denyMessage, now,
-	)
-	return err
 }

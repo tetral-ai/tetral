@@ -228,3 +228,22 @@ func RuntimeToolProjectionFromDurableTool(tool DurableToolExecution, result map[
 	}
 	return projection
 }
+
+func ResolvePendingToolConfirmationTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, toolUseEventID, decision string, denyMessage any, now time.Time) (bool, error) {
+	result, err := tx.Exec(ctx,
+		`UPDATE session_tool_calls
+		    SET status = 'resolving',
+		        decision = $4,
+		        deny_message = $5,
+		        updated_at = $6
+		  WHERE workspace_id = $1
+		    AND session_id = $2
+		    AND tool_use_event_id = $3
+		    AND status = 'pending'`,
+		workspaceID, sessionID, toolUseEventID, decision, denyMessage, now,
+	)
+	if err != nil {
+		return false, err
+	}
+	return RowsAffected(result), nil
+}
