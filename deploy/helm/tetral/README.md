@@ -281,6 +281,110 @@ GET/PUT streaming and whole cleanup-run duration are unchanged; a full outage ca
 make a run take the per-key deadline repeatedly. Values must be positive integer
 milliseconds.
 
+### Notes on single values
+
+- `network.databasePort` must match the port of the database DSN in the
+  Secrets; managed PostgreSQL and a pooler in front of it often do not listen
+  on 5432.
+- `network.dnsPeers` is the cluster DNS. Every workload resolves names, so an
+  override that does not match the cluster's DNS topology (another namespace,
+  other Pod labels, NodeLocal DNSCache) breaks every service at once.
+- `network.ciliumDNSEndpointSelectors` is the same DNS dependency for the
+  opt-in git-proxy FQDN policy: with `cilium.gitProxyFQDNPolicy` enabled, its
+  CiliumNetworkPolicy carries the L7 DNS rule behind the `toFQDNs` allowance,
+  so the selector tracks `dnsPeers`.
+- `network.externalEgressPeers` is the outbound HTTPS of the workloads that
+  call operator-selected endpoints: blob storage of the API, Bridge, Job
+  Runner, computer-hub and Web Connector; Provider Gateway model providers;
+  MCP Connector remote MCP servers; Web Connector search and reader; and the
+  git-proxy upstream. It is unrestricted by default because those endpoints
+  are operator-chosen and resolve dynamically. NetworkPolicy is a union of
+  allows, so a deployment that needs an egress gateway or a fixed provider
+  range narrows this value; another policy cannot narrow it.
+  `network.externalEgressPorts` must match the explicit ports of those
+  endpoint URLs.
+- `cilium.gitProxyFQDNPolicy` is the opt-in network-layer GitHub restriction
+  of git-proxy. It needs a CNI whose L7 DNS interception works; on Cilium
+  1.19.6 with k3s, VXLAN and legacy host routing (cilium/cilium#46284) it
+  leaves git-proxy unable to resolve any name.
+- `edge.apiHost` is the public API host; `https://<apiHost>` is also the
+  `server_url` of the bootstraps that Controller claims return to CLIs.
+- An empty `image.tag` is `0.0.0-dev` in a source checkout and the exact
+  numbered version in a packaged release.
+- `secrets.computerHubPageToken` names the Secret whose key `page-token-key`
+  holds 32 bytes as 64 hexadecimal characters that sign computer-hub list page
+  tokens; every hub Pod reads the same Secret.
+- `gitProxyHost`: `https://<gitProxyHost>` is also the `git_proxy_url` of the
+  git tickets that computer-hub issues to cloud computers.
+- `observability.logLevel` and the other `observability.*` controls are shared
+  by every application process and take effect on restart.
+  `observability.traceSampleRatio` is quoted so that Helm renders `1.0` as
+  written. `observability.otlpEndpoint` is an OTLP/gRPC endpoint such as
+  `http://collector.observability:4317`; empty exports no trace; when set,
+  `otlpPeers` name the collector Pods and `otlpPort` their port, which every
+  workload NetworkPolicy then allows. `observability.metricsScrapePeers` are
+  admitted to every workload's metrics port; empty adds no rule.
+- `jobRunner.acceptNonStartingInputTimeoutMs` bounds one
+  `AcceptNonStartingInput` call to a Runtime Pod.
+- `computerHub.autoscaling`: the HorizontalPodAutoscaler keeps between
+  `minReplicas` and `maxReplicas` hub Pods at an average of
+  `targetOpenStreamsPerPod` open client streams (`computerhub_open_streams`
+  through prometheus-adapter); two Pods keep a serving hub while one restarts.
+- `computerHub.maxCredentialLifetime` is the latest expiry an issued
+  connection credential may have, as a Go duration after issuance, and the
+  lifetime of a credential issued without one.
+- `computerHub.minCLIVersion` and `recommendedCLIVersion` are semantic
+  versions: a ready from an older CLI than the minimum is refused with
+  `cli_upgrade_required`; an instance whose CLI is older than the recommended
+  version reads `cli_update_available`. The recommended version is never lower
+  than the minimum.
+- `computerHub.streamMaxAge` and `streamDrainWindow` are Go durations: a
+  stream lasts `streamMaxAge` plus up to a tenth of it before a stream-only
+  disconnect; a stopping Pod spreads its streams' disconnects over
+  `streamDrainWindow`, at most 15s.
+- `drives.uploadBudgetBytesPerMinute` is the bytes per minute each Workspace
+  may upload to its drives, one budget shared by the API and computer-hub; at
+  least 65536, the least a request counts.
+- `cleanup.requestClaimTimeout` and its sibling are Go durations: a claimed
+  Controller request returns to pending this long after its claim, and a
+  pending one expires this long after it was recorded.
+  `cleanup.drives.schedule` is the schedule of the daily drive cleanup
+  CronJob, `cleanup-drives`.
+- `replicas.*`: each Deployment starts independently; enabled provider
+  autoscaling keeps its floor of two. Event Stream distributes new SSE
+  connections; an active stream stays on its Pod.
+- `routing`: Istiod is installed separately; the workload routes are mandatory
+  in both profiles and are no chart option. The revision must equal the locked
+  Istio revision `1-31-1`; any other value is refused.
+- `transport.storeTrustConfigMap` is operator-provided public trust; no
+  workload receives an issuer signing key. `transport.databaseCapacity` is the
+  aggregate server capacity, including rollout surge, both Bun generations and
+  reserve.
+- `preview`: Core NATS is an independently installed, pinned official-chart
+  release. Disabling previews leaves PostgreSQL formal SSE active.
+- `eventStream.*` are projections of Event Stream's typed defaults;
+  `pollIntervalMs` is the round interval of the shared idle checks, not a
+  per-viewer timer.
+- `rollout` is resolved against each workload's replica or HPA bound in the
+  connection ledger.
+- `lifecycle.*`: application drains and cancellation joins are bounded inside
+  each Pod's grace. `runtimeDrainMs` and its siblings are checked projections
+  of the Runtime's typed phase defaults; the Pod grace adds a fixed 5s signal
+  margin. `settlementAttemptTimeoutMs` caps one final settlement attempt,
+  clipped to the method, the caller and the remaining phase; it is no further
+  phase allocation.
+- `nativeCertificates` is optional native leaf automation. The issuer is an
+  operator-installed, separately scoped intermediate; signing material never
+  enters the chart. Leaf lifetimes are fixed by the chart at 24h with an 8h
+  renewal lead and a key rotation per renewal; they are a security contract,
+  not a value.
+- `authIssuerNetwork`: federation URLs, CA trust and private CIDRs are
+  imported by `tetral-auth-policy` into Auth's durable registry. Only Auth
+  makes the matching native HTTPS requests. Supply exact public CIDRs or
+  private namespace and Pod peers.
+- `imageStore.lifetimeSeconds` is how long an image or document attachment
+  stays readable after it is stored; Bridge collects it afterwards.
+
 ## Database preparation and compatible rollout
 
 Database preparation is a separate deployment step. Run `tetral-db-prepare`

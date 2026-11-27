@@ -1,22 +1,6 @@
 namespaces:
   create: false
 
-# Where Tetral's dependencies live is a property of the cluster, not of
-# Tetral, so every such location is a value here rather than a literal in
-# a template: the API server, the database, the public edge data plane
-# (publicIngressPeers), the DNS service, and the outbound-HTTPS allowance.
-# The defaults reproduce the canonical manifests and are illustrative. With
-# Cilium disabled, apiServerPeers and apiServerPort must name the API server
-# endpoint that NetworkPolicy evaluates after Service translation - typically
-# the control-plane endpoint addresses and their port, not the kubernetes
-# ClusterIP 10.96.0.1:443. Each peer list is a plain NetworkPolicy peer list
-# and accepts every peer shape that API allows - except
-# ciliumDNSEndpointSelectors, which is a Cilium endpoint selector and
-# uses Cilium's own label syntax.
-#
-# An empty list is refused at render time. Kubernetes reads an empty peer
-# list as "match everything", so emptying one of these would widen the
-# policy rather than narrow it.
 network:
   apiServerPeers:
     - ipBlock:
@@ -26,17 +10,11 @@ network:
     - podSelector:
         matchLabels:
           app.kubernetes.io/name: tetral-postgres
-  # Must match the port in the database DSN carried by the Secrets. Managed
-  # PostgreSQL often does not listen on 5432, and a pooler in front of it
-  # often does not either.
   databasePort: 5432
   publicIngressPeers:
     - namespaceSelector:
         matchLabels:
           tetral.ai/network-role: public-ingress
-  # Cluster DNS. Every workload resolves names, so an override that does not
-  # match the cluster's DNS topology - a different namespace, different pod
-  # labels, NodeLocal DNSCache - breaks every service at once rather than one.
   dnsPeers:
     - namespaceSelector:
         matchLabels:
@@ -44,43 +22,23 @@ network:
       podSelector:
         matchLabels:
           k8s-app: kube-dns
-  # The same DNS dependency expressed for the opt-in git-proxy FQDN policy.
-  # When cilium.gitProxyFQDNPolicy is enabled, its CiliumNetworkPolicy carries
-  # the L7 DNS rule that teaches Cilium the addresses behind the toFQDNs
-  # allowance, so this selector has to track dnsPeers.
   ciliumDNSEndpointSelectors:
     - matchLabels:
         k8s:io.kubernetes.pod.namespace: kube-system
         k8s:k8s-app: kube-dns
-  # Outbound HTTPS for the workloads that call operator-selected endpoints:
-  # API, Bridge, Job Runner, computer-hub and Web Connector blob storage;
-  # Provider Gateway model providers; MCP
-  # Connector remote MCP servers; Web Connector search and reader; and the
-  # git-proxy upstream. The default is unrestricted because those endpoints are
-  # operator-chosen and resolve dynamically. NetworkPolicy is a union of
-  # allows, so this cannot be narrowed by adding another policy - a deployment
-  # that requires an egress gateway or a fixed provider range narrows it here.
   externalEgressPeers:
     - ipBlock:
         cidr: 0.0.0.0/0
-  # Must match explicit ports in the operator-selected provider, blob, and web
-  # endpoint URLs.
   externalEgressPorts:
     - 443
 
 cilium:
   enabled: false
-  # Opt-in network-layer GitHub restriction for git-proxy. This requires a CNI
-  # whose L7 DNS interception works. It is measured broken on Cilium 1.19.6
-  # with k3s, VXLAN, and legacy host routing (cilium/cilium#46284); enabling it
-  # there makes git-proxy unable to resolve any name.
   gitProxyFQDNPolicy: false
 
 edge:
   enabled: false
   gatewayClassName: tetral-envoy-gateway
-  # The public API host; https://<apiHost> is also the server_url of the
-  # bootstraps that Controller claims return to CLIs.
   apiHost: api.tetral.example
   apiTLSSecretName: tetral-api-public-tls
   gitTLSSecretName: tetral-git-public-tls
@@ -95,8 +53,6 @@ edge:
 
 image:
   registry: ghcr.io/tetral-ai
-  # Empty means Chart.appVersion: 0.0.0-dev in a source checkout and the exact
-  # numbered version in a packaged release. Operators may still override it.
   tag: ""
   digests:
     tetral: ""
@@ -109,8 +65,6 @@ secrets:
   authBootstrap: auth-bootstrap
   authDatabase: auth-database
   authInternalPrincipal: auth-internal-principal
-  # Key page-token-key: 32 bytes as 64 hexadecimal characters that sign
-  # computer-hub list page tokens; every hub Pod reads the same Secret.
   computerHubPageToken: computer-hub-page-token
   gatewayWebBlob: gateway-web-blob
   gatewayWebKeypool: gateway-web-keypool
@@ -128,29 +82,21 @@ web:
   searchEndpoint: https://s.jina.ai/
   readerEndpoint: https://r.jina.ai/
 
-# git-proxy's public host; https://<gitProxyHost> is also the git_proxy_url
-# of the git tickets computer-hub issues to cloud computers.
 gitProxyHost: git.tetral.example
 bootstrapWorkspaceID: existing-workspace-id
 
 observability:
   deploymentEnvironment: local
   serviceVersion: dev
-  # Restart-required controls shared by every application process.
   logLevel: info
   logMaxRecordBytes: 16384
   logSummaryIntervalMs: 30000
   logBurst: 1
-  # Quoted so the default renders as written: Helm renders an unquoted 1.0 as 1.
   traceSampleRatio: "1.0"
   slowQueryMs: 250
-  # An OTLP/gRPC endpoint such as http://collector.observability:4317; empty
-  # exports no trace. When set, otlpPeers must name the collector Pods and
-  # otlpPort their port, which every workload NetworkPolicy then allows.
   otlpEndpoint: ""
   otlpPeers: []
   otlpPort: 4317
-  # Peers admitted to every workload's metrics port; empty adds no rule.
   metricsScrapePeers: []
   serviceMonitor:
     enabled: false
@@ -166,45 +112,26 @@ jobRunner:
   leaseDurationMs: 30000
   heartbeatIntervalMs: 10000
   maxJobs: 8
-  # Attempt bound of one AcceptNonStartingInput call to a Runtime Pod.
   acceptNonStartingInputTimeoutMs: 30000
 
 computerHub:
-  # The HorizontalPodAutoscaler keeps between minReplicas and maxReplicas hub
-  # Pods at an average of targetOpenStreamsPerPod open client streams
-  # (computerhub_open_streams through prometheus-adapter); two Pods keep a
-  # serving hub while one restarts.
   autoscaling:
     minReplicas: 2
     maxReplicas: 10
     targetOpenStreamsPerPod: 1000
-  # Latest expiry an issued connection credential may have, as a Go duration
-  # after issuance; also the lifetime of a credential issued without one.
   maxCredentialLifetime: 720h
-  # Semantic versions: a ready from a CLI older than minCLIVersion is refused
-  # with cli_upgrade_required; an instance whose CLI is older than
-  # recommendedCLIVersion reads cli_update_available. The recommended version
-  # is never lower than the minimum.
   minCLIVersion: "0.0.0"
   recommendedCLIVersion: "0.0.0"
-  # Go durations: a stream lasts streamMaxAge plus up to a tenth of it before
-  # a stream-only disconnect; a stopping Pod spreads its streams' disconnects
-  # over streamDrainWindow, at most 15s.
   streamMaxAge: 30m
   streamDrainWindow: 10s
 
 drives:
-  # Bytes per minute each Workspace may upload to its drives, one budget shared
-  # by the api and the computer-hub; at least 65536, the least a request counts.
   uploadBudgetBytesPerMinute: 500000000
 
 cleanup:
-  # Go durations: a claimed Controller request returns to pending this long
-  # after its claim, and a pending one expires this long after it was recorded.
   requestClaimTimeout: 5m
   requestPendingExpiry: 10m
   drives:
-    # Schedule of the daily drive cleanup CronJob, cleanup-drives.
     schedule: "0 3 * * *"
 
 resources:
@@ -326,9 +253,7 @@ resources:
       memory: 512Mi
       ephemeral-storage: 512Mi
 
-# Each Deployment starts independently; enabled provider autoscaling retains its floor of two.
 replicas:
-  # Event Stream distributes new SSE connections; active streams stay on their Pod.
   eventStream: 1
   api: 1
   auth: 1
@@ -342,15 +267,11 @@ autoscaling:
     enabled: true
     maxReplicas: 10
 
-# Istiod is installed separately; these workload routes are mandatory in both
-# profiles and are not a chart option. The revision must equal the locked Istio
-# revision 1-31-1; any other value is rejected.
 routing:
   revision: 1-31-1
   trustDomain: cluster.local
 transport:
   profile: standard-routed
-  # Operator-provided public trust; no workload receives an issuer signing key.
   storeTrustConfigMap: tetral-store-trust
   databaseServerName: tetral-postgres.tetral-system.svc.cluster.local
   blobServerName: tetral-object-store.tetral-system.svc.cluster.local
@@ -358,15 +279,12 @@ transport:
   runtimeDirectLeafSecret: tetral-runtime-direct-tls
   runnerDirectLeafSecret: tetral-runner-direct-tls
   runtimeServerName: agent-runtime.tetral-agent-runtime.svc.cluster.local
-  # Aggregate server capacity includes rollout surge, both Bun generations and reserve.
   databaseCapacity: null
   databaseReserve: 8
   goPoolMax: 20
   bunPoolMax: 10
   externalDatabaseConnections: null
 
-# Core NATS is an independently installed, pinned official-chart release.
-# Disable only previews; PostgreSQL formal SSE always remains active.
 preview:
   enabled: true
   brokerAddress: tetral-nats.tetral-system.svc.cluster.local:4222
@@ -392,8 +310,6 @@ preview:
     pingIntervalMs: 120000
     maxPingOut: 2
 
-# Projections of Event Stream's typed defaults. pollIntervalMs is the round
-# interval of the shared idle checks, not a per-viewer timer.
 eventStream:
   pollIntervalMs: 1000
   heartbeatIntervalMs: 1000
@@ -407,16 +323,12 @@ eventStream:
   subscriptionMaxFrames: 2048
   activeRequests: 32
 
-# Resolved against each workload replica/HPA bound in the connection ledger.
 rollout:
   maxSurge: 1
 
-# Application drains and cancellation joins are bounded inside each Pod grace.
 lifecycle:
-  # Checked projections of the Runtime typed phase defaults; Pod grace adds a fixed 5s signal margin.
   runtimeDrainMs: 60000
   runtimeSettlementMs: 15000
-  # Per-attempt final settlement cap, clipped to method/caller/remaining phase; not another phase allocation.
   settlementAttemptTimeoutMs: 5000
   runtimeLocalJoinMs: 5000
   runtimeProxyJoinMs: 5000
@@ -431,25 +343,16 @@ lifecycle:
   webDrainMs: 10000
   queueDrainMs: 10000
 
-# Optional native leaf automation. The issuer is an operator-installed,
-# separately scoped intermediate; signing material never enters this chart.
-# Leaf lifetimes are fixed by the chart at 24h with an 8h renewal lead and
-# per-renewal key rotation; they are a security contract, not a value.
 nativeCertificates:
   enabled: false
   issuerName: tetral-native
 
-# Federation URLs, CA trust and private CIDRs are imported by tetral-auth-policy
-# into Auth's durable registry. Only Auth may make the corresponding native
-# HTTPS requests. Supply exact public CIDRs or private namespace/Pod peers.
 authIssuerNetwork:
   enabled: false
   peers: []
   ports:
     - 443
 
-# imageStore.lifetimeSeconds is how long an image or document attachment stays
-# readable after it is stored; Bridge collects it afterwards.
 imageStore:
   lifetimeSeconds: 3600
 
