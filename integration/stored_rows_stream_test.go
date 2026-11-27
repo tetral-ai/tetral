@@ -1,42 +1,121 @@
 package integration
 
 import (
+	"bufio"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/eventstream"
+	internaleventstream "github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/workspace"
+	eventstream "github.com/tetral-ai/tetral/services/event-stream"
 )
+
+type servedFrame struct {
+	ID          string  `json:"id"`
+	Type        string  `json:"type"`
+	ProcessedAt *string `json:"processed_at"`
+}
+
+func subscribeToSessionStream(t *testing.T, s *rowsSession) <-chan servedFrame {
+	t.Helper()
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := auth.NewInternalPrincipalSigner(privateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := auth.NewInternalPrincipalVerifier(publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "event_stream", nil)), internaleventstream.WithPageTokenSecret([]byte("stored-rows-stream-page-secret!!")))
+	idle := eventstream.NewIdleCoalescer(reader, time.Millisecond, nil)
+	t.Cleanup(idle.Close)
+	server := httptest.NewServer(eventstream.NewRouter(reader, verifier, eventstream.WithIdleCoalescer(idle)))
+	t.Cleanup(server.Close)
+
+	path := "/v1/sessions/" + s.sessionID + "/events/stream"
+	token, err := signer.Mint(auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "key_stored_rows_stream"), http.MethodGet, path, "req_stored_rows_stream", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+path+"?beta=true", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("X-Tetral-Internal-Principal", token)
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = response.Body.Close() })
+	if response.StatusCode != http.StatusOK || !strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("the stream answers %d %q", response.StatusCode, response.Header.Get("Content-Type"))
+	}
+	frames := make(chan servedFrame, 64)
+	go func() {
+		defer close(frames)
+		scanner := bufio.NewScanner(response.Body)
+		scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+		for scanner.Scan() {
+			data, ok := strings.CutPrefix(scanner.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var frame servedFrame
+			if json.Unmarshal([]byte(data), &frame) == nil && frame.ID != "" {
+				frames <- frame
+			}
+		}
+	}()
+	return frames
+}
+
+func nextFrameOf(t *testing.T, frames <-chan servedFrame, eventID string, wait time.Duration) (servedFrame, bool) {
+	t.Helper()
+	deadline := time.After(wait)
+	for {
+		select {
+		case frame, open := <-frames:
+			if !open {
+				t.Fatal("the stream closed")
+			}
+			if frame.ID == eventID {
+				return frame, true
+			}
+		case <-deadline:
+			return servedFrame{}, false
+		}
+	}
+}
 
 func TestACommittedMessageIsServedAgainWithItsProcessingTime(t *testing.T) {
 	s := newRowsSession(t)
-	reader := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "event_stream", nil)), eventstream.WithPageTokenSecret([]byte("stored-rows-stream-page-secret!!")))
-	var position int64
-	subscriber := func(eventID string) []eventstream.StreamChange {
-		t.Helper()
-		changes, err := reader.ListSessionEventChanges(s.ctx, workspace.DefaultID, s.sessionID, position, 100)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var served []eventstream.StreamChange
-		for _, change := range changes {
-			position = change.StreamPosition
-			if change.Event.ID == eventID {
-				served = append(served, change)
-			}
-		}
-		return served
-	}
+	frames := subscribeToSessionStream(t, s)
 
 	inputID := s.message("hello")
 	var eventID string
 	if err := s.admin.QueryRowContext(s.ctx, `SELECT event_ids_json::jsonb->>0 FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id=$1`, inputID).Scan(&eventID); err != nil {
 		t.Fatal(err)
 	}
-	accepted := subscriber(eventID)
-	if len(accepted) != 1 || accepted[0].Event.ProcessedAt != nil {
-		t.Fatalf("the stream after the acceptance = %+v; want the event once without a processing time", accepted)
+	accepted, ok := nextFrameOf(t, frames, eventID, 30*time.Second)
+	if !ok || accepted.Type != "user.message" || accepted.ProcessedAt != nil {
+		t.Fatalf("the stream after the acceptance served %+v, %v; want the message without a processing time", accepted, ok)
 	}
+
 	s.acceptByTheRuntime(inputID)
 	s.running(s.mainID, inputID)
 	for range 2 {
@@ -44,11 +123,23 @@ func TestACommittedMessageIsServedAgainWithItsProcessingTime(t *testing.T) {
 			t.Fatalf("the commit = %v", committed)
 		}
 	}
-	processed := subscriber(eventID)
-	if len(processed) != 1 || processed[0].Event.ProcessedAt == nil || processed[0].StreamPosition <= accepted[0].StreamPosition {
-		t.Fatalf("the stream after both commits = %+v; want the same event once more at a later position with its processing time", processed)
+	processed, ok := nextFrameOf(t, frames, eventID, 30*time.Second)
+	if !ok || processed.ProcessedAt == nil || *processed.ProcessedAt == "" {
+		t.Fatalf("the stream after both commits served %+v, %v; want the same event once more with its processing time", processed, ok)
 	}
-	listed, err := reader.ListSessionEvents(s.ctx, workspace.DefaultID, s.sessionID, eventstream.ListOptions{Limit: 100})
+	if again, ok := nextFrameOf(t, frames, eventID, 2*time.Second); ok {
+		t.Fatalf("the stream served the message a third time: %+v", again)
+	}
+
+	var versions int
+	if err := s.admin.QueryRowContext(s.ctx, `SELECT count(*) FROM session_event_stream_changes WHERE workspace_id='default' AND event_id=$1`, eventID).Scan(&versions); err != nil {
+		t.Fatal(err)
+	}
+	if versions != 2 {
+		t.Fatalf("the message has %d stream positions; want its acceptance and one processing", versions)
+	}
+	reader := internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "event_stream", nil)), internaleventstream.WithPageTokenSecret([]byte("stored-rows-stream-page-secret!!")))
+	listed, err := reader.ListSessionEvents(s.ctx, workspace.DefaultID, s.sessionID, internaleventstream.ListOptions{Limit: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
