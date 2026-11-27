@@ -21,7 +21,7 @@ func nullableSafeIntegerRaw(raw json.RawMessage, field string, nonNegative bool)
 
 func TaskNotificationRejectionCode(errorCode string) bool {
 	switch errorCode {
-	case "task_notification_result_invalid", "task_notification_message_invalid", "task_notification_payload_mismatch", "task_notification_stale":
+	case "task_notification_result_invalid", "task_notification_message_invalid", "task_notification_payload_mismatch":
 		return true
 	default:
 		return false

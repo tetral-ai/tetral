@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
@@ -172,5 +175,61 @@ func TestAnInterruptCommitsTheTaskNotificationItsRunTookOnceAndLeavesAnUnclaimed
 				t.Fatalf("the end of the %s changed the task notification from %+v to %+v", action, got, after)
 			}
 		})
+	}
+}
+
+func TestTheHolderOfATaskNotificationThatAnInterruptCommittedIsAnsweredItsEntryAndALostBindingStale(t *testing.T) {
+	b := childWithBackgroundTask(t)
+	b.terminal()
+	b.c.finishIdle()
+	b.deliverNotification(t)
+	running, err := b.f.runtime.Bridge.WriteEvent(b.f.ctx, &bridgev1.WriteEventRequest{Scope: b.c.scope, RuntimeWriteId: "rwrite_running_notification_" + b.c.thread,
+		EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`, RunInputIds: []string{queue.FormatTaskNotificationRuntimeInputID(b.task)}})
+	if err != nil || running.GetCommitted() == nil {
+		t.Fatalf("the child's running event = %v, %v", running, err)
+	}
+	stopped := b.stopChild(t, bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_INTERRUPT)
+	sequence, err := strconv.ParseInt(stopped.entries[strings.LastIndex(stopped.entries, "@")+1:], 10, 64)
+	if err != nil || !strings.HasPrefix(stopped.entries, "1:") || stopped.status != "committed" {
+		t.Fatalf("the task notification after the interrupt = %+v; want committed with one entry", stopped)
+	}
+	input := queue.FormatTaskNotificationRuntimeInputID(b.task)
+	operations := func() string {
+		t.Helper()
+		return b.f.row(`SELECT count(*)::text || ':' || COALESCE(string_agg(ack_status || '/' || COALESCE(error_code,''), ',' ORDER BY created_at),'') AS v
+			FROM session_bridge_operations WHERE runtime_input_id=$1`, input)["v"].(string)
+	}
+	commit := func(scope *bridgev1.RuntimeScope) *bridgev1.CommitTaskNotificationResultResponse {
+		t.Helper()
+		response, err := b.f.runtime.Bridge.CommitTaskNotificationResult(b.f.ctx, &bridgev1.CommitTaskNotificationResultRequest{Scope: scope, RuntimeInputId: input})
+		if err != nil {
+			t.Fatalf("the commit of the task notification's result: %v", err)
+		}
+		return response
+	}
+	before := operations()
+
+	answered := commit(b.c.scope)
+	if got := answered.GetCommitted().GetAssignedContextSequences(); !slices.Equal(got, []int64{sequence}) {
+		t.Fatalf("the holder's commit after the interrupt = %v; want committed with the entry's sequence %d", answered, sequence)
+	}
+	settled := operations()
+	if after := b.notificationState(t); !reflect.DeepEqual(after, stopped) || settled == before {
+		t.Fatalf("the holder's commit left the notification %+v and the operations %s; want %+v and its stored answer added to %s", after, settled, stopped, before)
+	}
+	if repeated := commit(b.c.scope); !proto.Equal(repeated, answered) {
+		t.Fatalf("the repeated commit = %v; want the stored answer %v", repeated, answered)
+	}
+	if after := b.notificationState(t); !reflect.DeepEqual(after, stopped) || operations() != settled {
+		t.Fatalf("the repeated commit left the notification %+v and the operations %s; want %+v and %s", after, operations(), stopped, settled)
+	}
+
+	lost := proto.Clone(b.c.scope).(*bridgev1.RuntimeScope)
+	lost.Binding.BindingGeneration++
+	if response := commit(lost); response.GetStale() == nil {
+		t.Fatalf("the commit from a scope without the binding = %v; want stale", response)
+	}
+	if after := b.notificationState(t); !reflect.DeepEqual(after, stopped) || operations() != settled {
+		t.Fatalf("the stale commit left the notification %+v and the operations %s; want %+v and %s", after, operations(), stopped, settled)
 	}
 }

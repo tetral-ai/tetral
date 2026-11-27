@@ -166,7 +166,7 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 | `session_runtime_inbox` | task notification inserted | `TaskNotificationInboxTx` | runtimecontrol |
 | `session_runtime_inbox` | input taken by a run | `OpenThreadRunTx` | Bridge |
 | `session_runtime_inbox` | → `committed` | `CommitInputTx`, `CommitInterruptTx` | Bridge, Job Runner |
-| `session_runtime_inbox` | task notification → `committed`, named by the thread's open run when its entry is written | `CommitTaskNotificationInputTx`, `SettleStaleTaskNotificationInputTx`; for a row that a run took, `CommitClaimedInputsTx` at the commit of an interrupt or at the closing write of a failed turn | Bridge, Job Runner |
+| `session_runtime_inbox` | task notification → `committed`, named by the thread's open run when its entry is written | `CommitTaskNotificationInputTx`, `SettleEnteredTaskNotificationInputTx`; for a row that a run took, `CommitClaimedInputsTx` at the commit of an interrupt or at the closing write of a failed turn | Bridge, Job Runner |
 | `session_events`, `session_messages`, `session_background_tasks` | a task notification's `runtime_notification` event and entry, and the task's `terminal_event_id` | `AppendTaskNotificationEntryTx` | Bridge, Job Runner |
 | `session_runtime_inbox` | task notification → `dead_lettered` | `DeadLetterTaskNotificationInputTx` | Bridge |
 | `session_runtime_inbox` | task notification that no run took → `parked` and back to `queued` | `ParkTaskNotificationInboxTx`, `RequeueParkedTaskNotificationTx` | Bridge, Job Runner |

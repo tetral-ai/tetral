@@ -224,55 +224,6 @@ func TestPostgreSQLBridgeAPIStoreCommitTaskNotificationProjectsRuntimeNotificati
 	}
 }
 
-func TestPostgreSQLBridgeAPIStoreTaskNotificationStaleSettlementHasStableEvidence(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		sessionID = "sesn_task_stale_evidence"
-		threadID  = "thr_task_stale_evidence"
-		bindingID = "bind_task_stale_evidence"
-		podUID    = "pod_task_stale_evidence"
-		taskID    = "task_stale_evidence"
-		inputID   = "task_notification:task_stale_evidence"
-		sourceID  = "sevt_task_stale_source"
-		terminal  = "sevt_task_stale_terminal"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, taskID, sourceID)
-	storedResult := `{"status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`
-	settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", storedResult)
-	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, podUID)
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, terminal, 20, "runtime_notification", `{}`)
-	if _, err := admin.ExecContext(context.Background(), `UPDATE session_background_tasks SET terminal_event_id=$3
-		WHERE workspace_id='default' AND session_id=$1 AND task_id=$2`, sessionID, taskID, terminal); err != nil {
-		t.Fatalf("seed prior terminal notification: %v", err)
-	}
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	request := &bridgev1.CommitTaskNotificationResultRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeInputId: inputID,
-	}
-	for attempt := 0; attempt < 2; attempt++ {
-		response, err := store.CommitTaskNotificationResult(context.Background(), request)
-		if err != nil || response.GetStale() == nil {
-			t.Fatalf("stale settlement attempt %d = %#v/%v", attempt+1, response, err)
-		}
-	}
-	var inboxStatus string
-	var operations, notificationMessages int
-	if err := admin.QueryRowContext(context.Background(), `SELECT
-		(SELECT status FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id=$1),
-		(SELECT count(*) FROM session_bridge_operations WHERE workspace_id='default' AND session_id=$2
-		  AND operation=$3 AND ack_status='rejected' AND runtime_input_id=$1),
-		(SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$2 AND kind='runtime_notification')`,
-		inputID, sessionID, runtimecontrol.OperationCommitTaskNotificationResult,
-	).Scan(&inboxStatus, &operations, &notificationMessages); err != nil {
-		t.Fatalf("read stale settlement evidence: %v", err)
-	}
-	if inboxStatus != "committed" || operations != 1 || notificationMessages != 0 {
-		t.Fatalf("stale settlement = Inbox:%s operations:%d messages:%d; want committed/1/0", inboxStatus, operations, notificationMessages)
-	}
-}
-
 func TestPostgreSQLBridgeAPIStoreReadsATaskSourceFromItsCallRowAndNotItsEvent(t *testing.T) {
 	const (
 		sessionID = "sesn_task_invalid_source"

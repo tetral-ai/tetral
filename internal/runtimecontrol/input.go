@@ -236,7 +236,7 @@ func TaskNotificationTaskID(runtimeInputID string) string {
 	return value
 }
 
-func SettleStaleTaskNotificationInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID string, now time.Time) (bool, error) {
+func SettleEnteredTaskNotificationInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID string, now time.Time) (bool, error) {
 	result, err := tx.Exec(ctx, `UPDATE session_runtime_inbox SET status='committed',
 		committed_at=COALESCE(committed_at,$5),updated_at=$5
 		WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3

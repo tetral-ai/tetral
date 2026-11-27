@@ -51,10 +51,6 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 			if existing.RequestHash != declarationDigest {
 				return status.Error(codes.AlreadyExists, "task notification idempotency conflict")
 			}
-			if existing.AckStatus == runtimecontrol.AckRejected && existing.ErrorCode == "task_notification_stale" {
-				outcome = "stale"
-				return nil
-			}
 			if existing.AckStatus == runtimecontrol.AckRejected && runtimecontrol.TaskNotificationRejectionCode(existing.ErrorCode) {
 				outcome = "rejected"
 				return nil
@@ -105,28 +101,28 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 			}
 		}
 		if facts.TerminalEventID.Valid {
-			if facts.InboxStatus == "committed" {
-				if err := insertTaskNotificationStaleOperationTx(ctx, tx, request, key, declarationDigest, now); err != nil {
+			if facts.InboxStatus != "committed" {
+				if facts.InboxStatus != "delivering" && facts.InboxStatus != "accepted" {
+					return status.Error(codes.FailedPrecondition, "task notification input is not deliverable")
+				}
+				settled, err := runtimecontrol.SettleEnteredTaskNotificationInputTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), now)
+				if err != nil {
 					return err
 				}
-				outcome = "stale"
-				return nil
+				if !settled {
+					return status.Error(codes.Aborted, "task notification Inbox authority changed during its settlement")
+				}
 			}
-			if facts.InboxStatus != "delivering" && facts.InboxStatus != "accepted" {
-				return status.Error(codes.FailedPrecondition, "task notification input is not deliverable")
-			}
-			settledStale, err := runtimecontrol.SettleStaleTaskNotificationInputTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), now)
+			sequence, err := runtimecontrol.TaskNotificationEntrySequenceTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId())
 			if err != nil {
 				return err
 			}
-			if !settledStale {
-				return status.Error(codes.Aborted, "task notification Inbox authority changed during stale settlement")
-			}
-			if err := insertTaskNotificationStaleOperationTx(ctx, tx, request, key, declarationDigest, now); err != nil {
+			assignedContextSequences = []int64{sequence}
+			receiptJSON, err := marshalTaskNotificationReplay(assignedContextSequences)
+			if err != nil {
 				return err
 			}
-			outcome = "stale"
-			return nil
+			return insertTaskNotificationDeclarationOperationTx(ctx, tx, request.GetScope(), sourceID, request.GetRuntimeInputId(), declarationDigest, receiptJSON, now)
 		}
 		if facts.InboxStatus != "delivering" && facts.InboxStatus != "accepted" {
 			return status.Error(codes.FailedPrecondition, "task notification input is not deliverable")
@@ -184,9 +180,6 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 			return &bridgev1.CommitTaskNotificationResultResponse{Outcome: &bridgev1.CommitTaskNotificationResultResponse_BarrierStale{BarrierStale: &bridgev1.CommitTaskNotificationResultBarrierStale{}}}, nil
 		}
 		return nil, err
-	}
-	if outcome == "stale" {
-		return &bridgev1.CommitTaskNotificationResultResponse{Outcome: &bridgev1.CommitTaskNotificationResultResponse_Stale{Stale: &bridgev1.CommitTaskNotificationResultStale{}}}, nil
 	}
 	if outcome == "parked" {
 		return &bridgev1.CommitTaskNotificationResultResponse{Outcome: &bridgev1.CommitTaskNotificationResultResponse_Parked{Parked: &bridgev1.CommitTaskNotificationResultParked{}}}, nil
@@ -332,25 +325,6 @@ func rejectTaskNotificationDeclarationTx(
 		Operation: runtimecontrol.OperationCommitTaskNotificationResult, IdempotencyKey: key, RequestHash: requestDigest,
 		AckStatus: runtimecontrol.AckRejected, RuntimeInputID: sql.NullString{String: request.GetRuntimeInputId(), Valid: true},
 		ErrorCode: sql.NullString{String: errorCode, Valid: true}, ResultJSON: resultJSON, Now: now,
-	})
-}
-
-func insertTaskNotificationStaleOperationTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	request *bridgev1.CommitTaskNotificationResultRequest,
-	key string,
-	requestDigest string,
-	now time.Time,
-) error {
-	resultJSON, err := runtimecontrol.MarshalJSON(map[string]any{"validator_id": "task_notification.stale_settlement"})
-	if err != nil {
-		return err
-	}
-	return runtimecontrol.InsertOperationTx(ctx, tx, request.GetScope(), runtimecontrol.OperationInsert{
-		Operation: runtimecontrol.OperationCommitTaskNotificationResult, IdempotencyKey: key, RequestHash: requestDigest,
-		AckStatus: runtimecontrol.AckRejected, RuntimeInputID: sql.NullString{String: request.GetRuntimeInputId(), Valid: true},
-		ErrorCode: sql.NullString{String: "task_notification_stale", Valid: true}, ResultJSON: resultJSON, Now: now,
 	})
 }
 

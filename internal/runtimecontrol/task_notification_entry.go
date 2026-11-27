@@ -78,6 +78,18 @@ func AppendTaskNotificationEntryTx(ctx context.Context, tx *dbconnect.Tx, scope 
 	return sequence, nil
 }
 
+func TaskNotificationEntrySequenceTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID string) (int64, error) {
+	var sequence int64
+	err := tx.QueryRow(ctx, `SELECT sequence FROM session_messages
+		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND kind='runtime_notification' AND input_key=$4`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputID,
+	).Scan(&sequence)
+	if dbconnect.IsNoRows(err) {
+		return 0, status.Error(codes.FailedPrecondition, "task notification entry is missing")
+	}
+	return sequence, err
+}
+
 func claimedTaskNotificationEntryTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID string, now time.Time) (int64, error) {
 	taskID := TaskNotificationTaskID(runtimeInputID)
 	var terminalStatus, sourceToolUseEventID string
