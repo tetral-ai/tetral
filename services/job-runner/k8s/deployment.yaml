@@ -102,6 +102,16 @@ spec:
               value: "19090"
             - name: TETRAL_BRIDGE_RUNTIME_POD_TOKEN_PATH
               value: /var/run/secrets/tetral-internal-grpc/agent-runtime/token
+            - name: TETRAL_PROVIDER_RESCHEDULE_BUDGET
+              valueFrom:
+                configMapKeyRef:
+                  name: bridge-config
+                  key: TETRAL_PROVIDER_RESCHEDULE_BUDGET
+            - name: TETRAL_COMPACTION_RESCHEDULE_BUDGET
+              valueFrom:
+                configMapKeyRef:
+                  name: bridge-config
+                  key: TETRAL_COMPACTION_RESCHEDULE_BUDGET
             - name: TETRAL_BLOB_ENDPOINT
               valueFrom:
                 secretKeyRef:

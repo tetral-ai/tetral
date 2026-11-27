@@ -2164,3 +2164,16 @@ func TestKubernetesManifestAudiencesAreAllowListed(t *testing.T) {
 		check(&documents[index], documents[index].object)
 	}
 }
+
+func TestKubernetesManifestJobRunnerReadsTheRescheduleBudgetsOfBridge(t *testing.T) {
+	documents := readManifestDocuments(t)
+	jobRunner := requireDocument(t, documents, "job-runner.yaml", "Deployment", "job-runner")
+	for _, key := range []string{"TETRAL_PROVIDER_RESCHEDULE_BUDGET", "TETRAL_COMPACTION_RESCHEDULE_BUDGET"} {
+		requireConfigMapDataValue(t, documents, "bridge.yaml", "bridge-config", key)
+		variable := environment(t, jobRunner, key)
+		if variable == nil || text(variable, "valueFrom", "configMapKeyRef", "name") != "bridge-config" ||
+			text(variable, "valueFrom", "configMapKeyRef", "key") != key {
+			t.Fatalf("job-runner env %s = %v; want the bridge-config entry %s", key, variable, key)
+		}
+	}
+}
