@@ -1967,7 +1967,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) ReplayRuntimeDeliveryFinalization(ctx c
 			if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, job.WorkspaceID, job.SessionID); err != nil {
 				return err
 			}
-			active, _, cancelledEventIDs, err := queue.CancelInterruptFencedMessagesTx(ctx, tx, queue.InterruptFenceRequest{
+			active, cancelledEventIDs, err := queue.CancelInterruptFencedMessagesTx(ctx, tx, queue.InterruptFenceRequest{
 				Lease: queue.ExactLeaseRequest{
 					WorkspaceID: workspace.ID(job.WorkspaceID),
 					JobID:       job.JobID, LeaseToken: job.LeaseToken, Kind: job.Kind,

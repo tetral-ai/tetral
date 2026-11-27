@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -2102,9 +2103,9 @@ func TestCancelInterruptFencedMessagesUsesCanonicalFollowerIdentity(t *testing.T
 	stale := request
 	stale.Lease.LeaseToken = "lease_stale"
 	if err := store.client.WithWorkspaceTx(ctx, string(workspace.DefaultID), "queue.test_interrupt_stale_lease", func(tx *dbconnect.Tx) error {
-		active, cancelled, _, err := CancelInterruptFencedMessagesTx(ctx, tx, stale)
-		if err != nil || active || len(cancelled) != 0 {
-			t.Fatalf("stale interrupt lease cancellation = %v/%v/%v; want false/0/nil", active, cancelled, err)
+		active, events, err := CancelInterruptFencedMessagesTx(ctx, tx, stale)
+		if err != nil || active || len(events) != 0 {
+			t.Fatalf("stale interrupt lease cancellation = %v/%v/%v; want false/none/nil", active, events, err)
 		}
 		return nil
 	}); err != nil {
@@ -2112,9 +2113,9 @@ func TestCancelInterruptFencedMessagesUsesCanonicalFollowerIdentity(t *testing.T
 	}
 
 	if err := store.client.WithWorkspaceTx(ctx, string(workspace.DefaultID), "queue.test_interrupt_followers", func(tx *dbconnect.Tx) error {
-		active, cancelled, _, err := CancelInterruptFencedMessagesTx(ctx, tx, request)
-		if err != nil || !active || len(cancelled) != 3 {
-			t.Fatalf("interrupt follower cancellation = %v/%v/%v; want true/3/nil", active, cancelled, err)
+		active, events, err := CancelInterruptFencedMessagesTx(ctx, tx, request)
+		if err != nil || !active || !slices.Contains(events, "evt_follower_queued") {
+			t.Fatalf("interrupt follower cancellation = %v/%v/%v; want true with the queued follower's event", active, events, err)
 		}
 		return nil
 	}); err != nil {
@@ -2173,12 +2174,12 @@ func TestCancelInterruptFencedMessagesRollsBackBothCustodySides(t *testing.T) {
 	}
 	rollbackErr := errors.New("force interrupt follower rollback")
 	err := store.client.WithWorkspaceTx(ctx, string(workspace.DefaultID), "queue.test_interrupt_followers_rollback", func(tx *dbconnect.Tx) error {
-		active, cancelled, _, err := CancelInterruptFencedMessagesTx(ctx, tx, InterruptFenceRequest{
+		active, events, err := CancelInterruptFencedMessagesTx(ctx, tx, InterruptFenceRequest{
 			Lease:     ExactLeaseRequest{WorkspaceID: workspace.DefaultID, JobID: leased.ID, LeaseToken: leased.LeaseToken, Kind: leased.Kind, PartitionKey: leased.PartitionKey, DedupeKey: leased.DedupeKey},
 			SessionID: sessionID, SessionThreadID: threadID, InterruptRuntimeInputID: interruptID, Now: now.Add(2 * time.Second),
 		})
-		if err != nil || !active || len(cancelled) != 1 {
-			t.Fatalf("rollback cancellation = %v/%v/%v; want true/1/nil", active, cancelled, err)
+		if err != nil || !active || len(events) != 1 || events[0] != "evt_follower_rollback" {
+			t.Fatalf("rollback cancellation = %v/%v/%v; want true with the follower's event", active, events, err)
 		}
 		return rollbackErr
 	})

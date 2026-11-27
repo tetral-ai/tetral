@@ -828,19 +828,19 @@ func CancelRuntimeInputJobsTx(ctx context.Context, tx queueMutationTransaction, 
 	return err
 }
 
-func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, request InterruptFenceRequest) (bool, []string, []string, error) {
+func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, request InterruptFenceRequest) (bool, []string, error) {
 	if request.Lease.Kind != KindRuntimeInput {
-		return false, nil, nil, &ValidationError{Message: "interrupt fence lease kind must be runtime_input"}
+		return false, nil, &ValidationError{Message: "interrupt fence lease kind must be runtime_input"}
 	}
 	if request.Lease.WorkspaceID == "" || request.SessionID == "" || request.SessionThreadID == "" || request.InterruptRuntimeInputID == "" {
-		return false, nil, nil, &ValidationError{Message: "complete interrupt fence identity is required"}
+		return false, nil, &ValidationError{Message: "complete interrupt fence identity is required"}
 	}
 	if request.Lease.PartitionKey != FormatSessionPartitionKey(request.Lease.WorkspaceID, request.SessionID) {
-		return false, nil, nil, &IntegrityError{Message: "interrupt fence lease partition does not match Session"}
+		return false, nil, &IntegrityError{Message: "interrupt fence lease partition does not match Session"}
 	}
 	active, err := AssertExactLeaseTx(ctx, tx, request.Lease)
 	if err != nil || !active {
-		return active, nil, nil, err
+		return active, nil, err
 	}
 	var payloadSessionID, payloadThreadID, payloadInputKind, payloadInputID string
 	if err := tx.QueryRow(ctx,
@@ -852,18 +852,18 @@ func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, requ
 		  WHERE workspace_id=$1 AND id=$2`,
 		string(request.Lease.WorkspaceID), request.Lease.JobID,
 	).Scan(&payloadSessionID, &payloadThreadID, &payloadInputKind, &payloadInputID); err != nil {
-		return false, nil, nil, err
+		return false, nil, err
 	}
 	if payloadSessionID != request.SessionID || payloadThreadID != request.SessionThreadID ||
 		payloadInputKind != "interrupt_control" || payloadInputID != request.InterruptRuntimeInputID {
-		return false, nil, nil, &IntegrityError{Message: "interrupt fence lease payload does not match cancellation scope"}
+		return false, nil, &IntegrityError{Message: "interrupt fence lease payload does not match cancellation scope"}
 	}
 	now := request.Now
 	if now.IsZero() {
 		now = storage.Now()
 	}
 	var candidates, cancelledQueue, cancelledInbox int
-	var inputIDsJSON, eventIDsJSON string
+	var eventIDsJSON string
 	err = tx.QueryRow(ctx,
 		`WITH fence AS (
 		   SELECT accept_order FROM session_runtime_inbox
@@ -903,7 +903,6 @@ func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, requ
 		 SELECT (SELECT count(*) FROM candidate),
 		        (SELECT count(*) FROM cancelled_queue),
 		        (SELECT count(*) FROM cancelled_inbox),
-		        (SELECT COALESCE(jsonb_agg(runtime_input_id ORDER BY runtime_input_id), '[]'::jsonb)::text FROM cancelled_inbox),
 		        (SELECT COALESCE(jsonb_agg(event_id), '[]'::jsonb)::text FROM candidate,
 		           LATERAL jsonb_array_elements_text(candidate.event_ids_json::jsonb) AS event_id)`,
 		string(request.Lease.WorkspaceID),
@@ -912,21 +911,18 @@ func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, requ
 		request.SessionID,
 		request.SessionThreadID,
 		request.InterruptRuntimeInputID,
-	).Scan(&candidates, &cancelledQueue, &cancelledInbox, &inputIDsJSON, &eventIDsJSON)
+	).Scan(&candidates, &cancelledQueue, &cancelledInbox, &eventIDsJSON)
 	if err != nil {
-		return false, nil, nil, err
+		return false, nil, err
 	}
 	if candidates != cancelledQueue || cancelledQueue != cancelledInbox {
-		return false, nil, nil, &IntegrityError{Message: "interrupt fence Queue and Inbox cancellation diverged"}
+		return false, nil, &IntegrityError{Message: "interrupt fence Queue and Inbox cancellation diverged"}
 	}
-	var inputIDs, eventIDs []string
-	if err := json.Unmarshal([]byte(inputIDsJSON), &inputIDs); err != nil {
-		return false, nil, nil, err
-	}
+	var eventIDs []string
 	if err := json.Unmarshal([]byte(eventIDsJSON), &eventIDs); err != nil {
-		return false, nil, nil, err
+		return false, nil, err
 	}
-	return true, inputIDs, eventIDs, nil
+	return true, eventIDs, nil
 }
 
 func CancelLeasedRuntimeInputCustodyTx(ctx context.Context, tx *dbconnect.Tx, request CancelLeasedRuntimeInputRequest) (bool, error) {

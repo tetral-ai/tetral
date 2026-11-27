@@ -37,7 +37,6 @@ type ThreadStatus string
 const (
 	ThreadStatusRunning          ThreadStatus = "running"
 	ThreadStatusIdle             ThreadStatus = "idle"
-	ThreadStatusRequiresAction   ThreadStatus = "requires_action"
 	ThreadStatusClosedForRuntime ThreadStatus = "closed_for_runtime"
 	ThreadStatusRescheduling     ThreadStatus = "rescheduling"
 	ThreadStatusTerminated       ThreadStatus = "terminated"
@@ -191,7 +190,7 @@ func validateThreadVisibility(visibility ThreadVisibility) error {
 
 func validateThreadStatus(status ThreadStatus) error {
 	switch status {
-	case ThreadStatusRunning, ThreadStatusIdle, ThreadStatusRequiresAction, ThreadStatusClosedForRuntime, ThreadStatusRescheduling, ThreadStatusTerminated, ThreadStatusFailed:
+	case ThreadStatusRunning, ThreadStatusIdle, ThreadStatusClosedForRuntime, ThreadStatusRescheduling, ThreadStatusTerminated, ThreadStatusFailed:
 		return nil
 	default:
 		return &ValidationError{Message: fmt.Sprintf("invalid session thread status %q", status)}
