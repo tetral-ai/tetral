@@ -36,6 +36,7 @@ func contentEventsRouter(t *testing.T) func(*internaleventstream.PostgreSQLReade
 type publicEdgeSettings struct {
 	env                publicEdgeEnv
 	attachmentLifetime time.Duration
+	renderedBytes      int
 }
 
 func startContentPublicEdgeWithEvents(t *testing.T, pools *storagetest.WorkloadDB, objects blob.BlobStore, eventsFactory func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string) {
@@ -87,8 +88,12 @@ func startConfiguredPublicEdge(t *testing.T, pools *storagetest.WorkloadDB, obje
 	})
 	apiServer := httptest.NewServer(apiRouter)
 	t.Cleanup(apiServer.Close)
-	reader := internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "event_stream", nil)), internaleventstream.WithPageTokenSecret([]byte(publicEdgeVaultKey)),
-		internaleventstream.WithAttachments(objects, settings.attachmentLifetime))
+	readerOptions := []internaleventstream.ReaderOption{internaleventstream.WithPageTokenSecret([]byte(publicEdgeVaultKey)),
+		internaleventstream.WithAttachments(objects, settings.attachmentLifetime)}
+	if settings.renderedBytes > 0 {
+		readerOptions = append(readerOptions, internaleventstream.WithRenderedBytes(settings.renderedBytes))
+	}
+	reader := internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "event_stream", nil)), readerOptions...)
 	events := httptest.NewServer(eventsFactory(reader, verifier, signer.PublicKeyBase64()))
 	t.Cleanup(events.Close)
 	edge, err := newPublicEdge(authServer.URL, apiServer.URL, events.URL, startEdgeAuthorization(t, authPool, signer, time.Minute))

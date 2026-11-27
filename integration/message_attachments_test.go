@@ -7,15 +7,20 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"image"
 	"image/color"
 	"image/gif"
 	"image/png"
+	"io"
 	"net/http"
+	"net/url"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,22 +31,47 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	internaleventstream "github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
+	"github.com/tetral-ai/tetral/internal/workspace"
 	eventstream "github.com/tetral-ai/tetral/services/event-stream"
 )
 
 type attachmentEdge struct {
 	d       *publicDeveloper
 	admin   *sql.DB
-	objects *blob.FakeBlobStore
+	objects *attachmentObjects
 	session string
+	stream  *internaleventstream.PostgreSQLReader
+}
+
+type attachmentObjects struct {
+	*blob.FakeBlobStore
+	unreachable atomic.Bool
+}
+
+func (o *attachmentObjects) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	if o.unreachable.Load() {
+		return nil, errors.New("the object store is unreachable")
+	}
+	return o.FakeBlobStore.Get(ctx, key)
 }
 
 func startAttachmentEdge(t *testing.T, env publicEdgeEnv) attachmentEdge {
 	t.Helper()
+	return startAttachmentEdgeWith(t, publicEdgeSettings{env: env})
+}
+
+func startAttachmentEdgeWith(t *testing.T, settings publicEdgeSettings) attachmentEdge {
+	t.Helper()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	objects := blob.NewFakeBlobStore()
-	base, key := startConfiguredPublicEdge(t, storagetest.OpenWorkloadDB(t, admin, "auth"), objects,
-		publicEdgeSettings{env: env, attachmentLifetime: time.Minute}, openEventsRouter(t))
+	objects := &attachmentObjects{FakeBlobStore: blob.NewFakeBlobStore()}
+	settings.attachmentLifetime = time.Minute
+	var stream *internaleventstream.PostgreSQLReader
+	events := openEventsRouter(t)
+	base, key := startConfiguredPublicEdge(t, storagetest.OpenWorkloadDB(t, admin, "auth"), objects, settings,
+		func(reader *internaleventstream.PostgreSQLReader, verifier *auth.InternalPrincipalVerifier, publicKey string) http.Handler {
+			stream = reader
+			return events(reader, verifier, publicKey)
+		})
 	d := newPublicDeveloper(t, base, key)
 	environment, _ := d.object(t, http.MethodPost, "/v1/environments?beta=true", map[string]any{"name": "attachments",
 		"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}})["id"].(string)
@@ -53,7 +83,7 @@ func startAttachmentEdge(t *testing.T, env publicEdgeEnv) attachmentEdge {
 	if err := json.Unmarshal(d.provision(t, environment, map[string]any{"name": "attachments", "model": "anthropic/claude-opus-5-5"}), &provisioned); err != nil {
 		t.Fatal(err)
 	}
-	return attachmentEdge{d: d, admin: admin, objects: objects, session: provisioned.Session.ID}
+	return attachmentEdge{d: d, admin: admin, objects: objects, session: provisioned.Session.ID, stream: stream}
 }
 
 func openEventsRouter(t *testing.T) func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler {
@@ -290,6 +320,138 @@ func TestListedAndStreamedMessagesCarryLiveBytesAndExpiryNotes(t *testing.T) {
 	d.open(t, "expired", e.session, nil, "")
 	d.request(t, http.MethodPost, e.eventsPath(), message)
 	e.assertStreamed(t, "expired", "a message whose attachments are stored two minutes back", expired)
+}
+
+func TestPagesAndStreamBatchesOfLargeAttachmentsCarryEachEventOnceWithinTheBodyCap(t *testing.T) {
+	const bodyCap = 400_000
+	e := startAttachmentEdgeWith(t, publicEdgeSettings{env: publicEdgeEnv{"TETRAL_SESSION_EVENT_BODY_BYTE_CAP": strconv.Itoa(bodyCap)}, renderedBytes: bodyCap})
+	e.d.open(t, "live", e.session, nil, "")
+	var pictures []string
+	for index := range 6 {
+		picture := pngFile(t, 10+index, 10, 100_000)
+		pictures = append(pictures, base64.StdEncoding.EncodeToString(picture))
+		e.d.request(t, http.MethodPost, e.eventsPath(), e.message(imageBlock("image/png", picture)))
+	}
+	which := func(payload string) int {
+		for index, picture := range pictures {
+			if strings.Contains(payload, picture) {
+				return index
+			}
+		}
+		return -1
+	}
+	carried := func(events []map[string]any) []int {
+		var out []int
+		for _, event := range events {
+			if publicEventType(event) == "user.message" {
+				encoded, _ := json.Marshal(event["content"])
+				out = append(out, which(string(encoded)))
+			}
+		}
+		return out
+	}
+	inOrder := []int{0, 1, 2, 3, 4, 5}
+
+	var listed []int
+	seen := map[string]bool{}
+	page, pages := "", 0
+	for {
+		path := e.eventsPath() + "&limit=20"
+		if page != "" {
+			path += "&page=" + url.QueryEscape(page)
+		}
+		status, body := e.d.raw(t, http.MethodGet, path, nil, nil)
+		if status != http.StatusOK {
+			t.Fatalf("list page %d = %d %s", pages+1, status, body)
+		}
+		if len(body) > bodyCap+16_384 {
+			t.Fatalf("list page %d has %d bytes; want at most the cap of %d and the page's envelope", pages+1, len(body), bodyCap)
+		}
+		var decoded publicProjectionPage
+		if err := json.Unmarshal(body, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range decoded.Data {
+			eventID, _ := event["id"].(string)
+			if seen[eventID] {
+				t.Fatalf("event %s is listed twice", eventID)
+			}
+			seen[eventID] = true
+		}
+		listed = append(listed, carried(decoded.Data)...)
+		pages++
+		if decoded.Next == nil {
+			break
+		}
+		page = *decoded.Next
+	}
+	if !reflect.DeepEqual(listed, inOrder) || pages < 3 {
+		t.Fatalf("the list carried the pictures %v over %d pages; want %v over at least 3", listed, pages, inOrder)
+	}
+
+	snapshot := e.d.waitEvent(t, "live", "user.message", len(pictures))
+	e.d.closeViewer(t, "live")
+	if streamed := carried(snapshot.Events); !reflect.DeepEqual(streamed, inOrder) {
+		t.Fatalf("the stream carried the pictures %v; want %v", streamed, inOrder)
+	}
+
+	var batched []int
+	after, batches := int64(0), 0
+	for {
+		changes, err := e.stream.ListSessionEventChanges(context.Background(), workspace.DefaultID, e.session, after, internaleventstream.MaxStreamBatchSize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(changes) == 0 {
+			break
+		}
+		size := 0
+		for _, change := range changes {
+			size += len(change.Event.Payload)
+			if change.Event.Type == "user.message" {
+				batched = append(batched, which(string(change.Event.Payload)))
+			}
+			after = change.StreamPosition
+		}
+		if len(changes) > 1 && size > bodyCap {
+			t.Fatalf("stream batch %d renders %d bytes in %d rows; want at most the cap of %d", batches+1, size, len(changes), bodyCap)
+		}
+		batches++
+	}
+	if !reflect.DeepEqual(batched, inOrder) || batches < 3 {
+		t.Fatalf("the stream's batches carried the pictures %v in %d batches; want %v in at least 3", batched, batches, inOrder)
+	}
+}
+
+func TestAListPageRendersOnlyItsOwnEventsAndItsCursorNamesTheNext(t *testing.T) {
+	e := startAttachmentEdge(t, nil)
+	picture := pngFile(t, 100, 100, 0)
+	e.d.request(t, http.MethodPost, e.eventsPath(), e.message(textBlock("first")))
+	e.d.request(t, http.MethodPost, e.eventsPath(), e.message(imageBlock("image/png", picture)))
+	var mainThread string
+	if err := e.admin.QueryRowContext(context.Background(), `SELECT main_thread_id FROM sessions WHERE id=$1`, e.session).Scan(&mainThread); err != nil {
+		t.Fatal(err)
+	}
+	for _, list := range []string{"/v1/sessions/" + e.session + "/events", "/v1/sessions/" + e.session + "/threads/" + mainThread + "/events"} {
+		query := "?beta=true&limit=1&types[]=user.message"
+		e.objects.unreachable.Store(true)
+		status, body := e.d.raw(t, http.MethodGet, list+query, nil, nil)
+		var first publicProjectionPage
+		if err := json.Unmarshal(body, &first); err != nil || status != http.StatusOK || len(first.Data) != 1 || publicText(first.Data[0]) != "first" || first.Next == nil {
+			t.Fatalf("%s: the first page while the store is unreachable = %d %s; want the text message and a cursor", list, status, body)
+		}
+		next := list + query + "&page=" + url.QueryEscape(*first.Next)
+		if status, body := e.d.raw(t, http.MethodGet, next, nil, nil); status == http.StatusOK {
+			t.Fatalf("%s: the page of the picture while the store is unreachable = %d %s; want a read failure", list, status, body)
+		}
+		e.objects.unreachable.Store(false)
+		status, body = e.d.raw(t, http.MethodGet, next, nil, nil)
+		var second publicProjectionPage
+		if err := json.Unmarshal(body, &second); err != nil || status != http.StatusOK || len(second.Data) != 1 ||
+			!strings.Contains(string(body), base64.StdEncoding.EncodeToString(picture)) {
+			t.Fatalf("%s: the page the cursor names = %d %s; want the picture's message", list, status, body)
+		}
+	}
 }
 
 func (e attachmentEdge) assertListed(t *testing.T, label string, want []any) {

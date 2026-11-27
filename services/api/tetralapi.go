@@ -239,6 +239,7 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 		cfg.RuntimeClient,
 		eventstream.WithPageTokenSecret(eventPageTokenSecret),
 		eventstream.WithAttachments(blobStore, runtimeControlConfig.AttachmentLifetime),
+		eventstream.WithRenderedBytes(int(runtimeControlConfig.SessionEventBodyByteCap)),
 	)
 	sessionEventHandler := httpapi.NewSessionEventHandler(
 		sessionEventService,

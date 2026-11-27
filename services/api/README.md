@@ -418,7 +418,10 @@ reference `{"type": "attachment", "attachment_id", "media_type", "size_bytes"}`
 in the block's source in place of `data`, and no other copy of the bytes
 exists. The same bytes posted twice are two rows over one object. The list and
 the answer of the POST render the reference back through the event stream's
-reader: the bytes while the row is younger than
+reader, which bounds each list page by the rendered bytes of its events at
+`TETRAL_SESSION_EVENT_BODY_BYTE_CAP` (`services/event-stream/README.md`, list
+reader), so a page can hold fewer events than its `limit` and names the rest
+with `next_page`: the bytes while the row is younger than
 `TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` (default 3600, Helm
 `imageStore.lifetimeSeconds`), else `[image expired]` or `[document expired]`
 (`services/event-stream/README.md`).

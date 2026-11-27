@@ -129,7 +129,7 @@ mark are never replayed. The thread stream is the same loop scoped to one
 | State | Trigger | Action |
 | --- | --- | --- |
 | Open | valid principal and `beta=true` | readability head read, authorization, shared registration, optional preview subscription, final head read as the opening cursor, flush headers (`200`) |
-| Read | at opening; the previous read returned rows or an End group; the shared idle check reported a changed Session; an admitted preview's Start is not yet behind the cursor; or preview loss was observed | fetch change rows past the cursor in bounded batches (≤ `defaultStreamBatchSize` = 100) |
+| Read | at opening; the previous read returned rows or an End group; the shared idle check reported a changed Session; an admitted preview's Start is not yet behind the cursor; or preview loss was observed | fetch change rows past the cursor in bounded batches (≤ `defaultStreamBatchSize` = 100 rows, ending before the row whose rendered payload would take the batch past the reader's byte bound; a batch holds at least one row) |
 | Emit | ordinary rows present | per row: `event: <event.type>` + `data: <public Event JSON>`, advance the durable cursor only after a successful write |
 | Defer generated text | `agent.message` correlated to a model request | consume its change position without emitting or closing its preview; the SQL change query returns identity metadata with no text payload |
 | Publish request text | visible durable `span.model_request_end` | release the ordinary batch and suffix; read one complete committed text per page in stored sequence order, emit each full original event, then End; query discarded suffix again after the End cursor |
@@ -375,13 +375,26 @@ empty `page` is the SDK's null cursor and asks for the first page),
 - **Invariants a replacement must preserve**: page over `session_events`, never
   the change log; order and page the session list by `insert_stream_position`
   (`event_id` tie-break) and the thread list by thread-local `sequence`; return
-  each event once at its latest revision; emit an opaque `next_page` token.
+  each event once at its latest revision; emit an opaque `next_page` token;
+  render only the rows the page returns, reading the row after them only to
+  know whether a next page exists; end a page before the row whose rendered
+  payload would take the page past the reader's byte bound, or whose
+  attachment cannot be read, once the page holds a row, and name that row's
+  page with `next_page`. The byte bound is the Session event body cap: the
+  API passes `TETRAL_SESSION_EVENT_BODY_BYTE_CAP`, and this service uses its
+  default of 32,000,000. A page or batch therefore never needs more room than
+  one admitted request, and a single event larger than the bound still forms
+  a page of its own.
 - **Conformance**: `TestEventStreamListReturnsPublicEventEnvelope`,
   `TestPostgreSQLReaderSessionListUsesInsertPositionForCrossThreadOrdering`,
   `TestPostgreSQLReaderSessionListPaginationStableAcrossRevisionBump`,
   `TestEventStreamSessionListDecodesSDKFiltersAndRejectsUnknownParameters`,
   `TestEventStreamServiceRouterDoesNotServeListRoutes` (this binary serves
-  streams only).
+  streams only),
+  `TestPagesAndStreamBatchesOfLargeAttachmentsCarryEachEventOnceWithinTheBodyCap`
+  (pages, the stream and its batches under a reduced bound) and
+  `TestAListPageRendersOnlyItsOwnEventsAndItsCursorNamesTheNext`
+  (`integration`).
 
 ### Public wire projection (`internal/eventwire.MarshalPublicEvent`)
 

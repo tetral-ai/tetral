@@ -23,6 +23,7 @@ type PostgreSQLReader struct {
 	pageTokenSecret    []byte
 	blobs              blob.BlobStore
 	attachmentLifetime time.Duration
+	renderedBytes      int
 }
 
 type ReaderOption func(*PostgreSQLReader)
@@ -57,15 +58,29 @@ func (r *PostgreSQLReader) renderPayloadTx(ctx context.Context, tx *dbconnect.Tx
 	})
 }
 
-func (r *PostgreSQLReader) renderEventsTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID string, events []*Event) error {
-	for _, event := range events {
+func (r *PostgreSQLReader) renderWithinBoundTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID string, events []*Event) (int, error) {
+	total := 0
+	for index, event := range events {
 		rendered, err := r.renderPayloadTx(ctx, tx, ws, sessionID, event.Type, event.Payload)
 		if err != nil {
-			return err
+			if index > 0 {
+				return index, nil
+			}
+			return 0, err
 		}
+		if index > 0 && total+len(rendered) > r.renderedBytes {
+			return index, nil
+		}
+		total += len(rendered)
 		event.Payload = rendered
 	}
-	return nil
+	return len(events), nil
+}
+
+func WithRenderedBytes(limit int) ReaderOption {
+	return func(r *PostgreSQLReader) {
+		r.renderedBytes = limit
+	}
 }
 
 func WithPageTokenSecret(secret []byte) ReaderOption {
@@ -75,7 +90,7 @@ func WithPageTokenSecret(secret []byte) ReaderOption {
 }
 
 func NewPostgreSQLReader(client *dbconnect.Client, opts ...ReaderOption) *PostgreSQLReader {
-	reader := &PostgreSQLReader{client: client}
+	reader := &PostgreSQLReader{client: client, renderedBytes: httpapi.SessionEventBodyByteCap}
 	for _, opt := range opts {
 		opt(reader)
 	}
@@ -161,12 +176,21 @@ func (r *PostgreSQLReader) ListSessionEvents(ctx context.Context, ws workspace.I
 			return err
 		}
 		_ = rows.Close()
-		if err := r.renderEventsTx(ctx, tx, ws, sessionID, eventPointers(events)); err != nil {
-			return err
-		}
-		if len(events) > options.Limit {
+		more := len(events) > options.Limit
+		if more {
 			events = events[:options.Limit]
 			cursors = cursors[:options.Limit]
+		}
+		rendered, err := r.renderWithinBoundTx(ctx, tx, ws, sessionID, eventPointers(events))
+		if err != nil {
+			return err
+		}
+		if rendered < len(events) {
+			more = true
+			events = events[:rendered]
+			cursors = cursors[:rendered]
+		}
+		if more {
 			last := cursors[len(cursors)-1]
 			encoded, err := encodeSessionEventsPageToken(r.pageTokenSecret, sessionEventsPageToken{
 				Version:      sessionEventsPageTokenVersion,
@@ -270,12 +294,21 @@ func (r *PostgreSQLReader) ListThreadEvents(ctx context.Context, ws workspace.ID
 			return err
 		}
 		_ = rows.Close()
-		if err := r.renderEventsTx(ctx, tx, ws, sessionID, eventPointers(events)); err != nil {
-			return err
-		}
-		if len(events) > options.Limit {
+		more := len(events) > options.Limit
+		if more {
 			events = events[:options.Limit]
 			cursors = cursors[:options.Limit]
+		}
+		rendered, err := r.renderWithinBoundTx(ctx, tx, ws, sessionID, eventPointers(events))
+		if err != nil {
+			return err
+		}
+		if rendered < len(events) {
+			more = true
+			events = events[:rendered]
+			cursors = cursors[:rendered]
+		}
+		if more {
 			encoded, err := encodeSessionEventsPageToken(r.pageTokenSecret, sessionEventsPageToken{
 				Version:      sessionEventsPageTokenVersion,
 				Resource:     sessionEventsPageTokenResource,
@@ -476,7 +509,13 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
 		for index := range changes {
 			events = append(events, &changes[index].Event)
 		}
-		return r.renderEventsTx(ctx, tx, scope.WorkspaceID, scope.SessionID, events)
+		rendered, err := r.renderWithinBoundTx(ctx, tx, scope.WorkspaceID, scope.SessionID, events)
+		if err != nil {
+			return err
+		}
+		clear(changes[rendered:])
+		changes = changes[:rendered]
+		return nil
 	})
 	if err != nil {
 		return nil, err
