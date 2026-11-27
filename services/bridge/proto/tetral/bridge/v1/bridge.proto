@@ -288,6 +288,7 @@ message LoadedEntry {
   optional string input_key = 4;
   optional string model_request_id = 5;
   repeated string parts_json = 6;
+  int64 content_bytes = 7;
 }
 
 message LoadedForkCopy {
@@ -322,6 +323,12 @@ message ReadInputContentResponse {
 message InputContentPage {
   repeated InputContent contents = 1;
   string continuation = 2;
+  repeated EntryContent entries = 3;
+}
+
+message EntryContent {
+  int64 sequence = 1;
+  repeated string parts_json = 2;
 }
 
 message InputContent {

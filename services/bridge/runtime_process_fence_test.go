@@ -123,7 +123,7 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 	settleBridgeAPIBackgroundTask(t, admin, sessionID, "task_retired_fence_notify", "expired", `{"task_id":"task_retired_fence_notify","source_tool_use_event_id":"evt_retired_fence_notify_source","status":"expired","stdout":{"text":"","truncated":false},"stderr":{"text":"","truncated":false},"exit_code":null}`)
 	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, "task_notification:task_retired_fence_notify", bindingID, podUID)
 
-	continuation, err := store.inputContentContinuation(scope, []string{"rin_retired_fence"})
+	continuation, err := store.inputContentContinuation(scope, nil, []string{"rin_retired_fence"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -58,7 +58,8 @@
         "{\"providerMetadata\":{\"anthropic\":{\"signature\":\"fixture-signature-text\"}},\"text\":\"reason-before-text\",\"type\":\"reasoning\"}",
         "{\"text\":\"alpha\",\"type\":\"text\"}",
         "{\"canonicalInput\":{\"path\":\"a\"},\"modelToolCallId\":\"call-a\",\"toolName\":\"Read\",\"type\":\"tool_call\"}"
-      ]
+      ],
+      "content_bytes": "245"
     }
   ],
   "inputs": [

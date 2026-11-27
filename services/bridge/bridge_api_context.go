@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,27 +79,8 @@ func (s *PostgreSQLBridgeAPIStore) LoadContext(ctx context.Context, request *bri
 		return nil, err
 	}
 	phase = "content_page"
-	remaining, err := fillLoadedInputContent(response, contents)
-	if err != nil {
+	if err := s.pageLoadedContent(request.GetScope(), response, contents); err != nil {
 		return nil, err
-	}
-	if len(remaining) > 0 {
-		response.Continuation, err = s.inputContentContinuation(request.GetScope(), remaining)
-		if err != nil {
-			return nil, err
-		}
-		for proto.Size(response) > loadAnswerLimitBytes {
-			last := lastFilledLoadedInput(response)
-			if last == nil {
-				return nil, status.Error(codes.ResourceExhausted, "thread load does not fit its transport")
-			}
-			last.ContentJson = nil
-			remaining = append([]string{last.GetRuntimeInputId()}, remaining...)
-			response.Continuation, err = s.inputContentContinuation(request.GetScope(), remaining)
-			if err != nil {
-				return nil, err
-			}
-		}
 	}
 	phase = "complete"
 	return response, nil
@@ -109,37 +91,117 @@ type loadedInputContent struct {
 	ContentJSON    string
 }
 
-func fillLoadedInputContent(response *bridgev1.LoadContextResponse, contents []loadedInputContent) ([]string, error) {
-	byID := make(map[string]string, len(contents))
-	for _, content := range contents {
-		byID[content.RuntimeInputID] = content.ContentJSON
-	}
-	size := proto.Size(response)
-	remaining := make([]string, 0)
-	for _, input := range response.GetInputs() {
-		content, ok := byID[input.GetRuntimeInputId()]
-		if !ok {
-			continue
-		}
-		cost := len(content) + 16
-		if len(remaining) == 0 && size+cost <= loadAnswerLimitBytes {
-			input.ContentJson = &content
-			size += cost
-			continue
-		}
-		remaining = append(remaining, input.GetRuntimeInputId())
-	}
-	return remaining, nil
+type loadedContent struct {
+	entry   *bridgev1.LoadedEntry
+	parts   []string
+	digest  string
+	input   *bridgev1.LoadedInput
+	content string
 }
 
-func lastFilledLoadedInput(response *bridgev1.LoadContextResponse) *bridgev1.LoadedInput {
-	inputs := response.GetInputs()
-	for index := len(inputs) - 1; index >= 0; index-- {
-		if inputs[index].ContentJson != nil {
-			return inputs[index]
+func (c *loadedContent) cost() int {
+	if c.entry == nil {
+		return len(c.content) + 16
+	}
+	cost := 16
+	for _, part := range c.parts {
+		cost += len(part) + 8
+	}
+	return cost
+}
+
+func (c *loadedContent) fill() {
+	if c.entry != nil {
+		c.entry.PartsJson = c.parts
+		return
+	}
+	content := c.content
+	c.input.ContentJson = &content
+}
+
+func (c *loadedContent) leaveOut() {
+	if c.entry != nil {
+		c.entry.PartsJson = nil
+		return
+	}
+	c.input.ContentJson = nil
+}
+
+func (s *PostgreSQLBridgeAPIStore) pageLoadedContent(scope *bridgev1.RuntimeScope, response *bridgev1.LoadContextResponse, inputContents []loadedInputContent) error {
+	items := make([]*loadedContent, 0, len(response.GetEntries())+len(inputContents))
+	for _, entry := range response.GetEntries() {
+		if len(entry.PartsJson) == 0 {
+			continue
+		}
+		items = append(items, &loadedContent{entry: entry, parts: entry.PartsJson})
+		entry.PartsJson = nil
+	}
+	byID := make(map[string]string, len(inputContents))
+	for _, content := range inputContents {
+		byID[content.RuntimeInputID] = content.ContentJSON
+	}
+	for _, input := range response.GetInputs() {
+		if content, ok := byID[input.GetRuntimeInputId()]; ok {
+			items = append(items, &loadedContent{input: input, content: content})
 		}
 	}
-	return nil
+	size := proto.Size(response)
+	filled := 0
+	for _, item := range items {
+		if size+item.cost() > loadAnswerLimitBytes {
+			break
+		}
+		item.fill()
+		size += item.cost()
+		filled++
+	}
+	for {
+		response.Continuation = ""
+		if filled < len(items) {
+			var entries []inputContentContinuationEntry
+			var runtimeInputIDs []string
+			for _, item := range items[filled:] {
+				if item.entry == nil {
+					runtimeInputIDs = append(runtimeInputIDs, item.input.GetRuntimeInputId())
+					continue
+				}
+				if item.digest == "" {
+					item.digest = entryPartsDigest(item.parts)
+				}
+				entries = append(entries, inputContentContinuationEntry{Sequence: item.entry.GetSequence(), Digest: item.digest})
+			}
+			var err error
+			if response.Continuation, err = s.inputContentContinuation(scope, entries, runtimeInputIDs); err != nil {
+				return err
+			}
+		}
+		if proto.Size(response) <= loadAnswerLimitBytes {
+			return nil
+		}
+		if filled == 0 {
+			return status.Error(codes.ResourceExhausted, "thread load does not fit its transport")
+		}
+		filled--
+		items[filled].leaveOut()
+	}
+}
+
+func entryPartsDigest(parts []string) string {
+	digest := sha256.New()
+	for _, part := range parts {
+		_, _ = digest.Write(strconv.AppendInt(nil, int64(len(part)), 10))
+		_, _ = digest.Write([]byte{':'})
+		_, _ = digest.Write([]byte(part))
+	}
+	return base64.RawURLEncoding.EncodeToString(digest.Sum(nil))
+}
+
+func entryContentBytes(parts []string) int64 {
+	var total int64
+	for _, part := range parts {
+		total += int64(len(part))
+	}
+	return total
 }
 
 func (s *PostgreSQLBridgeAPIStore) loadThreadRowsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (*bridgev1.LoadContextResponse, []loadedInputContent, error) {
@@ -388,6 +450,7 @@ func loadThreadEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.
 		entry.Source = nullStringPointer(source)
 		entry.InputKey = nullStringPointer(inputKey)
 		entry.ModelRequestId = nullStringPointer(modelRequestID)
+		entry.ContentBytes = entryContentBytes(entry.PartsJson)
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
@@ -424,6 +487,7 @@ func loadThreadForkCopyTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1
 		for _, part := range entry.Parts {
 			loaded.PartsJson = append(loaded.PartsJson, string(part))
 		}
+		loaded.ContentBytes = entryContentBytes(loaded.PartsJson)
 		copy.Entries = append(copy.Entries, loaded)
 	}
 	return &copy, nil
@@ -474,11 +538,11 @@ func (s *PostgreSQLBridgeAPIStore) ReadInputContent(ctx context.Context, request
 	if request == nil {
 		return nil, status.Error(codes.InvalidArgument, "input content request is required")
 	}
-	runtimeInputIDs, err := s.verifyInputContentContinuation(request.GetScope(), request.GetContinuation())
+	listed, err := s.verifyInputContentContinuation(request.GetScope(), request.GetContinuation())
 	if err != nil {
 		return nil, err
 	}
-	contents := make(map[string]string, len(runtimeInputIDs))
+	var page *bridgev1.InputContentPage
 	stale := false
 	if err := s.withScopeTx(ctx, request.GetScope(), "agentruntimebridge.read_input_content", func(tx *dbconnect.Tx) error {
 		var deleted bool
@@ -497,73 +561,223 @@ func (s *PostgreSQLBridgeAPIStore) ReadInputContent(ctx context.Context, request
 			}
 			return err
 		}
-		rows, err := tx.Query(ctx,
-			`SELECT runtime_input_id, content_json FROM session_runtime_inbox
-			  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-			    AND runtime_input_id = ANY($4::text[]) AND content_json IS NOT NULL`,
-			request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), runtimeInputIDs,
-		)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var runtimeInputID, content string
-			if err := rows.Scan(&runtimeInputID, &content); err != nil {
-				return err
-			}
-			contents[runtimeInputID] = content
-		}
-		return rows.Err()
+		var err error
+		page, err = s.readContentPageTx(ctx, tx, request.GetScope(), listed, len(request.GetContinuation()))
+		return err
 	}); err != nil {
 		return nil, err
 	}
 	if stale {
 		return &bridgev1.ReadInputContentResponse{Outcome: &bridgev1.ReadInputContentResponse_Stale{Stale: &bridgev1.InputContentStale{}}}, nil
 	}
-	page := &bridgev1.InputContentPage{}
-	for position, runtimeInputID := range runtimeInputIDs {
-		content, ok := contents[runtimeInputID]
-		if !ok {
-			return nil, status.Error(codes.FailedPrecondition, "input content continuation names rows that are gone")
-		}
-		item := &bridgev1.InputContent{RuntimeInputId: runtimeInputID, ContentJson: content}
-		if len(page.Contents) > 0 && proto.Size(page)+proto.Size(item)+1024 > loadAnswerLimitBytes {
-			page.Continuation, err = s.inputContentContinuation(request.GetScope(), runtimeInputIDs[position:])
-			if err != nil {
-				return nil, err
-			}
-			for proto.Size(page) > loadAnswerLimitBytes && len(page.Contents) > 1 {
-				page.Contents = page.Contents[:len(page.Contents)-1]
-				position--
-				page.Continuation, err = s.inputContentContinuation(request.GetScope(), runtimeInputIDs[position:])
-				if err != nil {
-					return nil, err
-				}
-			}
-			break
-		}
-		page.Contents = append(page.Contents, item)
-	}
-	if proto.Size(page) > loadAnswerLimitBytes {
-		return nil, status.Error(codes.ResourceExhausted, "input content does not fit its transport")
-	}
 	return &bridgev1.ReadInputContentResponse{Outcome: &bridgev1.ReadInputContentResponse_Page{Page: page}}, nil
 }
 
-type inputContentContinuationPayload struct {
-	Version           int      `json:"v"`
-	WorkspaceID       string   `json:"workspace_id"`
-	SessionID         string   `json:"session_id"`
-	SessionThreadID   string   `json:"session_thread_id"`
-	BindingID         string   `json:"binding_id"`
-	BindingGeneration int64    `json:"binding_generation"`
-	RuntimePodUID     string   `json:"runtime_pod_uid"`
-	RuntimeProcessID  string   `json:"runtime_process_id"`
-	RuntimeInputIDs   []string `json:"runtime_input_ids"`
+func (s *PostgreSQLBridgeAPIStore) readContentPageTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, listed inputContentContinuationPayload, continuationBytes int) (*bridgev1.InputContentPage, error) {
+	entryBytes, err := listedEntryBytesTx(ctx, tx, scope, listed.Entries)
+	if err != nil {
+		return nil, err
+	}
+	inputBytes, err := listedInputBytesTx(ctx, tx, scope, listed.RuntimeInputIDs)
+	if err != nil {
+		return nil, err
+	}
+	size := continuationBytes + 64
+	takenEntries, takenInputs := 0, 0
+	for _, cost := range entryBytes {
+		if takenEntries > 0 && size+cost > loadAnswerLimitBytes {
+			break
+		}
+		size += cost
+		takenEntries++
+	}
+	if takenEntries == len(listed.Entries) {
+		for _, cost := range inputBytes {
+			if takenEntries+takenInputs > 0 && size+cost > loadAnswerLimitBytes {
+				break
+			}
+			size += cost
+			takenInputs++
+		}
+	}
+	page := &bridgev1.InputContentPage{}
+	if takenEntries > 0 {
+		sequences := make([]int64, 0, takenEntries)
+		for _, entry := range listed.Entries[:takenEntries] {
+			sequences = append(sequences, entry.Sequence)
+		}
+		loaded, err := loadThreadEntriesTx(ctx, tx, scope, sequences)
+		if err != nil {
+			return nil, err
+		}
+		parts := make(map[int64][]string, len(loaded))
+		for _, entry := range loaded {
+			parts[entry.GetSequence()] = entry.GetPartsJson()
+		}
+		for _, entry := range listed.Entries[:takenEntries] {
+			stored, ok := parts[entry.Sequence]
+			if !ok || entryPartsDigest(stored) != entry.Digest {
+				return nil, status.Error(codes.FailedPrecondition, "input content continuation names entries that changed")
+			}
+			page.Entries = append(page.Entries, &bridgev1.EntryContent{Sequence: entry.Sequence, PartsJson: stored})
+		}
+	}
+	if takenInputs > 0 {
+		contents, err := listedInputContentsTx(ctx, tx, scope, listed.RuntimeInputIDs[:takenInputs])
+		if err != nil {
+			return nil, err
+		}
+		for _, runtimeInputID := range listed.RuntimeInputIDs[:takenInputs] {
+			content, ok := contents[runtimeInputID]
+			if !ok {
+				return nil, status.Error(codes.FailedPrecondition, "input content continuation names rows that are gone")
+			}
+			page.Contents = append(page.Contents, &bridgev1.InputContent{RuntimeInputId: runtimeInputID, ContentJson: content})
+		}
+	}
+	for {
+		page.Continuation = ""
+		if takenEntries < len(listed.Entries) || takenInputs < len(listed.RuntimeInputIDs) {
+			if page.Continuation, err = s.inputContentContinuation(scope, listed.Entries[takenEntries:], listed.RuntimeInputIDs[takenInputs:]); err != nil {
+				return nil, err
+			}
+		}
+		if proto.Size(page) <= loadAnswerLimitBytes {
+			return page, nil
+		}
+		if takenEntries+takenInputs <= 1 {
+			return nil, status.Error(codes.ResourceExhausted, "input content does not fit its transport")
+		}
+		if takenInputs > 0 {
+			takenInputs--
+			page.Contents = page.Contents[:takenInputs]
+			continue
+		}
+		takenEntries--
+		page.Entries = page.Entries[:takenEntries]
+	}
 }
 
-func continuationPayloadForScope(scope *bridgev1.RuntimeScope, runtimeInputIDs []string) inputContentContinuationPayload {
+func listedEntryBytesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, listed []inputContentContinuationEntry) ([]int, error) {
+	if len(listed) == 0 {
+		return nil, nil
+	}
+	sequences := make([]int64, 0, len(listed))
+	for _, entry := range listed {
+		sequences = append(sequences, entry.Sequence)
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT m.sequence, COALESCE(SUM(octet_length(p.data_json)), 0), COUNT(p.part_index)
+		   FROM session_messages m
+		   LEFT JOIN session_message_parts p ON p.workspace_id = m.workspace_id AND p.message_id = m.message_id
+		  WHERE m.workspace_id = $1 AND m.session_id = $2 AND m.session_thread_id = $3 AND m.sequence = ANY($4::bigint[])
+		  GROUP BY m.sequence`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), sequences,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	costs := make(map[int64]int, len(listed))
+	for rows.Next() {
+		var sequence, bytes, parts int64
+		if err := rows.Scan(&sequence, &bytes, &parts); err != nil {
+			return nil, err
+		}
+		costs[sequence] = int(bytes + 8*parts + 16)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]int, 0, len(listed))
+	for _, entry := range listed {
+		cost, ok := costs[entry.Sequence]
+		if !ok {
+			return nil, status.Error(codes.FailedPrecondition, "input content continuation names entries that changed")
+		}
+		out = append(out, cost)
+	}
+	return out, nil
+}
+
+func listedInputBytesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputIDs []string) ([]int, error) {
+	if len(runtimeInputIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT runtime_input_id, octet_length(content_json) FROM session_runtime_inbox
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		    AND runtime_input_id = ANY($4::text[]) AND content_json IS NOT NULL`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputIDs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	costs := make(map[string]int, len(runtimeInputIDs))
+	for rows.Next() {
+		var runtimeInputID string
+		var bytes int64
+		if err := rows.Scan(&runtimeInputID, &bytes); err != nil {
+			return nil, err
+		}
+		costs[runtimeInputID] = int(bytes + 16)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]int, 0, len(runtimeInputIDs))
+	for _, runtimeInputID := range runtimeInputIDs {
+		cost, ok := costs[runtimeInputID]
+		if !ok {
+			return nil, status.Error(codes.FailedPrecondition, "input content continuation names rows that are gone")
+		}
+		out = append(out, cost)
+	}
+	return out, nil
+}
+
+func listedInputContentsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputIDs []string) (map[string]string, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT runtime_input_id, content_json FROM session_runtime_inbox
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		    AND runtime_input_id = ANY($4::text[]) AND content_json IS NOT NULL`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputIDs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	contents := make(map[string]string, len(runtimeInputIDs))
+	for rows.Next() {
+		var runtimeInputID, content string
+		if err := rows.Scan(&runtimeInputID, &content); err != nil {
+			return nil, err
+		}
+		contents[runtimeInputID] = content
+	}
+	return contents, rows.Err()
+}
+
+type inputContentContinuationEntry struct {
+	Sequence int64  `json:"sequence"`
+	Digest   string `json:"digest"`
+}
+
+type inputContentContinuationPayload struct {
+	Version           int                             `json:"v"`
+	WorkspaceID       string                          `json:"workspace_id"`
+	SessionID         string                          `json:"session_id"`
+	SessionThreadID   string                          `json:"session_thread_id"`
+	BindingID         string                          `json:"binding_id"`
+	BindingGeneration int64                           `json:"binding_generation"`
+	RuntimePodUID     string                          `json:"runtime_pod_uid"`
+	RuntimeProcessID  string                          `json:"runtime_process_id"`
+	Entries           []inputContentContinuationEntry `json:"entries,omitempty"`
+	RuntimeInputIDs   []string                        `json:"runtime_input_ids,omitempty"`
+}
+
+func continuationPayloadForScope(scope *bridgev1.RuntimeScope, entries []inputContentContinuationEntry, runtimeInputIDs []string) inputContentContinuationPayload {
 	return inputContentContinuationPayload{
 		Version:           1,
 		WorkspaceID:       scope.GetWorkspaceId(),
@@ -573,15 +787,16 @@ func continuationPayloadForScope(scope *bridgev1.RuntimeScope, runtimeInputIDs [
 		BindingGeneration: scope.GetBinding().GetBindingGeneration(),
 		RuntimePodUID:     scope.GetBinding().GetTargetPodUid(),
 		RuntimeProcessID:  scope.GetBinding().GetRuntimeProcessId(),
+		Entries:           entries,
 		RuntimeInputIDs:   runtimeInputIDs,
 	}
 }
 
-func (s *PostgreSQLBridgeAPIStore) inputContentContinuation(scope *bridgev1.RuntimeScope, runtimeInputIDs []string) (string, error) {
+func (s *PostgreSQLBridgeAPIStore) inputContentContinuation(scope *bridgev1.RuntimeScope, entries []inputContentContinuationEntry, runtimeInputIDs []string) (string, error) {
 	if len(s.RuntimeBindingTokenHMACKey) == 0 {
 		return "", status.Error(codes.FailedPrecondition, "runtime binding token signer is unavailable")
 	}
-	payload, err := runtimecontrol.MarshalJSON(continuationPayloadForScope(scope, runtimeInputIDs))
+	payload, err := runtimecontrol.MarshalJSON(continuationPayloadForScope(scope, entries, runtimeInputIDs))
 	if err != nil {
 		return "", err
 	}
@@ -595,33 +810,33 @@ func (s *PostgreSQLBridgeAPIStore) inputContentSignature(payloadPart string) str
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func (s *PostgreSQLBridgeAPIStore) verifyInputContentContinuation(scope *bridgev1.RuntimeScope, continuation string) ([]string, error) {
+func (s *PostgreSQLBridgeAPIStore) verifyInputContentContinuation(scope *bridgev1.RuntimeScope, continuation string) (inputContentContinuationPayload, error) {
 	invalid := status.Error(codes.InvalidArgument, "input content continuation is invalid")
 	if len(s.RuntimeBindingTokenHMACKey) == 0 || validateRuntimeScope(scope) != nil {
-		return nil, invalid
+		return inputContentContinuationPayload{}, invalid
 	}
 	body, found := strings.CutPrefix(continuation, inputContentContinuationPrefix)
 	payloadPart, signaturePart, split := strings.Cut(body, ".")
 	if !found || !split || !hmac.Equal([]byte(signaturePart), []byte(s.inputContentSignature(payloadPart))) {
-		return nil, invalid
+		return inputContentContinuationPayload{}, invalid
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(payloadPart)
 	if err != nil {
-		return nil, invalid
+		return inputContentContinuationPayload{}, invalid
 	}
 	var payload inputContentContinuationPayload
-	if err := json.Unmarshal(raw, &payload); err != nil || len(payload.RuntimeInputIDs) == 0 {
-		return nil, invalid
+	if err := json.Unmarshal(raw, &payload); err != nil || len(payload.Entries)+len(payload.RuntimeInputIDs) == 0 {
+		return inputContentContinuationPayload{}, invalid
 	}
 	if payload.Version != 1 || payload.WorkspaceID != scope.GetWorkspaceId() || payload.SessionID != scope.GetSessionId() || payload.SessionThreadID != scope.GetSessionThreadId() {
-		return nil, invalid
+		return inputContentContinuationPayload{}, invalid
 	}
 	binding := scope.GetBinding()
 	if payload.BindingID != binding.GetBindingId() || payload.BindingGeneration != binding.GetBindingGeneration() ||
 		payload.RuntimePodUID != binding.GetTargetPodUid() || payload.RuntimeProcessID != binding.GetRuntimeProcessId() {
-		return nil, runtimecontrol.ScopeSupersededError(status.Error(codes.FailedPrecondition, "input content continuation belongs to another binding"))
+		return inputContentContinuationPayload{}, runtimecontrol.ScopeSupersededError(status.Error(codes.FailedPrecondition, "input content continuation belongs to another binding"))
 	}
-	return payload.RuntimeInputIDs, nil
+	return payload, nil
 }
 
 func nullStringPointer(value sql.NullString) *string {

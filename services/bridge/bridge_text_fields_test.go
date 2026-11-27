@@ -101,6 +101,7 @@ var bridgeTextFields = map[string]string{
 	"InputContentPage.continuation":                                "identifier",
 	"InputContent.runtime_input_id":                                "identifier",
 	"InputContent.content_json":                                    "content:event",
+	"EntryContent.parts_json":                                      "content:model",
 	"RefreshRuntimeBindingTokenResponse.runtime_binding_token":     "identifier",
 	"CommitInputsRequest.runtime_input_id":                         "identifier",
 	"CommitInputsRequest.approval_review_text":                     "content:model",

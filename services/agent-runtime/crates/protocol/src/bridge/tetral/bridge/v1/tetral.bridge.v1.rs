@@ -351,6 +351,8 @@ pub struct LoadedEntry {
     pub model_request_id: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(string, repeated, tag="6")]
     pub parts_json: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(int64, tag="7")]
+    pub content_bytes: i64,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct LoadedForkCopy {
@@ -408,6 +410,15 @@ pub struct InputContentPage {
     pub contents: ::prost::alloc::vec::Vec<InputContent>,
     #[prost(string, tag="2")]
     pub continuation: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag="3")]
+    pub entries: ::prost::alloc::vec::Vec<EntryContent>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EntryContent {
+    #[prost(int64, tag="1")]
+    pub sequence: i64,
+    #[prost(string, repeated, tag="2")]
+    pub parts_json: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct InputContent {

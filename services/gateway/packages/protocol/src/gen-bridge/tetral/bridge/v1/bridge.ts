@@ -642,6 +642,7 @@ export interface LoadedEntry {
   inputKey?: string | undefined;
   modelRequestId?: string | undefined;
   partsJson: string[];
+  contentBytes: number;
 }
 
 export interface LoadedForkCopy {
@@ -674,6 +675,12 @@ export interface ReadInputContentResponse {
 export interface InputContentPage {
   contents: InputContent[];
   continuation: string;
+  entries: EntryContent[];
+}
+
+export interface EntryContent {
+  sequence: number;
+  partsJson: string[];
 }
 
 export interface InputContent {
@@ -5061,7 +5068,15 @@ export const LoadedMachineCall: MessageFns<LoadedMachineCall> = {
 };
 
 function createBaseLoadedEntry(): LoadedEntry {
-  return { sequence: 0, kind: "", source: undefined, inputKey: undefined, modelRequestId: undefined, partsJson: [] };
+  return {
+    sequence: 0,
+    kind: "",
+    source: undefined,
+    inputKey: undefined,
+    modelRequestId: undefined,
+    partsJson: [],
+    contentBytes: 0,
+  };
 }
 
 export const LoadedEntry: MessageFns<LoadedEntry> = {
@@ -5083,6 +5098,9 @@ export const LoadedEntry: MessageFns<LoadedEntry> = {
     }
     for (const v of message.partsJson) {
       writer.uint32(50).string(v!);
+    }
+    if (message.contentBytes !== 0) {
+      writer.uint32(56).int64(message.contentBytes);
     }
     return writer;
   },
@@ -5142,6 +5160,14 @@ export const LoadedEntry: MessageFns<LoadedEntry> = {
           message.partsJson.push(reader.string());
           continue;
         }
+        case 7: {
+          if (tag !== 56) {
+            break;
+          }
+
+          message.contentBytes = longToNumber(reader.int64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5171,6 +5197,11 @@ export const LoadedEntry: MessageFns<LoadedEntry> = {
         : globalThis.Array.isArray(object?.parts_json)
         ? object.parts_json.map((e: any) => globalThis.String(e))
         : [],
+      contentBytes: isSet(object.contentBytes)
+        ? globalThis.Number(object.contentBytes)
+        : isSet(object.content_bytes)
+        ? globalThis.Number(object.content_bytes)
+        : 0,
     };
   },
 
@@ -5194,6 +5225,9 @@ export const LoadedEntry: MessageFns<LoadedEntry> = {
     if (message.partsJson?.length) {
       obj.partsJson = message.partsJson;
     }
+    if (message.contentBytes !== 0) {
+      obj.contentBytes = Math.round(message.contentBytes);
+    }
     return obj;
   },
 
@@ -5208,6 +5242,7 @@ export const LoadedEntry: MessageFns<LoadedEntry> = {
     message.inputKey = object.inputKey ?? undefined;
     message.modelRequestId = object.modelRequestId ?? undefined;
     message.partsJson = object.partsJson?.map((e) => e) || [];
+    message.contentBytes = object.contentBytes ?? 0;
     return message;
   },
 };
@@ -5680,7 +5715,7 @@ export const ReadInputContentResponse: MessageFns<ReadInputContentResponse> = {
 };
 
 function createBaseInputContentPage(): InputContentPage {
-  return { contents: [], continuation: "" };
+  return { contents: [], continuation: "", entries: [] };
 }
 
 export const InputContentPage: MessageFns<InputContentPage> = {
@@ -5690,6 +5725,9 @@ export const InputContentPage: MessageFns<InputContentPage> = {
     }
     if (message.continuation !== "") {
       writer.uint32(18).string(message.continuation);
+    }
+    for (const v of message.entries) {
+      EntryContent.encode(v!, writer.uint32(26).fork()).join();
     }
     return writer;
   },
@@ -5717,6 +5755,14 @@ export const InputContentPage: MessageFns<InputContentPage> = {
           message.continuation = reader.string();
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.entries.push(EntryContent.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5732,6 +5778,9 @@ export const InputContentPage: MessageFns<InputContentPage> = {
         ? object.contents.map((e: any) => InputContent.fromJSON(e))
         : [],
       continuation: isSet(object.continuation) ? globalThis.String(object.continuation) : "",
+      entries: globalThis.Array.isArray(object?.entries)
+        ? object.entries.map((e: any) => EntryContent.fromJSON(e))
+        : [],
     };
   },
 
@@ -5743,6 +5792,9 @@ export const InputContentPage: MessageFns<InputContentPage> = {
     if (message.continuation !== "") {
       obj.continuation = message.continuation;
     }
+    if (message.entries?.length) {
+      obj.entries = message.entries.map((e) => EntryContent.toJSON(e));
+    }
     return obj;
   },
 
@@ -5753,6 +5805,87 @@ export const InputContentPage: MessageFns<InputContentPage> = {
     const message = createBaseInputContentPage();
     message.contents = object.contents?.map((e) => InputContent.fromPartial(e)) || [];
     message.continuation = object.continuation ?? "";
+    message.entries = object.entries?.map((e) => EntryContent.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseEntryContent(): EntryContent {
+  return { sequence: 0, partsJson: [] };
+}
+
+export const EntryContent: MessageFns<EntryContent> = {
+  encode(message: EntryContent, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.sequence !== 0) {
+      writer.uint32(8).int64(message.sequence);
+    }
+    for (const v of message.partsJson) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): EntryContent {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseEntryContent();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.sequence = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.partsJson.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): EntryContent {
+    return {
+      sequence: isSet(object.sequence) ? globalThis.Number(object.sequence) : 0,
+      partsJson: globalThis.Array.isArray(object?.partsJson)
+        ? object.partsJson.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.parts_json)
+        ? object.parts_json.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: EntryContent): unknown {
+    const obj: any = {};
+    if (message.sequence !== 0) {
+      obj.sequence = Math.round(message.sequence);
+    }
+    if (message.partsJson?.length) {
+      obj.partsJson = message.partsJson;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<EntryContent>, I>>(base?: I): EntryContent {
+    return EntryContent.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<EntryContent>, I>>(object: I): EntryContent {
+    const message = createBaseEntryContent();
+    message.sequence = object.sequence ?? 0;
+    message.partsJson = object.partsJson?.map((e) => e) || [];
     return message;
   },
 };

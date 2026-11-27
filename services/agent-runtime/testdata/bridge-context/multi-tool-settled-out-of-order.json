@@ -42,7 +42,8 @@
         "{\"canonicalInput\":{},\"modelToolCallId\":\"call_multi_b\",\"toolName\":\"Glob\",\"type\":\"tool_call\"}",
         "{\"modelToolCallId\":\"call_multi_b\",\"result\":{\"output\":{\"text\":\"B complete\"},\"type\":\"completed\"},\"type\":\"tool_result\"}",
         "{\"modelToolCallId\":\"call_multi_a\",\"result\":{\"output\":{\"text\":\"A complete\"},\"type\":\"completed\"},\"type\":\"tool_result\"}"
-      ]
+      ],
+      "content_bytes": "414"
     }
   ],
   "runtime_config_json": "{\"configGeneration\":1,\"system\":null,\"agent\":{\"id\":\"agent_sesn_multi_tool_cold\",\"version\":1,\"configHash\":\"\",\"config\":{\"name\":\"agent\",\"model\":\"openai/gpt-6.2-astra\",\"tools\":[{\"type\":\"tetral_agent_toolset\"}]}},\"environment\":{\"id\":\"env_sesn_multi_tool_cold\",\"currentGeneration\":1,\"config\":{}},\"toolPolicy\":{\"mcpServers\":[],\"mcpToolsets\":[]},\"installedTools\":[{\"type\":\"tetral_agent_toolset\"}]}",

@@ -3,6 +3,7 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -20,9 +21,13 @@ import (
 )
 
 type loadedContents struct {
-	texts    []string
-	statuses map[string]string
-	order    []string
+	texts     []string
+	statuses  map[string]string
+	runs      map[string]string
+	order     []string
+	entries   []string
+	sequences []int64
+	sizes     []string
 }
 
 func largeText(index int) string {
@@ -47,9 +52,30 @@ func (l *loadedContents) add(t *testing.T, inputID, contentJSON string) {
 	}
 }
 
-func checkAnswerSize(t *testing.T, method string, answer proto.Message) {
+func (l *loadedContents) addEntry(t *testing.T, sequence, contentBytes int64, parts []string) {
 	t.Helper()
-	if size := proto.Size(answer); size > sessionrpc.MaxBridgeAPIGRPCMessageBytes {
+	var total int64
+	for _, part := range parts {
+		total += int64(len(part))
+		var block struct {
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal([]byte(part), &block); err != nil {
+			t.Fatalf("a part of the entry %d: %v", sequence, err)
+		}
+		l.entries = append(l.entries, block.Text)
+	}
+	if total != contentBytes {
+		t.Fatalf("the entry %d holds %d bytes of parts; its content_bytes is %d", sequence, total, contentBytes)
+	}
+	l.sequences = append(l.sequences, sequence)
+}
+
+func (l *loadedContents) checkAnswerSize(t *testing.T, method string, answer proto.Message) {
+	t.Helper()
+	size := proto.Size(answer)
+	l.sizes = append(l.sizes, fmt.Sprintf("%s=%d", method, size))
+	if size > sessionrpc.MaxBridgeAPIGRPCMessageBytes {
 		t.Fatalf("the %s answer holds %d bytes; its method's largest message is %d", method, size, sessionrpc.MaxBridgeAPIGRPCMessageBytes)
 	}
 }
@@ -60,11 +86,26 @@ func (s *rowsSession) loadAll(scope *bridgev1.RuntimeScope, beforeEachPage func(
 	if err != nil {
 		s.t.Fatalf("the cold load: %v", err)
 	}
-	checkAnswerSize(s.t, "LoadContext", loaded)
-	out := loadedContents{statuses: map[string]string{}}
+	out := loadedContents{statuses: map[string]string{}, runs: map[string]string{}}
+	out.checkAnswerSize(s.t, "LoadContext", loaded)
+	var pending []*bridgev1.LoadedEntry
+	for _, entry := range loaded.GetEntries() {
+		switch {
+		case len(entry.GetPartsJson()) > 0 && len(pending) > 0:
+			s.t.Fatalf("the load holds the parts of the entry %d after an entry whose content it left out", entry.GetSequence())
+		case len(entry.GetPartsJson()) > 0:
+			out.addEntry(s.t, entry.GetSequence(), entry.GetContentBytes(), entry.GetPartsJson())
+		case entry.GetContentBytes() > 0:
+			pending = append(pending, entry)
+		}
+	}
 	for _, input := range loaded.GetInputs() {
 		out.statuses[input.GetRuntimeInputId()] = input.GetStatus()
+		out.runs[input.GetRuntimeInputId()] = input.GetRunId()
 		if input.ContentJson != nil {
+			if len(pending) > 0 {
+				s.t.Fatalf("the load holds the content of %s before the content of the entry %d", input.GetRuntimeInputId(), pending[0].GetSequence())
+			}
 			out.add(s.t, input.GetRuntimeInputId(), input.GetContentJson())
 		}
 	}
@@ -76,15 +117,28 @@ func (s *rowsSession) loadAll(scope *bridgev1.RuntimeScope, beforeEachPage func(
 		if err != nil {
 			s.t.Fatalf("the content read: %v", err)
 		}
-		checkAnswerSize(s.t, "ReadInputContent", read)
+		out.checkAnswerSize(s.t, "ReadInputContent", read)
 		page := read.GetPage()
-		if page == nil || len(page.GetContents()) == 0 {
+		if page == nil || len(page.GetEntries())+len(page.GetContents()) == 0 {
 			s.t.Fatalf("the content read = %v; want a page", read)
 		}
+		for _, entry := range page.GetEntries() {
+			if len(pending) == 0 || entry.GetSequence() != pending[0].GetSequence() {
+				s.t.Fatalf("the page holds the entry %d; want the next left-out entry of %v", entry.GetSequence(), pending)
+			}
+			out.addEntry(s.t, entry.GetSequence(), pending[0].GetContentBytes(), entry.GetPartsJson())
+			pending = pending[1:]
+		}
 		for _, content := range page.GetContents() {
+			if len(pending) > 0 {
+				s.t.Fatalf("the page holds the content of %s before the content of the entry %d", content.GetRuntimeInputId(), pending[0].GetSequence())
+			}
 			out.add(s.t, content.GetRuntimeInputId(), content.GetContentJson())
 		}
 		continuation = page.GetContinuation()
+	}
+	if len(pending) > 0 {
+		s.t.Fatalf("the load ended with the content of %d entries left out", len(pending))
 	}
 	return out
 }
@@ -124,11 +178,11 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 	}
 
 	first := s.scope(s.mainID)
-	var later string
+	var later, laterID string
 	firstLoad := s.loadAll(first, func() {
 		if later == "" {
 			later = largeText(69)
-			s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: "text", Text: later}}})
+			laterID = s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: "text", Text: later}}})[0]
 		}
 	})
 	if later == "" {
@@ -141,11 +195,14 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 	if err != nil || again.GetContinuation() == "" {
 		t.Fatalf("the first client's second load = continuation %q, %v; want one", again.GetContinuation(), err)
 	}
-	checkAnswerSize(t, "LoadContext", again)
+	if size := proto.Size(again); size > sessionrpc.MaxBridgeAPIGRPCMessageBytes {
+		t.Fatalf("the LoadContext answer holds %d bytes; its method's largest message is %d", size, sessionrpc.MaxBridgeAPIGRPCMessageBytes)
+	}
 
 	s.unbind()
 	s.startNewPod()
-	s.prepare(s.leaseInput(inputIDs[0]))
+	firstJob := s.leaseInput(inputIDs[0])
+	delivered := s.prepare(firstJob)
 	second := s.scope(s.mainID)
 	secondLoad := s.loadAll(second, nil)
 	compare("the second client's load", secondLoad, all)
@@ -155,9 +212,81 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 		t.Fatalf("the first client's next read = %v, %v; want stale", stale, err)
 	}
 
-	reload, err := s.bridge.LoadContext(s.ctx, &bridgev1.LoadContextRequest{Scope: second})
+	settled, err := s.runner.MarkRuntimeInputAccepted(s.ctx, s.runtimeJob(firstJob), delivered.AttemptedBinding)
+	if err != nil {
+		t.Fatalf("the Runtime's acceptance of %s: %v", inputIDs[0], err)
+	}
+	if !settled {
+		s.ack(firstJob)
+	}
+	for _, inputID := range inputIDs[1:] {
+		s.acceptByTheRuntime(inputID)
+	}
+	runID := s.running(s.mainID, inputIDs...)
+	for _, inputID := range inputIDs {
+		if committed := s.commit(s.mainID, inputID); committed.GetCommitted() == nil {
+			t.Fatalf("the commit of %s = %v; want committed", inputID, committed)
+		}
+	}
+	if requests, compactions := s.count(`SELECT count(*) FROM session_model_requests WHERE workspace_id='default' AND session_id=$1`),
+		s.count(`SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND kind='compaction'`); requests != 0 || compactions != 0 {
+		t.Fatalf("the commits left %d model requests and %d compactions; want none", requests, compactions)
+	}
+	held, err := s.bridge.LoadContext(s.ctx, &bridgev1.LoadContextRequest{Scope: second})
+	if err != nil || held.GetContinuation() == "" {
+		t.Fatalf("the second client's load after the commits = continuation %q, %v; want one", held.GetContinuation(), err)
+	}
+
+	s.unbind()
+	s.startNewPod()
+	s.prepare(s.leaseInput(laterID))
+	fresh := s.scope(s.mainID)
+	if fresh.GetBinding().GetBindingId() == second.GetBinding().GetBindingId() {
+		t.Fatalf("the Session is still bound to %s", second.GetBinding().GetBindingId())
+	}
+	compareCommitted := func(name string, got loadedContents) {
+		t.Helper()
+		if len(got.entries) != len(accepted) {
+			t.Fatalf("%s holds %d entries; want the %d committed messages", name, len(got.entries), len(accepted))
+		}
+		for index := range accepted {
+			if got.entries[index] != accepted[index] {
+				t.Fatalf("%s: the entry %d differs from the committed message", name, index)
+			}
+			if index > 0 && got.sequences[index] <= got.sequences[index-1] {
+				t.Fatalf("%s: the entries arrive in the order %v; want each once in history order", name, got.sequences)
+			}
+		}
+		for _, inputID := range inputIDs {
+			if got.statuses[inputID] != "committed" || got.runs[inputID] != runID {
+				t.Fatalf("%s: the row of %s is %q in run %q; want committed in %s", name, inputID, got.statuses[inputID], got.runs[inputID], runID)
+			}
+		}
+		if len(got.texts) != len(all) || got.statuses[laterID] != s.mailbox(laterID) {
+			t.Fatalf("%s holds %d row messages and the later row %q; want %d and its stored status %q", name, len(got.texts), got.statuses[laterID], len(all), s.mailbox(laterID))
+		}
+	}
+	freshLoad := s.loadAll(fresh, nil)
+	compareCommitted("the fresh binding's load", freshLoad)
+	t.Logf("the fresh binding's load answers: %v", freshLoad.sizes)
+	repeated := s.loadAll(fresh, nil)
+	compareCommitted("the fresh binding's second load", repeated)
+	t.Logf("the fresh binding's second load answers: %v", repeated.sizes)
+	if !reflect.DeepEqual(repeated.entries, freshLoad.entries) || !reflect.DeepEqual(repeated.sequences, freshLoad.sequences) ||
+		!reflect.DeepEqual(repeated.texts, freshLoad.texts) || !reflect.DeepEqual(repeated.statuses, freshLoad.statuses) || !reflect.DeepEqual(repeated.runs, freshLoad.runs) {
+		t.Fatal("the fresh binding's second load differs from its first")
+	}
+	lost, err := s.bridge.ReadInputContent(s.ctx, &bridgev1.ReadInputContentRequest{Scope: second, Continuation: held.GetContinuation()})
+	if err != nil || lost.GetStale() == nil {
+		t.Fatalf("the lost binding's next read = %v, %v; want stale", lost, err)
+	}
+
+	if idle := s.idle(s.mainID, runID, "end_turn"); idle.GetCommitted() == nil {
+		t.Fatalf("the idle of the run = %v", idle)
+	}
+	reload, err := s.bridge.LoadContext(s.ctx, &bridgev1.LoadContextRequest{Scope: fresh})
 	if err != nil || reload.GetContinuation() == "" {
-		t.Fatalf("the second client's load for the deletion = %v, %v", reload.GetContinuation(), err)
+		t.Fatalf("the fresh binding's load for the deletion = %v, %v", reload.GetContinuation(), err)
 	}
 	pending := reload.GetContinuation()
 	apiClient := dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "api", nil))
@@ -165,7 +294,7 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 	if _, err := sessions.Delete(s.ctx, workspace.DefaultID, s.sessionID); err != nil {
 		t.Fatalf("the API's deletion of the Session: %v", err)
 	}
-	if _, err := s.bridge.ReadInputContent(s.ctx, &bridgev1.ReadInputContentRequest{Scope: second, Continuation: pending}); status.Code(err) != codes.FailedPrecondition {
+	if _, err := s.bridge.ReadInputContent(s.ctx, &bridgev1.ReadInputContentRequest{Scope: fresh, Continuation: pending}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("the read of the deleted Session: %v; want FailedPrecondition", err)
 	}
 }

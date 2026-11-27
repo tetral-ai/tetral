@@ -44,7 +44,8 @@
         "{\"providerMetadata\":{\"anthropic\":{\"signature\":\"fixture-signature-text\"}},\"text\":\"reason-before-text\",\"type\":\"reasoning\"}",
         "{\"text\":\"alpha\",\"type\":\"text\"}",
         "{\"canonicalInput\":{\"path\":\"a\"},\"modelToolCallId\":\"call-a\",\"toolName\":\"Read\",\"type\":\"tool_call\"}"
-      ]
+      ],
+      "content_bytes": "245"
     },
     {
       "sequence": "2",
@@ -52,7 +53,8 @@
       "input_key": "reply_cut:request",
       "parts_json": [
         "{\"text\":\"The previous response stopped before it was complete.\",\"type\":\"text\"}"
-      ]
+      ],
+      "content_bytes": "78"
     }
   ],
   "runtime_config_json": "{\"configGeneration\":1,\"system\":null,\"agent\":{\"id\":\"agent_sesn_0000000000000005\",\"version\":1,\"configHash\":\"\",\"config\":{\"name\":\"agent\",\"model\":\"openai/gpt-6.2-astra\",\"tools\":[{\"type\":\"tetral_agent_toolset\"}]}},\"environment\":{\"id\":\"env_sesn_0000000000000005\",\"currentGeneration\":1,\"config\":{}},\"toolPolicy\":{\"mcpServers\":[],\"mcpToolsets\":[]},\"installedTools\":[{\"type\":\"tetral_agent_toolset\"}]}",

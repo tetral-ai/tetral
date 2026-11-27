@@ -19,7 +19,8 @@
         "input_key": "input_msg_actor_production_user",
         "parts_json": [
           "{\"text\":\"safe parent prefix text\",\"type\":\"text\"}"
-        ]
+        ],
+        "content_bytes": "48"
       }
     ]
   },
