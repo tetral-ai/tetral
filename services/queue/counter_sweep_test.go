@@ -72,8 +72,33 @@ func TestCounterSweepDeletesOnlyTheCounterOfAPartitionWithoutAJob(t *testing.T) 
 	if _, err := store.Enqueue(ctx, configUpdate(ws, "sesn_swept")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := admin.ExecContext(ctx, `DELETE FROM queue_jobs WHERE workspace_id=$1 AND partition_key=$2`, string(ws), swept); err != nil {
+	var jobs []*queue.Job
+	for range 2 {
+		leased, err := store.LeaseJobRunnerJobs(ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "counter-sweep-test", MaxJobs: 10, LeaseDuration: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+		jobs = append(jobs, leased.Jobs...)
+	}
+	acked := 0
+	for _, job := range jobs {
+		if job.WorkspaceID != ws || job.PartitionKey != swept {
+			continue
+		}
+		if ok, err := store.Ack(ctx, queue.AckRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: job.LeaseToken, Now: time.Now().Add(-queue.JobRunnerTerminalRetentionAge - time.Hour)}); err != nil || !ok {
+			t.Fatalf("ack the job of the swept partition = %v, %v", ok, err)
+		}
+		acked++
+	}
+	if acked != 1 {
+		t.Fatalf("leased jobs of the swept partition = %d of %d", acked, len(jobs))
+	}
+	if _, err := store.PruneJobRunnerTerminalJobs(ctx, queue.JobRunnerTerminalRetentionRequest{Now: time.Now()}); err != nil {
 		t.Fatal(err)
+	}
+	var left int
+	if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM queue_jobs WHERE workspace_id=$1 AND partition_key=$2`, string(ws), swept).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("jobs of the swept partition after retention = %d, %v", left, err)
 	}
 	if got := counters(t, admin, ws); got[kept] != 1 || got[swept] != 1 {
 		t.Fatalf("counters before the sweep = %v", got)
