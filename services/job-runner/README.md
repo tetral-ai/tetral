@@ -234,8 +234,13 @@ past startup and noncurrent, not visibly reusable or not accepting is
 nominated. Under the Session lock the mutation decides again: the binding, the
 Session's runtime status naming that binding, and the process decision must
 still hold, or the candidate is stale. It then hands every input of the binding
-that was delivering or accepted and that no run took back to the Queue as a
-`queued` row with a `pending` job, and queues one recovery job per thread whose
+that was delivering or accepted back to the Queue as a `queued` row with a
+`pending` job; a row that a run took keeps its run, and the next binding
+commits it once
+(`TestAfterAPodLossTheReplacementBindingCommitsTheTaskNotificationTheLostRunTookOnceAndRefusesOneNoRunTook`).
+A `delivering` row with no `pending` or `leased` job fails the candidate
+(`delivering runtime input has no active queue custody`), and the binding stays.
+It queues one recovery job per thread whose
 stored facts (`runtimecontrol.ThreadFactsTx`) owe work: an open request, an
 owed error, a due closing or continuation, a run whose calls are out, an
 interrupted run, a rescheduling thread, or an idle thread with an open model
