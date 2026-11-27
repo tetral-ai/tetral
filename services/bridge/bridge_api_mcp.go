@@ -136,25 +136,11 @@ func (s *PostgreSQLBridgeAPIStore) RelinquishMcpToolResult(ctx context.Context, 
 			response = staleMCPRelinquishResponse()
 			return nil
 		}
-		result, err := tx.Exec(ctx,
-			`DELETE FROM session_runtime_tool_results
-			  WHERE workspace_id = $1
-			    AND session_id = $2
-			    AND session_thread_id = $3
-			    AND tool_use_event_id = $4
-			    AND tool_kind = 'mcp'
-			    AND mcp_claim_status = 'in_flight'
-			    AND mcp_claim_id = $5`,
-			request.GetScope().GetWorkspaceId(),
-			request.GetScope().GetSessionId(),
-			request.GetScope().GetSessionThreadId(),
-			request.GetToolUseEventId(),
-			request.GetClaimId(),
-		)
+		relinquished, err := runtimecontrol.RelinquishMCPToolResultClaimTx(ctx, tx, request.GetScope(), request.GetToolUseEventId(), request.GetClaimId())
 		if err != nil {
 			return err
 		}
-		if !runtimecontrol.RowsAffected(result) {
+		if !relinquished {
 			response = staleMCPRelinquishResponse()
 			return nil
 		}
@@ -554,87 +540,30 @@ func acquiredMCPClaimResponse(tool runtimecontrol.DurableToolExecution) *bridgev
 }
 
 func insertMCPToolResultClaimTx(ctx context.Context, tx *dbconnect.Tx, request *bridgev1.ClaimMcpToolResultRequest, tool runtimecontrol.DurableToolExecution, now time.Time) (bool, error) {
-	result, err := tx.Exec(ctx,
-		`INSERT INTO session_runtime_tool_results (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-			normalized_input_hash, tool_name, input_json, ack_status, result_json,
-			mcp_claim_status, mcp_claim_id, mcp_claim_lease_expires_at,
-			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, 'mcp', $5, $6, $7, 'committed', '{}', 'in_flight', $8, $9, $10, $10)
-		ON CONFLICT (workspace_id, session_id, session_thread_id, tool_use_event_id) DO NOTHING`,
-		request.GetScope().GetWorkspaceId(),
-		request.GetScope().GetSessionId(),
-		request.GetScope().GetSessionThreadId(),
-		request.GetToolUseEventId(),
-		tool.NormalizedInputHash,
-		mcpRuntimeToolName(tool.MCPServerName, tool.ToolName),
-		tool.InputJSON,
-		request.GetClaimId(),
-		now.Add(mcpClaimLeaseTTL),
-		now,
-	)
-	if err != nil {
-		return false, err
-	}
-	return runtimecontrol.RowsAffected(result), nil
+	return runtimecontrol.InsertMCPToolResultClaimTx(ctx, tx, request.GetScope(), runtimecontrol.MCPToolResultClaim{
+		ToolUseEventID: request.GetToolUseEventId(), ClaimID: request.GetClaimId(),
+		NormalizedInputHash: tool.NormalizedInputHash, ToolName: mcpRuntimeToolName(tool.MCPServerName, tool.ToolName), InputJSON: tool.InputJSON,
+		LeaseExpiresAt: now.Add(mcpClaimLeaseTTL), Now: now,
+	})
 }
 
 func renewMCPToolResultClaimTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID string, claimID string, now time.Time) error {
-	result, err := tx.Exec(ctx,
-		`UPDATE session_runtime_tool_results
-		    SET mcp_claim_id = $5,
-		        mcp_claim_lease_expires_at = $6,
-		        updated_at = $7
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		    AND tool_use_event_id = $4
-		    AND tool_kind = 'mcp'
-		    AND mcp_claim_status = 'in_flight'`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		toolUseEventID,
-		claimID,
-		now.Add(mcpClaimLeaseTTL),
-		now,
-	)
+	renewed, err := runtimecontrol.RenewMCPToolResultClaimTx(ctx, tx, scope, toolUseEventID, claimID, now.Add(mcpClaimLeaseTTL), now)
 	if err != nil {
 		return err
 	}
-	if !runtimecontrol.RowsAffected(result) {
+	if !renewed {
 		return status.Error(codes.FailedPrecondition, "mcp tool claim renewal failed")
 	}
 	return nil
 }
 
 func storeMCPToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID string, claimID string, resultJSON string, now time.Time) error {
-	result, err := tx.Exec(ctx,
-		`UPDATE session_runtime_tool_results
-		    SET result_json = $5,
-		        mcp_claim_status = 'stored',
-		        mcp_claim_id = NULL,
-		        mcp_claim_lease_expires_at = NULL,
-		        updated_at = $6
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		    AND tool_use_event_id = $4
-		    AND tool_kind = 'mcp'
-		    AND mcp_claim_status = 'in_flight'
-		    AND mcp_claim_id = $7`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		toolUseEventID,
-		resultJSON,
-		now,
-		claimID,
-	)
+	stored, err := runtimecontrol.StoreMCPToolResultTx(ctx, tx, scope, toolUseEventID, claimID, resultJSON, now)
 	if err != nil {
 		return err
 	}
-	if !runtimecontrol.RowsAffected(result) {
+	if !stored {
 		return status.Error(codes.FailedPrecondition, "mcp tool result commit failed")
 	}
 	return nil

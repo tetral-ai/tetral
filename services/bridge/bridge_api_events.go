@@ -437,26 +437,11 @@ func consumeStagedMCPResultTx(
 			return stagedMCPResultIdentity{}, status.Error(codes.FailedPrecondition, "mcp result attachment is not staged")
 		}
 	}
-	update, err := tx.Exec(ctx,
-		`UPDATE session_runtime_tool_results
-		    SET mcp_claim_status = 'consumed',
-		        updated_at = $5
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		    AND tool_use_event_id = $4
-		    AND tool_kind = 'mcp'
-		    AND mcp_claim_status = 'stored'`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		toolUseEventID,
-		now,
-	)
+	consumed, err := runtimecontrol.ConsumeStoredMCPToolResultTx(ctx, tx, scope, toolUseEventID, now)
 	if err != nil {
 		return stagedMCPResultIdentity{}, err
 	}
-	if !runtimecontrol.RowsAffected(update) {
+	if !consumed {
 		return stagedMCPResultIdentity{}, status.Error(codes.FailedPrecondition, "staged mcp result consume failed")
 	}
 	return stagedMCPResultIdentity{
@@ -888,33 +873,5 @@ func insertToolCallRowTx(
 	projection runtimecontrol.ToolProjection,
 	now time.Time,
 ) error {
-	statusValue := "pending"
-	var decision any
-	if projection.EvaluatedPermission != "ask" {
-		statusValue = "resolving"
-		decision = projection.EvaluatedPermission
-	}
-	_, err := tx.Exec(ctx,
-		`INSERT INTO session_tool_calls (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, model_request_id, model_tool_call_id,
-			tool_name, route_capability, evaluated_permission, decision, status,
-			canonical_execution_input, provider_input, mcp_server_name, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, ''), $15, $15)`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		eventID,
-		modelRequestID,
-		projection.ModelToolCallID,
-		projection.ToolName,
-		projection.RouteCapability,
-		projection.EvaluatedPermission,
-		decision,
-		statusValue,
-		string(projection.CanonicalExecutionInput),
-		string(projection.ProviderInput),
-		projection.MCPServerName,
-		now,
-	)
-	return runtimecontrol.ToolRelationInsertError(err)
+	return runtimecontrol.InsertToolCallTx(ctx, tx, scope, eventID, modelRequestID, projection, now)
 }
