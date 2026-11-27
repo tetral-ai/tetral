@@ -825,8 +825,6 @@ pub mod resolve_transient_attachment_response {
         Unavailable(super::TransientAttachmentUnavailable),
     }
 }
-/// An attachment of the image store, resolved for a model request while it
-/// is live and belongs to the scope's Session.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ResolveAttachmentRequest {
     #[prost(message, optional, tag="1")]
@@ -841,7 +839,6 @@ pub struct ResolvedAttachment {
     #[prost(bytes="vec", tag="2")]
     pub data: ::prost::alloc::vec::Vec<u8>,
 }
-/// An unknown attachment, another Session's or an expired one.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AttachmentUnavailable {
 }
@@ -1653,8 +1650,6 @@ pub struct MarkChildThreadActiveDuplicate {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct MarkChildThreadActiveStale {
 }
-/// ToolVisibleLimits lowers the text a machine tool's reports show per
-/// stream; an unset field keeps the tool's default.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ToolVisibleLimits {
     #[prost(int64, optional, tag="1")]
@@ -1662,10 +1657,6 @@ pub struct ToolVisibleLimits {
     #[prost(int64, optional, tag="2")]
     pub visible_lines: ::core::option::Option<i64>,
 }
-/// AdmitToolCallRequest admits one exec_command, edit or view_image call for
-/// a computer of the Session. input_json is the tool input the Runtime mapped,
-/// without computer_id, sandbox_permissions or justification;
-/// sandbox_policy_json is the call's complete sandbox policy.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AdmitToolCallRequest {
     #[prost(message, optional, tag="1")]
@@ -1709,8 +1700,6 @@ pub struct ToolCallAdmitted {
     #[prost(string, tag="1")]
     pub task_id: ::prost::alloc::string::String,
 }
-/// ToolCallTooLarge names the limit the call exceeded: input, metadata, chars
-/// or stdin, and its size in bytes.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ToolCallTooLarge {
     #[prost(string, tag="1")]
@@ -1724,7 +1713,6 @@ pub struct ToolCallComputerNotAttached {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ToolCallStale {
 }
-/// AdmitToolControlRequest admits one write_stdin to the task task_id.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AdmitToolControlRequest {
     #[prost(message, optional, tag="1")]
@@ -1759,8 +1747,6 @@ pub mod admit_tool_control_response {
         Stale(super::ToolCallStale),
     }
 }
-/// CancelToolCallRequest cancels one machine-bound call of a turn that ended
-/// normally.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CancelToolCallRequest {
     #[prost(message, optional, tag="1")]
@@ -1786,8 +1772,6 @@ pub mod cancel_tool_call_response {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ToolCallCancelled {
 }
-/// AwaitToolCallRequest waits for the settlement of one machine-bound call or
-/// write_stdin.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AwaitToolCallRequest {
     #[prost(message, optional, tag="1")]
@@ -1810,7 +1794,6 @@ pub mod await_tool_call_response {
         Stale(super::ToolCallStale),
     }
 }
-/// ToolCallSettled holds the call's settlement record.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ToolCallSettled {
     #[prost(string, tag="1")]
@@ -2144,7 +2127,6 @@ impl ApprovalReviewerCloseSettlementKind {
         }
     }
 }
-/// Process identity comes from one boot; Pod authority comes from authentication.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum RuntimeProcessPhase {

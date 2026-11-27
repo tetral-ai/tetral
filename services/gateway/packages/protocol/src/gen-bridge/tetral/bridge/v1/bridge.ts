@@ -354,7 +354,6 @@ export function approvalReviewerCloseSettlementKindToJSON(object: ApprovalReview
   }
 }
 
-/** Process identity comes from one boot; Pod authority comes from authentication. */
 export enum RuntimeProcessPhase {
   RUNTIME_PROCESS_PHASE_UNSPECIFIED = 0,
   RUNTIME_PROCESS_PHASE_STARTING = 1,
@@ -924,10 +923,6 @@ export interface ResolveTransientAttachmentResponse {
   unavailable?: TransientAttachmentUnavailable | undefined;
 }
 
-/**
- * An attachment of the image store, resolved for a model request while it
- * is live and belongs to the scope's Session.
- */
 export interface ResolveAttachmentRequest {
   scope: RuntimeScope | undefined;
   attachmentId: string;
@@ -938,7 +933,6 @@ export interface ResolvedAttachment {
   data: Uint8Array;
 }
 
-/** An unknown attachment, another Session's or an expired one. */
 export interface AttachmentUnavailable {
 }
 
@@ -1398,21 +1392,11 @@ export interface MarkChildThreadActiveDuplicate {
 export interface MarkChildThreadActiveStale {
 }
 
-/**
- * ToolVisibleLimits lowers the text a machine tool's reports show per
- * stream; an unset field keeps the tool's default.
- */
 export interface ToolVisibleLimits {
   visibleBytes?: number | undefined;
   visibleLines?: number | undefined;
 }
 
-/**
- * AdmitToolCallRequest admits one exec_command, edit or view_image call for
- * a computer of the Session. input_json is the tool input the Runtime mapped,
- * without computer_id, sandbox_permissions or justification;
- * sandbox_policy_json is the call's complete sandbox policy.
- */
 export interface AdmitToolCallRequest {
   scope: RuntimeScope | undefined;
   toolUseEventId: string;
@@ -1435,10 +1419,6 @@ export interface ToolCallAdmitted {
   taskId: string;
 }
 
-/**
- * ToolCallTooLarge names the limit the call exceeded: input, metadata, chars
- * or stdin, and its size in bytes.
- */
 export interface ToolCallTooLarge {
   limit: string;
   limitBytes: number;
@@ -1450,7 +1430,6 @@ export interface ToolCallComputerNotAttached {
 export interface ToolCallStale {
 }
 
-/** AdmitToolControlRequest admits one write_stdin to the task task_id. */
 export interface AdmitToolControlRequest {
   scope: RuntimeScope | undefined;
   toolUseEventId: string;
@@ -1467,10 +1446,6 @@ export interface AdmitToolControlResponse {
   stale?: ToolCallStale | undefined;
 }
 
-/**
- * CancelToolCallRequest cancels one machine-bound call of a turn that ended
- * normally.
- */
 export interface CancelToolCallRequest {
   scope: RuntimeScope | undefined;
   toolUseEventId: string;
@@ -1484,10 +1459,6 @@ export interface CancelToolCallResponse {
 export interface ToolCallCancelled {
 }
 
-/**
- * AwaitToolCallRequest waits for the settlement of one machine-bound call or
- * write_stdin.
- */
 export interface AwaitToolCallRequest {
   scope: RuntimeScope | undefined;
   toolUseEventId: string;
@@ -1498,7 +1469,6 @@ export interface AwaitToolCallResponse {
   stale?: ToolCallStale | undefined;
 }
 
-/** ToolCallSettled holds the call's settlement record. */
 export interface ToolCallSettled {
   settlementJson: string;
 }

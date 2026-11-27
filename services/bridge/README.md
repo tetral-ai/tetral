@@ -624,13 +624,17 @@ changes provider-context eligibility while retaining the original audit events.
 
 - **Contract.** `AdmitToolCall` takes a call of `exec_command`, `edit` or
   `view_image` for a Session computer, its tool input already mapped by the
-  Runtime, its sandbox policy and visible limits. It checks the scope, the
+  Runtime (without `computer_id`, `sandbox_permissions` or `justification`),
+  its complete sandbox policy and its visible limits, which lower the text the
+  tool's reports show per stream; an unset limit keeps the tool's default. It
+  checks the scope, the
   process, the thread mutation fence and the durable route (`resolving`,
   `allow`, route capability `machine_tool`) as every Bridge-owned executor
   does, then calls `runtimecontrol.AdmitToolCallTx` in the same transaction,
   within `TETRAL_BRIDGE_ADMISSION_TIMEOUT_MS`. The outcomes are `admitted` and
-  `duplicate` with the call's `task_id`, `too_large` with the limit exceeded
-  (input over 4,194,304 bytes, instruction metadata over 65,536),
+  `duplicate` with the call's `task_id`, `too_large` naming the limit exceeded
+  and the size in bytes (input over 4,194,304 bytes, instruction metadata over
+  65,536),
   `computer_not_attached` and `stale`. An identical replay is `duplicate`; a
   different call under the same tool use is `AlreadyExists`; a top-level
   `computer_id`, `sandbox_permissions` or `justification` in the input, or an

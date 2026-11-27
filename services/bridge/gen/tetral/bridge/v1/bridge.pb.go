@@ -394,7 +394,6 @@ func (ApprovalReviewerCloseSettlementKind) EnumDescriptor() ([]byte, []int) {
 	return file_tetral_bridge_v1_bridge_proto_rawDescGZIP(), []int{6}
 }
 
-// Process identity comes from one boot; Pod authority comes from authentication.
 type RuntimeProcessPhase int32
 
 const (
@@ -5879,8 +5878,6 @@ func (*ResolveTransientAttachmentResponse_Resolved) isResolveTransientAttachment
 func (*ResolveTransientAttachmentResponse_Unavailable) isResolveTransientAttachmentResponse_Outcome() {
 }
 
-// An attachment of the image store, resolved for a model request while it
-// is live and belongs to the scope's Session.
 type ResolveAttachmentRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Scope         *RuntimeScope          `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
@@ -5985,7 +5982,6 @@ func (x *ResolvedAttachment) GetData() []byte {
 	return nil
 }
 
-// An unknown attachment, another Session's or an expired one.
 type AttachmentUnavailable struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -11403,8 +11399,6 @@ func (*MarkChildThreadActiveStale) Descriptor() ([]byte, []int) {
 	return file_tetral_bridge_v1_bridge_proto_rawDescGZIP(), []int{173}
 }
 
-// ToolVisibleLimits lowers the text a machine tool's reports show per
-// stream; an unset field keeps the tool's default.
 type ToolVisibleLimits struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	VisibleBytes  *int64                 `protobuf:"varint,1,opt,name=visible_bytes,json=visibleBytes,proto3,oneof" json:"visible_bytes,omitempty"`
@@ -11457,10 +11451,6 @@ func (x *ToolVisibleLimits) GetVisibleLines() int64 {
 	return 0
 }
 
-// AdmitToolCallRequest admits one exec_command, edit or view_image call for
-// a computer of the Session. input_json is the tool input the Runtime mapped,
-// without computer_id, sandbox_permissions or justification;
-// sandbox_policy_json is the call's complete sandbox policy.
 type AdmitToolCallRequest struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Scope             *RuntimeScope          `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
@@ -11727,8 +11717,6 @@ func (x *ToolCallAdmitted) GetTaskId() string {
 	return ""
 }
 
-// ToolCallTooLarge names the limit the call exceeded: input, metadata, chars
-// or stdin, and its size in bytes.
 type ToolCallTooLarge struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Limit         string                 `protobuf:"bytes,1,opt,name=limit,proto3" json:"limit,omitempty"`
@@ -11853,7 +11841,6 @@ func (*ToolCallStale) Descriptor() ([]byte, []int) {
 	return file_tetral_bridge_v1_bridge_proto_rawDescGZIP(), []int{180}
 }
 
-// AdmitToolControlRequest admits one write_stdin to the task task_id.
 type AdmitToolControlRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Scope          *RuntimeScope          `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
@@ -12052,8 +12039,6 @@ func (*AdmitToolControlResponse_TooLarge) isAdmitToolControlResponse_Outcome() {
 
 func (*AdmitToolControlResponse_Stale) isAdmitToolControlResponse_Outcome() {}
 
-// CancelToolCallRequest cancels one machine-bound call of a turn that ended
-// normally.
 type CancelToolCallRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Scope          *RuntimeScope          `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
@@ -12224,8 +12209,6 @@ func (*ToolCallCancelled) Descriptor() ([]byte, []int) {
 	return file_tetral_bridge_v1_bridge_proto_rawDescGZIP(), []int{185}
 }
 
-// AwaitToolCallRequest waits for the settlement of one machine-bound call or
-// write_stdin.
 type AwaitToolCallRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Scope          *RuntimeScope          `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
@@ -12360,7 +12343,6 @@ func (*AwaitToolCallResponse_Settled) isAwaitToolCallResponse_Outcome() {}
 
 func (*AwaitToolCallResponse_Stale) isAwaitToolCallResponse_Outcome() {}
 
-// ToolCallSettled holds the call's settlement record.
 type ToolCallSettled struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	SettlementJson string                 `protobuf:"bytes,1,opt,name=settlement_json,json=settlementJson,proto3" json:"settlement_json,omitempty"`
