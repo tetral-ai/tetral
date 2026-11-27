@@ -17,8 +17,6 @@ import (
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
 
-// This file owns cleanup-session and delete-cleanup state transitions.
-
 func (s *PostgreSQLRuntimeDeliveryStore) cleanupTargetProvenGone(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, claim cleanupSessionClaim) (bool, error) {
 	if s.TargetResolver == nil {
 		return false, errRuntimeVisibilityUnavailable
@@ -232,8 +230,6 @@ type sessionDeleteCleanupState struct {
 	SessionThreadID string
 }
 
-// Session deletion clears live Runtime custody before it deletes the Session's
-// attachments and background task records.
 func (s *PostgreSQLRuntimeDeliveryStore) prepareSessionDeleteCleanupCommandTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, port int, now time.Time) (RuntimeCommandPlan, error) {
 	state, stale, err := loadSessionDeleteCleanupStateTx(ctx, tx, job, true)
 	if err != nil || stale {
@@ -404,9 +400,6 @@ func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob
 	if options.RequireClaimed && !cleanupClaimedAt.Valid {
 		return cleanupSessionClaim{}, true, nil
 	}
-	// The cleanup alarm is only a hint. The claim and finalize transactions
-	// carry the whole-tree proof, while the pod's hot run-slot check remains
-	// the final authority when durable thread status lags.
 	var treeBusy bool
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (
@@ -532,18 +525,10 @@ func cleanupHasWaitingInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID
 	return exists, err
 }
 
-// FinalizeRuntimeCleanup settles hot Runtime custody and releases only the
-// Runtime binding. Before the binding is deleted, its delivering inputs go back
-// to Queue with their jobs; accepted ones stay, since the Runtime accepted the
-// cleanup while it held no accepted input.
 func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeCleanup(ctx context.Context, job RuntimeJob) (RuntimeDeliveryResult, error) {
 	return s.finalizeRuntimeCleanup(ctx, job, false)
 }
 
-// FinalizeGoneRuntimeCleanup finalizes a cleanup whose Runtime pod is proven
-// gone. That is a pod loss, so before the binding is deleted its inputs go
-// back to Queue as the pod-loss repair hands them back, accepted inputs that
-// never start a run included.
 func (s *PostgreSQLRuntimeDeliveryStore) FinalizeGoneRuntimeCleanup(ctx context.Context, job RuntimeJob) (RuntimeDeliveryResult, error) {
 	return s.finalizeRuntimeCleanup(ctx, job, true)
 }

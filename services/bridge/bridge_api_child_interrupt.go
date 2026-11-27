@@ -251,9 +251,6 @@ func safeActorDiagnosticIdentity(value string) string {
 	return value
 }
 
-// logCommittedThreadInterrupt derives the public-safe control identity from the
-// durable interrupt event. Logging stays outside the declaration transaction
-// and cannot change typed-result application or retry behavior.
 func (s *PostgreSQLBridgeAPIStore) logCommittedThreadInterrupt(ctx context.Context, request *bridgev1.CommitInputsRequest, event string, projectionCount int, durationMS int64) {
 	if s == nil || s.Logger == nil || request == nil || request.GetRuntimeInputId() == "" {
 		return
@@ -607,10 +604,6 @@ func childInterruptOutcomeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridg
 	}
 }
 
-// deferTargetTaskNotificationsTx closes the pending-Queue side of notification
-// custody before applying the shared parked transition. A concurrently leased
-// job cannot pass the Session lock until it observes the close fence and ACKs
-// its own token through deferLeasedTaskNotificationTx.
 func deferTargetTaskNotificationsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, targetIDs []string, now time.Time) error {
 	if len(targetIDs) == 0 {
 		return nil

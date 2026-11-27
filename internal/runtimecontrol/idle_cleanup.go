@@ -9,12 +9,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/queue"
 )
 
-// EnsureIdleCleanupScheduledTx restores the idle timer when input admission
-// cleared it but terminal settlement started no run. The caller holds the
-// Session mutation lock. Existing deadlines and cleanup claims retain ownership;
-// the current binding and idle event remain the cleanup fence. If the Session
-// has never published a status event, first publish its idle under the same guards.
-// Delivered agent mail may remain accepted after its committed_at records consumption.
 func EnsureIdleCleanupScheduledTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {
 	var idleEventID sql.NullString
 	var bindingID string
@@ -54,5 +48,4 @@ func EnsureIdleCleanupScheduledTx(ctx context.Context, tx *dbconnect.Tx, workspa
 	return err
 }
 
-// IdleCleanupDelay keeps closeout and delivery scheduling on the same durable deadline.
 const IdleCleanupDelay = 30 * time.Minute

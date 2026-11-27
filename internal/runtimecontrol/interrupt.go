@@ -15,10 +15,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// Interrupt Inbox custody is a Thread-local mutation barrier. Queue ACK remains
-// the separate delivery-barrier release owned by JobRunner. Session-wide
-// infrastructure joins the common Session arbitration lock before consulting
-// barriers across all Threads.
 type ThreadInterruptBarrier struct {
 	RuntimeInputID  string
 	SessionThreadID string
@@ -30,10 +26,6 @@ type activeInterruptCustody struct {
 	inboxStatus   string
 }
 
-// LockRuntimeInputQueueCustodyTx locks active Runtime-input Queue rows before a
-// closeout transaction locks the corresponding Inbox or Thread rows. An empty
-// Thread list means every Thread in the Session; otherwise only the declared
-// target set is included.
 func LockRuntimeInputQueueCustodyTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -77,10 +69,6 @@ func LockRuntimeInputQueueCustodyTx(
 	return rows.Close()
 }
 
-// lockActiveInterruptQueueCustodyTx starts from active Queue authority and
-// locks every matching Queue row in canonical ID order. Inbox rows are locked
-// separately after exact lease validation so no caller can invert Queue row
-// order or the Queue-before-Inbox class order.
 func lockActiveInterruptQueueCustodyTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -183,10 +171,6 @@ func sortActiveInterruptCustody(active []activeInterruptCustody) {
 	})
 }
 
-// activeThreadInterruptDeliveryBarrierTx extends only the input-admission
-// edge through the receipt-to-ACK window. The committed Inbox and receipt end
-// ordinary closeout exclusion, while the still-pending exact Queue custody
-// prevents a preplanned command from opening a successor before JobRunner ACK.
 func activeThreadInterruptDeliveryBarrierTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -311,9 +295,6 @@ func ActiveInterruptBarrierTx(
 }
 
 func RequireThreadMutationAllowedTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
-	// Session-root termination is minted only after the main declaration or
-	// final delivery identity wins Session arbitration. It closes every Thread
-	// in that one transaction; it is not an ordinary cross-Thread bypass.
 	if authority, ok := sessionRootTerminationAuthorityFromContext(ctx); ok {
 		if authority.workspaceID == scope.GetWorkspaceId() && authority.sessionID == scope.GetSessionId() &&
 			authority.mainThreadID != "" && authority.operationID != "" {
@@ -321,9 +302,6 @@ func RequireThreadMutationAllowedTx(ctx context.Context, tx *dbconnect.Tx, scope
 		}
 		return ThreadInterruptBarrierStaleError(status.Error(codes.FailedPrecondition, "Session-root termination authority is invalid"))
 	}
-	// Only ValidateInterruptLeaseRefTx and exact final-lease exhaustion mint this
-	// transaction-local authority. Once minted, the closeout may pass through
-	// intermediate Inbox=committed state before its receipt row is inserted.
 	if authority, ok := interruptCloseoutAuthorityFromContext(ctx); ok {
 		if authority.workspaceID == scope.GetWorkspaceId() && authority.sessionID == scope.GetSessionId() &&
 			authority.sessionThreadID == scope.GetSessionThreadId() && authority.runtimeInputID != "" {

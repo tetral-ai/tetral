@@ -158,6 +158,31 @@ package (a child's termination). A change here also changes
 `internal/session`'s idle check of the operations allowed only while the
 Session is idle.
 
+## Interrupt custody (`interrupt.go`)
+
+An interrupt's custody is a barrier of its own thread. Job Runner's
+acknowledgment of the interrupt's Queue job is a separate release that Job
+Runner owns, and a writer across the Session's threads joins the Session
+arbitration lock before it reads the barriers of every thread.
+
+`LockRuntimeInputQueueCustodyTx` and the interrupt custody reads lock the
+active Queue rows of Runtime inputs first, in the order of their IDs, and the
+mailbox rows after, each by its exact `runtime_input_id`; no caller locks a
+mailbox row before a Queue row. An empty thread list means every thread of the
+Session.
+
+An interrupt bars the delivery of other inputs to its thread while its mailbox
+row is `queued`, `delivering` or `accepted`, and after its commit while its
+Queue job is still pending, so a command planned earlier cannot start a run
+before Job Runner acknowledges the interrupt. A `cancelled` or `dead_lettered`
+mailbox row under an active Queue job is refused as a conflict.
+
+Two context authorities pass a closeout through these barriers inside one
+transaction: the termination of the Session's root, minted only once the main
+thread's declaration or final delivery has won the Session arbitration, which
+closes every thread in that transaction; and an interrupt's closeout, minted
+only by `ValidateInterruptLeaseRefTx` or the exhaustion of the final lease.
+
 ## Idle cleanup (`idle_cleanup.go`)
 
 `EnsureIdleCleanupScheduledTx` restores a missing cleanup timer after terminal
@@ -165,7 +190,10 @@ input settlement without changing the Session's status. Job Runner's discovery
 and delivery finalizers and Bridge's interrupt input commit call it; it keeps
 the current idle event and binding as the fence. When no status event was ever
 published, it writes the first idle only after every cleanup guard holds, and
-keeps the original `idle_since`.
+keeps the original `idle_since`. Delivered agent mail may stay `accepted` once
+its `committed_at` records that a run consumed it; it does not hold the timer.
+`IdleCleanupDelay` is the one delay that the closeout and delivery schedules
+share.
 
 ## Inputs that never start a run (`non_starting_input.go`)
 
