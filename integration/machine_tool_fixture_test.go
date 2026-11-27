@@ -306,8 +306,6 @@ func (f *machineTools) session() *toolSession {
 		f.t.Fatal(err)
 	}
 	s.scope = scope
-	f.exec(`UPDATE session_runtime_status SET status='running',binding_id=$2,binding_generation=$3 WHERE workspace_id=$4 AND session_id=$1`,
-		s.id, scope.Binding.BindingId, scope.Binding.BindingGeneration, string(f.ws))
 	s.openTurn()
 	s.startRequest(scope)
 	return s
