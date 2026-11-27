@@ -79,7 +79,7 @@ func (s *PostgreSQLBridgeAPIStore) SettleToolResult(
 		if err := proof.requireCurrent(tx); err != nil {
 			return err
 		}
-		threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, request.GetScope())
+		threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, request.GetScope())
 		if err != nil {
 			return err
 		}
@@ -159,7 +159,7 @@ func (s *PostgreSQLBridgeAPIStore) SettleToolResult(
 		outcome = "committed"
 		return nil
 	}); err != nil {
-		if runtimecontrol.IsConversationMutationStaleError(err) {
+		if runtimecontrol.IsScopeSupersededError(err) {
 			return toolSettlementStaleResponse(), nil
 		}
 		return nil, err

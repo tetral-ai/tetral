@@ -38,7 +38,7 @@ func InsertRuntimeTerminalRequestEndTx(ctx context.Context, tx *dbconnect.Tx, sc
 	if _, ended, err := ModelRequestEndExistsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), start.SessionThreadID, start.ModelRequestID); err != nil || ended {
 		return false, err
 	}
-	threadScope, err := LockThreadMutationTx(ctx, tx, scope)
+	threadScope, err := LockThreadMutationRowTx(ctx, tx, scope)
 	if err != nil {
 		return false, err
 	}

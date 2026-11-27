@@ -41,10 +41,7 @@ func SettleRuntimeTerminationTx(
 		return RuntimeTerminationResult{}, RuntimeTerminationCustodyTransitions{}, status.Error(codes.FailedPrecondition, "runtime termination has a live Tool use after derived settlement")
 	}
 	if threadScope.Role == "main" {
-		rootCtx := withSessionRootTermination(
-			ctx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeWriteID,
-		)
-		if err := closeRuntimeTerminatedSessionSiblingsTx(rootCtx, tx, scope, runtimeWriteID, now); err != nil {
+		if err := closeRuntimeTerminatedSessionSiblingsTx(ctx, tx, scope, runtimeWriteID, now); err != nil {
 			return RuntimeTerminationResult{}, RuntimeTerminationCustodyTransitions{}, err
 		}
 	}

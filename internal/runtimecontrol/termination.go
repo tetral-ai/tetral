@@ -232,7 +232,7 @@ func closeRuntimeTerminatedSessionSiblingsTx(
 		if len(calls) == 0 {
 			continue
 		}
-		siblingThread, err := LockThreadMutationTx(ctx, tx, siblingScope)
+		siblingThread, err := LockThreadMutationRowTx(ctx, tx, siblingScope)
 		if err != nil {
 			return err
 		}

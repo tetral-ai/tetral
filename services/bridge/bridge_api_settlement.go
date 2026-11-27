@@ -277,7 +277,7 @@ func (s *PostgreSQLBridgeAPIStore) WriteRequestEnd(ctx context.Context, request 
 		} else if exists {
 			return status.Error(codes.AlreadyExists, "model request is already closed")
 		}
-		threadScope, err := runtimecontrol.LockThreadMutationTx(mutationCtx, tx, request.GetScope())
+		threadScope, err := runtimecontrol.LockThreadMutationRowTx(mutationCtx, tx, request.GetScope())
 		if err != nil {
 			return err
 		}
@@ -418,9 +418,6 @@ func (s *PostgreSQLBridgeAPIStore) WriteRequestEnd(ctx context.Context, request 
 		observation, err = declarationApplicationObservationTx(ctx, tx, request.GetScope())
 		return err
 	}); err != nil {
-		if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
-			return &bridgev1.WriteRequestEndResponse{Outcome: &bridgev1.WriteRequestEndResponse_Stale{Stale: &bridgev1.WriteRequestEndStale{}}}, nil
-		}
 		return nil, err
 	}
 	if err := validateRequestEndDurableFacts(facts); err != nil {
@@ -800,7 +797,7 @@ func (s *PostgreSQLBridgeAPIStore) FinishIdle(ctx context.Context, request *brid
 		if err := proof.requireCurrent(tx); err != nil {
 			return err
 		}
-		threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, request.GetScope())
+		threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, request.GetScope())
 		if err != nil {
 			return err
 		}
@@ -809,7 +806,7 @@ func (s *PostgreSQLBridgeAPIStore) FinishIdle(ctx context.Context, request *brid
 			return err
 		}
 		if thread.RunID != key {
-			return runtimecontrol.ScopeSupersededError(status.Error(codes.FailedPrecondition, "run is not open"))
+			return status.Error(codes.FailedPrecondition, "run is not open")
 		}
 		if threadScope.Role != "subagent" && request.CompletionMailText != nil {
 			return status.Error(codes.InvalidArgument, "completion mail is only valid for a sub-agent thread")
@@ -956,7 +953,7 @@ func (s *PostgreSQLBridgeAPIStore) CommitRuntimeTermination(ctx context.Context,
 		); err != nil {
 			return err
 		}
-		threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, request.GetScope())
+		threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, request.GetScope())
 		if err != nil {
 			return err
 		}
@@ -979,7 +976,7 @@ func (s *PostgreSQLBridgeAPIStore) CommitRuntimeTermination(ctx context.Context,
 			RuntimeWriteID: sql.NullString{String: request.GetRuntimeWriteId(), Valid: true}, ResultJSON: resultJSON, Now: now,
 		})
 	}); err != nil {
-		if runtimecontrol.IsConversationMutationStaleError(err) {
+		if runtimecontrol.IsScopeSupersededError(err) {
 			return &bridgev1.CommitRuntimeTerminationResponse{Outcome: &bridgev1.CommitRuntimeTerminationResponse_Stale{Stale: &bridgev1.RuntimeTerminationStale{}}}, nil
 		}
 		return nil, err

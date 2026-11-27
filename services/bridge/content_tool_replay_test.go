@@ -83,9 +83,9 @@ func testToolDeclarationReplay(t *testing.T, afterEnd bool) {
 		newMember := proto.Clone(secondRequest).(*bridgev1.WriteEventRequest)
 		newMember.RuntimeWriteId = "new-tool-after-end"
 		newMember.ToolDeclaration.ModelToolCallId = "call-c"
-		stale, err := other.WriteEvent(f.ctx, newMember)
-		if err != nil || stale.GetStale() == nil || stale.GetCommitted() != nil || stale.GetDuplicate() != nil {
-			t.Fatalf("new postEnd Tool member = %v/%v; want typed stale", stale, err)
+		refused, err := other.WriteEvent(f.ctx, newMember)
+		if status.Code(err) != codes.FailedPrecondition || refused.GetStale() != nil {
+			t.Fatalf("new postEnd Tool member = %v/%v; want FailedPrecondition and no stale answer", refused, err)
 		}
 	}
 	if f.snapshot(t) != before {

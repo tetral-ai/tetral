@@ -206,8 +206,6 @@ func RequireThreadInputDeliveryAllowedTx(ctx context.Context, tx *dbconnect.Tx, 
 
 type interruptCloseoutContextKey struct{}
 
-type sessionRootTerminationContextKey struct{}
-
 type interruptCloseoutAuthority struct {
 	workspaceID     string
 	sessionID       string
@@ -215,28 +213,10 @@ type interruptCloseoutAuthority struct {
 	runtimeInputID  string
 }
 
-type sessionRootTerminationAuthority struct {
-	workspaceID  string
-	sessionID    string
-	mainThreadID string
-	operationID  string
-}
-
 func WithInterruptCloseout(ctx context.Context, workspaceID string, sessionID string, sessionThreadID string, runtimeInputID string) context.Context {
 	return context.WithValue(ctx, interruptCloseoutContextKey{}, interruptCloseoutAuthority{
 		workspaceID: workspaceID, sessionID: sessionID, sessionThreadID: sessionThreadID, runtimeInputID: runtimeInputID,
 	})
-}
-
-func withSessionRootTermination(ctx context.Context, workspaceID string, sessionID string, mainThreadID string, operationID string) context.Context {
-	return context.WithValue(ctx, sessionRootTerminationContextKey{}, sessionRootTerminationAuthority{
-		workspaceID: workspaceID, sessionID: sessionID, mainThreadID: mainThreadID, operationID: operationID,
-	})
-}
-
-func sessionRootTerminationAuthorityFromContext(ctx context.Context) (sessionRootTerminationAuthority, bool) {
-	authority, ok := ctx.Value(sessionRootTerminationContextKey{}).(sessionRootTerminationAuthority)
-	return authority, ok
 }
 
 func interruptCloseoutAuthorityFromContext(ctx context.Context) (interruptCloseoutAuthority, bool) {
@@ -295,13 +275,6 @@ func ActiveInterruptBarrierTx(
 }
 
 func RequireThreadMutationAllowedTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
-	if authority, ok := sessionRootTerminationAuthorityFromContext(ctx); ok {
-		if authority.workspaceID == scope.GetWorkspaceId() && authority.sessionID == scope.GetSessionId() &&
-			authority.mainThreadID != "" && authority.operationID != "" {
-			return nil
-		}
-		return ThreadInterruptBarrierStaleError(status.Error(codes.FailedPrecondition, "Session-root termination authority is invalid"))
-	}
 	if authority, ok := interruptCloseoutAuthorityFromContext(ctx); ok {
 		if authority.workspaceID == scope.GetWorkspaceId() && authority.sessionID == scope.GetSessionId() &&
 			authority.sessionThreadID == scope.GetSessionThreadId() && authority.runtimeInputID != "" {

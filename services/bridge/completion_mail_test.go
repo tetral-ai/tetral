@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -292,7 +295,7 @@ func TestPostgreSQLCompletionMailNeverLeavesApprovalReviewerThreads(t *testing.T
 	})
 }
 
-func TestBridgeAPIServerLateFinishIdleOnFailedChildIsSupersededWithoutCompletionMail(t *testing.T) {
+func TestBridgeAPIServerLateFinishIdleOnFailedChildIsRefusedWithoutCompletionMail(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const suffix = "late_failed"
 	seedBridgeAPIChildFinishIdleFailureFixture(t, admin, suffix)
@@ -310,11 +313,8 @@ func TestBridgeAPIServerLateFinishIdleOnFailedChildIsSupersededWithoutCompletion
 		context.Background(),
 		bridgeAPIChildFinishIdleFailureRequest(suffix),
 	)
-	if err != nil {
-		t.Fatalf("late FinishIdle on failed child: %v", err)
-	}
-	if response.GetStale() == nil {
-		t.Fatalf("late failed-child FinishIdle result = %+v; want stale", response)
+	if status.Code(err) != codes.FailedPrecondition || response.GetStale() != nil {
+		t.Fatalf("late failed-child FinishIdle = %+v, %v; want FailedPrecondition and no stale answer", response, err)
 	}
 	var childStatus string
 	if err := admin.QueryRowContext(context.Background(),

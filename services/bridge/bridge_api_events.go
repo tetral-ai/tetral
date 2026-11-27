@@ -176,11 +176,13 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 			return err
 		}
 		if requestStart != nil {
-			if err := runtimecontrol.RequireThreadInputDeliveryAllowedTx(ctx, tx, request.GetScope()); err != nil {
+			if err := runtimecontrol.RequireThreadInputDeliveryAllowedTx(ctx, tx, request.GetScope()); runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
+				return status.Error(codes.FailedPrecondition, "a model request cannot start after the thread's interrupt is committed")
+			} else if err != nil {
 				return err
 			}
 		}
-		threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, request.GetScope())
+		threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, request.GetScope())
 		if err != nil {
 			return err
 		}
@@ -304,9 +306,6 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 			now,
 		)
 	}); err != nil {
-		if runtimecontrol.IsThreadInterruptBarrierStaleError(err) || (toolDeclaration != nil && runtimecontrol.IsModelRequestSealedError(err)) {
-			return &bridgev1.WriteEventResponse{Outcome: &bridgev1.WriteEventResponse_Stale{Stale: &bridgev1.WriteEventStale{}}}, nil
-		}
 		return nil, err
 	}
 	if !validWriteEventDurableFacts(facts) {

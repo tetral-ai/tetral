@@ -177,11 +177,14 @@ Queue job is still pending, so a command planned earlier cannot start a run
 before Job Runner acknowledges the interrupt. A `cancelled` or `dead_lettered`
 mailbox row under an active Queue job is refused as a conflict.
 
-Two context authorities pass a closeout through these barriers inside one
-transaction: the termination of the Session's root, minted only once the main
-thread's declaration or final delivery has won the Session arbitration, which
-closes every thread in that transaction; and an interrupt's closeout, minted
-only by `ValidateInterruptLeaseRefTx` or the exhaustion of the final lease.
+The writes of a run take the thread row with `LockThreadMutationRowTx`, which
+reads no barrier: an event, a call's result, a request end, an idle and a
+termination are committed while an interrupt of the thread is accepted and not
+committed, since the Runtime that holds the thread asks for that commit itself.
+`LockThreadMutationTx` reads the barrier, and the commit of inputs answers it
+`barrier_stale`. An interrupt's closeout passes the barrier inside one
+transaction by its context authority, minted only by
+`ValidateInterruptLeaseRefTx` or the exhaustion of the final lease.
 
 ## Idle cleanup (`idle_cleanup.go`)
 
