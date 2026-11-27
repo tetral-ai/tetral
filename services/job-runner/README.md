@@ -168,7 +168,10 @@ reports fail closed. There are no automatic HTTP retries.
 
 Sampling follows rollback of the initial preparation transaction. Commit then
 rechecks Kubernetes identity and current accepting process under Session
-arbitration; a concurrent committed binding is reused. Existing valid bindings
+arbitration; a concurrent committed binding is reused. The committing
+transaction writes the new binding's ID and generation to the Session's
+`session_runtime_status` row, so the loss repair counts the binding as active
+from its first accepted input, before the Runtime writes anything. Existing valid bindings
 perform no load probe. The single `runtime_placement` attempt record identifies
 committed/reused custody and observed load without payloads or credentials.
 Its `kubernetes.uid` and `runtime.process.id` identify the binding winner;

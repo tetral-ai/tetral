@@ -3597,6 +3597,12 @@ func (r KubernetesRuntimeTargetResolver) ResolveRuntimeTarget(ctx context.Contex
 	if err != nil {
 		return runtimecontrol.Binding{}, err
 	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE session_runtime_status SET binding_id=$3, binding_generation=$4, updated_at=$5 WHERE workspace_id=$1 AND session_id=$2`,
+		job.WorkspaceID, job.SessionID, binding.BindingID, binding.BindingGeneration, now,
+	); err != nil {
+		return runtimecontrol.Binding{}, err
+	}
 	if err := enqueueQueuedNonStartingInputsTx(ctx, tx, job.WorkspaceID, job.SessionID, now); err != nil {
 		return runtimecontrol.Binding{}, err
 	}
