@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -55,7 +56,7 @@ func TestAppendClientEventsChecksCommittedChildCloseWithAPIRole(t *testing.T) {
 		assertSessionEventIdempotencyRowCount(t, admin, sessionID, 0)
 		assertSessionEventPendingApprovalStatus(t, admin, sessionID, "evt_child_pending_tool", "pending")
 	}
-	workload.RequirePrivilege(t, "session_bridge_operations", "SELECT", appendConfirmation)
+	workload.RequirePrivilege(t, "session_tool_calls", "SELECT", appendConfirmation)
 	assertNoAdmission()
 	// With the privilege restored, a missing close receipt produces the intended
 	// conflict rather than a database error, and still admits no work.
@@ -74,6 +75,11 @@ func TestAppendClientEventsChecksCommittedChildCloseWithAPIRole(t *testing.T) {
   'mreq_close_source','call_close_source',NULL,now(),now()),
  ('default',$1,$2,'evt_close_result',2,'agent.tool_result','{"tool_use_id":"evt_close_source"}',
   'mreq_close_source',NULL,'evt_close_source',now(),now())`, sessionID, sessionEventMainThreadID(sessionID)); err != nil {
+		t.Fatal(err)
+	}
+	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, string(workspace.DefaultID), sessionID, sessionEventMainThreadID(sessionID), "evt_close_source")
+	if _, err := admin.Exec(`UPDATE session_tool_calls SET status='resolved', result_event_id='evt_close_result'
+ WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id='evt_close_source'`, sessionID); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

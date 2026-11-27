@@ -46,7 +46,6 @@
         "credentials": ["SELECT", "INSERT", "UPDATE", "DELETE"],
         "session_runtime_tool_results": ["SELECT", "INSERT", "UPDATE"],
         "session_background_tasks": ["SELECT", "UPDATE"],
-        "session_bridge_operations": ["SELECT"],
         "tetral_schema_migrations": ["SELECT"]
       }
     },
