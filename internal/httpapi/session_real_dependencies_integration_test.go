@@ -603,7 +603,7 @@ func assertActiveSessionProviderAuth(t *testing.T, db *sql.DB, sessionID string,
 	if err := db.QueryRowContext(context.Background(),
 		`SELECT provider_id, vault_id, credential_id, access_mode
 		   FROM session_provider_auth
-		  WHERE workspace_id = $1 AND session_id = $2 AND deleted_at IS NULL`,
+		  WHERE workspace_id = $1 AND session_id = $2`,
 		string(workspace.DefaultID), sessionID,
 	).Scan(&gotProviderID, &gotVaultID, &gotCredentialID, &gotAccessMode); err != nil {
 		t.Fatalf("load active session provider auth %s: %v", sessionID, err)
@@ -615,7 +615,7 @@ func assertActiveSessionProviderAuth(t *testing.T, db *sql.DB, sessionID string,
 	if err := db.QueryRowContext(context.Background(),
 		`SELECT count(*)
 		   FROM session_provider_auth
-		  WHERE workspace_id = $1 AND session_id = $2 AND deleted_at IS NULL`,
+		  WHERE workspace_id = $1 AND session_id = $2`,
 		string(workspace.DefaultID), sessionID,
 	).Scan(&count); err != nil {
 		t.Fatalf("count active session provider auth %s: %v", sessionID, err)

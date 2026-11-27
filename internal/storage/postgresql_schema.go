@@ -693,7 +693,6 @@ const (
 		access_mode TEXT NOT NULL,
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
-		deleted_at TIMESTAMPTZ,
 		PRIMARY KEY (workspace_id, session_id, provider_id),
 		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
 		CONSTRAINT session_provider_auth_workspace_vault_credential_fkey
@@ -1028,8 +1027,8 @@ END $$`
 	createPostgreSQLBackgroundTasksStatusIndex              = `CREATE INDEX IF NOT EXISTS idx_session_background_tasks_status ON session_background_tasks(workspace_id, session_id, status, updated_at)`
 	createPostgreSQLBridgeOperationsRuntimeWriteIndex       = `CREATE INDEX IF NOT EXISTS idx_session_bridge_operations_runtime_write ON session_bridge_operations(workspace_id, session_id, runtime_write_id) WHERE runtime_write_id IS NOT NULL`
 	createPostgreSQLRuntimeToolResultsKindIndex             = `CREATE INDEX IF NOT EXISTS idx_session_runtime_tool_results_kind ON session_runtime_tool_results(workspace_id, session_id, tool_kind, updated_at)`
-	createPostgreSQLSessionProviderAuthCredentialIndex      = `CREATE INDEX IF NOT EXISTS idx_session_provider_auth_credential ON session_provider_auth(workspace_id, vault_id, credential_id) WHERE deleted_at IS NULL` //nolint:gosec // Credential id index name, not a secret value.
-	createPostgreSQLPlatformProviderKeysProviderStatusIndex = `CREATE INDEX IF NOT EXISTS idx_platform_provider_keys_provider_status ON platform_provider_keys(provider_id, status, priority, key_id)`                   //nolint:gosec // Provider key-pool index name, not a secret value.
+	createPostgreSQLSessionProviderAuthCredentialIndex      = `CREATE INDEX IF NOT EXISTS idx_session_provider_auth_credential ON session_provider_auth(workspace_id, vault_id, credential_id)`        //nolint:gosec // Credential id index name, not a secret value.
+	createPostgreSQLPlatformProviderKeysProviderStatusIndex = `CREATE INDEX IF NOT EXISTS idx_platform_provider_keys_provider_status ON platform_provider_keys(provider_id, status, priority, key_id)` //nolint:gosec // Provider key-pool index name, not a secret value.
 	createPostgreSQLQueueJobsActiveDedupeIndex              = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_active_dedupe ON queue_jobs(workspace_id, dedupe_key) WHERE status IN ('pending', 'leased')`
 	createPostgreSQLQueueJobsLeasedPartitionIndex           = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_leased_partition ON queue_jobs(workspace_id, partition_key) WHERE status = 'leased' AND delivery_scope = 'partition'`
 	createPostgreSQLQueueJobsLeasedThreadIndex              = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_leased_thread ON queue_jobs(workspace_id, causal_session_id, delivery_thread_id) WHERE status = 'leased' AND delivery_scope = 'thread'`

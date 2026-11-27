@@ -178,7 +178,6 @@ export class SQLGatewayCredentialStore implements GatewayCredentialStore {
           WHERE spa.workspace_id = ${input.workspaceId}
             AND spa.session_id = ${input.sessionId}
             AND spa.provider_id = ${input.providerId}
-            AND spa.deleted_at IS NULL
         `;
       });
       const row = rows[0];

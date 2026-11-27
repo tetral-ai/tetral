@@ -70,7 +70,7 @@ func TestSessionCreationNeedsACredentialForEveryModelOfAProviderThePlatformDoesN
 		t.Fatalf("created providers = %#v; want the anthropic and moonshotai credentials", created.Providers)
 	}
 	var active int
-	if err := env.admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_provider_auth WHERE workspace_id=$1 AND session_id=$2 AND deleted_at IS NULL`, string(workspace.DefaultID), created.ID).Scan(&active); err != nil || active != 2 {
+	if err := env.admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_provider_auth WHERE workspace_id=$1 AND session_id=$2`, string(workspace.DefaultID), created.ID).Scan(&active); err != nil || active != 2 {
 		t.Fatalf("the Session has %d active bindings (%v); want 2", active, err)
 	}
 	assertHTTPStatus(t, env.request(http.MethodPost, "/v1/sessions?beta=true", env.sessionWithProviders(listingLuna, nil)), http.StatusOK)

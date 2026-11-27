@@ -141,7 +141,7 @@ may exist only for a row lock or a Session-delete cascade.
 | `session_transient_attachments` | Bridge stage, activate, consume and collection | Gateway `ResolveTransientAttachment`, Bridge LoadContext |
 | `session_attachments` | `internal/imagestore` `Store` in its callers' transactions; Bridge collection past the lifetime (`CollectExpired`); Job Runner Session deletion (`DeleteSession`) | Bridge `ResolveAttachment` through `imagestore.Resolve` |
 | `session_attachment_uploads` | `internal/imagestore` `Upload` and `Store`; Bridge collection past `check_after` | Bridge collection, Job Runner Session deletion |
-| `session_provider_auth` | api upserts (rotation soft-deletes siblings); Vault hard-deletes on credential delete | Gateway provider credential resolution |
+| `session_provider_auth` | api inserts each binding once at the Session's creation; it goes with its Session's delete | Gateway provider credential resolution |
 | `queue_jobs` | owning services admit in their transaction; the Queue Service transitions; Queue maintenance deletes old terminal Job Runner rows through its retention function | Job Runner, Cleanup scheduler |
 | `queue_partition_counters` | Queue admission and bounded Queue maintenance | Queue admission and maintenance |
 | `platform_provider_keys` | the operator ops CLI | Gateway platform key pool (read-only, cached) |

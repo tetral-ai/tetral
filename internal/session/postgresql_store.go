@@ -923,8 +923,8 @@ func (t *postgresqlTransaction) InsertSessionProviderAuth(ctx context.Context, s
 	}
 	_, err := t.tx.Exec(ctx,
 		`INSERT INTO session_provider_auth (
-			workspace_id, session_id, provider_id, vault_id, credential_id, access_mode, created_at, updated_at, deleted_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, NULL)`,
+			workspace_id, session_id, provider_id, vault_id, credential_id, access_mode, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`,
 		string(t.workspaceID),
 		selector.SessionID,
 		selector.ProviderID,
@@ -942,7 +942,6 @@ func (t *postgresqlTransaction) ListSessionProviderAuth(ctx context.Context, ses
 		   FROM session_provider_auth
 		  WHERE workspace_id = $1
 		    AND session_id = $2
-		    AND deleted_at IS NULL
 		  ORDER BY provider_id ASC`,
 		string(t.workspaceID),
 		sessionID,

@@ -19,7 +19,7 @@ test.skipIf(databaseURL === undefined)("session credential lookup is scoped thro
     await admin.unsafe(`CREATE TABLE session_provider_auth (
       workspace_id text NOT NULL, session_id text NOT NULL, provider_id text NOT NULL,
       vault_id text NOT NULL, credential_id text NOT NULL, access_mode text NOT NULL,
-      deleted_at text, updated_at text NOT NULL
+      updated_at text NOT NULL
     )`);
     await admin.unsafe(`CREATE TABLE credentials (
       workspace_id text NOT NULL, vault_id text NOT NULL, id text NOT NULL,
@@ -30,7 +30,7 @@ test.skipIf(databaseURL === undefined)("session credential lookup is scoped thro
       await admin.unsafe(`ALTER TABLE ${table} OWNER TO ${role}`);
     }
     await admin`INSERT INTO session_provider_auth VALUES (
-      'wksp_rls', 'sesn_rls', 'anthropic', 'vlt_rls', 'cred_rls', 'user_api_key', NULL, '2026-07-11T00:00:00Z'
+      'wksp_rls', 'sesn_rls', 'anthropic', 'vlt_rls', 'cred_rls', 'user_api_key', '2026-07-11T00:00:00Z'
     )`;
     await admin`INSERT INTO credentials VALUES (
       'wksp_rls', 'vlt_rls', 'cred_rls', 'provider_api_key', 'anthropic', 'user_api_key', ${new Uint8Array([1, 2, 3])}, NULL, NULL
