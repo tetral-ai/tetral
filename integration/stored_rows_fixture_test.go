@@ -79,8 +79,7 @@ func (s *rowsSession) bindOn(podUID string) {
 
 func (s *rowsSession) unbind() {
 	s.t.Helper()
-	s.exec(`DELETE FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, s.sessionID)
-	s.exec(`UPDATE session_runtime_status SET binding_id=NULL, binding_generation=NULL WHERE workspace_id='default' AND session_id=$1`, s.sessionID)
+	s.release()
 }
 
 func (s *rowsSession) release() *bridgev1.ReleaseRuntimeBindingResponse {
