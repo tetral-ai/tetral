@@ -11,7 +11,11 @@ import (
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
+	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
+	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
 type agentConfigurationCase struct {
@@ -177,7 +181,8 @@ func sessionRow(t *testing.T, admin *sql.DB, sessionID string) string {
 
 func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	base, key := startContentPublicEdge(t, storagetest.OpenWorkloadDB(t, admin, "auth"), blob.NewFakeBlobStore())
+	workloads := storagetest.OpenWorkloadDB(t, admin, "auth")
+	base, key := startContentPublicEdge(t, workloads, blob.NewFakeBlobStore())
 	d := newPublicDeveloper(t, base, key)
 	docs := map[string]any{"type": "url", "name": "docs", "url": "https://api.githubcopilot.com/mcp/"}
 	wiki := map[string]any{"type": "url", "name": "wiki", "url": "https://mcp.slack.com/mcp"}
@@ -263,15 +268,39 @@ func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 	}
 
 	deliverSessionConfig(t, admin, sessionID)
-	if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET status = 'running' WHERE id = $1`, sessionID); err != nil {
-		t.Fatal(err)
-	}
+	writeRunningThroughBridge(t, admin, workloads, sessionID)
 	row = sessionRow(t, admin, sessionID)
 	if errorType, message := d.refusal(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{"tools": []any{toolset}}}, false, http.StatusConflict); errorType != "invalid_request_error" || strings.Contains(message, "pending") {
 		t.Fatalf("a Session update while the Session runs: refused as %s %q; want invalid_request_error for the running Session", errorType, message)
 	}
 	if got := sessionRow(t, admin, sessionID); got != row {
 		t.Fatalf("the refused update of a running Session changed its row from %s to %s", row, got)
+	}
+}
+
+func writeRunningThroughBridge(t *testing.T, admin *sql.DB, workloads *storagetest.WorkloadDB, sessionID string) {
+	t.Helper()
+	ctx := context.Background()
+	var threadID string
+	if err := admin.QueryRowContext(ctx, `SELECT main_thread_id FROM sessions WHERE id = $1`, sessionID).Scan(&threadID); err != nil {
+		t.Fatal(err)
+	}
+	const bindingID, podUID = "bind_config_copy", "pod_uid_config_copy"
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	if _, err := admin.ExecContext(ctx, `UPDATE session_runtime_status SET binding_id = $2, binding_generation = 1 WHERE workspace_id = 'default' AND session_id = $1`, sessionID, bindingID); err != nil {
+		t.Fatal(err)
+	}
+	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "bridge", nil)))
+	running, err := store.WriteEvent(ctx, &bridgev1.WriteEventRequest{
+		Scope:          sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID),
+		RuntimeWriteId: "rwrite_config_copy_running", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`,
+	})
+	if err != nil || running.GetCommitted() == nil {
+		t.Fatalf("the run's running event through Bridge = %v/%v; want committed", running, err)
+	}
+	var status string
+	if err := admin.QueryRowContext(ctx, `SELECT status FROM session_runtime_status WHERE workspace_id = 'default' AND session_id = $1`, sessionID).Scan(&status); err != nil || status != "running" {
+		t.Fatalf("after Bridge's running event the Session status is %q/%v; want running", status, err)
 	}
 }
 
