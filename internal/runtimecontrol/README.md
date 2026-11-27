@@ -252,6 +252,14 @@ closeout passes the barrier inside one transaction by its context authority,
 minted only by `ValidateInterruptLeaseRefTx` or the exhaustion of the final
 lease.
 
+After the interrupt's commit, `RequireThreadInputDeliveryAllowedTx` holds the
+delivery barrier until Job Runner acknowledges the interrupt's Queue job: the
+commit of an input other than the interrupt answers `barrier_stale`, and Bridge
+refuses the start of a model request on the thread. The Queue leases no later
+job of the Session's partition while the interrupt's job is pending, and leases
+the next one after the acknowledgment, so only an input delivered before the
+interrupt's commit can meet this window.
+
 ## Idle cleanup (`idle_cleanup.go`)
 
 `EnsureIdleCleanupScheduledTx` restores a missing cleanup timer after terminal
