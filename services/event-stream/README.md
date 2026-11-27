@@ -168,8 +168,9 @@ permission events continue through ordinary delivery while text waits.
 The End group retains one current complete text body, its transient public JSON
 encoding, and the End descriptor. No later formal event overtakes the group.
 Before it expands the group, the stream drops the rest of its batch, and it
-reads those rows again after the End: an attachment behind k End groups of one
-batch is rendered, and its objects read, up to k + 1 times before its frame
+reads those rows again after the End. The bound holds for the events one batch
+returns: an attachment that a batch returns behind k End groups of that batch
+is rendered, and its objects read, up to k + 1 times before its frame
 (`TestAStreamReadsAPictureBehindModelRequestEndsAtMostOnceForEachEndAndOnceForItsFrame`,
 a witness of object reads).
 Read or write failure closes the connection; no new durable publication state or
