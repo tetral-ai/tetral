@@ -44,6 +44,7 @@ type rowsSession struct {
 	bindingID  string
 	podUID     string
 	nextPod    string
+	children   int
 	generation int64
 	writes     int
 }
@@ -244,10 +245,45 @@ func (s *rowsSession) exec(query string, args ...any) {
 	}
 }
 
-func (s *rowsSession) child(threadID string) string {
+func (s *rowsSession) child() string {
+	s.t.Helper()
+	s.children++
+	requestID := id.New("mreq_")
+	s.start(s.mainID, requestID, s.through(s.mainID))
+	childID, toolUseEventID := s.spawn(requestID, fmt.Sprintf("worker_%d", s.children), "do the task")
+	s.settle(s.mainID, toolUseEventID, "spawned")
+	if response := s.end(s.mainID, &bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "tool_calls"}); response.GetCommitted() == nil {
+		s.t.Fatalf("the end of the request that spawns = %v", response)
+	}
+	return childID
+}
+
+func (s *rowsSession) seedChildOfAMainThreadThatNeverRan(threadID string) string {
 	s.t.Helper()
 	sessionfixture.SeedBridgeAPIChildThread(s.t, s.admin, "default", s.sessionID, s.mainID, threadID)
 	return threadID
+}
+
+func (s *rowsSession) queuedInputs(threadID string) []string {
+	s.t.Helper()
+	rows, err := s.admin.QueryContext(s.ctx, `SELECT runtime_input_id FROM session_runtime_inbox
+		WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND status='queued' ORDER BY accept_order`, s.sessionID, threadID)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var inputIDs []string
+	for rows.Next() {
+		var inputID string
+		if err := rows.Scan(&inputID); err != nil {
+			s.t.Fatal(err)
+		}
+		inputIDs = append(inputIDs, inputID)
+	}
+	if err := rows.Err(); err != nil {
+		s.t.Fatal(err)
+	}
+	return inputIDs
 }
 
 func (s *rowsSession) scope(threadID string) *bridgev1.RuntimeScope {
@@ -330,7 +366,18 @@ func (s *rowsSession) openRun(threadID, text string) (runID, inputID string) {
 		s.commit(threadID, inputID)
 		return runID, inputID
 	}
-	return s.running(threadID), ""
+	inputIDs := s.queuedInputs(threadID)
+	for _, queued := range inputIDs {
+		s.acceptByTheRuntime(queued)
+	}
+	runID = s.running(threadID, inputIDs...)
+	for _, queued := range inputIDs {
+		s.commit(threadID, queued)
+	}
+	if len(inputIDs) > 0 {
+		inputID = inputIDs[0]
+	}
+	return runID, inputID
 }
 
 func (s *rowsSession) start(threadID, requestID string, through int64) string {

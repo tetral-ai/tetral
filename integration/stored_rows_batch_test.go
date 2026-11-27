@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
@@ -52,8 +51,8 @@ func TestABatchTravelsFromItsMailboxRowsInTheOrderOfTheMailbox(t *testing.T) {
 	for _, position := range []string{"before the batch", "after the last message"} {
 		t.Run("the interrupt's event "+position, func(t *testing.T) {
 			s := newRowsSession(t)
-			child := s.child(id.New("sthr_"))
 			s.openRun(s.mainID, "hello")
+			child := s.child()
 			childRun, _ := s.openRun(child, "")
 			childCall := s.waitInRun(child, childRun)
 
@@ -107,8 +106,9 @@ func TestABatchTravelsFromItsMailboxRowsInTheOrderOfTheMailbox(t *testing.T) {
 			if committed := s.commit(child, denial); committed.GetCommitted() == nil {
 				t.Fatalf("the denial's commit = %v", committed)
 			}
-			if got := s.userEntries(child); len(got) != 1 || got[0] != denial+` tool_confirmation {"text":"Approval denied: not this file","type":"text"}` {
-				t.Fatalf("the child's user entries = %v; want the denial with its message", got)
+			if got := s.userEntries(child); len(got) != 2 || !strings.HasSuffix(got[0], ` agent_message {"text":"do the task","type":"text"}`) ||
+				got[1] != denial+` tool_confirmation {"text":"Approval denied: not this file","type":"text"}` {
+				t.Fatalf("the child's user entries = %v; want its opening mail, then the denial with its message", got)
 			}
 
 			interrupt := s.interrupt(s.mainID)
@@ -132,7 +132,7 @@ func TestABatchTravelsFromItsMailboxRowsInTheOrderOfTheMailbox(t *testing.T) {
 				t.Fatalf("overwritten message events = %d; want the batch's two, the single and the last", got)
 			}
 
-			wantRows := [][]string{{"hello"}, {"first of the batch", "second of the batch"}, {"the single message"}, {"deny", "not this file"}, {}, {"the last message"}}
+			wantRows := [][]string{{"hello"}, {"do the task"}, {"first of the batch", "second of the batch"}, {"the single message"}, {"deny", "not this file"}, {}, {"the last message"}}
 			contents := s.mailboxContents()
 			if len(contents) != len(wantRows) {
 				t.Fatalf("the mailbox rows = %v", contents)

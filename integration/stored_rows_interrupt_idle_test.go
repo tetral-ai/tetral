@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"testing"
 
-	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/queue"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
@@ -75,8 +74,8 @@ func (s *rowsSession) lastPosition() int {
 func TestTheSessionIdleAfterAnInterruptNamesOnlyTheCallsThatStillWait(t *testing.T) {
 	t.Run("the main thread's reason once the child's call is ended", func(t *testing.T) {
 		s := newRowsSession(t)
-		child := s.child(id.New("sthr_"))
 		mainRun, _ := s.openRun(s.mainID, "hello")
+		child := s.child()
 		childRun, _ := s.openRun(child, "")
 		childCall := s.waitInRun(child, childRun)
 		s.idle(s.mainID, mainRun, "end_turn")
@@ -88,8 +87,8 @@ func TestTheSessionIdleAfterAnInterruptNamesOnlyTheCallsThatStillWait(t *testing
 
 	t.Run("the call of the second child alone", func(t *testing.T) {
 		s := newRowsSession(t)
-		first, second := s.child(id.New("sthr_")), s.child(id.New("sthr_"))
 		mainRun, _ := s.openRun(s.mainID, "hello")
+		first, second := s.child(), s.child()
 		firstRun, _ := s.openRun(first, "")
 		secondRun, _ := s.openRun(second, "")
 		firstCall := s.waitInRun(first, firstRun)
@@ -103,8 +102,8 @@ func TestTheSessionIdleAfterAnInterruptNamesOnlyTheCallsThatStillWait(t *testing
 
 	t.Run("no idle while the main thread runs, and none of the cancelled call after it", func(t *testing.T) {
 		s := newRowsSession(t)
-		child := s.child(id.New("sthr_"))
 		mainRun, _ := s.openRun(s.mainID, "hello")
+		child := s.child()
 		childRun, _ := s.openRun(child, "")
 		s.waitInRun(child, childRun)
 		s.commitInterrupt(child, s.interrupt(child))

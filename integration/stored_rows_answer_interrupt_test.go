@@ -24,8 +24,9 @@ func TestAnInterruptAfterAnAcceptedAnswerLeavesTheCallOneResult(t *testing.T) {
 		for _, bound := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s with a Runtime=%t", decision, bound), func(t *testing.T) {
 				s := newRowsSession(t)
-				sibling := s.child(id.New("sthr_"))
-				_, call := s.waitForApproval(s.mainID, "read the file")
+				mainRun, _ := s.openRun(s.mainID, "read the file")
+				sibling := s.child()
+				call := s.waitInRun(s.mainID, mainRun)
 				siblingRun, _ := s.openRun(sibling, "")
 				siblingCall := s.waitInRun(sibling, siblingRun)
 				if !bound {

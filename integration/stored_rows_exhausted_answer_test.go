@@ -217,10 +217,13 @@ func TestAnAnswerWhoseDeliveriesRunOutEndsItsTurnInOneTransaction(t *testing.T) 
 		t.Run("an answer "+decision, func(t *testing.T) {
 			s := newRowsSession(t)
 			runtime := s.unavailableRuntime()
-			_, call := s.waitForApproval(s.mainID, "read the file")
+			mainRun, _ := s.openRun(s.mainID, "read the file")
 			var sibling, siblingCall, siblingBefore string
 			if decision == "allow" {
-				sibling = s.child(id.New("sthr_"))
+				sibling = s.child()
+			}
+			call := s.waitInRun(s.mainID, mainRun)
+			if decision == "allow" {
 				siblingRun, _ := s.openRun(sibling, "")
 				siblingCall = s.waitInRun(sibling, siblingRun)
 				siblingBefore = s.threadRows(sibling)

@@ -83,8 +83,8 @@ func (s *rowsSession) waitInRun(threadID, runID string) string {
 func TestTheSessionIdleIsBuiltFromTheThreadRows(t *testing.T) {
 	t.Run("the main thread's reason after its retries ran out", func(t *testing.T) {
 		s := newRowsSession(t)
-		child := s.child(id.New("sthr_"))
 		mainRun, _ := s.openRun(s.mainID, "hello")
+		child := s.child()
 		childRun, _ := s.openRun(child, "")
 		s.exhaustRetries(s.mainID, mainRun)
 		s.overwriteThreadIdles()
@@ -98,13 +98,9 @@ func TestTheSessionIdleIsBuiltFromTheThreadRows(t *testing.T) {
 
 	t.Run("the waiting calls of three threads, the main thread's first and the children's in creation order", func(t *testing.T) {
 		s := newRowsSession(t)
-		laterID, earlierID := id.New("sthr_"), id.New("sthr_")
-		if laterID < earlierID {
-			laterID, earlierID = earlierID, laterID
-		}
-		first := s.child(laterID)
-		second := s.child(earlierID)
 		mainRun, _ := s.openRun(s.mainID, "hello")
+		first := s.child()
+		second := s.child()
 		firstRun, _ := s.openRun(first, "")
 		secondRun, _ := s.openRun(second, "")
 		secondCall := s.waitInRun(second, secondRun)
@@ -118,8 +114,8 @@ func TestTheSessionIdleIsBuiltFromTheThreadRows(t *testing.T) {
 
 	t.Run("an answered call stands until its thread idles again", func(t *testing.T) {
 		s := newRowsSession(t)
-		child := s.child(id.New("sthr_"))
 		mainRun, _ := s.openRun(s.mainID, "hello")
+		child := s.child()
 		childRun, _ := s.openRun(child, "")
 		childCall := s.waitInRun(child, childRun)
 		s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserToolConfirmation, SessionThreadID: child, ToolUseID: childCall, Result: "allow"})
@@ -138,7 +134,7 @@ func TestTheSessionIdleIsBuiltFromTheThreadRows(t *testing.T) {
 	t.Run("end_turn while the main thread has not idled", func(t *testing.T) {
 		s := newRowsSession(t)
 		s.configure()
-		child := s.child(id.New("sthr_"))
+		child := s.seedChildOfAMainThreadThatNeverRan(id.New("sthr_"))
 		childRun, _ := s.openRun(child, "")
 		s.exhaustRetries(child, childRun)
 		if got := s.sessionIdles(); len(got) != 1 || got[0] != "end_turn" {

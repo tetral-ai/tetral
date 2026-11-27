@@ -95,8 +95,8 @@ func TestThePodLossRepairRecoversEachThreadWithOwedWork(t *testing.T) {
 				s.repairThePod()
 				s.runner = fixture
 			}
-			requesting, idle, interrupted := s.child(id.New("sthr_")), s.child(id.New("sthr_")), s.child(id.New("sthr_"))
 			s.openRun(s.mainID, "hello")
+			requesting, idle, interrupted := s.child(), s.child(), s.child()
 
 			s.openRun(requesting, "")
 			if spent {
