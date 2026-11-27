@@ -173,6 +173,7 @@ func TestTheAPIAdmitsOnlyContentThatAModelCanBeSent(t *testing.T) {
 	d.request(t, http.MethodPost, e.eventsPath(), e.message(imageBlock("image/png", largest)))
 	d.request(t, http.MethodPost, e.eventsPath(), e.message(pdfBlock(pdfFile(t, 10_485_760))))
 	d.request(t, http.MethodPost, e.eventsPath(), e.message(textBlock(strings.Repeat("a", 500_000)), plainTextBlock(strings.Repeat("b", 500_000))))
+	d.request(t, http.MethodPost, e.eventsPath(), e.message(plainTextBlock("")))
 
 	var animation bytes.Buffer
 	if err := gif.Encode(&animation, image.NewPaletted(image.Rect(0, 0, 4, 4), color.Palette{color.Black, color.White}), nil); err != nil {
@@ -195,6 +196,8 @@ func TestTheAPIAdmitsOnlyContentThatAModelCanBeSent(t *testing.T) {
 		{name: "a PDF of 10485761 bytes", blocks: []map[string]any{pdfBlock(pdfFile(t, 10_485_761))}, names: "the limit of a PDF is 10485760 bytes"},
 		{name: "a PNG cut short after its header", blocks: []map[string]any{imageBlock("image/png", first[:len(first)-20])}, names: "not a readable image"},
 		{name: "a JPEG cut short after its scan header", blocks: []map[string]any{imageBlock("image/jpeg", photo[:scan+64])}, names: "not a readable image"},
+		{name: "a text document whose data is null", blocks: []map[string]any{{"type": "document", "source": map[string]any{"type": "text", "media_type": "text/plain", "data": nil}}}, outside: true, names: "source.data must be a string"},
+		{name: "an image whose media type is null", blocks: []map[string]any{{"type": "image", "source": map[string]any{"type": "base64", "media_type": nil, "data": base64.StdEncoding.EncodeToString(first)}}}, outside: true, names: "source.media_type must be a string"},
 		{name: "text of 1000001 bytes", blocks: []map[string]any{textBlock(strings.Repeat("a", 500_000)), plainTextBlock(strings.Repeat("b", 500_001))}, names: "the limit is 1000000 bytes"},
 	}
 	for _, row := range refused {

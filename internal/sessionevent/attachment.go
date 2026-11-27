@@ -93,7 +93,7 @@ func decodeSourcedBlock(blockType string, fields map[string]json.RawMessage) (Co
 		if !ok {
 			return ContentBlock{}, &ValidationError{Message: blockType + " block source." + field.name + " is required"}
 		}
-		if err := json.Unmarshal(raw, field.target); err != nil {
+		if err := json.Unmarshal(raw, field.target); err != nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			return ContentBlock{}, &ValidationError{Message: blockType + " block source." + field.name + " must be a string"}
 		}
 		if field.name == "type" {
