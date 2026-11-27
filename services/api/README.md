@@ -319,6 +319,7 @@ provider. Admission checks it at create:
 
 | Check | Failure |
 | --- | --- |
+| `providers` and each of its entries are JSON objects that repeat no key, the same with or without `Idempotency-Key`; a body naming one provider twice is never read as its last entry | `400 invalid_request_error` "providers must be an object without repeated keys"; nothing is created |
 | every key is the provider of the main model or of the model of an Agent that `multiagent.subagents.predefined_agents` lists, read at its pinned version; `providers` with entries needs `vault_ids` | `400 invalid_request_error` |
 | each entry's credential is in one of the Session's `vault_ids`, belongs to the authenticated workspace, is neither archived nor revoked, has the auth type `provider_api_key` or `provider_oauth`, and is for that provider | `403 permission_error` |
 | each model the Session may use, the main model and each listed Agent's model, is in the lineup, and its provider has an entry or is platform-hosted (`agent.PlatformHostedProviders()`: `anthropic`, `openai`, `deepseek`) | `400 invalid_request_error` naming the model and its provider; nothing is created |

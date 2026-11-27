@@ -1,6 +1,8 @@
 package integration
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -188,6 +190,60 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 			t.Fatalf("model read alone = %v; listed as %v", read, model)
 		}
 		invalid(t, http.MethodGet, "/v1/models/"+url.PathEscape(modelID)+"?beta=true", nil, true, "the request or its path is not valid")
+	})
+
+	t.Run("a providers selector names each provider once", func(t *testing.T) {
+		environment, agent := environmentAndAgent(t)
+		vault := id(t, post(t, "/v1/vaults?beta=true", map[string]any{"display_name": "surface selectors"}))
+		credential := id(t, post(t, "/v1/vaults/"+vault+"/credentials?beta=true", map[string]any{"display_name": "the provider's",
+			"auth": map[string]any{"type": "provider_api_key", "provider_id": "anthropic", "access_mode": "model_inference", "token": "provider-api-key"}}))
+		head := `{"agent":{"type":"agent","id":"` + agent["id"].(string) + `","version":` + fmt.Sprint(agent["version"]) + `},"environment_id":"` + environment + `","vault_ids":["` + vault + `"],`
+		bound := func(t *testing.T, session string) string {
+			t.Helper()
+			var got string
+			if err := admin.QueryRowContext(context.Background(), `SELECT credential_id FROM session_provider_auth WHERE session_id=$1 AND provider_id='anthropic'`, session).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		sessions := func(t *testing.T) int {
+			t.Helper()
+			var count int
+			if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM sessions`).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			return count
+		}
+		status, answer := d.raw(t, http.MethodPost, "/v1/sessions?beta=true", []byte(head+`"providers":{"anthropic":{"credential_id":"`+credential+`"}}}`), nil)
+		var created map[string]any
+		if err := json.Unmarshal(answer, &created); err != nil || status != http.StatusOK {
+			t.Fatalf("a Session naming the provider once = %d %s; want 200", status, answer)
+		}
+		if got := bound(t, id(t, created)); got != credential {
+			t.Fatalf("the Session binds %q; want %q", got, credential)
+		}
+		for _, body := range []string{
+			head + `"providers":{"anthropic":{"credential_id":"cred_missing"},"anthropic":{"credential_id":"` + credential + `"}}}`,
+			head + `"providers":{"anthropic":{"credential_id":"` + credential + `","credential_id":"cred_missing"}}}`,
+		} {
+			for _, header := range []http.Header{nil, {"Idempotency-Key": {"repeated-provider-" + fmt.Sprint(len(body))}}} {
+				before := sessions(t)
+				status, answer := d.raw(t, http.MethodPost, "/v1/sessions?beta=true", []byte(body), header)
+				var refusal struct {
+					Error struct {
+						Type    string `json:"type"`
+						Message string `json:"message"`
+					} `json:"error"`
+				}
+				if err := json.Unmarshal(answer, &refusal); err != nil || status != http.StatusBadRequest || refusal.Error.Type != "invalid_request_error" ||
+					!strings.Contains(refusal.Error.Message, "providers must be an object without repeated keys") {
+					t.Fatalf("%s with Idempotency-Key %v = %d %s; want 400 invalid_request_error naming repeated keys in providers", body, header.Get("Idempotency-Key"), status, answer)
+				}
+				if sessions(t) != before {
+					t.Fatalf("%s: the refusal created a Session", body)
+				}
+			}
+		}
 	})
 
 	t.Run("shapes Engine does not take", func(t *testing.T) {

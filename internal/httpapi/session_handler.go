@@ -15,6 +15,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
+	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -821,6 +822,9 @@ func parseSessionProviderSelectors(raw json.RawMessage) (session.ProviderSelecto
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return nil, true, &ValidationError{Message: "providers must be an object"}
+	}
+	if _, ok := instance.Fingerprint(raw); !ok {
+		return nil, true, &ValidationError{Message: "providers must be an object without repeated keys"}
 	}
 	out := make(session.ProviderSelectors, len(fields))
 	for providerID, rawSelector := range fields {
