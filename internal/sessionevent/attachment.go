@@ -153,6 +153,13 @@ var imageHeaderDecoders = map[string]func(io.Reader) (image.Config, error){
 	"image/webp": webp.DecodeConfig,
 }
 
+var imageDecoders = map[string]func(io.Reader) (image.Image, error){
+	"image/jpeg": jpeg.Decode,
+	"image/png":  png.Decode,
+	"image/gif":  gif.Decode,
+	"image/webp": webp.Decode,
+}
+
 func admitImage(mediaType, text string) ([]byte, error) {
 	if !contains(imageMediaTypes, mediaType) {
 		return nil, &ValidationError{Message: "image block source.media_type must be one of " + strings.Join(imageMediaTypes, ", ")}
@@ -179,6 +186,9 @@ func admitImage(mediaType, text string) ([]byte, error) {
 	patches := ceilDiv(config.Width, ImagePatchEdgePixels) * ceilDiv(config.Height, ImagePatchEdgePixels)
 	if patches > ImagePatchLimit {
 		return nil, &ValidationError{Message: fmt.Sprintf("image covers %d patches of %dx%d pixels; the limit is %d patches", patches, ImagePatchEdgePixels, ImagePatchEdgePixels, ImagePatchLimit)}
+	}
+	if _, err := imageDecoders[mediaType](bytes.NewReader(data)); err != nil {
+		return nil, &ValidationError{Message: "image block source.data is not a readable image"}
 	}
 	return data, nil
 }

@@ -13,6 +13,7 @@ import (
 	"image"
 	"image/color"
 	"image/gif"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"net/http"
@@ -125,6 +126,15 @@ func (e attachmentEdge) attachmentRows(t *testing.T) int {
 	return count
 }
 
+func (e attachmentEdge) events(t *testing.T) int {
+	t.Helper()
+	var count int
+	if err := e.admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_events WHERE session_id=$1`, e.session).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
 func imageBlock(mediaType string, data []byte) map[string]any {
 	return map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": mediaType, "data": base64.StdEncoding.EncodeToString(data)}}
 }
@@ -168,6 +178,8 @@ func TestTheAPIAdmitsOnlyContentThatAModelCanBeSent(t *testing.T) {
 	if err := gif.Encode(&animation, image.NewPaletted(image.Rect(0, 0, 4, 4), color.Palette{color.Black, color.White}), nil); err != nil {
 		t.Fatal(err)
 	}
+	photo := jpegFile(t)
+	scan := bytes.Index(photo, []byte{0xff, 0xda})
 	refused := []struct {
 		name    string
 		blocks  []map[string]any
@@ -181,16 +193,21 @@ func TestTheAPIAdmitsOnlyContentThatAModelCanBeSent(t *testing.T) {
 		{name: "a GIF declared as PNG", blocks: []map[string]any{imageBlock("image/png", animation.Bytes())}, names: "is image/gif, not image/png"},
 		{name: "an encrypted PDF", blocks: []map[string]any{pdfBlock(encryptedPDF(t))}, names: "without encryption"},
 		{name: "a PDF of 10485761 bytes", blocks: []map[string]any{pdfBlock(pdfFile(t, 10_485_761))}, names: "the limit of a PDF is 10485760 bytes"},
+		{name: "a PNG cut short after its header", blocks: []map[string]any{imageBlock("image/png", first[:len(first)-20])}, names: "not a readable image"},
+		{name: "a JPEG cut short after its scan header", blocks: []map[string]any{imageBlock("image/jpeg", photo[:scan+64])}, names: "not a readable image"},
 		{name: "text of 1000001 bytes", blocks: []map[string]any{textBlock(strings.Repeat("a", 500_000)), plainTextBlock(strings.Repeat("b", 500_001))}, names: "the limit is 1000000 bytes"},
 	}
 	for _, row := range refused {
-		rows, blobs := e.attachmentRows(t), e.objects.Len()
+		rows, blobs, events := e.attachmentRows(t), e.objects.Len(), e.events(t)
 		errorType, message := d.refusal(t, http.MethodPost, e.eventsPath(), e.message(row.blocks...), row.outside, http.StatusBadRequest)
 		if errorType != "invalid_request_error" || !strings.Contains(message, row.names) {
 			t.Fatalf("%s: refused as %s %q; want invalid_request_error naming %q", row.name, errorType, message, row.names)
 		}
 		if e.attachmentRows(t) != rows || e.objects.Len() != blobs {
 			t.Fatalf("%s: the refusal stored an attachment", row.name)
+		}
+		if e.events(t) != events {
+			t.Fatalf("%s: the refusal stored an event", row.name)
 		}
 	}
 
@@ -661,6 +678,21 @@ func pngFile(t *testing.T, width, height, size int) []byte {
 	padded = append(padded, file[:len(file)-trailer]...)
 	padded = append(padded, chunk...)
 	return append(padded, file[len(file)-trailer:]...)
+}
+
+func jpegFile(t *testing.T) []byte {
+	t.Helper()
+	picture := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	for x := range 64 {
+		for y := range 64 {
+			picture.Set(x, y, color.RGBA{R: uint8(x * 4), G: uint8(y * 4), B: uint8(x ^ y), A: 255})
+		}
+	}
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, picture, nil); err != nil {
+		t.Fatal(err)
+	}
+	return encoded.Bytes()
 }
 
 func pdfFile(t *testing.T, size int) []byte {
