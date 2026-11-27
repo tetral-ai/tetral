@@ -1,6 +1,7 @@
 package agentruntimebridge
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -648,6 +649,19 @@ func answerToolUseForRelationTest(t *testing.T, admin *sql.DB, scope *bridgev1.R
 	seedBridgeAPIEvent(t, admin, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), "evt_answer_"+toolUseEventID,
 		sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, scope.GetSessionId(), scope.GetSessionThreadId()),
 		"agent.tool_result", `{"tool_use_id":"`+toolUseEventID+`","content":[{"type":"text","text":"answered"}],"is_error":false}`)
+	var rows int
+	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_tool_calls WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), toolUseEventID).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows == 0 {
+		sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID)
+	}
+	if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls SET status='resolved', result_event_id=$4
+		WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), toolUseEventID, "evt_answer_"+toolUseEventID); err != nil {
+		t.Fatalf("store the answer on the call row: %v", err)
+	}
 }
 
 // CommitTaskNotificationResult reaches the child-control fence through

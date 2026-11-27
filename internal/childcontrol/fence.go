@@ -6,16 +6,11 @@ package childcontrol
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
-
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 )
 
 type fenceCandidate struct {
 	targetThreadID string
-	rootThreadID   string
 	action         string
 	sourceID       string
 	inboxStatus    string
@@ -67,7 +62,6 @@ func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 		 WHERE parent.workspace_id=$1 AND parent.session_id=$2
 	)
 	SELECT event.session_thread_id,
-	       event.payload_json::jsonb ->> 'root_child_thread_id',
 	       event.payload_json::jsonb ->> 'action',
 	       event.payload_json::jsonb ->> 'source_tool_use_event_id',
 	       COALESCE(inbox.status,'')
@@ -88,7 +82,7 @@ func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 	var candidates []fenceCandidate
 	for rows.Next() {
 		var candidate fenceCandidate
-		if err := rows.Scan(&candidate.targetThreadID, &candidate.rootThreadID, &candidate.action, &candidate.sourceID, &candidate.inboxStatus); err != nil {
+		if err := rows.Scan(&candidate.targetThreadID, &candidate.action, &candidate.sourceID, &candidate.inboxStatus); err != nil {
 			return false, err
 		}
 		candidates = append(candidates, candidate)
@@ -111,7 +105,7 @@ func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 			if candidate.action != "close" {
 				continue
 			}
-			closed, err := matchingCloseReceiptExistsTx(ctx, tx, workspaceID, sessionID, candidate.targetThreadID, candidate.rootThreadID, candidate.sourceID)
+			closed, err := closeDoneTx(ctx, tx, workspaceID, sessionID, candidate.targetThreadID)
 			if err != nil {
 				return false, err
 			}
@@ -123,38 +117,17 @@ func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 	return false, nil
 }
 
-// sourceToolTerminalTx reports whether the control's source Tool Use already
-// has a result. The source may live on any Thread of the Session; its result
-// shares that Thread through the relation key. A nonexistent source is not
-// terminal.
 func sourceToolTerminalTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, sourceID string) (bool, error) {
 	var terminal bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM session_events source
-		JOIN session_events result
-		  ON result.workspace_id=source.workspace_id AND result.session_id=source.session_id
-		 AND result.session_thread_id=source.session_thread_id AND result.tool_use_event_id=source.event_id
-		WHERE source.workspace_id=$1 AND source.session_id=$2 AND source.event_id=$3
-		 AND source.type IN ('agent.tool_use','agent.mcp_tool_use')
-		 AND result.type IN ('agent.tool_result','agent.mcp_tool_result'))`,
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_tool_calls
+		WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3 AND result_event_id IS NOT NULL)`,
 		workspaceID, sessionID, sourceID).Scan(&terminal)
 	return terminal, err
 }
 
-func matchingCloseReceiptExistsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, targetThreadID, rootThreadID, sourceID string) (bool, error) {
-	operationID := stableID("child_tree_close", sourceID, rootThreadID)
-	var exists bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_bridge_operations WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND operation='close_child_control' AND source_kind='child_close_command' AND idempotency_key=$4)`, workspaceID, sessionID, targetThreadID, operationID).Scan(&exists)
-	return exists, err
-}
-
-func stableID(parts ...string) string {
-	hasher := sha256.New()
-	var length [4]byte
-	for _, part := range parts {
-		binary.BigEndian.PutUint32(length[:], uint32(len([]byte(part))))
-		_, _ = hasher.Write(length[:])
-		_, _ = hasher.Write([]byte(part))
-	}
-	return "stid_" + hex.EncodeToString(hasher.Sum(nil))
+func closeDoneTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, targetThreadID string) (bool, error) {
+	var done bool
+	err := tx.QueryRow(ctx, `SELECT status = 'closed_for_runtime' FROM session_threads WHERE workspace_id=$1 AND session_id=$2 AND id=$3`,
+		workspaceID, sessionID, targetThreadID).Scan(&done)
+	return done, err
 }

@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
@@ -188,14 +191,21 @@ func TestTheLatestMailOfAChildIsItsLaterCompletion(t *testing.T) {
 
 func (s *rowsSession) closeChild(requestID, childID string) {
 	s.t.Helper()
-	source := s.call(s.mainID, requestID, id.New("call_"), "close_agent", fmt.Sprintf(`{"task_name":"task_%s"}`, childID), "allow")
+	source, control := s.interruptForClose(requestID, childID)
+	s.endClose(control)
+	s.settle(s.mainID, source, "closed")
+}
+
+func (s *rowsSession) interruptForClose(requestID, childID string) (source, control string) {
+	s.t.Helper()
+	source = s.call(s.mainID, requestID, id.New("call_"), "close_agent", fmt.Sprintf(`{"task_name":"task_%s"}`, childID), "allow")
 	admitted, err := s.bridge.AdmitChildInterrupt(s.ctx, &bridgev1.AdmitChildInterruptRequest{
 		Scope: s.scope(s.mainID), SourceToolUseEventId: source, TargetChildThreadId: childID, Action: bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE,
 	})
 	if err != nil || admitted.GetCommitted().GetControlOperationId() == "" {
 		s.t.Fatalf("admit the close of %s = %v, %v", childID, admitted, err)
 	}
-	control := admitted.GetCommitted().GetControlOperationId()
+	control = admitted.GetCommitted().GetControlOperationId()
 	var interruptID string
 	if err := s.admin.QueryRowContext(s.ctx, `SELECT runtime_input_id FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1
 		AND session_thread_id=$2 AND input_kind='interrupt_control' AND status IN ('queued','delivering')`, s.sessionID, childID).Scan(&interruptID); err != nil {
@@ -213,13 +223,17 @@ func (s *rowsSession) closeChild(requestID, childID string) {
 		}
 		s.ack(leased)
 	}
+	return source, control
+}
+
+func (s *rowsSession) endClose(control string) {
+	s.t.Helper()
 	if awaited, err := s.bridge.AwaitChildInterrupt(s.ctx, &bridgev1.AwaitChildInterruptRequest{Scope: s.scope(s.mainID), ControlOperationId: control}); err != nil || awaited.GetCompleted() == nil {
 		s.t.Fatalf("await the close = %v, %v", awaited, err)
 	}
 	if closed, err := s.bridge.CloseChildControl(s.ctx, &bridgev1.CloseChildControlRequest{Scope: s.scope(s.mainID), ControlOperationId: control}); err != nil || closed.GetCommitted() == nil {
 		s.t.Fatalf("commit the close = %v, %v", closed, err)
 	}
-	s.settle(s.mainID, source, "closed")
 }
 
 func (s *rowsSession) resume(requestID, childID string) {
@@ -305,4 +319,49 @@ func TestMailOfAClosedChildIsCommittedOrCancelledForGood(t *testing.T) {
 			t.Fatalf("after the close and the resume: rows %s, entries %s, load %s; want the mail an entry of the load", got.rows, got.entries, got.loaded)
 		}
 	})
+}
+
+func TestTheFenceOfAChildReadsItsCloseFromItsRows(t *testing.T) {
+	s := newRowsSession(t)
+	s.openRun(s.mainID, "delegate")
+	s.start(s.mainID, "mreq_parent", 1)
+	closing, _ := s.spawn("mreq_parent", "closing", "do the task")
+	s.childRun(closing, "started", s.mailRows(closing)[0].InputID)
+	closed, _ := s.spawn("mreq_parent", "closed", "do the task")
+	s.childRun(closed, "started", s.mailRows(closed)[0].InputID)
+
+	closingSource, _ := s.interruptForClose("mreq_parent", closing)
+	_, closedControl := s.interruptForClose("mreq_parent", closed)
+	s.endClose(closedControl)
+	if status := s.threadRow(closed).Status; status != "closed_for_runtime" {
+		t.Fatalf("the closed child = %s; want closed_for_runtime", status)
+	}
+	if status := s.threadRow(closing).Status; status == "closed_for_runtime" {
+		t.Fatalf("the closing child is already %s", status)
+	}
+
+	s.exec(`DELETE FROM session_bridge_operations WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND operation='close_child_control'`, s.sessionID, closed)
+	s.exec(`INSERT INTO session_bridge_operations (workspace_id, session_id, session_thread_id, operation, idempotency_key, source_kind, request_hash, ack_status, created_at, updated_at)
+		VALUES ('default', $1, $2, 'close_child_control', $3, 'child_close_command', 'by-hand', 'committed', now(), now())`,
+		s.sessionID, closing, runtimecontrol.StableRuntimeID("child_tree_close", closingSource, closing))
+
+	mail := func(childID string) error {
+		toolUseEventID := s.call(s.mainID, "mreq_parent", id.New("call_"), "send_message", fmt.Sprintf(`{"task_name":"task_%s","message":"more"}`, childID), "allow")
+		_, err := s.bridge.DeliverInterAgentMail(s.ctx, &bridgev1.DeliverInterAgentMailRequest{
+			Scope: s.scope(s.mainID), DeliveryId: runtimecontrol.AgentMailDeliveryID(toolUseEventID, childID),
+			TargetThreadId: childID, SourceToolUseEventId: toolUseEventID, Content: "more",
+		})
+		return err
+	}
+	if err := mail(closing); status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "closing") {
+		t.Fatalf("mail for the closing child = %v; want refused as closing", err)
+	}
+	if err := mail(closed); status.Code(err) != codes.FailedPrecondition || strings.Contains(status.Convert(err).Message(), "closing") {
+		t.Fatalf("mail for the closed child = %v; want refused as for a closed child", err)
+	}
+	for _, childID := range []string{closing, closed} {
+		if got := mailCauses(s.mailRows(childID)); got != "spawn_agent" {
+			t.Fatalf("the mailbox of %s = %s; want the opening row alone", childID, got)
+		}
+	}
 }
