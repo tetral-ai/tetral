@@ -743,7 +743,7 @@ func (s *PostgreSQLBridgeAPIStore) closeChildLifecycle(
 				disposition = bridgev1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_CLOSED
 			}
 			child := &bridgev1.ChildLifecycleResult{ChildThreadId: threadID, Disposition: disposition}
-			resultJSON, err := runtimecontrol.MarshalJSON(childLifecycleStoredResult{ChildThreadID: threadID, Disposition: disposition.String(), OwnerBindingID: scope.GetBinding().GetBindingId(), OwnerBindingGeneration: scope.GetBinding().GetBindingGeneration(), OwnerPodUID: scope.GetBinding().GetTargetPodUid(), OwnerProcessID: scope.GetBinding().GetRuntimeProcessId()})
+			resultJSON, err := runtimecontrol.MarshalJSON(childLifecycleStoredResult{ChildThreadID: threadID, Disposition: disposition.String()})
 			if err != nil {
 				return err
 			}
@@ -942,7 +942,7 @@ func (s *PostgreSQLBridgeAPIStore) MarkChildThreadActive(ctx context.Context, re
 				return err
 			}
 		}
-		resultJSON, err := runtimecontrol.MarshalJSON(childLifecycleStoredResult{ChildThreadID: childThreadID, Disposition: disposition.String(), OwnerBindingID: request.GetScope().GetBinding().GetBindingId(), OwnerBindingGeneration: request.GetScope().GetBinding().GetBindingGeneration(), OwnerPodUID: request.GetScope().GetBinding().GetTargetPodUid(), OwnerProcessID: request.GetScope().GetBinding().GetRuntimeProcessId()})
+		resultJSON, err := runtimecontrol.MarshalJSON(childLifecycleStoredResult{ChildThreadID: childThreadID, Disposition: disposition.String()})
 		if err != nil {
 			return err
 		}
@@ -1259,12 +1259,8 @@ func validateSettledApprovalReviewerCloseTx(ctx context.Context, tx *dbconnect.T
 }
 
 type childLifecycleStoredResult struct {
-	ChildThreadID          string `json:"childThreadId"`
-	Disposition            string `json:"disposition"`
-	OwnerBindingID         string `json:"ownerBindingId"`
-	OwnerBindingGeneration int64  `json:"ownerBindingGeneration"`
-	OwnerPodUID            string `json:"ownerPodUid"`
-	OwnerProcessID         string `json:"ownerProcessId"`
+	ChildThreadID string `json:"childThreadId"`
+	Disposition   string `json:"disposition"`
 }
 
 func readChildLifecycleOperationResultSetTx(
@@ -1302,13 +1298,6 @@ func readChildLifecycleOperationResultSetTx(
 		}
 		if declarationDigest != command.declarationDigest || receiptJSON == "" {
 			return nil, false, status.Error(codes.AlreadyExists, "child lifecycle idempotency conflict")
-		}
-		var proof childLifecycleStoredResult
-		if err := json.Unmarshal([]byte(receiptJSON), &proof); err != nil {
-			return nil, false, status.Error(codes.FailedPrecondition, "child lifecycle receipt proof is invalid")
-		}
-		if proof.OwnerBindingID != callerScope.GetBinding().GetBindingId() || proof.OwnerBindingGeneration != callerScope.GetBinding().GetBindingGeneration() || proof.OwnerPodUID != callerScope.GetBinding().GetTargetPodUid() || proof.OwnerProcessID != callerScope.GetBinding().GetRuntimeProcessId() {
-			return nil, false, status.Error(codes.AlreadyExists, "child lifecycle receipt owner does not match")
 		}
 		result, err := unmarshalChildLifecycleStoredResult(receiptJSON, targetID, command.action)
 		if err != nil {

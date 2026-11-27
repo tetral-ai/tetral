@@ -127,8 +127,10 @@ Session, Thread and exact binding remain unchanged. It returns the stored identi
 claims or projections.
 Context, attachment and first-effect authorization reads
 still require current process custody. Once the binding is superseded, ordinary
-receipt replay rejects. Named terminal/frozen-child receipts and cooperative
-release use their separately persisted old-owner proofs.
+receipt replay rejects. A child's close or resume repeated from the binding
+that now holds the Session gets its stored answer as `duplicate`, whichever
+binding stored it. Named terminal receipts and cooperative release use their
+separately persisted old-owner proofs.
 
 `ReleaseRuntimeBinding` requires the old current process's acknowledged draining
 phase. Under Session arbitration it checks every resident Thread's reconstructible
