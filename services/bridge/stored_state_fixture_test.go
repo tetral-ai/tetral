@@ -21,6 +21,9 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
+	"github.com/tetral-ai/tetral/services/job-runner/jobrunnertest"
+	queuev1 "github.com/tetral-ai/tetral/services/queue/gen/tetral/queue/v1"
 )
 
 type stateFixture struct {
@@ -33,6 +36,8 @@ type stateFixture struct {
 	scope    *bridgev1.RuntimeScope
 	api      *sessionevent.Service
 	queue    *queue.PostgreSQLQueueStore
+	runner   *jobrunner.PostgreSQLRuntimeDeliveryStore
+	leased   map[string]*queue.Job
 	writes   int
 }
 
@@ -52,11 +57,17 @@ func newStateFixture(t *testing.T) *stateFixture {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer sandbox-production-runtime-token")
+	runnerClient := dbconnect.NewClientForTesting(workload.OpenWorkload(t, "job_runner", nil))
+	visibility := jobrunnertest.NewBindingVisibility(admin)
 	return &stateFixture{
 		t: t, ctx: ctx, admin: admin, workload: workload, store: store, client: client,
 		scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID),
 		api:   sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(workload.OpenWorkload(t, "api", nil)))),
-		queue: queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(workload.OpenWorkload(t, "job_runner", nil))),
+		queue: queue.NewPostgreSQLStore(runnerClient),
+		runner: jobrunner.NewPostgreSQLRuntimeDeliveryStore(runnerClient, 9090, jobrunner.KubernetesRuntimeTargetResolver{
+			Snapshot: visibility.Snapshot, GetPod: visibility.GetPod, LoadClient: jobrunnertest.UnavailableLoadClient(),
+		}),
+		leased: map[string]*queue.Job{},
 	}
 }
 
@@ -112,13 +123,69 @@ func (f *stateFixture) message(text string) string {
 
 func (f *stateFixture) deliver(inputIDs ...string) {
 	f.t.Helper()
-	binding := f.scope.GetBinding()
-	if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_runtime_inbox
-		SET status='delivering', binding_id=$3, binding_generation=$4, target_pod_uid=$5
-		WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id = ANY($2::text[]) AND status='queued'`,
-		f.scope.SessionId, inputIDs, binding.GetBindingId(), binding.GetBindingGeneration(), binding.GetTargetPodUid()); err != nil {
+	for _, inputID := range inputIDs {
+		leased := f.leaseInput(inputID)
+		job := f.runtimeJob(leased)
+		plan, err := f.runner.PrepareRuntimeCommand(f.ctx, job)
+		if err != nil || plan.AttemptedBinding.BindingID == "" {
+			f.t.Fatalf("Job Runner's delivery of %s = %+v, %v", inputID, plan, err)
+		}
+		if plan.Interrupt != nil {
+			f.leased[inputID] = leased
+			continue
+		}
+		settled, err := f.runner.MarkRuntimeInputAccepted(f.ctx, job, plan.AttemptedBinding)
+		if err != nil {
+			f.t.Fatalf("the Runtime's acceptance of %s: %v", inputID, err)
+		}
+		if !settled {
+			if acked, err := f.queue.Ack(f.ctx, queue.AckRequest{WorkspaceID: leased.WorkspaceID, JobID: leased.ID, LeaseToken: leased.LeaseToken, Now: time.Now().UTC()}); err != nil || !acked {
+				f.t.Fatalf("ACK of the delivery of %s = %t, %v", inputID, acked, err)
+			}
+		}
+	}
+}
+
+func (f *stateFixture) leaseInput(inputID string) *queue.Job {
+	f.t.Helper()
+	dedupe := queue.FormatRuntimeInputDedupeKey(workspace.DefaultID, f.scope.SessionId, inputID)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		result, err := f.queue.LeaseJobRunnerJobs(f.ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "stored-state", MaxJobs: 10, LeaseDuration: time.Minute})
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		var found *queue.Job
+		for _, job := range result.Jobs {
+			if found == nil && job.DedupeKey == dedupe {
+				found = job
+				continue
+			}
+			if _, err := f.queue.ReleaseUnstartedJob(f.ctx, queue.ReleaseUnstartedJobRequest{WorkspaceID: job.WorkspaceID, JobID: job.ID, LeaseToken: job.LeaseToken}); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+		if found != nil {
+			return found
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("no lease of the job of %s", inputID)
+		}
+		time.Sleep(result.RetryAfter)
+	}
+}
+
+func (f *stateFixture) runtimeJob(job *queue.Job) jobrunner.RuntimeJob {
+	f.t.Helper()
+	decoded, err := jobrunner.DecodeRuntimeJob(&queuev1.QueueJob{
+		Id: job.ID, WorkspaceId: string(job.WorkspaceID), Kind: job.Kind, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey,
+		PayloadVersion: int32(job.PayloadVersion), PayloadJson: string(job.PayloadJSON), LeaseToken: job.LeaseToken,
+		AttemptCount: int32(job.AttemptCount), MaxAttempts: int32(job.MaxAttempts),
+	})
+	if err != nil {
 		f.t.Fatal(err)
 	}
+	return decoded
 }
 
 func (f *stateFixture) running(inputIDs ...string) string {
@@ -144,23 +211,20 @@ func (f *stateFixture) commit(inputID string) *bridgev1.CommitInputsResponse {
 
 func (f *stateFixture) leaseInterrupt(inputID string) *bridgev1.InterruptLeaseRef {
 	f.t.Helper()
-	dedupe := queue.FormatRuntimeInputDedupeKey(workspace.DefaultID, f.scope.SessionId, inputID)
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		result, err := f.queue.LeaseJobRunnerJobs(context.Background(), queue.LeaseJobRunnerJobsRequest{LeaseOwner: "stored-state", MaxJobs: 10, LeaseDuration: time.Minute})
-		if err != nil {
-			f.t.Fatal(err)
-		}
-		for _, job := range result.Jobs {
-			if job.DedupeKey == dedupe {
-				return &bridgev1.InterruptLeaseRef{JobId: job.ID, LeaseToken: job.LeaseToken, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey}
-			}
-		}
-		if time.Now().After(deadline) {
-			f.t.Fatalf("no lease of the interrupt's job %s", dedupe)
-		}
-		time.Sleep(result.RetryAfter)
+	job := f.leased[inputID]
+	if job == nil {
+		f.t.Fatalf("the interrupt %s was not delivered", inputID)
 	}
+	return &bridgev1.InterruptLeaseRef{JobId: job.ID, LeaseToken: job.LeaseToken, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey}
+}
+
+func (f *stateFixture) finishDelivery(inputID string) {
+	f.t.Helper()
+	job := f.leased[inputID]
+	if acked, err := f.queue.Ack(f.ctx, queue.AckRequest{WorkspaceID: job.WorkspaceID, JobID: job.ID, LeaseToken: job.LeaseToken, Now: time.Now().UTC()}); err != nil || !acked {
+		f.t.Fatalf("ACK of the delivery of %s = %t, %v", inputID, acked, err)
+	}
+	delete(f.leased, inputID)
 }
 
 func (f *stateFixture) interrupt() (string, *bridgev1.InterruptLeaseRef) {

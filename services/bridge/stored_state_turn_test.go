@@ -36,7 +36,7 @@ func TestColdLoadReturnsEveryWriteOfATurn(t *testing.T) {
 	input := f.message("hello")
 	f.deliver(input)
 	loaded := f.assertTurnLoad("the acceptance", turnLoad{thread: "idle"})
-	if len(loaded.GetInputs()) != 1 || loaded.GetInputs()[0].GetStatus() != "delivering" || loaded.GetInputs()[0].RunId != nil {
+	if len(loaded.GetInputs()) != 1 || loaded.GetInputs()[0].GetStatus() != "accepted" || loaded.GetInputs()[0].RunId != nil {
 		t.Fatalf("inputs before the run = %v", loaded.GetInputs())
 	}
 

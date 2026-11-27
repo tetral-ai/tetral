@@ -76,6 +76,7 @@ func TestInterruptBeforeTheFirstRequestCommitsTheRunInput(t *testing.T) {
 			t.Fatalf("after the interrupt commit: %s / %s / %v", requestStates(loaded), loadedEntries(loaded), thread)
 		}
 	}
+	f.finishDelivery(interrupt)
 	if f.count(`SELECT count(*) FROM session_model_requests WHERE workspace_id='default' AND session_id=$1`) != 0 {
 		t.Fatal("the interrupted run has a request row")
 	}
