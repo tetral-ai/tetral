@@ -131,6 +131,61 @@ Shared pure vector tests cover deterministic delivery identities.
 Job Runner roles and proves parts are insert-only, workspace-isolated and bound
 to their message's scope and parts mode.
 
+## Stored rows and their writers
+
+Each transition of these tables has one writer here. Services call the writer
+inside their own transaction and keep their own refusals; the writer reports
+whether its fenced statement matched a row. `session_events` rows are written
+by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
+
+| Table | Transition | Writer | Callers |
+|---|---|---|---|
+| `session_threads` | child created `idle` | `InsertChildThreadTx` | Bridge |
+| `session_threads` | `idle`/`rescheduling` → `running` with a run | `OpenThreadRunTx` | Bridge |
+| `session_threads` | run → `idle` with a stop reason | `WriteThreadIdleTx`, `WriteThreadIdleRowTx` | Bridge, Job Runner |
+| `session_threads` | `running` → `rescheduling`, attempt counted | `CountRetryAttemptTx` | Bridge, Job Runner |
+| `session_threads` | `rescheduling` → `running` | `ResumeRescheduledThreadTx` | runtimecontrol |
+| `session_threads` | turn error stored or cleared | `StoreTurnErrorTx`, `ClearTurnErrorTx` | Bridge, Job Runner |
+| `session_threads` | run marked interrupted | `InterruptThreadRunTx` | runtimecontrol |
+| `session_threads` | child → `closed_for_runtime` | `CloseChildThreadTx` | Bridge |
+| `session_threads` | `closed_for_runtime` → `idle` | `ReopenClosedChildThreadTx` | Bridge |
+| `session_threads` | reviewer trunk demoted | `DemoteApprovalReviewerTrunkTx` | Bridge |
+| `session_threads` | → `terminated` | termination writers in `termination.go` | runtimecontrol |
+| `session_messages`, `session_message_parts` | history entry inserted | `InsertHistoryEntryTx` | Bridge |
+| `session_messages`, `session_message_parts` | assistant parts appended | `AppendAssistantMessagePartsTx` | Bridge |
+| `session_model_requests` | request started | `StartModelRequestTx` | Bridge |
+| `session_model_requests` | request ended | `EndModelRequestTx` | Bridge, Job Runner |
+| `session_tool_calls` | call inserted `pending` or `resolving` | `InsertToolCallTx` | Bridge |
+| `session_tool_calls` | `pending` → `resolving` by a confirmation | `ResolvePendingToolConfirmationTx` | API (`internal/sessionevent`) |
+| `session_tool_calls` | `resolving`/`cancelled` → `resolved` | `ResolveSettledToolRouteTx` | Bridge |
+| `session_tool_calls` | `pending`/`resolving` → `resolved`/`cancelled` with a result | `CloseOutCallTx` | Bridge, Job Runner |
+| `session_runtime_inbox` | client input inserted `queued` | `InsertAcceptedClientInputTx` | API (`internal/sessionevent`) |
+| `session_runtime_inbox` | review input inserted `accepted` | `InsertApprovalReviewInputTx` | Bridge |
+| `session_runtime_inbox` | child control input inserted | `InsertChildControlInputTx` | Bridge |
+| `session_runtime_inbox` | non-starting input inserted | `AppendNonStartingInputTx` | computer |
+| `session_runtime_inbox` | mail custody inserted | `BirthAgentMailCustodyTx` | Bridge |
+| `session_runtime_inbox` | task notification inserted | `TaskNotificationInboxTx` | runtimecontrol |
+| `session_runtime_inbox` | input taken by a run | `OpenThreadRunTx` | Bridge |
+| `session_runtime_inbox` | → `committed` | `CommitInputTx`, `CommitInterruptTx` | Bridge, Job Runner |
+| `session_runtime_inbox` | task notification → `committed` | `CommitTaskNotificationInputTx`, `SettleStaleTaskNotificationInputTx` | Bridge |
+| `session_runtime_inbox` | task notification → `dead_lettered` | `DeadLetterTaskNotificationInputTx` | Bridge |
+| `session_runtime_inbox` | task notification → `parked` and back to `queued` | `ParkTaskNotificationInboxTx`, `RequeueParkedTaskNotificationTx` | Bridge, Job Runner |
+| `session_runtime_inbox` | `accepted` → `cancelled` below an interrupt | `CancelInterruptedAcceptedInputsTx` | runtimecontrol |
+| `session_runtime_inbox` | closed child's input → `cancelled` | `CancelClosedChildInputTx` | Bridge |
+| `session_runtime_inbox` | review inputs → `cancelled` | `CancelAcceptedApprovalReviewInputsTx` | Bridge |
+| `session_runtime_inbox` | review text stored | `StoreApprovalReviewContentTx` | Bridge |
+| `session_runtime_inbox` | drive sync moved to the main thread | `MoveDriveSyncToMainThreadTx` | Bridge |
+| `session_runtime_inbox` | handed back after a pod loss | `handBackRuntimeInputsTx` | runtimecontrol |
+| `session_runtime_tool_results` | tool admitted | `AdmitToolCallTx`, `AdmitToolControlTx` | Bridge |
+| `session_runtime_tool_results` | tool settled or consumed | `SettleToolCallTx`, `ConsumeToolCallTx` | runtimecontrol |
+| `session_runtime_tool_results` | MCP claim inserted, renewed, stored, relinquished, consumed | `InsertMCPToolResultClaimTx`, `RenewMCPToolResultClaimTx`, `StoreMCPToolResultTx`, `RelinquishMCPToolResultClaimTx`, `ConsumeStoredMCPToolResultTx` | Bridge |
+| `session_thread_context_prefixes` | prefix inserted and consumed | `InsertThreadContextPrefixTx`, `ConsumeThreadContextPrefixTx` | Bridge |
+| `session_bridge_operations` | operation receipt inserted | `InsertOperationTx` | Bridge |
+
+The Job Runner's delivery store (`services/job-runner/runtime_delivery.go`)
+and `internal/session` still write `session_runtime_inbox`, `session_threads`
+and `queue_jobs` rows directly.
+
 ## Session status (`session_status.go`)
 
 This package is the one writer of `session_runtime_status.status` and of the
