@@ -18,7 +18,7 @@ func TestAnInterruptEndsAWaitingCallWhetherOrNotARuntimeHoldsTheSession(t *testi
 			call: s.callRow(toolUseEventID), thread: s.threadRow(s.mainID), mailbox: s.mailbox(inputID),
 			results: s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='agent.tool_result' AND tool_use_event_id=$2`, toolUseEventID),
 			entries: s.count(`SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1`),
-			events: s.queryString(`SELECT string_agg(type || '/' || revision::text, ',' ORDER BY insert_stream_position, event_id) FROM session_events WHERE workspace_id='default' AND session_id=$1`),
+			events:  s.queryString(`SELECT string_agg(type || '/' || revision::text, ',' ORDER BY insert_stream_position, event_id) FROM session_events WHERE workspace_id='default' AND session_id=$1`),
 		}
 	}
 	want := func(t *testing.T, got outcome) {
