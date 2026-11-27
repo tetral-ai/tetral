@@ -130,10 +130,10 @@ func TestEveryStoredPayloadHoldsTheKeysOfItsServedEvent(t *testing.T) {
 	if _, err := sessions.Update(s.ctx, workspace.DefaultID, s.sessionID, session.UpdateRequest{Title: &title, TitlePresent: true}); err != nil {
 		t.Fatalf("the Session's update: %v", err)
 	}
-	runID, waiting := s.waitForApproval(s.mainID, "read the file")
+	_, waiting := s.waitForApproval(s.mainID, "read the file")
 	confirmation := s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: waiting, Result: "allow"})[0]
 	s.acceptByTheRuntime(confirmation)
-	runID = s.running(s.mainID, confirmation)
+	runID := s.running(s.mainID, confirmation)
 	s.commit(s.mainID, confirmation)
 	s.settle(s.mainID, waiting, "the file")
 	s.start(s.mainID, "mreq_answer", 3)
@@ -155,7 +155,7 @@ func TestEveryStoredPayloadHoldsTheKeysOfItsServedEvent(t *testing.T) {
 	s.end(s.mainID, &bridgev1.WriteRequestEndRequest{ModelRequestId: "mreq_answer", FinishReason: "end_turn"})
 	s.idle(s.mainID, runID, "end_turn")
 
-	runID, _ = s.openRun(s.mainID, "delegate")
+	s.openRun(s.mainID, "delegate")
 	s.start(s.mainID, "mreq_delegate", 5)
 	childID, _ := s.spawn("mreq_delegate", "worker", "do the task")
 	s.send("mreq_delegate", childID, "one more thing")
