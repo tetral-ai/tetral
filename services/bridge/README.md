@@ -517,9 +517,13 @@ changes provider-context eligibility while retaining the original audit events.
   and the asking call in `control_source_tool_use_event_id`. A target that
   needs a delivery gets the row `queued` with its Queue job; any other target
   gets it `committed` in the same transaction. For a close, the same
-  transaction parks every target's pending task notifications
+  transaction parks every target's task notification that no run took
   (`deferTargetTaskNotificationsTx`): it closes their pending Queue jobs first,
   and a job already leased acknowledges its own lease once it sees the fence.
+  A task notification that the target's open run took keeps its row and job;
+  the commit of the close's interrupt commits it with the other inputs of that
+  run, writing its `runtime_notification` entry as
+  `CommitTaskNotificationResult` does.
   An interrupt that does not close leaves the target's task notifications and
   their jobs as they are, and its wait ends when its control row is committed;
   a close's wait also waits for the target's pending task notification jobs. A repeat of the admission, the

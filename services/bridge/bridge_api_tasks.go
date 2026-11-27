@@ -3,7 +3,6 @@ package agentruntimebridge
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"strings"
 	"time"
 
@@ -13,10 +12,8 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
-	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -153,25 +150,12 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 			outcome = "rejected"
 			return nil
 		}
-		settled, assignedContextSequence, err := commitTaskNotificationDeclarationTx(
-			ctx,
-			tx,
-			request,
-			taskID,
-			sourceID,
-			facts,
-			expectedResultJSON,
-			now,
-		)
+		assignedContextSequence, err := runtimecontrol.AppendTaskNotificationEntryTx(ctx, tx, request.GetScope(), runtimecontrol.TaskNotificationEntry{
+			RuntimeInputID: request.GetRuntimeInputId(), TaskID: taskID, SourceToolUseEventID: facts.SourceToolUseEventID,
+			TerminalStatus: facts.TaskStatus, ResultJSON: expectedResultJSON,
+		}, now)
 		if err != nil {
 			return err
-		}
-		if !settled {
-			if err := insertTaskNotificationStaleOperationTx(ctx, tx, request, key, declarationDigest, now); err != nil {
-				return err
-			}
-			outcome = "stale"
-			return nil
 		}
 		committed, err := runtimecontrol.CommitTaskNotificationInputTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), now)
 		if err != nil {
@@ -368,90 +352,6 @@ func insertTaskNotificationStaleOperationTx(
 		AckStatus: runtimecontrol.AckRejected, RuntimeInputID: sql.NullString{String: request.GetRuntimeInputId(), Valid: true},
 		ErrorCode: sql.NullString{String: "task_notification_stale", Valid: true}, ResultJSON: resultJSON, Now: now,
 	})
-}
-
-func runtimeNotificationJSON(taskID string, sourceToolUseEventID string, terminalStatus string, resultJSON string) (string, error) {
-	canonicalResultJSON, err := runtimecontrol.CanonicalTaskNotificationPayloadJSON(taskID, sourceToolUseEventID, terminalStatus, resultJSON)
-	if err != nil {
-		canonicalResultJSON = `{"status":"failed","error_code":"invalid_result_json"}`
-	}
-	result := json.RawMessage(canonicalResultJSON)
-	return runtimecontrol.MarshalJSON(map[string]any{
-		"type":                     "runtime_notification",
-		"task_id":                  taskID,
-		"source_tool_use_event_id": sourceToolUseEventID,
-		"status":                   runtimecontrol.RuntimeTaskNotificationStatus(terminalStatus),
-		"result":                   result,
-	})
-}
-
-func commitTaskNotificationDeclarationTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	request *bridgev1.CommitTaskNotificationResultRequest,
-	taskID string,
-	sourceID string,
-	facts taskNotificationSettlementFacts,
-	resultJSON string,
-	now time.Time,
-) (bool, int64, error) {
-	scope := request.GetScope()
-	sourceToolUseEventID := facts.SourceToolUseEventID
-	terminalStatus := facts.TaskStatus
-	notificationJSON, err := runtimeNotificationJSON(
-		taskID,
-		sourceToolUseEventID,
-		terminalStatus,
-		resultJSON,
-	)
-	if err != nil {
-		return false, 0, err
-	}
-	eventID := id.New("evt_")
-	eventSequence, err := runtimecontrol.NextSessionEventSequenceTx(ctx, tx, scope)
-	if err != nil {
-		return false, 0, err
-	}
-	if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
-		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), SessionThreadID: scope.GetSessionThreadId(),
-		EventID: eventID, Sequence: eventSequence, Type: "runtime_notification", PayloadJSON: notificationJSON,
-		Visibility: "internal", RuntimeWriteID: sourceID, CreatedAt: now,
-	}); err != nil {
-		return false, 0, err
-	}
-	sequence, _, err := runtimecontrol.InsertHistoryEntryTx(ctx, tx, runtimecontrol.HistoryEntry{
-		Scope: scope, Kind: "runtime_notification", InputKey: request.GetRuntimeInputId(),
-		Parts: []map[string]any{runtimecontrol.TextPart(resultJSON)}, Now: now,
-	})
-	if err != nil {
-		return false, 0, err
-	}
-	assigned := []int64{sequence}
-	result, err := tx.Exec(ctx,
-		`UPDATE session_background_tasks
-		    SET terminal_event_id = $6,
-		        updated_at = $7
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		    AND task_id = $4
-		    AND source_tool_use_event_id = $5
-		    AND terminal_event_id IS NULL`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		taskID,
-		sourceToolUseEventID,
-		eventID,
-		now,
-	)
-	if err != nil {
-		return false, 0, err
-	}
-	if !runtimecontrol.RowsAffected(result) {
-		return false, 0, status.Error(codes.Internal, "background task terminal event fence failed")
-	}
-	return true, assigned[0], nil
 }
 
 func insertTaskNotificationDeclarationOperationTx(

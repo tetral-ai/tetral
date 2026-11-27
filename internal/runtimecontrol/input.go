@@ -215,7 +215,8 @@ func ParkTaskNotificationInboxTx(
 		    target_pod_uid=COALESCE(target_pod_uid,$8),
 		    updated_at=$5
 		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND runtime_input_id=$4
-		  AND input_kind='task_notification' AND status IN ('queued','delivering','accepted','parked')`,
+		  AND input_kind='task_notification' AND status IN ('queued','delivering','accepted','parked')
+		  AND run_id IS NULL`,
 		workspaceID, sessionID, threadID, runtimeInputID, now,
 		binding.BindingID, binding.BindingGeneration, binding.PodUID,
 	)

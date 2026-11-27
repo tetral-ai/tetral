@@ -621,7 +621,7 @@ func deferTargetTaskNotificationsTx(ctx context.Context, tx *dbconnect.Tx, scope
 			 AND q.dedupe_key='runtime_input:' || inbox.workspace_id || ':' || inbox.session_id || ':' || inbox.runtime_input_id
 			WHERE inbox.workspace_id=$1 AND inbox.session_id=$2 AND inbox.session_thread_id=$3
 			 AND inbox.input_kind='task_notification' AND inbox.status IN ('queued','delivering','accepted','parked')
-			 AND q.status='pending' FOR UPDATE OF inbox,q`, scope.GetWorkspaceId(), scope.GetSessionId(), targetID)
+			 AND inbox.run_id IS NULL AND q.status='pending' FOR UPDATE OF inbox,q`, scope.GetWorkspaceId(), scope.GetSessionId(), targetID)
 		if err != nil {
 			return err
 		}
@@ -650,6 +650,7 @@ func deferTargetTaskNotificationsTx(ctx context.Context, tx *dbconnect.Tx, scope
 		inboxRows, err := tx.Query(ctx, `SELECT runtime_input_id FROM session_runtime_inbox
 			WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
 			 AND input_kind='task_notification' AND status IN ('queued','delivering','accepted','parked')
+			 AND run_id IS NULL
 			ORDER BY accept_order FOR UPDATE`, scope.GetWorkspaceId(), scope.GetSessionId(), targetID)
 		if err != nil {
 			return err

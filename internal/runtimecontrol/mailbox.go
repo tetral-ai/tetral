@@ -102,21 +102,17 @@ func CommitInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Runtim
 	default:
 		return CommittedInput{}, errRuntimeInputNotDeliverable
 	}
-	content := mailbox.ContentJSON.String
-	if !mailbox.ContentJSON.Valid {
-		content = "[]"
-	}
-	entries, err := InputEntries(scope, mailbox.InputKind, mailbox.RuntimeInputID, content, now)
-	if err != nil {
-		return CommittedInput{}, err
-	}
-	for _, entry := range entries {
-		sequence, inserted, err := InsertHistoryEntryTx(ctx, tx, entry)
+	if mailbox.InputKind == "task_notification" {
+		if mailbox.Status == "committed" {
+			return committed, nil
+		}
+		sequence, err := claimedTaskNotificationEntryTx(ctx, tx, scope, mailbox.RuntimeInputID, now)
 		if err != nil {
 			return CommittedInput{}, err
 		}
 		committed.Sequences = append(committed.Sequences, sequence)
-		committed.Inserted = committed.Inserted || inserted
+	} else if err := insertInputEntriesTx(ctx, tx, scope, mailbox, now, &committed); err != nil {
+		return CommittedInput{}, err
 	}
 	if mailbox.Status == "committed" {
 		return committed, nil
@@ -139,6 +135,26 @@ func CommitInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Runtim
 	}
 	committed.Inserted = true
 	return committed, nil
+}
+
+func insertInputEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, mailbox MailboxRow, now time.Time, committed *CommittedInput) error {
+	content := mailbox.ContentJSON.String
+	if !mailbox.ContentJSON.Valid {
+		content = "[]"
+	}
+	entries, err := InputEntries(scope, mailbox.InputKind, mailbox.RuntimeInputID, content, now)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		sequence, inserted, err := InsertHistoryEntryTx(ctx, tx, entry)
+		if err != nil {
+			return err
+		}
+		committed.Sequences = append(committed.Sequences, sequence)
+		committed.Inserted = committed.Inserted || inserted
+	}
+	return nil
 }
 
 func CommitClaimedInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runID string, now time.Time) ([]CommittedInput, error) {
