@@ -31,7 +31,7 @@ const tetralAPITestVaultKey = "0123456789abcdef0123456789abcdef0123456789abcdef0
 
 var tetralAPITestPrivateKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
 
-func TestTetralAPIProductionRouterInstallsMatureHandlersWithoutBlobStore(t *testing.T) {
+func TestTetralAPIProductionRouterInstallsMatureHandlers(t *testing.T) {
 	env := newTetralAPITestEnv(t)
 
 	assertTetralAPIStatus(t, env.unchecked, http.MethodPost, "/v1/api_keys", `{"name":"secondary key"}`, tetralAPITestAPIKeyID, http.StatusNotFound, "")
@@ -85,7 +85,7 @@ func TestTetralAPIProductionRouterExercisesRepresentativeMatureFamilies(t *testi
 
 func TestTetralAPIAPageTokenOfOneReplicaIsAcceptedByAnother(t *testing.T) {
 	var config tetralapi.RouterConfig
-	env := newTetralAPITestEnv(t, withTetralAPIBlobStore(blob.NewFakeBlobStore()), func(built *tetralapi.RouterConfig) { config = *built })
+	env := newTetralAPITestEnv(t, func(built *tetralapi.RouterConfig) { config = *built })
 	other, err := tetralapi.BuildRouter(t.Context(), config)
 	if err != nil {
 		t.Fatalf("build the second replica: %v", err)
@@ -164,7 +164,7 @@ func TestTetralAPIAFailedRequestRecordsItsCauseAndNoneOfItsContent(t *testing.T)
 func TestTetralAPIDriveChangeStreamEndsWithTheProcessContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	env := newTetralAPITestEnvWithContext(ctx, t, withTetralAPIBlobStore(blob.NewFakeBlobStore()))
+	env := newTetralAPITestEnvWithContext(ctx, t)
 	created := requestTetralAPI(env.router, http.MethodPost, "/v1/drives", `{}`, tetralAPITestAPIKeyID)
 	var drive struct {
 		ID string `json:"id"`
@@ -264,6 +264,7 @@ func newTetralAPITestEnvWithContext(ctx context.Context, t *testing.T, options .
 		DataDir:           secureTetralAPIDataDir(t),
 		Env:               tetralAPITestEnvMap{},
 		PrincipalVerifier: tetralAPITestPrincipalVerifier(t),
+		BlobStore:         blob.NewFakeBlobStore(),
 	}
 	for _, option := range options {
 		option(&config)

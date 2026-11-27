@@ -148,16 +148,12 @@ func run(ctx context.Context, env envReader, open openStartupFunc) error {
 	defer workload.ProcessCleanup(ctx, func() { _ = closeStartupDatabase(database) })
 	readiness := workload.NewReadiness()
 	httpMetrics := workload.NewHTTPMetrics("event-stream")
-	var attachmentBlobs blob.BlobStore
-	if cfg.AttachmentConfig.Blob != nil {
-		blobStore, err := blob.NewProtectedS3BlobStore(ctx, cfg.AttachmentConfig.Blob)
-		if err != nil {
-			return logStartupFailure(logger, fmt.Errorf("blob store: %w", err))
-		}
-		defer workload.ProcessCleanup(ctx, func() { _ = blobStore.Close() })
-		attachmentBlobs = blobStore
+	blobStore, err := blob.NewProtectedS3BlobStore(ctx, cfg.AttachmentConfig.Blob)
+	if err != nil {
+		return logStartupFailure(logger, fmt.Errorf("blob store: %w", err))
 	}
-	reader := internaleventstream.NewPostgreSQLReader(database.runtimeClient, internaleventstream.WithAttachments(attachmentBlobs, cfg.AttachmentConfig.Lifetime))
+	defer workload.ProcessCleanup(ctx, func() { _ = blobStore.Close() })
+	reader := internaleventstream.NewPostgreSQLReader(database.runtimeClient, internaleventstream.WithAttachments(blobStore, cfg.AttachmentConfig.Lifetime))
 	idleChecks := eventstream.NewIdleCoalescer(reader, cfg.StreamConfig.PollInterval, logger)
 	defer workload.ProcessCleanup(ctx, idleChecks.Close)
 	previewMetrics := eventstream.NewPreviewMetrics()

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	eventstream "github.com/tetral-ai/tetral/services/event-stream"
@@ -81,12 +82,17 @@ func TestEventStreamCommandHealthReadyAndScopedRoutes(t *testing.T) {
 
 func TestEventStreamCommandConfigDefaultsAndPrincipalVerifier(t *testing.T) {
 	_, _, publicKey := commandInternalPrincipalPair(t)
+	t.Setenv(blob.EnvRegion, "us-east-1")
+	t.Setenv(blob.EnvBucket, "attachments")
+	t.Setenv(blob.EnvAccessKey, "access")
+	t.Setenv(blob.EnvSecretKey, "secret")
 	cfg, err := configFromEnv(envMap{envInternalPrincipalPublicKey: publicKey})
 	if err != nil {
 		t.Fatalf("configFromEnv: %v", err)
 	}
-	if cfg.ListenAddress != ":8080" || cfg.MetricsAddress != ":8081" || cfg.DeploymentEnvironment != "local" || cfg.ServiceVersion != "unknown" || cfg.PrincipalVerifier == nil {
-		t.Fatalf("defaults = %+v; want :8080 local unknown with verifier", cfg)
+	if cfg.ListenAddress != ":8080" || cfg.MetricsAddress != ":8081" || cfg.DeploymentEnvironment != "local" || cfg.ServiceVersion != "unknown" || cfg.PrincipalVerifier == nil ||
+		cfg.AttachmentConfig.Blob == nil || cfg.AttachmentConfig.Blob.Bucket != "attachments" {
+		t.Fatalf("defaults = %+v; want :8080 local unknown with verifier and the object store", cfg)
 	}
 	explicit, err := configFromEnv(envMap{
 		envHTTPAddress:                  "127.0.0.1:18082",

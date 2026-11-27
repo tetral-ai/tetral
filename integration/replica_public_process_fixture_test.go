@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	api "github.com/tetral-ai/tetral/services/api"
@@ -35,7 +36,7 @@ type replicaPublicAPIChild struct {
 	logPath         string
 	command         *exec.Cmd
 	done            chan struct{}
-	waitErr         error // Read only after done closes.
+	waitErr         error
 }
 
 type replicaPublicAPIReady struct {
@@ -43,9 +44,6 @@ type replicaPublicAPIReady struct {
 	PID                             int
 }
 
-// Re-exec the already-built integration binary. The child composes the real
-// API router/store and owns its listener and runtime-role database pool; only
-// the tracer/control listener belongs to the fault apparatus.
 func startReplicaPublicAPIChild(ctx context.Context, t *testing.T, runtimeDB *sql.DB, publicKey string) *replicaPublicAPIChild {
 	t.Helper()
 	dir := t.TempDir()
@@ -157,8 +155,6 @@ func (c *replicaPublicAPIChild) arm(t *testing.T, contains string) (<-chan struc
 	t.Helper()
 	c.control(t, "POST", "/arm", contains)
 	reached := make(chan struct{})
-	// This polls the child-side query completion barrier, never a fabricated
-	// parent-side ACK. The ordinary barrier helper supplies the outer watchdog.
 	go func() {
 		deadline := time.Now().Add(5 * time.Second)
 		client := &http.Client{Timeout: time.Second}
@@ -262,7 +258,7 @@ func runReplicaPublicAPIChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router, err := api.BuildRouter(ctx, api.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(pool), RawDatabase: pool, VaultKey: publicEdgeVaultKey, DataDir: dir, Env: publicEdgeEnv{}, PrincipalVerifier: verifier})
+	router, err := api.BuildRouter(ctx, api.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(pool), RawDatabase: pool, VaultKey: publicEdgeVaultKey, DataDir: dir, Env: publicEdgeEnv{}, BlobStore: blob.NewFakeBlobStore(), PrincipalVerifier: verifier})
 	if err != nil {
 		t.Fatal(err)
 	}

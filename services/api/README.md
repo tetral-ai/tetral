@@ -45,15 +45,16 @@ deployment validation.
 
 ### Boot requirements
 
-Booting requires `TETRAL_DATABASE_URL`, `ENGINE_VAULT_KEY` and
-`TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64`; the rest are optional or
-test-only as noted.
+Booting requires `TETRAL_DATABASE_URL`, `ENGINE_VAULT_KEY`,
+`TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64` and the object store settings;
+the rest are optional or test-only as noted.
 
 | Variable | Purpose |
 |----------|---------|
 | `TETRAL_DATABASE_URL` | PostgreSQL DSN for the restricted API serving role. Production connections require verified TLS with the explicit CA and server name; a DSN cannot enable plaintext fallback. PostgreSQL 18 is the tested target. |
 | `TETRAL_DATABASE_TLS_CA_PATH` / `TETRAL_DATABASE_TLS_SERVER_NAME` | Required public CA bundle path and expected database DNS name. New connections use validated mounted trust. |
-| `TETRAL_BLOB_TLS_CA_PATH` / `TETRAL_BLOB_TLS_SERVER_NAME` | Required public CA bundle and expected endpoint name when production object storage is configured. |
+| `TETRAL_BLOB_REGION` / `TETRAL_BLOB_BUCKET` / `TETRAL_BLOB_ACCESS_KEY` / `TETRAL_BLOB_SECRET_KEY` / `TETRAL_BLOB_ENDPOINT` | The object store of attachments and drives, checked at start by `internal/blob` `LoadConfig` and `AssertProductionReady` with no request to the store (`internal/blob/README.md`). A missing or invalid setting fails the start with a `startup.failed` record of class `config_error` that names the setting and holds none of its values. |
+| `TETRAL_BLOB_TLS_CA_PATH` / `TETRAL_BLOB_TLS_SERVER_NAME` | Required public CA bundle and expected endpoint name of the object store. |
 | `TETRAL_TEST_DATABASE_URL` | Test-only administrative DSN for focused `go test`; not read by the running server. The helper clones one immutable schema template into a private database and unique NOBYPASSRLS login per test. |
 | `ENGINE_DATA_DIR` | Optional; defaults to `/var/tetral`. Local filesystem state root — control-plane records never live here, so moving it migrates no SQL data. |
 | `ENGINE_VAULT_KEY` | 32-byte hex AES key encrypting vault credential secrets at rest; never carries request authentication. |
@@ -426,8 +427,9 @@ bounds each list page by the rendered bytes of its events at
 reader), so a page can hold fewer events than its `limit` and names the rest
 with `next_page`: the bytes while the row is younger than
 `TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` (default 3600, Helm
-`imageStore.lifetimeSeconds`), else `[image expired]` or `[document expired]`
-(`services/event-stream/README.md`).
+`imageStore.lifetimeSeconds`), else `[image expired]` or `[document expired]`;
+a live row whose bytes cannot be read answers a read failure, never an expiry
+note (`services/event-stream/README.md`).
 
 Batch order is preserved in per-thread `session_events.sequence` and the
 session-global `insert_stream_position`, both allocated in batch order inside

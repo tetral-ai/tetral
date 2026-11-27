@@ -18,6 +18,8 @@ import (
 
 const MaxStreamBatchSize = 100
 
+var errNoAttachmentStore = errors.New("eventstream: an attachment reference needs the object store")
+
 type PostgreSQLReader struct {
 	client             *dbconnect.Client
 	pageTokenSecret    []byte
@@ -51,7 +53,7 @@ func (r *PostgreSQLReader) RenderPayload(ctx context.Context, ws workspace.ID, s
 func (r *PostgreSQLReader) renderPayloadTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, eventType string, payload json.RawMessage) (json.RawMessage, error) {
 	return eventwire.RenderAttachments(eventType, payload, func(attachmentID string) (eventwire.ResolvedAttachment, bool, error) {
 		if r.blobs == nil {
-			return eventwire.ResolvedAttachment{}, false, nil
+			return eventwire.ResolvedAttachment{}, false, errNoAttachmentStore
 		}
 		attachment, live, err := imagestore.Resolve(ctx, tx, r.blobs, ws, sessionID, attachmentID, r.attachmentLifetime)
 		return eventwire.ResolvedAttachment{MediaType: attachment.MediaType, Data: attachment.Data}, live, err

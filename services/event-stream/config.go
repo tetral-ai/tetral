@@ -102,9 +102,6 @@ func AttachmentConfigFromEnv(getenv func(string) string) (AttachmentConfig, erro
 		}
 		cfg.Lifetime = time.Duration(seconds) * time.Second
 	}
-	if !blob.ConfigPresent() {
-		return cfg, nil
-	}
 	blobConfig, err := blob.LoadConfig()
 	if err != nil {
 		return AttachmentConfig{}, err

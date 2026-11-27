@@ -72,6 +72,11 @@ func TestEveryAttachmentReaderTakesItsLifetimeFromOneValue(t *testing.T) {
 			if err != nil || cfg.AttachmentLifetime != lifetime {
 				t.Fatalf("Bridge lifetime: %s %v", cfg.AttachmentLifetime, err)
 			}
+			for key, value := range envs["event-stream"] {
+				if strings.HasPrefix(key, "TETRAL_BLOB_") {
+					t.Setenv(key, value)
+				}
+			}
 			stream, err := eventstream.AttachmentConfigFromEnv(func(key string) string { return envs["event-stream"][key] })
 			if err != nil || stream.Lifetime != lifetime {
 				t.Fatalf("event stream lifetime: %s %v", stream.Lifetime, err)

@@ -1,5 +1,3 @@
-// Layer 2: each Engine command as its own built process against real
-// PostgreSQL; the comparison with the manifests is layer 1.
 package integration
 
 import (
@@ -26,7 +24,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// commandDatabase is one database clone with the production roles installed.
 type commandDatabase struct {
 	admin     *sql.DB
 	workloads *storagetest.WorkloadDB
@@ -38,8 +35,6 @@ func newCommandDatabase(t *testing.T) *commandDatabase {
 	return &commandDatabase{admin: admin, workloads: storagetest.OpenWorkloadDB(t, admin, "job_runner")}
 }
 
-// env is the database environment of a command serving as workload, its
-// URL in variable.
 func (d *commandDatabase) env(t *testing.T, variable, workload string) map[string]string {
 	t.Helper()
 	return map[string]string{
@@ -49,7 +44,6 @@ func (d *commandDatabase) env(t *testing.T, variable, workload string) map[strin
 	}
 }
 
-// outputRecord is the record with msg in a command's output.
 func outputRecord(t *testing.T, output, msg string) map[string]any {
 	t.Helper()
 	for _, line := range strings.Split(output, "\n") {
@@ -62,7 +56,6 @@ func outputRecord(t *testing.T, output, msg string) map[string]any {
 	return nil
 }
 
-// outputRecords counts the records with msg in a command's output.
 func outputRecords(output, msg string) (count int) {
 	for _, line := range strings.Split(output, "\n") {
 		var record map[string]any
@@ -73,9 +66,6 @@ func outputRecords(output, msg string) (count int) {
 	return count
 }
 
-// commandBlobEnvironment is a protected blob store nothing listens at. A
-// command builds its client without a request, so it serves with it as long
-// as no content moves.
 func commandBlobEnvironment() map[string]string {
 	return map[string]string{
 		"TETRAL_BLOB_ENDPOINT":        "https://127.0.0.1:9",
@@ -90,64 +80,32 @@ func commandBlobEnvironment() map[string]string {
 	}
 }
 
-// commandExit is one start that ends on its own: its environment, the status
-// it exits with (1, a refused start, unless succeeds) and what it writes
-// first.
 type commandExit struct {
-	name string
-	// set replaces variables of the command's good environment.
-	set map[string]string
-	// arguments are the command's arguments.
-	arguments []string
-	// prepare changes the database before the start.
-	prepare  func(t *testing.T, db *commandDatabase)
-	succeeds bool
-	// record is the msg of the record that names the failure; the default
-	// is startup.failed. want are fields of that record.
-	record string
-	want   map[string]string
-	// messageHas are parts of the record's error.message; absent are parts
-	// the whole output must not hold.
+	name               string
+	set                map[string]string
+	arguments          []string
+	prepare            func(t *testing.T, db *commandDatabase)
+	succeeds           bool
+	record             string
+	want               map[string]string
 	messageHas, absent []string
 }
 
-// serviceCommand is one command of the table: how it is built and started,
-// what it refuses, and what holds while it serves.
 type serviceCommand struct {
-	name, pkg, workload string
-	// bun is the entry of a command Bun runs from source, in place of pkg.
-	bun string
-	// component is the name the command's records carry, when it is not
-	// name; databaseVariable names its database URL, when it is not
-	// TETRAL_DATABASE_URL.
+	name, pkg, workload         string
+	bun                         string
 	component, databaseVariable string
-	// refusal is the record a refused start writes, when it is not
-	// startup.failed of class startup_error.
-	refusal, refusalClass string
-	// unreachable are the fields by which that record names a database it
-	// cannot reach, when it is not a Go command's startup.cause.
-	unreachable map[string]string
-	// readyPath is the path that answers once ready, when it is not /ready.
-	readyPath string
-	// env is the command's own environment for its reserved addresses; the
-	// database, deployment and version variables are added to it.
-	env func(t *testing.T, addresses []string) map[string]string
-	// ready is the index of the address whose /ready answers.
-	ready int
-	exits []commandExit
-	// serving runs once the process is ready and returns what must hold
-	// after its exit.
-	serving func(t *testing.T, db *commandDatabase, addresses []string) (ended func())
-	// neverServes names a command that is started for its exits alone: a
-	// scheduled run.
-	neverServes bool
-	// pod names a command that serves only inside a cluster: it serves as
-	// its production build in a container laid out as its pod.
-	pod bool
+	refusal, refusalClass       string
+	unreachable                 map[string]string
+	readyPath                   string
+	env                         func(t *testing.T, addresses []string) map[string]string
+	ready                       int
+	exits                       []commandExit
+	serving                     func(t *testing.T, db *commandDatabase, addresses []string) (ended func())
+	neverServes                 bool
+	pod                         bool
 }
 
-// takenCommandAddress is a loopback address another listener holds until
-// the test ends.
 func takenCommandAddress(t *testing.T) string {
 	t.Helper()
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
@@ -158,7 +116,6 @@ func takenCommandAddress(t *testing.T) string {
 	return taken.Addr().String()
 }
 
-// commandDataDir is a new directory called name with mode.
 func commandDataDir(t *testing.T, name string, mode os.FileMode) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), name)
@@ -246,6 +203,10 @@ func serviceCommands(t *testing.T) []serviceCommand {
 					want: map[string]string{"error.class": "config_error", "error.message": "ENGINE_DATA_DIR directory has mode 0755; must not be group/other accessible"}, absent: []string{"tetral_sk_data_dir_sentinel"}},
 				{name: "event page limit of zero", set: map[string]string{"TETRAL_SESSION_EVENT_MAX_EVENTS_PER_REQUEST": "0"},
 					messageHas: []string{"runtime control configuration: TETRAL_SESSION_EVENT_MAX_EVENTS_PER_REQUEST must be a positive integer"}},
+				{name: "no object store settings", set: map[string]string{"TETRAL_BLOB_ENDPOINT": "", "TETRAL_BLOB_REGION": "", "TETRAL_BLOB_BUCKET": "", "TETRAL_BLOB_ACCESS_KEY": "", "TETRAL_BLOB_SECRET_KEY": ""},
+					want: map[string]string{"error.class": "config_error", "readiness.state": "not ready"}, messageHas: []string{"TETRAL_BLOB_REGION is required"}},
+				{name: "object store without its region", set: map[string]string{"TETRAL_BLOB_REGION": ""},
+					want: map[string]string{"error.class": "config_error", "readiness.state": "not ready"}, messageHas: []string{"TETRAL_BLOB_REGION is required"}, absent: []string{"unused-secret"}},
 				{name: "listen address that is no host and decimal port", set: map[string]string{"TETRAL_API_HTTP_ADDR": "tetral_sk_listen_sentinel@db.internal:5432"},
 					record: "workload.listener.failed", want: map[string]string{"listener.transport": "tcp", "startup.cause": "configuration", "error.class": "config_error"}, messageHas: []string{"the listen address is not a host and a decimal port"}, absent: []string{`"listener.address"`, "tetral_sk_listen_sentinel"}},
 				{name: "listen address in use", set: map[string]string{"TETRAL_API_HTTP_ADDR": takenCommandAddress(t)},
@@ -272,7 +233,6 @@ func serviceCommands(t *testing.T) []serviceCommand {
 					"TETRAL_HTTP_TLS_EDGE_CLIENT_URI": "spiffe://tetral.test/ns/envoy-gateway-system/sa/tetral-public-edge",
 				}, want: map[string]string{"startup.cause": "configuration"}, messageHas: []string{"TLS mounted generation is unavailable"}},
 			},
-			// Metrics are served on their own listener only.
 			serving: func(t *testing.T, _ *commandDatabase, addresses []string) func() {
 				if public, metrics := get("http://"+addresses[0]+"/metrics", nil), get("http://"+addresses[1]+"/metrics", nil); public != http.StatusNotFound || metrics != http.StatusOK {
 					t.Errorf("/metrics = %d on the public listener and %d on the metrics listener, want 404 and 200", public, metrics)
@@ -281,17 +241,22 @@ func serviceCommands(t *testing.T) []serviceCommand {
 			}},
 		{name: "event-stream", pkg: "./services/event-stream/cmd/event-stream", workload: "event_stream", databaseVariable: "TETRAL_EVENT_STREAM_DATABASE_URL", ready: 0,
 			env: func(_ *testing.T, addresses []string) map[string]string {
-				return map[string]string{
+				env := map[string]string{
 					"TETRAL_EVENT_STREAM_HTTP_ADDR":                 addresses[0],
 					"TETRAL_EVENT_STREAM_METRICS_ADDR":              addresses[1],
 					"TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64": signer.PublicKeyBase64(),
 				}
+				maps.Copy(env, commandBlobEnvironment())
+				return env
 			},
 			exits: []commandExit{
 				{name: "no key for the signed principal", set: map[string]string{"TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64": ""},
 					want: map[string]string{"error.class": "config_error"}, messageHas: []string{"TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64 is required"}},
+				{name: "no object store settings", set: map[string]string{"TETRAL_BLOB_ENDPOINT": "", "TETRAL_BLOB_REGION": "", "TETRAL_BLOB_BUCKET": "", "TETRAL_BLOB_ACCESS_KEY": "", "TETRAL_BLOB_SECRET_KEY": ""},
+					want: map[string]string{"error.class": "config_error", "readiness.state": "not ready"}, messageHas: []string{"TETRAL_BLOB_REGION is required"}},
+				{name: "object store without its region", set: map[string]string{"TETRAL_BLOB_REGION": ""},
+					want: map[string]string{"error.class": "config_error", "readiness.state": "not ready"}, messageHas: []string{"TETRAL_BLOB_REGION is required"}, absent: []string{"unused-secret"}},
 			},
-			// It serves the signed principal with no bootstrap key of its own.
 			serving: func(t *testing.T, _ *commandDatabase, addresses []string) func() {
 				const path = "/v1/sessions/sesn_missing/events"
 				token, err := signer.Mint(auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "key_command_process"), http.MethodGet, path, "req_command_process", time.Minute)
@@ -314,13 +279,11 @@ func serviceCommands(t *testing.T) []serviceCommand {
 					t.Fatal(err)
 				}
 				env := map[string]string{
-					"TETRAL_BRIDGE_API_HTTP_ADDR":              addresses[0],
-					"TETRAL_BRIDGE_API_GRPC_ADDR":              addresses[1],
-					"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY":    strings.Repeat("x", 32),
-					"TETRAL_INTERNAL_GRPC_AUDIENCE":            "tetral-internal-grpc",
-					"TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS": "tetral-agent-runtime/agent-runtime",
-					// The TokenReview endpoint is asked only for a caller, and
-					// these processes have none.
+					"TETRAL_BRIDGE_API_HTTP_ADDR":                 addresses[0],
+					"TETRAL_BRIDGE_API_GRPC_ADDR":                 addresses[1],
+					"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY":       strings.Repeat("x", 32),
+					"TETRAL_INTERNAL_GRPC_AUDIENCE":               "tetral-internal-grpc",
+					"TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS":    "tetral-agent-runtime/agent-runtime",
 					"KUBERNETES_API_SERVER_URL":                   "https://127.0.0.1:9",
 					"KUBERNETES_API_CA_CERT_PATH":                 filepath.Join(os.Getenv(envIsolatedTLSPGCerts), "ca.pem"),
 					"KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH": token,
@@ -328,8 +291,6 @@ func serviceCommands(t *testing.T) []serviceCommand {
 				maps.Copy(env, commandBlobEnvironment())
 				return env
 			},
-			// While it serves, the command holds one connection listening for
-			// execution results; its exit releases it.
 			serving: func(t *testing.T, db *commandDatabase, _ []string) func() {
 				listeners := func() int {
 					t.Helper()
@@ -391,8 +352,6 @@ func serviceCommands(t *testing.T) []serviceCommand {
 					messageHas: []string{"TETRAL_QUEUE_GRPC_ADDR is required"}},
 				{name: "one database connection, before the database opens", set: map[string]string{"TETRAL_DB_MAX_OPEN_CONNS": "1", "TETRAL_DATABASE_URL": refusedDatabaseURL},
 					want: configuration, messageHas: []string{"TETRAL_DB_MAX_OPEN_CONNS must be at least 2"}},
-				// With its database verified, the command asks for its
-				// cluster and has none.
 				{name: "no cluster", want: map[string]string{"startup.cause": "dependency_readiness"}, messageHas: []string{"KUBERNETES_SERVICE_HOST"}},
 			}},
 		{name: "provider-gateway", bun: "services/gateway/packages/provider-gateway/src/command.ts", workload: "provider_gateway",
@@ -416,9 +375,6 @@ func serviceCommands(t *testing.T) []serviceCommand {
 	}
 }
 
-// gatewayCommandEnvironment is what both Gateway commands read: a cluster
-// they never call while no request arrives, with its token and its
-// certificate authority as files.
 func gatewayCommandEnvironment(t *testing.T) map[string]string {
 	t.Helper()
 	token := filepath.Join(t.TempDir(), "token")
@@ -437,28 +393,14 @@ func gatewayCommandEnvironment(t *testing.T) map[string]string {
 	}
 }
 
-// refusedDatabaseURL names a database address nothing listens at, with
-// credentials no output may hold.
 const refusedDatabaseURL = "postgres://runtime:url-secret@127.0.0.1:9/tetral?sslpassword=url-secret"
 
-// Each Engine command, started as its built binary or as Bun runs it,
-// refuses a bad environment: it exits with status 1 after a record that
-// names the failure and holds no secret of its environment. Its database is
-// checked before it binds a listener: during the database rows another
-// process holds its addresses. In its good environment every command but
-// cleanup, which serves nothing, becomes ready, is still running one second
-// after it became ready, and exits 0 within 20 seconds of the SIGTERM sent
-// then; job-runner, which serves only inside a cluster, does so in a
-// container laid out as its pod. A Go command writes one record per listener and opens each only once ready; a Bun command
-// writes workload.started once, after its listeners, and never in a refused
-// start.
 func TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM(t *testing.T) {
 	isolatedTLSPostgreSQLRoot(t, "service_command_assertion=refused_and_ended", isolatedTLSRootBudget, func(t *testing.T) {
 		current, behind, unprepared := newCommandDatabase(t), newCommandDatabase(t), storagetest.NewEmptyPostgreSQLAdminDB(t)
 		if _, err := behind.admin.Exec(`DELETE FROM tetral_schema_migrations WHERE version = (SELECT max(version) FROM tetral_schema_migrations)`); err != nil {
 			t.Fatal(err)
 		}
-		// schema is what a refused start must leave as it found it.
 		schema := func(db *sql.DB) (migrations, tables int) {
 			t.Helper()
 			if err := db.QueryRow(`SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'`).Scan(&tables); err != nil {
@@ -476,8 +418,6 @@ func TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM(t *testing.T) {
 			t.Run(command.name, func(t *testing.T) {
 				var binary string
 				var entry []string
-				// A Go command names what failed in its database; a Bun
-				// command names the class of the failure alone.
 				refused, unsafeRole, noSchema := []string{"127.0.0.1:9"}, "is unsafe for workspace RLS", "phase=verify_schema"
 				if command.bun == "" {
 					binary = builtCommand(t, command.pkg)
@@ -497,9 +437,6 @@ func TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM(t *testing.T) {
 				if command.readyPath == "" {
 					command.readyPath = "/ready"
 				}
-				// The addresses stay held while the shared database rows
-				// run: a command that binds before its database checks fails
-				// on its listener.
 				addresses, release := publicReserveAddresses(t, 3)
 				good := command.env(t, addresses)
 				maps.Copy(good, current.env(t, command.databaseVariable, command.workload))
@@ -507,8 +444,6 @@ func TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM(t *testing.T) {
 				class := map[string]string{"error.class": command.refusalClass}
 				unreachable := map[string]string{"error.class": command.refusalClass, "component": command.component}
 				maps.Copy(unreachable, command.unreachable)
-				// A Go command names its service and the startup step that
-				// failed.
 				role, schemaRefused := maps.Clone(class), maps.Clone(class)
 				if command.bun == "" {
 					unreachable["service.name"] = command.component
@@ -525,8 +460,6 @@ func TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM(t *testing.T) {
 					{name: "schema behind the binary", set: behind.env(t, command.databaseVariable, command.workload),
 						want: schemaRefused, messageHas: []string{"postgresql schema is behind this binary"}},
 				}
-				// A database setting refused before any connection is a fault
-				// of the configuration.
 				if command.bun == "" {
 					configuration := maps.Clone(class)
 					configuration["startup.cause"] = "configuration"
@@ -617,9 +550,6 @@ func TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM(t *testing.T) {
 	})
 }
 
-// Every container the manifests give a database is a command of the table
-// above, so each is started against the databases it must refuse; a
-// service's own manifests and the composed ones name the same containers.
 func TestEveryDatabaseContainerIsAStartedCommand(t *testing.T) {
 	root := repoRootFromBridgeTest(t)
 	var started []string
@@ -644,9 +574,6 @@ func TestEveryDatabaseContainerIsAStartedCommand(t *testing.T) {
 
 var databaseSource = regexp.MustCompile(`(?i)database|postgres`)
 
-// databaseContainers are the sorted names of the containers in files that
-// read a database URL from their environment or from a source named for a
-// database.
 func databaseContainers(t *testing.T, files []string) []string {
 	t.Helper()
 	found := map[string]bool{}

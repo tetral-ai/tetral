@@ -1,5 +1,3 @@
-// Layer 3: a developer signs in through a real Keycloak, the Auth command and
-// the API services.
 package integration
 
 import (
@@ -18,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/testinfra"
@@ -25,10 +24,6 @@ import (
 	tetralapi "github.com/tetral-ai/tetral/services/api"
 )
 
-// One native root composes a real HTTPS IdP, the actual Auth command,
-// production role-separated API services, and a developer who signs in
-// through the federation rule. Ordered edge observations and durable SQL
-// effects show which token each request carried and what it wrote.
 func TestOIDCKeycloakDeveloper(t *testing.T) {
 	oidcIsolatedIdentityCases(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -96,7 +91,7 @@ func TestOIDCKeycloakDeveloper(t *testing.T) {
 		if err := os.Chmod(dataDirectory, 0700); err != nil {
 			t.Fatal(err)
 		}
-		api, err := tetralapi.BuildRouter(ctx, tetralapi.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(apiPool), RawDatabase: apiPool, VaultKey: publicEdgeVaultKey, DataDir: dataDirectory, Env: publicEdgeEnv{}, PrincipalVerifier: verifier})
+		api, err := tetralapi.BuildRouter(ctx, tetralapi.RouterConfig{RuntimeClient: dbconnect.NewClientForTesting(apiPool), RawDatabase: apiPool, VaultKey: publicEdgeVaultKey, DataDir: dataDirectory, Env: publicEdgeEnv{}, BlobStore: blob.NewFakeBlobStore(), PrincipalVerifier: verifier})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,8 +159,6 @@ func oidcAssertCachedRequests(t *testing.T, edge *oidcEdge, mark oidcEdgeMark) {
 	}
 }
 
-// Correlate the actual exchanged token with its database row through a private
-// bind. Failure text contains neither token, assertion, digest nor row JSON.
 func oidcAssertTokenPersistence(ctx context.Context, t *testing.T, admin *sql.DB, edge *oidcEdge, index int, assertion, identityID string) {
 	t.Helper()
 	edge.mu.Lock()

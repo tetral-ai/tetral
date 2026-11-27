@@ -206,7 +206,7 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 	if err != nil {
 		return nil, fmt.Errorf("event page token secret: %w", err)
 	}
-	blobStore, err := buildOptionalBlobStore(ctx, cfg.BlobStore)
+	blobStore, err := buildBlobStore(ctx, cfg.BlobStore)
 	if err != nil {
 		return nil, err
 	}
@@ -275,14 +275,12 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 		routerOpts = append(routerOpts, httpapi.WithLogger(cfg.Logger))
 	}
 	router := &ownedRouter{resources: ownedBlob}
-	if blobStore != nil {
-		driveHandler, stopChanges, err := buildDriveHandler(ctx, cfg, blobStore, uploadBudgetBytesPerMinute, eventPageTokenSecret)
-		if err != nil {
-			return nil, fmt.Errorf("drives: %w", err)
-		}
-		router.stop = stopChanges
-		routerOpts = append(routerOpts, httpapi.WithDriveHandler(driveHandler))
+	driveHandler, stopChanges, err := buildDriveHandler(ctx, cfg, blobStore, uploadBudgetBytesPerMinute, eventPageTokenSecret)
+	if err != nil {
+		return nil, fmt.Errorf("drives: %w", err)
 	}
+	router.stop = stopChanges
+	routerOpts = append(routerOpts, httpapi.WithDriveHandler(driveHandler))
 	router.Handler = httpapi.NewRouter(httpapi.NewSessionHandler(sessionService), "", routerOpts...)
 	return router, nil
 }
@@ -356,12 +354,9 @@ func loadInternalPrincipalVerifierFromEnv(env Env) (*auth.InternalPrincipalVerif
 	return verifier, nil
 }
 
-func buildOptionalBlobStore(ctx context.Context, suppliedBlobStore blob.BlobStore) (blob.BlobStore, error) {
+func buildBlobStore(ctx context.Context, suppliedBlobStore blob.BlobStore) (blob.BlobStore, error) {
 	if suppliedBlobStore != nil {
 		return suppliedBlobStore, nil
-	}
-	if !blob.ConfigPresent() {
-		return nil, nil
 	}
 	cfg, err := blob.LoadConfig()
 	if err != nil {

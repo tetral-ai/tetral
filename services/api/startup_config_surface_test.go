@@ -13,24 +13,13 @@ import (
 	tetralapi "github.com/tetral-ai/tetral/services/api"
 )
 
-// startupConfigSurface drives one configuration surface through the real
-// BuildRouter composition path with an invalid value and asserts the returned
-// error classifies as config_error, names the exact offending key, and never
-// echoes the secret-shaped value. A new surface gets a row here.
 type startupConfigSurface struct {
-	// inventoryID names the surface and its subtest.
-	inventoryID string
-	// envKey is the exact env key the surfaced message must name.
-	envKey string
-	// valueSentinel is the secret-shaped value placed in the offending value
-	// position; it must be absent from the message and the captured log.
+	inventoryID   string
+	envKey        string
 	valueSentinel string
-	// configure mutates the router config / process env to drive the failure.
-	configure func(t *testing.T, env *envFixture, config *tetralapi.RouterConfig)
+	configure     func(t *testing.T, env *envFixture, config *tetralapi.RouterConfig)
 }
 
-// envFixture is an injectable tetralapi.Env that returns only the
-// values the surface under test sets, so unrelated process env never bleeds in.
 type envFixture map[string]string
 
 func (e envFixture) Getenv(key string) string { return e[key] }
@@ -49,14 +38,22 @@ func TestBuildRouterConfigValidationSurfacesClassifyAndRedact(t *testing.T) {
 			},
 		},
 		{
-			inventoryID:   "blob.LoadConfig (buildOptionalBlobStore)",
+			inventoryID:   "object store without its region",
+			envKey:        blob.EnvRegion,
+			valueSentinel: "tetral_sk_blob_secret_sentinel",
+			configure: func(t *testing.T, _ *envFixture, _ *tetralapi.RouterConfig) {
+				t.Setenv(blob.EnvRegion, "")
+				t.Setenv(blob.EnvBucket, "tetral-skills")
+				t.Setenv(blob.EnvAccessKey, "AKIDEXAMPLE")
+				t.Setenv(blob.EnvSecretKey, "tetral_sk_blob_secret_sentinel")
+				t.Setenv(blob.EnvEndpoint, "https://blob.example.com")
+			},
+		},
+		{
+			inventoryID:   "object store endpoint with credentials",
 			envKey:        blob.EnvEndpoint,
 			valueSentinel: "tetral_sk_blob_endpoint_sentinel",
 			configure: func(t *testing.T, _ *envFixture, _ *tetralapi.RouterConfig) {
-				// Blob config is read via os.Getenv, so drive it through process env.
-				// Region/bucket/keys are valid; the endpoint embeds credentials with a
-				// secret-shaped sentinel in the userinfo (value) position, which the
-				// blob validator rejects naming TETRAL_BLOB_ENDPOINT without echoing it.
 				t.Setenv(blob.EnvRegion, "us-east-1")
 				t.Setenv(blob.EnvBucket, "tetral-skills")
 				t.Setenv(blob.EnvAccessKey, "AKIDEXAMPLE")
@@ -91,9 +88,6 @@ func TestBuildRouterConfigValidationSurfacesClassifyAndRedact(t *testing.T) {
 			if !strings.Contains(message, surface.envKey) {
 				t.Fatalf("%s: config error %q does not name the offending key %q", surface.inventoryID, message, surface.envKey)
 			}
-			// The startup-failure record classifies it as config_error and takes
-			// the message as its cause, so the message never holds the
-			// value-position sentinel.
 			if code := workload.StartupFailureCode(err); code != "config_error" {
 				t.Fatalf("%s: startup code = %q; want config_error", surface.inventoryID, code)
 			}

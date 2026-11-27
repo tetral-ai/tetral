@@ -11,9 +11,6 @@ import (
 	"unicode/utf8"
 )
 
-// Environment variable names that configure the production S3 BlobStore.
-// Keep this surface stable so operators can use one S3-compatible
-// configuration path across AWS S3, MinIO, R2, and B2.
 const (
 	EnvDeleteTimeoutMS   = "TETRAL_BLOB_DELETE_TIMEOUT_MS"
 	DefaultDeleteTimeout = 30 * time.Second
@@ -29,13 +26,6 @@ const (
 	maxEndpointLength    = 4096
 )
 
-// Config holds the validated S3-compatible BlobStore configuration. All
-// fields are server-issued (env-var sourced); no client request body
-// ever populates this struct. Construction requires Endpoint to either
-// be empty (use AWS default endpoints) or to validate as a `https://`
-// URL with no embedded credentials. `http://` is permitted only when
-// AllowInsecure is true AND LocalTestMode is true; production
-// preflight rejects AllowInsecure outside local/test.
 type Config struct {
 	DeleteTimeout time.Duration
 	Endpoint      string
@@ -50,22 +40,6 @@ type Config struct {
 	TLSServerName string
 }
 
-// ConfigPresent reports whether any of the BlobStore env vars are set.
-// Engine startup uses this to decide whether the drive API is enabled.
-// When all five required vars are empty, BlobStore stays uninstalled.
-func ConfigPresent() bool {
-	for _, name := range []string{EnvEndpoint, EnvRegion, EnvBucket, EnvAccessKey, EnvSecretKey} {
-		if os.Getenv(name) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-// LoadConfig reads BlobStore configuration from the environment and
-// validates it. Validation errors are typed *ConfigError and never
-// embed secret values (access key, secret key, raw endpoint URL with
-// userinfo, or any other secret-bearing fragment).
 func LoadConfig() (*Config, error) {
 	deleteTimeout, err := ParseDeleteTimeoutMS(os.Getenv(EnvDeleteTimeoutMS))
 	if err != nil {
@@ -89,10 +63,6 @@ func LoadConfig() (*Config, error) {
 	return cfg, nil
 }
 
-// Validate enforces the contract's config rules. Required fields:
-// region, bucket, access key, secret key. Endpoint is optional
-// (defaults to AWS endpoints) but if provided must satisfy the URL
-// safety rules.
 func (c *Config) Validate() error {
 	if c == nil {
 		return &ConfigError{Message: "blob: configuration is nil"}
@@ -120,11 +90,6 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// validateEndpointURL parses raw and rejects credential-bearing URLs,
-// fragments, query strings, and overly long inputs. Production
-// requires `https`; `http` is allowed only when AllowInsecure AND
-// LocalTestMode are both set, so a startup check can refuse to honor
-// AllowInsecure outside local/test mode.
 func validateEndpointURL(raw string, allowInsecure, localTestMode bool) error {
 	if utf8.RuneCountInString(raw) > maxEndpointLength {
 		return &ConfigError{Message: "blob: " + EnvEndpoint + " is too long"}
@@ -164,10 +129,6 @@ func validateEndpointURL(raw string, allowInsecure, localTestMode bool) error {
 	}
 }
 
-// AssertProductionReady is the startup-time check Engine runs before
-// serving traffic. It refuses the local/test insecure opt-in unless
-// the process is explicitly running in local/test mode. Returns nil
-// on production-safe configurations.
 func (c *Config) AssertProductionReady() error {
 	if c == nil {
 		return errors.New("blob: configuration is nil")
@@ -178,9 +139,6 @@ func (c *Config) AssertProductionReady() error {
 	return nil
 }
 
-// ParseDeleteTimeoutMS is shared by the blob loader and services that compose
-// their own blob configuration. Empty selects the default; nonempty values must
-// be positive integer milliseconds representable as a duration.
 func ParseDeleteTimeoutMS(raw string) (time.Duration, error) {
 	if raw == "" {
 		return DefaultDeleteTimeout, nil

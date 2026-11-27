@@ -268,7 +268,7 @@ deleted Session without that event is unreadable.
 
 | Step | Gate |
 | --- | --- |
-| Config | `TETRAL_EVENT_STREAM_HTTP_ADDR` and `TETRAL_EVENT_STREAM_METRICS_ADDR` must differ; `TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64` is required; `TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS` is a positive integer; the `TETRAL_BLOB_*` settings, when present, load and pass the production checks of `internal/blob` |
+| Config | `TETRAL_EVENT_STREAM_HTTP_ADDR` and `TETRAL_EVENT_STREAM_METRICS_ADDR` must differ; `TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64` is required; `TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS` is a positive integer; the `TETRAL_BLOB_*` settings are required and pass the checks of `internal/blob` `LoadConfig` and `AssertProductionReady`, with no request to the store; a missing or invalid one fails the start with a `startup.failed` record of class `config_error` that names the setting and holds none of its values |
 | `VerifySchema` | database schema matches before serving traffic |
 | `VerifyRuntimeRole` | the connection uses the read-only runtime role |
 | `MarkReady` | readiness is marked only after both verifications pass |
@@ -430,7 +430,8 @@ the page's rows are scanned, in one read-only transaction of their own
 | --- | --- |
 | a row of `session_attachments` younger than the lifetime, an image or PDF | its `base64` source with the media type and the stored bytes |
 | the same, `text/plain` | a `text` source with the stored text |
-| a row older than the lifetime, a missing row, or no configured object store | a text block `[image expired]` or `[document expired]` |
+| a row older than the lifetime, or a missing row | a text block `[image expired]` or `[document expired]` |
+| a live row whose bytes cannot be read: the store unreachable, or its object missing while the row is still live | a read failure; the list answers an error, and the stream ends before the event, never with an expiry note |
 
 The lifetime is `TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS` here and
 `TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` in the API, both projected from the one
@@ -522,7 +523,7 @@ does not implement future per-resource collection filtering.
 | `TestMarshalPublicEvent*` / `TestUnservedStoredKey*` | `internal/eventwire/public_event_test.go` | wire projection: flattened union, authoritative row metadata, the served keys a write must keep to, child-variant lineage |
 | `TestDependenciesStayWithTheirOwners` / `TestPostgreSQLRoleContractIsIdempotentAndLeastPrivilege` | `integration/static/dependency_owners_test.go`, `database/apply_roles_postgresql_test.go` | this service imports no execution or writer package, and its database role only reads the events |
 | `TestEventStreamCommand*` | `services/event-stream/cmd/event-stream/main_test.go` | startup: required internal-principal key, scoped routes, `/metrics` off the main port |
-| `TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM` | `integration/service_command_process_test.go` | the command as its own process: schema and runtime-role verification before serving, startup-failure records with their cause |
+| `TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM` | `integration/service_command_process_test.go` | the command as its own process: schema and runtime-role verification before serving, startup-failure records with their cause, a start without the object store refused |
 
 If a PR changes the stream loop, the two cursor sources, the read-scope
 filtering, the public wire projection, or the page-token shape, it updates the
