@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -192,7 +191,7 @@ func seedBridgeAPIRequestStart(
 		RuntimeWriteId:                writeID,
 		ModelRequestId:                modelRequestID,
 		EventType:                     "span.model_request_start",
-		PayloadJson:                   fmt.Sprintf(`{"type":"span.model_request_start","model_request_id":%q}`, modelRequestID),
+		PayloadJson:                   `{"type":"span.model_request_start"}`,
 		ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(messageBoundary),
 		RequestKind:                   requestKind,
 	})
@@ -235,7 +234,8 @@ func seedBridgeAPIChildFinishIdleFailureFixture(t *testing.T, db *sql.DB, suffix
 	sessionfixture.SeedBridgeAPISession(t, db, "default", sessionID, mainThreadID)
 	sessionfixture.SeedBridgeAPIChildThread(t, db, "default", sessionID, mainThreadID, childThreadID)
 	seedBridgeAPIEvent(t, db, "default", sessionID, childThreadID, "evt_bridge_child_created_"+suffix, 1, "session.thread_created",
-		`{"type":"session.thread_created","parent_thread_id":"`+mainThreadID+`","source_tool_use_event_id":"sevt_bridge_child_spawn_`+suffix+`"}`)
+		`{"type":"session.thread_created"}`)
+	sessionfixture.SeedChildLineageForTest(t, db, "default", sessionID, childThreadID, "sevt_bridge_child_spawn_"+suffix)
 	seedBridgeAPIRuntimeBinding(t, db, "default", sessionID, "bind_bridge_child_finish_idle_"+suffix, 1, "pod_uid_child_finish_idle_"+suffix)
 	if _, err := db.ExecContext(context.Background(),
 		`UPDATE sessions

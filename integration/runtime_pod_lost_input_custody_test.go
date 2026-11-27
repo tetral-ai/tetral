@@ -143,7 +143,7 @@ func (s *committingAgentMailSender) AcceptAgentMail(
 		RuntimeWriteId:                "rwrite_malformed_mail_replacement_start",
 		ModelRequestId:                "mreq_malformed_mail_replacement_start",
 		EventType:                     "span.model_request_start",
-		PayloadJson:                   `{"type":"span.model_request_start","model_request_id":"mreq_malformed_mail_replacement_start"}`,
+		PayloadJson:                   `{"type":"span.model_request_start"}`,
 		ContextThroughMessageSequence: &boundary,
 		RequestKind:                   runtimecontrol.RequestKindAgentProviderRequest,
 	})

@@ -833,8 +833,8 @@ func TestPostgreSQLSessionStoreCreatePrimaryThreadWritesPublicCreatedEvent(t *te
 	if gotThreadID := jsonFieldString(t, payload, "session_thread_id"); gotThreadID != threadID {
 		t.Fatalf("payload session_thread_id = %q; want %q", gotThreadID, threadID)
 	}
-	if gotVisibility := jsonFieldString(t, payload, "visibility"); gotVisibility != string(session.ThreadVisibilityPublic) {
-		t.Fatalf("payload visibility = %q; want public", gotVisibility)
+	if strings.Contains(payload, "visibility") || strings.Contains(payload, "role") {
+		t.Fatalf("payload = %s; want the thread's visibility and role in its row alone", payload)
 	}
 	var changeThreadID string
 	if err := admin.QueryRowContext(ctx,

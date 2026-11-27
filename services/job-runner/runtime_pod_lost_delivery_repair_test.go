@@ -84,7 +84,7 @@ func seedRuntimePodLostDeliveryFixture(
 	sequence := int64(1)
 	if withOpenRequest || withRequestEnd {
 		seedRuntimePodLostDeliveryEvent(t, db, fixture, fixture.parentThreadID, "evt_start_"+fixture.toolUseEventID, sequence, "span.model_request_start",
-			fmt.Sprintf(`{"type":"span.model_request_start","model_request_id":%q,"request_kind":"agent_provider_request"}`, fixture.modelRequestID),
+			`{"type":"span.model_request_start","request_kind":"agent_provider_request"}`,
 			"internal", false)
 		sequence++
 	}

@@ -619,3 +619,11 @@ func BridgeTransientAttachmentStatus(t *testing.T, db *sql.DB, attachmentRef str
 	}
 	return statusValue
 }
+
+func SeedChildLineageForTest(t testing.TB, db *sql.DB, workspaceID, sessionID, threadID, sourceToolUseEventID string) {
+	t.Helper()
+	if _, err := db.ExecContext(context.Background(), `UPDATE session_threads SET source_tool_use_event_id=$4 WHERE workspace_id=$1 AND session_id=$2 AND id=$3`,
+		workspaceID, sessionID, threadID, sourceToolUseEventID); err != nil {
+		t.Fatalf("seed the lineage of %s: %v", threadID, err)
+	}
+}

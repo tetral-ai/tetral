@@ -734,18 +734,8 @@ func completionLineageTx(
 	var parentThreadID string
 	var sourceToolUseEventID string
 	if err := tx.QueryRow(ctx,
-		`SELECT t.parent_thread_id, e.payload_json::jsonb ->> 'source_tool_use_event_id'
+		`SELECT COALESCE(t.parent_thread_id, ''), COALESCE(t.source_tool_use_event_id, '')
 		   FROM session_threads t
-		   JOIN LATERAL (
-			SELECT payload_json
-			  FROM session_events
-			 WHERE workspace_id = t.workspace_id
-			   AND session_id = t.session_id
-			   AND session_thread_id = t.id
-			   AND type = 'session.thread_created'
-			 ORDER BY sequence ASC
-			 LIMIT 1
-		   ) e ON TRUE
 		  WHERE t.workspace_id = $1
 		    AND t.session_id = $2
 		    AND t.id = $3`,

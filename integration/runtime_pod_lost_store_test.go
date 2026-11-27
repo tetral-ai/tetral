@@ -31,7 +31,7 @@ func TestPostgreSQLRuntimeDeliveryStoreRepairsLostRuntimePodBeforeBindingReplace
 			visibility, session_visible, model_request_id, model_tool_call_id, created_at, updated_at
 		) VALUES
 		('default', 'sesn_bridge_pod_loss', 'thr_bridge_pod_loss', 'evt_pod_loss_start', 5, 'span.model_request_start',
-		 '{"type":"span.model_request_start","model_request_id":"mrq_pod_loss","request_kind":"agent_provider_request"}',
+		 '{"type":"span.model_request_start","request_kind":"agent_provider_request"}',
 		 'internal', false, 'mrq_pod_loss', NULL,
 		 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
 		('default', 'sesn_bridge_pod_loss', 'thr_bridge_pod_loss', 'evt_pod_loss_tool', 6, 'agent.tool_use',
@@ -84,7 +84,7 @@ func TestPostgreSQLRuntimeDeliveryStoreRepairsLostRuntimePodBeforeBindingReplace
 			visibility, session_visible, model_request_id, model_tool_call_id, created_at, updated_at
 		) VALUES
 		('default', 'sesn_bridge_pod_loss', 'thr_bridge_pod_loss_closed', 'evt_pod_loss_closed_start', 1, 'span.model_request_start',
-		 '{"type":"span.model_request_start","model_request_id":"mrq_pod_loss_closed","request_kind":"agent_provider_request"}',
+		 '{"type":"span.model_request_start","request_kind":"agent_provider_request"}',
 		 'internal', false, 'mrq_pod_loss_closed', NULL,
 		 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
 		('default', 'sesn_bridge_pod_loss', 'thr_bridge_pod_loss_closed', 'evt_pod_loss_closed_tool', 2, 'agent.tool_use',

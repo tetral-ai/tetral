@@ -60,6 +60,7 @@ const (
 		agent_type TEXT NOT NULL DEFAULT 'default',
 		title TEXT,
 		task_name TEXT,
+		source_tool_use_event_id TEXT,
 		is_trunk BOOLEAN NOT NULL DEFAULT FALSE,
 		created_at TIMESTAMPTZ NOT NULL,
 		last_active_at TIMESTAMPTZ NOT NULL,

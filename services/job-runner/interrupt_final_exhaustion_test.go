@@ -246,7 +246,8 @@ func TestPostgreSQLJobRunnerFinalChildInterruptExhaustionPreservesSessionAndSibl
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, childThreadID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, siblingThreadID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, childThreadID, "evt_child_interrupt_final_created", 1,
-		"session.thread_created", `{"type":"session.thread_created","parent_thread_id":"`+mainThreadID+`","source_tool_use_event_id":"evt_child_interrupt_final_spawn"}`)
+		"session.thread_created", `{"type":"session.thread_created"}`)
+	sessionfixture.SeedChildLineageForTest(t, admin, "default", sessionID, childThreadID, "evt_child_interrupt_final_spawn")
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
 	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, bindingID, 1)
 	scope := sessionfixture.BridgeAPIScope(sessionID, childThreadID, bindingID, 1, podUID)

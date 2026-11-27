@@ -38,7 +38,8 @@ func TestRuntimeRecoveryChildFinalExhaustionSkipsMailAfterParentCloseAdmission(t
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, parentThreadID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, parentThreadID, childThreadID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, childThreadID, "evt_child_recovery_parent_closing_created", 1, "session.thread_created",
-		`{"type":"session.thread_created","parent_thread_id":"`+parentThreadID+`","source_tool_use_event_id":"evt_child_recovery_parent_closing_spawn"}`)
+		`{"type":"session.thread_created"}`)
+	sessionfixture.SeedChildLineageForTest(t, admin, "default", sessionID, childThreadID, "evt_child_recovery_parent_closing_spawn")
 	seedBridgeAPIEvent(t, admin, "default", sessionID, childThreadID, recoverySource, 2, "session.thread_status_rescheduled", `{}`)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, mainThreadID, closeSource, 1, "agent.tool_use",
 		`{"type":"agent.tool_use","name":"close_agent","input":{"task_name":"child"}}`)

@@ -564,7 +564,7 @@ func TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce(t *testing.
 	}
 
 	verified("request start", once, func() error {
-		response, err := store.WriteEvent(ctx, &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "single-lock-start", ModelRequestId: request, EventType: "span.model_request_start", PayloadJson: `{"type":"span.model_request_start","model_request_id":"` + request + `"}`, ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(0), RequestKind: "agent_provider_request"})
+		response, err := store.WriteEvent(ctx, &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "single-lock-start", ModelRequestId: request, EventType: "span.model_request_start", PayloadJson: `{"type":"span.model_request_start"}`, ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(0), RequestKind: "agent_provider_request"})
 		if err != nil {
 			return err
 		}

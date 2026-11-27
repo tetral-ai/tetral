@@ -120,7 +120,7 @@ func (r *Runtime) StartModelRequest(ctx context.Context, scope *bridgev1.Runtime
 		RuntimeWriteId:                writeID,
 		ModelRequestId:                modelRequestID,
 		EventType:                     "span.model_request_start",
-		PayloadJson:                   fmt.Sprintf(`{"type":"span.model_request_start","model_request_id":%q}`, modelRequestID),
+		PayloadJson:                   `{"type":"span.model_request_start"}`,
 		ContextThroughMessageSequence: &boundary,
 		RequestKind:                   runtimecontrol.RequestKindAgentProviderRequest,
 	})

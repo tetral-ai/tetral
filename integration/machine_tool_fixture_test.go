@@ -410,7 +410,8 @@ func (s *toolSession) child(name string) (*toolSession, string) {
 	s.f.exec(`INSERT INTO session_threads (workspace_id,id,session_id,parent_thread_id,role,visibility,status,task_name,created_at,last_active_at,updated_at)
 		VALUES ($1,$2,$3,$4,'subagent','public','idle','task_'||$2,clock_timestamp(),clock_timestamp(),clock_timestamp())`, string(s.f.ws), thread, s.id, s.thread)
 	seedBridgeAPIEvent(s.f.t, s.f.admin, string(s.f.ws), s.id, thread, "evt_created_"+thread, 1, "session.thread_created",
-		`{"type":"session.thread_created","parent_thread_id":`+quoteJSON(s.thread)+`,"source_tool_use_event_id":"evt_spawn_`+thread+`"}`)
+		`{"type":"session.thread_created"}`)
+	sessionfixture.SeedChildLineageForTest(s.f.t, s.f.admin, string(s.f.ws), s.id, thread, "evt_spawn_"+thread)
 	child := *s
 	child.turn = ""
 	child.thread, child.scope = thread, proto.Clone(s.scope).(*bridgev1.RuntimeScope)

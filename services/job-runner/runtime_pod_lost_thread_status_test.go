@@ -44,7 +44,7 @@ func TestPodLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
 				t.Fatal(err)
 			}
 			seedBridgeAPIEvent(t, admin, "default", sessionID, childID, "evt_child_start", 1,
-				"span.model_request_start", `{"type":"span.model_request_start","model_request_id":"`+childReq+`","request_kind":"agent_provider_request"}`)
+				"span.model_request_start", `{"type":"span.model_request_start","request_kind":"agent_provider_request"}`)
 			if _, err := admin.ExecContext(ctx, `UPDATE session_events
 				SET visibility='internal', session_visible=false, model_request_id=$3
 				WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, sessionID, "evt_child_start", childReq); err != nil {

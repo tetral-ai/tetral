@@ -35,7 +35,7 @@ func TestPostgreSQLRuntimePodLossInterruptFenceMatrix(t *testing.T) {
 				requestID := "mreq_pod_loss_interrupt_" + suffix
 				startID := "sevt_start_" + suffix
 				seedBridgeAPIEvent(t, admin, "default", sessionID, targetThreadID, startID, 1, "span.model_request_start",
-					`{"type":"span.model_request_start","model_request_id":"`+requestID+`","request_kind":"agent_provider_request"}`)
+					`{"type":"span.model_request_start","request_kind":"agent_provider_request"}`)
 				sessionfixture.SeedRunningRequestForTest(t, admin, "default", sessionID, targetThreadID, requestID, "agent_provider_request", startID, 1)
 				interruptEventID := "sevt_interrupt_" + suffix
 				seedBridgeAPIEvent(t, admin, "default", sessionID, targetThreadID, interruptEventID, 2, "user.interrupt", `{}`)
@@ -129,7 +129,7 @@ func TestPostgreSQLRuntimePodLossRepairsSiblingWithoutClosingInterruptedThread(t
 		{siblingID, siblingReq, "evt_pod_loss_mixed_sibling_start", siblingTool, "call_pod_loss_mixed_sibling"},
 	} {
 		seedBridgeAPIEvent(t, admin, "default", sessionID, request.threadID, request.startID, 1,
-			"span.model_request_start", `{"type":"span.model_request_start","model_request_id":"`+request.requestID+`","request_kind":"agent_provider_request"}`)
+			"span.model_request_start", `{"type":"span.model_request_start","request_kind":"agent_provider_request"}`)
 		if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
 			SET visibility='internal', session_visible=false, model_request_id=$3
 			WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`,

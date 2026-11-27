@@ -10,7 +10,7 @@ import (
 
 func TestACommittedMessageIsServedAgainWithItsProcessingTime(t *testing.T) {
 	s := newRowsSession(t)
-	reader := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "event_stream", nil)), eventstream.WithPageTokenSecret([]byte("stored-rows-stream-page-secret")))
+	reader := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "event_stream", nil)), eventstream.WithPageTokenSecret([]byte("stored-rows-stream-page-secret!!")))
 	var position int64
 	subscriber := func(eventID string) []eventstream.StreamChange {
 		t.Helper()

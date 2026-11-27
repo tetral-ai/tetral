@@ -298,7 +298,7 @@ func TestPostgreSQLSeparatedOwnersCustodyReplay(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = conn.Close() })
 		client := bridgev1.NewAgentRuntimeBridgeServiceClient(conn)
-		request := &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "rwrite_rpc_lost", ModelRequestId: "mreq_rpc_lost", EventType: "span.model_request_start", PayloadJson: `{"type":"span.model_request_start","model_request_id":"mreq_rpc_lost"}`, ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(0), RequestKind: runtimecontrol.RequestKindAgentProviderRequest}
+		request := &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "rwrite_rpc_lost", ModelRequestId: "mreq_rpc_lost", EventType: "span.model_request_start", PayloadJson: `{"type":"span.model_request_start"}`, ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(0), RequestKind: runtimecontrol.RequestKindAgentProviderRequest}
 		if _, err := client.WriteEvent(f.ctx, request); status.Code(err) != codes.Unavailable {
 			t.Fatalf("committed response loss=%v", err)
 		}
@@ -310,7 +310,7 @@ func TestPostgreSQLSeparatedOwnersCustodyReplay(t *testing.T) {
 			t.Fatalf("identical RPC replay=%v/%v original=%s", replayed, err, committedEvent)
 		}
 		divergent := proto.Clone(request).(*bridgev1.WriteEventRequest)
-		divergent.PayloadJson = `{"type":"span.model_request_start","model_request_id":"mreq_rpc_lost","changed":true}`
+		divergent.PayloadJson = `{"type":"span.model_request_start","changed":true}`
 		if _, err := client.WriteEvent(f.ctx, divergent); status.Code(err) != codes.AlreadyExists {
 			t.Fatalf("divergent replay=%v; want conflict", err)
 		}

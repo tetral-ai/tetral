@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
 )
 
 const (
@@ -211,4 +212,52 @@ func retainFields(fields map[string]json.RawMessage, names ...string) map[string
 		}
 	}
 	return retained
+}
+
+func UnservedStoredKey(eventType string, payload json.RawMessage) (string, error) {
+	fields := map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(payload)) > 0 {
+		if err := json.Unmarshal(payload, &fields); err != nil {
+			return "", fmt.Errorf("session event payload must be an object: %w", err)
+		}
+	}
+	projected, err := projectPublicPayload(eventType, fields)
+	if err != nil {
+		return "", err
+	}
+	renamed := servedNames(eventType)
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if key == "type" {
+			continue
+		}
+		if _, ok := projected[key]; ok {
+			continue
+		}
+		if name, ok := renamed[key]; ok {
+			if _, served := projected[name]; served || !publicOptionalStringPresent(fields[key]) {
+				continue
+			}
+		}
+		return key, nil
+	}
+	return "", nil
+}
+
+func servedNames(eventType string) map[string]string {
+	switch eventType {
+	case eventTypeAgentThreadMessageSent:
+		return map[string]string{"target_thread_id": "to_session_thread_id", "target_task_name": "to_agent_name", "message": "content"}
+	case eventTypeAgentThreadMessageReceived:
+		return map[string]string{"source_thread_id": "from_session_thread_id", "source_task_name": "from_agent_name", "message": "content"}
+	case eventTypeSessionThreadCreated, eventTypeSessionThreadStatusIdle, eventTypeSessionThreadStatusRunning,
+		eventTypeSessionThreadStatusRescheduled, eventTypeSessionThreadStatusTerminated:
+		return map[string]string{"task_name": "agent_name"}
+	default:
+		return nil
+	}
 }

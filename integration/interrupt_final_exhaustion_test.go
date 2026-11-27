@@ -189,7 +189,7 @@ func TestPostgreSQLJobRunnerFinalInterruptExhaustionTerminatesSessionAndFollower
 		t.Fatalf("seed running Runtime status: %v", err)
 	}
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_interrupt_final_exhaustion_request", 2,
-		"span.model_request_start", `{"type":"span.model_request_start","model_request_id":"`+requestID+`"}`)
+		"span.model_request_start", `{"type":"span.model_request_start"}`)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
 		SET model_request_id=$3
 		WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, sessionID, "evt_interrupt_final_exhaustion_request", requestID); err != nil {
@@ -205,7 +205,7 @@ func TestPostgreSQLJobRunnerFinalInterruptExhaustionTerminatesSessionAndFollower
 	}
 	sessionfixture.SeedBridgeAPIDurableToolMessage(t, admin, "default", sessionID, threadID, requestID, toolUseEventID, "call_interrupt_final_exhaustion", "exec_command")
 	seedBridgeAPIEvent(t, admin, "default", sessionID, siblingID, "evt_interrupt_final_exhaustion_sibling_request", 1,
-		"span.model_request_start", `{"type":"span.model_request_start","model_request_id":"`+siblingRequest+`"}`)
+		"span.model_request_start", `{"type":"span.model_request_start"}`)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
 		SET model_request_id=$3
 		WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, sessionID, "evt_interrupt_final_exhaustion_sibling_request", siblingRequest); err != nil {

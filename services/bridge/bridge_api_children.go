@@ -1833,15 +1833,15 @@ func insertOwnedChildThreadTx(
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO session_threads (
 			workspace_id, id, session_id, parent_thread_id, role, visibility, status,
-			agent_type, title, task_name, is_trunk, created_at, last_active_at, updated_at
-		) VALUES ($1,$2,$3,$4,$5,$6,'idle',$7,$8,$9,$10,$11,$11,$11)`,
+			agent_type, title, task_name, source_tool_use_event_id, is_trunk, created_at, last_active_at, updated_at
+		) VALUES ($1,$2,$3,$4,$5,$6,'idle',$7,$8,$9,$10,$11,$12,$12,$12)`,
 		parentScope.GetWorkspaceId(), childThreadID, parentScope.GetSessionId(), parentThreadID,
-		role, visibility, agentType, nullableSQLString(taskName), nullableSQLString(taskName), isTrunk, now,
+		role, visibility, agentType, nullableSQLString(taskName), nullableSQLString(taskName), nullableSQLString(sourceToolUseEventID), isTrunk, now,
 	); err != nil {
 		return createChildThreadResult{}, err
 	}
 	childScope := runtimecontrol.ScopeForThread(parentScope, childThreadID)
-	_, _, err := insertChildThreadCreatedEventTx(ctx, tx, childScope, parentThreadID, role, visibility, agentType, taskName, sourceToolUseEventID, now)
+	_, _, err := insertChildThreadCreatedEventTx(ctx, tx, childScope, taskName, now)
 	if err != nil {
 		return createChildThreadResult{}, err
 	}
@@ -1877,12 +1877,7 @@ func insertChildThreadCreatedEventTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
 	scope *bridgev1.RuntimeScope,
-	parentThreadID string,
-	role string,
-	visibility string,
-	agentType string,
 	taskName string,
-	sourceToolUseEventID string,
 	now time.Time,
 ) (string, int64, error) {
 	threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, scope)
@@ -1891,14 +1886,9 @@ func insertChildThreadCreatedEventTx(
 	}
 	eventVisibility, sessionVisible := threadScope.PublicProjection("session.thread_created")
 	payloadJSON, err := runtimecontrol.MarshalJSON(map[string]any{
-		"type":                     "session.thread_created",
-		"session_thread_id":        scope.GetSessionThreadId(),
-		"parent_thread_id":         parentThreadID,
-		"role":                     role,
-		"visibility":               visibility,
-		"agent_type":               agentType,
-		"task_name":                runtimecontrol.NullableJSONString(nullableSQLString(taskName)),
-		"source_tool_use_event_id": runtimecontrol.NullableJSONString(nullableSQLString(sourceToolUseEventID)),
+		"type":              "session.thread_created",
+		"session_thread_id": scope.GetSessionThreadId(),
+		"task_name":         runtimecontrol.NullableJSONString(nullableSQLString(taskName)),
 	})
 	if err != nil {
 		return "", 0, err

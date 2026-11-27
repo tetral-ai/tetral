@@ -35,7 +35,7 @@ func TestPostgreSQLRuntimeTerminationClosesMainAndSiblingToolRoutesAtomically(t 
 		t.Fatalf("make sibling pending/ask route: %v", err)
 	}
 	seedBridgeAPIEvent(t, fixture.admin, "default", fixture.sessionID, requestChildID, requestStartID, 1,
-		"span.model_request_start", `{"type":"span.model_request_start","model_request_id":"`+requestID+`"}`)
+		"span.model_request_start", `{"type":"span.model_request_start"}`)
 	if _, err := fixture.admin.ExecContext(context.Background(), `UPDATE session_events
 		SET model_request_id=$3
 		WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, fixture.sessionID, requestStartID, requestID); err != nil {

@@ -292,12 +292,12 @@ func TestPostgreSQLWriteEventUsesOneOperationNamespaceWithoutChangingChildLoweri
 	if response, err := store.WriteEvent(context.Background(), crossType); response != nil || status.Code(err) != codes.AlreadyExists {
 		t.Fatalf("cross-type WriteEvent reuse = %#v/%v; want idempotency conflict", response, err)
 	}
-	crossPayload := &bridgev1.WriteEventRequest{
+	unserved := &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: writeID, EventType: "session.status_running",
 		PayloadJson: `{"type":"session.status_running","unexpected":"conflict"}`,
 	}
-	if response, err := store.WriteEvent(context.Background(), crossPayload); response != nil || status.Code(err) != codes.AlreadyExists {
-		t.Fatalf("cross-payload WriteEvent reuse = %#v/%v; want idempotency conflict", response, err)
+	if response, err := store.WriteEvent(context.Background(), unserved); response != nil || status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("WriteEvent with a key its public event does not serve = %#v/%v; want InvalidArgument", response, err)
 	}
 
 	var operationCount, eventCount int

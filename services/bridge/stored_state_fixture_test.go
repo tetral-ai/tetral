@@ -188,7 +188,7 @@ func (f *stateFixture) startKind(requestID, kind string, through int64) string {
 	f.t.Helper()
 	response, err := f.client.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{
 		Scope: f.scope, RuntimeWriteId: f.writeID("start"), ModelRequestId: requestID, EventType: "span.model_request_start",
-		PayloadJson:                   fmt.Sprintf(`{"type":"span.model_request_start","model_request_id":%q}`, requestID),
+		PayloadJson:                   `{"type":"span.model_request_start"}`,
 		ContextThroughMessageSequence: &through, RequestKind: kind,
 	})
 	if err != nil || response.GetCommitted() == nil {

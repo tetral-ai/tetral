@@ -245,7 +245,7 @@ func (f *publicProjectionFixture) start(t *testing.T, thread, kind string) *publ
 	if err := f.db.QueryRow(`SELECT COALESCE(max(sequence),0) FROM session_messages WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3`, scope.WorkspaceId, scope.SessionId, scope.SessionThreadId).Scan(&boundary); err != nil {
 		t.Fatal(err)
 	}
-	response, err := f.bridge.WriteEvent(f.callContext(t), &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: id.New("rwrite_"), ModelRequestId: request.id, EventType: "span.model_request_start", PayloadJson: fmt.Sprintf(`{"type":"span.model_request_start","model_request_id":%q}`, request.id), ContextThroughMessageSequence: &boundary, RequestKind: kind})
+	response, err := f.bridge.WriteEvent(f.callContext(t), &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: id.New("rwrite_"), ModelRequestId: request.id, EventType: "span.model_request_start", PayloadJson: `{"type":"span.model_request_start"}`, ContextThroughMessageSequence: &boundary, RequestKind: kind})
 	if err != nil || response.GetCommitted() == nil {
 		t.Fatalf("actual Bridge Start: %v", err)
 	}

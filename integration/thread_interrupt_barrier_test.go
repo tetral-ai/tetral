@@ -126,7 +126,7 @@ func TestPostgreSQLThreadInterruptBarrierRejectsSuccessorStartAndChildLifecycle(
 	started, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_interrupt_barrier_successor_start",
 		ModelRequestId: "mreq_interrupt_barrier_successor", EventType: "span.model_request_start",
-		PayloadJson:                   `{"type":"span.model_request_start","model_request_id":"mreq_interrupt_barrier_successor"}`,
+		PayloadJson:                   `{"type":"span.model_request_start"}`,
 		ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(0), RequestKind: runtimecontrol.RequestKindAgentProviderRequest,
 	})
 	if err != nil || started.GetStale() == nil {

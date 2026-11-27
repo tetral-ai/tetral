@@ -66,7 +66,12 @@ func newRowsSessionIn(t *testing.T, admin *sql.DB, workloads *storagetest.Worklo
 
 func (s *rowsSession) bind() {
 	s.t.Helper()
-	s.bindingID, s.podUID = id.New("bind_"), id.New("pod_")
+	s.bindOn(id.New("pod_"))
+}
+
+func (s *rowsSession) bindOn(podUID string) {
+	s.t.Helper()
+	s.bindingID, s.podUID = id.New("bind_"), podUID
 	seedBridgeAPIRuntimeBinding(s.t, s.admin, "default", s.sessionID, s.bindingID, s.generation, s.podUID)
 	s.exec(`UPDATE session_runtime_status SET binding_id=$2, binding_generation=$3 WHERE workspace_id='default' AND session_id=$1`, s.sessionID, s.bindingID, s.generation)
 }
@@ -186,7 +191,7 @@ func (s *rowsSession) startKind(threadID, requestID, kind string, through int64)
 	s.t.Helper()
 	response, err := s.bridge.WriteEvent(s.ctx, &bridgev1.WriteEventRequest{
 		Scope: s.scope(threadID), RuntimeWriteId: s.writeID("start"), ModelRequestId: requestID, EventType: "span.model_request_start",
-		PayloadJson:                   fmt.Sprintf(`{"type":"span.model_request_start","model_request_id":%q}`, requestID),
+		PayloadJson:                   `{"type":"span.model_request_start"}`,
 		ContextThroughMessageSequence: &through, RequestKind: kind,
 	})
 	if err != nil || response.GetCommitted() == nil {

@@ -16,7 +16,8 @@ func (f *stateFixture) child(name string) *stateFixture {
 	threadID := f.scope.GetSessionThreadId() + "_" + name
 	sessionfixture.SeedBridgeAPIChildThread(f.t, f.admin, "default", f.scope.GetSessionId(), f.scope.GetSessionThreadId(), threadID)
 	seedBridgeAPIEvent(f.t, f.admin, "default", f.scope.GetSessionId(), threadID, "evt_created_"+threadID, 1, "session.thread_created",
-		`{"type":"session.thread_created","parent_thread_id":"`+f.scope.GetSessionThreadId()+`","source_tool_use_event_id":"evt_spawn_`+threadID+`"}`)
+		`{"type":"session.thread_created"}`)
+	sessionfixture.SeedChildLineageForTest(f.t, f.admin, "default", f.scope.GetSessionId(), threadID, "evt_spawn_"+threadID)
 	child := *f
 	child.scope = proto.Clone(f.scope).(*bridgev1.RuntimeScope)
 	child.scope.SessionThreadId = threadID

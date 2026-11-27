@@ -85,7 +85,7 @@ func TestRuntimeDeliveryExhaustionDoesNotProjectMessageOrAdvanceRequestBoundary(
 	if _, err := apiStore.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_exhaustion_boundary", ModelRequestId: "mreq_exhaustion_boundary",
 		EventType:                     "span.model_request_start",
-		PayloadJson:                   `{"type":"span.model_request_start","model_request_id":"mreq_exhaustion_boundary"}`,
+		PayloadJson:                   `{"type":"span.model_request_start"}`,
 		ContextThroughMessageSequence: &boundary, RequestKind: "agent_provider_request",
 	}); err != nil {
 		t.Fatalf("write Request Start at unchanged boundary: %v", err)

@@ -553,14 +553,9 @@ func (t *postgresqlTransaction) CreatePrimaryThread(ctx context.Context, thread 
 		return &ConflictError{Message: "session primary thread already exists"}
 	}
 	payload := map[string]any{
-		"type":                     "session.thread_created",
-		"session_thread_id":        thread.ID,
-		"parent_thread_id":         nil,
-		"role":                     string(thread.Role),
-		"visibility":               string(thread.Visibility),
-		"agent_type":               thread.AgentType,
-		"task_name":                nil,
-		"source_tool_use_event_id": nil,
+		"type":              "session.thread_created",
+		"session_thread_id": thread.ID,
+		"task_name":         nil,
 	}
 	return t.appendPublicProcessedSessionEvent(ctx, thread.SessionID, thread.ID, "session.thread_created", payload, thread.CreatedAt)
 }
@@ -803,7 +798,6 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 		}
 	}
 	if err := t.appendPublicProcessedSessionEvent(ctx, sessionID, "", "session.updated", map[string]string{
-		"id":   sessionID,
 		"type": "session.updated",
 	}, updatedAt); err != nil {
 		return nil, err
@@ -1221,7 +1215,6 @@ func (t *postgresqlTransaction) enqueueSessionDeleteCleanup(ctx context.Context,
 
 func (t *postgresqlTransaction) appendSessionDeletedEvent(ctx context.Context, sessionID string, timestamp time.Time) error {
 	return t.appendPublicProcessedSessionEvent(ctx, sessionID, "", "session.deleted", map[string]string{
-		"id":   sessionID,
 		"type": "session.deleted",
 	}, timestamp)
 }

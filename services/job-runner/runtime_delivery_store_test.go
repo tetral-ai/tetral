@@ -505,7 +505,8 @@ func TestRuntimeRecoveryChildEndSettlesLeaseAndRecomputesResidency(t *testing.T)
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainThreadID)
 			sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, childThreadID)
 			seedBridgeAPIEvent(t, admin, "default", sessionID, childThreadID, "evt_child_recovery_created_"+suffix, 1, "session.thread_created",
-				`{"type":"session.thread_created","parent_thread_id":"`+mainThreadID+`","source_tool_use_event_id":"evt_child_recovery_spawn_`+suffix+`"}`)
+				`{"type":"session.thread_created"}`)
+			sessionfixture.SeedChildLineageForTest(t, admin, "default", sessionID, childThreadID, "evt_child_recovery_spawn_"+suffix)
 			if testCase.activeSibling {
 				sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, siblingThreadID)
 			} else if _, err := admin.ExecContext(context.Background(), `UPDATE session_threads

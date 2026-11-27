@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -85,6 +86,15 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 	}
 	if toolDeclaration == nil && !json.Valid([]byte(request.GetPayloadJson())) {
 		return nil, status.Error(codes.InvalidArgument, "event payload must be JSON")
+	}
+	if toolDeclaration == nil && slices.Contains(eventwire.PublicEventTypes(), request.GetEventType()) {
+		key, err := eventwire.UnservedStoredKey(request.GetEventType(), json.RawMessage(request.GetPayloadJson()))
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, "event payload must be a JSON object")
+		}
+		if key != "" {
+			return nil, status.Errorf(codes.InvalidArgument, "event payload holds %s, which its public event does not serve", key)
+		}
 	}
 	payloadJSON := request.GetPayloadJson()
 	assistantContextDelta := request.GetAssistantContextDelta()

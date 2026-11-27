@@ -85,7 +85,8 @@ func newDriveSyncChild(t *testing.T) driveSyncChild {
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", f.sessionID, f.mainID, f.childID)
 	seedBridgeAPIEvent(t, admin, "default", f.sessionID, f.childID, "evt_dsync_close_child_created",
 		sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, f.sessionID, f.childID), "session.thread_created",
-		`{"type":"session.thread_created","parent_thread_id":"`+f.mainID+`","source_tool_use_event_id":"sevt_dsync_close_spawn"}`)
+		`{"type":"session.thread_created"}`)
+	sessionfixture.SeedChildLineageForTest(t, admin, "default", f.sessionID, f.childID, "sevt_dsync_close_spawn")
 	seedBridgeAPIRuntimeBinding(t, admin, "default", f.sessionID, f.bindingID, 1, f.podUID)
 	for _, statement := range []string{
 		`INSERT INTO computers (workspace_id,session_id,id,kind,environment_id,working_directory,networking,drive_exclude,association_state,execution_state)
