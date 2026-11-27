@@ -8,6 +8,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
@@ -153,5 +154,95 @@ func TestTheReleaseLeavesAClosedChildIdle(t *testing.T) {
 		if got := s.recoveryJobs(threadID); len(got) != 0 {
 			t.Fatalf("the recovery jobs of %s = %v; want none", threadID, got)
 		}
+	}
+}
+
+func TestTheReleaseKeepsAnAcceptedAnswerOfEitherDecisionForTheNextBinding(t *testing.T) {
+	for _, decision := range []string{"allow", "deny"} {
+		t.Run(decision, func(t *testing.T) {
+			s := newRowsSession(t)
+			_, call := s.waitForApproval(s.mainID, "read the file")
+			answer := s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: call, Result: decision})[0]
+			before := s.inputRows(answer)
+			released := s.release()
+			if len(released.GetThreads()) != 1 || released.GetThreads()[0].GetDisposition() != bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE {
+				t.Fatalf("the release's threads = %v; want the main thread idle", released.GetThreads())
+			}
+			if got := s.recoveryJobs(s.mainID); len(got) != 0 {
+				t.Fatalf("the recovery jobs = %v; want none", got)
+			}
+			if after := s.inputRows(answer); after != before || before != "[queued run=false job=pending]" {
+				t.Fatalf("the answer across the release = %s, then %s; want it queued with its one pending job, unchanged", before, after)
+			}
+			s.startNewPod()
+			plan := s.acceptByTheRuntime(answer)
+			if plan.AttemptedBinding.TargetPodUID != s.nextPod {
+				t.Fatalf("the answer was delivered to %s; want the next pod %s", plan.AttemptedBinding.TargetPodUID, s.nextPod)
+			}
+			runID := s.running(s.mainID, answer)
+			if committed := s.commit(s.mainID, answer); committed.GetCommitted() == nil {
+				t.Fatalf("the run's commit of the answer = %v", committed)
+			}
+			if got := s.inputRows(answer); got != "[committed run=true job=acknowledged]" {
+				t.Fatalf("the answer after its delivery = %s; want committed by the run, with its one job acknowledged", got)
+			}
+			if n := s.count(`SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND input_key=$2`, answer); n != 1 {
+				t.Fatalf("%d entries of the answer; want one", n)
+			}
+			if row := s.callRow(call); row.Status != "resolving" || row.Decision.String != decision || row.Result != "" {
+				t.Fatalf("the call after the answer's commit = %+v; want it resolving with the decision %s and no result", row, decision)
+			}
+			settlement := sessionfixture.BridgeCompletedToolSettlementForTest(call, "the file")
+			if decision == "deny" {
+				settlement = sessionfixture.BridgeErrorToolSettlementForTest(call, "denied")
+			}
+			for _, want := range []string{"committed", "duplicate"} {
+				settled, err := s.bridge.SettleToolResult(s.ctx, sessionfixture.BridgeToolSettlementRequestForTest(s.scope(s.mainID), settlement))
+				if err != nil {
+					t.Fatal(err)
+				}
+				sessionfixture.BridgeRequireToolSettlementOutcomeForTest(t, settled, want)
+			}
+			if row := s.callRow(call); row.Result == "" {
+				t.Fatalf("the call after its result in the run %s = %+v; want its result", runID, row)
+			}
+		})
+	}
+}
+
+func TestTheReleaseIsRefusedWhileACallIsOutOrItsAnswerIsCommitted(t *testing.T) {
+	committedAnswer := func(s *rowsSession) {
+		_, call := s.waitForApproval(s.mainID, "read the file")
+		answer := s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: call, Result: "allow"})[0]
+		s.acceptByTheRuntime(answer)
+		s.running(s.mainID, answer)
+		if committed := s.commit(s.mainID, answer); committed.GetCommitted() == nil {
+			s.t.Fatalf("the run's commit of the answer = %v", committed)
+		}
+	}
+	callOut := func(s *rowsSession) {
+		s.openRun(s.mainID, "read the file")
+		requestID := id.New("mreq_")
+		s.start(s.mainID, requestID, 1)
+		s.call(s.mainID, requestID, id.New("call_"), "Read", `{"file_path":"a.txt"}`, "allow")
+		if response := s.end(s.mainID, &bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "tool_calls"}); response.GetCommitted() == nil {
+			s.t.Fatalf("the end of the request = %v", response)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		setup func(*rowsSession)
+	}{
+		{"a run committed the allowed answer", committedAnswer},
+		{"a call is out", callOut},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newRowsSession(t)
+			c.setup(s)
+			released, err := s.tryRelease()
+			if err == nil || !strings.Contains(err.Error(), "unresolved checkpoint custody") {
+				t.Fatalf("the release = %v, %v; want the refusal for unresolved checkpoint custody", released, err)
+			}
+		})
 	}
 }

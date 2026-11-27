@@ -218,6 +218,15 @@ func (s *rowsSession) unbind() {
 
 func (s *rowsSession) release() *bridgev1.ReleaseRuntimeBindingResponse {
 	s.t.Helper()
+	released, err := s.tryRelease()
+	if err != nil || released.GetHandoffId() == "" {
+		s.t.Fatalf("the Runtime releases its binding: %v, %v", released, err)
+	}
+	return released
+}
+
+func (s *rowsSession) tryRelease() (*bridgev1.ReleaseRuntimeBindingResponse, error) {
+	s.t.Helper()
 	if s.bindingID == "" {
 		s.observeBinding()
 	}
@@ -231,11 +240,10 @@ func (s *rowsSession) release() *bridgev1.ReleaseRuntimeBindingResponse {
 		s.t.Fatalf("the Runtime process reports draining: %v", err)
 	}
 	released, err := s.bridge.ReleaseRuntimeBinding(ctx, &bridgev1.ReleaseRuntimeBindingRequest{WorkspaceId: "default", SessionId: s.sessionID, BindingId: s.bindingID, BindingGeneration: s.generation, RuntimeProcessId: processID, OperationId: id.New("release_")})
-	if err != nil || released.GetHandoffId() == "" {
-		s.t.Fatalf("the Runtime releases its binding: %v, %v", released, err)
+	if err == nil {
+		s.bindingID = ""
 	}
-	s.bindingID = ""
-	return released
+	return released, err
 }
 
 func (s *rowsSession) exec(query string, args ...any) {
