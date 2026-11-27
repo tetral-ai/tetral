@@ -16,10 +16,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-const (
-	MailFetchMaxEnvelopes = 4
-)
-
 func appendSubagentMailEnvelopeTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,

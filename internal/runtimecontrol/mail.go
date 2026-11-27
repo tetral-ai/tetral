@@ -206,16 +206,6 @@ type admittedAgentMailDelivery struct {
 	ReceivedSequence int64
 }
 
-func AgentMailMessageFromEventPayload(payloadJSON string) (json.RawMessage, error) {
-	var payload struct {
-		Message json.RawMessage `json:"message"`
-	}
-	if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil || len(payload.Message) == 0 {
-		return nil, status.Error(codes.FailedPrecondition, "agent mail envelope is malformed")
-	}
-	return payload.Message, nil
-}
-
 func PublicAgentMailMessageJSON(content string) (string, error) {
 	return MarshalJSON(map[string]any{
 		"content": []map[string]string{{"type": "text", "text": content}},

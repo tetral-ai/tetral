@@ -101,9 +101,7 @@ the envelope identity into the mailbox row's `mail_delivery_id`,
 from the child's `session_threads` row (`parent_thread_id`,
 `source_tool_use_event_id`). Envelope lookup, received-event lookup and
 agent-mail finalization filter on those columns and never cast a mail payload
-to JSONB, because mail text may hold U+0000;
-`AgentMailMessageFromEventPayload` decodes a stored message in Go for readers
-that need it.
+to JSONB, because mail text may hold U+0000.
 
 Assistant context of a model request is a parts-mode message: a small header
 in `session_messages` and immutable `session_message_parts` rows.
