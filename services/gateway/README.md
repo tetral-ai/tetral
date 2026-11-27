@@ -29,27 +29,15 @@ one durable write is sanctioned — provider OAuth rotation write-back through t
 credential update path. It never chooses or replaces a model; it uses exactly the
 `ModelRef` the runtime supplied.
 
-The ten catalog models (`packages/provider-gateway/src/providers/catalog.ts`),
-in the lineup's order, are the table below. Any other model — including other
-models of the same providers and every model that left the lineup — fails
-closed with `provider-error(code = provider_unavailable, retryable = false)`
-before any provider request. The API holds the same IDs in the same order
+The ten catalog models, their provider model IDs, hosting, limits and default
+efforts are the entries of `packages/provider-gateway/src/providers/catalog.ts`,
+in the lineup's order. Any other model — including other models of the same
+providers and every model that left the lineup — fails closed with
+`provider-error(code = provider_unavailable, retryable = false)` before any
+provider request. The API holds the same IDs in the same order
 (`agent.SupportedModelIDs()`) and the same hosted providers
 (`agent.PlatformHostedProviders()`), and serves the same limits on
 `/v1/models`.
-
-| Model | Provider model ID | Platform-hosted | Context / output tokens | Images per request | PDF pages | Default effort |
-| --- | --- | --- | --- | --- | --- | --- |
-| `openai/gpt-6.2-astra` | `gpt-6.2-astra` | yes | 1,050,000 / 128,000 | 1,500 | 100 | `medium` |
-| `openai/gpt-6.2-sol` | `gpt-6.2-sol` | yes | 1,050,000 / 128,000 | 1,500 | 100 | `medium` |
-| `openai/gpt-6-luna` | `gpt-6-luna` | yes | 1,050,000 / 128,000 | 1,500 | 100 | `medium` |
-| `anthropic/claude-opus-5-5` | `claude-opus-5-5` | yes | 1,000,000 / 128,000 | 600; at most 2,000 px a side above 20 | 600 | `medium` |
-| `anthropic/claude-fable-5-2` | `claude-fable-5-2` | yes | 1,000,000 / 128,000 | 600; at most 2,000 px a side above 20 | 600 | `high` |
-| `anthropic/claude-sonnet-5-5` | `claude-sonnet-5-5` | yes | 1,000,000 / 128,000 | 600; at most 2,000 px a side above 20 | 600 | `high` |
-| `anthropic/claude-haiku-5-5` | `claude-haiku-5-5` | yes | 1,000,000 / 128,000 | 600; at most 2,000 px a side above 20 | 600 | `medium` |
-| `deepseek/deepseek-flash` | `deepseek-flash` | yes | 1,000,000 / 384,000 | 600; at most 4,096 px a side above 14 | 0 | `high` |
-| `moonshotai/kimi-k3.1-pro` | `k3.1-pro` | no | 1,048,576 / 131,072 | 100 | 0 | none |
-| `zai/glm-5.3` | `glm-5.3` | no | 1,000,000 / 128,000 | 0 | 0 | `max` |
 
 Where each value was read, on 2026-11-26, from the provider's own
 documentation:

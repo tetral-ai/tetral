@@ -402,7 +402,7 @@ type retains only its wire-owned fields, so `span.model_request_end` keeps
   `TestMarshalPublicEventRedactsInternalModelRequestEndFields`,
   `TestMarshalPublicEventOmitsPrimaryThreadAgentNameAliases`.
 
-### Attachment rendering (`internal/eventwire.RenderAttachments`)
+### Attachment rendering
 
 A stored `user.message`, `agent.tool_result`, `agent.mcp_tool_result` or
 `user.custom_tool_result` holds each image or document as a reference,
