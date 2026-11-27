@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
@@ -51,7 +53,7 @@ func TestABatchTravelsFromItsMailboxRowsInTheOrderOfTheMailbox(t *testing.T) {
 	for _, position := range []string{"before the batch", "after the last message"} {
 		t.Run("the interrupt's event "+position, func(t *testing.T) {
 			s := newRowsSession(t)
-			s.openRun(s.mainID, "hello")
+			mainRun, _ := s.openRun(s.mainID, "hello")
 			child := s.child()
 			childRun, _ := s.openRun(child, "")
 			childCall := s.waitInRun(child, childRun)
@@ -115,8 +117,6 @@ func TestABatchTravelsFromItsMailboxRowsInTheOrderOfTheMailbox(t *testing.T) {
 			s.overwriteEvents(interrupt, fmt.Sprintf(`{"type":"user.interrupt","session_thread_id":%q}`, child))
 			last := s.message("the last message")
 			s.overwriteEvents(last, overwrittenMessage)
-			s.exec(`UPDATE session_runtime_inbox SET status='accepted', binding_id=$3, binding_generation=$4, target_pod_uid=$5
-				WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`, s.sessionID, last, s.bindingID, s.generation, s.podUID)
 			moved := `(SELECT MIN(sequence) - 1 FROM session_events WHERE workspace_id='default' AND session_id=$1)`
 			movedPosition := `(SELECT MIN(insert_stream_position) - 1 FROM session_events WHERE workspace_id='default' AND session_id=$1)`
 			if position == "after the last message" {
@@ -151,14 +151,36 @@ func TestABatchTravelsFromItsMailboxRowsInTheOrderOfTheMailbox(t *testing.T) {
 				}
 			}
 
-			s.commitInterrupt(s.mainID, interrupt)
-			for inputID, want := range map[string]string{batch[0]: "committed", single: "cancelled", last: "accepted", interrupt: "committed", denial: "committed"} {
+			lease := s.deliverInterrupt(interrupt)
+			s.commitDeliveredInterrupt(s.mainID, interrupt, lease)
+			for inputID, want := range map[string]string{batch[0]: "committed", single: "cancelled", last: "queued", interrupt: "committed", denial: "committed"} {
 				if got := s.mailbox(inputID); got != want {
 					t.Fatalf("the row of %s = %s; want %s", inputID, got, want)
 				}
 			}
 			if got := s.userEntries(s.mainID); fmt.Sprint(got) != fmt.Sprint(afterFirst) {
 				t.Fatalf("the main thread's user entries after the interrupt = %v; want %v", got, afterFirst)
+			}
+
+			s.ack(lease)
+			lastPlan := s.acceptByTheRuntime(last)
+			if got := lastPlan.AcceptInput.GetMessagesJson(); !strings.Contains(got, "the last message") || strings.Contains(got, "overwritten") {
+				t.Fatalf("the delivered last message = %s", got)
+			}
+			if response := s.idle(s.mainID, mainRun, "end_turn"); response.GetCommitted() == nil {
+				t.Fatalf("the interrupted run's idle = %v", response)
+			}
+			s.running(s.mainID, last)
+			first := s.commit(s.mainID, last)
+			if first.GetCommitted() == nil {
+				t.Fatalf("the last message's commit = %v", first)
+			}
+			if repeated := s.commit(s.mainID, last); !proto.Equal(repeated, first) {
+				t.Fatalf("the last message's repeated commit = %v; want the stored answer %v", repeated, first)
+			}
+			entries := s.userEntries(s.mainID)
+			if len(entries) != len(afterFirst)+1 || entries[len(entries)-1] != last+`:0 user {"text":"the last message","type":"text"}` {
+				t.Fatalf("the main thread's user entries after the last message = %v; want %v and the last message once", entries, afterFirst)
 			}
 		})
 	}
