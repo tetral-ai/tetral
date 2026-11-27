@@ -373,8 +373,8 @@ func AdmitAgentMailDeliveryTx(
 		return admittedAgentMailDelivery{}, err
 	}
 	switch inboxStatus {
-	case "queued", "delivering", "accepted", "committed":
-	case "dead_lettered", "cancelled":
+	case "queued", "delivering", "accepted":
+	case "committed", "dead_lettered", "cancelled":
 		return admittedAgentMailDelivery{}, status.Error(codes.FailedPrecondition, "agent mail delivery is terminal")
 	default:
 		return admittedAgentMailDelivery{}, PreparationError{Kind: "runtime_inbox_status_invalid", Message: "agent mail Inbox status is invalid", Retryable: false}
@@ -494,7 +494,7 @@ func claimAgentMailInboxDeliveryTx(
 	}
 	result, err := tx.Exec(ctx, `UPDATE session_runtime_inbox
 		SET event_ids_json=$5,sequence_from=$6,sequence_to=$6,
-		    status=CASE WHEN status='committed' THEN 'committed' ELSE 'delivering' END,
+		    status='delivering',
 		    binding_id=$7,binding_generation=$8,target_pod_uid=$9,updated_at=$10
 		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND runtime_input_id=$4
 		  AND input_kind='agent_mail'
@@ -505,7 +505,6 @@ func claimAgentMailInboxDeliveryTx(
 		    ))
 		    OR (status='delivering' AND event_ids_json=$5 AND sequence_from=$6 AND sequence_to=$6
 		        AND binding_id=$7 AND binding_generation=$8 AND target_pod_uid=$9)
-		    OR (status='committed' AND event_ids_json=$5 AND sequence_from=$6 AND sequence_to=$6)
 		  )`,
 		job.WorkspaceID, job.SessionID, job.SessionThreadID, job.RuntimeInputID,
 		string(eventIDsJSON), job.SequenceFrom, binding.BindingID, binding.BindingGeneration,

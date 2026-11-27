@@ -1354,11 +1354,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) MarkRuntimeInputAccepted(ctx context.Co
 		}
 		result, err := tx.Exec(ctx,
 			`UPDATE session_runtime_inbox
-			    SET status = CASE
-						WHEN input_kind='agent_mail' AND $8='agent_mail' THEN 'accepted'
-						WHEN status <> 'committed' THEN 'accepted'
-			            ELSE status
-			        END,
+			    SET status = CASE WHEN status <> 'committed' THEN 'accepted' ELSE status END,
 			        updated_at = $4
 			  WHERE workspace_id = $1
 			    AND session_id = $2
@@ -1374,7 +1370,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) MarkRuntimeInputAccepted(ctx context.Co
 			attempt.BindingID,
 			attempt.Generation,
 			attempt.TargetPodUID,
-			job.InputKind,
 		)
 		if err != nil {
 			return err
@@ -2339,7 +2334,7 @@ func replayAgentMailDeliveryFinalizationTx(ctx context.Context, tx *dbconnect.Tx
 		}
 		return RuntimeDeliveryResult{}, false, nil
 	case "committed":
-		return RuntimeDeliveryResult{}, false, nil
+		return RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate}, true, nil
 	case "queued", "delivering":
 		return RuntimeDeliveryResult{}, false, nil
 	default:
@@ -3205,6 +3200,9 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareAgentMailCommandTx(
 		return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "runtime_inbox_custody_missing", Message: "agent mail has no producer custody", Retryable: false}
 	} else if err != nil {
 		return RuntimeCommandPlan{}, err
+	}
+	if inboxStatus == "committed" {
+		return RuntimeCommandPlan{StaleAccepted: true}, nil
 	}
 	binding, err := s.resolveRuntimeTarget(ctx, tx, job)
 	if err != nil {
