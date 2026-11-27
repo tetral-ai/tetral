@@ -410,11 +410,11 @@ const (
 				AND binding_id IS NULL AND binding_generation IS NULL AND target_pod_uid IS NULL)
 			OR (status = 'parked' AND input_kind = 'task_notification'
 				AND binding_id IS NULL AND binding_generation IS NULL AND target_pod_uid IS NULL)
-			OR (status IN ('delivering', 'accepted', 'parked', 'committed')
+			OR (status IN ('delivering', 'accepted', 'parked')
 				AND binding_id IS NOT NULL AND binding_id <> ''
 				AND binding_generation IS NOT NULL AND binding_generation > 0
 				AND target_pod_uid IS NOT NULL AND target_pod_uid <> '')
-			OR (status IN ('cancelled', 'dead_lettered') AND (
+			OR (status IN ('committed', 'cancelled', 'dead_lettered') AND (
 				(binding_id IS NULL AND binding_generation IS NULL AND target_pod_uid IS NULL)
 				OR (binding_id IS NOT NULL AND binding_id <> ''
 					AND binding_generation IS NOT NULL AND binding_generation > 0
