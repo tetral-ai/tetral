@@ -178,7 +178,7 @@ func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, ses
 		}
 		disposition := bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE
 		terminal := fact.status == "failed" || fact.status == "terminated" || fact.status == "closed_for_runtime"
-		if !terminal && (turnID != nil || pendingTool || fact.status == "running" || fact.status == "rescheduling" || fact.status == "requires_action") {
+		if !terminal && (turnID != nil || pendingTool || fact.status == "running" || fact.status == "rescheduling") {
 			disposition = bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER
 		}
 		result = append(result, &bridgev1.RuntimeHandoffThread{SessionThreadId: fact.id, Disposition: disposition})
