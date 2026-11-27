@@ -1,0 +1,23 @@
+# internal/childcontrol
+
+The no-new-work fence that public input admission and Bridge's runtime writers
+share for a child Thread that an interrupt or a close addresses. It keeps no
+state of its own; it reads the Thread rows, the mailbox rows and the call rows
+that already exist.
+
+## The fence (`fence.go`)
+
+The caller holds the Session mutation lock, so no admission races the read.
+
+| Function | A Thread is fenced when |
+| --- | --- |
+| `ThreadOrAncestorClosingTx` | the Thread or an ancestor has an interrupt or close still in progress |
+| `ThreadOrAncestorClosingOrClosedTx` | as above, or the Thread or an ancestor is `closed_for_runtime`; a producer whose result must wait in parked custody after a child closed uses it, while reactivation uses the first so it can reopen the closed subtree |
+
+A failed or terminated Thread is never fenced. Each pending interrupt or close
+of the Thread or an ancestor is one candidate: its target Thread, its action,
+the Tool Use that asked for it and its mailbox row. A candidate fences while its
+mailbox row is `queued`, `delivering`, `accepted` or `parked`. Once the row is
+`committed`, it stops fencing when the asking call's `session_tool_calls` row
+has its `result_event_id`, or, for a close, when the target Thread is
+`closed_for_runtime`. A cancelled or dead-lettered row never fences.

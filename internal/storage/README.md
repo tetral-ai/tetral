@@ -1,8 +1,67 @@
 # internal/storage
 
-What the version-one DDL (`postgresql_schema.go` and its sibling schema files)
-cannot state: what the columns mean, and the rules that the isolation,
-transaction and lock helpers enforce.
+The Engine control plane's PostgreSQL durable schema: the version-one DDL
+(`postgresql_schema.go` and its sibling schema files), schema initialization
+and verification, connection opening, and the Workspace-scoped transaction and
+advisory-lock helpers that other packages build their stores on. This file
+states what the DDL cannot: what the columns mean, who writes and reads each
+row family, and the rules the isolation, transaction and lock helpers enforce.
+
+Durable rows are the source of truth. Runtime Pod hot state is residency and
+execution state only; Bridge loads it again from the rows, so losing it loses no
+committed fact.
+
+## Schema files
+
+| File | Holds |
+| --- | --- |
+| `postgresql_schema.go` | the version-one table, index, policy and trigger DDL |
+| `postgresql_runtime_schema.go` | runtime process, liveness and handoff tables; the lock-only functions |
+| `postgresql_runner_discovery_schema.go` | Job Runner cross-Workspace binding-discovery policies and functions |
+| `postgresql_auth_schema.go` | Auth policy and token tables; lookup, lock and prune functions; key and grant triggers |
+| `postgresql_instance_schema.go` | instance, credential, idempotency, connection, replay, protocol-error, instruction and MCP tool list tables; the connection key lookup and instruction pressure functions |
+| `postgresql_computer_schema.go` | computer, request, binding, lost-change, git ticket and computer idempotency tables; the machine message and drive sync report tables; the request pressure function and the `request_pressure` and `git_ticket_lookup` policies |
+| `postgresql_drive_schema.go` | drive, file, version, change, content, blob cleanup, usage, upload budget, Session drive binding and binding drive set tables |
+| `postgresql_cleanup_schema.go` | the Cleanup scheduling cursor and due index; the due-Session, drive page and due-blob Workspace discovery policies and functions |
+| `postgresql_retention_schema.go` | feed retention metadata, age and head indexes, owner-checked retention policies and functions |
+| `postgresql_migrator.go` | version checksums, baseline steps, `MigrateSchema` and `VerifySchema` |
+| `postgresql_migration_logging.go` | safe transaction diagnostics |
+| `postgresql_database.go` | `OpenPostgreSQLDatabase` and `OpenPostgreSQLDatabaseFromEnv` |
+
+Besides tables, indexes and row-level security, the baseline holds the
+`sessions` agent-version trigger, the Auth key-lineage, key usage-generation and
+terminal-grant triggers, and `SECURITY DEFINER` functions with a fixed
+`search_path` owned by the migration role: the lock-only runtime process
+functions, the Job Runner binding-discovery functions, the Auth credential
+lookup, authority lock and token prune functions, the Auth connection key
+lookup, the Computer Hub instruction and request pressure functions, the
+Cleanup discovery functions, and the Cleanup receipt, change and Queue Job
+Runner terminal retention functions. It also inserts the Cleanup scheduling
+cursor's one row. It runs on self-managed PostgreSQL and on managed providers;
+the complete preparation command (`cmd/tetral-db-prepare`) also needs a
+PostgreSQL superuser for its role installer.
+
+## Schema readiness (`postgresql_migrator.go`)
+
+There is one version, the version-one baseline, and no upgrade path.
+`MigrateSchema` initializes an empty namespace, committing the whole baseline
+with its history entry in one transaction, or verifies the exact current
+identity and applies no DDL; it rejects every other state. Only
+`cmd/tetral-db-prepare` calls it. Serving processes call `VerifySchema` and
+repair nothing. Every migrator holds `PostgreSQLSchemaAdvisoryLockID` while it
+inspects and applies history, so one connection migrates at a time.
+
+| State | Meaning | `MigrateSchema` | `VerifySchema` |
+| --- | --- | --- | --- |
+| absent | no history table and no namespace objects | initializes to current | `SchemaErrorMissing` |
+| current | history equals the version-one baseline | verifies only | accepts |
+| occupied, no history | namespace objects without a history table | `SchemaErrorUnexpectedState` | `SchemaErrorMissing` |
+| behind | history is a proper prefix of the registry | `SchemaErrorBehind` | `SchemaErrorBehind` |
+| ahead, gap or duplicate | history newer, not contiguous or repeated | rejected | rejected |
+| checksum drift | an applied checksum differs from its pinned identity | `SchemaErrorChecksumDrift` | `SchemaErrorChecksumDrift` |
+| RLS drift | isolation policies differ from the contract | `SchemaErrorRLSDrift` | `SchemaErrorRLSDrift` |
+
+The pinned identity is in `internal/schemaidentity`; a DDL change changes it.
 
 ## Workspace isolation
 
@@ -50,6 +109,62 @@ Inbox, Thread or operation row, and locks Queue rows before Inbox rows.
 SQL or connection details; it keeps the driver's error unexported for the
 migration failure record.
 
+## Row-family ownership (`database/roles.json`)
+
+The DDL defines columns and constraints, not which service writes or reads a
+row. The grants in `database/roles.json` are the enforced upper bound; a grant
+may exist only for a row lock or a Session-delete cascade.
+
+| Row family | Writers | Readers |
+| --- | --- | --- |
+| `sessions` | api Session admission (row and pinned config); Bridge writes the `usage_json` projection | Bridge LoadContext, Gateway provider lookup, Event Stream |
+| `session_threads` | Bridge and Job Runner through `internal/runtimecontrol` (status, run, retry and stop-reason columns); Bridge child creation; api creation and archive admission | Runtime LoadContext, Event Stream, public Threads API, `internal/childcontrol` |
+| `session_events` | api public input admission; Bridge and Job Runner runtime events; computer-hub preparation errors and close diagnostics | api list reads, Event Stream, Bridge reconcile, Runtime repair |
+| `session_event_stream_changes` | `internal/sessioneventwrite` in the event writer's transaction: revision 1 with each event insert, and the processed revision (Bridge commit, Job Runner delivery); Cleanup deletes rows older than 24 h through its retention function | Event Stream cursor and SSE; Cleanup retention |
+| `session_event_feed_retention` | Cleanup change retention, in the deleting transaction, through its function only | Event Stream feed head, gap check and shared idle signal |
+| `session_event_idempotency_keys` | api event admission with a supplied key; Cleanup deletes receipts older than 24 h through its function | api replay and conflict lookup |
+| `session_messages` | Runtime declarations stored by Bridge; Assistant header counters advanced by Bridge and Job Runner appends | Bridge LoadContext and prefix readers, Runtime cold repair |
+| `session_message_parts` | the `internal/runtimecontrol` append primitive (Bridge declaration and settlement, Job Runner settlement and Pod-loss repair); insert-only | Bridge LoadContext and prefix readers; Pod-loss repair reads identities only |
+| `session_model_requests` | Bridge request start and end; Job Runner closeout, both through `internal/runtimecontrol` | Bridge LoadContext and child forks, Event Stream final messages, api Session usage |
+| `session_tool_calls` | Bridge declaration, settlement and interrupt; Job Runner settlement through `internal/runtimecontrol`; api approval decision (`pending` to `resolving`) | Bridge LoadContext, api approval lookup, `internal/childcontrol` |
+| `session_bridge_operations` | Bridge and Job Runner, one receipt per operation and idempotency key | Bridge replay of the same operation |
+| `session_runtime_status` | status: `runtimecontrol.RefreshSessionStatusTx` (Bridge, Job Runner), Session creation, Session termination; binding and cleanup columns: Bridge, Job Runner (delivery, Pod-loss repair, Session cleanup), the Cleanup scheduler | Cleanup scheduler, Job Runner, repair, api idle check |
+| `cleanup_schedule_cursor` | Cleanup scheduler (generation acquisition, fenced cycle start, checkpoint, reset); initialization inserts the row | Cleanup scheduler |
+| `session_runtime_bindings` | Job Runner (placement, delivery, Pod-loss repair, Session cleanup); Bridge and Job Runner termination closeout and Bridge handoff release through `internal/runtimecontrol` | Job Runner delivery, reconcile and repair; Bridge receipt fences |
+| `runtime_process_pods`, `runtime_processes` | Bridge process registration, report and promotion | Bridge receipt fences; Job Runner placement and delivery fences |
+| `runtime_process_liveness` | Bridge registration (a `NULL` row) and every successful report | Job Runner final loss classification, through its lock-only function |
+| `session_runtime_handoffs`, `session_runtime_handoff_threads` | Bridge handoff release | Bridge replay; Bridge and Job Runner recovery source checks |
+| `session_runtime_inbox` | api input admission; Bridge settlement; Job Runner delivery and repair; task notifications | Bridge lifecycle, Pod-loss custody |
+| `session_resources`, `session_github_repository_resources` | api Session admission and token rotation | git-proxy allowlist, public Resources API |
+| `session_background_tasks` | computer-hub (a machine call's running and terminal reports); Bridge conversation commit | Runtime task notifications, Cleanup |
+| `session_runtime_tool_results` | Bridge accept and consume; computer-hub reports through `internal/runtimecontrol` | Runtime result wait, Bridge replay, MCP life cycle |
+| `session_transient_attachments` | Bridge stage, activate, consume and collection | Gateway `ResolveTransientAttachment`, Bridge LoadContext |
+| `session_attachments` | `internal/imagestore` `Store` in its callers' transactions; Bridge collection past the lifetime (`CollectExpired`); Job Runner Session deletion (`DeleteSession`) | Bridge `ResolveAttachment` through `imagestore.Resolve` |
+| `session_attachment_uploads` | `internal/imagestore` `Upload` and `Store`; Bridge collection past `check_after` | Bridge collection, Job Runner Session deletion |
+| `session_provider_auth` | api upserts (rotation soft-deletes siblings); Vault hard-deletes on credential delete | Gateway provider credential resolution |
+| `queue_jobs` | owning services admit in their transaction; the Queue Service transitions; Queue maintenance deletes old terminal Job Runner rows through its retention function | Job Runner, Cleanup scheduler |
+| `queue_partition_counters` | Queue admission and bounded Queue maintenance | Queue admission and maintenance |
+| `platform_provider_keys` | the operator ops CLI | Gateway platform key pool (read-only, cached) |
+| `auth_federation_rules`, `auth_identities`, `auth_workspace_grants` | `tetral-auth-policy` over the administrative connection (import, removal, grant revocation) | Auth exchange rule and identity reads; grant lookup and authority lock functions |
+| `auth_access_tokens` | Auth exchange issuance; pruning through the prune function; `tetral-auth-policy` revocation | Auth admission (lookup function), derived-key issuance |
+| `instances`, `instance_credentials`, `instance_idempotency_records` | computer-hub through `internal/instance` | computer-hub; Auth admission (connection key lookup function) |
+| `instance_connections`, `connection_upstream_messages`, `connection_protocol_errors`, `connection_instructions` | computer-hub through `internal/instance` and `internal/hubflow`; api and Bridge update the issue sequence and insert preparations and tool instructions | computer-hub (the instruction pressure function across Workspaces) |
+| `instance_mcp_tool_lists` | computer-hub through `internal/instance` (`ReportMCPToolList`; `Deregister` deletes the instance's rows) | Bridge (the local tools of a Session's computers); computer-hub |
+| `computers`, `computer_idempotency_records` | api through `internal/computer` (creation, add; idempotency is api only); computer-hub transitions execution and binding state and last error | api Session and computer reads, instance `computer_count`; computer-hub |
+| `session_machine_messages` | api through `internal/computer` (`WriteMachineMessageTx`); insert-only | Job Runner delivery of `machine_message` inputs |
+| `computer_requests` | computer-hub through `internal/computer` and `internal/hubflow` (claims, fulfilment, release, fail); Bridge creates one at tool call admission | computer-hub request routes (the request pressure function) |
+| `computer_bindings` | api, Bridge and computer-hub through `internal/computer` | computer-hub reports, instance `binding_count` |
+| `session_tool_dispatches` | Bridge (admission, controls, turn-end cancel) and computer-hub (fulfilment, reports) through `internal/runtimecontrol` | Bridge and computer-hub through `internal/runtimecontrol` |
+| `session_tool_reports` | computer-hub through `internal/runtimecontrol` (`StoreToolReportTx`); insert-only, under the CLI's `message_id` | computer-hub (a Session's first `sandbox_unavailable` rejection on a connection) |
+| `session_drive_sync_reports` | computer-hub through `internal/runtimecontrol` (`StoreDriveSyncReportTx`); insert-only, under the CLI's `message_id` | Job Runner delivery of `drive_sync` inputs |
+| `computer_git_tickets` | computer-hub through `internal/gitticket` (one live ticket per computer) | git-proxy per-request validation (the `git_ticket_lookup` policy) |
+| `computer_lost_changes` | computer-hub through `internal/computer` (`RecordLostChanges`); insert-only | computer-hub |
+| `session_drive_bindings` | api through `internal/session`; a deleted drive's row takes its deleted Sessions' bindings with it (`ON DELETE CASCADE`) | api Session reads and drive deletion; api, computer-hub and Bridge preparations |
+| `drive_binding_sets` | api, computer-hub and Bridge through `internal/drive` (`RecordBindingDrives`, `ApplyBindingDrivesReport`) | api, computer-hub and Bridge (a preparation's drives, drive transfer access) |
+
+A change to a table's DDL, its writers or readers, or its grant changes this
+table and `database/roles.json` together.
+
 ## Tables
 
 ### sessions
@@ -72,22 +187,33 @@ The runnable conversation lane. Bridge writes every status:
 
 | Stored status | Written by | Public status or event |
 | --- | --- | --- |
-| `running` | child Thread status write | `running` / `thread_status_running` |
-| `idle` | child idle or finalization | `idle` / `thread_status_idle` |
-| `requires_action` | pending external wait | `idle` with the requires-action stop reason |
+| `running` | Thread status write | `running` / `thread_status_running` |
+| `idle` | idle or finalization | `idle` / `thread_status_idle` |
 | `closed_for_runtime` | `CloseChildControl` (`close_agent`) | `idle`; `resume_agent` resumes it |
-| `rescheduling` | child retry settlement | `rescheduling` / `thread_status_rescheduled` |
+| `rescheduling` | retry settlement | `rescheduling` / `thread_status_rescheduled` |
 | `terminated` | terminal closeout for a cause other than the Thread's own failure | `terminated` / `thread_status_terminated` |
 | `failed` | terminal closeout for the Thread's own unrecoverable failure | `terminated` / `thread_status_terminated` |
 
 A closeout writes exactly one of `failed` and `terminated`; the public SDK has no
-failed Thread. `archived_at` is the public archive lifecycle: `close_agent`
+failed Thread. `archived_at` is the public archive life cycle: `close_agent`
 never sets it and never emits `thread_status_terminated`. Public APIs never
 return `visibility = 'internal'` rows (such as `approval_reviewer` Threads) and
-never expose `main_thread_id` or `role = 'main'`.
+never expose `role = 'main'`.
+
+The Thread's turn state is in its row, never derived from events:
+
+| Columns | Meaning |
+| --- | --- |
+| `run_id`, `run_interrupted` | the open run and whether an interrupt reached it; a terminal Thread has no run |
+| `turn_error`, `turn_error_stop_reason` | the last request's error and the stop reason it ends the turn with (`retries_exhausted` or `end_turn`) |
+| `provider_attempts`, `compaction_attempts`, `retry_at` | the retry counters; `retry_at` is set only while `rescheduling` |
+| `stop_reason`, `stop_reason_event_ids` | the last idle's stop reason; `requires_action` names the Tool Use events it waits on |
+| `parent_thread_id`, `task_name`, `source_tool_use_event_id` | a child's lineage: its parent, its task name and the Tool Use that spawned it |
 
 ### session_events
 
+- `payload_json` holds only keys its served event carries; Bridge refuses an
+  event whose payload holds another key.
 - `processed_at` is set when Runtime has processed the input, by Bridge's
   delivery and commit path, never at admission; `idx_session_events_pending_client`
   indexes the admitted inputs not yet processed.
@@ -101,18 +227,11 @@ never expose `main_thread_id` or `role = 'main'`.
   Tool Use or MCP Tool Use carries its model call ID; a Tool Result or MCP Tool
   Result carries the event ID of the Tool Use it answers; only the synthetic
   invalid-tool repair result carries a call ID without a Tool Use.
-  `idx_session_events_model_tool_call_unique` is the only Thread-scoped call ID
-  check, and `idx_session_events_tool_result_unique` admits one result of either
-  kind per Tool Use.
-- The four `agent_mail_*` columns are the envelope identity of
-  `agent.thread_message_sent` and `agent.thread_message_received` rows; a
-  received row's target is its own Thread.
 - A PostgreSQL JSON field read fails on every key of a document that contains an
   escaped U+0000, and mail and tool payloads carry model text verbatim. So
-  `session_events_tool_relation_shape` and `session_events_agent_mail_shape`
-  check scalar columns only, no index or reader casts a mail payload to JSON,
-  and only Tool Use rows must stay storable as JSONB, because readers cast their
-  payload and projection.
+  `session_events_tool_relation_shape` checks scalar columns only, no index or
+  reader casts a mail payload to JSON, and only Tool Use rows must stay storable
+  as JSONB, because readers cast their payload.
 
 ### session_messages and session_message_parts
 
@@ -120,27 +239,22 @@ The context-window projection that `LoadContext` replays on a cold start.
 
 | `kind` | Projects |
 | --- | --- |
-| `user` | an accepted user input |
+| `user` | an accepted input; `source` names it (`user`, `agent_message`, `tool_confirmation`, `approval_review`) |
 | `assistant` | assistant output and tool state; `agent.tool_use` and `agent.tool_result` append parts to the model request's Assistant message |
 | `runtime_notification` | a model-visible runtime notice, such as a background command's completion; neither a public `user.message` nor a second tool result |
 | `compaction` | the active context-window boundary; `LoadContext` starts at the latest one and loads later rows by sequence |
 
 Usage, status, request and transport metadata, billing data and attachment bytes
-never enter it. An embedded message (`user`, `runtime_notification`,
-`compaction`, and an Assistant message without a model request) holds its whole
-`{"parts":[...]}` document in `data_json`. The Assistant message of a model
-request is a parts-mode header: `data_json` is `NULL`, and the header holds
-`next_part_index` (the part count and the next zero-based index) and the
-request's admitted reasoning count and bytes, whose caps repeat Bridge's
+never enter it. A message row is a header: `next_part_index` is its part count
+and next zero-based index, and an Assistant message of a model request also
+counts its admitted reasoning parts and bytes, whose caps repeat Bridge's
 per-request budget. An append locks the header, inserts the new parts at the
 next indexes and advances the counters once.
 
 A `session_message_parts` row is one part at its zero-based index, exactly as
 its writer admitted it; readers assemble parts in index order and never
 serialize them again. `part_kind` and `model_tool_call_id` are copies taken from
-the same validated part, so the identity check reads no JSON. Tool events, not
-parts, settle tools. The foreign key binds a part to its message's scope and to
-parts mode.
+the same validated part, so the identity check reads no JSON.
 
 ### session_thread_context_prefixes
 
@@ -148,20 +262,32 @@ A child Thread's parent transcript, stored as context and not as a child
 message, outside the child's message sequence until a successful compaction
 consumes it.
 
-### session_pending_tool_uses
+### session_model_requests
 
-The durable route of every public Tool Call until its terminal Tool Result
-commits, closing the gap between the Tool Use declaration and executor
-admission. It is a cold-resume and stale-reply route, not a context message:
-`LoadContext` installs unresolved rows as Thread-local ToolJob state, and a
-restored decision is applied, never evaluated again under the current policy.
+One row per model request, from its start to its end: its kind
+(`agent_provider_request`, `compaction_summary`, `approval_reviewer`), the
+message sequence its context runs through, its run, its state (`open`,
+`completed`, `failed` with an `error_kind`, `interrupted`) and its usage
+columns. The Session's usage is summed from these rows.
+
+### session_tool_calls
+
+The durable route of every Tool Call until its terminal Tool Result commits. It
+is a cold-resume and stale-reply route, not a context message: `LoadContext`
+installs unresolved rows as Thread-local ToolJob state, and a restored decision
+is applied, never evaluated again under the current policy.
 
 | Status | Meaning | Entered on | Next |
 | --- | --- | --- | --- |
 | `pending` | approval open, undecided | `agent.tool_use` with `ask` | `resolving`, `cancelled` |
 | `resolving` | execution allowed or denied, the Tool Result awaited | `agent.tool_use` with `allow` or `deny`, or a `user.tool_confirmation` | `resolved`, `cancelled` |
-| `resolved` | terminal `agent.tool_result` committed; sets `result_event_id` | `markPendingToolResultResolved` | none |
+| `resolved` | terminal Tool Result committed; sets `result_event_id` | the result's settlement | none |
 | `cancelled` | route closed without a Tool Result | interrupt or request closeout | none |
+
+### session_bridge_operations
+
+One receipt per Bridge operation, source and idempotency key, so a repeated
+call returns its first answer. No other reader decides from it.
 
 ### Other Session tables
 
