@@ -140,7 +140,12 @@ committed inputs and accepted executor identities, then atomically removes the o
 binding and writes immutable per-Thread `IDLE` or `RECOVER` dispositions. For
 each `RECOVER` Thread the same transaction enqueues one new `runtime_recovery`
 job carrying `handoff_id`, deduplicated by workspace, Session, Thread and
-handoff, and records its Queue ID; `IDLE` Threads get no job. Accepted,
+handoff, and records its Queue ID; `IDLE` Threads get no job. A Thread is
+`RECOVER` when it has unfinished work, read from its derived state
+(`runtimecontrol.ThreadFacts.OwesWork`): a run is open, its status is `running`
+or `rescheduling`, or it is idle with `requires_action` and none of the calls
+its stop reason names is `pending` or `resolving`. A Thread that waits for the
+client's answer or for the delivery of an accepted answer is `IDLE`. Accepted,
 uncommitted reviewer input rejects release as not checkpointed.
 Exact release response-loss retry reads the original receipt after unbind; it
 cannot enqueue again or reapply custody transitions.

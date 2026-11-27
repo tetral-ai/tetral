@@ -104,3 +104,16 @@ func (f ThreadFacts) State() string {
 		return ThreadIdleDone
 	}
 }
+
+func (f ThreadFacts) OwesWork() bool {
+	if f.Row.Status == "closed_for_runtime" {
+		return false
+	}
+	switch f.State() {
+	case ThreadRunRequestOpen, ThreadRescheduling, ThreadRunErrorOwed, ThreadRunCallsOut, ThreadRunStopPending, ThreadRunInterrupted, ThreadContinuationDue, ThreadClosingDue:
+		return true
+	case ThreadIdleDone:
+		return f.Row.Status == "running" || f.Row.Status == "rescheduling"
+	}
+	return false
+}

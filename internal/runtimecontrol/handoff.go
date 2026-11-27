@@ -132,19 +132,18 @@ func readHandoffReceiptTx(ctx context.Context, tx *dbconnect.Tx, request *bridge
 }
 
 func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) ([]*bridgev1.RuntimeHandoffThread, error) {
-	rows, err := tx.Query(ctx, `SELECT id,status FROM session_threads WHERE workspace_id=$1 AND session_id=$2 ORDER BY id FOR UPDATE`, workspaceID, sessionID)
+	rows, err := tx.Query(ctx, `SELECT id FROM session_threads WHERE workspace_id=$1 AND session_id=$2 ORDER BY id FOR UPDATE`, workspaceID, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	type threadFact struct{ id, status string }
-	var facts []threadFact
+	var threadIDs []string
 	for rows.Next() {
-		var fact threadFact
-		if err := rows.Scan(&fact.id, &fact.status); err != nil {
+		var threadID string
+		if err := rows.Scan(&threadID); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		facts = append(facts, fact)
+		threadIDs = append(threadIDs, threadID)
 	}
 	err = rows.Err()
 	if closeErr := rows.Close(); err == nil {
@@ -153,35 +152,38 @@ func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, ses
 	if err != nil {
 		return nil, err
 	}
-	result := make([]*bridgev1.RuntimeHandoffThread, 0, len(facts))
-	for _, fact := range facts {
-		var openProvider, unownedTool, uncommittedReviewer, pendingTool bool
+	result := make([]*bridgev1.RuntimeHandoffThread, 0, len(threadIDs))
+	for _, threadID := range threadIDs {
+		var openProvider, unownedTool, uncommittedReviewer bool
 		err := tx.QueryRow(ctx, `SELECT
    EXISTS(SELECT 1 FROM session_model_requests request WHERE request.workspace_id=$1 AND request.session_id=$2 AND request.session_thread_id=$3 AND request.state='open'),
    EXISTS(SELECT 1 FROM session_tool_calls tool WHERE tool.workspace_id=$1 AND tool.session_id=$2 AND tool.session_thread_id=$3 AND tool.result_event_id IS NULL
     AND NOT (tool.evaluated_permission='ask' AND tool.status IN ('pending','resolving') AND (tool.decision IS NULL OR tool.decision='deny'))),
-   EXISTS(SELECT 1 FROM session_runtime_inbox reviewer WHERE reviewer.workspace_id=$1 AND reviewer.session_id=$2 AND reviewer.session_thread_id=$3 AND reviewer.input_kind='approval_review' AND reviewer.status IN ('delivering','accepted')),
-   EXISTS(SELECT 1 FROM session_tool_calls pending WHERE pending.workspace_id=$1 AND pending.session_id=$2 AND pending.session_thread_id=$3 AND pending.status IN ('pending','resolving'))`, workspaceID, sessionID, fact.id).Scan(&openProvider, &unownedTool, &uncommittedReviewer, &pendingTool)
+   EXISTS(SELECT 1 FROM session_runtime_inbox reviewer WHERE reviewer.workspace_id=$1 AND reviewer.session_id=$2 AND reviewer.session_thread_id=$3 AND reviewer.input_kind='approval_review' AND reviewer.status IN ('delivering','accepted'))`, workspaceID, sessionID, threadID).Scan(&openProvider, &unownedTool, &uncommittedReviewer)
 		if err != nil {
 			return nil, err
 		}
-		closing, err := childcontrol.ThreadOrAncestorClosingTx(ctx, tx, workspaceID, sessionID, fact.id)
+		closing, err := childcontrol.ThreadOrAncestorClosingTx(ctx, tx, workspaceID, sessionID, threadID)
 		if err != nil {
 			return nil, err
 		}
 		if openProvider || unownedTool || uncommittedReviewer || closing {
 			return nil, LifecycleError(codes.FailedPrecondition, "RUNTIME_NOT_CHECKPOINTED", "runtime Thread has unresolved checkpoint custody")
 		}
-		turnID, err := OpenRunIDTx(ctx, tx, SessionScope(workspaceID, sessionID, fact.id))
+		scope := SessionScope(workspaceID, sessionID, threadID)
+		row, err := ReadThreadRowTx(ctx, tx, scope)
+		if err != nil {
+			return nil, err
+		}
+		facts, err := ThreadFactsTx(ctx, tx, scope, row)
 		if err != nil {
 			return nil, err
 		}
 		disposition := bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE
-		terminal := fact.status == "failed" || fact.status == "terminated" || fact.status == "closed_for_runtime"
-		if !terminal && (turnID != nil || pendingTool || fact.status == "running" || fact.status == "rescheduling") {
+		if facts.OwesWork() {
 			disposition = bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER
 		}
-		result = append(result, &bridgev1.RuntimeHandoffThread{SessionThreadId: fact.id, Disposition: disposition})
+		result = append(result, &bridgev1.RuntimeHandoffThread{SessionThreadId: threadID, Disposition: disposition})
 	}
 	return result, nil
 }

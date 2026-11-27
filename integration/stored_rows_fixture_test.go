@@ -11,6 +11,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
+	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
@@ -80,6 +81,24 @@ func (s *rowsSession) unbind() {
 	s.t.Helper()
 	s.exec(`DELETE FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, s.sessionID)
 	s.exec(`UPDATE session_runtime_status SET binding_id=NULL, binding_generation=NULL WHERE workspace_id='default' AND session_id=$1`, s.sessionID)
+}
+
+func (s *rowsSession) release() *bridgev1.ReleaseRuntimeBindingResponse {
+	s.t.Helper()
+	ctx := internalgrpcauth.ContextWithIdentity(s.ctx, internalgrpcauth.Identity{ServiceAccount: internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: s.podUID})
+	processID := "process_" + s.podUID
+	registered, err := s.bridge.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID})
+	if err != nil {
+		s.t.Fatalf("the Runtime process registers again: %v", err)
+	}
+	if _, err := s.bridge.ReportRuntimeProcess(ctx, &bridgev1.ReportRuntimeProcessRequest{RuntimeProcessId: processID, RegistrationReceipt: registered.GetRegistrationReceipt(), Phase: bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_DRAINING}); err != nil {
+		s.t.Fatalf("the Runtime process reports draining: %v", err)
+	}
+	released, err := s.bridge.ReleaseRuntimeBinding(ctx, &bridgev1.ReleaseRuntimeBindingRequest{WorkspaceId: "default", SessionId: s.sessionID, BindingId: s.bindingID, BindingGeneration: s.generation, RuntimeProcessId: processID, OperationId: id.New("release_")})
+	if err != nil || released.GetHandoffId() == "" {
+		s.t.Fatalf("the Runtime releases its binding: %v, %v", released, err)
+	}
+	return released
 }
 
 func (s *rowsSession) exec(query string, args ...any) {
