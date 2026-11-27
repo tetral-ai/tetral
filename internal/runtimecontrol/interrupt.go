@@ -23,7 +23,7 @@ type ThreadInterruptBarrier struct {
 type activeInterruptCustody struct {
 	ThreadInterruptBarrier
 	acceptOrder int64
-	inboxStatus   string
+	inboxStatus string
 }
 
 func LockRuntimeInputQueueCustodyTx(
