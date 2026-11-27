@@ -1197,7 +1197,7 @@ func TestPostgreSQLSessionStoreArchiveThreadSafetyAndIdempotency(t *testing.T) {
 	seedThreadRuntimeInbox(t, admin, workspace.DefaultID, "sesn_thread_archive", "thread_input", "rtin_thread_input")
 	seedThreadRuntimeInputQueueJob(t, admin, workspace.DefaultID, "sesn_thread_archive", "thread_queued", "rtin_thread_queued", "pending")
 	seedThreadPendingWait(t, admin, workspace.DefaultID, "sesn_thread_archive", "thread_wait", "sevt_wait")
-	seedUnprocessedThreadEvent(t, admin, workspace.DefaultID, "sesn_thread_archive", "thread_event", "sevt_thread_event")
+	seedQueuedThreadInput(t, admin, workspace.DefaultID, "sesn_thread_archive", "thread_event", "rtin_thread_event")
 
 	for _, threadID := range []string{"thread_running", "thread_input", "thread_queued", "thread_wait", "thread_event"} {
 		_, err := store.ArchiveThread(ctx, workspace.DefaultID, "sesn_thread_archive", threadID, now.Add(10*time.Minute))
@@ -1255,17 +1255,16 @@ func TestPostgreSQLSessionStoreArchiveThreadSafetyAndIdempotency(t *testing.T) {
 	}
 }
 
-func seedUnprocessedThreadEvent(t *testing.T, db *sql.DB, ws workspace.ID, sessionID string, threadID string, eventID string) {
+func seedQueuedThreadInput(t *testing.T, db *sql.DB, ws workspace.ID, sessionID string, threadID string, runtimeInputID string) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_events (
-			workspace_id, session_id, session_thread_id, event_id, sequence, type,
-			payload_json, created_at, updated_at, processed_at
-		) VALUES ($1, $2, $3, $4, 1, 'user.message',
-			'{"content":[{"type":"text","text":"queued"}]}', '2026-06-09T12:30:00Z', '2026-06-09T12:30:00Z', NULL)`,
-		string(ws), sessionID, threadID, eventID,
+		`INSERT INTO session_runtime_inbox (
+			workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
+			event_ids_json, sequence_from, sequence_to, status, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, 'messages', '[]', 1, 1, 'queued', '2026-06-09T12:30:00Z', '2026-06-09T12:30:00Z')`,
+		string(ws), sessionID, threadID, runtimeInputID,
 	); err != nil {
-		t.Fatalf("seed unprocessed thread event: %v", err)
+		t.Fatalf("seed queued thread input: %v", err)
 	}
 }
 

@@ -82,35 +82,12 @@ func LockRuntimeInboxFinalizationTx(ctx context.Context, tx *dbconnect.Tx, job I
 			kindMatches = row.RejectionReason.Valid && (row.RejectionReason.String == "runtime_command_payload_too_large" || row.RejectionReason.String == "runtime_command_rejected")
 		}
 		if !kindMatches || len(job.EventIDs) == 0 || !slices.Equal(row.EventIDs, job.EventIDs) ||
-			!row.SequenceFrom.Valid || !row.SequenceTo.Valid || row.SequenceFrom.Int64 != job.SequenceFrom || row.SequenceTo.Int64 != job.SequenceTo {
+			!row.SequenceFrom.Valid || !row.SequenceTo.Valid || row.SequenceFrom.Int64 != job.SequenceFrom || row.SequenceTo.Int64 != job.SequenceTo ||
+			job.SequenceTo-job.SequenceFrom+1 != int64(len(job.EventIDs)) {
 			return InputFinalization{}, InvalidRuntimeFinalizationIdentity("runtime Queue identity conflicts with Inbox custody")
-		}
-		if err := validateRuntimeFinalizationEventsTx(ctx, tx, job); err != nil {
-			return InputFinalization{}, err
 		}
 	}
 	return row, nil
-}
-
-func validateRuntimeFinalizationEventsTx(ctx context.Context, tx *dbconnect.Tx, job InputIdentity) error {
-	if job.SequenceTo-job.SequenceFrom+1 != int64(len(job.EventIDs)) {
-		return InvalidRuntimeFinalizationIdentity("runtime Queue event range is invalid")
-	}
-	for index, eventID := range job.EventIDs {
-		var threadID string
-		var sequence int64
-		err := tx.QueryRow(ctx, `SELECT session_thread_id, sequence FROM session_events
-			WHERE workspace_id=$1 AND session_id=$2 AND event_id=$3 FOR UPDATE`,
-			job.WorkspaceID, job.SessionID, eventID,
-		).Scan(&threadID, &sequence)
-		if dbconnect.IsNoRows(err) || (err == nil && (threadID != job.SessionThreadID || sequence != job.SequenceFrom+int64(index))) {
-			return InvalidRuntimeFinalizationIdentity("runtime Queue event identity conflicts with durable events")
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func validateAgentMailFinalizationIdentityTx(ctx context.Context, tx *dbconnect.Tx, job InputIdentity, inbox InputFinalization) error {
@@ -141,16 +118,7 @@ func validateAgentMailFinalizationIdentityTx(ctx context.Context, tx *dbconnect.
 	if len(inbox.EventIDs) != 1 || inbox.EventIDs[0] != receivedEventID || !inbox.SequenceFrom.Valid || !inbox.SequenceTo.Valid || inbox.SequenceFrom.Int64 != inbox.SequenceTo.Int64 {
 		return InvalidRuntimeFinalizationIdentity("agent mail received identity conflicts with Inbox custody")
 	}
-	var sequence int64
-	err = tx.QueryRow(ctx, `SELECT sequence
-		FROM session_events WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
-		AND event_id=$4 AND type='agent.thread_message_received' FOR UPDATE`,
-		job.WorkspaceID, job.SessionID, job.SessionThreadID, receivedEventID,
-	).Scan(&sequence)
-	if dbconnect.IsNoRows(err) || (err == nil && sequence != inbox.SequenceFrom.Int64) {
-		return InvalidRuntimeFinalizationIdentity("agent mail received event conflicts with durable envelope")
-	}
-	return err
+	return nil
 }
 
 func committedAgentMailSourceEventTx(
@@ -164,30 +132,19 @@ func committedAgentMailSourceEventTx(
 		!inbox.SequenceFrom.Valid || !inbox.SequenceTo.Valid || inbox.SequenceFrom.Int64 != inbox.SequenceTo.Int64 {
 		return "", InvalidRuntimeFinalizationIdentity("committed agent mail identity is invalid")
 	}
-	sourceEventID := inbox.EventIDs[0]
-	var eventSequence, messageSequence int64
-	err := tx.QueryRow(ctx, `SELECT event.sequence, message.sequence
-		FROM session_events event
-		JOIN session_messages message
-		  ON message.workspace_id=event.workspace_id
-		 AND message.session_id=event.session_id
-		 AND message.session_thread_id=event.session_thread_id
-		 AND message.input_key=$5
-		WHERE event.workspace_id=$1 AND event.session_id=$2 AND event.session_thread_id=$3
-		  AND event.event_id=$4 AND event.type='agent.thread_message_received'
-		FOR UPDATE OF event, message`,
-		job.WorkspaceID, job.SessionID, job.SessionThreadID, sourceEventID, job.RuntimeInputID,
-	).Scan(&eventSequence, &messageSequence)
+	var messageSequence int64
+	err := tx.QueryRow(ctx, `SELECT sequence FROM session_messages
+		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND input_key=$4
+		FOR UPDATE`,
+		job.WorkspaceID, job.SessionID, job.SessionThreadID, job.RuntimeInputID,
+	).Scan(&messageSequence)
 	if dbconnect.IsNoRows(err) {
 		return "", InvalidRuntimeFinalizationIdentity("committed agent mail Message relation is missing")
 	}
 	if err != nil {
 		return "", err
 	}
-	if eventSequence != inbox.SequenceFrom.Int64 || messageSequence <= 0 {
-		return "", InvalidRuntimeFinalizationIdentity("committed agent mail relation conflicts with Inbox custody")
-	}
-	return sourceEventID, nil
+	return inbox.EventIDs[0], nil
 }
 
 func validateTaskNotificationFinalizationIdentityTx(ctx context.Context, tx *dbconnect.Tx, job InputIdentity) error {
@@ -200,9 +157,9 @@ func validateTaskNotificationFinalizationIdentityTx(ctx context.Context, tx *dbc
 	var sourceExists bool
 	err := tx.QueryRow(ctx, `SELECT task.session_thread_id, task.source_tool_use_event_id, task.status,
 		task.terminal_result_json, EXISTS (
-			SELECT 1 FROM session_events source WHERE source.workspace_id=task.workspace_id
+			SELECT 1 FROM session_tool_calls source WHERE source.workspace_id=task.workspace_id
 			AND source.session_id=task.session_id AND source.session_thread_id=task.session_thread_id
-			AND source.event_id=task.source_tool_use_event_id
+			AND source.tool_use_event_id=task.source_tool_use_event_id
 		)
 		FROM session_background_tasks task
 		WHERE task.workspace_id=$1 AND task.session_id=$2 AND task.task_id=$3 FOR UPDATE`,

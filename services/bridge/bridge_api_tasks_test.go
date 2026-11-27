@@ -273,8 +273,7 @@ func TestPostgreSQLBridgeAPIStoreTaskNotificationStaleSettlementHasStableEvidenc
 	}
 }
 
-func TestPostgreSQLBridgeAPIStoreRejectsInvalidTaskNotificationSourceEventPerInput(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+func TestPostgreSQLBridgeAPIStoreReadsATaskSourceFromItsCallRowAndNotItsEvent(t *testing.T) {
 	const (
 		sessionID = "sesn_task_invalid_source"
 		threadID  = "thr_task_invalid_source"
@@ -284,40 +283,32 @@ func TestPostgreSQLBridgeAPIStoreRejectsInvalidTaskNotificationSourceEventPerInp
 		inputID   = "task_notification:task_invalid_source"
 		sourceID  = "sevt_task_invalid_source"
 	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, taskID, sourceID)
-	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events SET type='agent.message', model_tool_call_id=NULL
-		WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, sessionID, sourceID); err != nil {
-		t.Fatalf("change task source event type: %v", err)
-	}
-	storedResult := `{"status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`
-	settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", storedResult)
-	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, podUID)
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	request := &bridgev1.CommitTaskNotificationResultRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeInputId: inputID,
-	}
-	for attempt := 0; attempt < 2; attempt++ {
-		response, err := store.CommitTaskNotificationResult(context.Background(), request)
-		if err != nil || response.GetRejected().GetReason() != bridgev1.TaskNotificationRejectionReason_TASK_NOTIFICATION_REJECTION_REASON_DURABLE_RESULT_INVALID {
-			t.Fatalf("invalid-source settlement attempt %d = %#v/%v", attempt+1, response, err)
+	settle := func(t *testing.T, change string) (*bridgev1.CommitTaskNotificationResultResponse, error) {
+		t.Helper()
+		runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+		sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
+		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+		seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, taskID, sourceID)
+		if _, err := admin.ExecContext(context.Background(), change, sessionID, sourceID); err != nil {
+			t.Fatalf("change the task's source: %v", err)
 		}
+		settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", `{"status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`)
+		sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, podUID)
+		return NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime)).CommitTaskNotificationResult(context.Background(), &bridgev1.CommitTaskNotificationResultRequest{
+			Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeInputId: inputID,
+		})
 	}
-	var inboxStatus string
-	var operations, events, messages int
-	if err := admin.QueryRowContext(context.Background(), `SELECT
-		(SELECT status FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id=$1),
-		(SELECT count(*) FROM session_bridge_operations WHERE workspace_id='default' AND session_id=$2 AND operation=$3),
-		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$2 AND type='runtime_notification'),
-		(SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$2 AND kind='runtime_notification')`,
-		inputID, sessionID, runtimecontrol.OperationCommitTaskNotificationResult,
-	).Scan(&inboxStatus, &operations, &events, &messages); err != nil {
-		t.Fatalf("read invalid-source settlement: %v", err)
-	}
-	if inboxStatus != "dead_lettered" || operations != 1 || events != 0 || messages != 0 {
-		t.Fatalf("invalid-source settlement = Inbox:%s operations:%d events:%d messages:%d", inboxStatus, operations, events, messages)
-	}
+	t.Run("the source event overwritten", func(t *testing.T) {
+		response, err := settle(t, `UPDATE session_events SET type='agent.message', model_tool_call_id=NULL WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`)
+		if err != nil || response.GetCommitted() == nil {
+			t.Fatalf("the settlement = %v, %v; want committed from the call row", response, err)
+		}
+	})
+	t.Run("the source call row missing", func(t *testing.T) {
+		if _, err := settle(t, `DELETE FROM session_tool_calls WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`); status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("the settlement: %v; want FailedPrecondition", err)
+		}
+	})
 }
 
 func TestPostgreSQLBridgeAPIStoreCommitTaskNotificationRequiresSettlementFences(t *testing.T) {

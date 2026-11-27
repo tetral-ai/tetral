@@ -94,14 +94,6 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 		if err != nil {
 			return err
 		}
-		if facts.SourceEventType != "agent.tool_use" && facts.SourceEventType != "agent.mcp_tool_use" {
-			if err := rejectTaskNotificationDeclarationTx(ctx, tx, request, key, declarationDigest,
-				"task_notification.durable_source", "task_notification_result_invalid", now); err != nil {
-				return err
-			}
-			outcome = "rejected"
-			return nil
-		}
 		if facts.InboxStatus == "queued" || facts.InboxStatus == "parked" {
 			closing, err := childcontrol.ThreadOrAncestorClosingTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId())
 			if err != nil {
@@ -265,7 +257,6 @@ type taskNotificationSettlementFacts struct {
 	ThreadStatus         string
 	TaskStatus           string
 	SourceToolUseEventID string
-	SourceEventType      string
 	StoredResultJSON     string
 	TerminalEventID      sql.NullString
 }
@@ -316,12 +307,12 @@ func lockTaskNotificationSettlementFactsTx(
 	if storedResultJSON.Valid {
 		facts.StoredResultJSON = storedResultJSON.String
 	}
-	var sourceEventID string
-	err = tx.QueryRow(ctx, `SELECT event_id, type FROM session_events
-		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND event_id=$4
+	var mcpServerName string
+	err = tx.QueryRow(ctx, `SELECT COALESCE(mcp_server_name, '') FROM session_tool_calls
+		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4
 		FOR UPDATE`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), facts.SourceToolUseEventID,
-	).Scan(&sourceEventID, &facts.SourceEventType)
+	).Scan(&mcpServerName)
 	if dbconnect.IsNoRows(err) {
 		return taskNotificationSettlementFacts{}, status.Error(codes.FailedPrecondition, "background task source Tool Use is missing")
 	}
@@ -367,12 +358,12 @@ func rejectTaskNotificationDeclarationTx(
 ) error {
 	scope := request.GetScope()
 	result, err := tx.Exec(ctx, `UPDATE session_runtime_inbox
-		SET status='dead_lettered', updated_at=$8
+		SET status='dead_lettered', rejection_reason_code=$9, updated_at=$8
 		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND runtime_input_id=$4
 		  AND binding_id=$5 AND binding_generation=$6 AND target_pod_uid=$7
 		  AND input_kind='task_notification' AND status IN ('delivering','accepted')`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), request.GetRuntimeInputId(),
-		scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetPodUid(), now,
+		scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetPodUid(), now, errorCode,
 	)
 	if err != nil {
 		return err

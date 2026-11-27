@@ -1313,13 +1313,8 @@ func validateSettledApprovalReviewerCloseTx(ctx context.Context, tx *dbconnect.T
 	var unfinished bool
 	err = tx.QueryRow(ctx, `SELECT
 		EXISTS (
-		 SELECT 1 FROM session_events start_event
-		 WHERE start_event.workspace_id=$1 AND start_event.session_id=$2 AND start_event.session_thread_id=$3
-		  AND start_event.type='span.model_request_start'
-		  AND NOT EXISTS (SELECT 1 FROM session_events end_event
-		   WHERE end_event.workspace_id=start_event.workspace_id AND end_event.session_id=start_event.session_id
-		    AND end_event.session_thread_id=start_event.session_thread_id
-		    AND end_event.model_request_id=start_event.model_request_id AND end_event.type='span.model_request_end'))
+		 SELECT 1 FROM session_model_requests WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
+		  AND state='open')
 		OR EXISTS (
 		 SELECT 1 FROM session_tool_calls WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
 		  AND status IN ('pending','resolving'))
@@ -1882,23 +1877,6 @@ func insertChildThreadCreatedEventTx(
 func insertThreadContextPrefixTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, prefix *threadContextPrefixEnvelope, now time.Time) error {
 	if prefix == nil || prefix.SourceParentThreadID == "" || prefix.ParentBoundaryEventID == "" || prefix.Entries == nil {
 		return status.Error(codes.FailedPrecondition, "thread context prefix is invalid")
-	}
-	var boundaryThreadID string
-	if err := tx.QueryRow(ctx,
-		`SELECT session_thread_id
-		   FROM session_events
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND event_id = $3
-		  FOR SHARE`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		prefix.ParentBoundaryEventID,
-	).Scan(&boundaryThreadID); err != nil {
-		return err
-	}
-	if boundaryThreadID != prefix.SourceParentThreadID {
-		return status.Error(codes.FailedPrecondition, "thread context prefix parent boundary does not belong to the parent thread")
 	}
 	entriesJSON, err := json.Marshal(prefix.Entries)
 	if err != nil {

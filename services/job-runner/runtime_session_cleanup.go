@@ -43,19 +43,18 @@ func (c cleanupSessionClaim) binding() runtimecontrol.Binding {
 }
 
 type cleanupSessionClaim struct {
-	WorkspaceID        string
-	SessionID          string
-	SessionThreadID    string
-	CleanupJobID       string
-	IdleEventID        string
-	IdleStreamPosition int64
-	BindingID          string
-	BindingGeneration  int64
-	PodUID             string
-	RuntimeProcessID   string
-	PodIP              string
-	PodName            string
-	Namespace          string
+	WorkspaceID       string
+	SessionID         string
+	SessionThreadID   string
+	CleanupJobID      string
+	IdleEventID       string
+	BindingID         string
+	BindingGeneration int64
+	PodUID            string
+	RuntimeProcessID  string
+	PodIP             string
+	PodName           string
+	Namespace         string
 }
 
 type RuntimeCleanupDeliveryAuthority struct {
@@ -432,35 +431,12 @@ func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob
 		return cleanupSessionClaim{}, false, runtimecontrol.PreparationError{Kind: "cleanup_idle_fence_invalid", Message: "cleanup idle fence is missing", Retryable: false}
 	}
 
-	var idleThreadID sql.NullString
-	var idleStreamPosition int64
-	if err := tx.QueryRow(ctx,
-		`SELECT session_thread_id, latest_stream_position
-		   FROM session_events
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND event_id = $3
-		    AND type = 'session.status_idle'`,
-		job.WorkspaceID,
-		job.SessionID,
-		statusEventID.String,
-	).Scan(&idleThreadID, &idleStreamPosition); dbconnect.IsNoRows(err) {
-		return cleanupSessionClaim{}, false, runtimecontrol.PreparationError{Kind: "cleanup_idle_fence_invalid", Message: "cleanup idle fence event is missing", Retryable: false}
-	} else if err != nil {
-		return cleanupSessionClaim{}, false, err
-	}
-	if idleStreamPosition <= 0 {
-		return cleanupSessionClaim{}, false, runtimecontrol.PreparationError{Kind: "cleanup_idle_fence_invalid", Message: "cleanup idle fence stream position is missing", Retryable: false}
-	}
-	threadID := idleThreadID.String
-	if threadID == "" {
-		threadID = mainThreadID.String
-	}
+	threadID := mainThreadID.String
 	if threadID == "" {
 		return cleanupSessionClaim{}, false, runtimecontrol.PreparationError{Kind: "cleanup_idle_fence_invalid", Message: "cleanup thread fence is missing", Retryable: false}
 	}
 	if options.RejectNewerInput {
-		newerInput, err := cleanupHasNewerUnprocessedInputTx(ctx, tx, job.WorkspaceID, job.SessionID, idleStreamPosition)
+		newerInput, err := cleanupHasWaitingInputTx(ctx, tx, job.WorkspaceID, job.SessionID)
 		if err != nil {
 			return cleanupSessionClaim{}, false, err
 		}
@@ -498,19 +474,18 @@ func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob
 		}
 	}
 	return cleanupSessionClaim{
-		WorkspaceID:        job.WorkspaceID,
-		SessionID:          job.SessionID,
-		SessionThreadID:    threadID,
-		CleanupJobID:       job.CleanupJobID,
-		IdleEventID:        statusEventID.String,
-		IdleStreamPosition: idleStreamPosition,
-		BindingID:          binding.BindingID,
-		BindingGeneration:  binding.BindingGeneration,
-		PodUID:             binding.PodUID,
-		RuntimeProcessID:   binding.RuntimeProcessID,
-		PodIP:              binding.PodIP,
-		PodName:            binding.PodName,
-		Namespace:          binding.Namespace,
+		WorkspaceID:       job.WorkspaceID,
+		SessionID:         job.SessionID,
+		SessionThreadID:   threadID,
+		CleanupJobID:      job.CleanupJobID,
+		IdleEventID:       statusEventID.String,
+		BindingID:         binding.BindingID,
+		BindingGeneration: binding.BindingGeneration,
+		PodUID:            binding.PodUID,
+		RuntimeProcessID:  binding.RuntimeProcessID,
+		PodIP:             binding.PodIP,
+		PodName:           binding.PodName,
+		Namespace:         binding.Namespace,
 	}, false, nil
 }
 
@@ -540,21 +515,19 @@ func rescheduleBusyCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job R
 	return nil
 }
 
-func cleanupHasNewerUnprocessedInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, idleStreamPosition int64) (bool, error) {
+func cleanupHasWaitingInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string) (bool, error) {
 	var exists bool
 	err := tx.QueryRow(ctx,
 		`SELECT EXISTS (
 			SELECT 1
-			  FROM session_events
+			  FROM session_runtime_inbox
 			 WHERE workspace_id = $1
 			   AND session_id = $2
-			   AND latest_stream_position > $3
-			   AND processed_at IS NULL
-			   AND type IN ('user.message', 'user.interrupt', 'user.tool_confirmation')
+			   AND status IN ('queued', 'delivering', 'accepted')
+			   AND input_kind IN ('messages', 'interrupt_control', 'tool_confirmation')
 		)`,
 		workspaceID,
 		sessionID,
-		idleStreamPosition,
 	).Scan(&exists)
 	return exists, err
 }
@@ -666,17 +639,10 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeSessionDeleteCleanup(ctx contex
 			return err
 		}
 		if state.HasBinding {
-			var streamPosition int64
-			if err := tx.QueryRow(ctx,
-				`SELECT COALESCE(MAX(latest_stream_position), 0) FROM session_events WHERE workspace_id = $1 AND session_id = $2`,
-				job.WorkspaceID, job.SessionID,
-			).Scan(&streamPosition); err != nil {
-				return err
-			}
 			claim := cleanupSessionClaim{
 				WorkspaceID: job.WorkspaceID, SessionID: job.SessionID, SessionThreadID: state.SessionThreadID,
-				CleanupJobID: job.DeleteCleanupID, IdleStreamPosition: streamPosition,
-				BindingID: state.Binding.BindingID, BindingGeneration: state.Binding.BindingGeneration,
+				CleanupJobID: job.DeleteCleanupID,
+				BindingID:    state.Binding.BindingID, BindingGeneration: state.Binding.BindingGeneration,
 				PodUID: state.Binding.PodUID, RuntimeProcessID: state.Binding.RuntimeProcessID, PodIP: state.Binding.PodIP, PodName: state.Binding.PodName,
 				Namespace: state.Binding.Namespace,
 			}

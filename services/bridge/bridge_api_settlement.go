@@ -346,15 +346,12 @@ func (s *PostgreSQLBridgeAPIStore) WriteRequestEnd(ctx context.Context, request 
 			facts.EffectiveDeadline = disposition.EffectiveDeadline
 		}
 		if interruptRequest != nil {
-			_, interruptAlreadyCommitted, err := readBridgeDeclarationOperationTx(
-				ctx,
-				tx,
-				request.GetScope(),
-				runtimecontrol.OperationCommitInputs,
-				"interrupt_control",
-				interruptRequest.GetRuntimeInputId(),
-			)
-			if err != nil {
+			var interruptAlreadyCommitted bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_runtime_inbox
+				WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND runtime_input_id=$4
+				  AND input_kind='interrupt_control' AND status='committed')`,
+				request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), interruptRequest.GetRuntimeInputId(),
+			).Scan(&interruptAlreadyCommitted); err != nil {
 				return err
 			}
 			var interruptResult *commitInputsTypedResult

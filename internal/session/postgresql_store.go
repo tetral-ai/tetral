@@ -1422,22 +1422,22 @@ func (t *postgresqlTransaction) rejectUnprocessedThreadInput(ctx context.Context
 	if err := t.tx.QueryRowScanner(ctx,
 		`SELECT EXISTS (
 			SELECT 1
-			  FROM session_events e
-			 WHERE e.workspace_id = $1
-			   AND e.session_id = $2
-			   AND e.session_thread_id = $3
-			   AND e.processed_at IS NULL
-			   AND e.type IN ('user.message', 'user.interrupt', 'user.tool_confirmation')
+			  FROM session_runtime_inbox input
+			 WHERE input.workspace_id = $1
+			   AND input.session_id = $2
+			   AND input.session_thread_id = $3
+			   AND input.status IN ('queued', 'delivering', 'accepted')
+			   AND input.input_kind IN ('messages', 'interrupt_control', 'tool_confirmation')
 			   AND (
-			     e.type <> 'user.message'
+			     input.input_kind <> 'messages'
 			     OR NOT EXISTS (
 			       SELECT 1
-			         FROM session_events interrupt
-			        WHERE interrupt.workspace_id = e.workspace_id
-			          AND interrupt.session_id = e.session_id
-			          AND interrupt.session_thread_id = e.session_thread_id
-			          AND interrupt.type = 'user.interrupt'
-			          AND interrupt.sequence > e.sequence
+			         FROM session_runtime_inbox interrupt
+			        WHERE interrupt.workspace_id = input.workspace_id
+			          AND interrupt.session_id = input.session_id
+			          AND interrupt.session_thread_id = input.session_thread_id
+			          AND interrupt.input_kind = 'interrupt_control'
+			          AND interrupt.accept_order > input.accept_order
 			     )
 			   )
 		)`,

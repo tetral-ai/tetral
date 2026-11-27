@@ -305,8 +305,11 @@ is busy (`running` or `rescheduling`; `idle`, `requires_action`,
 durable, wake-fenced confirmation). A busy result **reschedules at both
 enforcement points** (clearing `cleanup_job_id`, `cleanup_claimed_at`,
 `cleanup_enqueued_at` and pushing `cleanup_after` forward); a bare stale result at
-finalize would strand `cleanup_job_id` set on a past-due row forever. The
-pod-side eviction refusal (`session_busy` while any run slot is active or any
+finalize would strand `cleanup_job_id` set on a past-due row forever. Before
+the claim, a mailbox row of a message, an interrupt or a tool confirmation
+that is `queued`, `delivering` or `accepted` makes the claim stale
+(`cleanupHasWaitingInputTx` in `runtime_session_cleanup.go`); the cleanup thread
+is the Session's main thread. The pod-side eviction refusal (`session_busy` while any run slot is active or any
 thread's accepted-input queue is non-empty) remains the final authority.
 
 **Delete exception.** The `session_delete_cleanup` branch clears hot Runtime

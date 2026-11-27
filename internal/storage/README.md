@@ -134,7 +134,7 @@ may exist only for a row lock or a Session-delete cascade.
 | `runtime_process_pods`, `runtime_processes` | Bridge process registration, report and promotion | Bridge receipt fences; Job Runner placement and delivery fences |
 | `runtime_process_liveness` | Bridge registration (a `NULL` row) and every successful report | Job Runner final loss classification, through its lock-only function |
 | `session_runtime_handoffs`, `session_runtime_handoff_threads` | Bridge handoff release | Bridge replay; Bridge and Job Runner recovery source checks |
-| `session_runtime_inbox` | api input admission; Bridge settlement; Job Runner delivery and repair; task notifications | Bridge lifecycle, Pod-loss custody |
+| `session_runtime_inbox` | api input admission; Bridge settlement; Job Runner delivery and repair; task notifications | Bridge lifecycle, Pod-loss custody, api thread archive, Job Runner Session cleanup |
 | `session_resources`, `session_github_repository_resources` | api Session admission and token rotation | git-proxy allowlist, public Resources API |
 | `session_background_tasks` | computer-hub (a machine call's running and terminal reports); Bridge conversation commit | Runtime task notifications, Cleanup |
 | `session_runtime_tool_results` | Bridge accept and consume; computer-hub reports through `internal/runtimecontrol` | Runtime result wait, Bridge replay, MCP life cycle |
@@ -288,6 +288,12 @@ is applied, never evaluated again under the current policy.
 
 One receipt per Bridge operation, source and idempotency key, so a repeated
 call returns its first answer. No other reader decides from it.
+
+### session_runtime_inbox
+
+One accepted input for one thread. A task notification that Bridge refused is
+`dead_lettered` with the refusal's code in `rejection_reason_code`, which is how
+Job Runner's replay tells a refusal from spent deliveries.
 
 ### Other Session tables
 

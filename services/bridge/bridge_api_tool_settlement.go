@@ -188,10 +188,9 @@ func durableToolResultExistsTx(
 	var exists bool
 	err := tx.QueryRow(ctx,
 		`SELECT EXISTS (
-			SELECT 1 FROM session_events
+			SELECT 1 FROM session_tool_calls
 			 WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
-			   AND type IN ('agent.tool_result','agent.mcp_tool_result')
-			   AND tool_use_event_id = $4
+			   AND tool_use_event_id = $4 AND result_event_id IS NOT NULL
 		)`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID,
 	).Scan(&exists)
@@ -222,18 +221,19 @@ func loadDurableToolSettlementTargetTx(
 	scope *bridgev1.RuntimeScope,
 	toolUseEventID string,
 ) (string, runtimecontrol.DurableToolExecution, error) {
-	var eventType string
+	var mcpServerName string
 	if err := tx.QueryRow(ctx,
-		`SELECT type FROM session_events
+		`SELECT COALESCE(mcp_server_name, '') FROM session_tool_calls
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND event_id = $4 AND type IN ('agent.tool_use', 'agent.mcp_tool_use')
+		    AND tool_use_event_id = $4
 		  FOR UPDATE`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID,
-	).Scan(&eventType); dbconnect.IsNoRows(err) {
+	).Scan(&mcpServerName); dbconnect.IsNoRows(err) {
 		return "", runtimecontrol.DurableToolExecution{}, status.Error(codes.FailedPrecondition, "durable Tool settlement target is missing")
 	} else if err != nil {
 		return "", runtimecontrol.DurableToolExecution{}, err
 	}
+	eventType := runtimecontrol.ToolUseEventType(mcpServerName)
 	tool, err := runtimecontrol.LoadDurableToolExecutionTx(ctx, tx, scope, toolUseEventID, eventType, false)
 	return eventType, tool, err
 }

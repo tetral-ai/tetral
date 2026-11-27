@@ -28,7 +28,6 @@ type activeInterruptCustody struct {
 	ThreadInterruptBarrier
 	queueSequence int64
 	inboxStatus   string
-	hasReceipt    bool
 }
 
 // LockRuntimeInputQueueCustodyTx locks active Runtime-input Queue rows before a
@@ -143,26 +142,14 @@ func lockActiveInterruptInboxCustodyTx(
 	for index := range active {
 		custody := &active[index]
 		if err := tx.QueryRow(ctx,
-			`SELECT inbox.status,
-			        EXISTS (
-			          SELECT 1
-			            FROM session_bridge_operations operation
-			           WHERE operation.workspace_id = inbox.workspace_id
-			             AND operation.session_id = inbox.session_id
-			             AND operation.session_thread_id = inbox.session_thread_id
-			             AND operation.operation = 'commit_inputs'
-			             AND operation.source_kind = 'interrupt_control'
-			             AND operation.idempotency_key = inbox.runtime_input_id
-			             AND operation.receipt_json IS NOT NULL
-			             AND operation.receipt_json <> ''
-			        )
+			`SELECT inbox.status
 			   FROM session_runtime_inbox inbox
 			  WHERE inbox.workspace_id = $1
 			    AND inbox.runtime_input_id = $2
 			  FOR UPDATE OF inbox`,
 			workspaceID,
 			custody.RuntimeInputID,
-		).Scan(&custody.inboxStatus, &custody.hasReceipt); err != nil {
+		).Scan(&custody.inboxStatus); err != nil {
 			return err
 		}
 	}
@@ -214,13 +201,7 @@ func activeThreadInterruptDeliveryBarrierTx(
 	for _, custody := range active {
 		switch custody.inboxStatus {
 		case "queued", "delivering", "accepted":
-			if custody.hasReceipt {
-				return false, status.Error(codes.FailedPrecondition, "active interrupt Inbox already has a closeout receipt")
-			}
 		case "committed":
-			if !custody.hasReceipt {
-				return false, status.Error(codes.FailedPrecondition, "committed interrupt Inbox is missing its closeout receipt")
-			}
 			return true, nil
 		case "cancelled", "dead_lettered":
 			return false, status.Error(codes.FailedPrecondition, "active interrupt Queue custody conflicts with terminal Inbox custody")
@@ -298,16 +279,10 @@ func activeInterruptBarriersFromCustody(rows []activeInterruptCustody) (map[stri
 	for _, custody := range rows {
 		switch custody.inboxStatus {
 		case "queued", "delivering", "accepted":
-			if custody.hasReceipt {
-				return nil, status.Error(codes.FailedPrecondition, "active interrupt Inbox already has a closeout receipt")
-			}
 			if _, exists := active[custody.SessionThreadID]; !exists {
 				active[custody.SessionThreadID] = custody.ThreadInterruptBarrier
 			}
 		case "committed":
-			if !custody.hasReceipt {
-				return nil, status.Error(codes.FailedPrecondition, "committed interrupt Inbox is missing its closeout receipt")
-			}
 		case "cancelled", "dead_lettered":
 			return nil, status.Error(codes.FailedPrecondition, "active interrupt Queue custody conflicts with terminal Inbox custody")
 		default:

@@ -23,14 +23,12 @@ func EnsureIdleCleanupScheduledTx(ctx context.Context, tx *dbconnect.Tx, workspa
 		FROM session_runtime_status srs
 		JOIN sessions s ON s.workspace_id=srs.workspace_id AND s.id=srs.session_id
 		JOIN session_runtime_bindings binding ON binding.workspace_id=srs.workspace_id AND binding.session_id=srs.session_id
-		LEFT JOIN session_events idle ON idle.workspace_id=srs.workspace_id AND idle.session_id=srs.session_id AND idle.event_id=srs.status_event_id
 		WHERE srs.workspace_id=$1 AND srs.session_id=$2 AND srs.status='idle'
 		AND srs.cleanup_after IS NULL AND srs.cleanup_job_id IS NULL
 		AND srs.cleanup_enqueued_at IS NULL AND srs.cleanup_claimed_at IS NULL
 		AND s.lifecycle_state='active' AND s.status<>'terminated'
 		AND ((binding.binding_id=srs.binding_id AND binding.binding_generation=srs.binding_generation)
 		  OR (srs.status_event_id IS NULL AND srs.binding_id IS NULL AND srs.binding_generation IS NULL))
-		AND (srs.status_event_id IS NULL OR (idle.type='session.status_idle' AND idle.latest_stream_position>0))
 		AND NOT EXISTS (SELECT 1 FROM session_threads thread
 		  WHERE thread.workspace_id=$1 AND thread.session_id=$2 AND thread.status IN ('running','rescheduling'))
 		AND NOT EXISTS (SELECT 1 FROM session_runtime_inbox inbox
