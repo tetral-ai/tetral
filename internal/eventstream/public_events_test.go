@@ -1,5 +1,3 @@
-// Layer 1: Event Stream's projection and writer against the OpenAPI file, in
-// process.
 package eventstream_test
 
 import (
@@ -17,9 +15,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/eventwire"
 )
 
-// storedPublicEvents is one payload, with the fields its writer stores, for
-// every public event type, and for session.error one for every error the
-// file declares.
 func storedPublicEvents() (events map[string]string, sessionErrors map[string]string) {
 	repository := func(errorType string) string {
 		return `{"type":"` + errorType + `","repository_url":"https://github.com/acme/app","message":"preparation failed","retry_status":{"type":"retrying"}}`
@@ -50,7 +45,7 @@ func storedPublicEvents() (events map[string]string, sessionErrors map[string]st
 			"session.thread_status_rescheduled": `{"session_thread_id":"sthr_rescheduled","task_name":"callable_rescheduled","agent_type":"worker"}`,
 			"session.thread_status_terminated":  `{"session_thread_id":"sthr_terminated","task_name":"callable_terminated","agent_type":"general"}`,
 			"session.updated":                   `{}`,
-			"session.computer_replaced":         `{"computer_id":"comp_example","instance_id":"inst_retired"}`,
+			"session.computer_replaced":         `{"computer_id":"comp_example"}`,
 			"session.deleted":                   `{}`,
 			"span.model_request_start":          `{}`,
 			"span.model_request_end":            `{"model_request_start_id":"sevt_model_start","is_error":false,"model_usage":{"cache_creation_input_tokens":1,"cache_read_input_tokens":2,"input_tokens":3,"output_tokens":4,"speed":null}}`,
@@ -74,7 +69,6 @@ func storedPublicEvents() (events map[string]string, sessionErrors map[string]st
 		}
 }
 
-// declaredSessionErrors lists the error types the file gives session.error.
 func declaredSessionErrors(t *testing.T) []string {
 	t.Helper()
 	data, err := api.Files.ReadFile(api.File)
@@ -98,11 +92,6 @@ func declaredSessionErrors(t *testing.T) []string {
 	return slices.Sorted(maps.Keys(file.Components.Schemas["BetaManagedAgentsSessionErrorEvent"].Properties["error"].Discriminator.Mapping))
 }
 
-// Every public event type, and every error of session.error, is projected
-// from its stored payload into an event within Engine's OpenAPI file, on the
-// list and on the stream of a Session and of a thread. The stored payload
-// also holds the row's internal fields and fields named as the event's own;
-// none of them reaches the event, which the file's closed objects show.
 func TestEveryPublicEventProjectsWithinTheFile(t *testing.T) {
 	stored, sessionErrors := storedPublicEvents()
 	types := slices.Sorted(maps.Keys(stored))
@@ -120,9 +109,7 @@ func TestEveryPublicEventProjectsWithinTheFile(t *testing.T) {
 		if err := json.Unmarshal([]byte(payload), &fields); err != nil {
 			t.Fatalf("stored %s payload: %v", eventType, err)
 		}
-		for name, value := range map[string]any{"id": "payload_id", "type": "payload.type", "processed_at": "payload_time", "payload": map[string]any{"secret": true},
-			"session_id": "sesn_internal", "thread_id": "sthr_internal", "runtime_input_id": "rin_internal", "queue_job_id": "job_internal",
-			"partition_key": "partition_internal", "correlation_id": "correlation_internal"} {
+		for name, value := range map[string]any{"id": "payload_id", "type": "payload.type", "processed_at": "payload_time"} {
 			fields[name] = value
 		}
 		row, err := json.Marshal(fields)
@@ -139,7 +126,6 @@ func TestEveryPublicEventProjectsWithinTheFile(t *testing.T) {
 	for _, errorType := range slices.Sorted(maps.Keys(sessionErrors)) {
 		add("session.error", `{"error":`+sessionErrors[errorType]+`}`)
 	}
-	// session.deleted ends a stream, so it is the last row.
 	add("session.deleted", stored["session.deleted"])
 	changes := make([]eventstream.StreamChange, len(events))
 	for index, event := range events {

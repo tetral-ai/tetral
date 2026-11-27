@@ -319,7 +319,7 @@ func TestEventStreamSSEStartsAtCurrentHighWaterAndClosesOnDeleted(t *testing.T) 
 		changes: []eventstream.StreamChange{
 			{StreamPosition: 9, Event: eventstream.Event{ID: "evt_old", Type: "agent.message", SessionID: "sesn_stream", Payload: json.RawMessage(`{"content":[{"type":"text","text":"old"}]}`)}},
 			{StreamPosition: 11, Event: eventstream.Event{ID: "evt_new", Type: "agent.message", SessionID: "sesn_stream", Payload: json.RawMessage(`{"content":[{"type":"text","text":"new"}]}`)}},
-			{StreamPosition: 12, Event: eventstream.Event{ID: "evt_deleted", Type: "session.deleted", SessionID: "sesn_stream", Payload: json.RawMessage(`{"deleted":true}`)}},
+			{StreamPosition: 12, Event: eventstream.Event{ID: "evt_deleted", Type: "session.deleted", SessionID: "sesn_stream", Payload: json.RawMessage(`{"type":"session.deleted"}`)}},
 		},
 	}
 	router := streamRouter(t, reader, verifier)
@@ -428,7 +428,7 @@ func TestEventStreamThreadSSEStartsAtThreadHighWater(t *testing.T) {
 		changes: []eventstream.StreamChange{
 			{StreamPosition: 19, Event: eventstream.Event{ID: "evt_old_thread", Type: "agent.message", SessionID: "sesn_thread_stream", ThreadID: "thr_child", Payload: json.RawMessage(`{"content":[{"type":"text","text":"old"}]}`)}},
 			{StreamPosition: 21, Event: eventstream.Event{ID: "evt_new_thread", Type: "agent.thread_message_sent", SessionID: "sesn_thread_stream", ThreadID: "thr_child", Payload: json.RawMessage(`{"target_thread_id":"thr_target","target_task_name":"child","message":{"content":[{"type":"text","text":"new"}]}}`)}},
-			{StreamPosition: 22, Event: eventstream.Event{ID: "evt_deleted_thread", Type: "session.deleted", SessionID: "sesn_thread_stream", ThreadID: "thr_child", Payload: json.RawMessage(`{"deleted":true}`)}},
+			{StreamPosition: 22, Event: eventstream.Event{ID: "evt_deleted_thread", Type: "session.deleted", SessionID: "sesn_thread_stream", ThreadID: "thr_child", Payload: json.RawMessage(`{"type":"session.deleted"}`)}},
 		},
 	}
 	router := streamRouter(t, reader, verifier)
@@ -886,8 +886,6 @@ func (r *recordingReader) ListThreadEventChanges(_ context.Context, _ workspace.
 	return r.ListSessionEventChanges(context.Background(), workspace.DefaultID, "", after, 0)
 }
 
-// ReadSessionSignals reports every Session unchanged. It runs on the shared
-// check workers and touches no recorded field.
 func (*recordingReader) ReadSessionSignals(_ context.Context, _ workspace.ID, sessionIDs []string) ([]eventstream.SessionSignal, error) {
 	signals := make([]eventstream.SessionSignal, 0, len(sessionIDs))
 	for _, sessionID := range sessionIDs {
@@ -896,9 +894,6 @@ func (*recordingReader) ReadSessionSignals(_ context.Context, _ workspace.ID, se
 	return signals, nil
 }
 
-// streamRouter mounts the Event Stream router with its own shared idle checks.
-// Its streams return after one completed unchanged check while idle, so a
-// recorder can read the finished body.
 func streamRouter(t *testing.T, reader *recordingReader, verifier *auth.InternalPrincipalVerifier) http.Handler {
 	t.Helper()
 	idle := eventstreamservice.NewIdleCoalescer(reader, time.Millisecond, nil)
@@ -934,15 +929,10 @@ func signedRequest(t *testing.T, signer *auth.InternalPrincipalSigner, method st
 	return request
 }
 
-// listRouter mounts the list handler through the public API router exactly as
-// the API service does: signed principal admission, declared operations and
-// the production boundary middleware. A nil logger keeps the router default.
 func listRouter(reader eventstream.ListReader, verifier *auth.InternalPrincipalVerifier, logger *slog.Logger) http.Handler {
 	return httpapi.NewRouter(nil, "", httpapi.WithSessionEventListHandler(eventstream.NewListHandler(reader)), httpapi.WithInternalPrincipalVerifier(verifier), httpapi.WithLogger(logger))
 }
 
-// The router's default logger writes as the API service, whose table declares
-// the failure records of the boundary.
 func init() {
 	table, err := os.ReadFile("../../services/api/observability.json")
 	if err != nil {
@@ -1128,8 +1118,6 @@ func (r *recordingReader) ListRequestFinalMessages(context.Context, eventstream.
 
 func TestPublicAuthorizationEventReadsDenyBeforeReaderAccess(t *testing.T) {
 	signer, verifier := testInternalPrincipalPair(t)
-	// Bounded signed admission uses the production operation policy. Restricted
-	// product roles are not assignable; this fixture removes event permissions.
 	principal := auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_restricted_fixture")
 	principal.Authority.Operations = []auth.Operation{auth.OperationModelsList}
 	for _, path := range []string{

@@ -199,30 +199,23 @@ func TestMarshalPublicEventOmitsPrimaryThreadAgentNameAliases(t *testing.T) {
 	}
 }
 
-func TestMarshalPublicEventRedactsInternalModelRequestEndFields(t *testing.T) {
+func TestUnservedStoredKeyNamesAnInternalModelRequestEndField(t *testing.T) {
+	internal := json.RawMessage(`{"type":"span.model_request_end","model_request_start_id":"evt_start","is_error":true,"model_usage":{"input_tokens":3,"output_tokens":1},"request_kind":"approval_reviewer"}`)
+	key, err := eventwire.UnservedStoredKey("span.model_request_end", internal)
+	if err != nil || key != "request_kind" {
+		t.Fatalf("unserved key of an internal request-end field = %q, %v; want request_kind", key, err)
+	}
+	served := json.RawMessage(`{"type":"span.model_request_end","model_request_start_id":"evt_start","is_error":true,"model_usage":{"input_tokens":3,"output_tokens":1}}`)
+	if key, err := eventwire.UnservedStoredKey("span.model_request_end", served); err != nil || key != "" {
+		t.Fatalf("unserved key of the served request-end fields = %q, %v; want none", key, err)
+	}
 	processedAt := "2026-07-10T00:00:00Z"
-	body, err := eventwire.MarshalPublicEvent(
-		"evt_end",
-		"span.model_request_end",
-		json.RawMessage(`{"model_request_id":"mreq_internal","model_request_start_id":"evt_start","request_kind":"approval_reviewer","is_error":true,"finish_reason":"error","model_usage":{"input_tokens":3,"output_tokens":1},"request_usage":{"provider_usage_json":"secret"},"error_kind":"runtime_persistence_error"}`),
-		&processedAt,
-	)
+	body, err := eventwire.MarshalPublicEvent("evt_end", "span.model_request_end", served, &processedAt)
 	if err != nil {
 		t.Fatalf("MarshalPublicEvent: %v", err)
 	}
-	var event map[string]json.RawMessage
-	if err := json.Unmarshal(body, &event); err != nil {
-		t.Fatalf("decode event: %v", err)
-	}
-	for _, forbidden := range []string{"model_request_id", "request_kind", "finish_reason", "request_usage", "error_kind"} {
-		if _, exists := event[forbidden]; exists {
-			t.Fatalf("public request-end event leaked %q: %s", forbidden, body)
-		}
-	}
-	if string(event["model_request_start_id"]) != `"evt_start"` || string(event["is_error"]) != "true" {
-		t.Fatalf("public request-end fields = %s; want SDK fields retained", body)
-	}
-	if string(event["model_usage"]) != `{"input_tokens":3,"output_tokens":1}` {
-		t.Fatalf("public model_usage = %s; want public usage retained", event["model_usage"])
+	want := `{"id":"evt_end","is_error":true,"model_request_start_id":"evt_start","model_usage":{"input_tokens":3,"output_tokens":1},"processed_at":"2026-07-10T00:00:00Z","type":"span.model_request_end"}`
+	if string(body) != want {
+		t.Fatalf("public request-end event = %s; want %s", body, want)
 	}
 }

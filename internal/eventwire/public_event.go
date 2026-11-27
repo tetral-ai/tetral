@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 )
 
@@ -99,22 +100,39 @@ func PublicEventTypes() []string {
 	}
 }
 
+var storedServedKeys = map[string][]string{
+	eventTypeUserMessage:                 {"content"},
+	eventTypeAgentMessage:                {"content"},
+	eventTypeUserInterrupt:               {"session_thread_id"},
+	eventTypeUserToolConfirmation:        {"tool_use_id", "result", "deny_message", "session_thread_id"},
+	eventTypeAgentToolUse:                {"name", "input", "evaluated_permission", "session_thread_id"},
+	eventTypeAgentToolResult:             {"tool_use_id", "content", "is_error"},
+	eventTypeAgentMCPToolUse:             {"name", "input", "mcp_server_name", "evaluated_permission", "session_thread_id"},
+	eventTypeAgentMCPToolResult:          {"mcp_tool_use_id", "content", "is_error"},
+	eventTypeSessionError:                {"error"},
+	eventTypeSessionComputerReplaced:     {"computer_id"},
+	eventTypeSessionUpdated:              {"agent", "metadata", "title"},
+	eventTypeSpanModelRequestEnd:         {"model_request_start_id", "is_error", "model_usage"},
+	eventTypeAgentThinking:               {},
+	eventTypeAgentThreadContextCompacted: {},
+	eventTypeSessionDeleted:              {},
+	eventTypeSessionStatusRescheduled:    {},
+	eventTypeSessionStatusRunning:        {},
+	eventTypeSessionStatusTerminated:     {},
+	eventTypeSpanModelRequestStart:       {},
+}
+
 func projectPublicPayload(eventType string, fields map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	if _, ok := storedServedKeys[eventType]; ok {
+		served := make(map[string]json.RawMessage, len(fields))
+		for key, value := range fields {
+			if key != "type" {
+				served[key] = value
+			}
+		}
+		return served, nil
+	}
 	switch eventType {
-	case eventTypeUserMessage, eventTypeAgentMessage:
-		return retainFields(fields, "content"), nil
-	case eventTypeUserInterrupt:
-		return retainFields(fields, "session_thread_id"), nil
-	case eventTypeUserToolConfirmation:
-		return retainFields(fields, "tool_use_id", "result", "deny_message", "session_thread_id"), nil
-	case eventTypeAgentToolUse:
-		return retainFields(fields, "name", "input", "evaluated_permission", "session_thread_id"), nil
-	case eventTypeAgentToolResult:
-		return retainFields(fields, "tool_use_id", "content", "is_error"), nil
-	case eventTypeAgentMCPToolUse:
-		return retainFields(fields, "name", "input", "mcp_server_name", "evaluated_permission", "session_thread_id"), nil
-	case eventTypeAgentMCPToolResult:
-		return retainFields(fields, "mcp_tool_use_id", "content", "is_error"), nil
 	case eventTypeAgentThreadMessageSent:
 		return projectThreadMessage(fields, "target_thread_id", "target_task_name", "to_session_thread_id", "to_agent_name")
 	case eventTypeAgentThreadMessageReceived:
@@ -123,10 +141,6 @@ func projectPublicPayload(eventType string, fields map[string]json.RawMessage) (
 		projected := retainFields(fields, "stop_reason")
 		projected["stop_details"] = json.RawMessage("null")
 		return projected, nil
-	case eventTypeSessionError:
-		return retainFields(fields, "error"), nil
-	case eventTypeSessionComputerReplaced:
-		return retainFields(fields, "computer_id"), nil
 	case eventTypeSessionThreadCreated:
 		projected := projectThreadStatus(fields, false)
 		projected["workflow_run_id"] = json.RawMessage("null")
@@ -137,18 +151,6 @@ func projectPublicPayload(eventType string, fields map[string]json.RawMessage) (
 		return projectThreadStatus(fields, false), nil
 	case eventTypeSessionThreadStatusIdle:
 		return projectThreadStatus(fields, true), nil
-	case eventTypeSessionUpdated:
-		return retainFields(fields, "agent", "metadata", "title"), nil
-	case eventTypeSpanModelRequestEnd:
-		return retainFields(fields, "model_request_start_id", "is_error", "model_usage"), nil
-	case eventTypeAgentThinking,
-		eventTypeAgentThreadContextCompacted,
-		eventTypeSessionDeleted,
-		eventTypeSessionStatusRescheduled,
-		eventTypeSessionStatusRunning,
-		eventTypeSessionStatusTerminated,
-		eventTypeSpanModelRequestStart:
-		return map[string]json.RawMessage{}, nil
 	default:
 		return nil, fmt.Errorf("unsupported public session event type %q", eventType)
 	}
@@ -221,16 +223,24 @@ func UnservedStoredKey(eventType string, payload json.RawMessage) (string, error
 			return "", fmt.Errorf("session event payload must be an object: %w", err)
 		}
 	}
-	projected, err := projectPublicPayload(eventType, fields)
-	if err != nil {
-		return "", err
-	}
-	renamed := servedNames(eventType)
 	keys := make([]string, 0, len(fields))
 	for key := range fields {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	if served, ok := storedServedKeys[eventType]; ok {
+		for _, key := range keys {
+			if key != "type" && !slices.Contains(served, key) {
+				return key, nil
+			}
+		}
+		return "", nil
+	}
+	projected, err := projectPublicPayload(eventType, fields)
+	if err != nil {
+		return "", err
+	}
+	renamed := servedNames(eventType)
 	for _, key := range keys {
 		if key == "type" {
 			continue

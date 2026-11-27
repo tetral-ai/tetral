@@ -387,11 +387,13 @@ empty `page` is the SDK's null cursor and asks for the first page),
 
 Both readers hand every row body to this projection, which flattens the durable
 type-specific payload into the fork-SDK Event union while keeping the row-owned
-`id`, `type`, and `processed_at` authoritative and dropping internal transport
-fields (internal queue IDs, runtime input IDs, partition keys, Bridge delivery
-IDs). Redaction is per-type field selection, not a blanket strip: each event
-type retains only its wire-owned fields, so `span.model_request_end` keeps
-`model_usage` while dropping the rest of its internal payload.
+`id`, `type`, and `processed_at` authoritative. A payload stores only the keys
+its public event serves: the one feed writer
+(`internal/sessioneventwrite.InsertInitialTx`) refuses any other key through
+`eventwire.UnservedStoredKey`, so the projection serves such a payload as
+stored. It renders only where a public field differs from its stored one: the
+thread lineage names of `agent.thread_message_*` and `session.thread_*`, and the
+`stop_details` and `workflow_run_id` fields it adds.
 
 - **Invariants a replacement must preserve**: no generic `payload` or
   `session_id`/`thread_id` envelope on the wire; row metadata wins over payload
@@ -399,7 +401,7 @@ type retains only its wire-owned fields, so `span.model_request_end` keeps
 - **Conformance**:
   `TestMarshalPublicEventFlattensPayloadAndKeepsRowMetadataAuthoritative`,
   `TestMarshalPublicEventProjectsBridgeChildVariantsWithExactLineage`,
-  `TestMarshalPublicEventRedactsInternalModelRequestEndFields`,
+  `TestUnservedStoredKeyNamesAnInternalModelRequestEndField`,
   `TestMarshalPublicEventOmitsPrimaryThreadAgentNameAliases`.
 
 ### Attachment rendering
@@ -504,7 +506,7 @@ does not implement future per-resource collection filtering.
 | `TestPreviewMetrics*` | `services/event-stream/preview_metrics_test.go` | balanced ownership gauges, fixed latency bucket observations and labels, End/cancel/reset sequencer cleanup |
 | `TestPreviewHub*` / `TestPreviewWriter*` / `TestStreamQuery*` | `services/event-stream/preview_*_test.go` | transport component: fan-out/refcounts, last-unsubscribe race (no Subscribe while the previous subscription is still closing), queued/in-flight accounting, sequence prefixes, exact closure, eligible identity, classified unavailable admission and bounded state |
 | `TestPreviewProtocol*` / `TestPreviewDecoder*` / `TestPreviewEncodedFrameByteBound` | `internal/eventwire/preview_event_test.go` | shared private/public fixtures, scope/vocabulary rejection, Unicode safety and encoded-size boundary |
-| `TestMarshalPublicEvent*` | `internal/eventwire/public_event_test.go` | wire projection: flattened union, authoritative row metadata, internal-field redaction, child-variant lineage |
+| `TestMarshalPublicEvent*` / `TestUnservedStoredKey*` | `internal/eventwire/public_event_test.go` | wire projection: flattened union, authoritative row metadata, the served keys a write must keep to, child-variant lineage |
 | `TestDependenciesStayWithTheirOwners` / `TestPostgreSQLRoleContractIsIdempotentAndLeastPrivilege` | `integration/static/dependency_owners_test.go`, `database/apply_roles_postgresql_test.go` | this service imports no execution or writer package, and its database role only reads the events |
 | `TestEventStreamCommand*` | `services/event-stream/cmd/event-stream/main_test.go` | startup: required internal-principal key, scoped routes, `/metrics` off the main port |
 | `TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM` | `integration/service_command_process_test.go` | the command as its own process: schema and runtime-role verification before serving, startup-failure records with their cause |
