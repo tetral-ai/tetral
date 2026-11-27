@@ -2,7 +2,6 @@ package integration
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -10,8 +9,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/eventstream"
-	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/session"
@@ -37,7 +34,6 @@ func (s *rowsSession) answer(threadID, requestID, text string) string {
 func TestUsageCountsEndedRequestsAndTheStreamShowsOnlyProviderAnswers(t *testing.T) {
 	s := newRowsSession(t)
 	api := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "api", nil)))
-	reader := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "event_stream", nil)))
 	usage := func() string {
 		t.Helper()
 		thread, err := api.GetThread(s.ctx, workspace.DefaultID, s.sessionID, s.mainID)
@@ -50,26 +46,7 @@ func TestUsageCountsEndedRequestsAndTheStreamShowsOnlyProviderAnswers(t *testing
 		}
 		return string(encoded)
 	}
-	finals := func(endEventID string) []string {
-		t.Helper()
-		var out []string
-		var after int64
-		for {
-			page, err := reader.ListRequestFinalMessages(s.ctx, eventstream.ReadScope{WorkspaceID: workspace.DefaultID, SessionID: s.sessionID}, endEventID, after, 1)
-			var notFound *httpapi.NotFoundError
-			if errors.As(err, &notFound) {
-				return append(out, "not found")
-			}
-			if err != nil {
-				t.Fatalf("the stream's final messages of %s: %v", endEventID, err)
-			}
-			if len(page) == 0 {
-				return out
-			}
-			out = append(out, page[0].Event.ID)
-			after = page[0].Sequence
-		}
-	}
+	frames := subscribeToSessionStream(t, s)
 
 	runID, _ := s.openRun(s.mainID, "hello")
 	before := usage()
@@ -94,8 +71,8 @@ func TestUsageCountsEndedRequestsAndTheStreamShowsOnlyProviderAnswers(t *testing
 		t.Fatalf("the usage before the request = %s, %v; want zero counters and null cache creation", before, err)
 	}
 
-	s.compact("mreq_summary")
-	summaryEnd := s.queryString(`SELECT event_id FROM session_events WHERE workspace_id='default' AND session_id=$1 AND model_request_id='mreq_summary' AND type='span.model_request_end'`)
+	s.compactSaying("mreq_summary", "the summary")
+	summaryMessage := s.queryString(`SELECT event_id FROM session_events WHERE workspace_id='default' AND session_id=$1 AND model_request_id='mreq_summary' AND type='agent.message'`)
 	s.idle(s.mainID, runID, "end_turn")
 
 	trunk, err := s.bridge.EnsureApprovalReviewerTrunk(s.ctx, &bridgev1.EnsureApprovalReviewerTrunkRequest{Scope: s.scope(s.mainID), EnsureOperationId: id.New("ensure_")})
@@ -105,18 +82,30 @@ func TestUsageCountsEndedRequestsAndTheStreamShowsOnlyProviderAnswers(t *testing
 	reviewer := trunk.GetCommitted().GetReviewerThreadId()
 	reviewRun, _ := s.openRun(reviewer, "")
 	s.startKind(reviewer, "mreq_review", runtimecontrol.RequestKindApprovalReviewer, 0)
-	s.answer(reviewer, "mreq_review", "approve")
-	reviewEnd := s.end(reviewer, &bridgev1.WriteRequestEndRequest{ModelRequestId: "mreq_review", FinishReason: "end_turn"}).GetCommitted().GetRequestEndEventId()
+	reviewMessage := s.answer(reviewer, "mreq_review", "approve")
+	s.end(reviewer, &bridgev1.WriteRequestEndRequest{ModelRequestId: "mreq_review", FinishReason: "end_turn"})
 	s.idle(reviewer, reviewRun, "end_turn")
+	s.idle(s.mainID, s.running(s.mainID), "end_turn")
+	last := s.queryString(`SELECT event_id FROM session_events WHERE workspace_id='default' AND session_id=$1 AND session_visible ORDER BY insert_stream_position DESC LIMIT 1`)
 
-	if got := finals(providerEnd); len(got) != 1 || got[0] != message {
-		t.Fatalf("the provider request's final messages = %v; want %s", got, message)
+	served := map[string]bool{}
+	deadline := time.After(30 * time.Second)
+	for !served[last] {
+		select {
+		case frame, open := <-frames:
+			if !open {
+				t.Fatal("the stream closed")
+			}
+			served[frame.ID] = true
+		case <-deadline:
+			t.Fatalf("the stream served %v and not the last event %s", served, last)
+		}
 	}
-	if got := finals(summaryEnd); len(got) != 0 {
-		t.Fatalf("the summary request's final messages = %v; want none", got)
+	if !served[providerEnd] || !served[message] {
+		t.Fatalf("the stream served %v; want the provider request's end %s and its message %s", served, providerEnd, message)
 	}
-	if got := finals(reviewEnd); len(got) != 1 || got[0] != "not found" {
-		t.Fatalf("the reviewer request's final messages = %v; want none served", got)
+	if served[summaryMessage] || served[reviewMessage] {
+		t.Fatalf("the stream served the summary's message %t and the reviewer's message %t; want neither", served[summaryMessage], served[reviewMessage])
 	}
 }
 

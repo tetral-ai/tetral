@@ -67,6 +67,9 @@ holds the signed `session_events` page token.
   expiring change row.
 - A change-feed `agent.message` of a model request carries no payload
   (`DeferredMessage`); its body is read only through `ListRequestFinalMessages`
-  after the scoped End and Start lookup. `services/event-stream`'s
+  after the scoped End and Start lookup. That lookup reads the kind from the
+  request's `session_model_requests` row: only an `agent_provider_request`
+  serves its final messages, and an `approval_reviewer` or
+  `compaction_summary` request serves none. `services/event-stream`'s
   `preview_writer.go` consumes that contract, and its `idle_checks.go` reads
   `ReadSessionSignals`.

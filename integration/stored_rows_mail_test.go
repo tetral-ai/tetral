@@ -122,12 +122,24 @@ func (s *rowsSession) readMail(childID string) (deliveryID, content string) {
 
 func (s *rowsSession) compact(requestID string) {
 	s.t.Helper()
-	var through int64
-	if err := s.admin.QueryRowContext(s.ctx, `SELECT COALESCE(MAX(sequence), 0) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2`,
-		s.sessionID, s.mainID).Scan(&through); err != nil {
-		s.t.Fatal(err)
+	s.compactSaying(requestID, "")
+}
+
+func (s *rowsSession) compactSaying(requestID, text string) {
+	s.t.Helper()
+	boundary := func() int64 {
+		var through int64
+		if err := s.admin.QueryRowContext(s.ctx, `SELECT COALESCE(MAX(sequence), 0) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2`,
+			s.sessionID, s.mainID).Scan(&through); err != nil {
+			s.t.Fatal(err)
+		}
+		return through
 	}
-	s.startKind(s.mainID, requestID, runtimecontrol.RequestKindCompactionSummary, through)
+	s.startKind(s.mainID, requestID, runtimecontrol.RequestKindCompactionSummary, boundary())
+	if text != "" {
+		s.answer(s.mainID, requestID, text)
+	}
+	through := boundary()
 	if response := s.end(s.mainID, &bridgev1.WriteRequestEndRequest{
 		ModelRequestId: requestID, FinishReason: "end_turn",
 		CompactionContext: sessionfixture.BridgeTextContextDeltaForTest("summary"), CompactedThroughMessageSequence: &through,
