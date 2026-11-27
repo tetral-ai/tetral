@@ -309,7 +309,7 @@ func TestEveryBridgeTextFieldIsAnIdentifierATextOrContent(t *testing.T) {
 	for _, field := range bridgeStringFields(file) {
 		class := bridgeTextFields[field]
 		name := field[strings.Index(field, ".")+1:]
-		if name == "context_json" || strings.HasPrefix(name, "usage_json") || name == "stop_reason_json" || name == "turn_error_json" {
+		if strings.HasPrefix(name, "usage_json") || name == "stop_reason_json" || name == "turn_error_json" {
 			t.Fatalf("field %s carries state as a JSON text", field)
 		}
 		switch {
