@@ -514,10 +514,13 @@ changes provider-context eligibility while retaining the original audit events.
   `control_operation_id`, `control_action`, the target's `control_disposition`
   and the asking call in `control_source_tool_use_event_id`. A target that
   needs a delivery gets the row `queued` with its Queue job; any other target
-  gets it `committed` in the same transaction. The same transaction parks every
-  target's pending task notifications (`deferTargetTaskNotificationsTx`): it
-  closes their pending Queue jobs first, and a job already leased acknowledges
-  its own lease once it sees the fence. A repeat of the admission, the
+  gets it `committed` in the same transaction. For a close, the same
+  transaction parks every target's pending task notifications
+  (`deferTargetTaskNotificationsTx`): it closes their pending Queue jobs first,
+  and a job already leased acknowledges its own lease once it sees the fence.
+  An interrupt that does not close leaves the target's task notifications and
+  their jobs as they are, and its wait ends when its control row is committed;
+  a close's wait also waits for the target's pending task notification jobs. A repeat of the admission, the
   wait for the command and the close read the command and its targets from
   these rows, and the root target is the one whose parent is the asking thread;
   the declaration digest is derived from the rows again, without requiring an

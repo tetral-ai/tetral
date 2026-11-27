@@ -61,7 +61,7 @@ applied by `StoreToolReportTx` (`tool_reports.go`): it settles a pending call
 at most once, a `running` report also starts the task's background task, and
 a `terminal` one moves its record to `reported` and ends a running background
 task with one `task_notification` for the calling thread, born parked when
-that thread or an ancestor is closing or closed (under the Session's Runtime
+a close of that thread or an ancestor is in progress or done (under the Session's Runtime
 binding, or with no custody once that binding is gone, until a resume queues
 it with its job) and absent for an archived or deleted Session. When a
 connection ends (`hubflow.EndConnection`),
@@ -335,3 +335,37 @@ and Bridge passes `internal/computer.AdmissionRouting`. `StoreToolReportTx`
 returns the Session errors a report names in its `StoredReport`, and
 computer-hub writes them through `internal/computer.WriteSessionErrors` in the
 same transaction.
+
+A report answers the record `ReportedDispatchTx` finds without a lock: the
+`request_message_id` issued on the report's connection, `ready` or `reported`,
+of its Session, binding, tool use and task, a `tool.execute` for an execution
+report and a `tool.stdin` or `tool.cancel` for a control reply; any other
+report is `unknown_instruction`. computer-hub holds the report's connection
+`FOR UPDATE` and finds its `message_id` in no replay record before
+`StoreToolReportTx` stores it; that writer then locks the computer row, the
+call's row and the record, and applies these rules at the database clock:
+
+- A `running` or `terminal` report settles a pending call with its result
+  (`{"settlement":"report"}`); a `running` one that settles it starts the
+  task's background task. A `terminal` report moves the record to `reported`
+  and ends a running background task, `completed` for a success and `failed`
+  otherwise, with its notification. A `running` report after the call settled,
+  and any report after the record was reported, changes nothing more.
+- A `rejected` report moves the record to `reported` and settles a pending call
+  `{"settlement":"rejected"}`. Engine logs the rejection as
+  `tool.report_rejected` except for `binding_unavailable`, which reaches only
+  the model, and `sandbox_unavailable`, whose first rejection for a Session on
+  a connection is a Session error, as is each drive a report lists as
+  unmounted. Report bodies are decoded in Go, never cast in SQL, since report
+  text may hold U+0000.
+- A control reply moves its record to `reported`; a reply to a `tool.stdin`
+  settles its pending `write_stdin` `{"settlement":"reply"}`. A reply to a
+  `tool.cancel` reaches no call.
+
+A stored report records its spans in the trace of the call's trace context
+(`RecordToolSpans`). A terminal report with metrics gives the CLI's span
+`execute_tool <tool>`, which ends when the report was received and lasts
+`wall_time_ms`, with the children `queued`, `drive_wait`, `run` and `sync` laid
+end to end from its start in that order and of those lengths; a report that
+settled its call gives `tool.settle` over the settlement. No CLI clock is read:
+the CLI reports durations only.

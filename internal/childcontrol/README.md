@@ -19,6 +19,14 @@ The call rows are read the same way, so each producer's role needs only
 | --- | --- |
 | `ThreadOrAncestorClosingTx` | the Thread or an ancestor has an interrupt or close still in progress |
 | `ThreadOrAncestorClosingOrClosedTx` | as above, or the Thread or an ancestor is `closed_for_runtime`; a producer whose result must wait in parked custody after a child closed uses it, while reactivation uses the first so it can reopen the closed subtree |
+| `ThreadOrAncestorCloseInProgressTx` | the Thread or an ancestor has a close still in progress; an interrupt that does not close is not counted |
+| `ThreadOrAncestorClosedOrCloseInProgressTx` | as above, or the Thread or an ancestor is `closed_for_runtime` |
+
+A task notification is parked only for a close: the writer that ends a task,
+Bridge's commit of a task notification's result and Job Runner's lease and
+preparation of a task notification read the two close functions, so a task
+notification of a Thread whose interrupt waits for its commit is written,
+delivered and committed as usual.
 
 A failed or terminated Thread is never fenced. Each pending interrupt or close
 of the Thread or an ancestor is one candidate: its control row, the mailbox row

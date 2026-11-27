@@ -480,8 +480,8 @@ that an input's producer created to the selected Runtime. A
   before the readiness and target availability gates and never consults
   Kubernetes, so a transient control-plane observation cannot exhaust accepted
   custody.
-- A leased task notification of a Thread that is closing, or whose ancestor is,
-  moves from Queue custody to the dormant Inbox row (`deferLeasedTaskNotificationTx`) under the
+- A leased task notification of a Thread whose close, or an ancestor's, is in
+  progress moves from Queue custody to the dormant Inbox row (`deferLeasedTaskNotificationTx`) under the
   Session mutation lock, so the close fence and the Inbox transition have one
   winner with the notification's commit and resume.
 - An interrupt passes the same authority check twice: in preparation, before any

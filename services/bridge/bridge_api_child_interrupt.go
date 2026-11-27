@@ -112,6 +112,9 @@ func (s *PostgreSQLBridgeAPIStore) AdmitChildInterrupt(ctx context.Context, requ
 			}
 			targets = append(targets, target)
 		}
+		if command.action != bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE {
+			return nil
+		}
 		return deferTargetTaskNotificationsTx(ctx, tx, request.GetScope(), targetIDs, now)
 	})
 	if err != nil {
@@ -163,7 +166,7 @@ func (s *PostgreSQLBridgeAPIStore) AwaitChildInterrupt(ctx context.Context, requ
 		}
 		pending := false
 		for _, target := range stored {
-			outcome, targetPending, err := childInterruptOutcomeTx(ctx, tx, request.GetScope(), target)
+			outcome, targetPending, err := childInterruptOutcomeTx(ctx, tx, request.GetScope(), target, command.action)
 			if err != nil {
 				return err
 			}
@@ -549,7 +552,7 @@ func validateStoredChildInterruptRequestTx(ctx context.Context, tx *dbconnect.Tx
 	return nil
 }
 
-func childInterruptOutcomeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, target *bridgev1.ChildInterruptTarget) (*bridgev1.ChildInterruptTargetOutcome, bool, error) {
+func childInterruptOutcomeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, target *bridgev1.ChildInterruptTarget, action bridgev1.ChildControlAction) (*bridgev1.ChildInterruptTargetOutcome, bool, error) {
 	outcome := &bridgev1.ChildInterruptTargetOutcome{ChildThreadId: target.GetChildThreadId()}
 	switch target.GetDisposition() {
 	case bridgev1.ChildInterruptDisposition_CHILD_INTERRUPT_DISPOSITION_ALREADY_CLOSED:
@@ -581,6 +584,10 @@ func childInterruptOutcomeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridg
 	}
 	switch inboxStatus {
 	case "committed":
+		if action != bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE {
+			outcome.Outcome = bridgev1.ChildInterruptOutcome_CHILD_INTERRUPT_OUTCOME_COMPLETED
+			return outcome, false, nil
+		}
 		active, err := targetHasActiveTaskNotificationJobsTx(ctx, tx, scope, target.GetChildThreadId())
 		if err != nil {
 			return nil, false, err
@@ -729,7 +736,7 @@ func validateChildCloseCensusTx(ctx context.Context, tx *dbconnect.Tx, scope *br
 		}
 	}
 	for _, target := range stored {
-		outcome, pending, err := childInterruptOutcomeTx(ctx, tx, scope, target)
+		outcome, pending, err := childInterruptOutcomeTx(ctx, tx, scope, target, command.action)
 		if err != nil {
 			return err
 		}

@@ -1339,7 +1339,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) MarkRuntimeInputAccepted(ctx context.Co
 			}
 		}
 		if job.InputKind == "task_notification" {
-			closing, err := childcontrol.ThreadOrAncestorClosingTx(ctx, tx, job.WorkspaceID, job.SessionID, job.SessionThreadID)
+			closing, err := childcontrol.ThreadOrAncestorCloseInProgressTx(ctx, tx, job.WorkspaceID, job.SessionID, job.SessionThreadID)
 			if err != nil {
 				return err
 			}
@@ -3297,7 +3297,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareTaskNotificationCommandTx(ctx co
 	if !terminalResultJSON.Valid || terminalResultJSON.String == "" || !json.Valid([]byte(terminalResultJSON.String)) || !runtimecontrol.ValidBackgroundTaskTerminalStatus(taskStatus) {
 		return nil, RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "task_notification_result_invalid", Message: "task notification durable result is invalid", Retryable: false}
 	}
-	closing, err := childcontrol.ThreadOrAncestorClosingTx(ctx, tx, job.WorkspaceID, job.SessionID, job.SessionThreadID)
+	closing, err := childcontrol.ThreadOrAncestorCloseInProgressTx(ctx, tx, job.WorkspaceID, job.SessionID, job.SessionThreadID)
 	if err != nil {
 		return nil, RuntimeCommandPlan{}, err
 	}

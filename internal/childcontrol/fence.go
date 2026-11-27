@@ -14,14 +14,22 @@ type fenceCandidate struct {
 }
 
 func ThreadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string) (bool, error) {
-	return threadOrAncestorClosingTx(ctx, tx, workspaceID, sessionID, threadID, false)
+	return threadOrAncestorClosingTx(ctx, tx, workspaceID, sessionID, threadID, false, false)
 }
 
 func ThreadOrAncestorClosingOrClosedTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string) (bool, error) {
-	return threadOrAncestorClosingTx(ctx, tx, workspaceID, sessionID, threadID, true)
+	return threadOrAncestorClosingTx(ctx, tx, workspaceID, sessionID, threadID, true, false)
 }
 
-func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string, includeClosed bool) (bool, error) {
+func ThreadOrAncestorCloseInProgressTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string) (bool, error) {
+	return threadOrAncestorClosingTx(ctx, tx, workspaceID, sessionID, threadID, false, true)
+}
+
+func ThreadOrAncestorClosedOrCloseInProgressTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string) (bool, error) {
+	return threadOrAncestorClosingTx(ctx, tx, workspaceID, sessionID, threadID, true, true)
+}
+
+func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string, includeClosed, closeOnly bool) (bool, error) {
 	var targetStatus string
 	if err := tx.QueryRow(ctx, `SELECT status FROM session_threads WHERE workspace_id=$1 AND session_id=$2 AND id=$3 FOR SHARE`, workspaceID, sessionID, threadID).Scan(&targetStatus); err != nil {
 		return false, err
@@ -74,6 +82,9 @@ func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 		return false, err
 	}
 	for _, candidate := range candidates {
+		if closeOnly && candidate.action != "close" {
+			continue
+		}
 		switch candidate.inboxStatus {
 		case "queued", "delivering", "accepted", "parked":
 			return true, nil

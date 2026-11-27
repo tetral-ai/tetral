@@ -95,7 +95,7 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 			return err
 		}
 		if facts.InboxStatus == "queued" || facts.InboxStatus == "parked" {
-			closing, err := childcontrol.ThreadOrAncestorClosingTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId())
+			closing, err := childcontrol.ThreadOrAncestorCloseInProgressTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId())
 			if err != nil {
 				return err
 			}
