@@ -21,6 +21,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,6 +50,16 @@ type attachmentObjects struct {
 	unreachable    atomic.Bool
 	writesRefused  atomic.Bool
 	writesReceived atomic.Int64
+	readsMu        sync.Mutex
+	reads          []string
+}
+
+func (o *attachmentObjects) takeReads() []string {
+	o.readsMu.Lock()
+	defer o.readsMu.Unlock()
+	reads := o.reads
+	o.reads = nil
+	return reads
 }
 
 func (o *attachmentObjects) Put(ctx context.Context, key string, content io.Reader, size int64) error {
@@ -60,6 +71,9 @@ func (o *attachmentObjects) Put(ctx context.Context, key string, content io.Read
 }
 
 func (o *attachmentObjects) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	o.readsMu.Lock()
+	o.reads = append(o.reads, key)
+	o.readsMu.Unlock()
 	if o.unreachable.Load() {
 		return nil, errors.New("the object store is unreachable")
 	}

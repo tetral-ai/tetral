@@ -27,6 +27,22 @@ type servedFrame struct {
 
 func subscribeToSessionStream(t *testing.T, s *rowsSession) <-chan servedFrame {
 	t.Helper()
+	return subscribeToSessionStreamOf(t, s, s.streamReader())
+}
+
+func (s *rowsSession) streamReader(options ...internaleventstream.ReaderOption) *internaleventstream.PostgreSQLReader {
+	s.t.Helper()
+	options = append([]internaleventstream.ReaderOption{internaleventstream.WithPageTokenSecret([]byte("stored-rows-stream-page-secret!!"))}, options...)
+	return internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "event_stream", nil)), options...)
+}
+
+type streamSource interface {
+	eventstream.Reader
+	eventstream.SessionSignalReader
+}
+
+func subscribeToSessionStreamOf(t *testing.T, s *rowsSession, reader streamSource) <-chan servedFrame {
+	t.Helper()
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +55,6 @@ func subscribeToSessionStream(t *testing.T, s *rowsSession) <-chan servedFrame {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader := internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "event_stream", nil)), internaleventstream.WithPageTokenSecret([]byte("stored-rows-stream-page-secret!!")))
 	idle := eventstream.NewIdleCoalescer(reader, time.Millisecond, nil)
 	t.Cleanup(idle.Close)
 	server := httptest.NewServer(eventstream.NewRouter(reader, verifier, eventstream.WithIdleCoalescer(idle)))

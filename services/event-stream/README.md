@@ -167,6 +167,11 @@ permission events continue through ordinary delivery while text waits.
 
 The End group retains one current complete text body, its transient public JSON
 encoding, and the End descriptor. No later formal event overtakes the group.
+Before it expands the group, the stream drops the rest of its batch, and it
+reads those rows again after the End: an attachment behind k End groups of one
+batch is rendered, and its objects read, up to k + 1 times before its frame
+(`TestAStreamReadsAPictureBehindModelRequestEndsAtMostOnceForEachEndAndOnceForItsFrame`,
+a witness of object reads).
 Read or write failure closes the connection; no new durable publication state or
 preview replay cache is introduced. Lists retain their existing keys and
 committed-state semantics.
@@ -380,15 +385,18 @@ empty `page` is the SDK's null cursor and asks for the first page),
   the change log; order and page the session list by `insert_stream_position`
   (`event_id` tie-break) and the thread list by thread-local `sequence`; return
   each event once at its latest revision; emit an opaque `next_page` token;
-  render only the rows the page returns, reading the row after them only to
-  know whether a next page exists; end a page before the row whose rendered
-  payload would take the page past the reader's byte bound, or whose
-  attachment cannot be read, once the page holds a row, and name that row's
-  page with `next_page`. The byte bound is the Session event body cap: the
-  API passes `TETRAL_SESSION_EVENT_BODY_BYTE_CAP`, and this service uses its
-  default of 32,000,000. A page or batch therefore never needs more room than
-  one admitted request, and a single event larger than the bound still forms
-  a page of its own.
+  render the page's rows in order, and never render the row after them that
+  the list reads only to know whether a next page exists; once the page holds
+  a row, stop at the row whose rendered payload would take the page past the
+  reader's byte bound, or whose attachment cannot be read, drop it, and name
+  it with `next_page`. The byte bound is the Session event body cap: the API
+  passes `TETRAL_SESSION_EVENT_BODY_BYTE_CAP`, and this service uses its
+  default of 32,000,000. A page or a stream batch (`renderWithinBoundTx`)
+  therefore reads the objects of the events it returns and at most those of
+  one more event, the one it drops; it returns at most the bound, or a single
+  event larger than the bound as a page of its own. When the row it stops at
+  cannot be read, the page answers the events before it with `next_page`,
+  and the request that starts at that row fails.
 - **Conformance**: `TestEventStreamListReturnsPublicEventEnvelope`,
   `TestPostgreSQLReaderSessionListUsesInsertPositionForCrossThreadOrdering`,
   `TestPostgreSQLReaderSessionListPaginationStableAcrossRevisionBump`,
@@ -397,7 +405,11 @@ empty `page` is the SDK's null cursor and asks for the first page),
   streams only),
   `TestPagesAndStreamBatchesOfLargeAttachmentsCarryEachEventOnceWithinTheBodyCap`
   (pages, the stream and its batches under a reduced bound) and
-  `TestAListPageRendersOnlyItsOwnEventsAndItsCursorNamesTheNext`
+  `TestAListPageRendersOnlyItsOwnEventsAndItsCursorNamesTheNext`,
+  `TestALiveAttachmentWhoseBytesCannotBeReadIsAReadFailureAndNeverExpired`
+  and, as a witness of object reads (it counts the store's reads, not the
+  heap),
+  `TestAPageOrABatchReadsTheObjectsOfTheEventsItReturnsAndAtMostTheNextEventsObjects`
   (`integration`).
 
 ### Public wire projection (`internal/eventwire.MarshalPublicEvent`)
@@ -435,7 +447,7 @@ the page's rows are scanned, in one read-only transaction of their own
 | a row of `session_attachments` younger than the lifetime, an image or PDF | its `base64` source with the media type and the stored bytes |
 | the same, `text/plain` | a `text` source with the stored text |
 | a row older than the lifetime, or a missing row | a text block `[image expired]` or `[document expired]` |
-| a live row whose bytes cannot be read: the store unreachable, or its object missing while the row is still live | a read failure; the list answers an error, and the stream ends before the event, never with an expiry note |
+| a live row whose bytes cannot be read: the store unreachable, or its object missing while the row is still live | a read failure, never an expiry note: a list page answers the events before it with `next_page`, the request that starts at it fails, and the stream ends before the event |
 
 The lifetime is `TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS` here and
 `TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` in the API, both projected from the one
