@@ -177,6 +177,13 @@ Queue job is still pending, so a command planned earlier cannot start a run
 before Job Runner acknowledges the interrupt. A `cancelled` or `dead_lettered`
 mailbox row under an active Queue job is refused as a conflict.
 
+The interrupt's commit cancels the thread's `accepted` messages, rejections
+and tool confirmations that sit below the interrupt in `accept_order` and that
+no run took (`CancelInterruptedAcceptedInputsTx`). The `queued` and
+`delivering` ones are cancelled with their pending jobs by Queue's
+`CancelInterruptFencedMessagesTx` when Job Runner claims the interrupt, before
+any delivery or commit of it.
+
 The writes of a run take the thread row with `LockThreadMutationRowTx`, which
 reads no barrier: an event, a call's result, a request end, an idle and a
 termination are committed while an interrupt of the thread is accepted and not

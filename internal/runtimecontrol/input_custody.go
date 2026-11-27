@@ -42,7 +42,7 @@ func CancelInterruptedAcceptedInputsTx(ctx context.Context, tx *dbconnect.Tx, wo
 		   UPDATE session_runtime_inbox
 		      SET status = 'cancelled', updated_at = $5
 		    WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		      AND status IN ('queued', 'delivering', 'accepted') AND run_id IS NULL
+		      AND status = 'accepted' AND run_id IS NULL
 		      AND input_kind IN ('messages', 'rejection', 'tool_confirmation') AND accept_order < $4
 		   RETURNING runtime_input_id, event_ids_json
 		 ), cancelled_jobs AS (

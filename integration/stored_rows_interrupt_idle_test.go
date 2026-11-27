@@ -17,6 +17,9 @@ func (s *rowsSession) commitInterrupt(threadID, inputID string) {
 func (s *rowsSession) deliverInterrupt(inputID string) *queue.Job {
 	s.t.Helper()
 	leased := s.leaseInput(inputID)
+	if _, found, err := s.runner.ReplayRuntimeDeliveryFinalization(s.ctx, s.runtimeJob(leased)); err != nil || found {
+		s.t.Fatalf("Job Runner's replay of the interrupt's job %s = %t, %v", leased.ID, found, err)
+	}
 	s.prepareInterrupt(leased)
 	return leased
 }
