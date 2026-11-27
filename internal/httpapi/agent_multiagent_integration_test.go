@@ -145,9 +145,25 @@ func TestAgentMultiagentBlocksAreCheckedAtTheirPinnedVersions(t *testing.T) {
 	later := created("later lister", nil)
 	updated(later, map[string]any{"multiagent": block(enabled(ref(twin)))})
 	laterID := later["id"].(string)
-	if status, answer := create("pins the version without a block", block(enabled(ref(laterID, 1)))); status != http.StatusOK {
-		t.Fatalf("an entry pinned to a version without multiagent: %d %v", status, answer)
+	readBack := func(label string, answer map[string]any, want []any) {
+		t.Helper()
+		if got := pinned(answer); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s answers the list %v; want %v", label, got, want)
+		}
+		recorder := env.request(http.MethodGet, "/v1/agents/"+answer["id"].(string), "")
+		var read map[string]any
+		if err := json.Unmarshal(recorder.Body.Bytes(), &read); err != nil || recorder.Code != http.StatusOK {
+			t.Fatalf("%s reads back %d %s", label, recorder.Code, recorder.Body.String())
+		}
+		if got := pinned(read); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s reads back the list %v; want %v", label, got, want)
+		}
 	}
+	status, pinnedBelow := create("pins the version without a block", block(enabled(ref(laterID, 1))))
+	if status != http.StatusOK {
+		t.Fatalf("an entry pinned to a version without multiagent: %d %v", status, pinnedBelow)
+	}
+	readBack("an entry pinned below its Agent's latest version", pinnedBelow, []any{map[string]any{"type": "agent", "id": laterID, "version": float64(1)}})
 	if status, answer := refuse("pins the latest version", block(enabled(ref(laterID)))); status != http.StatusBadRequest ||
 		errorMessage(answer) != "multiagent.subagents.predefined_agents[0]: agent "+laterID+" has a multiagent configuration of its own" {
 		t.Fatalf("an entry without version of an Agent whose latest version has a block: %d %q", status, errorMessage(answer))
@@ -157,9 +173,14 @@ func TestAgentMultiagentBlocksAreCheckedAtTheirPinnedVersions(t *testing.T) {
 	second := created("second name", nil)
 	updated(first, map[string]any{"name": "same name"})
 	updated(second, map[string]any{"name": "same name"})
-	if status, answer := create("names at the pinned versions", block(enabled(ref(first["id"].(string), 1), ref(second["id"].(string), 1)))); status != http.StatusOK {
-		t.Fatalf("two entries whose pinned names differ: %d %v", status, answer)
+	status, pinnedNames := create("names at the pinned versions", block(enabled(ref(first["id"].(string), 1), ref(second["id"].(string), 1))))
+	if status != http.StatusOK {
+		t.Fatalf("two entries whose pinned names differ: %d %v", status, pinnedNames)
 	}
+	readBack("two entries pinned below their Agents' latest versions", pinnedNames, []any{
+		map[string]any{"type": "agent", "id": first["id"], "version": float64(1)},
+		map[string]any{"type": "agent", "id": second["id"], "version": float64(1)},
+	})
 }
 
 func (env *sessionRealDependenciesIntegrationEnv) agentAnswer(t *testing.T, method, target string, body map[string]any) (int, map[string]any) {
