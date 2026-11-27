@@ -224,7 +224,8 @@ arbitration lock before it reads the barriers of every thread.
 active Queue rows of Runtime inputs first, in the order of their IDs, and the
 mailbox rows after, each by its exact `runtime_input_id`; no caller locks a
 mailbox row before a Queue row. An empty thread list means every thread of the
-Session.
+Session. A thread with more than one active interrupt has as its barrier
+the one first in `accept_order`.
 
 An interrupt bars the delivery of other inputs to its thread while its mailbox
 row is `queued`, `delivering` or `accepted`, and after its commit while its

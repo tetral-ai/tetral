@@ -22,7 +22,7 @@ type ThreadInterruptBarrier struct {
 
 type activeInterruptCustody struct {
 	ThreadInterruptBarrier
-	queueSequence int64
+	acceptOrder int64
 	inboxStatus   string
 }
 
@@ -77,7 +77,7 @@ func lockActiveInterruptQueueCustodyTx(
 	sessionThreadID string,
 ) ([]activeInterruptCustody, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT queue.id, queue.queue_partition_sequence,
+		`SELECT queue.id, inbox.accept_order,
 		        inbox.runtime_input_id, inbox.session_thread_id
 		   FROM queue_jobs queue
 		   JOIN session_runtime_inbox inbox
@@ -106,7 +106,7 @@ func lockActiveInterruptQueueCustodyTx(
 	for rows.Next() {
 		var queueID string
 		var custody activeInterruptCustody
-		if err := rows.Scan(&queueID, &custody.queueSequence, &custody.RuntimeInputID, &custody.SessionThreadID); err != nil {
+		if err := rows.Scan(&queueID, &custody.acceptOrder, &custody.RuntimeInputID, &custody.SessionThreadID); err != nil {
 			return nil, errors.Join(err, rows.Close())
 		}
 		active = append(active, custody)
@@ -164,10 +164,7 @@ func lockActiveInterruptCustodyTx(
 
 func sortActiveInterruptCustody(active []activeInterruptCustody) {
 	sort.SliceStable(active, func(i, j int) bool {
-		if active[i].queueSequence != active[j].queueSequence {
-			return active[i].queueSequence < active[j].queueSequence
-		}
-		return active[i].RuntimeInputID < active[j].RuntimeInputID
+		return active[i].acceptOrder < active[j].acceptOrder
 	})
 }
 
