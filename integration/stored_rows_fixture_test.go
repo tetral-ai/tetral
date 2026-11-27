@@ -141,14 +141,6 @@ func (s *rowsSession) message(text string) string {
 	return s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: "text", Text: text}}})[0]
 }
 
-func (s *rowsSession) deliver(inputIDs ...string) {
-	s.t.Helper()
-	s.exec(`UPDATE session_runtime_inbox
-		SET status='delivering', binding_id=$3, binding_generation=$4, target_pod_uid=$5
-		WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id = ANY($2::text[]) AND status='queued'`,
-		s.sessionID, inputIDs, s.bindingID, s.generation, s.podUID)
-}
-
 func (s *rowsSession) running(threadID string, inputIDs ...string) string {
 	s.t.Helper()
 	response, err := s.bridge.WriteEvent(s.ctx, &bridgev1.WriteEventRequest{

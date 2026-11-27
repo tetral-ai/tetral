@@ -35,8 +35,7 @@ func TestAnInterruptEndsAWaitingCallWhetherOrNotARuntimeHoldsTheSession(t *testi
 	bound := newRowsSession(t)
 	_, boundCall := bound.waitForApproval(bound.mainID, "read the file")
 	boundInterrupt := bound.interrupt(bound.mainID)
-	bound.deliver(boundInterrupt)
-	lease := interruptLease(bound.leaseInput(boundInterrupt))
+	lease := interruptLease(bound.deliverInterrupt(boundInterrupt))
 	first, err := bound.bridge.CommitInputs(bound.ctx, commitInterruptRequest(bound, boundInterrupt, lease))
 	if err != nil || first.GetCommitted() == nil {
 		t.Fatalf("the interrupt's commit = %v, %v", first, err)
