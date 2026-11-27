@@ -14,6 +14,16 @@ import (
 
 func (s *rowsSession) loseThePod() {
 	s.t.Helper()
+	s.repairThePod()
+	s.generation++
+	s.bind()
+	for s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND status='pending' AND payload_json::jsonb->>'session_id'=$1`) > 0 {
+		s.ack(s.leaseJob("a recovery", func(job *queue.Job) bool { return job.Kind == queue.KindRuntimeRecovery }))
+	}
+}
+
+func (s *rowsSession) repairThePod() {
+	s.t.Helper()
 	clock, resolver := s.runner.Clock, s.runner.TargetResolver
 	now := time.Now().UTC()
 	s.runner.Clock = func() time.Time { return now }
@@ -26,11 +36,6 @@ func (s *rowsSession) loseThePod() {
 	s.runner.Clock, s.runner.TargetResolver = clock, resolver
 	if bindings := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`); bindings != 0 {
 		s.t.Fatalf("the repair left %d bindings", bindings)
-	}
-	s.generation++
-	s.bind()
-	for s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND status='pending' AND payload_json::jsonb->>'session_id'=$1`) > 0 {
-		s.ack(s.leaseJob("a recovery", func(job *queue.Job) bool { return job.Kind == queue.KindRuntimeRecovery }))
 	}
 }
 
