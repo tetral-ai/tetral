@@ -105,8 +105,8 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsInterAgentMessageExactlyOnc
 		WHERE workspace_id='default' AND runtime_input_id=$1`, runtimeInputID).Scan(&committedInbox); err != nil {
 		t.Fatalf("read admitted inter-agent custody: %v", err)
 	}
-	if committedInbox != "accepted" {
-		t.Fatalf("admitted inter-agent Inbox status = %q; want accepted", committedInbox)
+	if committedInbox != "committed" {
+		t.Fatalf("inter-agent Inbox status after the late admission = %q; want committed", committedInbox)
 	}
 	settled, found, err := deliveryStore.ReplayRuntimeDeliveryFinalization(context.Background(), job)
 	if err != nil || !found || !settled.QueueLeaseSettled {

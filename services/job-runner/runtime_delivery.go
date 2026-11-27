@@ -2334,7 +2334,13 @@ func replayAgentMailDeliveryFinalizationTx(ctx context.Context, tx *dbconnect.Tx
 		}
 		return RuntimeDeliveryResult{}, false, nil
 	case "committed":
-		return RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate}, true, nil
+		acked, err := queue.AckTx(ctx, tx, queue.AckRequest{
+			WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken, Now: storage.Now(),
+		})
+		if err != nil {
+			return RuntimeDeliveryResult{}, false, err
+		}
+		return RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate, QueueLeaseSettled: acked}, true, nil
 	case "queued", "delivering":
 		return RuntimeDeliveryResult{}, false, nil
 	default:
