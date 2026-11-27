@@ -83,12 +83,13 @@ refs-only wake notice in the settling transaction through
 [`resultnotify`](resultnotify), a leaf package that imports only the database
 client, so every settling writer can import it.
 
-Tool closeout writes and reads the scalar Tool relation of `session_events`.
-The termination and shared terminal result writers set `tool_use_event_id` to
-the Tool Use they answer and emit the public `tool_use_id` (or
-`mcp_tool_use_id`) for the same event. Orphan discovery, result existence and
-the checkpoint fence join results on that column within the Thread, and read
-a Tool Use's call ID from `model_tool_call_id`. `ToolRelationInsertError`
+Tool closeout writes the scalar Tool relation of `session_events`: the
+termination and shared terminal result writers set `tool_use_event_id` to the
+Tool Use they answer and emit the public `tool_use_id` (or `mcp_tool_use_id`)
+for the same event. It reads calls from `session_tool_calls`: orphan discovery
+(`UnfinishedCallsTx`), result existence (a call's `result_event_id`) and the
+checkpoint fence (`checkpointThreadsTx`) read a call's row within the Thread,
+and a Tool Use's call ID is the row's `model_tool_call_id`. `ToolRelationInsertError`
 maps a unique violation of a Tool event INSERT by constraint name: a reused
 call ID is `AlreadyExists`, a global event ID collision is a non-disclosing
 `AlreadyExists`, and a second result for one Tool Use is an internal invariant
