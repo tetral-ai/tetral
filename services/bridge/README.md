@@ -6,11 +6,8 @@ Agent Runtime Bridge is the runtime's durable half. Every fact the agent
 loop needs persisted crosses exactly one boundary — a Bridge RPC — and
 each durable-write RPC commits its result in one PostgreSQL transaction;
 read-only resolvers are the exception. Some write RPCs also open separate
-short transactions around that commit: after commit, `WriteEvent`,
-`FinishIdle`, `CommitTaskNotificationResult`,
-`MarkChildThreadActive` and child close re-read the current binding in a
-read-only transaction and report a superseded scope as stale, and an interrupt
-`CommitInputs` reads its request event for its log in another,
+short transactions around that commit: an interrupt
+`CommitInputs` reads its request event for its log after commit,
 and `WriteRequestEnd` reads its request start in a read-only transaction before
 writing. Only the MCP `Claim`/`Commit` pair
 uses a connector-side leased reservation before its refs-only result commit.
@@ -280,7 +277,7 @@ default:
 | Disposition | Trigger | Bridge behavior |
 | --- | --- | --- |
 | Retryable (default) | Any closeout-write failure with no release sentinel | The pod retries the same immutable operation (1 s doubling to 60 s cap) until it commits, replays as duplicate, reaches a typed terminal condition, or shutdown supersedes it |
-| Superseded (`scope_superseded`) | Custody has demonstrably ended: binding row absent or replaced, session deleted, caller pod-UID mismatch, or a terminal target | Bridge maps the condition to that RPC's closed `stale` result; the pod releases without writing |
+| Superseded (`scope_superseded`) | Custody has demonstrably ended: binding row absent or replaced, process retired, session deleted, caller pod-UID mismatch, or a terminated Session, whose termination deleted its binding | Bridge reads the condition inside the write's transaction, under the binding row's lock, maps it to that RPC's closed `stale` result and writes nothing; the pod releases. No other condition is answered `stale`, and a write that committed is answered by what it stored even when the binding moves after the commit |
 | Unrepairable (`closeout_unrepairable`) | A durable validation or target failure means the same operation cannot succeed | Bridge preserves the typed gRPC failure; the pod terminates retry and emits a bounded redacted record |
 
 Each closeout RPC returns its own closed result union. A committed or duplicate

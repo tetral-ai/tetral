@@ -311,7 +311,7 @@ func (s *PostgreSQLBridgeAPIStore) AdmitApprovalReviewInput(ctx context.Context,
 		}
 		return nil
 	}); err != nil {
-		if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
+		if runtimecontrol.IsConversationMutationStaleError(err) {
 			return &bridgev1.AdmitApprovalReviewInputResponse{Outcome: &bridgev1.AdmitApprovalReviewInputResponse_Stale{
 				Stale: &bridgev1.AdmitApprovalReviewInputStale{},
 			}}, nil
@@ -681,6 +681,10 @@ func (s *PostgreSQLBridgeAPIStore) closeChildLifecycle(
 		if err := verifyRuntimeDeclarationCaller(ctx, scope); err != nil {
 			return err
 		}
+		proof, err := lockRuntimeReceiptScopeTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
 		if err := validateChildLifecycleSourceTx(ctx, tx, scope, childThreadID, command); err != nil {
 			return err
 		}
@@ -709,7 +713,7 @@ func (s *PostgreSQLBridgeAPIStore) closeChildLifecycle(
 				return err
 			}
 		}
-		if err := verifyRuntimeScopeTx(ctx, tx, scope); err != nil {
+		if err := proof.requireCurrent(tx); err != nil {
 			return err
 		}
 		lockedThreads := make(map[string]runtimecontrol.ThreadMutationScope, len(targetIDs))
@@ -775,20 +779,13 @@ func (s *PostgreSQLBridgeAPIStore) closeChildLifecycle(
 		}
 		return nil
 	}); err != nil {
-		if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
+		if runtimecontrol.IsConversationMutationStaleError(err) {
 			return &closeChildLifecycleResult{stale: true}, nil
 		}
 		return nil, err
 	}
 	runtimecontrol.LogRuntimeInputCustodyTransition(s.Logger, ServiceNameBridgeAPI, scope, "accepted_to_parked", custodyTransitions.parked)
 	runtimecontrol.LogRuntimeInputCustodyTransition(s.Logger, ServiceNameBridgeAPI, scope, "accepted_to_cancelled", custodyTransitions.cancelled)
-	current, err := s.runtimeScopeApplicationCurrent(ctx, scope)
-	if err != nil {
-		return nil, err
-	}
-	if !current {
-		return &closeChildLifecycleResult{stale: true}, nil
-	}
 	return &closeChildLifecycleResult{
 		children:  children,
 		duplicate: duplicate,
@@ -981,18 +978,10 @@ func (s *PostgreSQLBridgeAPIStore) MarkChildThreadActive(ctx context.Context, re
 		return nil
 	})
 	if err != nil {
-		if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
+		if runtimecontrol.IsConversationMutationStaleError(err) {
 			return &bridgev1.MarkChildThreadActiveResponse{Outcome: &bridgev1.MarkChildThreadActiveResponse_Stale{Stale: &bridgev1.MarkChildThreadActiveStale{}}}, nil
 		}
 		return nil, err
-	}
-	phase = "observe_application"
-	current, err := s.runtimeScopeApplicationCurrent(ctx, request.GetScope())
-	if err != nil {
-		return nil, err
-	}
-	if !current {
-		return &bridgev1.MarkChildThreadActiveResponse{Outcome: &bridgev1.MarkChildThreadActiveResponse_Stale{Stale: &bridgev1.MarkChildThreadActiveStale{}}}, nil
 	}
 	if len(results) != 1 || results[0].GetDisposition() == bridgev1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_UNSPECIFIED {
 		return nil, status.Error(codes.FailedPrecondition, "child resume disposition is invalid")

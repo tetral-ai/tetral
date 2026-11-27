@@ -316,10 +316,6 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 	if !validWriteEventDurableFacts(facts) {
 		return nil, status.Error(codes.FailedPrecondition, "write event result is invalid")
 	}
-	observation, err := s.declarationApplicationObservation(ctx, request.GetScope())
-	if err != nil {
-		return nil, err
-	}
 	logRuntimeDeclaration(
 		s.Logger,
 		request.GetScope(),
@@ -328,11 +324,8 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 		key,
 		declarationDigest,
 		duplicate,
-		observation,
+		heldBindingObservation(request.GetScope()),
 	)
-	if !observation.Current {
-		return &bridgev1.WriteEventResponse{Outcome: &bridgev1.WriteEventResponse_Stale{Stale: &bridgev1.WriteEventStale{}}}, nil
-	}
 	if duplicate {
 		return &bridgev1.WriteEventResponse{Outcome: &bridgev1.WriteEventResponse_Duplicate{Duplicate: &bridgev1.WriteEventDuplicate{
 			EventId: facts.EventID, AssignedMessageSequence: facts.MessageSequence,

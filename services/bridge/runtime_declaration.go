@@ -918,17 +918,12 @@ func logRuntimeDeclarationRejected(logger *slog.Logger, scope *bridgev1.RuntimeS
 	workload.WriteFailure(context.Background(), logger, "runtime_declaration_rejected", "operation_failed", workload.CauseOf(rejection), attributes...)
 }
 
-func (s *PostgreSQLBridgeAPIStore) declarationApplicationObservation(
-	ctx context.Context,
-	scope *bridgev1.RuntimeScope,
-) (declarationApplicationObservation, error) {
-	var observation declarationApplicationObservation
-	err := s.withScopeReadOnlyTx(ctx, scope, "agentruntimebridge.commit_inputs", func(tx *dbconnect.Tx) error {
-		var err error
-		observation, err = declarationApplicationObservationTx(ctx, tx, scope)
-		return err
-	})
-	return observation, err
+func heldBindingObservation(scope *bridgev1.RuntimeScope) declarationApplicationObservation {
+	return declarationApplicationObservation{
+		BindingID:         scope.GetBinding().GetBindingId(),
+		BindingGeneration: scope.GetBinding().GetBindingGeneration(),
+		Current:           true,
+	}
 }
 
 func declarationApplicationObservationTx(
@@ -958,11 +953,6 @@ func declarationApplicationObservationTx(
 		observation.Current = true
 	}
 	return observation, nil
-}
-
-func (s *PostgreSQLBridgeAPIStore) runtimeScopeApplicationCurrent(ctx context.Context, scope *bridgev1.RuntimeScope) (bool, error) {
-	observation, err := s.declarationApplicationObservation(ctx, scope)
-	return observation.Current, err
 }
 
 func marshalPreparedRuntimeToolDeclarationObject(value map[string]any, prepared preparedRuntimeToolDeclaration) ([]byte, error) {

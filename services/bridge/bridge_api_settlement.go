@@ -865,10 +865,6 @@ func (s *PostgreSQLBridgeAPIStore) FinishIdle(ctx context.Context, request *brid
 	if err != nil {
 		return nil, err
 	}
-	observation, err := s.declarationApplicationObservation(ctx, request.GetScope())
-	if err != nil {
-		return nil, err
-	}
 	logRuntimeDeclaration(
 		s.Logger,
 		request.GetScope(),
@@ -877,11 +873,8 @@ func (s *PostgreSQLBridgeAPIStore) FinishIdle(ctx context.Context, request *brid
 		key,
 		declarationDigest,
 		duplicate,
-		observation,
+		heldBindingObservation(request.GetScope()),
 	)
-	if !observation.Current {
-		return &bridgev1.FinishIdleResponse{Outcome: &bridgev1.FinishIdleResponse_Stale{Stale: &bridgev1.FinishIdleStale{}}}, nil
-	}
 	if facts.IdleEventID == "" {
 		return nil, status.Error(codes.FailedPrecondition, "finish idle result is invalid")
 	}

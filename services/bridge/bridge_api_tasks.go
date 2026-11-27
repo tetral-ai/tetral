@@ -215,10 +215,6 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 	if len(assignedContextSequences) == 0 {
 		return nil, status.Error(codes.Internal, "task notification result is unavailable")
 	}
-	observation, err := s.declarationApplicationObservation(ctx, request.GetScope())
-	if err != nil {
-		return nil, err
-	}
 	logRuntimeDeclaration(
 		s.Logger,
 		request.GetScope(),
@@ -227,11 +223,8 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 		sourceID,
 		declarationDigest,
 		duplicate,
-		observation,
+		heldBindingObservation(request.GetScope()),
 	)
-	if !observation.Current {
-		return &bridgev1.CommitTaskNotificationResultResponse{Outcome: &bridgev1.CommitTaskNotificationResultResponse_Stale{Stale: &bridgev1.CommitTaskNotificationResultStale{}}}, nil
-	}
 	return &bridgev1.CommitTaskNotificationResultResponse{Outcome: &bridgev1.CommitTaskNotificationResultResponse_Committed{Committed: &bridgev1.CommitTaskNotificationResultCommitted{AssignedContextSequences: assignedContextSequences}}}, nil
 }
 
