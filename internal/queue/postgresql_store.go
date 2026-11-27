@@ -819,6 +819,15 @@ func AssertExactLeaseTx(ctx context.Context, tx *dbconnect.Tx, request ExactLeas
 	return active, nil
 }
 
+func CancelRuntimeInputJobsTx(ctx context.Context, tx queueMutationTransaction, workspaceID, sessionID, runtimeInputID string, now time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE queue_jobs
+		SET status='cancelled',cancelled_at=$4,lease_token=NULL,leased_by=NULL,leased_at=NULL,leased_until=NULL,lease_previous_attempt_count=NULL,updated_at=$4
+		WHERE workspace_id=$1 AND status IN ('pending','leased')
+		 AND dedupe_key='runtime_input:' || $1 || ':' || $2 || ':' || $3`,
+		workspaceID, sessionID, runtimeInputID, now)
+	return err
+}
+
 func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, request InterruptFenceRequest) (bool, []string, []string, error) {
 	if request.Lease.Kind != KindRuntimeInput {
 		return false, nil, nil, &ValidationError{Message: "interrupt fence lease kind must be runtime_input"}

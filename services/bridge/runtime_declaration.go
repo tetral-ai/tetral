@@ -664,22 +664,11 @@ func consumeThreadContextPrefixTx(
 		requested.GetParentBoundaryEventId() != parentBoundaryEventID {
 		return status.Error(codes.InvalidArgument, "thread context prefix consumption identity is invalid")
 	}
-	updateResult, err := tx.Exec(ctx,
-		`UPDATE session_thread_context_prefixes
-		    SET consumed_by_checkpoint_message_id = $4
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND child_thread_id = $3
-		    AND consumed_by_checkpoint_message_id IS NULL`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		checkpointMessageID,
-	)
+	consumed, err := runtimecontrol.ConsumeThreadContextPrefixTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), checkpointMessageID)
 	if err != nil {
 		return err
 	}
-	if !runtimecontrol.RowsAffected(updateResult) {
+	if !consumed {
 		return status.Error(codes.FailedPrecondition, "thread context prefix consumption lost its fence")
 	}
 	return nil

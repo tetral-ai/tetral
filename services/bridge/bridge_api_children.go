@@ -18,7 +18,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -742,18 +741,7 @@ func (s *PostgreSQLBridgeAPIStore) closeChildLifecycle(
 			case "terminated":
 				disposition = bridgev1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_PRESERVED_TERMINATED
 			default:
-				if _, err := tx.Exec(ctx,
-					`UPDATE session_threads
-					    SET status='closed_for_runtime',
-					        closed_at=COALESCE(closed_at, $4),
-					        updated_at=$5
-					  WHERE workspace_id=$1 AND session_id=$2 AND id=$3 AND role <> 'main'`,
-					scope.GetWorkspaceId(),
-					scope.GetSessionId(),
-					threadID,
-					command.requestedTime,
-					now,
-				); err != nil {
+				if err := runtimecontrol.CloseChildThreadTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), threadID, command.requestedTime, now); err != nil {
 					return err
 				}
 				runtimeWriteID := runtimecontrol.StableRuntimeID("child_close_status", command.operationID, threadID)
@@ -849,14 +837,10 @@ func settleChildCloseRuntimeInputsTx(
 			PodUID: scope.GetBinding().GetTargetPodUid(),
 		}
 		for _, input := range inputs {
-			if _, err := tx.Exec(ctx, `UPDATE queue_jobs
-				SET status='cancelled',cancelled_at=$4,lease_token=NULL,leased_by=NULL,leased_at=NULL,leased_until=NULL,lease_previous_attempt_count=NULL,updated_at=$4
-				WHERE workspace_id=$1 AND status IN ('pending','leased')
-				 AND dedupe_key='runtime_input:' || $1 || ':' || $2 || ':' || $3`,
-				scope.GetWorkspaceId(), scope.GetSessionId(), input.runtimeInputID, now); err != nil {
-				return childCloseCustodyTransitions{}, err
-			}
 			if input.inputKind == "task_notification" {
+				if err := queue.CancelRuntimeInputJobsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), input.runtimeInputID, now); err != nil {
+					return childCloseCustodyTransitions{}, err
+				}
 				parked, err := runtimecontrol.ParkTaskNotificationInboxTx(
 					ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), targetID, input.runtimeInputID, binding, now,
 				)
@@ -869,13 +853,11 @@ func settleChildCloseRuntimeInputsTx(
 				transitions.parked++
 				continue
 			}
-			result, err := tx.Exec(ctx, `UPDATE session_runtime_inbox SET status='cancelled',updated_at=$4
-				WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3 AND status IN ('queued','delivering','accepted')`,
-				scope.GetWorkspaceId(), scope.GetSessionId(), input.runtimeInputID, now)
+			cancelled, err := runtimecontrol.CancelClosedChildInputTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), input.runtimeInputID, now)
 			if err != nil {
 				return childCloseCustodyTransitions{}, err
 			}
-			if !runtimecontrol.RowsAffected(result) {
+			if !cancelled {
 				return childCloseCustodyTransitions{}, status.Error(codes.Aborted, "runtime Inbox authority changed during child close")
 			}
 			transitions.cancelled++
@@ -964,27 +946,11 @@ func (s *PostgreSQLBridgeAPIStore) MarkChildThreadActive(ctx context.Context, re
 		case "terminated":
 			disposition = bridgev1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_PRESERVED_TERMINATED
 		case "closed_for_runtime":
-			result, err := tx.Exec(ctx,
-				`UPDATE session_threads
-				    SET status = 'idle',
-				        closed_at = NULL,
-				        last_active_at = $4,
-				        updated_at = $5
-				  WHERE workspace_id = $1
-				    AND session_id = $2
-				    AND id = $3
-				    AND role <> 'main'
-				    AND status = 'closed_for_runtime'`,
-				request.GetScope().GetWorkspaceId(),
-				request.GetScope().GetSessionId(),
-				childThreadID,
-				command.requestedTime,
-				now,
-			)
+			reopened, err := runtimecontrol.ReopenClosedChildThreadTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), childThreadID, command.requestedTime, now)
 			if err != nil {
 				return err
 			}
-			if !runtimecontrol.RowsAffected(result) {
+			if !reopened {
 				return status.Error(codes.FailedPrecondition, "child resume status update failed")
 			}
 			disposition = bridgev1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_RESUMED
@@ -1066,19 +1032,8 @@ func resumeTaskNotificationsTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	ws := workspace.ID(scope.GetWorkspaceId())
 	for _, notification := range notifications {
-		if _, err := tx.Exec(ctx, `UPDATE session_runtime_inbox
-			SET status='queued', binding_id=NULL, binding_generation=NULL, target_pod_uid=NULL, updated_at=$3
-			WHERE workspace_id=$1 AND runtime_input_id=$2 AND status='parked'`,
-			scope.GetWorkspaceId(), notification.runtimeInputID, now); err != nil {
-			return err
-		}
-		request, err := queue.NewTaskNotificationRuntimeInputEnqueueRequest(ws, scope.GetSessionId(), scope.GetSessionThreadId(), notification.taskID, now)
-		if err != nil {
-			return err
-		}
-		if _, err := queue.EnqueueTx(ctx, tx, request); err != nil {
+		if err := runtimecontrol.RequeueParkedTaskNotificationTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), notification.runtimeInputID, notification.taskID, now); err != nil {
 			return err
 		}
 	}
@@ -1728,23 +1683,7 @@ func demoteApprovalReviewerTrunkTx(ctx context.Context, tx *dbconnect.Tx, scope 
 	} else if err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx,
-		`UPDATE session_threads
-		    SET is_trunk = FALSE,
-		        updated_at = $5
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND parent_thread_id = $3
-		    AND id = $4
-		    AND role = 'approval_reviewer'
-		    AND is_trunk`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		parentThreadID,
-		existingChildID,
-		now,
-	)
-	return err
+	return runtimecontrol.DemoteApprovalReviewerTrunkTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), parentThreadID, existingChildID, now)
 }
 
 func verifyChildTaskNameAvailableTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, parentThreadID string, childThreadID string, role string, taskName string) error {
@@ -1793,14 +1732,11 @@ func insertOwnedChildThreadTx(
 	prefix *threadContextPrefixEnvelope,
 	now time.Time,
 ) (createChildThreadResult, error) {
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO session_threads (
-			workspace_id, id, session_id, parent_thread_id, role, visibility, status,
-			agent_type, title, task_name, source_tool_use_event_id, is_trunk, created_at, last_active_at, updated_at
-		) VALUES ($1,$2,$3,$4,$5,$6,'idle',$7,$8,$9,$10,$11,$12,$12,$12)`,
-		parentScope.GetWorkspaceId(), childThreadID, parentScope.GetSessionId(), parentThreadID,
-		role, visibility, agentType, nullableSQLString(taskName), nullableSQLString(taskName), nullableSQLString(sourceToolUseEventID), isTrunk, now,
-	); err != nil {
+	if err := runtimecontrol.InsertChildThreadTx(ctx, tx, runtimecontrol.ChildThread{
+		WorkspaceID: parentScope.GetWorkspaceId(), SessionID: parentScope.GetSessionId(), ThreadID: childThreadID, ParentThreadID: parentThreadID,
+		Role: role, Visibility: visibility, AgentType: agentType, TaskName: taskName, SourceToolUseEventID: sourceToolUseEventID,
+		IsTrunk: isTrunk, Now: now,
+	}); err != nil {
 		return createChildThreadResult{}, err
 	}
 	childScope := runtimecontrol.ScopeForThread(parentScope, childThreadID)
@@ -1880,22 +1816,11 @@ func insertThreadContextPrefixTx(ctx context.Context, tx *dbconnect.Tx, scope *b
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO session_thread_context_prefixes (
-			workspace_id, session_id, child_thread_id, parent_thread_id,
-			parent_boundary_event_id, entries_json, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		prefix.SourceParentThreadID,
-		prefix.ParentBoundaryEventID,
-		string(entriesJSON),
-		now,
-	); err != nil {
-		return err
-	}
-	return nil
+	return runtimecontrol.InsertThreadContextPrefixTx(ctx, tx, runtimecontrol.ThreadContextPrefix{
+		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), ChildThreadID: scope.GetSessionThreadId(),
+		ParentThreadID: prefix.SourceParentThreadID, ParentBoundaryEventID: prefix.ParentBoundaryEventID,
+		EntriesJSON: string(entriesJSON), Now: now,
+	})
 }
 
 func (s *PostgreSQLBridgeAPIStore) readChildThreadFact(ctx context.Context, scope *bridgev1.RuntimeScope, childThreadID string, operation string) (*bridgev1.ChildThreadFact, error) {
