@@ -314,6 +314,13 @@ func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 	if got := sessionRow(t, admin, sessionID); got != row {
 		t.Fatalf("the refused update of a running Session changed its row from %s to %s", row, got)
 	}
+	var runningDeliveries int
+	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM queue_jobs WHERE kind='runtime_config_update' AND status IN ('pending','leased') AND partition_key LIKE '%' || $1`, sessionID).Scan(&runningDeliveries); err != nil {
+		t.Fatal(err)
+	}
+	if runningDeliveries != 0 {
+		t.Fatalf("the refused update of a running Session enqueued %d config deliveries; want none", runningDeliveries)
+	}
 }
 
 type configDelivery struct {

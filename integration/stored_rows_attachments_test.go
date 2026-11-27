@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
@@ -82,8 +84,16 @@ func TestAMessageWithAttachmentsKeepsItsStoredSourcesThroughItsCommit(t *testing
 
 	s.acceptByTheRuntime(inputID)
 	s.running(s.mainID, inputID)
-	if committed := s.commit(s.mainID, inputID); committed.GetCommitted() == nil {
+	committed := s.commit(s.mainID, inputID)
+	if committed.GetCommitted() == nil {
 		t.Fatalf("the commit of the message = %v", committed)
+	}
+	historyBefore := s.queryString(`SELECT count(*) || ' ' || COALESCE(string_agg(message_id, ',' ORDER BY sequence), '') FROM session_messages WHERE workspace_id='default' AND session_id=$1`)
+	if repeated := s.commit(s.mainID, inputID); !proto.Equal(repeated, committed) {
+		t.Fatalf("the repeated commit of the message = %v; want the stored answer %v", repeated, committed)
+	}
+	if got := s.queryString(`SELECT count(*) || ' ' || COALESCE(string_agg(message_id, ',' ORDER BY sequence), '') FROM session_messages WHERE workspace_id='default' AND session_id=$1`); got != historyBefore {
+		t.Fatalf("the repeated commit changed the history from %s to %s", historyBefore, got)
 	}
 
 	after, sourcesAfter := s.storedSources(inputID)
