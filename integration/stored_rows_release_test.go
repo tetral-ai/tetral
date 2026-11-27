@@ -86,6 +86,25 @@ func TestTheReleaseRecoversAThreadWhoseWaitedCallsEndedAndNoThreadThatWaitsForTh
 		_, call := s.waitForApproval(s.mainID, "read the file")
 		s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: call, Result: "deny"})
 	}
+	answeredEnded := func(stop string) func(*rowsSession) {
+		return func(s *rowsSession) {
+			_, call := s.waitForApproval(s.mainID, "read the file")
+			answer := s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: call, Result: "allow"})[0]
+			s.acceptByTheRuntime(answer)
+			runID := s.running(s.mainID, answer)
+			if committed := s.commit(s.mainID, answer); committed.GetCommitted() == nil {
+				s.t.Fatalf("the run's commit of the answer = %v", committed)
+			}
+			s.settle(s.mainID, call, "the file")
+			var named []string
+			if stop == "requires_action" {
+				named = []string{call}
+			}
+			if response := s.idle(s.mainID, runID, stop, named...); response.GetCommitted() == nil {
+				s.t.Fatalf("the idle after the answered call = %v", response)
+			}
+		}
+	}
 	retry := func(s *rowsSession) {
 		s.openRun(s.mainID, "hello")
 		s.failWithRetry(s.mainID)
@@ -107,6 +126,8 @@ func TestTheReleaseRecoversAThreadWhoseWaitedCallsEndedAndNoThreadThatWaitsForTh
 		{"every waited call ended", ended, bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER, 1},
 		{"a call waits for its approval", waiting, bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE, 0},
 		{"an accepted denial waits for its delivery", answered, bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE, 0},
+		{"the answered call ended and the thread waits for no other", answeredEnded("requires_action"), bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER, 1},
+		{"the answered call ended and the turn ended", answeredEnded("end_turn"), bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newRowsSession(t)
@@ -210,12 +231,19 @@ func TestTheReleaseKeepsAnAcceptedAnswerOfEitherDecisionForTheNextBinding(t *tes
 	}
 }
 
-func TestTheReleaseIsRefusedWhileACallIsOutOrItsAnswerIsCommitted(t *testing.T) {
-	committedAnswer := func(s *rowsSession) {
+func TestTheReleaseIsRefusedWhileARunHoldsAnAnswersCallOrACallIsOut(t *testing.T) {
+	claimedAnswer := func(s *rowsSession) {
 		_, call := s.waitForApproval(s.mainID, "read the file")
 		answer := s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: call, Result: "allow"})[0]
 		s.acceptByTheRuntime(answer)
 		s.running(s.mainID, answer)
+		if got := s.inputRows(answer); got != "[accepted run=true job=acknowledged]" {
+			s.t.Fatalf("the answer taken by the run = %s", got)
+		}
+	}
+	committedAnswer := func(s *rowsSession) {
+		claimedAnswer(s)
+		answer := s.queryString(`SELECT runtime_input_id FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND input_kind='tool_confirmation'`)
 		if committed := s.commit(s.mainID, answer); committed.GetCommitted() == nil {
 			s.t.Fatalf("the run's commit of the answer = %v", committed)
 		}
@@ -233,7 +261,8 @@ func TestTheReleaseIsRefusedWhileACallIsOutOrItsAnswerIsCommitted(t *testing.T) 
 		name  string
 		setup func(*rowsSession)
 	}{
-		{"a run committed the allowed answer", committedAnswer},
+		{"a run took the allowed answer and its call is out", claimedAnswer},
+		{"a run committed the allowed answer and its call is out", committedAnswer},
 		{"a call is out", callOut},
 	} {
 		t.Run(c.name, func(t *testing.T) {

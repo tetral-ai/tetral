@@ -145,13 +145,17 @@ handoff, and records its Queue ID; `IDLE` Threads get no job. A Thread is
 or `rescheduling`, or it is idle with `requires_action` and none of the calls
 its stop reason names is `pending` or `resolving`. A Thread that waits for the
 client's answer or for the delivery of an accepted answer is `IDLE`, whether the
-answer allows or denies; the answer's row and its job stay as they are and are
-delivered under the next binding. A release is refused as not checkpointed
-(`checkpointThreadsTx`) while a thread has an open model request, a call
-without a result other than an `ask` call that is `pending` or `resolving` with
-an answer not yet committed, an accepted, uncommitted reviewer input, or a
-close in progress: a call that is out and a call whose answer a run committed
-keep the release refused.
+answer allows or denies; the answer's row and its job stay as they are, and
+under the next binding the answer has one effect: the call goes on once and
+gets one result, however many deliveries that takes. A release is refused as
+not checkpointed (`checkpointThreadsTx`) while a thread has an open model
+request, a call without a result other than an `ask` call that is `pending` or
+`resolving` with an answer that no run took (`queued`, `delivering` or
+`accepted` with no `run_id`), an accepted, uncommitted reviewer input, or a
+close in progress: a call that is out, and a call whose answer a run took or
+committed, keep the release refused. A call that ended is ordinary handoff:
+the thread is `RECOVER` when it waited for no other call and `IDLE` when its
+turn ended.
 Exact release response-loss retry reads the original receipt after unbind; it
 cannot enqueue again or reapply custody transitions.
 The process sink records `runtime.binding.released` or
