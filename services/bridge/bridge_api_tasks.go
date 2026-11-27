@@ -118,18 +118,11 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 			if facts.InboxStatus != "delivering" && facts.InboxStatus != "accepted" {
 				return status.Error(codes.FailedPrecondition, "task notification input is not deliverable")
 			}
-			result, err := tx.Exec(ctx, `UPDATE session_runtime_inbox SET status='committed',
-				committed_at=COALESCE(committed_at,$5),updated_at=$5
-				WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3
-				  AND input_kind='task_notification' AND status IN ('delivering','accepted')
-				  AND session_thread_id=$4`,
-				request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetRuntimeInputId(),
-				request.GetScope().GetSessionThreadId(), now,
-			)
+			settledStale, err := runtimecontrol.SettleStaleTaskNotificationInputTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), now)
 			if err != nil {
 				return err
 			}
-			if !runtimecontrol.RowsAffected(result) {
+			if !settledStale {
 				return status.Error(codes.Aborted, "task notification Inbox authority changed during stale settlement")
 			}
 			if err := insertTaskNotificationStaleOperationTx(ctx, tx, request, key, declarationDigest, now); err != nil {
@@ -180,21 +173,11 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 			outcome = "stale"
 			return nil
 		}
-		result, err := tx.Exec(ctx,
-			`UPDATE session_runtime_inbox
-			    SET status = 'committed', committed_at = COALESCE(committed_at, $8), updated_at = $8
-			  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-			    AND runtime_input_id = $4 AND binding_id = $5 AND binding_generation = $6
-			    AND target_pod_uid = $7 AND input_kind = 'task_notification'
-			    AND status IN ('delivering', 'accepted')`,
-			request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(),
-			request.GetRuntimeInputId(), request.GetScope().GetBinding().GetBindingId(),
-			request.GetScope().GetBinding().GetBindingGeneration(), request.GetScope().GetBinding().GetTargetPodUid(), now,
-		)
+		committed, err := runtimecontrol.CommitTaskNotificationInputTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), now)
 		if err != nil {
 			return err
 		}
-		if !runtimecontrol.RowsAffected(result) {
+		if !committed {
 			return status.Error(codes.Aborted, "task notification Inbox authority changed during commit")
 		}
 		assignedContextSequences = []int64{assignedContextSequence}
@@ -357,18 +340,11 @@ func rejectTaskNotificationDeclarationTx(
 	now time.Time,
 ) error {
 	scope := request.GetScope()
-	result, err := tx.Exec(ctx, `UPDATE session_runtime_inbox
-		SET status='dead_lettered', rejection_reason_code=$9, updated_at=$8
-		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND runtime_input_id=$4
-		  AND binding_id=$5 AND binding_generation=$6 AND target_pod_uid=$7
-		  AND input_kind='task_notification' AND status IN ('delivering','accepted')`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), request.GetRuntimeInputId(),
-		scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetPodUid(), now, errorCode,
-	)
+	deadLettered, err := runtimecontrol.DeadLetterTaskNotificationInputTx(ctx, tx, scope, request.GetRuntimeInputId(), errorCode, now)
 	if err != nil {
 		return err
 	}
-	if !runtimecontrol.RowsAffected(result) {
+	if !deadLettered {
 		return status.Error(codes.Aborted, "task notification Inbox authority changed during rejection")
 	}
 	resultJSON, err := runtimecontrol.MarshalJSON(map[string]any{"validator_id": validatorID})
@@ -497,26 +473,13 @@ func insertTaskNotificationDeclarationOperationTx(
 	receiptJSON string,
 	now time.Time,
 ) error {
-	_, err := tx.Exec(ctx,
-		`INSERT INTO session_bridge_operations (
-			workspace_id, session_id, session_thread_id, operation, source_kind,
-			idempotency_key, request_hash, declaration_digest, receipt_json,
-			ack_status, runtime_input_id, result_json, created_at, updated_at
-		) VALUES (
-			$1, $2, $3, $4, 'task_notification', $5, $6, $6, $7, $8, $9, '{}', $10, $10
-		)`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		runtimecontrol.OperationCommitTaskNotificationResult,
-		sourceID,
-		declarationDigest,
-		receiptJSON,
-		runtimecontrol.AckCommitted,
-		runtimeInputID,
-		now,
-	)
-	return err
+	return runtimecontrol.InsertOperationTx(ctx, tx, scope, runtimecontrol.OperationInsert{
+		Operation: runtimecontrol.OperationCommitTaskNotificationResult, SourceKind: "task_notification",
+		IdempotencyKey: sourceID, RequestHash: declarationDigest, AckStatus: runtimecontrol.AckCommitted,
+		RuntimeInputID: sql.NullString{String: runtimeInputID, Valid: true},
+		Declaration:    sql.NullString{String: declarationDigest, Valid: true},
+		ReceiptJSON:    sql.NullString{String: receiptJSON, Valid: true}, Now: now,
+	})
 }
 
 func marshalTaskNotificationReplay(assignedContextSequences []int64) (string, error) {

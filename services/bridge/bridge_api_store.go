@@ -277,26 +277,12 @@ func insertBridgeDeclarationOperationTx(
 	receiptJSON string,
 	now time.Time,
 ) error {
-	_, err := tx.Exec(ctx,
-		`INSERT INTO session_bridge_operations (
-			workspace_id, session_id, session_thread_id, operation, source_kind,
-			idempotency_key, request_hash, declaration_digest, receipt_json,
-			ack_status, runtime_input_id, result_json, created_at, updated_at
-		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $7, $8, $9, $6, '{}', $10, $10
-		)`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		operation,
-		sourceKind,
-		sourceID,
-		declarationDigest,
-		receiptJSON,
-		runtimecontrol.AckCommitted,
-		now,
-	)
-	return err
+	return runtimecontrol.InsertOperationTx(ctx, tx, scope, runtimecontrol.OperationInsert{
+		Operation: operation, SourceKind: sourceKind, IdempotencyKey: sourceID, RequestHash: declarationDigest,
+		AckStatus: runtimecontrol.AckCommitted, RuntimeInputID: sql.NullString{String: sourceID, Valid: true},
+		Declaration: sql.NullString{String: declarationDigest, Valid: true},
+		ReceiptJSON: sql.NullString{String: receiptJSON, Valid: true}, Now: now,
+	})
 }
 
 type runtimeToolResult struct {
