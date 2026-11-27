@@ -1124,54 +1124,6 @@ func insertChildThreadIdleStatusEventTx(
 	return err
 }
 
-func updateChildThreadStatusTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, statusValue string, now time.Time) error {
-	result, err := tx.Exec(ctx,
-		`UPDATE session_threads
-		    SET status = $4,
-		        last_active_at = $5,
-		        updated_at = $5
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND id = $3
-		    AND role <> 'main'
-		    AND status NOT IN ('terminated', 'failed', 'archived', 'closed_for_runtime')`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		statusValue,
-		now,
-	)
-	if err != nil {
-		return err
-	}
-	if !runtimecontrol.RowsAffected(result) {
-		var currentStatus string
-		if err := tx.QueryRow(ctx,
-			`SELECT status
-			   FROM session_threads
-			  WHERE workspace_id = $1
-			    AND session_id = $2
-			    AND id = $3
-			    AND role <> 'main'`,
-			scope.GetWorkspaceId(),
-			scope.GetSessionId(),
-			scope.GetSessionThreadId(),
-		).Scan(&currentStatus); dbconnect.IsNoRows(err) {
-			return runtimecontrol.CloseoutUnrepairableError(status.Error(codes.FailedPrecondition, "child thread status update failed"))
-		} else if err != nil {
-			return err
-		}
-		if currentStatus == "closed_for_runtime" {
-			return nil
-		}
-		if currentStatus == "terminated" || currentStatus == "failed" || currentStatus == "archived" {
-			return runtimecontrol.ScopeSupersededError(status.Error(codes.FailedPrecondition, "child thread is already terminal"))
-		}
-		return runtimecontrol.CloseoutUnrepairableError(status.Error(codes.FailedPrecondition, "child thread status update failed"))
-	}
-	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
-}
-
 func optionalInt64Value(value *int64) int64 {
 	if value == nil {
 		return 0

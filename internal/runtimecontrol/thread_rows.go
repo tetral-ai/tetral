@@ -217,7 +217,7 @@ func CountRetryAttemptTx(
 	retryAt := now.Add(delay)
 	if _, err := tx.Exec(ctx,
 		`UPDATE session_threads
-		    SET `+column+` = `+column+` + 1, status = 'rescheduling', retry_at = $4, updated_at = $5
+		    SET `+column+` = `+column+` + 1, status = 'rescheduling', retry_at = $4, last_active_at = $5, updated_at = $5
 		  WHERE workspace_id = $1 AND session_id = $2 AND id = $3`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), retryAt, now,
 	); err != nil {

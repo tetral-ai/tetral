@@ -835,7 +835,6 @@
         "TestCanonicalTaskNotificationPayloadRejectsNullRequiredStreamFields": 0,
         "TestCanonicalTaskNotificationPayloadRequiresBothStreams": 0,
         "TestCloseoutSentinelTaxonomyPreservesGRPCStatus": 0,
-        "TestCloseoutTerminalChildSentinel": 222,
         "TestCreateSubagentThreadPreservesLiveToolAdmissionFences": 301,
         "TestDriveSyncInputLeavesAClosingChildForTheMainThread": 1895,
         "TestDurablePrefixIncludesAcknowledgedFailedAndRescheduledAssistantParts": 195,

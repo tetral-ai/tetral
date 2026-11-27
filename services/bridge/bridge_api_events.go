@@ -207,21 +207,26 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 		if toolDeclaration == nil {
 			durableEventType = writeEventDurableEventType(request.GetEventType(), threadScope)
 		}
+		eventID := request.GetPreallocatedEventId()
+		if request.PreallocatedEventId == nil {
+			eventID = id.New("evt_")
+		}
+		runOpened := false
 		eventPayloadJSON := payloadJSON
 		if durableEventType != request.GetEventType() && toolDeclaration == nil {
 			eventPayloadJSON, err = runtimecontrol.ThreadStatusPayloadJSON(durableEventType, request.GetScope(), threadScope, "")
 			if err != nil {
 				return err
 			}
-			if err := updateChildThreadStatusTx(ctx, tx, request.GetScope(), "running", now); err != nil {
+			if err := runtimecontrol.OpenThreadRunTx(ctx, tx, request.GetScope(), eventID, request.GetRunInputIds(), now); err != nil {
 				return err
 			}
+			if err := runtimecontrol.RefreshSessionStatusTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), now); err != nil {
+				return err
+			}
+			runOpened = true
 		}
 		visibility, sessionVisible := threadScope.PublicProjection(durableEventType)
-		eventID := request.GetPreallocatedEventId()
-		if request.PreallocatedEventId == nil {
-			eventID = id.New("evt_")
-		}
 		sequence, err := runtimecontrol.NextSessionEventSequenceTx(ctx, tx, request.GetScope())
 		if err != nil {
 			return err
@@ -253,7 +258,7 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 				return err
 			}
 		}
-		if request.GetEventType() == "session.status_running" {
+		if request.GetEventType() == "session.status_running" && !runOpened {
 			if err := runtimecontrol.OpenThreadRunTx(ctx, tx, request.GetScope(), eventID, request.GetRunInputIds(), now); err != nil {
 				return err
 			}
@@ -702,26 +707,6 @@ func markPublicSessionRunningTx(ctx context.Context, tx *dbconnect.Tx, scope *br
 	if !runtimecontrol.RowsAffected(result) {
 		return status.Error(codes.FailedPrecondition, "runtime session is stale")
 	}
-	result, err = tx.Exec(ctx,
-		`UPDATE session_threads
-		    SET status = 'running',
-		        last_active_at = $4,
-		        updated_at = $4
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND id = $3
-		    AND status NOT IN ('terminated', 'archived')`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		now,
-	)
-	if err != nil {
-		return err
-	}
-	if !runtimecontrol.RowsAffected(result) {
-		return status.Error(codes.FailedPrecondition, "runtime thread is stale")
-	}
 	if err := updateRuntimeStatusBindingTx(ctx, tx, scope, now); err != nil {
 		return err
 	}
@@ -761,25 +746,6 @@ func markPublicSessionReschedulingTx(ctx context.Context, tx *dbconnect.Tx, scop
 	}
 	if !runtimecontrol.RowsAffected(result) {
 		return status.Error(codes.FailedPrecondition, "runtime session is stale")
-	}
-	result, err = tx.Exec(ctx,
-		`UPDATE session_threads
-		    SET status = 'rescheduling',
-		        last_active_at = $4,
-		        updated_at = $4
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND id = $3`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		now,
-	)
-	if err != nil {
-		return err
-	}
-	if !runtimecontrol.RowsAffected(result) {
-		return status.Error(codes.FailedPrecondition, "runtime thread is stale")
 	}
 	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
 }

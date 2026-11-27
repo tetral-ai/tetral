@@ -192,32 +192,6 @@ func TestBridgeAPIServerDoesNotClassifyMalformedInputSettlementsAsStale(t *testi
 	}
 }
 
-func TestCloseoutTerminalChildSentinel(t *testing.T) {
-	fixture := newCloseoutSentinelFixture(t, "terminal_child")
-	client := dbconnect.NewClientForTesting(fixture.runtime)
-	childID := "thr_closeout_terminal_child_subagent"
-	if _, err := fixture.admin.ExecContext(context.Background(),
-		`INSERT INTO session_threads (
-			workspace_id, id, session_id, parent_thread_id, role, visibility, agent_type, task_name, status,
-			created_at, last_active_at, updated_at
-		) VALUES ('default', $1, $2, $3, 'subagent', 'public', 'worker', 'worker', 'terminated',
-			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		childID, fixture.sessionID, fixture.threadID,
-	); err != nil {
-		t.Fatalf("seed terminal child: %v", err)
-	}
-	err := client.WithWorkspaceTx(context.Background(), "default", "closeout.terminal_child", func(tx *dbconnect.Tx) error {
-		return updateChildThreadStatusTx(
-			context.Background(), tx,
-			sessionfixture.BridgeAPIScope(fixture.sessionID, childID, fixture.bindingID, 1, fixture.podUID),
-			"idle", fixture.store.now(),
-		)
-	})
-	if code, ok := runtimecontrol.SentinelCode(err); !ok || code != runtimecontrol.ScopeSupersededCode {
-		t.Fatalf("terminal child error = %v; want %q sentinel", err, runtimecontrol.ScopeSupersededCode)
-	}
-}
-
 type closeoutSentinelFixture struct {
 	runtime   *sql.DB
 	admin     *sql.DB
