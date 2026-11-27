@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -105,15 +106,26 @@ func TestAMessageWithAttachmentsKeepsItsStoredSourcesThroughItsCommit(t *testing
 		t.Fatalf("the sources after the commit = %+v; want %+v", sourcesAfter, sources)
 	}
 
-	var entries []string
+	var entries [][]map[string]any
 	for _, entry := range s.load(s.mainID).GetEntries() {
-		if entry.GetKind() == "user" {
-			entries = append(entries, strings.Join(entry.GetPartsJson(), ","))
+		if entry.GetKind() != "user" {
+			continue
 		}
+		var parts []map[string]any
+		for _, encoded := range entry.GetPartsJson() {
+			var part map[string]any
+			if err := json.Unmarshal([]byte(encoded), &part); err != nil {
+				t.Fatalf("the user entry's part %s: %v", encoded, err)
+			}
+			parts = append(parts, part)
+		}
+		entries = append(entries, parts)
 	}
-	want := fmt.Sprintf(`{"attachmentRef":%q,"mimeType":"image/png","type":"media"},{"attachmentRef":%q,"mimeType":"application/pdf","type":"media"}`,
-		sources[0].AttachmentID, sources[1].AttachmentID)
-	if len(entries) != 1 || entries[0] != want {
-		t.Fatalf("the user entries = %v; want one entry of the parts %s", entries, want)
+	want := []map[string]any{
+		{"type": "media", "attachmentRef": sources[0].AttachmentID, "mimeType": "image/png"},
+		{"type": "media", "attachmentRef": sources[1].AttachmentID, "mimeType": "application/pdf"},
+	}
+	if len(entries) != 1 || !reflect.DeepEqual(entries[0], want) {
+		t.Fatalf("the user entries = %v; want one entry of the parts %v", entries, want)
 	}
 }
