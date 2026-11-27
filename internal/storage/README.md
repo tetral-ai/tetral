@@ -119,7 +119,7 @@ may exist only for a row lock or a Session-delete cascade.
 | --- | --- | --- |
 | `sessions` | api Session admission (row and pinned config); Bridge writes the `usage_json` projection | Bridge LoadContext, Gateway provider lookup, Event Stream |
 | `session_threads` | Bridge and Job Runner through `internal/runtimecontrol` (status, run, retry and stop-reason columns); Bridge child creation; api creation and archive admission | Runtime LoadContext, Event Stream, public Threads API, `internal/childcontrol` |
-| `session_events` | api public input admission; Bridge and Job Runner runtime events; computer-hub preparation errors and close diagnostics | api list reads, Event Stream, Bridge reconcile, Runtime repair |
+| `session_events` | api public input admission; Bridge and Job Runner runtime events; computer-hub preparation errors and close diagnostics | api list reads, Event Stream |
 | `session_event_stream_changes` | `internal/sessioneventwrite` in the event writer's transaction: revision 1 with each event insert, and the processed revision (Bridge commit, Job Runner delivery); Cleanup deletes rows older than 24 h through its retention function | Event Stream cursor and SSE; Cleanup retention |
 | `session_event_feed_retention` | Cleanup change retention, in the deleting transaction, through its function only | Event Stream feed head, gap check and shared idle signal |
 | `session_event_idempotency_keys` | api event admission with a supplied key; Cleanup deletes receipts older than 24 h through its function | api replay and conflict lookup |
@@ -183,7 +183,8 @@ resource update, starts archiving and is claimed by cleanup.
 
 ### session_threads
 
-The runnable conversation lane. Bridge writes every status:
+The runnable conversation lane. `internal/runtimecontrol` writes every status,
+called by Bridge and Job Runner:
 
 | Stored status | Written by | Public status or event |
 | --- | --- | --- |
@@ -215,8 +216,7 @@ The Thread's turn state is in its row, never derived from events:
 - `payload_json` holds only keys its served event carries; Bridge refuses an
   event whose payload holds another key.
 - `processed_at` is set when Runtime has processed the input, by Bridge's
-  delivery and commit path, never at admission; `idx_session_events_pending_client`
-  indexes the admitted inputs not yet processed.
+  delivery and commit path, never at admission.
 - `insert_stream_position` is the immutable Session-wide insert order: the
   position of the event's first change in `session_event_stream_changes`. The
   writer reserves that identity value under the Session's serialization, stores
@@ -225,8 +225,7 @@ The Thread's turn state is in its row, never derived from events:
   lists page by `sequence` instead.
 - `model_tool_call_id` and `tool_use_event_id` relate Tool Uses and results: a
   Tool Use or MCP Tool Use carries its model call ID; a Tool Result or MCP Tool
-  Result carries the event ID of the Tool Use it answers; only the synthetic
-  invalid-tool repair result carries a call ID without a Tool Use.
+  Result carries the event ID of the Tool Use it answers.
 - A PostgreSQL JSON field read fails on every key of a document that contains an
   escaped U+0000, and mail and tool payloads carry model text verbatim. So
   `session_events_tool_relation_shape` checks scalar columns only, no index or
@@ -282,7 +281,7 @@ is applied, never evaluated again under the current policy.
 | `pending` | approval open, undecided | `agent.tool_use` with `ask` | `resolving`, `cancelled` |
 | `resolving` | execution allowed or denied, the Tool Result awaited | `agent.tool_use` with `allow` or `deny`, or a `user.tool_confirmation` | `resolved`, `cancelled` |
 | `resolved` | terminal Tool Result committed; sets `result_event_id` | the result's settlement | none |
-| `cancelled` | route closed without a Tool Result | interrupt or request closeout | none |
+| `cancelled` | a closeout ended the call before an outcome of its own; `result_event_id` names the closeout's result where it has one | interrupt or request closeout | none |
 
 ### session_bridge_operations
 

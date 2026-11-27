@@ -31,8 +31,6 @@ same age. An expired receipt, deleted or not, is replaced by the admission, with
 ## Ledger reads of the append path
 
 Besides the `MAX(sequence)` of the target Thread's scope (`maxEventSequence`),
-the append path reads stored events only through
-`childcontrol.ThreadOrAncestorClosingTx`. It share-locks and decodes the
-child-interrupt request events of the target Thread and its ancestors and, for a
-committed request, joins the result of its source Tool Use through
-`tool_use_event_id`; it decodes no result payload.
+the append path reads no stored event. Whether the target Thread or an ancestor
+is closing comes from `childcontrol.ThreadOrAncestorClosingTx`, which reads the
+thread rows, the control rows of the mailbox and `session_tool_calls`.

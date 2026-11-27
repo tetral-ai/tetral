@@ -380,14 +380,12 @@ changes provider-context eligibility while retaining the original audit events.
   complete projection. An ordinary or MCP Tool Result carries
   `tool_use_event_id`, the event ID of the Tool Use it answers; its public
   payload names the same event as `tool_use_id` or `mcp_tool_use_id`. The
-  synthetic invalid-tool repair result carries its call ID and references no
-  Tool Use. The Thread-scoped unique call-ID index is the only call-ID
+  Thread-scoped unique call-ID index is the only call-ID
   admission check: reusing a call ID in the Thread, including after
   compaction, returns `AlreadyExists`; another Thread may use it. No
   declaration reads message history. Every result, interrupt, settlement,
   context and child-control association joins on `tool_use_event_id` within
-  its workspace, Session and Thread, and a repair result is recognized by its
-  call-ID column. Tool declaration validation already rejects an unpaired
+  its workspace, Session and Thread. Tool declaration validation already rejects an unpaired
   surrogate escape or a number beyond float64 range in the provider input,
   which is the execution input unless a distinct provider input is declared.
   Values that pass it but PostgreSQL JSONB cannot store fail the Tool Use
@@ -580,8 +578,8 @@ changes provider-context eligibility while retaining the original audit events.
   the header's reasoning counters, not per append. Each reasoning part is
   charged once when it is admitted: its UTF-8 text bytes plus its metadata in
   the transported `JSON.stringify` form (no HTML escaping, separators
-  restored), absent metadata counting as `{}`. Declarations, repair prefixes
-  and request-end suffixes are checked cumulatively and rejected with
+  restored), absent metadata counting as `{}`. Declarations and request-end
+  suffixes are checked cumulatively and rejected with
   `InvalidArgument` past either cap; Tool results add nothing; the database
   repeats both caps. Reasoning remains only in its provider-visible context
   member; Bridge does not create a second audit projection.
@@ -738,7 +736,7 @@ handoff, Bridge recovery and worker drain compose the actual owning services.
 | `bridge_api_events_test.go` | `WriteEvent` atomicity, whitelisted projection, anchored-reasoning and usage-attachment folding, replay conflict |
 | `bridge_api_settlement_test.go` | `WriteRequestEnd` / `FinishIdle` / `CommitRuntimeTermination`, single-terminal-end serialization, reschedule ceiling |
 | `bridge_api_children_test.go` | Child create/resolve/mark lifecycle and thread-context-prefix checkpoint |
-| `bridge_api_tools_test.go` | Internal tool repair |
+| `bridge_api_tools_test.go` | `apply_patch` input split round trip, canonical tool input against the shared JavaScript vectors, Runtime scope checks of the Pod UID and of a deleted Session |
 | `bridge_api_tasks_test.go` | Background-task creation, follow-up projection, and idempotent result commit |
 | `bridge_api_mcp_test.go` | MCP claim/commit idempotency, reservation fencing |
 | `bridge_api_attachments_test.go`, `attachment_transport_test.go`, `scoped_transport_capacity_test.go` | Read-only Gateway resolvers, scope validation, helper-transport capacity scoping |
