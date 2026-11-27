@@ -2081,7 +2081,11 @@ describe("recorded exchanges replayed under each lineup model of their base reco
 
 	for (const replay of replays) {
 		for (const model of replay.models) {
-			test(`${replay.directory} leaves as its recorded request for ${model.providerId}/${model.modelId}`, async () => {
+			const beyondRecording = Object.keys(unrecordedFields[`${replay.directory}/basic-turn.http.json`] ?? {}).sort();
+			const claim = beyondRecording.length === 0
+				? "leaves as its recorded request"
+				: `leaves with its recorded fields and, beyond the recording, the stated ${beyondRecording.join(" and ")}`;
+			test(`${replay.directory} ${claim} for ${model.providerId}/${model.modelId}`, async () => {
 				const mock = createMockAnthropicServer(await readFile(replay.fixture, "utf8"));
 				const registry = new ProviderClientRegistry({ fetch: mock.fetch });
 				try {
@@ -2829,11 +2833,43 @@ function expectGoldenJsonFixtureHasNoProviderSecrets(fixture: string): void {
 	expect(fixture).not.toContain("sk-session");
 }
 
+const unrecordedFields: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+	"openai/basic-turn.http.json": { tool_choice: "auto" },
+	"anthropic/basic-turn.http.json": {
+		messages: [{
+			role: "user",
+			content: [{
+				type: "text",
+				text: 'Use your thinking block to verify this checksum before acting: 271828 + 314159 = 585987. After that, emit visible text exactly: reading now. Then call the Read tool exactly once with JSON input {"path":"/workspace/app.ts"}. Do not add other visible text.',
+				cache_control: { type: "ephemeral" },
+			}],
+		}],
+		tool_choice: { type: "auto" },
+	},
+	"deepseek/basic-turn.http.json": { max_tokens: 1024 },
+	"moonshotai-k3-cache-hit/basic-turn.http.json": {
+		system: [{ type: "text", text: cacheHitSystemBlock(), cache_control: { type: "ephemeral" } }],
+		messages: [{ role: "user", content: [{ type: "text", text: "Reply with exactly: ok", cache_control: { type: "ephemeral" } }] }],
+	},
+	"zai/basic-turn.http.json": {
+		tools: [{
+			type: "function",
+			function: {
+				name: "Search",
+				description: "Search.",
+				parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"], additionalProperties: false },
+			},
+		}],
+		tool_choice: "auto",
+	},
+};
+
 async function expectCapturedRequestFixture(
 	captured: CapturedAnthropicRequest,
 	relativePath: string,
 	lineupModel: { readonly providerId: string; readonly modelId: string; readonly effort: string | undefined },
 ): Promise<void> {
+	const unrecorded = unrecordedFields[relativePath] ?? {};
 	const expected =
 		await readGoldenJsonFixture<GoldenHTTPRequestFixture>(relativePath);
 	const entry = lookupGatewayModel(lineupModel.providerId, lineupModel.modelId);
@@ -2847,7 +2883,9 @@ async function expectCapturedRequestFixture(
 	const { model: _recordedModel, ...recordedBody } = expected.body;
 	expect(captured.body.model).toBe(entry!.apiModelId);
 	expect(capturedEffort(captured.body, entry!.providerFamily)).toBe(lineupModel.effort);
-	expect(withoutEffort(captured.body, entry!.providerFamily)).toMatchObject(withoutEffort(recordedBody, entry!.providerFamily));
+	expect(Object.keys(unrecorded).filter((field) => Object.hasOwn(expected.body, field))).toEqual([]);
+	const { model: _capturedModel, ...capturedBody } = captured.body;
+	expect(withoutEffort(capturedBody, entry!.providerFamily)).toEqual(withoutEffort({ ...recordedBody, ...unrecorded }, entry!.providerFamily));
 	for (const field of expected.absentBodyFields ?? []) {
 		expect(captured.body).not.toHaveProperty(field);
 	}
