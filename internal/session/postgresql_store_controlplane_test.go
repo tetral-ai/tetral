@@ -758,8 +758,8 @@ func TestPostgreSQLSessionStoreDeleteWritesPublicDeletedEvent(t *testing.T) {
 	if gotType := jsonFieldString(t, payload, "type"); gotType != "session.deleted" {
 		t.Fatalf("payload type = %q; want session.deleted", gotType)
 	}
-	if gotID := jsonFieldString(t, payload, "id"); gotID != sessionID {
-		t.Fatalf("payload id = %q; want %q", gotID, sessionID)
+	if gotID := jsonFieldString(t, payload, "id"); gotID != "" {
+		t.Fatalf("payload id = %q; want the event's own ID served from its row", gotID)
 	}
 	if got := sessionStoreRowCount(t, admin,
 		`SELECT count(*)
@@ -911,8 +911,8 @@ func TestPostgreSQLSessionStoreUpdateWritesPublicUpdatedEvent(t *testing.T) {
 	if gotType := jsonFieldString(t, payload, "type"); gotType != "session.updated" {
 		t.Fatalf("payload type = %q; want session.updated", gotType)
 	}
-	if gotID := jsonFieldString(t, payload, "id"); gotID != sessionID {
-		t.Fatalf("payload id = %q; want %q", gotID, sessionID)
+	if gotID := jsonFieldString(t, payload, "id"); gotID != "" {
+		t.Fatalf("payload id = %q; want the event's own ID served from its row", gotID)
 	}
 	if got := sessionStoreRowCount(t, admin,
 		`SELECT count(*)
