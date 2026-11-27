@@ -85,12 +85,24 @@ func TestTheReleaseRecoversAThreadWhoseWaitedCallsEndedAndNoThreadThatWaitsForTh
 		_, call := s.waitForApproval(s.mainID, "read the file")
 		s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: call, Result: "deny"})
 	}
+	retry := func(s *rowsSession) {
+		s.openRun(s.mainID, "hello")
+		s.failWithRetry(s.mainID)
+	}
+	finished := func(s *rowsSession) {
+		runID, _ := s.openRun(s.mainID, "hello")
+		if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
+			s.t.Fatalf("the closing idle = %v", response)
+		}
+	}
 	for _, c := range []struct {
 		name  string
 		setup func(*rowsSession)
 		want  bridgev1.RuntimeHandoffDisposition
 		jobs  int
 	}{
+		{"a retry waits", retry, bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER, 1},
+		{"the turn ended", finished, bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE, 0},
 		{"every waited call ended", ended, bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER, 1},
 		{"a call waits for its approval", waiting, bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE, 0},
 		{"an accepted denial waits for its delivery", answered, bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE, 0},
@@ -106,5 +118,40 @@ func TestTheReleaseRecoversAThreadWhoseWaitedCallsEndedAndNoThreadThatWaitsForTh
 				t.Fatalf("the recovery jobs = %v; want %d", got, c.jobs)
 			}
 		})
+	}
+}
+
+func TestTheReleaseLeavesAClosedChildIdle(t *testing.T) {
+	s := newRowsSession(t)
+	mainRun, _ := s.openRun(s.mainID, "hello")
+	child := s.child()
+	s.openRun(child, "")
+	requestID := id.New("mreq_")
+	s.start(s.mainID, requestID, s.through(s.mainID))
+	s.closeChild(requestID, child)
+	if response := s.end(s.mainID, &bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "end_turn"}); response.GetCommitted() == nil {
+		t.Fatalf("the end of the parent's request = %v", response)
+	}
+	if response := s.idle(s.mainID, mainRun, "end_turn"); response.GetCommitted() == nil {
+		t.Fatalf("the parent's closing idle = %v", response)
+	}
+	if row := s.threadRow(child); row.Status != "closed_for_runtime" {
+		t.Fatalf("the closed child = %+v; want closed_for_runtime", row)
+	}
+	dispositions := map[string]bridgev1.RuntimeHandoffDisposition{}
+	for _, thread := range s.release().GetThreads() {
+		dispositions[thread.GetSessionThreadId()] = thread.GetDisposition()
+	}
+	want := map[string]bridgev1.RuntimeHandoffDisposition{
+		s.mainID: bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE,
+		child:    bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE,
+	}
+	if len(dispositions) != len(want) || dispositions[s.mainID] != want[s.mainID] || dispositions[child] != want[child] {
+		t.Fatalf("the release's dispositions = %v; want %v", dispositions, want)
+	}
+	for _, threadID := range []string{s.mainID, child} {
+		if got := s.recoveryJobs(threadID); len(got) != 0 {
+			t.Fatalf("the recovery jobs of %s = %v; want none", threadID, got)
+		}
 	}
 }
