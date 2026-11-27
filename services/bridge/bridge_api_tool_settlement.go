@@ -17,10 +17,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// SettleToolResult is the sole ordinary Runtime Tool-result mutation. Runtime
-// selects the durable Tool Use and supplies its terminal outcome; Bridge derives
-// the immutable Request/Tool family, writes the public Event, updates the
-// Assistant projection, and settles executor bookkeeping in one transaction.
 func (s *PostgreSQLBridgeAPIStore) SettleToolResult(
 	ctx context.Context,
 	request *bridgev1.SettleToolResultRequest,

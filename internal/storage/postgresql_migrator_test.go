@@ -373,8 +373,6 @@ func TestMigrateSchemaCancellationRollsBackStampAndReleasesLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Canceled between the stamp INSERT and COMMIT: MigrateSchema itself rolls
-	// back and releases the lock on its own connection before returning.
 	config, err := pgx.ParseConfig(storagetest.AdminDatabaseURL(t, db))
 	if err != nil {
 		t.Fatal(err)
@@ -400,8 +398,6 @@ func TestMigrateSchemaCancellationRollsBackStampAndReleasesLock(t *testing.T) {
 	}
 }
 
-// cancelAfterExecConnector cancels once a statement starting with prefix has
-// executed, so the cancellation lands between statements.
 type cancelAfterExecConnector struct {
 	driver.Connector
 	prefix string
@@ -655,8 +651,6 @@ func TestMigrateSchemaRejectsUnregisteredObjectsAndPredecessorIdentity(t *testin
 	}
 }
 
-// Snapshot object identities and definitions before a registry exists. Unlike
-// the canonical catalog helper, this never reads or fabricates migration rows.
 func unregisteredNamespaceCatalog(t *testing.T, db *sql.DB) string {
 	t.Helper()
 	var snapshot string

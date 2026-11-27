@@ -15,9 +15,6 @@ func RecoveryDedupeKey(workspaceID string, payload queue.RuntimeRecoveryPayload)
 	return queue.FormatRuntimeRecoveryDedupeKey(workspace.ID(workspaceID), payload.SessionID, payload.SourceEventID)
 }
 
-// VerifyRecoverySourceTx validates the committed source under Session
-// arbitration. A handoff Thread's stored Queue ID is exact authority; neither
-// a caller-named receipt nor another Thread's wake can activate recovery.
 func VerifyRecoverySourceTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, queueJobID string, payload queue.RuntimeRecoveryPayload) (bool, error) {
 	if (payload.SourceEventID == "") == (payload.HandoffID == "") {
 		return false, PreparationError{Kind: "invalid_runtime_job_payload", Message: "runtime recovery requires exactly one source", Retryable: false}

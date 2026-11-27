@@ -105,8 +105,6 @@ func TestPostgreSQLJobRunnerLosingInterruptLeaseBeforeReplayCannotCancelMessages
 	})
 
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
-	// The interrupt is enqueued first so it owns the first lease while the
-	// lower-sequence message remains a pending fence target.
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, interruptID, "interrupt_control", interruptEvent, 4, 3, now)
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, messageID, "messages", messageEvent, 3, queue.DefaultMaxAttempts, now.Add(time.Second))
 	first := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseJobRunnerJobsRequest{

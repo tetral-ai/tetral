@@ -99,10 +99,6 @@ func TestPostgreSQLWriteRequestEndAtomicallyCommitsActiveRunInterrupt(t *testing
 	}
 }
 
-// An interrupt's commit cancels the interrupted thread's accepted messages and
-// rejections before its fence, which the Runtime drops at that interrupt, so
-// no later hand-back delivers them again. Task notifications, mail, inputs
-// after the fence, committed inputs and other threads keep their state.
 func TestPostgreSQLInterruptCommitCancelsTheAcceptedInputsTheRuntimeDrops(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (

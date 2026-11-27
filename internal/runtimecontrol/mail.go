@@ -206,9 +206,6 @@ type admittedAgentMailDelivery struct {
 	ReceivedSequence int64
 }
 
-// AgentMailMessageFromEventPayload returns the public message of a stored
-// agent mail event payload. It decodes the TEXT payload in Go because a
-// PostgreSQL JSON read fails on a payload that holds escaped U+0000.
 func AgentMailMessageFromEventPayload(payloadJSON string) (json.RawMessage, error) {
 	var payload struct {
 		Message json.RawMessage `json:"message"`
@@ -225,10 +222,6 @@ func PublicAgentMailMessageJSON(content string) (string, error) {
 	})
 }
 
-// AgentMailContentFromPublicMessage isolates the target-owned mail body from
-// the frozen public Event projection. Runtime delivery and cold load carry
-// this text only; the broad public Message representation never crosses the
-// private target boundary.
 func AgentMailContentFromPublicMessage(raw json.RawMessage) (string, error) {
 	var message struct {
 		Content []struct {
@@ -485,10 +478,6 @@ func AdmitAgentMailDeliveryTx(
 	}, nil
 }
 
-// The sent-event transaction creates agent-mail custody before the received
-// projection has a sequence. Admission fills that deterministic projection
-// identity while binding the existing row; it never inserts replacement
-// custody from the Queue payload.
 func claimAgentMailInboxDeliveryTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -754,7 +743,6 @@ func completionLineageTx(
 	return parentThreadID, sourceToolUseEventID, targetTaskName, err
 }
 
-// AgentMailDeliveryID constructs the deterministic declared envelope identity.
 func AgentMailDeliveryID(sourceToolUseEventID string, targetThreadID string) string {
 	digest := sha256.Sum256([]byte(sourceToolUseEventID + ":" + targetThreadID + ":0"))
 	return "delivery_" + hex.EncodeToString(digest[:])[:32]

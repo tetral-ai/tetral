@@ -23,10 +23,6 @@ func requireSQLState(t *testing.T, name string, err error, code string) {
 	}
 }
 
-// Both serving roles that append assistant parts can insert them through the
-// shared append primitive but can never update or delete a stored part. Rows
-// of another workspace are invisible and cannot be inserted, and the foreign
-// key binds a part to its message's exact Session, Thread and parts mode.
 func TestPostgreSQLAssistantPartsAreAppendOnlyForServingRoles(t *testing.T) {
 	for _, workload := range []string{"bridge", "job_runner"} {
 		t.Run(workload, func(t *testing.T) {

@@ -165,8 +165,6 @@ func JobRunnerConfigFromEnv(env Env) (JobRunnerConfig, error) {
 			return JobRunnerConfig{}, err
 		}
 	}
-	// Queue's direct lease admits only this range; rejecting it here keeps an
-	// unsupported value from becoming a repeated RPC failure after startup.
 	if queue.ValidateJobRunnerLeaseDuration(cfg.LeaseDuration) != nil {
 		return JobRunnerConfig{}, workload.NewConfigError(fmt.Sprintf("%s must be between %d and %d", EnvJobRunnerLeaseDurationMS,
 			queue.MinJobRunnerLeaseDuration.Milliseconds(), queue.MaxJobRunnerLeaseDuration.Milliseconds()))

@@ -18,9 +18,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// Every RPC is classified. A mutation or current RPC refuses a retired
-// process; a receipt replay by a retired process is answered before the
-// fence, and the retirement tests hold those replays.
 var runtimeProcessCallerInventory = map[string]string{
 	"RegisterRuntimeProcess": "registry", "ReportRuntimeProcess": "registry", "ReleaseRuntimeBinding": "handoff",
 	"LoadContext": "current", "RefreshRuntimeBindingToken": "current", "ReadInputContent": "current", "CommitInputs": "mutation", "CommitTaskNotificationResult": "mutation", "WriteEvent": "mutation", "SettleToolResult": "mutation", "WriteRequestEnd": "mutation", "FinishIdle": "mutation", "CreateSubagentThread": "mutation", "EnsureApprovalReviewerTrunk": "mutation", "EnsureApprovalReviewerSidecar": "mutation", "AdmitApprovalReviewInput": "mutation", "ResolveChildThread": "read", "ListChildThreads": "read", "DeliverInterAgentMail": "mutation", "ReadAgentMail": "read", "AdmitChildInterrupt": "mutation", "AwaitChildInterrupt": "read", "CloseChildControl": "mutation", "CloseApprovalReviewer": "mutation", "MarkChildThreadActive": "mutation", "AdmitToolCall": "mutation", "AdmitToolControl": "mutation", "CancelToolCall": "mutation", "AwaitToolCall": "receipt-read", "AuthorizeWebToolExecution": "current", "ResolveTransientAttachment": "read", "ResolveAttachment": "read", "ClaimMcpToolResult": "mutation", "CommitMcpToolResult": "mutation", "RelinquishMcpToolResult": "mutation", "CommitRuntimeTermination": "mutation",
@@ -41,10 +38,6 @@ func TestEachRPCIsClassified(t *testing.T) {
 	}
 }
 
-// After a same-Pod promotion the binding still names the retired process.
-// Each mutation and current RPC is sent new work that its lookups accept;
-// the answer is stale, as a typed outcome or a superseded scope, and no
-// tenant row changes.
 func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
@@ -65,8 +58,6 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 		t.Fatalf("open the durable turn = %v/%v", running, err)
 	}
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_retired_fence_start", request, "agent_provider_request", 0)
-	// The close's interrupt control is leased as the only Runtime input job,
-	// so it comes before any other work that queues one.
 	const closingChild = "thr_retired_fence_child"
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, threadID, closingChild)
 	closeControl := awaitDriveSyncChildClose(t, driveSyncChild{ctx: ctx, runtime: runtime, admin: admin, sessionID: sessionID, mainID: threadID, childID: closingChild, bindingID: bindingID, podUID: podUID, store: store})
@@ -115,8 +106,6 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 		held, err := store.ClaimMcpToolResult(ctx, &bridgev1.ClaimMcpToolResultRequest{Scope: scope, ToolUseEventId: tool, ClaimId: claim})
 		must("hold the MCP claim "+claim, held.GetAcquired() != nil, held, err)
 	}
-	// FinishIdle closes a turn with no open request, so it has a Session of
-	// its own on the same Pod.
 	idleScope := sessionfixture.BridgeAPIScope("sesn_retired_fence_idle", "thr_retired_fence_idle", "bind_retired_fence_idle", 1, podUID)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", idleScope.SessionId, idleScope.SessionThreadId)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", idleScope.SessionId, idleScope.Binding.BindingId, 1, podUID)
@@ -215,9 +204,6 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 	}
 }
 
-// The generated base type answers Unimplemented for an RPC the server does
-// not define. Without a store every defined RPC refuses before it reads its
-// request, so any other answer shows the server's own method ran.
 func TestBridgeAPIServerDefinesEveryRPC(t *testing.T) {
 	for _, method := range bridgev1.AgentRuntimeBridgeService_ServiceDesc.Methods {
 		_, err := method.Handler(NewBridgeAPIServer(nil), t.Context(), func(any) error { return nil }, nil)

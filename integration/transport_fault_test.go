@@ -220,8 +220,6 @@ func assertTransportMCPStored(t *testing.T, admin *sql.DB, eventID string) strin
 	return result
 }
 
-// transportMCPBeforeStore holds each commit before the production store method,
-// which it never calls, until the receiver observes the caller's cancellation.
 type transportMCPBeforeStore struct {
 	bridge.BridgeAPIStore
 	reached           chan struct{}
@@ -239,8 +237,6 @@ func (s *transportMCPBeforeStore) CommitMcpToolResult(ctx context.Context, r *br
 	return nil, status.FromContextError(ctx.Err()).Err()
 }
 func TestPostgreSQLTransportCommittedResponseLoss(t *testing.T) {
-	// This reset run is also the reset variant of transport disconnect
-	// recovery; TestPostgreSQLTransportDisconnectRecovery adds the blackhole.
 	t.Run("commit response reset reconciles through independent receiver", func(t *testing.T) { runTransportMCPCommittedFault(t, transporttest.FaultReset) })
 	t.Run("before commit cancellation does not invoke store", func(t *testing.T) {
 		runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
@@ -268,7 +264,6 @@ func TestPostgreSQLTransportCommittedResponseLoss(t *testing.T) {
 		if err := json.Unmarshal(raw, &outcome); err != nil {
 			t.Fatal(err)
 		}
-		// The caller gets a bounded failure, never a fabricated result.
 		if outcome.Result.Response != nil || codes.Code(outcome.Result.Code) == codes.OK || outcome.DurationMS > 3000 {
 			t.Fatalf("before-commit caller outcome %s", raw)
 		}
@@ -280,8 +275,6 @@ func TestPostgreSQLTransportCommittedResponseLoss(t *testing.T) {
 				t.Fatalf("same-identity commit retry changed bytes: %s", raw)
 			}
 		}
-		// Every receiver entry observed the cancellation and returned within
-		// one second of the caller's result.
 		joinedCtx, cancelJoined := context.WithDeadline(context.Background(), resultAt.Add(time.Second))
 		defer cancelJoined()
 		if err := transporttest.Await(joinedCtx, func() bool {
@@ -396,9 +389,6 @@ func runTransportMCPCommittedFault(t *testing.T, mode transporttest.FaultMode) {
 	}
 }
 
-// The reset variant runs once, as the commit-response reset subtest of
-// TestPostgreSQLTransportCommittedResponseLoss: the scenario and assertions are
-// the same, so it is not repeated here.
 func TestPostgreSQLTransportDisconnectRecovery(t *testing.T) {
 	t.Run(string(transporttest.FaultBlackhole), func(t *testing.T) { runTransportMCPCommittedFault(t, transporttest.FaultBlackhole) })
 }

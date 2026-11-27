@@ -287,13 +287,6 @@ func closeRuntimeTerminatedSessionSiblingsTx(
 	return nil
 }
 
-// cancelRuntimeTerminationInputsTx is the durable release boundary for Inbox
-// custody owned by a terminalized Thread. Main-thread termination covers the
-// whole Session tree; child termination remains thread-local and first moves
-// the thread's drive_sync inputs to the main thread
-// (MoveDriveSyncToMainThreadTx). Reactivated task
-// jobs are cancelled together with queued/parked Inbox rows, invalidating any
-// runner lease before the Runtime's typed result can release hot state.
 type RuntimeTerminationCustodyTransitions struct {
 	Accepted int
 	Parked   int
@@ -466,9 +459,6 @@ func appendRuntimeTerminatedStatusTx(ctx context.Context, tx *dbconnect.Tx, scop
 	if threadScope.Role != "main" {
 		return statusStamp, RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
 	}
-	// Terminal receipt replay is independent of residency. Close the live
-	// binding and running markers in this transaction so cleanup/GC observes an
-	// unbound terminal Session and late Runtime declarations cannot re-arm it.
 	runtimeStatusResult, err := tx.Exec(ctx,
 		`UPDATE session_runtime_status
 		    SET status = 'idle',

@@ -32,8 +32,6 @@ func repoRootFromBridgeTest(t *testing.T) string {
 	return filepath.Clean(filepath.Join(wd, ".."))
 }
 
-// Seed an attachment and bytes as fixture input; the assertions exercise real
-// Bridge resolution and Runner cleanup through their supported operations.
 func createBridgeTransientAttachmentForTest(t *testing.T, admin *sql.DB, store *agentruntimebridge.PostgreSQLBridgeAPIStore, scope *bridgev1.RuntimeScope, runtimeWriteID string, sourceToolUseEventID string, data []byte) *bridgev1.TransientAttachmentRef {
 	t.Helper()
 	attachment := &bridgev1.TransientAttachmentRef{AttachmentRef: "att_fixture_" + runtimeWriteID, Mime: "image/png", Filename: runtimeWriteID + ".png", SourcePath: "sandbox:" + runtimeWriteID + ".png", Detail: "auto"}
@@ -147,8 +145,6 @@ func seedBridgeAPIOpenDurableTurn(
 	); err != nil {
 		t.Fatalf("mark durable turn session running: %v", err)
 	}
-	// The thread's running turn makes the Session run, as the Session status
-	// writer would, so the turn's FinishIdle writes the Session's idle.
 	if _, err := db.ExecContext(context.Background(),
 		`UPDATE session_runtime_status
 		    SET status='running', running_since=COALESCE(running_since, clock_timestamp()), idle_since=NULL
@@ -541,8 +537,6 @@ func seedBridgeAPIProjectedUserMessage(t *testing.T, db *sql.DB, sessionID, thre
 	}
 }
 
-// seedFixtureRuntimeProcess performs the actual ordered registration handshake
-// for a fixture Pod before placement or a seeded binding takes custody.
 func seedFixtureRuntimeProcess(t *testing.T, client *dbconnect.Client, namespace, podUID string) string {
 	t.Helper()
 	identity := runtimecontrol.ProcessIdentity{Namespace: namespace, PodUID: podUID, ID: "process_" + podUID}

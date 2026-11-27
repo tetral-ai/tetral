@@ -25,9 +25,6 @@ type InputFinalization struct {
 	Status          string
 }
 
-// Exhaustion is authorized only by the producer-owned Inbox row. This lock and
-// identity check runs before any source event, task, mail, or exhaustion fact
-// can be mutated; Queue payloads never reconstruct missing custody.
 func LockRuntimeInboxFinalizationTx(ctx context.Context, tx *dbconnect.Tx, job InputIdentity) (InputFinalization, error) {
 	var row InputFinalization
 	var eventIDsJSON string
@@ -243,9 +240,6 @@ func RuntimeTaskNotificationStatus(terminalStatus string) string {
 	}
 }
 
-// ParkTaskNotificationInboxTx is the sole queued/delivering/accepted-to-parked
-// transition. Queue ownership remains with the caller: a leased delivery ACKs
-// its exact token, while close admission targeted-cancels pending custody.
 func ParkTaskNotificationInboxTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,

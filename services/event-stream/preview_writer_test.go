@@ -39,9 +39,6 @@ func (r *projectionReader) ListRequestFinalMessages(ctx context.Context, scope R
 }
 func (r *projectionReader) pageCount() int { r.mu.Lock(); defer r.mu.Unlock(); return r.pages }
 
-// retainChanges keeps each returned batch, sharing the writer's backing array,
-// so the test can observe from outside whether the writer dropped its payload
-// references. It also sums any body selected for a deferred text descriptor.
 func (r *projectionReader) retainChanges(changes []StreamChange) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -53,8 +50,6 @@ func (r *projectionReader) retainChanges(changes []StreamChange) {
 	r.batches = append(r.batches, changes)
 }
 
-// retainedRows counts every retained change row and the rows that still hold
-// any field. Call it only after a happens-before barrier with the writer.
 func (r *projectionReader) retainedRows() (rows, live int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -69,9 +64,6 @@ func (r *projectionReader) retainedRows() (rows, live int) {
 	return rows, live
 }
 
-// fixtureResponse is the writer's owned test sink. When hold is set, the first
-// body Write that carries the marker is held until release or cancellation;
-// event headers and heartbeats use WriteString and pass through.
 type fixtureResponse struct {
 	*httptest.ResponseRecorder
 	opened  chan struct{}
@@ -227,10 +219,6 @@ func TestPostgreSQLRequestEndProjectionResidency(t *testing.T) {
 				case <-time.After(5 * time.Second):
 					t.Fatal("first complete-text response write not reached")
 				}
-				// The first End-group body is held at the sink. The single reader
-				// batch (Start, three deferred texts, End and the two-row suffix)
-				// no longer references any payload, exactly one End page was
-				// requested, and the held write is the current full encoding.
 				if rows, live := reader.retainedRows(); rows != 7 || live != 0 {
 					t.Fatalf("reader-returned change rows=%d still referenced=%d at the first final write", rows, live)
 				}
@@ -253,10 +241,6 @@ func TestPostgreSQLRequestEndProjectionResidency(t *testing.T) {
 					}
 				}
 				if scope.ThreadID == "" {
-					// Mark the lifecycle deleted, as DeleteSession does alongside its
-					// session.deleted change, while the group is mid-publication. The
-					// open Session feed still publishes the remaining End pages, End,
-					// suffix and deletion.
 					if _, err := admin.ExecContext(t.Context(), `UPDATE sessions SET lifecycle_state='deleted' WHERE workspace_id='default' AND id='sesn_preview'`); err != nil {
 						t.Fatal(err)
 					}
@@ -321,8 +305,6 @@ func TestPostgreSQLRequestEndProjectionResidency(t *testing.T) {
 	}
 }
 
-// Preview loss observed after the session became unreadable stops previews and
-// releases the subscription; formal delivery continues to session.deleted.
 func TestStreamLoopPreviewLossAfterSessionDeletionContinuesFormalDelivery(t *testing.T) {
 	config := DefaultStreamConfig()
 	metrics := NewPreviewMetrics()
@@ -346,8 +328,6 @@ func TestStreamLoopPreviewLossAfterSessionDeletionContinuesFormalDelivery(t *tes
 		}
 		return 10, nil
 	}
-	// The deletion change becomes visible only after the loss re-read found the
-	// session unreadable, so the stream must survive that re-read to emit it.
 	listChanges := func(_ context.Context, after int64) ([]StreamChange, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -396,7 +376,6 @@ func TestStreamLoopPreviewLossAfterSessionDeletionContinuesFormalDelivery(t *tes
 	}
 }
 
-// streamSink is a concurrency-safe response sink for observing a live stream.
 type streamSink struct {
 	header http.Header
 	mu     sync.Mutex
@@ -423,9 +402,6 @@ func (s *streamSink) String() string {
 }
 func (s *streamSink) count(frame string) int { return strings.Count(s.String(), frame) }
 
-// sseDataIDs returns the ids of the frames the stream has finished. The
-// writer writes a frame in three writes, so a frame without its empty line is
-// still being written and is left for a later read.
 func sseDataIDs(t *testing.T, body string) []string {
 	t.Helper()
 	ids, err := finishedSSEDataIDs(body)
@@ -488,10 +464,6 @@ func (noFinalMessagesReader) ListRequestFinalMessages(context.Context, ReadScope
 	return nil, nil
 }
 
-// A backlog larger than one batch, an End group and its re-read suffix are
-// delivered back to back; the loop waits only after a read that returned
-// nothing. No shared idle check ever runs and the heartbeat timer is one
-// minute, so any intermediate wait would never end.
 func TestStreamLoopDrainsBacklogAndEndSuffixWithoutPollWait(t *testing.T) {
 	config := DefaultStreamConfig()
 	config.HeartbeatInterval = time.Minute
@@ -551,7 +523,6 @@ func TestStreamLoopDrainsBacklogAndEndSuffixWithoutPollWait(t *testing.T) {
 	if got := sseDataIDs(t, sink.String()); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("delivered order=%v", got)
 	}
-	// Two full or End-truncated batches, the re-read suffix, then one empty poll.
 	mu.Lock()
 	defer mu.Unlock()
 	if polls != 4 {
@@ -559,9 +530,6 @@ func TestStreamLoopDrainsBacklogAndEndSuffixWithoutPollWait(t *testing.T) {
 	}
 }
 
-// previewLoopFixture opens a preview Session stream whose Start is already
-// visible after the opening mark, then waits until the loop is idle. idle
-// supplies the shared checks that wake the stream for formal changes.
 func previewLoopFixture(t *testing.T, idle *IdleCoalescer, formal func(after int64) []StreamChange) (*fixtureTransport, *streamSink, func() int) {
 	t.Helper()
 	config := DefaultStreamConfig()
@@ -611,7 +579,6 @@ func previewLoopFixture(t *testing.T, idle *IdleCoalescer, formal func(after int
 	case <-time.After(5 * time.Second):
 		t.Fatal("stream did not open")
 	}
-	// The opening poll returns the Start; the next poll is empty.
 	waitCondition(t, func() bool { return pollCount() >= 2 })
 	transport.publish(t, fixtureFrame("request_open", "", 0, ""))
 	transport.publish(t, fixtureFrame("event_start", "evt_message", 0, ""))
@@ -619,9 +586,6 @@ func previewLoopFixture(t *testing.T, idle *IdleCoalescer, formal func(after int
 	return transport, sink, pollCount
 }
 
-// Each preview wake runs the preview slice without a formal database read.
-// With no shared check running, fifty separately woken deltas leave only the
-// opening read and the empty read that followed its progress.
 func TestStreamLoopPreviewWakesDoNotPollPerDelta(t *testing.T) {
 	transport, sink, pollCount := previewLoopFixture(t, idleChecksForTest(t, unchangedSignals{}, false), func(int64) []StreamChange { return nil })
 	for sequence := int64(1); sequence <= 50; sequence++ {
@@ -633,9 +597,6 @@ func TestStreamLoopPreviewWakesDoNotPollPerDelta(t *testing.T) {
 	}
 }
 
-// A continuous delta flood cannot starve formal delivery: a row committed
-// mid-flood changes the shared Session signal, and the woken stream writes it
-// while deltas keep arriving.
 func TestStreamLoopDeliversFormalRowDuringPreviewFlood(t *testing.T) {
 	var mu sync.Mutex
 	committed := false
@@ -672,9 +633,6 @@ func TestStreamLoopDeliversFormalRowDuringPreviewFlood(t *testing.T) {
 	}
 }
 
-// An admitted preview request whose Start is past the cursor forces a formal
-// read by itself: no shared check ever runs here, yet the Start committed
-// after the opening read is read and the request's preview starts.
 func TestStreamLoopPreviewStartForcesAFormalRead(t *testing.T) {
 	config := DefaultStreamConfig()
 	config.HeartbeatInterval = time.Minute
@@ -731,9 +689,6 @@ func TestStreamLoopPreviewStartForcesAFormalRead(t *testing.T) {
 	}
 }
 
-// serveDeclaredStream runs a stream handler as the router does: as the declared
-// public stream operation for scope, on behalf of a principal of scope's
-// Workspace, because streamEvents authorizes against both before reading.
 func serveDeclaredStream(w http.ResponseWriter, r *http.Request, scope ReadScope, serve func(http.ResponseWriter, *http.Request)) {
 	pattern := "/v1/sessions/{session_id}/events/stream"
 	if scope.ThreadID != "" {

@@ -375,9 +375,6 @@ func TestActorBoundaryDiagnosticsAreBoundedAndFailOpen(t *testing.T) {
 	}
 }
 
-// A child interrupt stays an unprocessed input while the child can still take
-// it; for a child that has ended the event records what happened and is
-// written processed.
 func TestPostgreSQLChildInterruptIsUnprocessedOnlyForAChildThatCanTakeIt(t *testing.T) {
 	for _, tc := range []struct {
 		status    string
@@ -493,7 +490,6 @@ func TestAdmitChildInterruptAssignsDurableControlOperationIdentity(t *testing.T)
 	if _, err := store.AwaitChildInterrupt(context.Background(), &bridgev1.AwaitChildInterruptRequest{Scope: scope, ControlOperationId: operationID}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("AwaitChildInterrupt parked interrupt = %v; want invalid-custody FailedPrecondition", err)
 	}
-	// Each refusal is recorded under its gRPC status, with the refusal as its cause.
 	var recorded [][3]any
 	for _, record := range workloadtest.Find(workloadtest.Records(t, logs.Bytes()), "thread_control_failed") {
 		recorded = append(recorded, [3]any{record["stage"], record["error.code"], record["error.message"]})

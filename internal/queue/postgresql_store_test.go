@@ -295,7 +295,7 @@ func TestPostgreSQLStoreRevalidatesDeletedSessionAfterArbitration(t *testing.T) 
 	})
 	leased := leaseJobRunnerBatch(t, store, 2)
 	assertLeasedIDs(t, leased, []string{deleteCleanup.ID})
-	_ = input // The delete owner, not Lease revalidation, settles pre-delete custody.
+	_ = input
 }
 
 func TestPostgreSQLStoreRejectsAllWorkForTerminatedSession(t *testing.T) {
@@ -500,9 +500,6 @@ func TestPostgreSQLStoreLeaseAndHeartbeatUseDatabaseClock(t *testing.T) {
 	}
 }
 
-// The direct lease returns the traceparent the producer enqueued under (none
-// for untraced work) and observe one queue_jobs_queue_wait_seconds sample per
-// lease, measured from ready_at rather than from admission.
 func TestPostgreSQLStoreLeaseReturnsProducerTraceAndObservesOneQueueWait(t *testing.T) {
 	ws := workspace.ID("ws_queue_trace")
 	for _, row := range []struct {
@@ -524,7 +521,6 @@ func TestPostgreSQLStoreLeaseReturnsProducerTraceAndObservesOneQueueWait(t *test
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			store, admin, _ := newJobRunnerTestStore(t, nil)
-			// The family is the queue service's, declared in its table.
 			table, err := os.ReadFile("../../services/queue/observability.json")
 			if err != nil {
 				t.Fatal(err)
@@ -533,7 +529,6 @@ func TestPostgreSQLStoreLeaseReturnsProducerTraceAndObservesOneQueueWait(t *test
 			telemetry := workload.NewTelemetry(workload.TelemetryOptions{Service: "queue", SampleRatio: 1})
 			t.Cleanup(workload.InstallTelemetry(telemetry))
 			store.ObserveQueueWaitIn(telemetry.Registry())
-			// Before any lease, a scrape shows every kind's wait at zero.
 			shown := map[string]float64{}
 			unleased, _ := telemetry.Registry().Collector()(context.Background())
 			for _, sample := range unleased {
@@ -556,8 +551,6 @@ func TestPostgreSQLStoreLeaseReturnsProducerTraceAndObservesOneQueueWait(t *test
 				defer producer.End()
 				want = workload.ContextTraceparent(ctx)
 			}
-			// The producer's clock runs two hours behind the database's, and its
-			// job became ready a minute before it was enqueued.
 			admitted := time.Now().UTC().Add(-2 * time.Hour)
 			request := cleanupSessionRequest(t, ws, "sesn_trace", "cleanup_trace", "qjob_trace", 5, admitted)
 			if row.kind == KindRuntimeRecovery {
@@ -627,7 +620,6 @@ func TestPostgreSQLStoreReadmissionDelaysReadyAtOnTheDatabaseClock(t *testing.T)
 			store, admin := newPostgreSQLQueueStore(t)
 			store.retryPolicy.BaseDelay, store.retryPolicy.MaxDelay = 20*time.Second, 20*time.Second
 			store.retryPolicy.RandomInt64 = func(bound int64) int64 { return bound - 1 }
-			// The caller's clock runs an hour behind the database's.
 			now := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 			request := row.request(t, now)
 			mustEnqueue(t, store, request)
@@ -1844,9 +1836,8 @@ func TestPostgreSQLStoreMetricsSummarizesQueueState(t *testing.T) {
 		PartitionKey: FormatSessionPartitionKey(ws, "sesn_metrics_old"),
 		DedupeKey:    FormatRuntimeInputDedupeKey(ws, "sesn_metrics_old", "input_old"),
 		PayloadJSON:  runtimeInputPayload(t, ws, "sesn_metrics_old", "thrd_metrics_old", "input_old", "messages", 1, 1),
-		// Ready 30 s before its enqueue on a producer clock an hour behind.
-		AvailableAt: now.Add(-time.Hour - 30*time.Second),
-		Now:         now.Add(-time.Hour),
+		AvailableAt:  now.Add(-time.Hour - 30*time.Second),
+		Now:          now.Add(-time.Hour),
 	})
 
 	for index, offset := range []time.Duration{0, time.Second} {

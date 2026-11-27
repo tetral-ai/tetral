@@ -604,11 +604,6 @@ func commitWriteRequestEndContextTx(
 	return facts, nil
 }
 
-// Request End seals every member that already crossed its durable append
-// boundary. Runtime discards incomplete in-memory fragments before declaring
-// the End, so deleting this row would make hot and cold history disagree.
-// Pod-loss closeout is classified separately by LoadContext because no hot
-// owner remains to prove a partial draft complete.
 func sealRuntimeAssistantContextTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -777,8 +772,6 @@ func appendPreparedRuntimeAssistantContextTx(
 			return durableContextWrite{}, status.Error(codes.InvalidArgument, "request-end append may contain only reasoning context")
 		}
 	}
-	// Every declaration charges its new reasoning against the request's
-	// stored counters; earlier parts are neither read nor re-serialized.
 	request := runtimecontrol.AssistantPartsAppend{
 		Scope: scope, ModelRequestID: modelRequestID, Parts: parts, Now: now,
 		ReasoningBudget: &runtimecontrol.ReasoningBudget{
@@ -983,11 +976,6 @@ func (s *PostgreSQLBridgeAPIStore) runtimeScopeApplicationCurrent(ctx context.Co
 	return observation.Current, err
 }
 
-// marshalPreparedRuntimeToolDeclarationObject reuses the fresh canonical raw
-// inputs owned by successful normalization, avoiding their redundant encoder
-// validation. Other fields retain the ordinary encoder; changed or unprepared
-// envelopes fall back to it. Separator restoration must cover the assembled
-// object before the caller performs whole-envelope canonicalization.
 func marshalPreparedRuntimeToolDeclarationObject(value map[string]any, prepared preparedRuntimeToolDeclaration) ([]byte, error) {
 	if !prepared.rawInputsNormalized {
 		return marshalRuntimeDeclarationObject(value)

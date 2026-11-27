@@ -21,8 +21,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 )
 
-// This file owns the Bridge settlement protocol-family boundary.
-
 func validateStableReasoningBudget(parts []any) error {
 	count := 0
 	var aggregateBytes int64
@@ -44,17 +42,12 @@ func validateStableReasoningBudget(parts []any) error {
 	return nil
 }
 
-// stableReasoningCharge is one admitted reasoning part's budget charge: its
-// UTF-8 text bytes plus its metadata JSON, an absent metadata object counting
-// as {}. The charge is fixed when the part is admitted and never recomputed.
 func stableReasoningCharge(part map[string]any) (int64, error) {
 	text, _ := part["text"].(string)
 	metadataValue := part["providerMetadata"]
 	if metadataValue == nil {
 		metadataValue = map[string]any{}
 	}
-	// Keep durable-draft accounting byte-identical to the transported
-	// metadata contract; HTML escaping would create a second size policy.
 	metadata, err := runtimecontrol.MarshalDataJSON(metadataValue)
 	if err != nil {
 		return 0, status.Error(codes.FailedPrecondition, "stable reasoning metadata is invalid")
@@ -932,7 +925,6 @@ func (s *PostgreSQLBridgeAPIStore) CommitRuntimeTermination(ctx context.Context,
 		if existing, ok, err := readBridgeOperationTx(ctx, tx, request.GetScope(), bridgeOpCommitRuntimeTermination, request.GetRuntimeWriteId()); err != nil {
 			return err
 		} else if ok {
-			// The exact terminal receipt owns replay after residency is unbound.
 			if existing.RequestHash != requestHash {
 				return status.Error(codes.AlreadyExists, "runtime termination idempotency conflict")
 			}

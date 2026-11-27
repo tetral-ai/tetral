@@ -9,8 +9,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// Runtime declares only provider-visible context. Bridge validates storage
-// bounds and the closed wire union, then persists the exact normalized facts.
 func canonicalRuntimeContextParts(delta *bridgev1.RuntimeContextDelta) ([]map[string]any, error) {
 	if delta == nil || len(delta.GetParts()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "runtime context delta is empty")

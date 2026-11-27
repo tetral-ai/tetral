@@ -43,8 +43,6 @@ func separatedActiveFence(t *testing.T, f *separatedOwners, scope *bridgev1.Runt
 	f.sql(t, `INSERT INTO session_runtime_status(workspace_id,session_id,status,binding_id,binding_generation,created_at,updated_at) VALUES('default',$1,'running',$2,$3,clock_timestamp(),clock_timestamp()) ON CONFLICT(workspace_id,session_id) DO UPDATE SET status='running',binding_id=$2,binding_generation=$3`, f.sessionID, scope.Binding.BindingId, scope.Binding.BindingGeneration)
 }
 
-// Observe real PostgreSQL lock queues, including the selected first backend.
-// A process launch or an elapsed delay is not evidence of the Session winner.
 func separatedBlockedPIDs(t *testing.T, f *separatedOwners, blocker, want int) []int {
 	t.Helper()
 	ticker := time.NewTicker(5 * time.Millisecond)
@@ -102,7 +100,6 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 			if rows := f.count(t, `SELECT count(*) FROM session_runtime_tool_results WHERE session_id=$1 AND tool_use_event_id=$2`, f.sessionID, toolID); rows != 0 {
 				t.Fatal("racing declaration has already accepted execution")
 			}
-			// A sibling has separate durable owners whose identities must survive.
 			sessionfixture.SeedBridgeAPIChildThread(t, f.admin, "default", f.sessionID, f.threadID, "thr_preserved_sibling")
 			sibling := proto.Clone(scope).(*bridgev1.RuntimeScope)
 			sibling.SessionThreadId = "thr_preserved_sibling"
@@ -142,9 +139,6 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 				results <- outcome{owner: "recovery", repaired: count, err: err}
 				return nil
 			}
-			// Let the initial census transaction finish before arbitrating the
-			// mutation transaction against settlement. Fresh Pod confirmation
-			// now deliberately runs outside the session lock.
 			separatedStartRun(f.ctx, t, recover)
 			select {
 			case <-confirmationStarted:
@@ -337,8 +331,6 @@ func TestPostgreSQLSeparatedOwnersCustodyReplay(t *testing.T) {
 		if err != nil || committed.GetCommitted() == nil {
 			t.Fatalf("actual accepted input commit=%v/%v", committed, err)
 		}
-		// The Queue receipt remains committed when its caller loses the ACK.
-		// A stale lease must fail before transport; the store joins its receipt.
 		if err := runIssuedLeaseThroughRunner(f.ctx, runner, cleanupQueueJobProto(lease), runner.Config); err == nil {
 			t.Fatal("old acknowledged lease unexpectedly retained authority")
 		}

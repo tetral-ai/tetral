@@ -31,8 +31,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// Exact statement text of the single binding/process verification in
-// lockRuntimeBindingProcessTx.
 const (
 	servingProcessLockSQL = "FROM public.tetral_lock_runtime_process($1,$2,$3)"
 	servingBindingLockSQL = "FROM session_runtime_bindings WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4 FOR UPDATE"
@@ -58,9 +56,6 @@ func waitProcessSQLLock(ctx context.Context, t *testing.T, admin *sql.DB, patter
 	}
 }
 
-// Two independently addressable Bridge replicas use separate ordinary RLS
-// pools. Barriers park real serving SQL; independent connections inspect actual
-// committed effects and PostgreSQL waiters, never a direct fence-helper call.
 func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 	for _, operation := range []string{"assistant event", "tool declaration", "input commit", "request checkpoint", "tool settlement"} {
 		for _, promotionFirst := range []bool{false, true} {
@@ -119,8 +114,6 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 				if promotionFirst {
 					fired, release = promotionTrace.armBarrier("", "UPDATE runtime_process_pods SET last_promoted_order", 1)
 				} else {
-					// The receipt-scope proof's process lock is the only one the
-					// mutation takes; the writer parks while holding it.
 					fired, release = writerTrace.armBarrier("", servingProcessLockSQL, 1)
 				}
 				var once sync.Once
@@ -184,7 +177,6 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 						t.Fatal("committed mutation omitted durable receipt")
 					}
 					assertServingMutationEffects(t, admin, scope, operation, modelRequest, tool, sequence, eventsBefore, receiptsBefore)
-					// Replay is pure under the unchanged binding even after process promotion.
 					if replay := mutate(); replay.err != nil || replay.stale {
 						t.Fatalf("exact retired ordinary receipt=%+v", replay)
 					}
@@ -196,8 +188,6 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 				if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE pod_uid=$1 AND is_current`, scope.Binding.TargetPodUid).Scan(&current); err != nil || current != next.RuntimeProcessId {
 					t.Fatalf("current process=%s/%v", current, err)
 				}
-				// Independent reconciliation progresses after each barrier, then new current
-				// scope writes proceed; the old receipt no longer crosses the binding cut.
 				if _, err := admin.Exec(`UPDATE session_runtime_bindings SET runtime_process_id=$1,binding_id='replacement-binding',binding_generation=2 WHERE workspace_id='default' AND session_id=$2`, next.RuntimeProcessId, scope.SessionId); err != nil {
 					t.Fatal(err)
 				}
@@ -371,8 +361,6 @@ func TestPostgreSQLRuntimeUnseenRegistrationCrossesPromotion(t *testing.T) {
 	}
 }
 
-// Independent SQL oracles identify the precise committed projection, rather
-// than treating an arbitrary changed row or successful helper as evidence.
 func assertServingMutationEffects(t *testing.T, admin *sql.DB, scope *bridgev1.RuntimeScope, operation, modelRequest, tool string, sequence int64, eventsBefore, receiptsBefore int) {
 	t.Helper()
 	var events, receipts int
@@ -415,9 +403,6 @@ func assertServingMutationEffects(t *testing.T, admin *sql.DB, scope *bridgev1.R
 	}
 }
 
-// Forward bytes exactly once. Client EOF is delayed to model an admitted request
-// whose process died before the network delivered cancellation to Bridge. The
-// actual handler context and SQL remain untouched; no RPC is replayed.
 func holdRegistrationDisconnect(t *testing.T, address string) (string, func()) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -461,9 +446,6 @@ func holdRegistrationDisconnect(t *testing.T, address string) (string, func()) {
 	return listener.Addr().String(), resume
 }
 
-// scopeLockTracer groups each connection's statements into transactions and
-// records, for every finished transaction that verified a Runtime scope, how
-// many binding and process locks it took, in completion order.
 type scopeLockTracer struct {
 	mu   sync.Mutex
 	open map[*pgx.Conn]*scopeLocks
@@ -512,10 +494,6 @@ func (tr *scopeLockTracer) take() []scopeLocks {
 	return done
 }
 
-// Each scope-verified transaction locks its binding and process once: the
-// receipt-scope proof's process SHARE lock also authorizes new work. After a
-// same-Pod promotion the unchanged binding still replays exact receipts under
-// one lock and rejects new work.
 func TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
@@ -658,7 +636,6 @@ func TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce(t *testing.
 		return outcome(len(response.GetCompleted().GetChildren()) > 0, response)
 	})
 
-	// FinishIdle in its own Session.
 	const idleSessionID, idleThreadID, idleBindingID, idlePodUID, idleTurn = "sesn_single_lock_idle", "thr_single_lock_idle", "bind_single_lock_idle", "pod_single_lock_idle", "evt_single_lock_idle_turn"
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", idleSessionID, idleThreadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", idleSessionID, idleBindingID, 1, idlePodUID)

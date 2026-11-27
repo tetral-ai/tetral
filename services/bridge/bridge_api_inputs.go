@@ -22,8 +22,6 @@ const (
 	maxApprovalReviewTextBytes = 2 * 1024 * 1024
 )
 
-// This file owns the Bridge inputs protocol-family boundary.
-
 func (s *PostgreSQLBridgeAPIStore) CommitInputs(ctx context.Context, request *bridgev1.CommitInputsRequest) (response *bridgev1.CommitInputsResponse, resultErr error) {
 	logStartedAt := time.Now()
 	evidence := runtimeDeclarationRejectionEvidence{
@@ -48,8 +46,6 @@ func (s *PostgreSQLBridgeAPIStore) CommitInputs(ctx context.Context, request *br
 	var typedResult *commitInputsTypedResult
 	if err := s.withScopeTx(ctx, request.GetScope(), "agentruntimebridge.commit_inputs", func(tx *dbconnect.Tx) error {
 		mutationCtx := ctx
-		// Session authority precedes ordinary replay. Exact input receipts may replay
-		// only while the declaring binding remains current and nonterminal.
 		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId()); err != nil {
 			return err
 		}
@@ -178,9 +174,6 @@ func (s *PostgreSQLBridgeAPIStore) CommitInputs(ctx context.Context, request *br
 	}}, nil
 }
 
-// validateApprovalReviewText bounds the only caller-authored CommitInputs
-// content before Bridge begins the declaration transaction. The count and one
-// aggregate UTF-8 byte budget apply to the complete ordered vector.
 func validateApprovalReviewText(text []string) error {
 	if len(text) > maxApprovalReviewTextParts {
 		return status.Error(codes.InvalidArgument, "approval review content exceeds part count limit")
@@ -305,10 +298,6 @@ func approvalReviewContentJSON(texts []string) (string, error) {
 	return runtimecontrol.InputContentJSON(items...)
 }
 
-// An interrupt that wins after Reviewer admission takes over the accepted
-// synchronous custody in the same transaction as its own durable closeout.
-// A committed Reviewer input has already crossed the admission/result race and
-// remains governed by the ordinary Reviewer outcome and interrupt cleanup.
 func cancelAcceptedApprovalReviewInputsTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,

@@ -27,10 +27,6 @@ import (
 	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 )
 
-// A call admitted to a prepared computer reaches its CLI as one tool.execute
-// that carries no computer_id, permission fields or justification and the
-// admitting turn's trace; concurrent duplicate admissions record one call,
-// and a resume resends the same message byte for byte.
 func TestAdmittedCallReachesThePreparedComputerOnce(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -108,9 +104,6 @@ func TestAdmittedCallReachesThePreparedComputerOnce(t *testing.T) {
 	}
 }
 
-// A credential renewal on a live connection changes nothing of its work: the
-// computer bound before it stays ready on its binding, and a command running
-// across it ends with the terminal report sent under the new credential.
 func TestARenewalKeepsTheConnectionsBindingsAndCalls(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -149,17 +142,10 @@ func TestARenewalKeepsTheConnectionsBindingsAndCalls(t *testing.T) {
 	}
 }
 
-// A second admission of a tool use that differs from the first in its input,
-// sandbox policy, limits, computer or tool is refused and leaves the first
-// call's row and record unchanged; an input that still carries a removed
-// field is refused and records nothing; a computer the Session does not have
-// attached answers computer_not_attached with no row.
 func TestAdmissionRefusalsRecordNothing(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
 	computerID, stream := s.preparedUserComputer("laptop")
-	// exec_command and view_image both accept this input, so the tool row
-	// below differs from the first admission in its tool alone.
 	const input = `{"cmd":"ls","path":"/Users/me/shop/shot.png"}`
 	use, response, err := s.admit(computerID, protocol.ToolExecCommand, input, disabledNetworkPolicy)
 	if err != nil || response.GetAdmitted() == nil {
@@ -237,8 +223,6 @@ func TestAdmissionRefusalsRecordNothing(t *testing.T) {
 	}
 }
 
-// A call to a user computer whose instance has no online connection is
-// settled at once, not executed, with no record or request.
 func TestOfflineUserComputerEndsTheCallAtOnce(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -253,15 +237,6 @@ func TestOfflineUserComputerEndsTheCallAtOnce(t *testing.T) {
 	}
 }
 
-// A call to an online computer with no binding on its connection issues the
-// preparation and waits with no time limit; the prepared report releases it
-// in the transaction that stores the report, under the trace of the turn that
-// admitted it, which the report's request does not carry. A failed report
-// ends a waiting call with the report's error, and the next call prepares the
-// computer again on a new binding, with no close between, and waits; a second
-// failure ends that call with its own error. A cleanup_pending failure ends
-// the call the same way, and another Session's call on the same instance then
-// prepares and runs.
 func TestCallWaitsForPreparationAndRunsOnThePreparedReport(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -283,7 +258,6 @@ func TestCallWaitsForPreparationAndRunsOnThePreparedReport(t *testing.T) {
 	if records := s.records(use); len(records) != 1 || records[0] != "tool.execute:waiting_preparation" {
 		t.Fatalf("records = %v; want one waiting for the preparation", records)
 	}
-	// Ten minutes withheld: no stored time moves the wait on.
 	f.exec(`UPDATE session_tool_dispatches SET created_at=created_at-interval '10 minutes', updated_at=updated_at-interval '10 minutes' WHERE tool_use_event_id=$1`, use)
 	f.exec(`UPDATE computer_bindings SET created_at=created_at-interval '10 minutes' WHERE binding_id=$1`, payload.BindingID)
 	stream.quiet(500 * time.Millisecond)
@@ -298,9 +272,6 @@ func TestCallWaitsForPreparationAndRunsOnThePreparedReport(t *testing.T) {
 	if !event.Envelope.Traceparent.Set || !strings.Contains(event.Envelope.Traceparent.Value, traceID) {
 		t.Fatalf("released tool.execute traceparent %v; want the admitting turn's trace %s", event.Envelope.Traceparent, traceID)
 	}
-	// The instruction's own row changes again when the hub records its first
-	// write; the call's dispatch row, made ready beside the instruction and
-	// under the same message id, keeps the release's transaction.
 	if same := f.row(`SELECT (SELECT xmin::text FROM session_tool_dispatches WHERE message_id=$1 AND state='ready') = (SELECT xmin::text FROM computer_bindings WHERE binding_id=$2) AS same`,
 		event.Envelope.MessageID, payload.BindingID)["same"]; same != true {
 		t.Fatal("the tool.execute was not issued in the transaction that stored the prepared report")
@@ -350,15 +321,6 @@ func TestCallWaitsForPreparationAndRunsOnThePreparedReport(t *testing.T) {
 	sharedStream.quiet(300 * time.Millisecond)
 }
 
-// Two calls to a cloud computer whose machine is not running share one
-// request: a new request when the computer has no instance, a wake request
-// of its current instance when that instance is offline. A Controller reads
-// the request in its Environment's list and stream, created and then
-// claimed. The claim's
-// instance, once ready and prepared, is the computer's current one, bound
-// once in the computer's working directory, and receives both calls. A call
-// waiting on a request a Controller fails ends not executed, the Session
-// gets no error, and the computer's next call records another new request.
 func TestCloudCallsShareOneRequest(t *testing.T) {
 	f := newMachineTools(t)
 	for _, kind := range []string{"new", "wake"} {
@@ -449,11 +411,6 @@ func TestCloudCallsShareOneRequest(t *testing.T) {
 	}
 }
 
-// write_stdin goes to its task's connection and binding: nonempty writes
-// carry write_seq 1 and 2 with an empty poll between that carries none, a
-// retransmission sends nothing new, and wait_ms and limits pass through.
-// Once the task's connection has ended, a write sends nothing and settles
-// connection_ended.
 func TestControlsFollowTheTaskRoute(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -510,8 +467,6 @@ func TestControlsFollowTheTaskRoute(t *testing.T) {
 		t.Fatalf("write to an unknown task: %v; want InvalidArgument", err)
 	}
 
-	// The lease runs out and the CLI starts a new connection: the task's
-	// connection has ended.
 	f.exec(`UPDATE instance_connections SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`, stream.connectionID)
 	stream.close()
 	f.connect(stream.cli, everyTool)
@@ -525,21 +480,12 @@ func TestControlsFollowTheTaskRoute(t *testing.T) {
 	}
 }
 
-// nearLimitText is n bytes of text dense in characters that other JSON
-// encoders escape or that need escapes, as Engine's canonical form writes
-// them: <, >, & and U+2028 stay as they are, a control character takes six.
 func nearLimitText(n int) string {
-	const unit = "<>&\u2028\\u0001x" // 1+1+1+3+6+1 bytes
+	const unit = "<>&\u2028\\u0001x"
 	text := strings.Repeat(unit, n/len(unit))
 	return text + strings.Repeat("y", n-len(text))
 }
 
-// An input of exactly 4,194,304 bytes and instruction metadata of exactly
-// 65,536 bytes, measured with Engine's longest identities, are admitted and
-// sent within the complete tool.execute limit, byte for byte as admitted and
-// resent unchanged; one byte more of either answers too_large and records
-// nothing. write_stdin chars of 32,768 bytes that each escape to six are
-// sent within the complete tool.stdin limit; 32,769 answer too_large.
 func TestMessageSizeLimits(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -641,9 +587,6 @@ func TestMessageSizeLimits(t *testing.T) {
 	}
 }
 
-// A CLI whose ready omits view_image gets no tool.execute for a view_image
-// call, and one whose network modes omit direct or managed gets none for a
-// call with that network; each call ends not executed, capability_missing.
 func TestCallsOutsideTheCapabilityAreNotSent(t *testing.T) {
 	f := newMachineTools(t)
 	cases := []struct {
@@ -681,8 +624,6 @@ func TestCallsOutsideTheCapabilityAreNotSent(t *testing.T) {
 	}
 }
 
-// A call of an approval reviewer thread to a cloud computer with no online
-// connection settles computer_offline at once and records no request.
 func TestReviewerCallsNeverRequestAMachine(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -696,9 +637,6 @@ func TestReviewerCallsNeverRequestAMachine(t *testing.T) {
 	}
 }
 
-// coldStartRecords returns the session_computer cold start records of
-// computerID in lines, in order: the request and instance phase starts and
-// completions, and the completions.
 func coldStartRecords(t *testing.T, lines *lockedBuffer, computerID string) []map[string]any {
 	t.Helper()
 	var records []map[string]any
@@ -715,7 +653,6 @@ func coldStartRecords(t *testing.T, lines *lockedBuffer, computerID string) []ma
 	return records
 }
 
-// describe renders records as event:phase pairs.
 func describe(records []map[string]any) []string {
 	var described []string
 	for _, record := range records {
@@ -738,13 +675,6 @@ func durationMS(t *testing.T, row map[string]any, from, to string) float64 {
 	return float64(end.Sub(start).Milliseconds())
 }
 
-// A request admission created records one request phase start, from its
-// stored creation; a replay and a second call record none. The first claim
-// ends it and starts the instance phase; a release and another hub's claim
-// record nothing more, and the instance phase ends at the ready of the
-// reclaimed instance. The summary uses the first claim: created 0, first
-// claim 3 s, reclaim 20 s and ready 40 s give request 3 s and instance 37 s,
-// while the claim's age runs from the reclaim.
 func TestRequestPhasesFollowTheFirstClaim(t *testing.T) {
 	lines := &lockedBuffer{}
 	telemetry := workload.NewTelemetry(workload.TelemetryOptions{Service: "integration", Logger: workload.NewLogger(lines, "integration", "test", "unit")})
@@ -809,12 +739,6 @@ func TestRequestPhasesFollowTheFirstClaim(t *testing.T) {
 	}
 }
 
-// A request that fails after its claim ends its phases with outcome
-// machine_not_provided; a wake request fulfilled at ready without a claim
-// ends its request phase at the fulfilment and has no instance phase; a wake
-// request claimed, released and then fulfilled at ready with no other claim
-// keeps the request phase of its first claim and ends the instance phase at
-// that ready.
 func TestEndedRequestsCloseTheirPhases(t *testing.T) {
 	lines := &lockedBuffer{}
 	telemetry := workload.NewTelemetry(workload.TelemetryOptions{Service: "integration", Logger: workload.NewLogger(lines, "integration", "test", "unit")})
@@ -881,11 +805,6 @@ func TestEndedRequestsCloseTheirPhases(t *testing.T) {
 	}
 }
 
-// At a normal turn end, CancelToolCall sends one tool.cancel, for the call
-// whose tool.execute was sent; a call never sent ends cancelled before start
-// and a waiting write_stdin gets no cancel. An interrupt after that sends no
-// second cancel; an interrupt of a turn with an uncancelled sent call sends
-// one, and its results carry the interrupt's error types and messages.
 func TestTurnEndAndInterruptCancelOnlySentCalls(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -955,15 +874,6 @@ func TestTurnEndAndInterruptCancelOnlySentCalls(t *testing.T) {
 	requireInterruptError(t, results[unsent], "tool_dispatch_failed", "The tool call was not executed: Tool execution was cancelled before it started.")
 }
 
-// A runtime termination's terminal result closes, in its transaction, the
-// machine-bound call it answers, in the terminating thread and, when the main
-// thread terminates, in each sibling. A call never sent ends not executed and
-// stays unsent however late its preparation completes; a sent one gets its
-// task's one tool.cancel on its original route, or an ended unsent one when
-// that route is gone; a write_stdin gets none; a running report the Runtime
-// never committed gets the tool.cancel too; and each call is consumed by its
-// one result, which wakes its waiter. Another thread's call and a background
-// command whose result the Runtime committed are left alone.
 func TestRuntimeTerminationClosesItsMachineCalls(t *testing.T) {
 	f := newMachineTools(t)
 	closed := func(s *toolSession, use string, record map[string]any) {
@@ -993,8 +903,6 @@ func TestRuntimeTerminationClosesItsMachineCalls(t *testing.T) {
 	cancelsOf := func(s *toolSession, task string) int {
 		return f.count(`SELECT count(*) FROM session_tool_dispatches WHERE session_id=$1 AND task_id=$2 AND type='tool.cancel'`, s.id, task)
 	}
-	// background starts a command on computerID whose running report the
-	// Runtime commits as the tool's result, so it runs in the background.
 	background := func(s *toolSession, computerID string, stream *cliStream, cmd string) string {
 		t.Helper()
 		use, task := s.admitted(computerID, cmd)
@@ -1107,8 +1015,6 @@ func TestRuntimeTerminationClosesItsMachineCalls(t *testing.T) {
 			notices.require(t, hint, 0)
 		}
 
-		// A late preparation sends the other thread's call alone, and a late
-		// report or a repeated termination changes nothing.
 		waitingStream.report(prepare, "")
 		if _, payload := waitingStream.execute(); payload.ToolUseEventID != parent {
 			t.Fatalf("the late preparation sent %s; want only %s", payload.ToolUseEventID, parent)
@@ -1162,8 +1068,6 @@ func TestRuntimeTerminationClosesItsMachineCalls(t *testing.T) {
 		}
 	})
 
-	// Job Runner terminates a Session whose interrupt it could not deliver,
-	// under its own database role, through the same closeout.
 	t.Run("Job Runner", func(t *testing.T) {
 		s := f.session()
 		c, _ := s.child("sibling")

@@ -10,8 +10,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// ReadPreviewRequest authenticates private preview identity against the existing
-// Start and thread ledger. A broker frame supplies lookup keys, never authority.
 func (r *PostgreSQLReader) ReadPreviewRequest(ctx context.Context, ws workspace.ID, sessionID, threadID, modelRequestID, startEventID string) (PreviewRequest, error) {
 	if err := validateThreadReaderScope(ws, sessionID, threadID); err != nil {
 		return PreviewRequest{}, err
@@ -46,17 +44,6 @@ func (r *PostgreSQLReader) ReadPreviewRequest(ctx context.Context, ws workspace.
 	return result, err
 }
 
-// ListRequestFinalMessages expands only a database-proven End, paging the
-// existing request/thread sequence index. It never materializes deferred bodies
-// from the ordinary change feed or changes history-list ordering keys.
-//
-// Session scope is valid only for an already-open Session feed that has just
-// read the End. Its deletion gate is keyed by the End's own insert position,
-// as the change feed keys it by the cursor, so an End ordered before the
-// session's permanent deletion event stays expandable until that deletion is
-// delivered. Bodies come from permanent events, so change retention never
-// interrupts a selected End group; each page is its own short snapshot.
-// Thread scope uses the thread readability gate and closes on deletion.
 func (r *PostgreSQLReader) ListRequestFinalMessages(ctx context.Context, scope ReadScope, endEventID string, afterSequence int64, limit int) ([]RequestFinalMessage, error) {
 	if err := validateReaderScope(scope.WorkspaceID, scope.SessionID); err != nil {
 		return nil, err
@@ -67,7 +54,6 @@ func (r *PostgreSQLReader) ListRequestFinalMessages(ctx context.Context, scope R
 	if r == nil || r.client == nil {
 		return nil, &httpapi.ValidationError{Message: "event stream reader is required"}
 	}
-	// One text body is the publication contract, not a tunable batching policy.
 	if limit != 1 {
 		return nil, &httpapi.ValidationError{Message: "request final page limit must be one"}
 	}

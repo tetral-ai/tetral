@@ -17,10 +17,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// AssistantMessageHeader is the locked parts-mode header of one model
-// request's assistant message. NextPartIndex is both the part count and the
-// next zero-based index; the reasoning counters hold the request's admitted
-// reasoning parts and charged bytes.
 type AssistantMessageHeader struct {
 	MessageID          string
 	Sequence           int64
@@ -29,25 +25,16 @@ type AssistantMessageHeader struct {
 	ReasoningBytes     int64
 }
 
-// AssistantPart is one new part, already canonical and validated by its
-// owning writer. ReasoningBytes is the admitted charge of a reasoning part
-// and zero for every other kind.
 type AssistantPart struct {
 	Value          map[string]any
 	ReasoningBytes int64
 }
 
-// ReasoningBudget bounds a model request's cumulative reasoning count and
-// bytes at declaration admission.
 type ReasoningBudget struct {
 	Parts int64
 	Bytes int64
 }
 
-// AssistantPartsAppend describes one append under the caller's Session and
-// Thread fence. A nil Header creates the message with SourceEventID as its
-// source; otherwise Header is the row LockAssistantMessageHeaderTx locked in
-// the same transaction. ReasoningBudget is set only for declaration admission.
 type AssistantPartsAppend struct {
 	Scope           *bridgev1.RuntimeScope
 	ModelRequestID  string
@@ -63,9 +50,6 @@ type encodedAssistantPart struct {
 	dataJSON        string
 }
 
-// LockAssistantMessageHeaderTx locks the model request's assistant message
-// header without reading any part content. It reports false when the request
-// has no assistant message.
 func LockAssistantMessageHeaderTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, modelRequestID string) (AssistantMessageHeader, bool, error) {
 	var header AssistantMessageHeader
 	err := tx.QueryRow(ctx,
@@ -92,12 +76,6 @@ func LockAssistantMessageHeaderTx(ctx context.Context, tx *dbconnect.Tx, scope *
 	return header, true, nil
 }
 
-// AppendAssistantMessagePartsTx appends new parts to one assistant message in
-// the caller's transaction. It encodes each part once, allocates the next
-// contiguous indexes, writes the header (creating it with its final counters,
-// or advancing the locked counters once) and inserts every part in one
-// statement. Existing parts are never read or rewritten. An empty delta on an
-// existing header writes nothing.
 func AppendAssistantMessagePartsTx(ctx context.Context, tx *dbconnect.Tx, request AssistantPartsAppend) (AssistantMessageHeader, error) {
 	if request.Scope == nil || request.ModelRequestID == "" || (request.Header == nil && len(request.Parts) == 0) {
 		return AssistantMessageHeader{}, status.Error(codes.InvalidArgument, "assistant context append is incomplete")
@@ -197,9 +175,6 @@ func AppendAssistantMessagePartsTx(ctx context.Context, tx *dbconnect.Tx, reques
 	return header, nil
 }
 
-// encodeAssistantParts derives each stored row from its one validated part:
-// the kind and model call identity it carries, its raw JSON and the reasoning
-// charge its writer admitted.
 func encodeAssistantParts(parts []AssistantPart) ([]encodedAssistantPart, int64, int64, error) {
 	encoded := make([]encodedAssistantPart, 0, len(parts))
 	identities := make(map[[2]string]struct{}, len(parts))
@@ -252,19 +227,12 @@ func checkedAdd(left int64, right int64) (int64, bool) {
 	return left + right, true
 }
 
-// StoredMessageContentSQL selects the stored {"parts":[...]} document of the
-// session_messages row aliased m, joined with StoredMessagePartsJoinSQL. An
-// embedded message returns its data_json; a parts-mode message returns its
-// rows assembled in index order only when they are exactly 0..next-1, and
-// NULL otherwise. The assembled text is never cast or re-serialized.
 const StoredMessageContentSQL = `CASE
 	WHEN stored_parts.part_count = m.next_part_index
 	 AND stored_parts.first_index = 0
 	 AND stored_parts.last_index = m.next_part_index - 1 THEN stored_parts.assembled
 END`
 
-// StoredMessagePartsJoinSQL aggregates one selected parts-mode message's
-// rows by its (workspace_id, message_id) key; embedded messages read no part.
 const StoredMessagePartsJoinSQL = `CROSS JOIN LATERAL (
 	SELECT count(*) AS part_count,
 	       min(part.part_index) AS first_index,
@@ -275,9 +243,6 @@ const StoredMessagePartsJoinSQL = `CROSS JOIN LATERAL (
 	   AND part.message_id = m.message_id
 ) stored_parts`
 
-// StoredMessageContentJSON returns a selected message's stored document. A
-// parts-mode message whose rows are missing or not contiguous is malformed
-// durable context, never an empty or embedded message.
 func StoredMessageContentJSON(content sql.NullString) (string, error) {
 	if !content.Valid {
 		return "", status.Error(codes.FailedPrecondition, "durable context entry is malformed")

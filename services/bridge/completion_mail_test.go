@@ -24,7 +24,6 @@ func TestPostgreSQLCompletionMailPersistsDeclaredEnvelopeVerbatim(t *testing.T) 
 	seedBridgeAPIChildFinishIdleFailureFixture(t, admin, suffix)
 	store := completionMailTestStore(t, runtime)
 	request := bridgeAPIChildFinishIdleFailureRequest(suffix)
-	// Model text is stored verbatim, U+0000 included.
 	wantEnvelope := completionMailEnvelope(
 		"main",
 		"task_"+completionTestChildID(suffix),
@@ -55,7 +54,6 @@ func TestPostgreSQLCompletionMailPersistsDeclaredEnvelopeVerbatim(t *testing.T) 
 	if inboxCount != 1 || queuedInboxCount != 1 {
 		t.Fatalf("completion mail Inbox rows = %d queued = %d; want exactly one queued row", inboxCount, queuedInboxCount)
 	}
-	// The parent reads, admits and cold-loads the same bytes.
 	mainScope := sessionfixture.BridgeAPIScope(completionTestSessionID(suffix), "thr_bridge_child_finish_idle_main_"+suffix,
 		"bind_bridge_child_finish_idle_"+suffix, 1, "pod_uid_child_finish_idle_"+suffix)
 	read, err := store.ReadAgentMail(context.Background(), &bridgev1.ReadAgentMailRequest{Scope: mainScope, SourceThreadId: completionTestChildID(suffix)})

@@ -17,8 +17,6 @@ const (
 	runtimePodServiceAccount = "tetral-agent-runtime/agent-runtime"
 )
 
-// BridgeAPIMethodAuthorizer admits Provider only to attachment reads and MCP only
-// to result custody. Runtime write methods stay Runtime Pod only.
 func BridgeAPIMethodAuthorizer(identity auth.Identity, method string) error {
 	switch identity.ServiceAccount.String() {
 	case runtimePodServiceAccount:

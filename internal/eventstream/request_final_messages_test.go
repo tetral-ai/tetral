@@ -168,9 +168,6 @@ func TestPostgreSQLSessionChangeLifecyclePreservesDeletion(t *testing.T) {
 		t.Fatal("deleted thread read continues")
 	}
 
-	// A separate session holds a request End committed before the deletion
-	// change and a control End committed after it. An already-open Session feed
-	// can still expand the earlier group; the later one and the Thread feed cannot.
 	for _, statement := range []string{
 		`INSERT INTO sessions(workspace_id,id,main_thread_id,type,status,lifecycle_state,agent_id,agent_version,created_at,updated_at)
 		 SELECT workspace_id,'sesn_delete_group','thr_delete_group',type,status,'active',agent_id,agent_version,created_at,updated_at FROM sessions WHERE id='sesn_delete_feed'`,

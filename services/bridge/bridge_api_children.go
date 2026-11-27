@@ -22,8 +22,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// This file owns the Bridge children protocol-family boundary.
-
 const (
 	childCreateSourceSubagent        = "subagent_spawn"
 	childCreateSourceReviewerTrunk   = "reviewer_trunk_ensure"
@@ -223,12 +221,6 @@ func (s *PostgreSQLBridgeAPIStore) EnsureApprovalReviewerSidecar(ctx context.Con
 	return response, err
 }
 
-// AdmitApprovalReviewInput creates the synchronous Inbox authority consumed by
-// one hot reviewer execution. Review text remains Runtime-owned and arrives
-// later through CommitInputs; this operation owns only durable target,
-// idempotency, current binding, and accepted custody. Caller and scope
-// authority are checked first, then an exact retained custody replay is resolved
-// before a newly requested admission is tested against the Session barrier.
 func (s *PostgreSQLBridgeAPIStore) AdmitApprovalReviewInput(ctx context.Context, request *bridgev1.AdmitApprovalReviewInputRequest) (response *bridgev1.AdmitApprovalReviewInputResponse, resultErr error) {
 	phase := "validate"
 	defer func() {
@@ -524,8 +516,6 @@ func (s *PostgreSQLBridgeAPIStore) DeliverInterAgentMail(ctx context.Context, re
 	return response, nil
 }
 
-// ReadAgentMail projects the latest durable envelope owned by the addressed
-// target. It never re-enters sender-scoped delivery or mutates Inbox custody.
 func (s *PostgreSQLBridgeAPIStore) ReadAgentMail(ctx context.Context, request *bridgev1.ReadAgentMailRequest) (response *bridgev1.ReadAgentMailResponse, resultErr error) {
 	phase := "validate"
 	defer func() {
@@ -749,9 +739,7 @@ func (s *PostgreSQLBridgeAPIStore) closeChildLifecycle(
 			disposition := bridgev1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_ALREADY_CLOSED
 			switch threadScope.Status {
 			case "closed_for_runtime":
-				// The per-target stored result still records this target in the frozen subtree.
 			case "failed":
-				// Closing a subtree records terminal members without rewriting their durable outcome.
 				disposition = bridgev1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_PRESERVED_FAILED
 			case "terminated":
 				disposition = bridgev1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_PRESERVED_TERMINATED
@@ -821,13 +809,6 @@ func (s *PostgreSQLBridgeAPIStore) closeChildLifecycle(
 	}, nil
 }
 
-// settleChildCloseRuntimeInputsTx transfers every live Inbox-backed input
-// in the frozen subtree before hot release: task notifications become durable
-// parked custody, while other input kinds are cancelled. The subtree's
-// drive_sync inputs have moved to the main thread before it runs
-// (runtimecontrol.MoveDriveSyncToMainThreadTx). Any active Queue job
-// for the exact input is terminalized in the same transaction and loses its
-// lease token.
 type childCloseCustodyTransitions struct {
 	parked    int
 	cancelled int
@@ -981,7 +962,6 @@ func (s *PostgreSQLBridgeAPIStore) MarkChildThreadActive(ctx context.Context, re
 		disposition := bridgev1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_ALREADY_ACTIVE
 		switch threadScope.Status {
 		case "failed":
-			// Resume never revives a terminal child or changes its durable outcome.
 			disposition = bridgev1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_PRESERVED_FAILED
 		case "terminated":
 			disposition = bridgev1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_PRESERVED_TERMINATED
@@ -1060,10 +1040,6 @@ func (s *PostgreSQLBridgeAPIStore) MarkChildThreadActive(ctx context.Context, re
 	return &bridgev1.MarkChildThreadActiveResponse{Outcome: &bridgev1.MarkChildThreadActiveResponse_Duplicate{Duplicate: &bridgev1.MarkChildThreadActiveDuplicate{Disposition: disposition}}}, nil
 }
 
-// resumeTaskNotificationsTx reactivates only durable notification inboxes after
-// the Thread has passed its cold-resume validation. Queue birth and the status
-// transition share the lifecycle transaction, so no stale close-time lease can
-// race the resumed delivery.
 func resumeTaskNotificationsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) error {
 	rows, err := tx.Query(ctx, `SELECT inbox.runtime_input_id, task.task_id
 		FROM session_runtime_inbox inbox
@@ -1169,8 +1145,6 @@ func parseChildLifecycleCommand(
 		operationSourceKind = "child_resume_command"
 		operationIDParts = []string{"child_resume", sourceCommandID}
 	} else if sourceKind == "tool_use" {
-		// The Bridge-owned control operation is the sole close fence across
-		// admission, completion, lifecycle results, and hot release.
 		operationID = sourceCommandID
 	}
 	if operationID == "" {
@@ -1526,10 +1500,6 @@ func requireOpenChildParentTx(ctx context.Context, tx *dbconnect.Tx, scope *brid
 	return nil
 }
 
-// loadDeclaredSubagentPrefixTx snapshots exactly the ordered sealed parent
-// Messages declared by Runtime. Bridge verifies only durable ownership,
-// ordering, sealing, and the source Assistant boundary; it does not interpret
-// fork instructions or select conversation turns.
 func loadDeclaredSubagentPrefixTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, sourceToolUseEventID string, messageSequences []int64) (*threadContextPrefixEnvelope, error) {
 	var modelRequestID string
 	if err := tx.QueryRow(ctx, `SELECT model_request_id

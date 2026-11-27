@@ -87,7 +87,6 @@ func TestTerminalInputSettlementRestoresIdleCleanup(t *testing.T) {
 				if err != nil || finalized.Retryable {
 					t.Fatalf("terminal delivery = %v/%v", finalized, err)
 				}
-				// Manual finalization stops before Job Runner's Queue transition.
 				settled, err := f.queue.DeadLetter(f.ctx, queue.DeadLetterRequest{WorkspaceID: workspace.DefaultID, JobID: job.JobID, LeaseToken: job.LeaseToken, ErrorKind: "runtime_delivery_exhausted", ErrorMessage: "terminal fixture delivery"})
 				if err != nil || !settled {
 					t.Fatalf("terminal Queue settlement = %t/%v", settled, err)
@@ -118,7 +117,6 @@ func TestTerminalInputSettlementRestoresIdleCleanup(t *testing.T) {
 					t.Fatalf("first idle = %s after error %t", stopReason, afterError)
 				}
 			}
-			// Repeated settlement preserves the deadline and the one idle fence.
 			if err := f.store.Client.WithWorkspaceTx(f.ctx, "default", "test.repeat_cleanup_settlement", func(tx *dbconnect.Tx) error {
 				if err := runtimecontrol.LockRuntimeMutationSessionTx(f.ctx, tx, "default", f.sessionID); err != nil {
 					return err
@@ -133,7 +131,6 @@ func TestTerminalInputSettlementRestoresIdleCleanup(t *testing.T) {
 				FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1`, f.sessionID, cleanupAfter.Time).Scan(&unchanged); err != nil || !unchanged {
 				t.Fatalf("repeat settlement unchanged=%t/%v", unchanged, err)
 			}
-			// Advance the persisted deadline instead of waiting for the idle interval.
 			f.exec(`UPDATE session_runtime_status SET cleanup_after=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND session_id=$1`, f.sessionID)
 			cleanup := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "cleanup", nil))
 			result, err := tetralcleanup.NewScheduler(cleanup, 10).RunSchedulingPhase(f.ctx)
@@ -227,7 +224,6 @@ func seedAcceptedCleanupMail(f *inputRedeliveryFixture, consumed bool) {
 		CASE WHEN $3 THEN clock_timestamp() END FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, f.sessionID, f.mainID, consumed)
 }
 
-// Assert the authoritative feed revision, not only the cleanup predicate.
 func assertInputProcessedRevision(t *testing.T, f *inputRedeliveryFixture, eventID string, wantProcessed bool) {
 	t.Helper()
 	var processed bool
@@ -298,7 +294,6 @@ func TestInterruptCancellationProcessesOnlySelectedEvents(t *testing.T) {
 				assertInputProcessedRevision(t, f, older, true)
 				assertInputProcessedRevision(t, f, newer, false)
 			}
-			// Replay Bridge's commit as well as Job Runner's delivery receipt.
 			for _, request := range sender.requests {
 				if interrupt, ok := request.(*agentruntimev1.InterruptRequest); ok {
 					if _, err := sender.Interrupt(f.ctx, jobrunner.RuntimePodTarget{}, interrupt); err != nil {

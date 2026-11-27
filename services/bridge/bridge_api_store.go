@@ -20,21 +20,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// MaxProviderRequestAttachments is the Bridge terminal settlement backstop.
 const MaxProviderRequestAttachments = 32
 
-// MaxStableReasoningPartsPerRequest and MaxStableReasoningBytesPerRequest bound
-// the atomic request-end settlement before its transaction starts.
-//
-// The two limits are ONE budget counted across BOTH stable-reasoning commit
-// vectors of a single model request: the anchored prefix merged inside a public
-// tool event's WriteEvent transaction, and the full ordered set carried by the
-// successful WriteRequestEnd settlement. The 16-part count and the 2 MiB
-// aggregate (per-part content and metadata caps unchanged) apply to the union,
-// not to each vector separately. An attached set or a settlement that breaches
-// either limit is rejected as a contract violation before any durable write.
-// Canonical policy: services/gateway/packages/protocol/src/content-limits.json;
-// checked against these actual Bridge limits by content_limits_test.go.
 const (
 	MaxStableReasoningPartsPerRequest = 16
 	MaxStableReasoningBytesPerRequest = 2 * 1024 * 1024
@@ -63,14 +50,6 @@ const (
 	bridgeToolKindMachineTool    = runtimecontrol.ToolKindMachineTool
 	bridgeToolKindMachineControl = runtimecontrol.ToolKindMachineControl
 
-	// mcpClaimLeaseTTL bounds an MCP tool-call reservation. Derivation: the
-	// 120s MCP call timeout plus margin, so a connector crash mid-call cannot
-	// strand the call past the point the lease frees it. The reservation is the
-	// concurrency fence: it prevents two replicas from executing one
-	// tool_use_event_id's side effect at once (a timeout-retry racing the
-	// still-running original). An expired reservation is superseded by the next
-	// Claim, a deterministic pre-commit failure relinquishes the exact claim,
-	// and a replay after Commit is served from the stored result.
 	mcpClaimStatusStored   = "stored"
 	mcpClaimStatusInFlight = "in_flight"
 	mcpClaimStatusConsumed = "consumed"
@@ -81,11 +60,6 @@ const (
 	transientAttachmentMaxBytes  = 10 * 1024 * 1024
 	internalToolRepairIDMaxBytes = 128
 
-	// maxRescheduleBackoff clamps the reschedule backoff and deadline a pod
-	// reports for a retryable request-end. There is no queue job on this
-	// surface: the pod waits the backoff out in-run while holding its binding,
-	// so this clamp is the only bound on how long a rescheduling turn parks it. Worst-case hold for a run is the reschedule
-	// budget times this value (budget x backoff), not a retry cadence.
 	defaultRuntimeBindingTokenTTL = 5 * time.Minute
 
 	defaultTransientAttachmentTTL = 15 * time.Minute
@@ -93,14 +67,12 @@ const (
 )
 
 type PostgreSQLBridgeAPIStore struct {
-	Client              *dbconnect.Client
-	ProcessPolicy       runtimecontrol.ProcessPolicy
-	LifecyclePolicy     BridgeLifecyclePolicy
-	Logger              *slog.Logger
-	Clock               func() time.Time
-	AttachmentBlobStore blob.BlobStore
-	// AttachmentLifetime is how long an image store attachment stays live
-	// after it is stored; DefaultAttachmentLifetime when zero.
+	Client                     *dbconnect.Client
+	ProcessPolicy              runtimecontrol.ProcessPolicy
+	LifecyclePolicy            BridgeLifecyclePolicy
+	Logger                     *slog.Logger
+	Clock                      func() time.Time
+	AttachmentBlobStore        blob.BlobStore
 	AttachmentLifetime         time.Duration
 	RuntimeBindingTokenHMACKey []byte
 	RuntimeBindingTokenTTL     time.Duration
@@ -112,10 +84,9 @@ type PostgreSQLBridgeAPIStore struct {
 }
 
 type TransientAttachmentGCResult struct {
-	Marked  int
-	Deleted int
-	Failed  int
-	// FirstFailure is the error of the first row counted in Failed.
+	Marked       int
+	Deleted      int
+	Failed       int
 	FirstFailure error
 }
 
@@ -138,8 +109,6 @@ func NewPostgreSQLBridgeAPIStore(client *dbconnect.Client) *PostgreSQLBridgeAPIS
 	}
 }
 
-// ServingStoreDependencies are what the Bridge command has read and opened
-// when it builds the store it serves.
 type ServingStoreDependencies struct {
 	Database        *dbconnect.Client
 	Logger          *slog.Logger
@@ -148,7 +117,6 @@ type ServingStoreDependencies struct {
 	Blobs           blob.BlobStore
 }
 
-// NewServingStore builds the store the Bridge command serves.
 func NewServingStore(dependencies ServingStoreDependencies) *PostgreSQLBridgeAPIStore {
 	store := NewPostgreSQLBridgeAPIStore(dependencies.Database)
 	store.Logger = dependencies.Logger
@@ -354,9 +322,6 @@ func readRuntimeToolReceiptReadOnlyTx(ctx context.Context, tx *dbconnect.Tx, sco
 	return readRuntimeToolResult(ctx, tx, scope, toolUseEventID, false, true)
 }
 
-// Ordinary receipt disclosure linearizes with this exact binding proof in the
-// sensitive SELECT's snapshot. A preceding validation alone is insufficient at
-// READ COMMITTED. Retired processes retain only unchanged-binding replay.
 const runtimeReceiptBindingPredicate = ` AND EXISTS (SELECT 1 FROM session_runtime_bindings binding JOIN runtime_processes process
  ON (process.namespace,process.pod_uid,process.runtime_process_id)=(binding.agent_runtime_namespace,binding.agent_runtime_pod_uid,binding.runtime_process_id)
  WHERE binding.workspace_id=$1 AND binding.session_id=$2 AND binding.binding_id=$5 AND binding.binding_generation=$6 AND binding.agent_runtime_pod_uid=$7 AND binding.runtime_process_id=$8)`
@@ -408,8 +373,6 @@ func validateRuntimeScope(scope *bridgev1.RuntimeScope) error {
 	return nil
 }
 
-// verifyRuntimeScopeTx fences every new mutation with the exact current
-// process: one receipt-scope proof, then the pure current check on it.
 func verifyRuntimeScopeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
 	proof, err := lockRuntimeReceiptScopeTx(ctx, tx, scope)
 	if err != nil {
@@ -418,21 +381,11 @@ func verifyRuntimeScopeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1
 	return proof.requireCurrent(tx)
 }
 
-// lockedRuntimeScope proves, inside one transaction, that the caller's Pod UID,
-// the Session mutation lock and nonterminal state, the exact binding row and
-// the exact process row FOR SHARE were all verified. The locks it describes
-// last until that transaction ends, so the proof is passed explicitly down one
-// RPC's transaction closure and is never stored on the Service or a context,
-// nor reused after commit or rollback.
 type lockedRuntimeScope struct {
 	tx      *dbconnect.Tx
 	process runtimecontrol.Process
 }
 
-// lockRuntimeReceiptScopeTx permits only an existing receipt to be replayed
-// by a retired process. The unchanged binding and exact process remain locked;
-// callers must call requireCurrent on the returned proof before any new
-// mutation.
 func lockRuntimeReceiptScopeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (lockedRuntimeScope, error) {
 	if err := validateRuntimeScope(scope); err != nil {
 		return lockedRuntimeScope{}, err
@@ -453,9 +406,6 @@ func lockRuntimeReceiptScopeTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 	return lockedRuntimeScope{tx: tx, process: process}, nil
 }
 
-// requireCurrent authorizes a new mutation from the process row this
-// transaction already holds FOR SHARE: promotion cannot retire the process
-// until the transaction ends, so no binding or process SQL is repeated.
 func (proof lockedRuntimeScope) requireCurrent(tx *dbconnect.Tx) error {
 	if proof.tx == nil || proof.tx != tx {
 		return status.Error(codes.Internal, "runtime scope proof belongs to another transaction")
@@ -466,16 +416,11 @@ func (proof lockedRuntimeScope) requireCurrent(tx *dbconnect.Tx) error {
 	return nil
 }
 
-// verifyRuntimeReceiptScopeTx proves the receipt scope; a caller that admits
-// new work follows it with requireRuntimeProcessCurrentTx.
 func verifyRuntimeReceiptScopeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
 	_, err := lockRuntimeReceiptScopeTx(ctx, tx, scope)
 	return err
 }
 
-// requireRuntimeProcessCurrentTx locks the binding and process again and
-// requires current process authority. It serves entrypoints that hold no
-// receipt-scope proof.
 func requireRuntimeProcessCurrentTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
 	process, err := lockRuntimeBindingProcessTx(ctx, tx, scope)
 	if err != nil {
@@ -551,8 +496,6 @@ func verifyRuntimeScopeReadOnlyTx(ctx context.Context, tx *dbconnect.Tx, scope *
 	return err
 }
 
-// Receipt reads expose only an already accepted executor identity under its
-// unchanged authenticated binding; they never authorize a new mutation.
 func verifyRuntimeReceiptScopeReadOnlyTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
 	if err := validateRuntimeScope(scope); err != nil {
 		return err
@@ -592,14 +535,6 @@ func verifyRuntimeThreadScopeTx(ctx context.Context, tx *dbconnect.Tx, scope *br
 	}
 	return nil
 }
-
-// defaultTime parses a wire timestamp, falling back when the caller omitted it.
-// Wire timestamps are RFC 3339; durable columns are native timestamps, so an
-// unparsable value is rejected here rather than stored.
-
-// Truncate like a minted timestamp: the column keeps microseconds, so an
-// untruncated wire value would be echoed and hashed at nanosecond precision
-// while the stored row holds something else.
 
 func bridgeRawJSON(value string, fallback string) json.RawMessage {
 	if json.Valid([]byte(value)) {

@@ -20,8 +20,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// partsStatementTracer records the SQL a traced Bridge store sends while
-// recording is on.
 type partsStatementTracer struct {
 	mu         sync.Mutex
 	recording  bool
@@ -61,9 +59,6 @@ func countStatements(statements []string, prefix string) int {
 	return count
 }
 
-// requireAppendReadsNoContent fails when an append reads stored message
-// content or rewrites a part: the only statement naming a content column is
-// the single parts INSERT.
 func requireAppendReadsNoContent(t *testing.T, name string, statements []string) {
 	t.Helper()
 	inserts := 0
@@ -134,8 +129,6 @@ func readStoredAssistant(t *testing.T, f contentDeclarationFixture, scope *bridg
 	return header, parts
 }
 
-// loadedMessageParts returns the parts LoadContext reconstructs for the
-// message at sequence.
 func loadedMessageParts(t *testing.T, store *PostgreSQLBridgeAPIStore, scope *bridgev1.RuntimeScope, sequence int64) []json.RawMessage {
 	t.Helper()
 	store.RuntimeBindingTokenHMACKey = []byte("message-parts-context-signing-key")
@@ -156,9 +149,6 @@ func loadedMessageParts(t *testing.T, store *PostgreSQLBridgeAPIStore, scope *br
 	return nil
 }
 
-// prefixMessageParts returns the parts both prefix readers reconstruct for
-// the message at sequence: the declared sub-agent prefix bounded by the
-// source Tool Use, and the reviewer-sidecar durable prefix through sequence.
 func prefixMessageParts(t *testing.T, store *PostgreSQLBridgeAPIStore, scope *bridgev1.RuntimeScope, sourceToolUseEventID string, sequence int64) ([]json.RawMessage, []json.RawMessage) {
 	t.Helper()
 	var declared, durable []json.RawMessage
@@ -230,10 +220,6 @@ func installPartInsertFailure(t *testing.T, f contentDeclarationFixture, message
 	}
 }
 
-// Settlement and declaration append parts in commit order without reading or
-// rewriting earlier parts, and every context and prefix reader returns that
-// order. A rolled-back append leaves its index unused for the next commit,
-// and replay appends nothing.
 func TestPostgreSQLAssistantPartsAppendInCommitOrder(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	f.start(t)
@@ -360,10 +346,6 @@ func reasoningMessageRequest(f contentDeclarationFixture, writeID string, reason
 	}
 }
 
-// Reasoning is charged once, at admission, against the request's stored
-// counters: text bytes plus metadata in the transported JSON.stringify form,
-// an absent object counting as {}. Every declaration path applies the same
-// cumulative 16-part and 2 MiB budget.
 func TestPostgreSQLAssistantReasoningBudgetIsChargedAtAdmission(t *testing.T) {
 	t.Run("sixteen-empty-parts-then-repair-prefix", func(t *testing.T) {
 		f := newContentDeclarationFixture(t)
@@ -451,9 +433,6 @@ func TestPostgreSQLAssistantReasoningBudgetIsChargedAtAdmission(t *testing.T) {
 	})
 }
 
-// A parts-mode message whose rows are not exactly 0..next-1 is malformed
-// durable context for LoadContext and both prefix readers; no reader
-// substitutes an empty or embedded document.
 func TestPostgreSQLNoncontiguousAssistantPartsFailContextReads(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	f.start(t)
@@ -496,7 +475,6 @@ func TestPostgreSQLNoncontiguousAssistantPartsFailContextReads(t *testing.T) {
 	}
 }
 
-// requireToken fails unless raw contains token as a complete JSON token.
 func requireToken(t *testing.T, name string, raw string, token string) {
 	t.Helper()
 	if !strings.Contains(raw, token) {
@@ -504,12 +482,6 @@ func requireToken(t *testing.T, name string, raw string, token string) {
 	}
 }
 
-// Parts are stored once as admitted and returned unchanged. Escaped U+0000 in
-// assistant text and in completed and error Tool output, and numeric tokens
-// that JSONB or float64 would rewrite, survive settlement, LoadContext, both
-// prefix readers and a frozen child prefix; reasoning counters stay at their
-// admitted charge; and later parent settlement does not change the child's
-// stored prefix.
 func TestPostgreSQLRawAssistantPartsSurviveSettlementAndReads(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	f.start(t)

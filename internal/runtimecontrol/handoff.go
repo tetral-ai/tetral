@@ -16,10 +16,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// ReleaseBindingTx checks canonical all-Thread checkpoint facts and commits
-// custody transfer, immutable receipt, binding retirement, and continuation
-// jobs together. The caller owns authentication, Workspace transaction and the
-// bounded attempt. No external I/O occurs under Session arbitration.
 func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, request *bridgev1.ReleaseRuntimeBindingRequest, now time.Time) (*bridgev1.ReleaseRuntimeBindingResponse, int, error) {
 	if request.GetWorkspaceId() == "" || request.GetSessionId() == "" || request.GetBindingId() == "" || request.GetBindingGeneration() <= 0 || request.GetOperationId() == "" || request.GetRuntimeProcessId() != identity.ID {
 		return nil, 0, status.Error(codes.InvalidArgument, "runtime release identity is malformed")
@@ -29,7 +25,6 @@ func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIde
 		return nil, 0, err
 	}
 	digest := RequestHash(request.GetWorkspaceId(), request.GetSessionId(), request.GetBindingId(), identity.Namespace, identity.PodUID, identity.ID, request.GetOperationId())
-	// Generation is independently compared to the persisted proof below.
 	var handoffID, oldNamespace, oldPodUID, oldProcessID, oldBindingID, oldDigest string
 	var oldGeneration int64
 	err = tx.QueryRow(ctx, `SELECT handoff_id,runtime_namespace,runtime_pod_uid,runtime_process_id,binding_id,binding_generation,operation_digest
@@ -136,9 +131,6 @@ func readHandoffReceiptTx(ctx context.Context, tx *dbconnect.Tx, request *bridge
 	return response, rows.Err()
 }
 
-// checkpointThreadsTx rejects any unresolved producer that cannot be cold
-// reconstructed. Thread idleness is derived from durable turns and routes,
-// never from a caller's purported idle list or main-thread status alone.
 func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) ([]*bridgev1.RuntimeHandoffThread, error) {
 	rows, err := tx.Query(ctx, `SELECT id,status FROM session_threads WHERE workspace_id=$1 AND session_id=$2 ORDER BY id FOR UPDATE`, workspaceID, sessionID)
 	if err != nil {

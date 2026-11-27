@@ -24,9 +24,6 @@ func TestPostgreSQLPostEndDeclarationReplay(t *testing.T) {
 	testToolDeclarationReplay(t, true)
 }
 
-// Each call uses the ordinary Tool digest and per-invocation prepared context.
-// The second signed declaration is distinct; replaying the first must never
-// append a prefix or call borrowed from the recently prepared second request.
 func testToolDeclarationReplay(t *testing.T, afterEnd bool) {
 	f := newContentDeclarationFixture(t)
 	f.start(t)
@@ -55,7 +52,6 @@ func testToolDeclarationReplay(t *testing.T, afterEnd bool) {
 	if err := json.Unmarshal([]byte(stored), &actual); err != nil {
 		t.Fatal(err)
 	}
-	// This literal does not invoke the context or digest builders under test.
 	if err := json.Unmarshal([]byte(`{"parts":[{"type":"reasoning","text":"provider-declared reasoning","providerMetadata":{"anthropic":{"signature":"sig_provider_context"}}},{"type":"tool_call","modelToolCallId":"call-a","toolName":"Read","canonicalInput":{"path":"alpha"}},{"type":"reasoning","text":"second declaration reasoning","providerMetadata":{"anthropic":{"signature":"sig_provider_context"}}},{"type":"tool_call","modelToolCallId":"call-b","toolName":"Read","canonicalInput":{"path":"beta"}}]}`), &expected); err != nil {
 		t.Fatal(err)
 	}
@@ -95,8 +91,6 @@ func testToolDeclarationReplay(t *testing.T, afterEnd bool) {
 	if f.snapshot(t) != before {
 		t.Fatal("ordinary Tool replay/conflict/postEnd rejection changed exact durable rows")
 	}
-	// A fixture generation advance isolates the receipt custody fence. Actual
-	// JobRunner/Runtime takeover is exercised by the process compositions.
 	if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_runtime_bindings SET binding_generation=2 WHERE workspace_id=$1 AND session_id=$2`, f.scope.WorkspaceId, f.scope.SessionId); err != nil {
 		t.Fatal(err)
 	}

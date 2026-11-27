@@ -55,7 +55,6 @@ func separatedStartRun(parent context.Context, t *testing.T, run func(context.Co
 	t.Helper()
 	ctx, cancel := context.WithCancel(parent)
 	owner := &separatedOwnedRun{cancel: cancel, done: make(chan error, 1)}
-	// Cleanup is registered before work can start and before pools can close.
 	t.Cleanup(func() { owner.join(t) })
 	go func() { owner.done <- run(ctx) }()
 	return owner
@@ -92,8 +91,6 @@ func TestPostgreSQLSeparatedOwnersResourceLifecycle(t *testing.T) {
 			worker := f.worker(sender)
 			worker.Config.DrainTimeout = 150 * time.Millisecond
 			worker.Config.CancelJoinTimeout = time.Second
-			// The already observed real lease enters the real Runner loop; every
-			// transition and heartbeat still calls the real Queue service.
 			worker.Queue = &issuedLeaseQueueFixture{QueueClient: worker.Queue, job: cleanupQueueJobProto(lease)}
 			wake := queue.NewWakeSignal()
 			runnerListener := &separatedReadyListener{NotificationListener: queue.PostgreSQLNotificationListener{Client: f.runner.Client}, ready: make(chan struct{})}
@@ -105,8 +102,6 @@ func TestPostgreSQLSeparatedOwnersResourceLifecycle(t *testing.T) {
 			separatedWait(f.ctx, t, runnerListener.ready)
 			f.bridgeTrace.waitForSQLCount(t, awaitTraceListen, 1)
 			separatedWait(f.ctx, t, sender.entered)
-			// Park a real Bridge read on a relation lock that Runner finalization
-			// does not own. pg_blocking_pids establishes that read is in flight.
 			lock, err := f.admin.BeginTx(f.ctx, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -161,7 +156,6 @@ func TestPostgreSQLSeparatedOwnersResourceLifecycle(t *testing.T) {
 					t.Fatal(err)
 				}
 				release.Do(func() { close(sender.release) })
-				// Observe the committed Queue receipt, not a fixture completion flag.
 				deadline := time.NewTimer(10 * time.Second)
 				defer deadline.Stop()
 				ticker := time.NewTicker(5 * time.Millisecond)
@@ -226,8 +220,6 @@ func TestPostgreSQLSeparatedOwnersResourceLifecycle(t *testing.T) {
 			if err != nil || committed.GetCommitted() == nil {
 				t.Fatalf("sink invariant actual input commit=%v/%v", committed, err)
 			}
-			// An observed old lease cannot obtain authority after ACK. The actual
-			// persisted input receipt remains replayable without another send.
 			if err := runIssuedLeaseThroughRunner(f.ctx, worker, cleanupQueueJobProto(lease), worker.Config); err == nil {
 				t.Fatal("old acknowledged lease unexpectedly retained authority")
 			}

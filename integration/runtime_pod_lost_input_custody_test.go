@@ -165,8 +165,6 @@ func TestPostgreSQLRuntimePodLossReplacementQueueCustodyPreservesInboxOrder(t *t
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	// Placement records the binding on the Session's runtime status, which
-	// the repair fences on.
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_status SET binding_id=$2, binding_generation=1
 		WHERE workspace_id='default' AND session_id=$1`, sessionID, bindingID); err != nil {
 		t.Fatalf("record the binding on the runtime status: %v", err)
@@ -392,8 +390,6 @@ func TestPostgreSQLRuntimePodLossReplacementCommitsTheSameAcceptedInputOnce(t *t
 
 func handOffLostRuntimeInputsForTest(t *testing.T, runtime *sql.DB, sessionID string, bindingID string, podUID string, now time.Time) int {
 	t.Helper()
-	// repairLostBindingThroughProduction installs the confirmed-loss visibility
-	// for its repair; the store resolves no other target.
 	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), 9090, nil)
 	if err := repairLostBindingThroughProduction(context.Background(), store, "default", sessionID, runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, PodUID: podUID}, now); err != nil {
 		t.Fatalf("hand off lost Runtime inputs: %v", err)

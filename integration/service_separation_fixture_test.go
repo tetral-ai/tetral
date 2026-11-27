@@ -26,12 +26,6 @@ import (
 	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 )
 
-// Job Runner and Bridge each run on an independent pool authenticated as their
-// installed production role, so a missing or over-broad grant on either side of
-// the separation fails these compositions. Queue and public event admission
-// are not the owners under test; their stores keep the shared
-// restricted test role (no superuser or BYPASSRLS). The admin pool only supplies
-// initial state, fault injection and an independent SQL oracle.
 type separatedOwners struct {
 	ctx                       context.Context
 	admin, runnerDB, bridgeDB *sql.DB
@@ -65,7 +59,6 @@ func newSeparatedOwners(t *testing.T, suffix string, mcp bool) *separatedOwners 
 	}
 	runnerClient := dbconnect.NewClientForTesting(installed.DB)
 	bridgeClient := dbconnect.NewClientForTesting(bridgeDB)
-	// Bridge alone registers and promotes Runtime processes.
 	seedFixtureRuntimeProcess(t, bridgeClient, "tetral-agent-runtime", "pod_separation")
 	f.runner = jobrunner.NewJobRunnerRuntimeDeliveryStore(runnerClient, nil, jobrunner.JobRunnerConfig{AgentRuntimeGRPCPort: 9090}, func() enginekubernetes.BindingVisibilitySnapshot {
 		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, []enginekubernetes.BindingCandidate{{Namespace: "tetral-agent-runtime", PodName: "runtime-separation", PodUID: "pod_separation", PodIP: "127.0.0.1"}})
@@ -133,8 +126,6 @@ func separatedEqual(t *testing.T, got, want any) {
 	}
 }
 
-// The receiver records production wire commands. Its accepted reply is only a
-// transport fixture.
 func separatedSender() *recordingRuntimeCommandSender {
 	return &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 }
@@ -194,42 +185,18 @@ func (f *separatedOwners) input(t *testing.T) (jobrunner.RuntimeJob, *queue.Job)
 	return jobrunner.RuntimeJob{JobID: row.ID, LeaseToken: row.LeaseToken, Kind: row.Kind, PartitionKey: row.PartitionKey, DedupeKey: row.DedupeKey, WorkspaceID: payload.WorkspaceID, SessionID: payload.SessionID, SessionThreadID: payload.ThreadID, RuntimeInputID: payload.InputID, EventIDs: payload.Events, SequenceFrom: payload.From, SequenceTo: payload.To, InputKind: payload.Kind, PayloadJSON: string(row.PayloadJSON), AttemptCount: int32(row.AttemptCount), MaxAttempts: int32(row.MaxAttempts)}, row
 }
 
-// jobRunnerFixtureEmptyAcquisitions bounds consecutive empty production
-// acquisitions. Queue keeps each tenant's pass across calls, and a call that
-// ends a retained pass returns no job even when work admitted or made due after
-// that pass began is ready; the next call starts a fresh pass. Two consecutive
-// empty acquisitions therefore mean no work is dispatchable, and no fixture
-// waits between them; an acquisition Queue cut short does not count (see
-// acquireJobRunnerJobs). A cut-short call can start the pass that the next call
-// continues; that pass covers the work admitted and due before it, so it still
-// holds the work a fixture made ready before acquiring. A fixture in which
-// another owner can hold a candidate's Session lock waits for that owner before
-// acquiring, because Queue skips a busy Session instead of waiting for it. It
-// waits until the owner's last Session-locking write before the acquisition is
-// visible: a dispatched job's acknowledgement; a Runtime FinishIdle's
-// output-capture record when the fixture does not run that capture, or its
-// adoption when it does. When the owner keeps calling the Bridge until the
-// acquired job settles, it acquires behind a closed bridgeAdmissionGate instead.
 const jobRunnerFixtureEmptyAcquisitions = 2
 
-// acquireAndJoinJobRunner performs production Job Runner acquisitions until one
-// dispatches work or two consecutive acquisitions are empty, then performs the
-// production join of the dispatched jobs.
 func acquireAndJoinJobRunner(ctx context.Context, runner *jobrunner.JobRunner) error {
 	_, err := acquireAndJoinJobRunnerActive(ctx, runner)
 	return err
 }
 
-// acquireAndJoinJobRunnerActive is acquireAndJoinJobRunner reporting whether
-// any acquisition dispatched a job.
 func acquireAndJoinJobRunnerActive(ctx context.Context, runner *jobrunner.JobRunner) (bool, error) {
 	dispatched, err := acquireAndJoinJobRunnerJobs(ctx, runner, 1)
 	return dispatched > 0, err
 }
 
-// acquireAndJoinJobRunnerJobs performs acquireJobRunnerJobs, then joins every
-// dispatched job. A job error from the join is wrapped so that a log tells it
-// apart from an acquisition error.
 func acquireAndJoinJobRunnerJobs(ctx context.Context, runner *jobrunner.JobRunner, want int) (int, error) {
 	dispatched, acquireErr := acquireJobRunnerJobs(ctx, runner, want)
 	joinErr := runner.JoinDispatched(ctx)
@@ -239,33 +206,14 @@ func acquireAndJoinJobRunnerJobs(ctx context.Context, runner *jobrunner.JobRunne
 	return dispatched, errors.Join(acquireErr, joinErr)
 }
 
-// jobRunnerFixtureActiveRetryAfter mirrors Queue's unexported active hint
-// (jobRunnerActiveRetryAfter in internal/queue) and must change with it.
 const jobRunnerFixtureActiveRetryAfter = 100 * time.Millisecond
 
-// jobRunnerFixtureAcquisitionBackoff starts at Queue's active hint and follows
-// the production loop's failure backoff (services/job-runner), so a one-shot
-// step outlasts a database stall of about 2.5 s.
 var jobRunnerFixtureAcquisitionBackoff = []time.Duration{
 	100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond, time.Second,
 }
 
-// errJobRunnerFixtureCutShort reports that Queue still cut acquisitions short
-// after jobRunnerFixtureAcquisitionBackoff was spent.
 var errJobRunnerFixtureCutShort = errors.New("queue cut every acquisition short through the backoff")
 
-// acquireJobRunnerJobs performs production acquisitions until they have
-// dispatched want jobs or two consecutive acquisitions are empty, without
-// joining, so dispatched jobs run concurrently in their slots; Queue leases at
-// most one job per workspace in one call. An empty acquisition that carries
-// Queue's active hint was cut short (a discovery timeout, contention or the
-// call budget), so it shows nothing about dispatchable work: it is repeated
-// after each jobRunnerFixtureAcquisitionBackoff step, and one more is returned
-// as errJobRunnerFixtureCutShort. A failure is returned at once, wrapped as an
-// acquisition error and joined with ctx.Err() when ctx has ended: a setup
-// error, a closed acquisition, Unavailable from a draining Queue or from a lost
-// TCP response after which a lease may have committed, or Internal from a
-// database failure other than a local timeout.
 func acquireJobRunnerJobs(ctx context.Context, runner *jobrunner.JobRunner, want int) (int, error) {
 	dispatched, empty, cutShort := 0, 0, 0
 	for dispatched < want && empty < jobRunnerFixtureEmptyAcquisitions {
@@ -299,8 +247,6 @@ func acquireJobRunnerJobs(ctx context.Context, runner *jobrunner.JobRunner, want
 	return dispatched, nil
 }
 
-// repairRuntimePodLoss performs one production Pod-loss repair run from a new
-// discovery cycle and reports its repairs; failed candidates are an error.
 func repairRuntimePodLoss(ctx context.Context, store *jobrunner.PostgreSQLRuntimeDeliveryStore) (int, error) {
 	run := jobrunner.NewRuntimePodLossRepair(store, nil, nil).RepairRun(ctx)
 	return run.Repaired, run.Err()

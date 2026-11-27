@@ -22,14 +22,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Dispatch record types, the downstream tool instruction each record issues.
 const (
 	DispatchExecute = "tool.execute"
 	DispatchStdin   = "tool.stdin"
 	DispatchCancel  = "tool.cancel"
 )
 
-// Dispatch record states.
 const (
 	DispatchWaitingInstance    = "waiting_instance"
 	DispatchWaitingPreparation = "waiting_preparation"
@@ -38,7 +36,6 @@ const (
 	DispatchEnded              = "ended"
 )
 
-// Causes of a turn-end cancel and the unknown-outcome text of each.
 const (
 	CancelTurnEnd   = "turn_end"
 	CancelInterrupt = "interrupt"
@@ -47,7 +44,6 @@ const (
 	MessageOutcomeUnknownInterrupt = "Tool execution outcome is unknown because the Thread was interrupted."
 )
 
-// Admission outcomes besides an error.
 const (
 	AdmissionAdmitted            = "admitted"
 	AdmissionDuplicate           = "duplicate"
@@ -55,7 +51,6 @@ const (
 	AdmissionComputerNotAttached = "computer_not_attached"
 )
 
-// Limits a too_large admission names.
 const (
 	LimitInput    = "input"
 	LimitMetadata = "metadata"
@@ -63,8 +58,6 @@ const (
 	LimitStdin    = "stdin"
 )
 
-// Every generated identity has a fixed length, so an instruction measured
-// with these values at admission is never longer when it is issued.
 var (
 	longestConnectionID = "conn_" + strings.Repeat("0", 32)
 	longestBindingID    = "bind_" + strings.Repeat("0", 16)
@@ -72,23 +65,12 @@ var (
 	longestWriteSeq     = int64(1<<63 - 1)
 )
 
-// ComputerRouting is the part of admission that internal/computer writes.
-// That package imports this one, so Bridge passes its implementation in.
 type ComputerRouting interface {
-	// EnsureRequest joins the open request of an attached cloud computer
-	// without a usable instance, or records one; fresh reports a request
-	// recorded by this call.
 	EnsureRequest(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID string) (requestID string, fresh bool, err error)
-	// IssuePreparation issues a session.prepare for the computer on its
-	// current instance's online connection.
 	IssuePreparation(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID string) (issued bool, err error)
-	// PrepareAgain invalidates the computer's failed binding there and
-	// issues a new session.prepare.
 	PrepareAgain(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID string) (issued bool, err error)
 }
 
-// ToolCallAdmission is one AdmitToolCall: input_json is the tool input the
-// Runtime mapped, sandbox_policy_json the call's complete policy.
 type ToolCallAdmission struct {
 	Key               ToolCallKey
 	ModelToolCallID   string
@@ -97,12 +79,9 @@ type ToolCallAdmission struct {
 	InputJSON         string
 	SandboxPolicyJSON string
 	Limits            protocol.Optional[protocol.VisibleLimits]
-	// Traceparent is the admitting turn's traceparent, "" without one.
-	Traceparent string
+	Traceparent       string
 }
 
-// AdmissionOutcome is what an admission or a control answers: the outcome,
-// the call's task_id, and the limit a too_large outcome exceeded.
 type AdmissionOutcome struct {
 	Outcome    string
 	TaskID     string
@@ -110,7 +89,6 @@ type AdmissionOutcome struct {
 	LimitBytes int
 }
 
-// Dispatch is one session_tool_dispatches row.
 type Dispatch struct {
 	WorkspaceID     workspace.ID
 	SessionID       string
@@ -127,12 +105,9 @@ type Dispatch struct {
 	PayloadJSON     string
 	State           string
 	LastWriteSeq    int64
-	// TraceContext is the admitting turn's traceparent; every instruction of
-	// the record carries it, whoever issues it.
-	TraceContext string
+	TraceContext    string
 }
 
-// key is the tool result row of the call that issued d.
 func (d Dispatch) key() ToolCallKey {
 	return ToolCallKey{WorkspaceID: d.WorkspaceID, SessionID: d.SessionID, SessionThreadID: d.SessionThreadID, ToolUseEventID: d.ToolUseEventID}
 }
@@ -167,7 +142,6 @@ func queryDispatches(ctx context.Context, tx *dbconnect.Tx, query string, args .
 	return dispatches, rows.Err()
 }
 
-// machineCall is a machine-bound call's tool result row.
 type machineCall struct {
 	Kind           string
 	IdentityHash   string
@@ -192,8 +166,6 @@ func readMachineCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, l
 	return call, err == nil, err
 }
 
-// admittedCall is an admission's validated request: the tool input and the
-// policy as the compact encodings that are measured, stored and issued.
 type admittedCall struct {
 	input    protocol.RawObject
 	policy   protocol.RawObject
@@ -201,8 +173,6 @@ type admittedCall struct {
 	identity string
 }
 
-// removedInputKeys are the model-facing fields Engine removes before
-// dispatch; a mapped input that still holds one is refused.
 var removedInputKeys = []string{"computer_id", "sandbox_permissions", "justification"}
 
 func validateToolCall(a ToolCallAdmission) (admittedCall, error) {
@@ -211,7 +181,6 @@ func validateToolCall(a ToolCallAdmission) (admittedCall, error) {
 	}
 	input, err := protocol.CompactToolInput(a.Tool, []byte(a.InputJSON))
 	if err != nil {
-		// The decoder's text can quote the model's input, which no record holds.
 		return admittedCall{}, status.Error(codes.InvalidArgument, "tool input does not match the tool's input schema")
 	}
 	var members map[string]json.RawMessage
@@ -235,10 +204,6 @@ func validateToolCall(a ToolCallAdmission) (admittedCall, error) {
 		identity: StableRuntimeID(ToolKindMachineTool, a.ComputerID, a.Tool, string(input), string(policy), limits)}, nil
 }
 
-// AdmitToolCallTx records one machine-bound call and routes it, steps 2 to 6
-// of AdmitToolCall; Bridge has verified the scope, the process, the thread
-// fence and the durable route first. It returns a gRPC InvalidArgument or
-// AlreadyExists status for a refused request.
 func AdmitToolCallTx(ctx context.Context, tx *dbconnect.Tx, a ToolCallAdmission, routing ComputerRouting) (AdmissionOutcome, error) {
 	ws := a.Key.WorkspaceID
 	call, invalid := validateToolCall(a)
@@ -335,34 +300,23 @@ func AdmitToolCallTx(ctx context.Context, tx *dbconnect.Tx, a ToolCallAdmission,
 		return AdmissionOutcome{}, err
 	}
 	if !issued {
-		// The connection ended after it was read; routing again finds the
-		// computer offline.
 		return AdmissionOutcome{}, errRouteChanged
 	}
 	return admitted, insertDispatchTx(ctx, tx, record)
 }
 
-// errRouteChanged aborts an admission whose route changed while it ran; the
-// caller answers it as unavailable and the Runtime retries.
 var errRouteChanged = errors.New("the computer's route changed during admission")
 
-// IsRouteChanged reports an admission aborted by errRouteChanged.
 func IsRouteChanged(err error) bool { return errors.Is(err, errRouteChanged) }
 
 const computerKindCloud = "cloud"
 
-// lockedComputer is a computer's route as its lock holder reads it:
-// instanceID is the current instance of a cloud computer and the instance of
-// a user computer.
 type lockedComputer struct {
 	kind              string
 	instanceID        string
 	currentInstanceID string
 }
 
-// lockComputerTx locks the attached computer computerID of sessionID FOR NO
-// KEY UPDATE, the lock every admission, release, control and waiting-record
-// writer takes; attached is false for a computer that is not attached.
 func lockComputerTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID string) (lockedComputer, bool, error) {
 	var kind, association string
 	var instanceID, currentInstanceID sql.NullString
@@ -393,8 +347,6 @@ func isApprovalReviewerThreadTx(ctx context.Context, tx *dbconnect.Tx, key ToolC
 
 type activeBinding struct{ id, state string }
 
-// activeBindingTx reads the computer's preparing, prepared or failed binding
-// on connectionID; an empty state means none.
 func activeBindingTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, computerID, connectionID string) (activeBinding, error) {
 	var binding activeBinding
 	err := tx.QueryRow(ctx, `SELECT binding_id,state FROM computer_bindings WHERE workspace_id=$1 AND computer_id=$2 AND connection_id=$3
@@ -423,11 +375,6 @@ func setDispatchStateTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, state
 	return err
 }
 
-// ReleaseDispatchTx moves a tool.execute record waiting for preparation on
-// connection to ready on the prepared binding bindingID and issues its
-// instruction, while the caller holds the computer's lock. A record outside
-// the connection's capability intersection is not sent: it ends and its call
-// settles not executed, capability_missing.
 func ReleaseDispatchTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, bindingID string, connection instance.Connection) error {
 	return releaseDispatchTx(ctx, tx, d, bindingID, connection)
 }
@@ -455,8 +402,6 @@ func releaseDispatchTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, bindin
 	return err
 }
 
-// capabilityGap is the not-executed message of an instruction the
-// connection's latest accepted ready does not support, "" when it does.
 func capabilityGap(connection instance.Connection, payload protocol.ExecuteInstruction) (string, error) {
 	if len(connection.Capabilities) == 0 {
 		return MessageToolMissing, nil
@@ -479,9 +424,6 @@ func capabilityGap(connection instance.Connection, payload protocol.ExecuteInstr
 	return "", nil
 }
 
-// AwaitPreparationTx moves every tool.execute record waiting on requestID to
-// waiting for preparation on connection, the connection whose accepted ready
-// fulfilled the request. Its caller is internal/computer's fulfilment.
 func AwaitPreparationTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID, requestID string, connection instance.Connection) error {
 	if _, _, err := lockComputerTx(ctx, tx, ws, sessionID, computerID); err != nil {
 		return err
@@ -491,9 +433,6 @@ func AwaitPreparationTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, 
 	return err
 }
 
-// ReleasePreparedTx releases every tool.execute record of computerID waiting
-// for preparation on connection, now that binding bindingID there is
-// prepared. Its caller is internal/computer's preparation report writer.
 func ReleasePreparedTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID, bindingID string, connection instance.Connection) error {
 	if _, _, err := lockComputerTx(ctx, tx, ws, sessionID, computerID); err != nil {
 		return err
@@ -511,10 +450,6 @@ func ReleasePreparedTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, s
 	return nil
 }
 
-// EndPreparationWaitersTx ends every tool.execute record of computerID
-// waiting for preparation on connectionID and settles each call not
-// executed with code and message, a failed preparation's error. Its caller
-// is internal/computer's preparation report writer.
 func EndPreparationWaitersTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID, connectionID, code, message string) error {
 	if _, _, err := lockComputerTx(ctx, tx, ws, sessionID, computerID); err != nil {
 		return err
@@ -523,10 +458,6 @@ func EndPreparationWaitersTx(ctx context.Context, tx *dbconnect.Tx, ws workspace
 		ORDER BY created_at,message_id FOR UPDATE`, string(ws), connectionID, computerID)
 }
 
-// EndRequestWaitersTx ends every tool.execute record waiting on requestID, a
-// request of kind new or wake that failed or expired, and settles each call
-// not executed: machine_not_provided for new, machine_not_started for wake.
-// Its callers are internal/computer's fail and expiry writers.
 func EndRequestWaitersTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID, requestID, kind string) error {
 	if _, _, err := lockComputerTx(ctx, tx, ws, sessionID, computerID); err != nil {
 		return err
@@ -539,15 +470,6 @@ func EndRequestWaitersTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID,
 		ORDER BY created_at,message_id FOR UPDATE`, string(ws), requestID)
 }
 
-// EndConnectionCallsTx is the tool part of connectionID's end, run in the
-// transaction that ends it, which holds the runtime mutation locks of the
-// Sessions ConnectionCallSessionsTx returns: every record
-// issued on the connection without a stored final report ends, and its call,
-// when still pending, settles as "computer offline, result unknown"; every
-// call waiting for a preparation report on it ends not executed with
-// "computer offline"; and every background command of it still running ends
-// unknown_outcome (endConnectionTasksTx). Like every record writer it locks
-// the records' computers first, in id order.
 func EndConnectionCallsTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connectionID string, now time.Time) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM computers WHERE workspace_id=$1 AND id IN (SELECT computer_id FROM session_tool_dispatches
 		WHERE workspace_id=$1 AND connection_id=$2 AND state IN ('ready','waiting_preparation'))
@@ -592,8 +514,6 @@ func endWaitingTx(ctx context.Context, tx *dbconnect.Tx, code, message, query st
 	return nil
 }
 
-// ToolControlAdmission is one AdmitToolControl, the model's write_stdin to
-// task TaskID.
 type ToolControlAdmission struct {
 	Key             ToolCallKey
 	ModelToolCallID string
@@ -614,9 +534,6 @@ func (c ToolControlAdmission) identity() string {
 	return StableRuntimeID(ToolKindMachineControl, c.TaskID, c.Chars, waitMS, limits)
 }
 
-// AdmitToolControlTx records one write_stdin and routes it on its task's
-// recorded route, steps 1 to 4 of AdmitToolControl after Bridge verified the
-// scope and the durable route.
 func AdmitToolControlTx(ctx context.Context, tx *dbconnect.Tx, c ToolControlAdmission) (AdmissionOutcome, error) {
 	ws := c.Key.WorkspaceID
 	existing, found, err := readMachineCallTx(ctx, tx, c.Key, true)
@@ -714,9 +631,6 @@ func lockDispatchTx(ctx context.Context, tx *dbconnect.Tx, messageID string) (Di
 	return scanDispatch(tx.QueryRow(ctx, `SELECT `+dispatchColumns+` FROM session_tool_dispatches WHERE message_id=$1 FOR UPDATE`, messageID))
 }
 
-// controlRouteTx reads the connection a control of execute's task goes to:
-// the task's recorded connection while it is still its instance's live
-// connection and that instance is still the computer's current instance.
 func controlRouteTx(ctx context.Context, tx *dbconnect.Tx, execute Dispatch, computer lockedComputer, attached bool) (instance.Connection, bool, error) {
 	if !attached || execute.BindingID == "" || computer.instanceID != execute.InstanceID {
 		return instance.Connection{}, false, nil
@@ -728,9 +642,6 @@ func controlRouteTx(ctx context.Context, tx *dbconnect.Tx, execute Dispatch, com
 	return instance.ReadLiveConnection(ctx, tx, execute.WorkspaceID, execute.InstanceID, execute.ConnectionID, now)
 }
 
-// issueControlTx stores a ready control record and issues its instruction;
-// issued is false, with nothing stored, when the connection ended after the
-// route was read.
 func issueControlTx(ctx context.Context, tx *dbconnect.Tx, record Dispatch, connection instance.Connection, payload protocol.DownstreamPayload) (bool, error) {
 	if err := insertDispatchTx(ctx, tx, record); err != nil {
 		return false, err
@@ -743,13 +654,6 @@ func issueControlTx(ctx context.Context, tx *dbconnect.Tx, record Dispatch, conn
 	return err == nil, err
 }
 
-// CancelToolCallTx is the one writer that cancels a machine-bound call when
-// its turn ends (CancelTurnEnd), its thread is interrupted (CancelInterrupt)
-// or its runtime terminates (CancelTermination), settling it through
-// SettleToolCallTx: a call never sent ends not executed with nothing sent; a
-// sent one gets its task's single tool.cancel and settles as an unknown
-// outcome; a pending write_stdin gets no tool.cancel. A call that is not
-// pending changes nothing. It reports whether it settled the call.
 func CancelToolCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, cause string) (bool, error) {
 	unknown := MessageOutcomeUnknownTurnEnd
 	switch cause {
@@ -807,10 +711,6 @@ func settleUnknownOutcomeIfPendingTx(ctx context.Context, tx *dbconnect.Tx, key 
 	return SettleToolCallTx(ctx, tx, key, record)
 }
 
-// CancelRunningTaskTx gives the task of key's tool.execute record its single
-// tool.cancel, for a call whose running report was stored but not committed
-// by the Runtime when its thread was interrupted or terminated. Its callers
-// are Bridge's interrupt closeout and a Runtime termination.
 func CancelRunningTaskTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey) error {
 	executes, err := queryDispatches(ctx, tx, `WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4
 		AND type='tool.execute'`, string(key.WorkspaceID), key.SessionID, key.SessionThreadID, key.ToolUseEventID)
@@ -828,10 +728,6 @@ func CancelRunningTaskTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey)
 	return cancelTaskTx(ctx, tx, execute, computer, attached)
 }
 
-// cancelTaskTx inserts the task's one tool.cancel record, on the original
-// route, when the task has none yet, and issues it when the route still
-// passes the control check; otherwise the record ends unsent. The caller
-// holds the computer's lock and the tool.execute record's lock.
 func cancelTaskTx(ctx context.Context, tx *dbconnect.Tx, execute Dispatch, computer lockedComputer, attached bool) error {
 	var exists bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_tool_dispatches WHERE workspace_id=$1 AND session_id=$2 AND task_id=$3 AND type='tool.cancel')`,

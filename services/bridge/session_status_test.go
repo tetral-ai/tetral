@@ -23,8 +23,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// sessionStatusFixture drives one Session through Bridge as the Runtime does
-// and serves its api computer and archive routes from the same database.
 type sessionStatusFixture struct {
 	t         *testing.T
 	admin     *sql.DB
@@ -69,7 +67,6 @@ func (f *sessionStatusFixture) scope(threadID string) *bridgev1.RuntimeScope {
 	return sessionfixture.BridgeAPIScope(f.sessionID, threadID, f.bindingID, 1, f.podUID)
 }
 
-// start writes the thread's running event and returns its durable turn.
 func (f *sessionStatusFixture) start(threadID, writeID string) string {
 	f.t.Helper()
 	f.now = f.now.Add(time.Second)
@@ -99,8 +96,6 @@ type sessionStatusEvent struct {
 	StopReason json.RawMessage
 }
 
-// primary lists the running and idle events of the Session's primary stream
-// in order.
 func (f *sessionStatusFixture) primary() []sessionStatusEvent {
 	f.t.Helper()
 	rows, err := f.admin.QueryContext(context.Background(), `SELECT type,COALESCE(session_thread_id,''),payload_json FROM session_events
@@ -141,8 +136,6 @@ func (f *sessionStatusFixture) primaryTypes() []string {
 	return types
 }
 
-// threadOnlyStatusEvents counts the thread's status events kept off the
-// primary stream.
 func (f *sessionStatusFixture) threadOnlyStatusEvents(threadID string) int {
 	f.t.Helper()
 	var count int
@@ -184,12 +177,6 @@ func (f *sessionStatusFixture) post(path, key, body string) (int, string) {
 	return recorder.Code, response.Error.Type
 }
 
-// The Session runs while any thread runs: a main thread that ends its turn
-// while a sub-agent runs leaves it running, and the last thread to settle
-// writes the one session.status_idle, joining the waiting calls of
-// requires_action idles. Rules out a Session that goes idle while a child
-// runs, a Session event written per thread, and a waiting call missing from
-// the Session's idle.
 func TestSessionStatusFollowsEveryThread(t *testing.T) {
 	const (
 		sessionID = "sesn_status_threads"
@@ -285,11 +272,6 @@ func TestSessionStatusFollowsEveryThread(t *testing.T) {
 
 }
 
-// A Session with only its main thread shows one session.status_running and
-// one session.status_idle per turn on its primary stream, the main thread's
-// own two events per turn only on its thread stream; while the main thread is
-// rescheduled the Session is not archived. Rules out a Session event written
-// per thread event and an archive while a thread reschedules.
 func TestSessionStatusOfAMainThreadOnly(t *testing.T) {
 	const (
 		sessionID = "sesn_status_main_only"

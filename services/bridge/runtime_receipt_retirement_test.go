@@ -18,8 +18,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// Snapshot every tenant table, including timestamps and projection/claim state.
-// A replay that hides a touch or renewal fails even when its response matches.
 func receiptTenantSnapshot(t *testing.T, db *sql.DB) map[string]string {
 	t.Helper()
 	rows, err := db.Query(`SELECT table_name FROM information_schema.columns WHERE table_schema='public' AND column_name='workspace_id' ORDER BY table_name`)
@@ -74,7 +72,6 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 	if err != nil || committedMCP.GetCommitted() == nil {
 		t.Fatalf("MCP commit=%v/%v", committedMCP, err)
 	}
-	// Separate in-flight custody exercises the hidden lease-renewal mutation.
 	mcpInflightScope := sessionfixture.BridgeAPIScope("session_retired_mcp_inflight", "thread_retired_mcp_inflight", "binding_retired_mcp_inflight", 1, podUID)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", mcpInflightScope.SessionId, mcpInflightScope.SessionThreadId)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", mcpInflightScope.SessionId, mcpInflightScope.Binding.BindingId, 1, podUID)
@@ -85,8 +82,6 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 		t.Fatalf("MCP inflight admission=%v/%v", inflightFirst, err)
 	}
 
-	// An independent Bridge promotes a same-Pod boot. The old binding deliberately
-	// remains until reconciliation so exact receipt replay is still authorized.
 	replacement := processRegistryRPC(t, dbconnect.NewClientForTesting(runtime), podUID)
 	registered, err := replacement.RegisterRuntimeProcess(context.Background(), &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "replacement_retired_receipts"})
 	if err != nil {

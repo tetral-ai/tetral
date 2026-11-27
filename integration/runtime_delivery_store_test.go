@@ -313,8 +313,6 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndFollowerDeliv
 			t.Fatalf("enqueue %s: %v", job.RuntimeInputID, err)
 		}
 	}
-	// Three attempts keep the receipt-bearing retry below terminal exhaustion,
-	// so this proof distinguishes retry-start replay from final-attempt recovery.
 	enqueue(interruptJob, 3)
 	enqueue(messageJob, queue.DefaultMaxAttempts)
 
@@ -367,9 +365,6 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndFollowerDeliv
 		t.Fatalf("receipt-pending facts = Queue %s follower %s Inbox %s interrupt calls/requests %d/%d",
 			interruptQueueStatus, followerQueueStatus, interruptInboxStatus, sender.interruptCalls, len(sender.requests))
 	}
-	// Probe before the persisted retry deadline, held in the future even if the
-	// randomized delay already elapsed before this test reached the lease.
-	// The follower must already be time-eligible.
 	probeAt := interruptAvailableAt.Add(-time.Microsecond)
 	if followerAvailableAt.After(probeAt) {
 		t.Fatal("follower is not yet time-eligible for the barrier probe")

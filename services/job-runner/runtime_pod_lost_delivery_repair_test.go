@@ -104,7 +104,6 @@ func seedRuntimePodLostDeliveryFixture(
 	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, db, "default", fixture.sessionID, fixture.parentThreadID, fixture.toolUseEventID)
 	sequence++
 	if withSent {
-		// Mail text keeps U+0000; repair must never cast a mail payload to JSONB.
 		messageJSON := sessionfixture.BridgePublicMessageJSONForTest(t, "hello\x00worker")
 		sentPayload := sessionfixture.BridgeInterAgentSentEventJSON(t, fixture.deliveryID, fixture.parentThreadID, fixture.childThreadID, "worker", fixture.toolUseEventID, messageJSON)
 		seedRuntimePodLostDeliveryEvent(t, db, fixture, fixture.parentThreadID, "evt_sent_"+fixture.toolUseEventID, sequence, "agent.thread_message_sent", sentPayload, "public", true)

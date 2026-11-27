@@ -106,15 +106,6 @@ func InterruptCancelledInputIDsTx(ctx context.Context, tx *dbconnect.Tx, workspa
 	return inputIDs, rows.Err()
 }
 
-// HandBackRuntimeInputsTx transfers noncommitted input custody to Queue. The
-// caller must hold Session arbitration and the exact binding/process fence,
-// established either by cooperative release or proven-loss repair. Existing
-// job identities and attempt lineage survive; committed inputs are untouched.
-// Delivering inputs return to queued with no binding. Ordinary deliveries
-// retain their current job lease so its holder can prepare them again;
-// interrupt control and agent mail reset their jobs to pending.
-// Uncommitted approval reviewers require their admitted dependency to settle
-// before cooperative release and remain under their existing closeout owner.
 func HandBackRuntimeInputsTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -126,21 +117,10 @@ func HandBackRuntimeInputsTx(
 	return handBackRuntimeInputsTx(ctx, tx, workspaceID, sessionID, binding, now, handBackPodLoss)
 }
 
-// HandBackQuiescedRuntimeInputsTx reclaims delivering inputs as well: local
-// producers have joined, and their accepted-but-unacknowledged delivery must
-// remain discoverable when the old binding is removed. The existing job's
-// identity and attempt count survive, while its old lease is fenced. An
-// accepted input of a kind that never starts a run stays as it is: the
-// Runtime's own release already handed it back or dropped it.
 func HandBackQuiescedRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, binding Binding, now time.Time) (int, error) {
 	return handBackRuntimeInputsTx(ctx, tx, workspaceID, sessionID, binding, now, handBackQuiesced)
 }
 
-// HandBackCleanedRuntimeInputsTx hands back, for an idle cleanup the Runtime
-// accepted, only the binding's delivering inputs, each to queued with its job,
-// and leaves every accepted input as it is: the Runtime accepts the cleanup
-// only while it holds no accepted input, so an accepted row is one it already
-// consumed, such as agent mail, which stays accepted after its delivery.
 func HandBackCleanedRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, binding Binding, now time.Time) (int, error) {
 	return handBackRuntimeInputsTx(ctx, tx, workspaceID, sessionID, binding, now, handBackCleanup)
 }
@@ -238,8 +218,6 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 		}
 		if input.QueueJobID.Valid {
 			if input.InboxStatus == "delivering" && mode == handBackPodLoss && input.InputKind != "interrupt_control" && input.InputKind != "agent_mail" {
-				// A leased job keeps its lease: its holder, which may be the
-				// job whose preparation runs this repair, prepares it again.
 				if _, err := tx.Exec(ctx,
 					`UPDATE queue_jobs
 					    SET available_at = $3, ready_at = clock_timestamp(), updated_at = $3

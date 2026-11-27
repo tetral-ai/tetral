@@ -58,15 +58,11 @@ func TestAppendClientEventsChecksCommittedChildCloseWithAPIRole(t *testing.T) {
 	}
 	workload.RequirePrivilege(t, "session_tool_calls", "SELECT", appendConfirmation)
 	assertNoAdmission()
-	// With the privilege restored, a missing close receipt produces the intended
-	// conflict rather than a database error, and still admits no work.
 	var conflict *ConflictError
 	if err := appendConfirmation(); !errors.As(err, &conflict) || conflict.Message != "session thread is closing" {
 		t.Fatalf("close without receipt: %v", err)
 	}
 	assertNoAdmission()
-	// Once the parent records the terminal source Tool Result, this idle child
-	// is no longer fenced by that control. Rejection did not consume the key.
 	if _, err := admin.Exec(`INSERT INTO session_events (
    workspace_id,session_id,session_thread_id,event_id,sequence,type,payload_json,
    model_request_id,model_tool_call_id,tool_use_event_id,created_at,updated_at

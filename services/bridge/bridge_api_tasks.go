@@ -20,11 +20,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// This file owns the Bridge tasks protocol-family boundary.
-
-// CommitTaskNotificationResult authors the conversation projection for a
-// terminal background task. Bridge verifies the Runtime declaration against
-// the stored terminal result before committing one event and message.
 func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Context, request *bridgev1.CommitTaskNotificationResultRequest) (*bridgev1.CommitTaskNotificationResultResponse, error) {
 	if request.GetRuntimeInputId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "invalid task notification result request")
@@ -336,8 +331,6 @@ func lockTaskNotificationSettlementFactsTx(
 	return facts, nil
 }
 
-// The declaration RPC only moves Inbox custody. An active Queue job remains
-// owned by Job Runner, which observes the parked fact and settles its lease.
 func deferTaskNotificationResultTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,

@@ -13,8 +13,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// This file owns the Bridge tools protocol-family boundary.
-
 func validateDurableToolTarget(scope *bridgev1.RuntimeScope, toolUseEventID string) error {
 	if err := validateRuntimeScope(scope); err != nil {
 		return err
@@ -40,10 +38,6 @@ func lockSandboxExecutionThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *
 	return nil
 }
 
-// lockExecutableToolRouteTx is the mechanical first-effect gate shared by
-// Bridge-owned executors. It locks the exact durable route and its Runtime-
-// declared endpoint capability without interpreting Tool identity, arguments,
-// or policy.
 func lockExecutableToolRouteTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -85,9 +79,6 @@ func lockExecutableToolRouteTx(
 	return nil
 }
 
-// AuthorizeWebToolExecution is the final durable first-effect gate before
-// Runtime dispatches an exact Web Tool identity to Web Connector. Web input
-// remains owned and validated by Runtime and Web Connector.
 func (s *PostgreSQLBridgeAPIStore) AuthorizeWebToolExecution(ctx context.Context, request *bridgev1.AuthorizeWebToolExecutionRequest) (*bridgev1.AuthorizeWebToolExecutionResponse, error) {
 	if err := validateDurableToolTarget(request.GetScope(), request.GetToolUseEventId()); err != nil {
 		return nil, err
@@ -116,9 +107,6 @@ func (s *PostgreSQLBridgeAPIStore) AuthorizeWebToolExecution(ctx context.Context
 	return response, nil
 }
 
-// lockSettleableToolRouteTx separates terminal Result authority from executor
-// admission. Both an allowed execution and a policy-owned denial may settle,
-// but a pending, cancelled, resolved, missing, or conflicting route may not.
 func lockSettleableToolRouteTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,

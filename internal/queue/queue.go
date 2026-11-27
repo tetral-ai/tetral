@@ -30,84 +30,43 @@ const (
 	KindCleanupSession       = "cleanup_session"
 	KindSessionDeleteCleanup = "session_delete_cleanup"
 
-	// Runtime-input segmentation owns this bound: 512 fixed-format event ids
-	// stay around 12 KiB before the JSON envelope.
 	MaxRuntimeInputEventRefsPerJob = 512
 
-	// Queue payloads carry references only; every variable QueueJob field is
-	// bounded; the sum of bounds stays below the scoped lease response fuse.
-	// The all-kind accept fuse is over five times the largest current
-	// refs-only payload (a 512-event runtime_input job).
-	MaxQueueJobPayloadBytes = 64 * 1024
-	// Job Runner startup knobs own lease_owner; lease admission rechecks
-	// it, and deployed service identifiers are below 32 bytes.
-	MaxQueueLeaseOwnerBytes = 256
-	// Queue-owned formatters compose bounded workspace/session/resource ids;
-	// 512 bytes covers every current partition-key shape.
-	MaxQueuePartitionKeyBytes = 512
-	// The longest dedupe key embeds an MCP server name whose 255-code-point
-	// bound is owned and enforced by internal/agent admission; at four UTF-8
-	// bytes per code point it occupies at most 1,020 bytes, plus fixed identity
-	// components.
-	MaxQueueDedupeKeyBytes = 1280
-	// Queue-minted job ids are the fixed prefix plus id.New's eight random
-	// bytes encoded as 16 hexadecimal characters.
-	MaxQueueJobIDBytes = len(JobIDPrefix) + 16
-	// Kind and status are closed queue enums; these are their longest members.
-	MaxQueueJobKindBytes   = len(KindSessionDeleteCleanup)
-	MaxQueueJobStatusBytes = len(StatusDeadLettered)
-	// RFC3339Nano plus PostgreSQL's six-digit maximum year bounds timestamps.
-	MaxQueueTimestampBytes = 35
-	// Queue-minted lease tokens are a fixed prefix plus 16 random bytes.
-	MaxQueueLeaseTokenBytes = len("qlt_") + 2*LeaseTokenSize
-	// A version 00 traceparent is exactly 55 bytes.
-	MaxQueueTraceContextBytes = 55
-	// Protobuf terms are worst-case key, length, and int32 varint widths for
-	// the current QueueJob schema; the reflection census fails on a new field.
-	maxProtoFieldTagBytes      = 2
-	maxProtoStringLengthBytes  = 3 // Covers values through the 64 KiB payload fuse.
-	maxProtoInt32Bytes         = 10
-	queueLeaseRepeatedTagBytes = 1
-	queueLeaseJobLengthBytes   = 3
-	// Fixed response headroom covers the response envelope and unknown fields;
-	// it is independent from the identically sized payload fuse.
+	MaxQueueJobPayloadBytes         = 64 * 1024
+	MaxQueueLeaseOwnerBytes         = 256
+	MaxQueuePartitionKeyBytes       = 512
+	MaxQueueDedupeKeyBytes          = 1280
+	MaxQueueJobIDBytes              = len(JobIDPrefix) + 16
+	MaxQueueJobKindBytes            = len(KindSessionDeleteCleanup)
+	MaxQueueJobStatusBytes          = len(StatusDeadLettered)
+	MaxQueueTimestampBytes          = 35
+	MaxQueueLeaseTokenBytes         = len("qlt_") + 2*LeaseTokenSize
+	MaxQueueTraceContextBytes       = 55
+	maxProtoFieldTagBytes           = 2
+	maxProtoStringLengthBytes       = 3
+	maxProtoInt32Bytes              = 10
+	queueLeaseRepeatedTagBytes      = 1
+	queueLeaseJobLengthBytes        = 3
 	QueueLeaseResponseFixedOverhead = 64 * 1024
-	// The direct Job Runner response also carries retry_after_ms: one tag byte
-	// plus a five-byte non-negative int32 varint.
-	jobRunnerLeaseRetryHintBytes = 6
+	jobRunnerLeaseRetryHintBytes    = 6
 )
 
-// Direct Job Runner leasing limits. They are Queue-owned source constants,
-// not deployment knobs.
 const (
-	// MinJobRunnerLeaseDuration and MaxJobRunnerLeaseDuration bound
-	// LeaseJobRunnerJobs lease_duration_ms.
 	MinJobRunnerLeaseDuration = 5 * time.Second
 	MaxJobRunnerLeaseDuration = 300 * time.Second
 
-	// One call stops beginning database work after this budget, leaving the
-	// caller's 2-second RPC deadline for serialization and transport.
-	jobRunnerCallBudget = 1000 * time.Millisecond
-	// Per call: tenant turn attempts, fetched raw candidates and exact lease
-	// transactions. A turn fetches at most one tenant window and commits at
-	// most one job.
+	jobRunnerCallBudget            = 1000 * time.Millisecond
 	jobRunnerCallTurns             = 16
 	jobRunnerCallRawCandidates     = 128
 	jobRunnerCallLeaseTransactions = 16
 	jobRunnerTenantWindow          = 32
-	// Every discovery statement and exact lease transaction runs under these
-	// local limits, shortened by the remaining call budget.
-	jobRunnerStatementTimeout = 40 * time.Millisecond
-	jobRunnerLockTimeout      = 10 * time.Millisecond
-	// Retry hints: the active value after a discovery timeout or a budget or
-	// contention stop, and the clamp for the next future job otherwise.
-	jobRunnerActiveRetryAfter = 100 * time.Millisecond
-	jobRunnerIdleRetryAfter   = 1000 * time.Millisecond
-	// The scheduler's single cleanup worker probes at most this many pass
-	// entries per tick under its own child deadline.
-	jobRunnerCleanupInterval = time.Second
-	jobRunnerCleanupKeys     = 128
-	jobRunnerCleanupTimeout  = 200 * time.Millisecond
+	jobRunnerStatementTimeout      = 40 * time.Millisecond
+	jobRunnerLockTimeout           = 10 * time.Millisecond
+	jobRunnerActiveRetryAfter      = 100 * time.Millisecond
+	jobRunnerIdleRetryAfter        = 1000 * time.Millisecond
+	jobRunnerCleanupInterval       = time.Second
+	jobRunnerCleanupKeys           = 128
+	jobRunnerCleanupTimeout        = 200 * time.Millisecond
 )
 
 type QueueJobFieldBound struct {
@@ -120,8 +79,6 @@ type QueueJobFieldBound struct {
 func queueJobFieldBounds() []QueueJobFieldBound {
 	return []QueueJobFieldBound{
 		{Name: "id", MaxValueBytes: MaxQueueJobIDBytes},
-		// Bootstrap owns workspace ids, while queue accept boundaries enforce
-		// internal/workspace.MaxWorkspaceIDBytes before a row can be returned.
 		{Name: "workspace_id", MaxValueBytes: workspace.MaxWorkspaceIDBytes},
 		{Name: "kind", MaxValueBytes: MaxQueueJobKindBytes},
 		{Name: "partition_key", MaxValueBytes: MaxQueuePartitionKeyBytes},
@@ -141,14 +98,10 @@ func queueJobFieldBounds() []QueueJobFieldBound {
 	}
 }
 
-// QueueJobFieldBounds returns the registry that drives lease envelope
-// arithmetic. A new QueueJob proto field is incomplete until it appears here.
 func QueueJobFieldBounds() []QueueJobFieldBound {
 	return queueJobFieldBounds()
 }
 
-// QueueJobFieldEnvelopeBytes returns a field's conservative protobuf wire
-// contribution excluding a separately charged payload value.
 func QueueJobFieldEnvelopeBytes(bound QueueJobFieldBound) int {
 	if bound.Numeric {
 		return maxProtoFieldTagBytes + bound.MaxValueBytes
@@ -168,73 +121,10 @@ func queueJobEnvelopeAllowance() int {
 	return total
 }
 
-// QueueJobEnvelopeAllowance is every non-payload value plus conservative
-// protobuf key/length/varint overhead, derived from QueueJobFieldBounds.
 func QueueJobEnvelopeAllowance() int {
 	return queueJobEnvelopeAllowance()
 }
 
-// Queue job lifecycle state machine. A runtime-facing job has two independent
-// coordinates: causal_session_id preserves Session-wide ordering with shared
-// infrastructure, while delivery_scope plus delivery_thread_id defines lease
-// exclusion. NormalizeEnqueueRequest derives these structured facts once from
-// the producer declaration; lease admission never interprets the payload to
-// recover authority.
-//
-// These are the closed status values of a
-// queue_jobs row. Every transition is written by a PostgreSQLQueueStore method
-// in postgresql_store.go. Every caller-driven write off "leased"
-// (Ack/Retry/Defer/DeadLetter/Heartbeat) matches on the row's lease_token, so a stale
-// token affects no row. The maintenance path ReclaimExpiredLeases is the
-// exception: it reclaims an expired lease off "leased" without the now-stale
-// token, matching only on workspace_id/id/status='leased'.
-//
-//	state          meaning                                       writers (postgresql_store.go)         transitions
-//	-------------  --------------------------------------------  ------------------------------------  ----------------------------
-//	pending        admitted, awaiting a lease; Retry/Defer       Enqueue (insert), Retry (not          -> leased, -> cancelled,
-//	               re-admit with backoff-delayed available_at,   exhausted), Defer, ReclaimExpired-
-//	               reclaim and release re-admit at               Leases, ReleaseUnstartedJob           -> dead_lettered
-//	               available_at = now
-//	leased         one consumer holds the row under a             LeaseJobRunnerJobs                    -> pending, -> acknowledged,
-//	               lease_token for the lease window                                                     -> dead_lettered
-//	acknowledged   terminal; the leased work committed            Ack                                   (none)
-//	cancelled      terminal; pending work was fenced out          Cancel, CancelTx                       (none)
-//	dead_lettered  terminal; attempts exhausted or an explicit    Retry (exhausted), DeadLetter          (none)
-//	               dead-letter
-//
-// Readers of status: direct Job Runner candidate selection with its
-// delivery-scope barrier, the active-dedupe lookup in EnqueueTx, Metrics, and
-// terminal-retention maintenance.
-//
-// INVARIANTS:
-//   - At most one active job per (workspace_id, dedupe_key) across pending and
-//     leased. EnqueueTx's ON CONFLICT ... DO NOTHING plus the partial-unique
-//     index reject a second in-flight duplicate and return the existing active
-//     row. The scope excludes terminal rows, so a later job for the same durable
-//     work item is admitted once the prior job is acknowledged, cancelled, or
-//     dead_lettered.
-//   - Partition-scoped jobs remain single-lease by partition. Runtime work is
-//     Thread-scoped: one live lease per Session Thread, while distinct Threads
-//     may lease concurrently. A pending ordinary retry remains the causal head
-//     of its Thread lane throughout backoff; later ordinary input cannot pass
-//     it. Session-exclusive jobs conflict with every Thread lane through the
-//     common Session arbitration lock and post-lock recheck.
-//   - Caller-driven transitions off leased (Ack/Retry/Defer/DeadLetter/Heartbeat) are
-//     lease-token fenced; a stale one carrying an old lease_token matches no
-//     row and is ignored. Heartbeat cannot revive an expired lease. Leasing,
-//     Heartbeat, and reclaim author durable lease times from PostgreSQL's
-//     clock. ReclaimExpiredLeases is exempt by design: it reclaims an expired
-//     lease off leased without the stale token.
-//   - LeaseJobRunnerJobs leases one candidate per transaction: it try-locks the
-//     Session arbitration owner, skips a locked Queue row, and rechecks the
-//     eligibility predicate against database time. It never waits
-//     Queue-row-first on a Session owner. It records
-//     lease_previous_attempt_count, and every transition off leased clears
-//     that private provenance, so ReleaseUnstartedJob can refund only a live
-//     direct lease.
-//
-// UPDATE-WITH: internal/queue/postgresql_store.go (every transition writer plus
-// the ON CONFLICT and NOT EXISTS guards that enforce the two invariants).
 const (
 	StatusPending      = "pending"
 	StatusLeased       = "leased"
@@ -247,18 +137,12 @@ const DefaultMaxAttempts = 10
 
 const MaintenanceBatchLimit = 100
 
-// Job Runner terminal retention removes acknowledged and cancelled rows of the
-// five Job Runner kinds 24 hours after their terminal timestamp and
-// dead-lettered rows after 7 days, at most JobRunnerRetentionStateLimit rows
-// per terminal state per maintenance pass. tetral_prune_job_runner_jobs owns
-// the ages and caps every cutoff at its database clock minus the state's age.
 const (
 	JobRunnerTerminalRetentionAge   = 24 * time.Hour
 	JobRunnerDeadLetterRetentionAge = 7 * 24 * time.Hour
 	JobRunnerRetentionStateLimit    = 256
 )
 
-// JobRunnerTerminalStates are visited in this order by each retention pass.
 var JobRunnerTerminalStates = []string{StatusAcknowledged, StatusCancelled, StatusDeadLettered}
 
 type ValidationError struct {
@@ -273,8 +157,6 @@ type IntegrityError struct {
 
 func (e *IntegrityError) Error() string { return e.Message }
 
-// ErrJobRunnerSchedulerClosed rejects direct Job Runner leasing after the
-// owning Queue process began quiescing.
 var ErrJobRunnerSchedulerClosed = errors.New("queue: job runner scheduler is closed")
 
 type Job struct {
@@ -297,14 +179,8 @@ type Job struct {
 	MaxAttempts            int
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
-	// TraceContext is the traceparent of the producer's context at enqueue,
-	// or empty when the producer had no trace; the consumer continues it.
-	TraceContext string
-	// ReadyAt is the time AvailableAt names, on the database clock: every
-	// write of available_at sets ready_at to clock_timestamp() plus the same
-	// delay. Only the queue timing metrics read it, so a wait spanning two
-	// processes comes from one clock; due checks read AvailableAt.
-	ReadyAt time.Time
+	TraceContext           string
+	ReadyAt                time.Time
 }
 
 const (
@@ -345,24 +221,15 @@ type EnqueueRequest struct {
 	ControlClass     string
 }
 
-// LeaseJobRunnerJobsRequest carries only the caller's free capacity, label
-// and lease duration. Queue chooses workspaces and admits only the five Job
-// Runner kinds; there is no caller-supplied scope or continuation.
 type LeaseJobRunnerJobsRequest struct {
 	LeaseOwner    string
 	MaxJobs       int
 	LeaseDuration time.Duration
 }
 
-// LeaseJobRunnerJobsResult returns every committed lease and the Queue-owned
-// delay before the caller should ask again when it still has capacity.
 type LeaseJobRunnerJobsResult struct {
-	Jobs       []*Job
-	RetryAfter time.Duration
-	// Bounded diagnostics for the serving boundary: candidates skipped on a
-	// local lock or statement timeout, the discovery operation whose local
-	// timeout ended the call with that timeout's kind, and the failure that
-	// stopped a call after Jobs had already committed.
+	Jobs                      []*Job
+	RetryAfter                time.Duration
 	LockTimeouts              int
 	StatementTimeouts         int
 	DiscoveryTimeoutOperation string
@@ -370,8 +237,6 @@ type LeaseJobRunnerJobsResult struct {
 	StopFailure               error
 }
 
-// ReleaseUnstartedJobRequest names one direct Job Runner lease whose job the
-// caller observed but never dispatched.
 type ReleaseUnstartedJobRequest struct {
 	WorkspaceID workspace.ID
 	JobID       string
@@ -390,10 +255,6 @@ type HeartbeatResult struct {
 	LeasedUntil time.Time
 }
 
-// ExactLeaseRequest is the complete durable identity of one leased Queue job.
-// Business transactions use it after acquiring their owning locks so a stale
-// worker cannot act through a reclaimed row that happens to retain the same
-// business payload.
 type ExactLeaseRequest struct {
 	WorkspaceID  workspace.ID
 	JobID        string
@@ -403,8 +264,6 @@ type ExactLeaseRequest struct {
 	DedupeKey    string
 }
 
-// CancelLeasedRuntimeInputRequest identifies one exact live delivery whose
-// Runtime commit lost to the target Thread's interrupt barrier.
 type CancelLeasedRuntimeInputRequest struct {
 	Lease          ExactLeaseRequest
 	SessionID      string
@@ -413,9 +272,6 @@ type CancelLeasedRuntimeInputRequest struct {
 	Now            time.Time
 }
 
-// DeferLeasedRuntimeInputRequest identifies one exact live delivery that an
-// active target-Thread interrupt barrier must return to Queue custody without
-// consuming an attempt.
 type DeferLeasedRuntimeInputRequest struct {
 	Lease          ExactLeaseRequest
 	SessionID      string
@@ -424,8 +280,6 @@ type DeferLeasedRuntimeInputRequest struct {
 	Now            time.Time
 }
 
-// InterruptFenceRequest binds cancellation of message notifications to the
-// exact live interrupt lease that owns the fence.
 type InterruptFenceRequest struct {
 	Lease                   ExactLeaseRequest
 	SessionID               string
@@ -466,8 +320,6 @@ type DeadLetterRequest struct {
 	Now          time.Time
 }
 
-// ReplaceMalformedRuntimeInputCustodyRequest identifies one leased malformed
-// runtime-input job and the canonical Inbox identity that may replace it.
 type ReplaceMalformedRuntimeInputCustodyRequest struct {
 	WorkspaceID    workspace.ID
 	SessionID      string
@@ -477,7 +329,6 @@ type ReplaceMalformedRuntimeInputCustodyRequest struct {
 	Now            time.Time
 }
 
-// ReplaceMalformedRuntimeInputCustodyResult reports the atomic Queue outcome.
 type ReplaceMalformedRuntimeInputCustodyResult struct {
 	DeadLettered bool
 	Replaced     bool
@@ -516,12 +367,6 @@ type JobRunnerTerminalRetentionRequest struct {
 	Now time.Time
 }
 
-// JobRunnerTerminalRetentionResult aggregates one retention pass. Malformed
-// counts Runner rows in a terminal status whose terminal timestamp is NULL;
-// they are retained, and each state's count is bounded at 256.
-// ExhaustedStates counts states whose 256-row page was full while the probe
-// after it still found an eligible row; the maintenance phase counts budget
-// exhaustion once when it is positive.
 type JobRunnerTerminalRetentionResult struct {
 	Deleted         int
 	Malformed       int
@@ -596,9 +441,6 @@ func NormalizeEnqueueRequest(request EnqueueRequest) (EnqueueRequest, error) {
 	return request, nil
 }
 
-// deriveQueueDeliveryAuthority converts the already validated canonical job
-// declaration into the bounded structural facts used by lease admission.
-// Payload JSON remains the delivery carrier; lease admission never consults it.
 func deriveQueueDeliveryAuthority(request *EnqueueRequest) error {
 	request.CausalSessionID = ""
 	request.DeliveryScope = DeliveryScopePartition
@@ -639,16 +481,11 @@ func deriveQueueDeliveryAuthority(request *EnqueueRequest) error {
 	return nil
 }
 
-// MaxJobRunnerLeaseJobs is the largest LeaseJobRunnerJobs batch whose
-// maximal response fits the Queue lease transport fuse, after the fixed
-// response headroom and the retry hint.
 func MaxJobRunnerLeaseJobs() int {
 	return (sessionrpc.MaxQueueLeaseGRPCMessageBytes - QueueLeaseResponseFixedOverhead - jobRunnerLeaseRetryHintBytes) /
 		(MaxQueueJobPayloadBytes + QueueJobEnvelopeAllowance())
 }
 
-// ValidateJobRunnerLeaseBatchSize rejects a non-positive or oversized direct
-// Job Runner batch; invalid requests are never clamped.
 func ValidateJobRunnerLeaseBatchSize(maxJobs int) error {
 	if maxJobs <= 0 {
 		return &ValidationError{Message: "max_jobs must be positive"}
@@ -659,7 +496,6 @@ func ValidateJobRunnerLeaseBatchSize(maxJobs int) error {
 	return nil
 }
 
-// ValidateJobRunnerLeaseDuration enforces the direct Job Runner lease range.
 func ValidateJobRunnerLeaseDuration(duration time.Duration) error {
 	if duration < MinJobRunnerLeaseDuration || duration > MaxJobRunnerLeaseDuration {
 		return jobRunnerLeaseDurationError()
@@ -667,8 +503,6 @@ func ValidateJobRunnerLeaseDuration(duration time.Duration) error {
 	return nil
 }
 
-// JobRunnerLeaseDurationFromMillis converts a wire lease_duration_ms only
-// after checking the direct Job Runner range, so no value can overflow.
 func JobRunnerLeaseDurationFromMillis(millis int64) (time.Duration, error) {
 	if millis < MinJobRunnerLeaseDuration.Milliseconds() || millis > MaxJobRunnerLeaseDuration.Milliseconds() {
 		return 0, jobRunnerLeaseDurationError()
@@ -776,7 +610,6 @@ func NewRuntimeRecoveryEnqueueRequest(workspaceID workspace.ID, sessionID string
 	}, nil
 }
 
-// A handoff receipt is a control-plane source, distinct from public events.
 func FormatRuntimeHandoffDedupeKey(workspaceID workspace.ID, sessionID, sessionThreadID, handoffID string) string {
 	return formatQueueDedupeKey(KindRuntimeRecovery, workspaceID, sessionID, "handoff:"+sessionThreadID+":"+handoffID)
 }
@@ -1084,7 +917,6 @@ func payloadStringArray(raw map[string]json.RawMessage, key string, allowEmpty b
 	return values, nil
 }
 
-// knownKinds are the kinds the Queue admits and leases.
 var knownKinds = []string{
 	KindRuntimeInput, KindRuntimeRecovery, KindRuntimeConfigUpdate, KindCleanupSession, KindSessionDeleteCleanup,
 }
@@ -1103,24 +935,15 @@ func isRuntimeInputKind(inputKind string) bool {
 	}
 }
 
-// The runtime input kinds that never start a run: RuntimeInputKindMachineMessage
-// carries one change to a Session's computers, RuntimeInputKindDriveSync one
-// drive sync report of a machine.
 const (
 	RuntimeInputKindMachineMessage = "machine_message"
 	RuntimeInputKindDriveSync      = "drive_sync"
 )
 
-// IsNonStartingRuntimeInputKind reports a runtime input kind that never starts
-// a run: it carries no events, its runtime input ID starts with the kind and a
-// colon, and Job Runner delivers it only to a Runtime that already holds the
-// Session.
 func IsNonStartingRuntimeInputKind(inputKind string) bool {
 	return slices.Contains(NonStartingRuntimeInputKinds(), inputKind)
 }
 
-// NonStartingRuntimeInputKinds lists the runtime input kinds that never start
-// a run.
 func NonStartingRuntimeInputKinds() []string {
 	return []string{RuntimeInputKindMachineMessage, RuntimeInputKindDriveSync}
 }

@@ -13,12 +13,6 @@ import (
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
-// Pod-loss repair settles an unanchored send_message Tool Use itself through
-// the shared terminal writer, while its allowed route stays settleable by the
-// Runtime. Both owners run under their installed roles and queue behind one
-// held Session row lock; PostgreSQL's lock queue, not elapsed time, selects
-// the first committer. Exactly one result references the Tool Use, and the
-// loser is a typed stale settlement or a repair that writes no second result.
 func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 	for _, first := range []string{"settlement", "recovery"} {
 		t.Run(first+"_first", func(t *testing.T) {
@@ -68,8 +62,6 @@ func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 				results <- outcome{owner: "recovery", repaired: count, err: err}
 				return nil
 			}
-			// Pod confirmation runs outside the Session lock; the mutation
-			// transaction then queues on the held Session row.
 			separatedStartRun(f.ctx, t, recover)
 			select {
 			case <-confirmationStarted:

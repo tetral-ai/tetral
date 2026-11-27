@@ -1,10 +1,3 @@
-// Package sessioneventwrite writes the Session event feed. InsertInitialTx
-// inserts an event's first revision together with its one feed change, and
-// RecordProcessedRevisionTx records the later processed revision of an
-// admitted input. Both run in the caller's open transaction after the caller
-// has taken its Session mutation serialization and any Thread or process
-// fence; neither authenticates, locks business rows, commits, nor opens
-// another transaction. The package depends on the database client only.
 package sessioneventwrite
 
 import (
@@ -14,17 +7,8 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 )
 
-// reserveStreamPositionSQL reserves the next feed position from the change
-// table's identity sequence. Positions are global and gap-tolerant: a rolled
-// back writer leaves its reserved value unused, and readers are Session-scoped.
 const reserveStreamPositionSQL = `SELECT nextval(pg_get_serial_sequence('public.session_event_stream_changes', 'stream_position'))`
 
-// InitialEvent is one complete Session event as first written. Empty values
-// of the nullable scalar columns (SessionThreadID, RuntimeWriteID,
-// ModelRequestID, ModelToolCallID, ToolUseEventID and the AgentMail fields)
-// store NULL; an empty ProjectionJSON stores the column default '{}'.
-// CreatedAt is also the event's updated_at and its change's changed_at. A nil
-// ProcessedAt leaves an admitted input unprocessed.
 type InitialEvent struct {
 	WorkspaceID     string
 	SessionID       string
@@ -43,13 +27,6 @@ type InitialEvent struct {
 	ProcessedAt     *time.Time
 }
 
-// AgentMail is the envelope identity an agent mail event stores in scalar
-// columns beside its payload; other events leave it empty.
-// InsertInitialTx reserves one feed position, inserts the complete event as
-// revision 1 with both stream positions set to it, then inserts the matching
-// revision-1 change at exactly that position. It returns the position. An
-// error from either INSERT is returned unchanged so the caller can map
-// constraint names; the caller must then roll back.
 func InsertInitialTx(ctx context.Context, tx *dbconnect.Tx, event InitialEvent) (int64, error) {
 	var position int64
 	if err := tx.QueryRow(ctx, reserveStreamPositionSQL).Scan(&position); err != nil {
@@ -88,9 +65,6 @@ func InsertInitialTx(ctx context.Context, tx *dbconnect.Tx, event InitialEvent) 
 	return position, nil
 }
 
-// ProcessedRevision identifies an admitted input event to mark processed. A
-// nonempty SessionThreadID additionally requires the event to belong to that
-// Thread.
 type ProcessedRevision struct {
 	WorkspaceID     string
 	SessionID       string
@@ -99,18 +73,12 @@ type ProcessedRevision struct {
 	ProcessedAt     time.Time
 }
 
-// Revision is the feed revision RecordProcessedRevisionTx wrote.
 type Revision struct {
 	SessionThreadID string
 	Revision        int64
 	StreamPosition  int64
 }
 
-// RecordProcessedRevisionTx reserves one feed position, stamps processed_at
-// on the still-unprocessed event while incrementing its revision and setting
-// its latest position, and inserts that revision's change. The event's insert
-// position is never changed. It reports false, writing nothing but the
-// reserved gap, when the event is absent from the scope or already processed.
 func RecordProcessedRevisionTx(ctx context.Context, tx *dbconnect.Tx, request ProcessedRevision) (Revision, bool, error) {
 	var position int64
 	if err := tx.QueryRow(ctx, reserveStreamPositionSQL).Scan(&position); err != nil {
@@ -162,9 +130,6 @@ type change struct {
 	changedAt       time.Time
 }
 
-// insertChangeTx writes one change at its reserved position. OVERRIDING SYSTEM
-// VALUE keeps the identity column from drawing a second value; the immediate
-// event foreign key requires the event row to exist first.
 func insertChangeTx(ctx context.Context, tx *dbconnect.Tx, value change) error {
 	_, err := tx.Exec(ctx,
 		`INSERT INTO session_event_stream_changes (

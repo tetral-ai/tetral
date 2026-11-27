@@ -238,8 +238,6 @@ func TestPostgreSQLMCPConnectorExecutionLostACKAndLeaseTakeover(t *testing.T) {
 		t.Fatalf("MCP Connector composition = %+v; want takeover, exact-claim cleanup/reacquisition, replay and OAuth refresh", result)
 	}
 
-	// The Runtime settles what the Connector answered; the first commit's
-	// acknowledgement is lost and the retry finds the committed result.
 	runtimeContext := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer mcp-production-runtime-token")
 	settle := func(settlement *bridgev1.RuntimeToolSettlement) (*bridgev1.SettleToolResultResponse, error) {
 		return bridgeClient.SettleToolResult(runtimeContext, &bridgev1.SettleToolResultRequest{Scope: scope, Settlement: settlement})
@@ -354,8 +352,6 @@ func TestPostgreSQLMCPConnectorExecutionLostACKAndLeaseTakeover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cold-load fully settled MCP production context: %v", err)
 	}
-	// The Runtime's tests restore this envelope to the next provider request
-	// and the Gateway's tests pair its five calls on every model path.
 	pinBridgeContext(t, "mcp-five-tools-settled", finalLoaded)
 	var durablePublicSurfaces string
 	if err := admin.QueryRowContext(context.Background(), `
@@ -483,7 +479,6 @@ func (s *mcpConnectorProductionBridgeServer) snapshot() (claims []string, commit
 	return append([]string(nil), s.claims...), append([]string(nil), s.commits...), append([]string(nil), s.relinquishes...), s.droppedACK, s.relinquishACKDropped, s.settlementACKDropped
 }
 
-// mcpConnectorResponseSummary is the RunMcpTool answer the fixture prints.
 type mcpConnectorResponseSummary struct {
 	Status      int32  `json:"status"`
 	ResultText  string `json:"resultText"`

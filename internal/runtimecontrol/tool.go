@@ -72,7 +72,6 @@ func ToolUseEventType(mcpServerName string) string {
 	return "agent.tool_use"
 }
 
-// StableRuntimeID derives deterministic identities for durable replay keys.
 func StableRuntimeID(parts ...string) string {
 	hasher := sha256.New()
 	var length [4]byte
@@ -188,8 +187,6 @@ func runtimeToolProjectionFromSettlement(tool DurableToolExecution, settlement *
 	return RuntimeToolProjectionFromDurableTool(tool, result), nil
 }
 
-// Runtime owns failure projection; Bridge accepts and stores only the strict
-// durable Tool error contract used by Tool settlement and repair declarations.
 func DecodeRuntimeToolErrorJSON(raw string) (map[string]any, error) {
 	declared, err := DecodeRuntimeDeclarationObject(raw)
 	if err != nil || validateRuntimeToolError(declared) != nil {

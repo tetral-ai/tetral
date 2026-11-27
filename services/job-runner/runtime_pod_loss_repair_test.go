@@ -99,7 +99,6 @@ func TestPostgreSQLRuntimePodLossSweepPreservesActiveToolOwnerAndIsIdempotent(t 
 			summaries = append(summaries, record)
 		}
 	}
-	// The second run finds no binding at all and stays quiet.
 	if len(summaries) != 1 || summaries[0]["level"] != "INFO" || summaries[0]["outcome"] != "completed" || summaries[0]["candidate.count"] != float64(1) || summaries[0]["repaired.count"] != float64(1) {
 		t.Fatalf("idempotent pod-loss summaries = %#v; want one repair then no work", summaries)
 	}
@@ -150,9 +149,6 @@ func TestPostgreSQLRuntimePodLossPreservesRequestForExactInterruptOwner(t *testi
 	}
 }
 
-// The census owns no loss decision by itself: a cached non-reusable state only
-// selects a candidate, and repair requires fresh loss evidence from the confirming
-// GET or an expired heartbeat under the same process classifier as delivery.
 func TestPostgreSQLRuntimePodLossSweepRequiresFreshLossEvidence(t *testing.T) {
 	type getFact string
 	const (
@@ -397,11 +393,6 @@ func TestPostgreSQLRuntimePodLossSweepRequiresMatchingRuntimeStatusBinding(t *te
 	}
 }
 
-// Trace: one large Workspace's first raw page nominates 12 lost bindings. A
-// watcher that is not ready leaves the cycle's cursor where it was. A run then
-// performs 8 mutations and keeps the other 4; the next run drains them before
-// reading on, crosses an all-inactive page and ends the cycle. A binding
-// replaced after nomination is stale at its locked recheck and is not mutated.
 func TestPostgreSQLRuntimePodLossRepairRunsBoundedPagesAcrossRuns(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	active := map[int]bool{260: true, 261: true}
@@ -422,7 +413,6 @@ func TestPostgreSQLRuntimePodLossRepairRunsBoundedPagesAcrossRuns(t *testing.T) 
 	var logs bytes.Buffer
 	store := runtimePodLossSweepStore(t, runtime, &logs, func() enginekubernetes.BindingVisibilitySnapshot {
 		if ready {
-			// The page query already ran: the nominated identity is frozen.
 			rebindOnce.Do(func() {
 				for _, statement := range []string{
 					`UPDATE session_runtime_bindings SET binding_generation=binding_generation+1000 WHERE workspace_id='default' AND session_id=$1`,
@@ -759,7 +749,6 @@ func TestPostgreSQLRuntimePodLossSweepIsolatesEarlyPageFailureWithListenerConnec
 		repaired += summary.Repaired
 		failed += summary.Failed
 	}
-	// A later cycle legitimately retries the broken candidate.
 	if repaired != candidateCount-1 || failed < 1 {
 		t.Fatalf("isolated candidate runs repaired=%d failed=%d; want %d later repairs despite the early failure", repaired, failed, candidateCount-1)
 	}
@@ -864,9 +853,6 @@ func decodeRuntimePodLossLogRecords(t *testing.T, logs *bytes.Buffer) []map[stri
 	return records
 }
 
-// Cached deletion/IP/UID states do not prove loss. These historical closeout
-// fixtures now supply explicit fresh NotFound evidence while preserving their
-// custody, projection, pagination, race and idempotency assertions.
 func fixtureAbsentRuntimePod(_ context.Context, _, name string) (*enginekubernetes.PodObservation, error) {
 	return &enginekubernetes.PodObservation{Absent: true}, nil
 }
@@ -883,15 +869,11 @@ func registerPlacementCandidateForTest(t *testing.T, admin *sql.DB, candidate en
 	}
 }
 
-// runRuntimePodLossRepair performs one production repair run from a new
-// discovery cycle and reports its repairs; any failed candidate or page is an
-// error.
 func runRuntimePodLossRepair(ctx context.Context, store *PostgreSQLRuntimeDeliveryStore) (int, error) {
 	run := NewRuntimePodLossRepair(store, nil, store.Logger).RepairRun(ctx)
 	return run.Repaired, run.Err()
 }
 
-// repairRunRecorder forwards the repaired count of each completed repair run.
 type repairRunRecorder struct{ repaired chan<- int64 }
 
 func (repairRunRecorder) Enabled(context.Context, slog.Level) bool { return true }
@@ -918,8 +900,6 @@ type repairOwnerTimer struct {
 
 func TestRuntimePodLossRepairRunsAtStartupOnPodDeletionAndAtItsDeadline(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	// An idle retained binding gives every run one raw page, so each run is
-	// reported; it is never nominated.
 	seedRuntimePodLossSweepSession(t, admin, 0, "idle")
 	store := runtimePodLossSweepStore(t, runtime, nil, func() enginekubernetes.BindingVisibilitySnapshot {
 		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
@@ -928,13 +908,11 @@ func TestRuntimePodLossRepairRunsAtStartupOnPodDeletionAndAtItsDeadline(t *testi
 	signal := NewRuntimePodLossRepairSignal()
 	owner := NewRuntimePodLossRepair(store, signal, slog.New(repairRunRecorder{repaired: repaired}))
 	timers := make(chan repairOwnerTimer, 8)
-	// Unbuffered timer channels: a fire completes only while Run waits on it.
 	owner.after = func(duration time.Duration) <-chan time.Time {
 		timer := repairOwnerTimer{duration: duration, fire: make(chan time.Time)}
 		timers <- timer
 		return timer.fire
 	}
-	// The production Pod watcher cache is the Pod-deletion signal source.
 	pods := enginekubernetes.NewWatcherCache("tetral-agent-runtime", enginekubernetes.WithPodDeleted(signal.Mark))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -981,14 +959,9 @@ func TestRuntimePodLossRepairRunsAtStartupOnPodDeletionAndAtItsDeadline(t *testi
 		}
 	}
 
-	// Startup runs once without waiting for any timer or signal.
 	spacing, _ := nextRun("startup")
 	runRepaired("startup", 0)
 
-	// A Pod deletion before the 1 s spacing elapses is held: Run must still be
-	// waiting on the spacing timer, not starting a run. Once the spacing
-	// elapses, the deletion starts the next run before the periodic deadline,
-	// and that run repairs a binding lost since startup.
 	seedRuntimePodLossSweepSession(t, admin, 1, "running")
 	pods.DeletePod("runtime-pod-sweep-001")
 	select {
@@ -1001,7 +974,6 @@ func TestRuntimePodLossRepairRunsAtStartupOnPodDeletionAndAtItsDeadline(t *testi
 	spacing, deadline := nextRun("pod deletion")
 	runRepaired("pod deletion", 1)
 
-	// With no further signal, the periodic deadline starts the next run.
 	seedRuntimePodLossSweepSession(t, admin, 2, "running")
 	fire(spacing, "spacing")
 	fire(deadline, "deadline")

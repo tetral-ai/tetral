@@ -20,8 +20,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// declareToolForRelationTest commits one Tool declaration in the fixture's
-// open request through the production WriteEvent path.
 func declareToolForRelationTest(t *testing.T, f contentDeclarationFixture, scope *bridgev1.RuntimeScope, writeID string, modelRequestID string, declaration *bridgev1.RuntimeToolDeclaration) string {
 	t.Helper()
 	response, err := f.store.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{
@@ -56,10 +54,6 @@ func relationRuntimeWriteID(t *testing.T, f contentDeclarationFixture, eventID s
 	return writeID.String
 }
 
-// Every Bridge Tool event writer derives its relation columns, payload and
-// projection from one in-memory fact, under the real Bridge role. The
-// declaration writer inserts the complete projection once: a test trigger on
-// the marked Tool Use rows rejects any later rewrite of the row.
 func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 	t.Run("declaration settlement and repair", func(t *testing.T) {
 		f := newContentDeclarationFixture(t)
@@ -179,14 +173,6 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 	})
 }
 
-// A Tool Use whose input or MCP server name PostgreSQL JSONB cannot store is
-// rejected with InvalidArgument and writes nothing: escaped U+0000, an
-// execution-input-only unpaired surrogate and a number below PostgreSQL's
-// numeric range reach the storability CHECK; an unpaired surrogate in the
-// provider input is already rejected by declaration validation.
-// Message content does not affect declaration: assistant text and a Tool
-// Result carrying escaped U+0000 commit, and a later Tool Use in the same
-// Thread still commits because no declaration reads message history.
 func TestPostgreSQLWriteEventToolUseStorabilityAndMessageIndependence(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	f.start(t)
@@ -243,10 +229,6 @@ func TestPostgreSQLWriteEventToolUseStorabilityAndMessageIndependence(t *testing
 	sessionfixture.BridgeRequireToolSettlementOutcomeForTest(t, settled, "committed")
 }
 
-// Call-ID identity is the Thread's unique index: reuse after settlement and
-// compaction is AlreadyExists without any effect, another Thread may declare
-// the same ID, an exact replay returns the original identity, and a changed
-// raw spelling under the same operation is the existing replay conflict.
 func TestPostgreSQLToolCallIdentityIsThreadScopedAcrossCompaction(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	f.start(t)
@@ -315,9 +297,6 @@ func TestPostgreSQLToolCallIdentityIsThreadScopedAcrossCompaction(t *testing.T) 
 	}
 }
 
-// The relation columns are checked by scalar constraints the workload cannot
-// bypass: one result per Tool Use, a same-Thread Tool Use target, and the
-// presence table. The synthetic repair is the only result with a call ID.
 func TestPostgreSQLToolRelationConstraintsRejectMalformedRows(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	f.start(t)
@@ -372,11 +351,6 @@ func TestPostgreSQLToolRelationConstraintsRejectMalformedRows(t *testing.T) {
 
 }
 
-// A unique violation raised by a Tool event INSERT maps by constraint name.
-// The result index cannot be reached after a held Session fence, so a forced
-// violation is an internal invariant error, attempted once, that rolls back
-// every fact of the settlement. A repair reusing a declared call ID is the
-// existing AlreadyExists.
 func TestPostgreSQLToolRelationUniqueViolationsMapByConstraint(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	f.start(t)
@@ -413,11 +387,6 @@ func TestPostgreSQLToolRelationUniqueViolationsMapByConstraint(t *testing.T) {
 
 }
 
-// A compaction checkpoint admits only text parts: empty text and text at the
-// existing byte bound are accepted; reasoning, Tool parts, nil parts, absent
-// or nil text and text over the bound are InvalidArgument before anything
-// commits, leaving the previous checkpoint, the inherited prefix and the
-// receipts intact.
 func TestPostgreSQLCompactionAdmitsOnlyTextParts(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	const childID = "thr_compaction_text_child"
@@ -444,8 +413,6 @@ func TestPostgreSQLCompactionAdmitsOnlyTextParts(t *testing.T) {
 			CompactionEventPayloadJson: `{"type":"agent.thread_context_compacted"}`, PrefixConsumption: consume,
 		})
 	}
-	// checkpointState names every checkpoint of the Session and the prefix's
-	// consuming checkpoint.
 	checkpointState := func(t *testing.T) string {
 		t.Helper()
 		var state string
@@ -513,8 +480,6 @@ func TestPostgreSQLCompactionAdmitsOnlyTextParts(t *testing.T) {
 	}
 }
 
-// toolResultCustody reads, for one Tool Use, its referencing results and the
-// stored result parts of its call.
 func toolResultCustody(t *testing.T, f contentDeclarationFixture, toolUseEventID, modelToolCallID string) (results int, resultParts int, resultEventID string) {
 	t.Helper()
 	var result sql.NullString
@@ -529,12 +494,6 @@ func toolResultCustody(t *testing.T, f contentDeclarationFixture, toolUseEventID
 	return results, resultParts, result.String
 }
 
-// Terminal writers for one Tool Use serialize on the Session fence. Whichever
-// commits first writes the one referenced result and the one result part; a
-// later settlement is stale unless it replays its own receipt, and a later
-// interrupt finds nothing unfinished. A failure after the result part and
-// event are written but before the settlement receipt rolls every new fact
-// back.
 func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing.T) {
 	setup := func(t *testing.T, callID string) (contentDeclarationFixture, string, func() *bridgev1.SettleToolResultResponse, func() *bridgev1.WriteRequestEndCommitted) {
 		t.Helper()
@@ -552,8 +511,6 @@ func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing
 			}
 			return response
 		}
-		// interrupt admits the interrupt input only now, so the settlement it
-		// races is not already fenced by an accepted interrupt barrier.
 		interrupt := func() *bridgev1.WriteRequestEndCommitted {
 			t.Helper()
 			sequence := sessionfixture.NextBridgeAPIEventSequenceForTest(t, f.admin, f.scope.SessionId, f.scope.SessionThreadId)
@@ -642,8 +599,6 @@ func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing
 	})
 }
 
-// answerToolUseForRelationTest records a result for the Tool Use without
-// touching its route, so only the result relation makes it non-executable.
 func answerToolUseForRelationTest(t *testing.T, admin *sql.DB, scope *bridgev1.RuntimeScope, toolUseEventID string) {
 	t.Helper()
 	seedBridgeAPIEvent(t, admin, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), "evt_answer_"+toolUseEventID,
@@ -664,10 +619,6 @@ func answerToolUseForRelationTest(t *testing.T, admin *sql.DB, scope *bridgev1.R
 	}
 }
 
-// CommitTaskNotificationResult reaches the child-control fence through
-// ThreadOrAncestorClosingTx. A committed close control fences its child until
-// the source Tool Use has a result; a source that does not exist is not
-// terminal and is not an error.
 func TestPostgreSQLTaskNotificationCloseFenceFollowsSourceToolResult(t *testing.T) {
 	for _, source := range []string{"answered", "unanswered", "missing"} {
 		t.Run(source, func(t *testing.T) {
@@ -704,8 +655,6 @@ func TestPostgreSQLTaskNotificationCloseFenceFollowsSourceToolResult(t *testing.
 				t.Fatal(readErr)
 			}
 			if source == "answered" {
-				// Unfenced, the parked notification reaches its ordinary
-				// deliverability rule instead of parking again.
 				if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "not deliverable") || response != nil {
 					t.Fatalf("answered source = %#v/%v Inbox %s; want unfenced deliverability rejection", response, err, inboxStatus)
 				}
@@ -718,12 +667,6 @@ func TestPostgreSQLTaskNotificationCloseFenceFollowsSourceToolResult(t *testing.
 	}
 }
 
-// The parent's child-control and agent-mail paths treat their source Tool Use
-// as terminal only when a result references it through the relation column.
-// Under the real Bridge role, a result for another Tool Use in the same Thread
-// leaves an admitted close pending for AwaitChildInterrupt and
-// CloseChildControl and lets agent-mail declaration proceed; once each source
-// has its own result, all three are rejected as terminal and change nothing.
 func TestPostgreSQLChildControlAndAgentMailSourcesFollowToolResult(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	scope := f.scope
@@ -765,7 +708,6 @@ func TestPostgreSQLChildControlAndAgentMailSourcesFollowToolResult(t *testing.T)
 	closeChild := func() (*bridgev1.CloseChildControlResponse, error) {
 		return f.store.CloseChildControl(f.ctx, &bridgev1.CloseChildControlRequest{Scope: scope, ControlOperationId: operationID})
 	}
-	// Mail declaration runs in a Bridge transaction that is always rolled back.
 	rollback := errors.New("roll back the agent-mail declaration")
 	declareMail := func() (runtimecontrol.StoredAgentMailEnvelope, error) {
 		var envelope runtimecontrol.StoredAgentMailEnvelope

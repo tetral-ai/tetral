@@ -36,14 +36,6 @@ import (
 	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 )
 
-// Tests of POST /v1/client/tool-status: reports from a test CLI over real
-// HTTP to two computer-hub servers, settlement in PostgreSQL and the wake-up
-// of Bridge's AwaitToolCall.
-
-// A report sent again with its message_id after a lost ACK gets the
-// identical ACK and changes nothing more: one stored report, one settlement
-// and one result notice. A protocol error sent again gets its first ACK, and
-// one with no readable correlation is still recorded.
 func TestAReportSentAgainGetsItsFirstAcknowledgement(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -84,9 +76,6 @@ func TestAReportSentAgainGetsItsFirstAcknowledgement(t *testing.T) {
 	}
 }
 
-// A message_id is one message: a report's identity reused by a protocol
-// error, a protocol error's reused by a report, and a report's reused with
-// other content each get 409 message_conflict and change nothing.
 func TestReportsAndProtocolErrorsNeverShareAnIdentity(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -117,14 +106,6 @@ func TestReportsAndProtocolErrorsNeverShareAnIdentity(t *testing.T) {
 	}
 }
 
-// A running report settles the call with its result, the drive downloads it
-// lists included, and starts its background task; the
-// terminal report, posted to the other hub server, ends the task and writes
-// one task notification for the calling thread and its job in the same
-// transaction, which also marks the tool.execute reported so it is not sent
-// again. A running report after that is stored and acknowledged and
-// changes nothing. A terminal report with no running report before it
-// settles its call and writes no background task and no task notification.
 func TestATerminalReportAfterRunningEndsTheBackgroundTaskOnce(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -207,16 +188,6 @@ func TestATerminalReportAfterRunningEndsTheBackgroundTaskOnce(t *testing.T) {
 	}
 }
 
-// A background command of a child thread that was closed, and whose Session
-// then released its Runtime binding, still ends: its terminal report, or the
-// end of its connection, parks one task notification that names no binding
-// and has no job, and ending it again adds nothing. Resuming the child from
-// the Session's next Runtime queues the notification with its one job, and
-// Job Runner delivers a terminal report's result to that Runtime, which
-// accepts it and commits it through Bridge as one notification. A child
-// closed under its still-held binding parks the notification under that
-// binding, and an open thread of a Session without a binding queues it with
-// its job.
 func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 	type run struct {
 		f    *machineTools
@@ -241,9 +212,6 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 		}
 		sessionfixture.BridgeRequireToolSettlementOutcomeForTest(t, settled, "committed")
 	}
-	// closeChild closes c, a child of s's thread, as close_agent does: Bridge
-	// admits the close, Job Runner prepares its interrupt, the Runtime
-	// commits it on c, and Bridge commits the close.
 	closeChild := func(t *testing.T, s, c *toolSession) {
 		t.Helper()
 		f := s.f
@@ -284,10 +252,6 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 			t.Fatalf("child is %v; want closed_for_runtime", status)
 		}
 	}
-	// start runs a background command on a child of a new Session, closes the
-	// child when closeChild is set, and releases the Session's binding, as a
-	// draining Runtime does, when release is set. Its end sends the command's
-	// terminal report when byReport is set and otherwise ends its connection.
 	start := func(t *testing.T, close, release, byReport bool) run {
 		t.Helper()
 		f := newMachineTools(t)
@@ -327,8 +291,6 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 		}
 		return run{f: f, s: s, c: c, task: task, end: end}
 	}
-	// requireNotification checks the task's one notification: its thread,
-	// status, custody and number of jobs.
 	requireNotification := func(t *testing.T, r run, thread, status string, binding any, jobs int) {
 		t.Helper()
 		input := queue.FormatTaskNotificationRuntimeInputID(r.task)
@@ -450,9 +412,6 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 	})
 }
 
-// A control reply and the execution's terminal report are acknowledged by
-// their own message_id in either order; the reply settles its write_stdin and
-// the terminal report its task.
 func TestControlRepliesAndExecutionReportsAreAcknowledgedApart(t *testing.T) {
 	for _, replyFirst := range []bool{true, false} {
 		t.Run(map[bool]string{true: "reply first", false: "terminal first"}[replyFirst], func(t *testing.T) {
@@ -489,14 +448,6 @@ func TestControlRepliesAndExecutionReportsAreAcknowledgedApart(t *testing.T) {
 	}
 }
 
-// The complete limit is the call's: a view_image image of exactly
-// 10,485,760 decoded bytes is accepted and its row holds the image's
-// reference alone; one byte more, a false size_bytes, content of another
-// type and a report of more than 524,288 JSON values get 400
-// invalid_message, the last before its image is uploaded and with no member
-// of it in the answer; an exec_command report over 327,680 bytes, also one
-// whose result holds an image, gets 413 request_too_large. No refused report
-// is acknowledged, stored or settles its call.
 func TestReportSizesFollowTheCallsTool(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -521,8 +472,6 @@ func TestReportSizesFollowTheCallsTool(t *testing.T) {
 	for _, refused := range []string{image(protocol.ViewImageDecodedBytes+1, protocol.ViewImageDecodedBytes+1, "image/png"), image(1024, 1023, "image/png")} {
 		outside.refused(execution(stream.connectionID, "report_image", instruction, "terminal", 1, refused), http.StatusBadRequest, protocol.ErrorInvalidMessage)
 	}
-	// Only Engine, which reads the bytes, finds that they are not the
-	// declared type.
 	stream.refused(execution(stream.connectionID, "report_image", instruction, "terminal", 1, image(1024, 1024, "image/jpeg")), http.StatusBadRequest, protocol.ErrorInvalidMessage)
 	dense := execution(stream.connectionID, "report_image", instruction, "terminal", 1, image(1024, 1024, "image/png"))
 	dense = append(dense[:len(dense)-1], `,"sentinel_member":[`+strings.Repeat("0,", protocol.MaxReportJSONValues)+`0]}`...)
@@ -561,9 +510,6 @@ func TestReportSizesFollowTheCallsTool(t *testing.T) {
 	stream.refused(withImage, http.StatusRequestEntityTooLarge, protocol.ErrorRequestTooLarge)
 }
 
-// A large report upload that keeps progressing is accepted after more than
-// 10 seconds, one that stalls is cut after 10 seconds without progress, and
-// heartbeats on the same connection are answered at once meanwhile.
 func TestSlowReportUploadsAreBoundByProgress(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -581,11 +527,10 @@ func TestSlowReportUploadsAreBoundByProgress(t *testing.T) {
 				fmt.Sprint(len(data))+`,"data_base64":"`+base64.StdEncoding.EncodeToString(data)+`"},"metrics":{"wall_time_ms":5,"queued_ms":0,"drive_wait_ms":0,"run_ms":5,"sync_ms":0}}`)
 		reader, writer := io.Pipe()
 		go func() {
-			// About 1.2 MB a second: the 14 MB body takes about 12 seconds.
 			const piece = 120_000
 			for sent := 0; sent < len(body); sent += piece {
 				if stall && sent >= len(body)/2 {
-					return // nothing more is ever written
+					return
 				}
 				if _, err := writer.Write(body[sent:min(sent+piece, len(body))]); err != nil {
 					return
@@ -636,11 +581,6 @@ func TestSlowReportUploadsAreBoundByProgress(t *testing.T) {
 	}
 }
 
-// Reports that answer no instruction issued on their connection change
-// nothing: an unissued request_message_id and another binding's get 409
-// unknown_instruction, a report on a connection that is no longer live 409
-// stale_connection, and its call keeps the settlement its connection's end
-// gave it.
 func TestReportsForOtherInstructionsChangeNothing(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -658,7 +598,6 @@ func TestReportsForOtherInstructionsChangeNothing(t *testing.T) {
 	otherBinding.Envelope.Payload = payload
 	stream.refused(execution(stream.connectionID, "report_binding", otherBinding, "terminal", 1, terminal), http.StatusConflict, protocol.ErrorUnknownInstruction)
 
-	// The lease runs out and the CLI starts a new connection.
 	old := stream.connectionID
 	f.exec(`UPDATE instance_connections SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`, old)
 	stream.close()
@@ -670,14 +609,6 @@ func TestReportsForOtherInstructionsChangeNothing(t *testing.T) {
 	s.requireUnknownOutcome(use, runtimecontrol.MessageComputerOfflineResultUnknown)
 }
 
-// A rejection settles its own call once, as rejected with its code and
-// message, and leaves the connection and other tasks alone: a
-// resource_exhausted rejection of a new call while another task runs settles
-// the new call, each report of it is logged as tool.report_rejected, and the running task's
-// terminal report still ends it; a heartbeat afterwards is accepted.
-//
-// The rejection's message is the CLI's text: with every record written at
-// DEBUG, the hub's and the process's, none holds the message's marker.
 func TestRejectionsSettleTheirCallOnceAndKeepTheConnection(t *testing.T) {
 	const marker = "MARKER_REPORT"
 	process := &lockedBuffer{}
@@ -714,8 +645,6 @@ func TestRejectionsSettleTheirCallOnceAndKeepTheConnection(t *testing.T) {
 		RequestMessageID: instance.HeartbeatMessageID(stream.connectionID, 1), HeartbeatSeq: 1}); err != nil || response.Status != http.StatusOK {
 		t.Fatalf("heartbeat after the rejection = %d %s, %v; want the connection live", response.Status, response.Body, err)
 	}
-	// Each of the two rejection reports is logged. Its only text is the
-	// CLI's, so the record has no cause.
 	warned := diagnosticRecords(t, &f.hubLogs, "tool.report_rejected")
 	addr := addressOf(refused)
 	if len(warned) != 2 {
@@ -732,9 +661,6 @@ func TestRejectionsSettleTheirCallOnceAndKeepTheConnection(t *testing.T) {
 	}
 }
 
-// An interrupt after the hub stored a call's running report, which the
-// Runtime has not committed, sends one tool.cancel for its task and gives the
-// call tool_outcome_unknown.
 func TestAnInterruptAfterARunningReportCancelsItsTask(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -751,12 +677,6 @@ func TestAnInterruptAfterARunningReportCancelsItsTask(t *testing.T) {
 		"Tool execution may have completed, but its result did not commit before interruption: the call may have run; check effects before retrying.")
 }
 
-// On one connection, three sandbox_unavailable rejections of one Session and
-// one of a second Session settle each call rejected and write one
-// computer_sandbox_error in each Session;
-// binding_unavailable writes none. Neither code is logged as
-// tool.report_rejected. A rejection on the instance's next connection writes
-// the Session's second error.
 func TestSandboxUnavailableWritesOneComputerErrorPerSessionAndConnection(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -804,7 +724,6 @@ func TestSandboxUnavailableWritesOneComputerErrorPerSessionAndConnection(t *test
 	stream.expire()
 	next := stream.reopen()
 	next.ready(nil)
-	// The ready prepares both Sessions' computers again.
 	next.prepare("")
 	next.prepare("")
 	s.admitted(computerID, "make test again")
@@ -815,9 +734,6 @@ func TestSandboxUnavailableWritesOneComputerErrorPerSessionAndConnection(t *test
 	}
 }
 
-// Each entry a report lists as unmounted writes one drive_mount_error for the
-// report's computer, two different errors of one drive included; the report
-// sent again writes none.
 func TestUnmountedDrivesWriteOneMountErrorEach(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -850,25 +766,15 @@ func TestUnmountedDrivesWriteOneMountErrorEach(t *testing.T) {
 	}
 }
 
-// AwaitToolCall has no deadline of its own and runs on any Bridge pod: a
-// waiter on a pod other than the admitting one returns at its call's notice;
-// after the LISTEN connections are killed, every waiter reads its call again,
-// so one settled while no notice could reach it returns and a pending one
-// keeps waiting; a waiter with no notice still waits after 60 seconds and
-// returns at the next notice. An await of a call already settled returns its
-// settlement at once, and one of a call the interrupt closeout consumed
-// answers FailedPrecondition at once.
 func TestAwaitToolCallEndsOnItsNoticeOnAnyBridgePod(t *testing.T) {
 	f := newMachineTools(t)
-	other := f.bridgePod("pod_machine_tools") // a second Bridge API server with its own result listener
+	other := f.bridgePod("pod_machine_tools")
 	s := f.session()
 	computerID, stream := s.preparedUserComputer("laptop")
 	type awaited struct {
 		response *bridgev1.AwaitToolCallResponse
 		err      error
 	}
-	// await waits on the other Bridge pod, or on the admitting one through
-	// the Runtime client when admitting is set.
 	await := func(use string, admitting bool) <-chan awaited {
 		done := make(chan awaited, 1)
 		go func() {
@@ -911,7 +817,6 @@ func TestAwaitToolCallEndsOnItsNoticeOnAnyBridgePod(t *testing.T) {
 		stream.acked(body, "report_"+task)
 	}
 
-	// The test CLI sends no heartbeat; the lease outlasts the long wait.
 	f.exec(`UPDATE instance_connections SET lease_expires_at=clock_timestamp()+interval '5 minutes' WHERE id=$1`, stream.connectionID)
 	longUse, longTask := s.admitted(computerID, "sleep 600")
 	longInstruction, _ := stream.execute()
@@ -944,7 +849,6 @@ func TestAwaitToolCallEndsOnItsNoticeOnAnyBridgePod(t *testing.T) {
 	report(longInstruction, longTask)
 	settled(longWait, longUse)
 
-	// No notice comes for a call that settled before its await.
 	settled(await(use, false), use)
 	s.interrupt()
 	if state, _ := s.settlement(use); state != "consumed" {
@@ -960,12 +864,6 @@ func TestAwaitToolCallEndsOnItsNoticeOnAnyBridgePod(t *testing.T) {
 	}
 }
 
-// A terminal report's metrics become, in the trace of the call's admission,
-// the CLI's span execute_tool exec_command, which ends when the report was
-// received and lasts wall_time_ms, with queued, drive_wait, run and sync laid
-// end to end from its start, and the settlement's span tool.settle; the
-// report reaches a hub server other than the one that sent the instruction.
-// A refused admission's span carries the refusal's gRPC status as its code.
 func TestToolReportSpansFollowTheReportedMetrics(t *testing.T) {
 	spans := tracetest.NewInMemoryExporter()
 	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "integration", SyncExporter: spans, SampleRatio: 1})))
@@ -1041,18 +939,11 @@ func TestToolReportSpansFollowTheReportedMetrics(t *testing.T) {
 	}
 }
 
-// Reports of the tool execution scenarios are stored once by their identity
-// and settle each call once: one result notice per call, one stored report
-// per message_id.
 func TestScenarioReportsStoreOnceAndSettleOnce(t *testing.T) {
 	type scenario struct {
 		name string
-		// run posts the scenario's reports and returns the notices of the calls
-		// they settle.
-		run func(t *testing.T, s *toolSession, computerID string, stream *cliStream) []resultnotify.ExecutionResultHint
+		run  func(t *testing.T, s *toolSession, computerID string, stream *cliStream) []resultnotify.ExecutionResultHint
 	}
-	// terminal sends instruction's terminal report after the earlier reports
-	// of its task.
 	terminal := func(stream *cliStream, messageID string, instruction enginetest.Event, earlier ...[]byte) {
 		a := addressOf(instruction)
 		body := execution(stream.connectionID, messageID, instruction, "terminal", len(earlier)+1, execEnvelope("success", a.taskID, "ok"))
@@ -1153,7 +1044,7 @@ func TestScenarioReportsStoreOnceAndSettleOnce(t *testing.T) {
 			if _, err := s.f.runtime.CancelToolCall(s.f.ctx, &bridgev1.CancelToolCallRequest{Scope: s.scope, ToolUseEventId: use}); err != nil {
 				t.Fatal(err)
 			}
-			stream.next() // tool.cancel
+			stream.next()
 			terminal(stream, "report_terminal", execute)
 			return s.hints(use)
 		}},

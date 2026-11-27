@@ -11,15 +11,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 )
 
-// RefreshSessionStatusTx owns a Session's transitions between running and idle
-// and their session.status_running/session.status_idle events.
-// EnsureIdleCleanupScheduledTx also writes the first idle event when terminal
-// input settlement starts no run. Every transaction that changes a thread's
-// status calls it after that change, holding the Session's runtime mutation
-// lock (LockRuntimeMutationSessionTx). The Session runs while at least one
-// thread, of any role, is running or rescheduling; it writes the event and
-// the row only when that fact differs from the stored status. A terminated
-// Session is left alone.
 func RefreshSessionStatusTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {
 	var stored, sessionStatus string
 	if err := tx.QueryRow(ctx, `SELECT srs.status,s.status FROM session_runtime_status srs
@@ -59,8 +50,6 @@ func RefreshSessionStatusTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, 
 	return nil
 }
 
-// insertSessionIdleEventTx shares the aggregate idle payload between a
-// running-to-idle transition and terminal settlement before the first run.
 func insertSessionIdleEventTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) (string, error) {
 	stopReason, err := sessionIdleStopReasonTx(ctx, tx, workspaceID, sessionID)
 	if err != nil {
@@ -107,8 +96,6 @@ func sessionIdleStopReasonTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 	return StopReasonJSON(StopReasonRequiresAction, waiting)
 }
 
-// insertSessionStatusEventTx writes a Session event, which belongs to no
-// thread, on the primary stream.
 func insertSessionStatusEventTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, eventType, payloadJSON string, now time.Time) (string, error) {
 	var sequence int64
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(sequence),0)+1 FROM session_events

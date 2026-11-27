@@ -36,10 +36,8 @@ func TestPodLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
 			if _, err := admin.ExecContext(ctx, `UPDATE session_runtime_status SET binding_id=$2, binding_generation=1 WHERE workspace_id='default' AND session_id=$1`, sessionID, bindingID); err != nil {
 				t.Fatal(err)
 			}
-			// The main thread's own turn: running, then idle with end_turn.
 			seedBridgeAPIEvent(t, admin, "default", sessionID, mainID, "evt_main_running", 1, "session.status_running", `{"type":"session.status_running"}`)
 			seedBridgeAPIEvent(t, admin, "default", sessionID, mainID, "evt_main_idle", 2, "session.status_idle", `{"type":"session.status_idle","stop_reason":{"type":"end_turn"}}`)
-			// The child runs, mid model request.
 			if _, err := admin.ExecContext(ctx, `UPDATE session_threads SET status='running' WHERE workspace_id='default' AND session_id=$1 AND id=$2`, sessionID, childID); err != nil {
 				t.Fatal(err)
 			}

@@ -49,62 +49,41 @@ import (
 	computerhub "github.com/tetral-ai/tetral/services/computer-hub"
 )
 
-// machineTools is one Engine for machine-bound tool calls on one test
-// database: Bridge's gRPC API with its result listener, two computer-hub
-// servers with client and instance routes sharing one blob store, and a
-// Runtime client in one Runtime pod's place. Each service uses its own
-// workload role; admin seeds what the public API would have created and
-// reads rows for assertions.
 type machineTools struct {
-	t        testing.TB
-	ctx      context.Context
-	admin    *sql.DB
-	owner    *dbconnect.Client
-	bridgeDB *dbconnect.Client
-	blobs    *blob.FakeBlobStore
-	// droppedBlobs are the keys largeBlobSink did not keep.
-	droppedBlobs sync.Map
-	ws           workspace.ID
-	signer       *auth.InternalPrincipalSigner
-	principal    auth.Principal
-	hubs         []string
-	// hubProcesses are the hub servers started as the built command, when
-	// withHubProcesses asked for them, in the order of hubs.
-	hubProcesses []*commandProcess
-	hubBinary    string
-	runtime      *enginetest.Runtime
-	sessions     atomic.Int64
-	workloads    *storagetest.WorkloadDB
-	api          http.Handler
-	// http sends the Controller's requests, held to Engine's OpenAPI file.
-	http *http.Client
-	// hubSQL observes every statement of the hub servers, which share
-	// hubPool, and bridgeSQL every statement of Bridge; uploadBudget is the
-	// per-minute drive upload budget of the hubs and the API and budgetClock
-	// its clock, the database's when nil.
-	hubSQL       *statementTracer
-	bridgeSQL    *statementTracer
-	hubPool      *sql.DB
-	uploadBudget int64
-	budgetClock  func() time.Time
-	timeout      time.Duration
-	// minCLIVersion is the hubs' minimum supported CLI version; streamClock
-	// is their stream clock, the system clock when nil.
+	t             testing.TB
+	ctx           context.Context
+	admin         *sql.DB
+	owner         *dbconnect.Client
+	bridgeDB      *dbconnect.Client
+	blobs         *blob.FakeBlobStore
+	droppedBlobs  sync.Map
+	ws            workspace.ID
+	signer        *auth.InternalPrincipalSigner
+	principal     auth.Principal
+	hubs          []string
+	hubProcesses  []*commandProcess
+	hubBinary     string
+	runtime       *enginetest.Runtime
+	sessions      atomic.Int64
+	workloads     *storagetest.WorkloadDB
+	api           http.Handler
+	http          *http.Client
+	hubSQL        *statementTracer
+	bridgeSQL     *statementTracer
+	hubPool       *sql.DB
+	uploadBudget  int64
+	budgetClock   func() time.Time
+	timeout       time.Duration
 	minCLIVersion string
 	streamClock   computerhub.StreamClock
-	// hubLogs holds the JSON records of the hub servers.
-	hubLogs lockedBuffer
-	// hubDeadlines, when set, records every read or write deadline a hub
-	// handler gives its connection.
-	hubDeadlines *recordedDeadlines
+	hubLogs       lockedBuffer
+	hubDeadlines  *recordedDeadlines
 }
 
-// withRecordedDeadlines records in log every deadline the hubs' handlers set.
 func withRecordedDeadlines(log *recordedDeadlines) machineToolsOption {
 	return func(f *machineTools) { f.hubDeadlines = log }
 }
 
-// recordedDeadlines are the read and write deadlines handlers set, by path.
 type recordedDeadlines struct {
 	mu  sync.Mutex
 	set []string
@@ -126,8 +105,6 @@ func (d *recordedDeadlines) all() []string {
 	return slices.Clone(d.set)
 }
 
-// deadlineRecorder passes each deadline its handler sets to the connection
-// and records it.
 type deadlineRecorder struct {
 	http.ResponseWriter
 	path string
@@ -146,23 +123,16 @@ func (w *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
 
 func (w *deadlineRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// machineToolsOption changes the fixture before its servers start.
 type machineToolsOption func(*machineTools)
 
-// withUploadBudget sets the per-minute drive upload budget of the hubs and
-// the API.
 func withUploadBudget(perMinute int64) machineToolsOption {
 	return func(f *machineTools) { f.uploadBudget = perMinute }
 }
 
-// withWorkspace puts everything of the fixture in Workspace ws instead of
-// the default one.
 func withWorkspace(ws workspace.ID) machineToolsOption {
 	return func(f *machineTools) { f.ws = ws }
 }
 
-// withTimeout sets how long the fixture's context lasts, 3 minutes by
-// default.
 func withTimeout(timeout time.Duration) machineToolsOption {
 	return func(f *machineTools) { f.timeout = timeout }
 }
@@ -191,7 +161,6 @@ func newMachineTools(t testing.TB, options ...machineToolsOption) *machineTools 
 	runner := dbconnect.NewClientForTesting(workloads.DB)
 	f.bridgeDB = dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "bridge", f.bridgeSQL))
 	f.blobs = blob.NewFakeBlobStore()
-	// Each hub server holds three listening connections.
 	hubPool := workloads.OpenWorkload(t, "computer_hub", f.hubSQL)
 	hubPool.SetMaxOpenConns(32)
 	f.hubPool = hubPool
@@ -228,9 +197,6 @@ func newMachineTools(t testing.TB, options ...machineToolsOption) *machineTools 
 	return f
 }
 
-// bridgePod starts a Bridge API server, with its own result listener, whose
-// caller is the Runtime pod podUID, and returns its client. Every server
-// shares the database and the binding token key, as Bridge's pods do.
 func (f *machineTools) bridgePod(podUID string) bridgev1.AgentRuntimeBridgeServiceClient {
 	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(f.bridgeDB)
 	store.RuntimeBindingTokenHMACKey = []byte("test-only-machine-tool-token-key")
@@ -238,7 +204,6 @@ func (f *machineTools) bridgePod(podUID string) bridgev1.AgentRuntimeBridgeServi
 	return startMachineToolBridge(f.t, store, podUID)
 }
 
-// startHub starts a computer-hub server named pod and returns its URL.
 func (f *machineTools) startHub(database *dbconnect.Client, verifier *auth.InternalPrincipalVerifier, pod string) string {
 	events := computerhub.NewInstanceEvents(database, computerhub.DefaultCLIVersion, nil)
 	requests := computerhub.NewRequestEvents(database, nil)
@@ -275,10 +240,6 @@ func (f *machineTools) startHub(database *dbconnect.Client, verifier *auth.Inter
 	return server.URL
 }
 
-// startMachineToolBridge serves store as Bridge's gRPC API with the
-// production method authorizer and message bounds; the authenticator stands
-// in for TokenReview and knows the Runtime client's token alone. Every call
-// of the returned client carries that token.
 func startMachineToolBridge(t testing.TB, store agentruntimebridge.BridgeAPIStore, podUID string) bridgev1.AgentRuntimeBridgeServiceClient {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -319,8 +280,6 @@ func (a machineToolIdentity) Authenticate(_ context.Context, token string) (inte
 	return internalgrpcauth.Identity{ServiceAccount: internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: a.podUID}, nil
 }
 
-// toolSession is a running Session bound to the Runtime client, on its main
-// thread unless a test scopes a call to another thread.
 type toolSession struct {
 	f         *machineTools
 	id        string
@@ -332,14 +291,11 @@ type toolSession struct {
 	computers int
 }
 
-// nextComputer names the Session's next computer.
 func (s *toolSession) nextComputer() string {
 	s.computers++
 	return fmt.Sprintf("comp_%s_%d", s.id, s.computers)
 }
 
-// session seeds a Session, binds it to the Runtime client and marks it
-// running on that binding, as Job Runner's delivery of a first input does.
 func (f *machineTools) session() *toolSession {
 	f.t.Helper()
 	n := f.sessions.Add(1)
@@ -366,8 +322,6 @@ func (s *toolSession) startRequest(scope *bridgev1.RuntimeScope) {
 	}
 }
 
-// in returns a copy of s whose calls are scoped to thread, which has its own
-// model request.
 func (s *toolSession) in(thread string) *toolSession {
 	other := *s
 	scope := proto.Clone(s.scope).(*bridgev1.RuntimeScope)
@@ -377,8 +331,6 @@ func (s *toolSession) in(thread string) *toolSession {
 	return &other
 }
 
-// openTurn writes the thread's running event and returns its event ID, the
-// durable turn a termination of the thread names.
 func (s *toolSession) openTurn() string {
 	s.f.t.Helper()
 	if s.turn != "" {
@@ -402,8 +354,6 @@ func (s *toolSession) finishIdle() {
 	}
 }
 
-// child seeds a subagent thread of s's thread and returns a copy of s scoped
-// to it, with its own model request, and its open turn.
 func (s *toolSession) child(name string) (*toolSession, string) {
 	s.f.t.Helper()
 	thread := "sthr_" + name + "_" + s.id
@@ -421,8 +371,6 @@ func (s *toolSession) child(name string) (*toolSession, string) {
 	return &child, turn
 }
 
-// terminate commits the runtime termination of s's thread, whose open turn
-// is turn.
 func (s *toolSession) terminate(turn string) *bridgev1.CommitRuntimeTerminationResponse {
 	s.f.t.Helper()
 	response, err := s.f.runtime.Bridge.CommitRuntimeTermination(s.f.ctx, &bridgev1.CommitRuntimeTerminationRequest{Scope: s.scope, RuntimeWriteId: turn,
@@ -433,8 +381,6 @@ func (s *toolSession) terminate(turn string) *bridgev1.CommitRuntimeTerminationR
 	return response
 }
 
-// use declares a tool use of tool with route capability capability and
-// returns its event ID.
 func (s *toolSession) use(tool, capability string) string {
 	s.f.t.Helper()
 	s.calls++
@@ -451,7 +397,6 @@ func (s *toolSession) use(tool, capability string) string {
 	return eventID
 }
 
-// admit declares an exec-style tool use of tool and admits it to computerID.
 func (s *toolSession) admit(computerID, tool, inputJSON, policyJSON string) (string, *bridgev1.AdmitToolCallResponse, error) {
 	s.f.t.Helper()
 	use := s.use(tool, "machine_tool")
@@ -460,9 +405,6 @@ func (s *toolSession) admit(computerID, tool, inputJSON, policyJSON string) (str
 	return use, response, err
 }
 
-// admitted admits exec_command cmd to computerID with the disabled-network
-// policy; the admission must answer admitted. It returns the tool use and
-// task IDs.
 func (s *toolSession) admitted(computerID, cmd string) (string, string) {
 	s.f.t.Helper()
 	use, response, err := s.admit(computerID, protocol.ToolExecCommand, `{"cmd":`+quoteJSON(cmd)+`}`, disabledNetworkPolicy)
@@ -472,7 +414,6 @@ func (s *toolSession) admitted(computerID, cmd string) (string, string) {
 	return use, response.GetAdmitted().GetTaskId()
 }
 
-// control declares a write_stdin tool use and admits chars to taskID.
 func (s *toolSession) control(taskID, chars string, waitMS *int64, limits *bridgev1.ToolVisibleLimits) (string, *bridgev1.AdmitToolControlResponse, error) {
 	s.f.t.Helper()
 	use := s.use("write_stdin", "machine_control")
@@ -488,8 +429,6 @@ func quoteJSON(value string) string {
 	return string(data)
 }
 
-// settlement returns the call's tool result row state and its settlement
-// record, "" while pending.
 func (s *toolSession) settlement(use string) (string, map[string]any) {
 	s.f.t.Helper()
 	row := s.f.row(`SELECT execution_state, result_json FROM session_runtime_tool_results WHERE session_id=$1 AND tool_use_event_id=$2`, s.id, use)
@@ -502,8 +441,6 @@ func (s *toolSession) settlement(use string) (string, map[string]any) {
 	return row["execution_state"].(string), record
 }
 
-// requireNotExecuted checks that the call settled not executed with code and
-// exactly message.
 func (s *toolSession) requireNotExecuted(use, code, message string) {
 	s.f.t.Helper()
 	state, record := s.settlement(use)
@@ -520,8 +457,6 @@ func (s *toolSession) requireUnknownOutcome(use, message string) {
 	}
 }
 
-// records returns the call's dispatch records as type:state, in creation
-// order.
 func (s *toolSession) records(use string) []string {
 	s.f.t.Helper()
 	rows, err := s.f.admin.QueryContext(s.f.ctx, `SELECT d.type||':'||d.state FROM session_tool_dispatches d
@@ -572,8 +507,6 @@ func (f *machineTools) row(query string, args ...any) map[string]any {
 	return value
 }
 
-// cli returns a test CLI for the instance and credential on hub server hub,
-// whose requests carry the connection key principal the edge would forward.
 func (f *machineTools) cli(hub int, instanceID, credentialID string) *enginetest.CLI {
 	principal := auth.ConnectionKeyPrincipal(workspace.Workspace{ID: f.ws}, instanceID, credentialID)
 	cli := enginetest.NewCLI(f.t)
@@ -586,7 +519,6 @@ func (f *machineTools) cli(hub int, instanceID, credentialID string) *enginetest
 	return cli
 }
 
-// userInstance creates a user instance with one active credential.
 func (f *machineTools) userInstance(name string) *enginetest.CLI {
 	f.t.Helper()
 	var cli *enginetest.CLI
@@ -613,7 +545,6 @@ func (f *machineTools) ownerTx(fn func(*dbconnect.Tx) error) {
 	}
 }
 
-// userComputer attaches a user computer on cli's instance.
 func (s *toolSession) userComputer(cli *enginetest.CLI) string {
 	s.f.t.Helper()
 	computerID := s.nextComputer()
@@ -622,7 +553,6 @@ func (s *toolSession) userComputer(cli *enginetest.CLI) string {
 	return computerID
 }
 
-// cloudComputer attaches a cloud computer with no instance.
 func (s *toolSession) cloudComputer() string {
 	s.f.t.Helper()
 	computerID := s.nextComputer()
@@ -631,8 +561,6 @@ func (s *toolSession) cloudComputer() string {
 	return computerID
 }
 
-// controller sends a Controller request route on hub server 0 and returns
-// its status and body.
 func (f *machineTools) controller(method, path, body string) (int, []byte) {
 	f.t.Helper()
 	return f.controllerOn(0, method, path, body)
@@ -647,13 +575,10 @@ func (f *machineTools) controllerOn(hub int, method, path, body string) (int, []
 	return status, data
 }
 
-// controllerSend is controllerOn for a goroutine other than the test's: it
-// returns its error.
 func (f *machineTools) controllerSend(hub int, method, path, body string) (int, []byte, error) {
 	return f.controllerKeyed(hub, method, path, body, "")
 }
 
-// controllerKeyed is controllerSend with an Idempotency-Key, none when "".
 func (f *machineTools) controllerKeyed(hub int, method, path, body, idempotencyKey string) (int, []byte, error) {
 	route, _, _ := strings.Cut(path, "?")
 	token, err := f.signer.Mint(f.principal, method, route, "req_machine_controller", time.Minute)
@@ -678,14 +603,11 @@ func (f *machineTools) controllerKeyed(hub int, method, path, body, idempotencyK
 	return response.StatusCode, data, err
 }
 
-// controllerEvents reads one of the Controller's streams on hub server 0.
 type controllerEvents struct {
 	f      *machineTools
 	events chan [2]string
 }
 
-// controllerEvents opens the stream at path with query; the stream is open
-// when it returns.
 func (f *machineTools) controllerEvents(path, query string) *controllerEvents {
 	f.t.Helper()
 	token, err := f.signer.Mint(f.principal, http.MethodGet, path, "req_machine_controller", time.Minute)
@@ -726,7 +648,6 @@ func (f *machineTools) controllerEvents(path, query string) *controllerEvents {
 	return &controllerEvents{f: f, events: events}
 }
 
-// claimed is a Controller claim's bootstrap.
 type claimed struct {
 	Bootstrap struct {
 		InstanceID   string `json:"instance_id"`
@@ -734,7 +655,6 @@ type claimed struct {
 	} `json:"bootstrap"`
 }
 
-// claim claims requestID on hub server hub as workerID.
 func (f *machineTools) claim(hub int, requestID, workerID string) claimed {
 	f.t.Helper()
 	status, data := f.controllerOn(hub, http.MethodPost, "/v1/instance_requests/"+requestID+"/claim", `{"worker_id":"`+workerID+`"}`)
@@ -745,8 +665,6 @@ func (f *machineTools) claim(hub int, requestID, workerID string) claimed {
 	return body
 }
 
-// cloudInstance gives the cloud computer a current instance with one active
-// claim credential and returns its CLI; the instance has no connection.
 func (s *toolSession) cloudInstance(computerID string) *enginetest.CLI {
 	s.f.t.Helper()
 	var cli *enginetest.CLI
@@ -770,9 +688,6 @@ func (s *toolSession) cloudInstance(computerID string) *enginetest.CLI {
 	return cli
 }
 
-// interrupt commits an interrupt of s's thread through Bridge as the
-// Runtime does once Job Runner delivered it, and returns its tool results
-// by tool use.
 func (s *toolSession) interrupt() map[string]*bridgev1.RuntimeInterruptToolResult {
 	s.f.t.Helper()
 	sequence := sessionfixture.NextBridgeAPIEventSequenceForTest(s.f.t, s.f.admin, s.id, s.thread)
@@ -796,26 +711,20 @@ func (s *toolSession) interrupt() map[string]*bridgev1.RuntimeInterruptToolResul
 	return results
 }
 
-// openRequest returns the ID of the computer's open request.
 func (s *toolSession) openRequest(computerID string) string {
 	s.f.t.Helper()
 	return s.f.row(`SELECT id FROM computer_requests WHERE session_id=$1 AND computer_id=$2 AND state IN ('pending','claimed')`, s.id, computerID)["id"].(string)
 }
 
-// cliStream is an open event stream whose events arrive on a channel.
 type cliStream struct {
 	f            *machineTools
 	cli          *enginetest.CLI
 	stream       *enginetest.Stream
 	events       chan enginetest.Event
 	connectionID string
-	// connected is the stream's first event.
-	connected enginetest.Event
+	connected    enginetest.Event
 }
 
-// held fails the test unless reports, which the caller sends as what the
-// real CLI sends for trigger, are the requests of the CLI-direction
-// behaviour case name.
 func (s *cliStream) held(name string, trigger enginetest.Event, reports ...[]byte) {
 	s.f.t.Helper()
 	if _, err := enginetest.HoldReaction(name, s.connectionID, trigger, reports...); err != nil {
@@ -823,16 +732,12 @@ func (s *cliStream) held(name string, trigger enginetest.Event, reports ...[]byt
 	}
 }
 
-// invalid returns the stream with its requests marked as outside the
-// contract on purpose.
 func (s *cliStream) invalid() *cliStream {
 	marked := *s
 	marked.cli = s.cli.Invalid()
 	return &marked
 }
 
-// connect opens cli's event stream as a new connection and sends ready
-// with capabilities; ready's ACK must be a grant.
 func (f *machineTools) connect(cli *enginetest.CLI, capabilities protocol.Capabilities) *cliStream {
 	f.t.Helper()
 	s := f.openStream(cli, cli.EventsQuery("", nil))
@@ -849,8 +754,6 @@ func (f *machineTools) connect(cli *enginetest.CLI, capabilities protocol.Capabi
 	return s
 }
 
-// resume opens cli's stream again for the live connection on hub server
-// hub.
 func (f *machineTools) resume(hub int, cli *enginetest.CLI, connectionID string) *cliStream {
 	f.t.Helper()
 	resume := true
@@ -889,7 +792,6 @@ func (f *machineTools) openStream(cli *enginetest.CLI, query map[string][]string
 	return s
 }
 
-// next returns the stream's next event other than a heartbeat.
 func (s *cliStream) next() enginetest.Event {
 	s.f.t.Helper()
 	timeout := time.After(20 * time.Second)
@@ -909,8 +811,6 @@ func (s *cliStream) next() enginetest.Event {
 	}
 }
 
-// quiet checks that the stream stays open and no event other than a
-// heartbeat arrives within d.
 func (s *cliStream) quiet(d time.Duration) {
 	s.f.t.Helper()
 	timeout := time.After(d)
@@ -929,11 +829,8 @@ func (s *cliStream) quiet(d time.Duration) {
 	}
 }
 
-// close ends the stream from the CLI's side.
 func (s *cliStream) close() { _ = s.stream.Close() }
 
-// prepare reads the next event, a session.prepare, and answers it with a
-// prepared report, or with a failed report of code when code is set.
 func (s *cliStream) prepare(code string) protocol.SessionPreparePayload {
 	s.f.t.Helper()
 	event := s.next()
@@ -945,7 +842,6 @@ func (s *cliStream) prepare(code string) protocol.SessionPreparePayload {
 	return payload
 }
 
-// report posts the session-status report answering prepare.
 func (s *cliStream) report(prepare enginetest.Event, code string) {
 	s.f.t.Helper()
 	payload := prepare.Envelope.Payload.(protocol.SessionPreparePayload)
@@ -966,7 +862,6 @@ func (s *cliStream) report(prepare enginetest.Event, code string) {
 	}
 }
 
-// execute reads the next event, which must be a tool.execute.
 func (s *cliStream) execute() (enginetest.Event, protocol.ExecutePayload) {
 	s.f.t.Helper()
 	event := s.next()
@@ -977,7 +872,6 @@ func (s *cliStream) execute() (enginetest.Event, protocol.ExecutePayload) {
 	return event, payload
 }
 
-// savedEnvelope returns the stored envelope of instruction messageID.
 func (f *machineTools) savedEnvelope(messageID string) []byte {
 	f.t.Helper()
 	var envelope []byte
@@ -987,8 +881,6 @@ func (f *machineTools) savedEnvelope(messageID string) []byte {
 	return envelope
 }
 
-// toolExecution is a ready's tool execution capability for tools and network
-// modes; every control and sandbox policy version 1.
 func toolExecution(tools, networkModes []string) protocol.Capabilities {
 	return protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true}, ToolExecution: protocol.Some(protocol.ToolExecutionCapability{
 		Tools: tools, Controls: []string{protocol.ToolStdin, protocol.ToolCancel}, SandboxPolicyVersions: []int64{1}, NetworkModes: networkModes})}
@@ -996,8 +888,6 @@ func toolExecution(tools, networkModes []string) protocol.Capabilities {
 
 var everyTool = toolExecution([]string{protocol.ToolExecCommand, protocol.ToolEdit, protocol.ToolViewImage}, []string{"disabled", "direct"})
 
-// preparedUserComputer gives s a user computer whose CLI is online with
-// every tool and prepared for s, and returns the computer and its stream.
 func (s *toolSession) preparedUserComputer(name string) (string, *cliStream) {
 	s.f.t.Helper()
 	cli := s.f.userInstance(name)
@@ -1011,7 +901,6 @@ func (s *toolSession) preparedUserComputer(name string) (string, *cliStream) {
 	return computerID, stream
 }
 
-// instructionAddress is the identity a report of instruction carries.
 type instructionAddress struct {
 	messageID, sessionID, bindingID, useID, taskID string
 }
@@ -1029,8 +918,6 @@ func addressOf(instruction enginetest.Event) instructionAddress {
 	return a
 }
 
-// reportJSON is the JSON of a report with messageID answering instruction
-// on connectionID, whose members after the address are rest.
 func reportJSON(connectionID, messageID string, instruction enginetest.Event, rest string) []byte {
 	a := addressOf(instruction)
 	return []byte(`{"protocol_version":1,"connection_id":` + quoteJSON(connectionID) + `,"message_id":` + quoteJSON(messageID) +
@@ -1038,8 +925,6 @@ func reportJSON(connectionID, messageID string, instruction enginetest.Event, re
 		`,"task_id":` + quoteJSON(a.taskID) + `,"request_message_id":` + quoteJSON(a.messageID) + `,` + rest + `}`)
 }
 
-// execEnvelope is an exec_command result envelope of status ("success",
-// "error" or "running") for taskID, with stdout and metrics when terminal.
 func execEnvelope(status, taskID, stdout string) string {
 	errorJSON := "null"
 	if status == "error" {
@@ -1056,8 +941,6 @@ func execEnvelope(status, taskID, stdout string) string {
 	return envelope + `}`
 }
 
-// execution is an execution report body of phase with envelope ("" for a
-// rejection, whose code is then rest).
 func execution(connectionID, messageID string, instruction enginetest.Event, phase string, seq int, envelope string) []byte {
 	return reportJSON(connectionID, messageID, instruction, `"kind":"execution","phase":"`+phase+`","report_seq":`+fmt.Sprint(seq)+`,"result":`+envelope)
 }
@@ -1066,7 +949,6 @@ func rejection(connectionID, messageID string, instruction enginetest.Event, cod
 	return reportJSON(connectionID, messageID, instruction, `"kind":"execution","phase":"rejected","error":{"code":"`+code+`","message":"refused: `+code+`"}`)
 }
 
-// toolStatus posts body to POST /v1/client/tool-status.
 func (s *cliStream) toolStatus(body []byte) enginetest.Response {
 	s.f.t.Helper()
 	response, err := s.cli.Post(s.f.ctx, "/v1/client/tool-status", body)
@@ -1076,7 +958,6 @@ func (s *cliStream) toolStatus(body []byte) enginetest.Response {
 	return response
 }
 
-// acked posts body and requires its ACK for messageID.
 func (s *cliStream) acked(body []byte, messageID string) enginetest.Response {
 	s.f.t.Helper()
 	response := s.toolStatus(body)
@@ -1086,7 +967,6 @@ func (s *cliStream) acked(body []byte, messageID string) enginetest.Response {
 	return response
 }
 
-// refused posts body and requires status and code with nothing stored.
 func (s *cliStream) refused(body []byte, status int, code protocol.ErrorCode) enginetest.Response {
 	s.f.t.Helper()
 	before := s.f.count(`SELECT count(*) FROM session_tool_reports`)
@@ -1101,14 +981,11 @@ func (s *cliStream) refused(body []byte, status int, code protocol.ErrorCode) en
 	return response
 }
 
-// resultNotices counts the tool execution result notices PostgreSQL
-// delivers, by hint.
 type resultNotices struct {
 	mu   sync.Mutex
 	seen map[resultnotify.ExecutionResultHint]int
 }
 
-// listenForResults listens on the result channel until the test ends.
 func (f *machineTools) listenForResults() *resultNotices {
 	f.t.Helper()
 	n := &resultNotices{seen: map[resultnotify.ExecutionResultHint]int{}}
@@ -1132,7 +1009,6 @@ func (f *machineTools) listenForResults() *resultNotices {
 	return n
 }
 
-// require waits for want notices of hint and then for no more.
 func (n *resultNotices) require(t *testing.T, hint resultnotify.ExecutionResultHint, want int) {
 	t.Helper()
 	count := func() int { n.mu.Lock(); defer n.mu.Unlock(); return n.seen[hint] }
@@ -1145,7 +1021,6 @@ func (n *resultNotices) require(t *testing.T, hint resultnotify.ExecutionResultH
 	}
 }
 
-// hints are the notice hints of the Session's calls uses.
 func (s *toolSession) hints(uses ...string) []resultnotify.ExecutionResultHint {
 	hints := make([]resultnotify.ExecutionResultHint, 0, len(uses))
 	for _, use := range uses {

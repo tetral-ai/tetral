@@ -16,10 +16,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// A child thread's drive_sync input that is not yet committed, queued,
-// delivering or accepted, when the child closes, or when it terminates,
-// moves to the main thread: its job is cancelled and one job of the main
-// thread delivers it.
 func TestDriveSyncInputLeavesAClosingChildForTheMainThread(t *testing.T) {
 	closed, terminated := []string{"session.thread_status_idle"}, []string{"session.thread_status_terminated"}
 	for _, tc := range []struct {
@@ -74,8 +70,6 @@ type driveSyncChild struct {
 
 type driveSyncJob struct{ status, thread string }
 
-// newDriveSyncChild seeds a Session bound to a Runtime with a child thread
-// and one drive sync report delivered to the child.
 func newDriveSyncChild(t *testing.T) driveSyncChild {
 	t.Helper()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
@@ -117,7 +111,6 @@ func newDriveSyncChild(t *testing.T) driveSyncChild {
 	return f
 }
 
-// jobs is the input's runtime_input jobs in creation order.
 func (f driveSyncChild) jobs(t *testing.T) []driveSyncJob {
 	t.Helper()
 	rows, err := f.admin.QueryContext(f.ctx, `SELECT status,payload_json FROM queue_jobs WHERE workspace_id='default' AND kind='runtime_input'
@@ -148,8 +141,6 @@ func (f driveSyncChild) jobs(t *testing.T) []driveSyncJob {
 	return jobs
 }
 
-// closeDriveSyncChild closes the child through close_agent: admission, the
-// Runtime's commit of the child's interrupt control, its await and the close.
 func closeDriveSyncChild(t *testing.T, f driveSyncChild) {
 	t.Helper()
 	parentScope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, f.bindingID, 1, f.podUID)
@@ -159,8 +150,6 @@ func closeDriveSyncChild(t *testing.T, f driveSyncChild) {
 	}
 }
 
-// awaitDriveSyncChildClose admits the child's close, commits and awaits its
-// interrupt control, and returns the control operation the close names.
 func awaitDriveSyncChildClose(t *testing.T, f driveSyncChild) string {
 	t.Helper()
 	parentScope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, f.bindingID, 1, f.podUID)
@@ -203,8 +192,6 @@ func awaitDriveSyncChildClose(t *testing.T, f driveSyncChild) string {
 	return controlID
 }
 
-// terminateDriveSyncChild commits the Runtime-declared terminal failure of
-// the child's open turn.
 func terminateDriveSyncChild(t *testing.T, f driveSyncChild) {
 	t.Helper()
 	childScope := sessionfixture.BridgeAPIScope(f.sessionID, f.childID, f.bindingID, 1, f.podUID)

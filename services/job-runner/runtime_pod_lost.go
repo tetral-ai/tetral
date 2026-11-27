@@ -296,9 +296,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) repairLostRuntimeBinding(ctx context.Co
 	return nil
 }
 
-// mutateLostRuntimeBinding is the sole pod-loss closeout transaction. The proactive
-// caller adds an active-session admission fence; input-triggered recovery retains the
-// existing idle-binding behavior while sharing every closeout and binding mutation.
 func (s *PostgreSQLRuntimeDeliveryStore) mutateLostRuntimeBinding(
 	ctx context.Context,
 	workspaceID string,
@@ -328,8 +325,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) mutateLostRuntimeBinding(
 			}
 			return runtimePodLostStaleFenceError("runtime pod-loss repair binding fence is stale")
 		}
-		// Discovery retains only the fence identity. Once that fence wins, the
-		// current durable row supplies the full binding facts consumed by closeout.
 		binding = current
 		if requireActive {
 			active, err := runtimePodLossSessionActiveTx(ctx, tx, workspaceID, sessionID, binding)

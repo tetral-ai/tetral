@@ -1,5 +1,3 @@
-// Layer 2: the Bridge API's WriteEvent against a real PostgreSQL. The test of
-// the event types the Runtime may write is layer 1.
 package agentruntimebridge
 
 import (
@@ -46,8 +44,6 @@ func TestWriteEventRejectionWithoutOptionalDeltaEmitsBoundedPhaseReason(t *testi
 	}
 }
 
-// A rejected Runtime write names what was rejected: its identity (the write
-// ID or the preallocated event identity) or the shape of the request.
 func TestRuntimeDeclarationRejectionKindNamesWhatWasRejected(t *testing.T) {
 	scope := sessionfixture.BridgeAPIScope("sesn_rejection_kind", "thr_rejection_kind", "bind_rejection_kind", 1, "pod_rejection_kind")
 	for _, test := range []struct {
@@ -410,10 +406,6 @@ func TestWriteEventRejectsHistoricalModelToolCallIDReuse(t *testing.T) {
 	}
 }
 
-// WriteEvent accepts no type the public events API does not serve, apart from
-// the approval reviewer's own records. The types tried are the public ones,
-// the ones the Runtime writes and types Engine stores or the Managed Agents
-// API defines but does not serve here.
 func TestWriteEventTypesArePublicEventTypes(t *testing.T) {
 	public := eventwire.PublicEventTypes()
 	tried := slices.Concat(public, runtimeWritableEventTypes, []string{

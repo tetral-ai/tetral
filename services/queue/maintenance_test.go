@@ -38,12 +38,6 @@ func TestMaintenanceTickStopsAfterReclaimFailure(t *testing.T) {
 	}
 }
 
-// Job Runner terminal retention runs last in a tick, under its own two-second
-// deadline and with the tick's time. The budget counter grows by one per pass
-// in which the store reports any exhausted state (full page and another
-// eligible row), however many, and never for a full page alone; the number of
-// exhausted states is logged; retained rows with a NULL terminal timestamp are
-// reported as an integrity count; a failure logs no driver text.
 func TestMaintenanceTickRunsJobRunnerRetentionLastWithItsOwnBudget(t *testing.T) {
 	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
 	metrics := NewRetentionMetrics()

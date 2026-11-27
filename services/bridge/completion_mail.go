@@ -20,10 +20,6 @@ const (
 	MailFetchMaxEnvelopes = 4
 )
 
-// appendSubagentMailEnvelopeTx owns the sender-side half of later direct agent
-// mail. Runtime supplies the already interpreted target and bounded text;
-// Bridge validates only the deterministic identity and exact parent-child
-// ownership before birthing Event and Inbox/Queue custody atomically.
 func appendSubagentMailEnvelopeTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -98,10 +94,6 @@ func appendSubagentMailEnvelopeTx(
 	}, nil
 }
 
-// appendDeclaredSubagentInitialEnvelopeTx persists the Runtime-declared initial
-// input without rereading Tool business arguments. The executable route has
-// already been locked by CreateSubagentThread; this helper owns only the
-// declared parent-child envelope and its durable Inbox/Queue birth.
 func appendDeclaredSubagentInitialEnvelopeTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -166,9 +158,6 @@ func appendDeclaredSubagentInitialEnvelopeTx(
 	}, nil
 }
 
-// appendDeclaredSubagentReceivedEventTx births the target-side durable input
-// fact. A target interrupt may delay Queue delivery, but it does not erase a
-// healthy source's already authorized input birth.
 func appendDeclaredSubagentReceivedEventTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,

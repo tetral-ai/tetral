@@ -23,15 +23,7 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// This file owns the Bridge events protocol-family boundary.
-
 const (
-	// maxWebSearchRequestsPerResult and maxWebFetchRequestsPerResult clamp the
-	// per-web-tool-result server_tool_use counters. Their values are derived
-	// from web-connector's own item and domain caps: a single call fans out at
-	// most WEB_INPUT_MAX_ITEMS (8) x WEB_DOMAINS_MAX (4) = 32 search backend
-	// calls, and at most 8 open/find items x one fetch each = 8 reader calls. A
-	// counter reported above its clamp is rejected before any write.
 	maxWebSearchRequestsPerResult = 32
 	maxWebFetchRequestsPerResult  = 8
 )
@@ -244,13 +236,6 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 			CreatedAt: now, ProcessedAt: &now,
 		})
 		if err != nil {
-			// Event IDs are globally unique, while receipts are scoped. Only an
-			// exact operation replay can return a duplicate; an ID collision
-			// rolls back the whole declaration without revealing its owner. The
-			// Thread's call-ID index is the only call-ID admission check, and a
-			// Tool Use value that passed declaration validation but PostgreSQL
-			// JSONB cannot store fails its storability CHECK with a data
-			// exception.
 			var pgError *pgconn.PgError
 			if toolDeclaration != nil && errors.As(err, &pgError) && strings.HasPrefix(pgError.Code, "22") {
 				return status.Error(codes.InvalidArgument, "Tool declaration is not storable")
@@ -358,8 +343,6 @@ func validWriteEventDurableFacts(facts writeEventDurableFacts) bool {
 	return facts.EventID != ""
 }
 
-// Validate before receipt lookup: missing Gateway identity cannot replay a
-// declaration from a retired protocol, and an ID never grants mutation custody.
 func validatePreallocatedEventIdentity(request *bridgev1.WriteEventRequest) error {
 	modelContent := request.GetToolDeclaration() == nil && (request.GetEventType() == "agent.message" || request.GetEventType() == "agent.thinking")
 	if !modelContent {
@@ -599,8 +582,6 @@ func incrementSessionServerToolUsageTx(
 	return nil
 }
 
-// runtimeWritableEventTypes are the event types the Runtime writes through
-// WriteEvent.
 var runtimeWritableEventTypes = []string{
 	"agent.message",
 	"agent.thinking",
@@ -748,8 +729,6 @@ func markPublicSessionRunningTx(ctx context.Context, tx *dbconnect.Tx, scope *br
 	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
 }
 
-// updateRuntimeStatusBindingTx records the scope's binding as the Session's
-// live binding, which Cleanup's idle fence compares.
 func updateRuntimeStatusBindingTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE session_runtime_status
@@ -819,8 +798,6 @@ func runtimeToolEventPayloadJSON(projection runtimecontrol.ToolProjection) (stri
 	return runtimecontrol.MarshalJSON(payload)
 }
 
-// preparedRuntimeToolDeclaration owns decoded context for one WriteEvent invocation.
-// Digest and append only read these fresh maps; raw projection fields remain unchanged.
 type preparedRuntimeToolDeclaration struct {
 	projection          runtimecontrol.ToolProjection
 	contextParts        []map[string]any
@@ -899,7 +876,6 @@ func runtimeToolContextDelta(projection runtimecontrol.ToolProjection) *bridgev1
 	return &bridgev1.RuntimeContextDelta{Parts: parts}
 }
 
-// applyToolUseBookkeepingTx opens the declared Tool's external-wait route.
 func applyToolUseBookkeepingTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -920,8 +896,6 @@ func applyToolUseBookkeepingTx(
 	}
 }
 
-// applyToolResultBookkeepingTx resolves the route of the Tool Use that the
-// settled result references.
 func applyToolResultBookkeepingTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,

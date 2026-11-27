@@ -89,10 +89,6 @@ func requireSQLState(t *testing.T, name string, err error, code string) {
 	}
 }
 
-// Each serving role that writes the feed inserts an event's first revision
-// with one complete event INSERT, both stream positions set to one reserved
-// identity value, and exactly one matching revision-1 change at that value;
-// no follow-up UPDATE of the event is issued.
 func TestPostgreSQLInitialEventInsertsOneEventAndChangeUnderServingRoles(t *testing.T) {
 	for _, workload := range []string{"api", "bridge", "job_runner"} {
 		t.Run(workload, func(t *testing.T) {
@@ -141,10 +137,6 @@ func TestPostgreSQLInitialEventInsertsOneEventAndChangeUnderServingRoles(t *test
 	}
 }
 
-// The processed revision keeps the event's insert position, moves its latest
-// position to a freshly reserved value and inserts that revision's change; a
-// rolled-back revision leaves the first revision intact, and the change's
-// event foreign key stays immediate.
 func TestPostgreSQLProcessedRevisionKeepsInsertPosition(t *testing.T) {
 	for _, workload := range []string{"bridge", "job_runner"} {
 		t.Run(workload, func(t *testing.T) {

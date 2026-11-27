@@ -16,8 +16,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// Provider-content constants project services/gateway/packages/protocol/src/content-limits.json.
-// Bridge contract tests check these actual declaration limits against that policy.
 const RuntimeProviderMetadataMaxBytes = 16 * 1024
 
 const RuntimeToolOutputJSONMaxBytes = 512 * 1024

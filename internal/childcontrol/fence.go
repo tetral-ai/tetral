@@ -1,7 +1,3 @@
-// Package childcontrol owns the derived durable no-new-work predicate shared by
-// public input admission and Bridge runtime writers. The predicate reads only
-// existing Thread, internal control-event, Runtime Inbox, lifecycle receipt and
-// indexed Tool relation facts; it introduces no second control state.
 package childcontrol
 
 import (
@@ -16,17 +12,10 @@ type fenceCandidate struct {
 	inboxStatus    string
 }
 
-// ThreadOrAncestorClosingTx reports whether the addressed Thread is fenced by
-// an admitted child interrupt/close on itself or any ancestor. Callers must
-// already hold the Session mutation lock so admission cannot race this read.
 func ThreadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string) (bool, error) {
 	return threadOrAncestorClosingTx(ctx, tx, workspaceID, sessionID, threadID, false)
 }
 
-// ThreadOrAncestorClosingOrClosedTx extends the admission fence for producers
-// whose durable result must wait in parked custody after a child has closed.
-// Reactivation continues to use ThreadOrAncestorClosingTx so it can reopen the
-// exact closed subtree.
 func ThreadOrAncestorClosingOrClosedTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string) (bool, error) {
 	return threadOrAncestorClosingTx(ctx, tx, workspaceID, sessionID, threadID, true)
 }

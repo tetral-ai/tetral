@@ -219,8 +219,6 @@ func TestPostgreSQLRuntimeHandoffOrdinaryInputCustody(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					// Real Queue identities are retained; set the pre-existing attempted lease
-					// to distinguish transfer from creating a replacement with reset lineage.
 					if _, err := admin.Exec(`UPDATE queue_jobs SET status='leased',attempt_count=3,lease_token=$2,leased_by='old-runner',leased_at=clock_timestamp(),leased_until=clock_timestamp()+interval '1 hour' WHERE id=$1`, job.ID, "old_"+inputID); err != nil {
 						t.Fatal(err)
 					}
@@ -302,8 +300,6 @@ func TestPostgreSQLRuntimeHandoffDiagnosticsReachProcessSink(t *testing.T) {
 	owner := workload.NewProcessLogger(&buffer, "bridge", "test", "unit", workload.DefaultDiagnosticConfig())
 	defer owner.CloseWithBudget()
 	store.Logger = owner.Logger
-	// Both a rejected non-draining release and a real all-thread success must
-	// retain the same operation/scope/process correlation at the safe process sink.
 	if _, err := rpc.ReleaseRuntimeBinding(context.Background(), request); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("accepting release=%v", err)
 	}

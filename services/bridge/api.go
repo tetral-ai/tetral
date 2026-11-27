@@ -56,7 +56,6 @@ type BridgeAPIServer struct {
 	store BridgeAPIStore
 }
 
-// NewBridgeAPIServer binds the independently owned RPC store to its server.
 func NewBridgeAPIServer(store BridgeAPIStore) BridgeAPIServer {
 	return BridgeAPIServer{store: store}
 }

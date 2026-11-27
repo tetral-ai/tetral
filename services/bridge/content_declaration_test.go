@@ -103,8 +103,6 @@ func (f contentDeclarationFixture) end(t *testing.T, messageSequence *int64) {
 	}
 }
 
-// A request end whose model request never started is rejected by lineage,
-// not by its identity or its shape.
 func TestPostgreSQLRequestEndWithoutItsStartIsALineageRejection(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	var output bytes.Buffer
@@ -193,7 +191,6 @@ func TestPostgreSQLContentWriteAuthorization(t *testing.T) {
 				case "ended-request":
 					f.end(t, nil)
 				case "absent-id-with-receipt":
-					// A stored predecessor receipt cannot legalize a missing ID.
 					_, err := f.admin.ExecContext(f.ctx, `INSERT INTO session_bridge_operations(workspace_id,session_id,session_thread_id,operation,source_kind,idempotency_key,request_hash,declaration_digest,receipt_json,ack_status,created_at,updated_at) VALUES($1,$2,$3,'write_event','write_event','write','old-digest','old-digest','{"eventId":"evt_predecessor"}','committed',now(),now())`, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId)
 					if err != nil {
 						t.Fatal(err)

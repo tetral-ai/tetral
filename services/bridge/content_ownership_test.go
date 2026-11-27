@@ -7,9 +7,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// The Runtime's tests corrupt this legal envelope one ownership fact at a time;
-// its reasoning, signature and input carry sentinels its diagnostics must not
-// disclose.
 func TestPostgreSQLContentOwnershipEnvelope(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	f.store.RuntimeBindingTokenHMACKey = []byte("content-ownership-test-binding-key")

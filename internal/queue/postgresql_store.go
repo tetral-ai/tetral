@@ -20,12 +20,8 @@ import (
 type PostgreSQLQueueStore struct {
 	client      *dbconnect.Client
 	retryPolicy RetryPolicy
-	// jobRunner is the process's direct Job Runner scheduler; a Queue process
-	// constructs exactly one store.
-	jobRunner *jobRunnerScheduler
-	// queueWait is the Queue service's queue_jobs_queue_wait_seconds; the
-	// store of any other process observes no wait.
-	queueWait *workload.Histogram
+	jobRunner   *jobRunnerScheduler
+	queueWait   *workload.Histogram
 }
 
 func NewPostgreSQLStore(client *dbconnect.Client) *PostgreSQLQueueStore {
@@ -45,11 +41,6 @@ func NewPostgreSQLStoreWithRetryPolicy(client *dbconnect.Client, policy RetryPol
 	return store
 }
 
-// ObserveQueueWaitIn makes each committed lease observe its wait in
-// registry's queue_jobs_queue_wait_seconds, which the Queue service's table
-// declares; the Queue service calls it on its one store. Every kind's series
-// exists from then on, so that a kind that has not been leased reads zero
-// rather than as missing.
 func (s *PostgreSQLQueueStore) ObserveQueueWaitIn(registry *workload.Registry) {
 	s.queueWait = registry.Histogram("queue_jobs_queue_wait_seconds", "Time a queue job waited from its ready_at to its lease.", "kind")
 	for _, kind := range knownKinds {
@@ -184,9 +175,6 @@ func EnqueueTx(ctx context.Context, tx enqueueTransaction, request EnqueueReques
 	return jobs[0], nil
 }
 
-// CancelTx conditionally cancels one exact pending Queue notification inside
-// its owning business transaction. It never searches by a partial business
-// identity and never changes leased or terminal work.
 func CancelTx(ctx context.Context, tx queueMutationTransaction, request TargetedCancelRequest) (bool, error) {
 	if tx == nil {
 		return false, &ValidationError{Message: "queue transaction is required"}
@@ -244,9 +232,6 @@ type queuePartitionCounterKey struct {
 	partitionKey string
 }
 
-// EnqueueBatchTx validates the complete request set, locks every partition
-// counter, and then acquires outgoing job locks in canonical order. Returned
-// jobs retain the caller's request association.
 func EnqueueBatchTx(ctx context.Context, tx enqueueTransaction, requests []EnqueueRequest) ([]*Job, error) {
 	normalized := make([]EnqueueRequest, len(requests))
 	for index, request := range requests {
@@ -430,32 +415,6 @@ func existingActiveDedupeJob(ctx context.Context, tx enqueueTransaction, workspa
 	))
 }
 
-// leaseEligibilityPredicate is the lease-compatibility rule set of the direct
-// Job Runner lease's exact token-mint UPDATE. It reads the structured birth
-// facts of the queue_jobs row aliased candidate, current Session lifecycle and
-// current Queue custody; payload JSON is never authority. Blockers of every
-// kind count, whether or not the direct lease can return that kind.
-//
-//   - Due: the candidate is pending and available_at is at or before
-//     clock_timestamp().
-//   - Session lifecycle: no causal Session admits partition work;
-//     session_delete_cleanup requires an existing deleted Session; every other
-//     kind admits a missing Session but rejects a deleted or terminated one.
-//     The correlated scalar lookup keeps this a primary-key probe per
-//     candidate; an EXISTS form lets discovery hash every Session.
-//   - Leased partition, Thread and Session custody: another leased partition
-//     job blocks its partition; a Thread candidate is blocked by a leased
-//     Session-scope job of its Session or a leased job of its Thread, except
-//     that an interrupt ignores runtime_config_update; a Session candidate is
-//     blocked by any leased Thread or Session job of its Session.
-//   - Pending predecessors: a due same-partition job blocks on higher
-//     priority or equal priority and earlier sequence; a due earlier Thread or
-//     Session job blocks a Session candidate (delete cleanup ignores other
-//     kinds); Thread rules ignore due time: an earlier Session job blocks
-//     (interrupt ignores config), and on the same Thread a pending recovery
-//     blocks an interrupt, a pending interrupt blocks ordinary work and later
-//     interrupts, and an earlier ordinary job blocks ordinary work; a recovery
-//     candidate ignores pending interrupts.
 func leaseEligibilityPredicate() string {
 	return `candidate.status = 'pending'
 	    AND candidate.available_at <= clock_timestamp()
@@ -545,11 +504,6 @@ func leaseEligibilityPredicate() string {
 	    )`
 }
 
-// leaseAttemptCountExpression is the attempt bookkeeping of every token mint:
-// one more attempt, except that interrupt, cleanup and agent-mail
-// finalization leases are clamped at their effective budget so a final
-// barrier can be re-leased. defaultMaxAttempts is the SQL parameter of the
-// Queue default for an unset max_attempts.
 func leaseAttemptCountExpression(defaultMaxAttempts string) string {
 	return `CASE
 		          WHEN candidate.control_class = 'interrupt'
@@ -659,12 +613,6 @@ func (s *PostgreSQLQueueStore) ReclaimExpiredLeases(ctx context.Context, request
 	return reclaimed, nil
 }
 
-// PruneJobRunnerTerminalJobs deletes old terminal rows of the five Job Runner
-// kinds through the Queue-only security-definer tetral_prune_job_runner_jobs,
-// one transaction per terminal state in acknowledged, cancelled,
-// dead_lettered order. A state's error is recorded and the remaining states
-// are still attempted while ctx permits; the returned error joins them. It
-// never touches nonterminal rows or partition counters.
 func (s *PostgreSQLQueueStore) PruneJobRunnerTerminalJobs(ctx context.Context, request JobRunnerTerminalRetentionRequest) (JobRunnerTerminalRetentionResult, error) {
 	var result JobRunnerTerminalRetentionResult
 	if s == nil || s.client == nil {
@@ -704,9 +652,6 @@ func (s *PostgreSQLQueueStore) PruneJobRunnerTerminalJobs(ctx context.Context, r
 	return result, errors.Join(errs...)
 }
 
-// SweepEmptyPartitionCounters removes counters only after every Queue job in
-// the partition has gone. The locked-row recheck prevents deletion from
-// racing a concurrent enqueue that uses the same counter.
 func (s *PostgreSQLQueueStore) SweepEmptyPartitionCounters(ctx context.Context, request EmptyPartitionCounterSweepRequest) (int, error) {
 	if request.Limit < 0 {
 		return 0, &ValidationError{Message: "limit must not be negative"}
@@ -837,9 +782,6 @@ func (s *PostgreSQLQueueStore) Heartbeat(ctx context.Context, request HeartbeatR
 	return heartbeat, nil
 }
 
-// AssertExactLeaseTx locks and validates one complete Queue custody identity.
-// The database clock is sampled only after the row lock is acquired so a lease
-// that expires while waiting never authorizes the surrounding transaction.
 func AssertExactLeaseTx(ctx context.Context, tx *dbconnect.Tx, request ExactLeaseRequest) (bool, error) {
 	if tx == nil {
 		return false, &ValidationError{Message: "queue transaction is required"}
@@ -978,9 +920,6 @@ func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, requ
 	return true, inputIDs, eventIDs, nil
 }
 
-// CancelLeasedRuntimeInputCustodyTx atomically closes the exact Queue lease and
-// its matching active Inbox after Runtime reports barrier-stale. The source
-// Event remains audit-only.
 func CancelLeasedRuntimeInputCustodyTx(ctx context.Context, tx *dbconnect.Tx, request CancelLeasedRuntimeInputRequest) (bool, error) {
 	if request.Lease.Kind != KindRuntimeInput || request.SessionID == "" || request.RuntimeInputID == "" || request.InputKind == "" {
 		return false, &ValidationError{Message: "complete barrier-stale runtime input identity is required"}
@@ -1037,10 +976,6 @@ func CancelLeasedRuntimeInputCustodyTx(ctx context.Context, tx *dbconnect.Tx, re
 	return true, nil
 }
 
-// DeferLeasedRuntimeInputCustodyTx atomically returns one barrier-blocked
-// delivery to its existing Inbox and Queue owners. This is not a retry: no
-// Runtime execution crossed the CommitInputs barrier, so the lease attempt is
-// refunded and the original job is immediately eligible when ordering permits it.
 func DeferLeasedRuntimeInputCustodyTx(ctx context.Context, tx *dbconnect.Tx, request DeferLeasedRuntimeInputRequest) (bool, error) {
 	if request.Lease.Kind != KindRuntimeInput || request.SessionID == "" || request.RuntimeInputID == "" || request.InputKind == "" {
 		return false, &ValidationError{Message: "complete barrier deferral runtime input identity is required"}
@@ -1119,9 +1054,6 @@ func (s *PostgreSQLQueueStore) Ack(ctx context.Context, request AckRequest) (boo
 	return updated, err
 }
 
-// AckTx acknowledges one leased job inside a caller-owned business
-// transaction. It is used when durable business state and removal of the
-// current Queue notification must become visible together.
 func AckTx(ctx context.Context, tx queueMutationTransaction, request AckRequest) (bool, error) {
 	if err := validateFencedRequest(request.WorkspaceID, request.JobID, request.LeaseToken); err != nil {
 		return false, err
@@ -1397,14 +1329,6 @@ func (s *PostgreSQLQueueStore) Defer(ctx context.Context, request DeferRequest) 
 	return updated, nil
 }
 
-// ReleaseUnstartedJob returns one direct Job Runner lease that its trusted
-// caller observed but never dispatched. Queue does not infer non-execution
-// from the token: the Runner coordinator calls this only before dispatch, and
-// the private lease_previous_attempt_count proves the token came from the
-// direct lease. The saved attempt count is restored exactly, including a
-// clamped finalization attempt, and the row is immediately pending; dedupe,
-// partition sequence, payload, defer count, errors and Inbox state are kept.
-// A stale, duplicate or expired token reports false.
 func (s *PostgreSQLQueueStore) ReleaseUnstartedJob(ctx context.Context, request ReleaseUnstartedJobRequest) (bool, error) {
 	if err := validateFencedRequest(request.WorkspaceID, request.JobID, request.LeaseToken); err != nil {
 		return false, err
@@ -1425,8 +1349,6 @@ func (s *PostgreSQLQueueStore) ReleaseUnstartedJob(ctx context.Context, request 
 		if err != nil {
 			return err
 		}
-		// Session arbitration precedes the exact Queue row lock, as in every
-		// writer of Session-scoped custody.
 		if causalSessionID.Valid {
 			if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(request.WorkspaceID), causalSessionID.String); err != nil {
 				return err
@@ -1446,8 +1368,6 @@ func (s *PostgreSQLQueueStore) ReleaseUnstartedJob(ctx context.Context, request 
 		if err != nil {
 			return err
 		}
-		// Sample database time only after any row-lock wait: a lease that
-		// expired while waiting must not be refunded.
 		var now time.Time
 		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 			return err
@@ -1489,25 +1409,6 @@ func (s *PostgreSQLQueueStore) ReleaseUnstartedJob(ctx context.Context, request 
 	return released, nil
 }
 
-// queueRetryDelay is the Queue-owned retry/defer backoff. Retry carries no
-// client delay authority: RetryRequest reports only the failure (ErrorKind,
-// ErrorMessage) and has no retry_after field, so the durable available_at is
-// derived here from the transition-owned counter as capped exponential backoff
-// with full jitter. Retry supplies attempt_count; runtime_config_update Defer
-// supplies its scoped defer_count. The doubling
-// loop yields capDelay = min(MaxDelay, BaseDelay*2^(count-1)), saturating at MaxDelay, and the
-// returned delay is uniform in [0, capDelay] (RandomInt64(capDelay+1) makes the
-// cap inclusive). The transitions share this computation; the RetryPolicy inputs
-// (BaseDelay 1s, MaxDelay 1m, MaxAttempts DefaultMaxAttempts) are filled by
-// normalizeRetryPolicy.
-//
-// The Retry caller reschedules with this delay only while budget remains; once
-// the leased row's attempt_count reaches the effective max_attempts (the row's
-// max_attempts, or the policy default when the stored value is 0) the job goes
-// to dead_lettered instead, so a persistently failing job stops looping.
-//
-// UPDATE-WITH: the Retry and Defer transitions in this file, and RetryPolicy /
-// normalizeRetryPolicy.
 func queueRetryDelay(policy RetryPolicy, attemptCount int) time.Duration {
 	capDelay := policy.BaseDelay
 	for attempt := 1; attempt < attemptCount && capDelay < policy.MaxDelay; attempt++ {
@@ -1542,9 +1443,6 @@ func (s *PostgreSQLQueueStore) DeadLetter(ctx context.Context, request DeadLette
 	return updated, err
 }
 
-// DeadLetterTx terminalizes one live lease inside a caller-owned business
-// transaction. Business state that depends on exhaustion must use this helper
-// so its durable settlement and release of Queue custody commit together.
 func DeadLetterTx(ctx context.Context, tx queueMutationTransaction, request DeadLetterRequest) (bool, error) {
 	if err := validateFencedRequest(request.WorkspaceID, request.JobID, request.LeaseToken); err != nil {
 		return false, err
@@ -1585,11 +1483,6 @@ func DeadLetterTx(ctx context.Context, tx queueMutationTransaction, request Dead
 	return rowsAffected(result), nil
 }
 
-// ReplaceMalformedRuntimeInputCustody atomically retires a lease-fenced
-// malformed runtime-input job and, when a canonical queued Inbox fact exists,
-// creates its sole replacement. The malformed payload contributes no business
-// fields. The transaction takes the common Session owner, exact Queue lease,
-// Inbox row, and replacement partition counter in that order.
 func (s *PostgreSQLQueueStore) ReplaceMalformedRuntimeInputCustody(
 	ctx context.Context,
 	request ReplaceMalformedRuntimeInputCustodyRequest,
@@ -1809,7 +1702,6 @@ func (s *PostgreSQLQueueStore) Cancel(ctx context.Context, request CancelRequest
 	return cancelled, nil
 }
 
-// queueJobColumns is the RETURNING/SELECT projection read by scanJob.
 const queueJobColumns = `id, workspace_id, kind, partition_key, queue_partition_sequence, dedupe_key, payload_version,
 		            status, payload_json, priority, available_at, leased_by, lease_token,
 		            leased_at, leased_until, attempt_count, max_attempts, created_at, updated_at, trace_context, ready_at`
@@ -1874,8 +1766,6 @@ func scanJob(row interface{ Scan(dest ...any) error }) (*Job, error) {
 	return &job, nil
 }
 
-// observeQueueWait records, once per committed lease, how long the job waited
-// from its ready_at to its leased_at, the lease statement's clock_timestamp().
 func (s *PostgreSQLQueueStore) observeQueueWait(jobs ...*Job) {
 	for _, job := range jobs {
 		if job == nil || job.LeasedAt == nil {

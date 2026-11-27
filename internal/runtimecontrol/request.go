@@ -17,12 +17,6 @@ type RuntimeTerminationResult struct {
 	CloseoutEventID string `json:"closeout_event_id"`
 }
 
-// SettleRuntimeTerminationTx is the Session termination owner shared by
-// Bridge's Runtime-declared terminal failure and Job Runner's exhausted
-// interrupt fence and delivery exhaustion.
-// Main-session termination also cancels queued and parked input: retaining the
-// binding for closeout replay must not leave delivery authority for a terminal
-// Session. Child termination remains scoped to active custody for that Thread.
 func SettleRuntimeTerminationTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
