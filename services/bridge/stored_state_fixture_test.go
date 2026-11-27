@@ -12,10 +12,14 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/environment"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -48,26 +52,71 @@ func newStateFixture(t *testing.T) *stateFixture {
 	}
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	workload := storagetest.OpenWorkloadDB(t, admin, "bridge")
-	sessionID, threadID, bindingID, podUID := id.New("sesn_"), id.New("sthr_"), id.New("bind_"), id.New("pod_")
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	sessionID, threadID := createStateSession(t, admin, dbconnect.NewClientForTesting(workload.OpenWorkload(t, "api", nil)))
+	podUID := id.New("pod_")
 	store := newStateBridgeStore(workload)
 	client, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(store), podUID)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer sandbox-production-runtime-token")
+	processID := "process_" + podUID
+	registered, err := client.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID})
+	if err != nil {
+		t.Fatalf("the Runtime process registers: %v", err)
+	}
+	if _, err := client.ReportRuntimeProcess(ctx, &bridgev1.ReportRuntimeProcessRequest{RuntimeProcessId: processID, RegistrationReceipt: registered.GetRegistrationReceipt(), Phase: bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING}); err != nil {
+		t.Fatalf("the Runtime process reports accepting: %v", err)
+	}
 	runnerClient := dbconnect.NewClientForTesting(workload.OpenWorkload(t, "job_runner", nil))
 	visibility := jobrunnertest.NewBindingVisibility(admin)
+	pod := kubernetes.BindingCandidate{Namespace: "tetral-agent-runtime", PodName: "runtime-" + podUID, PodUID: podUID, PodIP: "10.0.0.10"}
 	return &stateFixture{
 		t: t, ctx: ctx, admin: admin, workload: workload, store: store, client: client,
-		scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID),
+		scope: sessionfixture.BridgeAPIScope(sessionID, threadID, "", 0, podUID),
 		api:   sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(workload.OpenWorkload(t, "api", nil)))),
 		queue: queue.NewPostgreSQLStore(runnerClient),
 		runner: jobrunner.NewPostgreSQLRuntimeDeliveryStore(runnerClient, 9090, jobrunner.KubernetesRuntimeTargetResolver{
-			Snapshot: visibility.Snapshot, GetPod: visibility.GetPod, LoadClient: jobrunnertest.UnavailableLoadClient(),
+			Snapshot: func() kubernetes.BindingVisibilitySnapshot {
+				bound := visibility.Snapshot()
+				if !bound.Ready {
+					return bound
+				}
+				return kubernetes.NewBindingVisibilitySnapshotForTest(true, []kubernetes.BindingCandidate{pod})
+			},
+			GetPod: visibility.GetPod, LoadClient: jobrunnertest.PlacementLoadClient(t),
 		}),
 		leased: map[string]*queue.Job{},
 	}
+}
+
+func createStateSession(t *testing.T, admin *sql.DB, client *dbconnect.Client) (sessionID, mainID string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := workspace.NewSeeder(admin).Seed(ctx, workspace.DefaultID, "default"); err != nil {
+		t.Fatal(err)
+	}
+	agents := agent.NewService(agent.NewPostgreSQLAgentStore(client))
+	created, err := agents.Create(ctx, workspace.DefaultID, agent.CreateAgentRequest{AgentConfig: agent.AgentConfig{
+		Name: "stored state", Model: "openai/gpt-6.2-astra", Tools: agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
+	}})
+	if err != nil {
+		t.Fatalf("the API creates the Agent: %v", err)
+	}
+	environment, err := environment.NewService(environment.NewPostgreSQLEnvironmentStore(client)).Create(ctx, workspace.DefaultID, environment.CreateEnvironmentRequest{Name: id.New("stored_state_")})
+	if err != nil {
+		t.Fatalf("the API creates the Environment: %v", err)
+	}
+	version := 1
+	response, err := session.NewService(agents, nil, session.NewPostgreSQLSessionStore(client), nil).Create(ctx, workspace.DefaultID, session.CreateRequest{
+		Agent: session.AgentReference{ID: created.ID, Version: &version}, EnvironmentID: environment.ID,
+	})
+	if err != nil {
+		t.Fatalf("the API creates the Session: %v", err)
+	}
+	if err := admin.QueryRowContext(ctx, `SELECT main_thread_id FROM sessions WHERE workspace_id='default' AND id=$1`, response.ID).Scan(&mainID); err != nil {
+		t.Fatal(err)
+	}
+	return response.ID, mainID
 }
 
 func newStateBridgeStore(workload *storagetest.WorkloadDB) *PostgreSQLBridgeAPIStore {
@@ -135,6 +184,7 @@ func (f *stateFixture) deliver(inputIDs ...string) {
 		if err != nil || plan.AttemptedBinding.BindingID == "" {
 			f.t.Fatalf("Job Runner's delivery of %s = %+v, %v", inputID, plan, err)
 		}
+		f.scope.Binding.BindingId, f.scope.Binding.BindingGeneration = plan.AttemptedBinding.BindingID, plan.AttemptedBinding.Generation
 		if plan.Interrupt != nil {
 			f.leased[inputID] = leased
 			continue
