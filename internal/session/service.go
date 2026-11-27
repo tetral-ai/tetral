@@ -253,7 +253,10 @@ func (s *Service) ArchiveThread(ctx context.Context, ws workspace.ID, sessionID 
 func (s *Service) Update(ctx context.Context, ws workspace.ID, sessionID string, request UpdateRequest) (*Response, error) {
 	var updated *Session
 	update := func(tx Transaction) error {
-		current, err := s.lockMutableSession(ctx, tx, sessionID)
+		if err := tx.RequireSessionUsableForUpdate(ctx, sessionID); err != nil {
+			return err
+		}
+		current, err := lockUnarchivedSession(ctx, tx, sessionID)
 		if err != nil {
 			return err
 		}
@@ -587,6 +590,10 @@ func (s *Service) lockMutableSession(ctx context.Context, tx Transaction, sessio
 	if err := tx.RequireSessionUsableForMutation(ctx, sessionID); err != nil {
 		return nil, err
 	}
+	return lockUnarchivedSession(ctx, tx, sessionID)
+}
+
+func lockUnarchivedSession(ctx context.Context, tx Transaction, sessionID string) (*Session, error) {
 	storedSession, err := tx.LockSession(ctx, sessionID)
 	if err != nil {
 		return nil, err

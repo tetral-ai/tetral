@@ -74,7 +74,7 @@ only a change of the copy advances it.
 
 | Stage | Rule | Owner |
 | --- | --- | --- |
-| admit | The Session must be runtime-idle: status not `running`; no pending or leased `runtime_input`, `runtime_config_update` or `cleanup_session` job; no delivering or accepted Inbox row; no cleanup claim. Otherwise 409 and no write. | `rejectRuntimeConfigUpdateRaces` (`postgresql_store.go`) |
+| admit | The Session must be runtime-idle: status not `running`; no pending or leased `runtime_input`, `runtime_config_update` or `cleanup_session` job; no delivering or accepted Inbox row; no cleanup claim. Otherwise 409 and no write. The one exception: an update that leaves the Session unchanged, while the only such job is the delivery of the Session's current `config_generation`, answers the unchanged Session. | `rejectRuntimeConfigUpdateRaces`, `RequireSessionUsableForUpdate` (`postgresql_store.go`) |
 | apply | Each sent field replaces that field of the copy whole, and the result is validated as one Agent's tools and MCP servers. | `resolveRuntimeAgentConfigPatch` (`service.go`) |
 | commit | When the copy changes, `config_generation` advances by one and exactly one `runtime_config_update` job is enqueued; an equal copy changes neither. | `UpdateSession`, `enqueueRuntimeConfigUpdate` (`postgresql_store.go`) |
 

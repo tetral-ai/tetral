@@ -263,10 +263,19 @@ func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 	if first <= generation {
 		t.Fatalf("the replacement left the config generation at %d; it was %d", first, generation)
 	}
-	delivery.deliver(t, sessionID)
-	d.request(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{"tools": []any{editOff}}})
+	repeated := d.object(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{"tools": []any{editOff}}})
+	if !reflect.DeepEqual(path(repeated, "agent"), path(replaced, "agent")) {
+		t.Fatalf("the same value again answers the agent %v; want the copy %v", path(repeated, "agent"), path(replaced, "agent"))
+	}
 	if _, second := sessionCopy(t, admin, sessionID); second != first {
 		t.Fatalf("the same value again moved the config generation from %d to %d", first, second)
+	}
+	var deliveries int
+	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM queue_jobs WHERE kind='runtime_config_update' AND status IN ('pending','leased') AND partition_key LIKE '%' || $1`, sessionID).Scan(&deliveries); err != nil {
+		t.Fatal(err)
+	}
+	if deliveries != 1 {
+		t.Fatalf("the replacement and its repeat left %d config deliveries; want one", deliveries)
 	}
 	if got := path(d.object(t, http.MethodGet, "/v1/sessions/"+sessionID+"?beta=true", nil), "agent", "multiagent"); !reflect.DeepEqual(got, multiagent) {
 		t.Fatalf("after the Session updates the Session's multiagent is %v; want the pinned version's %v", got, multiagent)

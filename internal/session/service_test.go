@@ -2528,6 +2528,10 @@ func (tx *recordingSessionTx) ListSessions(context.Context, ListOptions) ([]*Ses
 }
 
 func (tx *recordingSessionTx) RequireSessionUsableForMutation(_ context.Context, sessionID string) error {
+	return tx.requireUsable(sessionID, true)
+}
+
+func (tx *recordingSessionTx) requireUsable(sessionID string, pendingConfigConflicts bool) error {
 	sess, ok := tx.store.sessions[sessionID]
 	if !ok {
 		return &NotFoundError{Message: "session not found"}
@@ -2546,13 +2550,17 @@ func (tx *recordingSessionTx) RequireSessionUsableForMutation(_ context.Context,
 	switch {
 	case tx.store.pendingRuntimeInput:
 		return &ConflictError{Message: "session has pending runtime input", InvalidRequest: true}
-	case tx.store.pendingRuntimeConfigUpdate:
+	case tx.store.pendingRuntimeConfigUpdate && pendingConfigConflicts:
 		return &ConflictError{Message: "session has pending runtime config update", InvalidRequest: true}
 	case tx.store.pendingCleanup:
 		return &ConflictError{Message: "session cleanup is in progress", InvalidRequest: true}
 	default:
 		return nil
 	}
+}
+
+func (tx *recordingSessionTx) RequireSessionUsableForUpdate(_ context.Context, sessionID string) error {
+	return tx.requireUsable(sessionID, false)
 }
 
 func nullTimeFromTime(value *time.Time) sql.NullTime {
