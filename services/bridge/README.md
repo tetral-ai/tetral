@@ -7,7 +7,7 @@ loop needs persisted crosses exactly one boundary — a Bridge RPC — and
 each durable-write RPC commits its result in one PostgreSQL transaction;
 read-only resolvers are the exception. Some write RPCs also open separate
 short transactions around that commit: after commit, `WriteEvent`,
-`CommitInternalToolRepair`, `FinishIdle`, `CommitTaskNotificationResult`,
+`FinishIdle`, `CommitTaskNotificationResult`,
 `MarkChildThreadActive` and child close re-read the current binding in a
 read-only transaction and report a superseded scope as stale, and an interrupt
 `CommitInputs` reads its request event for its log in another,
@@ -236,9 +236,9 @@ separate 32 MiB transport fuse and existing per-attachment semantic limits.
 
 | Group | RPCs | Settles |
 | --- | --- | --- |
-| Context | `LoadContext` | Cold-start one thread from current durable facts: ordered Messages, Request/Tool Events, direct internal-repair Message/Event references, unresolved pending tool waits, and pending media. Runtime reconstructs its checkpoint from these direct identities; Bridge does not project Message mutation history. |
+| Context | `LoadContext`, `ReadInputContent` | Cold-start one thread from its rows: the thread's turn state, its entries with their parts, its request and call rows, its unresolved waits, its accepted mailbox rows and pending media. An answer stays under one message's size; a mailbox row's content that does not fit is read in parts with `ReadInputContent` and its continuation, which a pod that no longer holds the binding is refused. Bridge does not project Message mutation history. |
 | Input | `CommitInputs`, `CommitTaskNotificationResult` | User / inter-agent / internal-reviewer inputs stamp and project in one transaction. Tool confirmation settles the named pending-tool state. Interrupt intent makes Bridge census every unfinished durable Tool Use, write and consume one honest terminal conversation result per target, cancel the target's accepted messages and rejections before its fence, which the Runtime drops at that interrupt, and stamp their source events processed with one feed revision in the same transaction so that no hand-back delivers them again, and return only minimal hot-state projections; background-task settlement stays with the computer's tool reports and never creates a second public Tool Result. |
-| Events | `WriteEvent`, `CommitInternalToolRepair` | One non-result semantic event plus its projection in one transaction; a public Tool Use may carry the anchored prefix of completed reasoning parts. An invalid-tool repair atomically appends its private reasoning prefix and Tool Call/Result pair, with one rehydratable result Event. An absent or empty prefix preserves the ordinary repair declaration identity. |
+| Events | `WriteEvent` | One non-result semantic event plus its projection in one transaction; a public Tool Use may carry the anchored prefix of completed reasoning parts. An event whose payload holds a key its served event drops is refused. |
 | Settlement | `SettleToolResult`, `WriteRequestEnd`, `FinishIdle`, `CommitRuntimeTermination` | `SettleToolResult` derives one public result Event and terminal Tool projection from the named durable Tool Use; its closed result is only committed, duplicate, or stale. Request End writes usage and cumulative projection in one transaction. An ordinary successful end may append only its final not-yet-durable Assistant members before sealing the existing model-request projection; retryable failure seals only content already durable and carries the reschedule leg. An interrupt during an open provider request joins its separately owned `CommitInputs` envelope. The reschedule leg increments the durable per-thread retry budget and writes rescheduled status only when the ceiling admits — at most one terminal end per model request, a losing close yields. `FinishIdle` writes the thread's idle event, a sub-agent's completion mail and the idle status in one transaction. `CommitRuntimeTermination` validates the open durable turn and stores only deterministic terminal declarations. A child failure remains local and, when the child is a sub-agent, commits its completion mail; a Main failure atomically closes every non-terminal sibling request and Tool obligation, cancels remaining Session input custody, closes the live residency row to `idle` without arming ordinary TTL cleanup, and terminates the Session while retaining the binding identity only for closeout replay, without mailing the terminal Main Thread. |
 | Children | `CreateSubagentThread`, `EnsureApprovalReviewerTrunk`, `EnsureApprovalReviewerSidecar`, `AdmitApprovalReviewInput`, `ResolveChildThread`, `ListChildThreads`, `DeliverInterAgentMail`, `ReadAgentMail`, `AdmitChildInterrupt`, `AwaitChildInterrupt`, `CloseChildControl`, `CloseApprovalReviewer`, `MarkChildThreadActive` | Bridge-owned child identity and exact snapshot of Runtime-selected parent Message references; accepted reviewer Inbox custody; durable sender-time mail delivery plus target-owned text reads; durable subtree interrupt admission and completion; operation-specific child control and reviewer lifecycle marks |
 | Machine tools | `AdmitToolCall`, `AdmitToolControl`, `CancelToolCall`, `AwaitToolCall` | Admission of a call for a Session computer with its tool result row, task and dispatch record in one transaction, routed to the computer's connection, request or preparation; `write_stdin` on its task's recorded route; the turn-end cancel of a waiting call; the wait for a call's settlement, with no deadline of its own |
@@ -353,7 +353,7 @@ changes provider-context eligibility while retaining the original audit events.
   event-specific append to the request's Assistant parts in one transaction. Usage,
   transport metadata, raw provider payloads, request ids, and raw attachment
   bytes never project. Opening or resolving an external wait updates
-  `session_pending_tool_uses` in the same transaction: the trigger is the tool
+  `session_tool_calls` in the same transaction: the trigger is the tool
   event's `evaluated_permission`. `ask` upserts an approval route with
   `status='pending'` and no decision; `allow` and `deny` upsert
   `status='resolving'` routes with the corresponding decision
@@ -398,8 +398,8 @@ changes provider-context eligibility while retaining the original audit events.
   `agent.thread_message_received` carry the mail text verbatim; a completion
   mail is the sub-agent's final answer, which may contain U+0000. Each writer
   stores the envelope identity (delivery, source and target Thread, source
-  Tool Use) in the `agent_mail_*` columns with the values it puts in the
-  payload, and every mail lookup, join and index uses those columns; a reader
+  Tool Use) in the mailbox row's `mail_*` columns, and a child's lineage in its
+  `session_threads` row; every mail lookup, join and index uses those columns; a reader
   that needs the message decodes the payload in Go and never casts it to JSON
   or JSONB.
 - **Event feed.** Every feed-producing writer inserts its event through
@@ -468,7 +468,7 @@ changes provider-context eligibility while retaining the original audit events.
   source envelope. Bridge derives and terminalizes the locked unfinished-Tool
   census in the nested input transaction. The response carries only the
   operation-specific interrupt Tool outcomes needed by the caller.
-  The reschedule leg increments `session_turn_retries` and writes rescheduled
+  The reschedule leg increments the thread row's attempt counter and writes rescheduled
   status only when the ceiling admits. Private `LoadContext` direct facts pair
   that accepted attempt with the effective deadline from the request-end receipt
   and identify the request's Assistant message sequence; Runtime consumes those
@@ -674,13 +674,13 @@ changes provider-context eligibility while retaining the original audit events.
 
 The platform's widest writer surface, every row keyed by `workspace_id` and
 idempotent: runtime-side `session_events` and the `session_messages`
-projection with its Assistant `session_message_parts`; `session_pending_tool_uses`; `session_background_tasks`;
-`session_runtime_inbox` (Runtime commits and interrupt receipts); request usage detail rows
+projection with its `session_message_parts`; `session_model_requests`; `session_tool_calls`; `session_background_tasks`;
+`session_runtime_inbox` (Runtime commits and interrupt receipts); the usage columns of the request rows
 and the `sessions.usage` projection;
 `session_transient_attachments`;
 the collection of expired `session_attachments` rows, past-due
 `session_attachment_uploads` entries and their blobs;
-`session_turn_retries`;
+the turn state of `session_threads` (run, attempts, retry time, stop reason);
 `session_runtime_tool_results` (including the `tool_kind = mcp`
 claim/stage/consume lifecycle); `session_runtime_status` (the binding columns, and the Session's running/idle
 change through `runtimecontrol.RefreshSessionStatusTx`)
