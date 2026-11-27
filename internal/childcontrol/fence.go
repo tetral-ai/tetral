@@ -57,8 +57,7 @@ func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 	 WHERE inbox.workspace_id=$1 AND inbox.session_id=$2
 	   AND inbox.input_kind='interrupt_control'
 	   AND inbox.control_disposition='pending_control'
-	   AND ancestors.status NOT IN ('failed','terminated')
-	 FOR SHARE OF inbox`, workspaceID, sessionID, threadID)
+	   AND ancestors.status NOT IN ('failed','terminated')`, workspaceID, sessionID, threadID)
 	if err != nil {
 		return false, err
 	}

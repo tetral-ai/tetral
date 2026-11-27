@@ -30,8 +30,10 @@ func TestAppendClientEventsChecksCommittedChildCloseWithAPIRole(t *testing.T) {
 	}
 	if _, err := admin.Exec(`INSERT INTO session_runtime_inbox (
    workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,
-   binding_id,binding_generation,target_pod_uid,created_at,updated_at,committed_at
- ) VALUES ('default',$1,$2,'close_input','interrupt_control','committed','bind_close',7,'pod_close',now(),now(),now())`, sessionID, childID); err != nil {
+   binding_id,binding_generation,target_pod_uid,created_at,updated_at,committed_at,
+   control_operation_id,control_action,control_disposition,control_source_tool_use_event_id
+ ) VALUES ('default',$1,$2,'close_input','interrupt_control','committed','bind_close',7,'pod_close',now(),now(),now(),
+   'ctrl_close','close','pending_control','evt_close_source')`, sessionID, childID); err != nil {
 		t.Fatal(err)
 	}
 	service := newSessionEventServiceForTest(workload.DB)
