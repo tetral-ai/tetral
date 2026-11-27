@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
@@ -60,13 +62,26 @@ func (b childTask) notificationState(t *testing.T) notificationState {
 	return notificationState{status: status, runID: row["run_id"].(string), jobs: jobs, entries: entries, events: events, terminalEvent: terminal}
 }
 
-func (b childTask) stopChild(t *testing.T, action bridgev1.ChildControlAction) (repeated notificationState) {
+func (b childTask) stopChild(t *testing.T, action bridgev1.ChildControlAction) notificationState {
+	t.Helper()
+	return b.finishStop(t, action, b.admitStop(t, action))
+}
+
+func (b childTask) commitResult(scope *bridgev1.RuntimeScope) (*bridgev1.CommitTaskNotificationResultResponse, error) {
+	return b.f.runtime.Bridge.CommitTaskNotificationResult(b.f.ctx, &bridgev1.CommitTaskNotificationResultRequest{Scope: scope, RuntimeInputId: queue.FormatTaskNotificationRuntimeInputID(b.task)})
+}
+
+func stopTool(action bridgev1.ChildControlAction) string {
+	if action == bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE {
+		return "close_agent"
+	}
+	return "interrupt_agent"
+}
+
+func (b childTask) admitStop(t *testing.T, action bridgev1.ChildControlAction) string {
 	t.Helper()
 	f, s := b.f, b.s
-	tool := "interrupt_agent"
-	if action == bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE {
-		tool = "close_agent"
-	}
+	tool := stopTool(action)
 	source, err := f.runtime.Bridge.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{Scope: s.scope, RuntimeWriteId: "rwrite_" + tool + "_" + b.c.thread, ModelRequestId: s.request,
 		ToolDeclaration: sessionfixture.BridgeToolDeclarationWithRouteForTest("call_"+tool+"_"+b.c.thread, tool, fmt.Sprintf(`{"task_name":"task_%s"}`, b.c.thread), "allow")})
 	if err != nil || source.GetCommitted() == nil {
@@ -77,7 +92,13 @@ func (b childTask) stopChild(t *testing.T, action bridgev1.ChildControlAction) (
 	if err != nil || admitted.GetCommitted().GetControlOperationId() == "" {
 		t.Fatalf("admit %s = %v, %v", tool, admitted, err)
 	}
-	control := admitted.GetCommitted().GetControlOperationId()
+	return admitted.GetCommitted().GetControlOperationId()
+}
+
+func (b childTask) finishStop(t *testing.T, action bridgev1.ChildControlAction, control string) (repeated notificationState) {
+	t.Helper()
+	f, s := b.f, b.s
+	tool := stopTool(action)
 	interruptID := f.row(`SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND session_thread_id=$2 AND input_kind='interrupt_control'`,
 		s.id, b.c.thread)["runtime_input_id"].(string)
 	runnerDB := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "job_runner", nil))
@@ -178,10 +199,20 @@ func TestAnInterruptCommitsTheTaskNotificationItsRunTookOnceAndLeavesAnUnclaimed
 	}
 }
 
-func TestTheHolderOfATaskNotificationThatAnInterruptCommittedIsAnsweredItsEntryAndALostBindingStale(t *testing.T) {
+func TestATaskNotificationsCommitIsRefusedBeforeItsDeliveryAnsweredItsEntryAfterAnInterruptAndStaleOnlyWithoutTheBinding(t *testing.T) {
 	b := childWithBackgroundTask(t)
 	b.terminal()
 	b.c.finishIdle()
+	undelivered := b.notificationState(t)
+	operationRows := func() int {
+		return b.f.count(`SELECT count(*) FROM session_bridge_operations WHERE runtime_input_id=$1`, queue.FormatTaskNotificationRuntimeInputID(b.task))
+	}
+	if _, err := b.commitResult(b.c.scope); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("the holder's commit of a notification delivered under no binding = %v; want FailedPrecondition and no stale answer", err)
+	}
+	if after := b.notificationState(t); !reflect.DeepEqual(after, undelivered) || operationRows() != 0 {
+		t.Fatalf("the refused commit left the notification %+v and %d operations; want %+v and none", after, operationRows(), undelivered)
+	}
 	b.deliverNotification(t)
 	running, err := b.f.runtime.Bridge.WriteEvent(b.f.ctx, &bridgev1.WriteEventRequest{Scope: b.c.scope, RuntimeWriteId: "rwrite_running_notification_" + b.c.thread,
 		EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`, RunInputIds: []string{queue.FormatTaskNotificationRuntimeInputID(b.task)}})

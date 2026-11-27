@@ -316,6 +316,55 @@ func TestPostgreSQLBridgeAPIStoreCommitTaskNotificationRequiresSettlementFences(
 		}
 	})
 
+	t.Run("an invalid stored result is refused while a run holds the notification and rejected otherwise", func(t *testing.T) {
+		for _, claimed := range []bool{false, true} {
+			runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+			const (
+				sessionID = "sesn_bridge_task_invalid_result"
+				threadID  = "thr_bridge_task_invalid_result"
+				bindingID = "bind_bridge_task_invalid_result"
+				podUID    = "pod_uid_task_invalid_result"
+				taskID    = "task_invalid_result"
+				inboxID   = "task_notification:task_invalid_result"
+			)
+			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
+			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+			seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, taskID, "sevt_tool_invalid_result")
+			settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", `{"status":"completed"}`)
+			sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inboxID, bindingID, podUID)
+			if claimed {
+				if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox SET run_id='sevt_run_invalid_result'
+					WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`, sessionID, inboxID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
+			response, err := store.CommitTaskNotificationResult(context.Background(), &bridgev1.CommitTaskNotificationResultRequest{
+				Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeInputId: inboxID,
+			})
+			var inboxStatus string
+			var runID sql.NullString
+			var operations int
+			if err := admin.QueryRowContext(context.Background(), `SELECT status, run_id,
+				(SELECT count(*) FROM session_bridge_operations WHERE workspace_id='default' AND session_id=$1 AND operation=$3)
+				FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`,
+				sessionID, inboxID, runtimecontrol.OperationCommitTaskNotificationResult).Scan(&inboxStatus, &runID, &operations); err != nil {
+				t.Fatal(err)
+			}
+			if claimed {
+				if status.Code(err) != codes.FailedPrecondition || inboxStatus != "accepted" || runID.String != "sevt_run_invalid_result" || operations != 0 {
+					t.Fatalf("the commit of an invalid result that a run holds = %#v/%v leaving %s run %v with %d operations; want FailedPrecondition and the row accepted by its run with none",
+						response, err, inboxStatus, runID, operations)
+				}
+				continue
+			}
+			if err != nil || response.GetRejected() == nil || inboxStatus != "dead_lettered" || runID.Valid || operations != 1 {
+				t.Fatalf("the commit of an invalid result that no run took = %#v/%v leaving %s run %v with %d operations; want rejected and the row dead-lettered with one",
+					response, err, inboxStatus, runID, operations)
+			}
+		}
+	})
+
 	t.Run("runtime inbox target pod mismatch is not deliverable", func(t *testing.T) {
 		runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 		sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_task_inbox_fence", "thr_bridge_task_inbox_fence")

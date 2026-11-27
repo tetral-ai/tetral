@@ -128,6 +128,9 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 			return status.Error(codes.FailedPrecondition, "task notification input is not deliverable")
 		}
 		if !runtimecontrol.ValidBackgroundTaskTerminalStatus(facts.TaskStatus) || facts.StoredResultJSON == "" {
+			if facts.InboxRunID.Valid {
+				return status.Error(codes.FailedPrecondition, "task notification input is held by its run")
+			}
 			if err := rejectTaskNotificationDeclarationTx(ctx, tx, request, key, declarationDigest,
 				"task_notification.durable_result", "task_notification_result_invalid", now); err != nil {
 				return err
@@ -139,6 +142,9 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 			taskID, facts.SourceToolUseEventID, facts.TaskStatus, facts.StoredResultJSON,
 		)
 		if err != nil {
+			if facts.InboxRunID.Valid {
+				return status.Error(codes.FailedPrecondition, "task notification input is held by its run")
+			}
 			if rejectErr := rejectTaskNotificationDeclarationTx(ctx, tx, request, key, declarationDigest,
 				"task_notification.durable_result", "task_notification_result_invalid", now); rejectErr != nil {
 				return rejectErr
@@ -207,6 +213,7 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 
 type taskNotificationSettlementFacts struct {
 	InboxStatus          string
+	InboxRunID           sql.NullString
 	ThreadStatus         string
 	TaskStatus           string
 	SourceToolUseEventID string
@@ -224,7 +231,7 @@ func lockTaskNotificationSettlementFactsTx(
 	var facts taskNotificationSettlementFacts
 	var inboxBindingID, inboxPodUID sql.NullString
 	var inboxBindingGeneration sql.NullInt64
-	err := tx.QueryRow(ctx, `SELECT inbox.status, thread.status, inbox.binding_id, inbox.binding_generation, inbox.target_pod_uid
+	err := tx.QueryRow(ctx, `SELECT inbox.status, inbox.run_id, thread.status, inbox.binding_id, inbox.binding_generation, inbox.target_pod_uid
 		FROM session_runtime_inbox inbox
 		JOIN session_threads thread
 		  ON thread.workspace_id=inbox.workspace_id AND thread.session_id=inbox.session_id AND thread.id=inbox.session_thread_id
@@ -232,7 +239,7 @@ func lockTaskNotificationSettlementFactsTx(
 		  AND inbox.runtime_input_id=$4 AND inbox.input_kind='task_notification'
 		FOR UPDATE OF inbox,thread`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), request.GetRuntimeInputId(),
-	).Scan(&facts.InboxStatus, &facts.ThreadStatus, &inboxBindingID, &inboxBindingGeneration, &inboxPodUID)
+	).Scan(&facts.InboxStatus, &facts.InboxRunID, &facts.ThreadStatus, &inboxBindingID, &inboxBindingGeneration, &inboxPodUID)
 	if dbconnect.IsNoRows(err) {
 		return taskNotificationSettlementFacts{}, status.Error(codes.FailedPrecondition, "task notification Inbox custody is missing")
 	}
@@ -242,7 +249,7 @@ func lockTaskNotificationSettlementFactsTx(
 	if !inboxBindingID.Valid || inboxBindingID.String != scope.GetBinding().GetBindingId() ||
 		!inboxBindingGeneration.Valid || inboxBindingGeneration.Int64 != scope.GetBinding().GetBindingGeneration() ||
 		!inboxPodUID.Valid || inboxPodUID.String != scope.GetBinding().GetTargetPodUid() {
-		return taskNotificationSettlementFacts{}, runtimecontrol.ScopeSupersededError(status.Error(codes.FailedPrecondition, "task notification Inbox binding is stale"))
+		return taskNotificationSettlementFacts{}, status.Error(codes.FailedPrecondition, "task notification input is not delivered under this binding")
 	}
 	var storedResultJSON sql.NullString
 	err = tx.QueryRow(ctx, `SELECT status, source_tool_use_event_id, terminal_result_json, terminal_event_id

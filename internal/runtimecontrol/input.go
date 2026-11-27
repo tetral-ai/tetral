@@ -278,7 +278,7 @@ func DeadLetterTaskNotificationInputTx(ctx context.Context, tx *dbconnect.Tx, sc
 		SET status='dead_lettered', rejection_reason_code=$9, updated_at=$8
 		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND runtime_input_id=$4
 		  AND binding_id=$5 AND binding_generation=$6 AND target_pod_uid=$7
-		  AND input_kind='task_notification' AND status IN ('delivering','accepted')`,
+		  AND input_kind='task_notification' AND status IN ('delivering','accepted') AND run_id IS NULL`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputID,
 		scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetPodUid(), now, reasonCode,
 	)
