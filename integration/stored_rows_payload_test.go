@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -14,6 +15,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/eventwire"
+	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -155,6 +157,29 @@ func TestEveryStoredPayloadHoldsTheKeysOfItsServedEvent(t *testing.T) {
 	s.end(s.mainID, &bridgev1.WriteRequestEndRequest{ModelRequestId: "mreq_answer", FinishReason: "end_turn"})
 	s.idle(s.mainID, runID, "end_turn")
 
+	mcpRun, _ := s.openRun(s.mainID, "file the issue")
+	s.start(s.mainID, "mreq_mcp", 4)
+	declaration := sessionfixture.BridgeToolDeclarationForTest(id.New("call_"), "create_issue", `{"title":"stored keys"}`, "allow", "mcp_execute")
+	declaration.EventKind = bridgev1.RuntimeToolEventKind_RUNTIME_TOOL_EVENT_KIND_MCP
+	declaration.McpServerName = proto.String("github")
+	declared, err := s.bridge.WriteEvent(s.ctx, &bridgev1.WriteEventRequest{Scope: s.scope(s.mainID), RuntimeWriteId: s.writeID("mcp"), ModelRequestId: "mreq_mcp", ToolDeclaration: declaration})
+	if err != nil || declared.GetCommitted() == nil {
+		t.Fatalf("the MCP declaration = %v, %v", declared, err)
+	}
+	mcpUse := declared.GetCommitted().GetEventId()
+	s.end(s.mainID, &bridgev1.WriteRequestEndRequest{ModelRequestId: "mreq_mcp", FinishReason: "tool_calls"})
+	if claimed, err := s.store.ClaimMcpToolResult(s.ctx, &bridgev1.ClaimMcpToolResultRequest{Scope: s.scope(s.mainID), ToolUseEventId: mcpUse, ClaimId: "claim_stored_keys"}); err != nil || claimed.GetAcquired() == nil {
+		t.Fatalf("the MCP claim = %v, %v", claimed, err)
+	}
+	if committed, err := s.store.CommitMcpToolResult(s.ctx, &bridgev1.CommitMcpToolResultRequest{Scope: s.scope(s.mainID), ToolUseEventId: mcpUse, ClaimId: "claim_stored_keys",
+		ResultJson: `{"response":{"status":1,"result_text":"filed","attachments":[]},"content_items":1,"refresh_triggered":false}`}); err != nil || committed.GetCommitted() == nil {
+		t.Fatalf("the MCP commit = %v, %v", committed, err)
+	}
+	s.settle(s.mainID, mcpUse, "filed")
+	s.start(s.mainID, "mreq_mcp_answer", 4)
+	s.end(s.mainID, &bridgev1.WriteRequestEndRequest{ModelRequestId: "mreq_mcp_answer", FinishReason: "end_turn"})
+	s.idle(s.mainID, mcpRun, "end_turn")
+
 	s.openRun(s.mainID, "delegate")
 	s.start(s.mainID, "mreq_delegate", 5)
 	childID, _ := s.spawn("mreq_delegate", "worker", "do the task")
@@ -190,13 +215,14 @@ func TestEveryStoredPayloadHoldsTheKeysOfItsServedEvent(t *testing.T) {
 	other.interrupt(other.mainID)
 
 	seen := map[string]bool{}
-	for session, threads := range map[*rowsSession][]string{s: {childID, idler}, other: nil} {
-		served := session.servedEvents(reader, threads...)
-		rows, err := s.admin.QueryContext(s.ctx, `SELECT event_id, type, payload_json FROM session_events
-			WHERE workspace_id='default' AND session_id=$1 AND visibility='public' ORDER BY created_at, sequence`, session.sessionID)
+	compare := func(admin *sql.DB, sessionID string, served map[string][]byte) {
+		t.Helper()
+		rows, err := admin.QueryContext(s.ctx, `SELECT event_id, type, payload_json FROM session_events
+			WHERE workspace_id='default' AND session_id=$1 AND visibility='public' ORDER BY created_at, sequence`, sessionID)
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var eventID, eventType, payload string
 			if err := rows.Scan(&eventID, &eventType, &payload); err != nil {
@@ -211,13 +237,52 @@ func TestEveryStoredPayloadHoldsTheKeysOfItsServedEvent(t *testing.T) {
 				t.Errorf("%s stores %s and is served as %s: %s %v", eventType, payload, body, drift, err)
 			}
 		}
-		_ = rows.Close()
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 	}
+	for session, threads := range map[*rowsSession][]string{s: {childID, idler}, other: nil} {
+		compare(s.admin, session.sessionID, session.servedEvents(reader, threads...))
+	}
+
+	f := newMachineTools(t)
+	machines := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "event_stream", nil)), eventstream.WithPageTokenSecret([]byte("stored-rows-payload-page-secret!")))
+	feed := func(served *eventstream.PostgreSQLReader, sessionID string) map[string][]byte {
+		t.Helper()
+		changes, err := served.ListSessionEventChanges(s.ctx, workspace.DefaultID, sessionID, 0, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bodies := map[string][]byte{}
+		for _, change := range changes {
+			body, err := json.Marshal(change.Event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bodies[change.Event.ID] = body
+		}
+		return bodies
+	}
+	replaced := f.session()
+	computerID := replaced.cloudComputer()
+	replaced.admitted(computerID, "one")
+	claim := f.claim(0, replaced.openRequest(computerID), "worker-replaced")
+	f.connect(f.cli(0, claim.Bootstrap.InstanceID, claim.Bootstrap.CredentialID), everyTool).prepare("")
+	f.deregister(claim.Bootstrap.InstanceID)
+	compare(f.admin, replaced.id, feed(machines, replaced.id))
+	deleted := newRowsSessionIn(t, s.admin, s.workloads)
+	if _, err := sessions.Delete(s.ctx, workspace.DefaultID, deleted.sessionID); err != nil {
+		t.Fatalf("the deletion of the Session: %v", err)
+	}
+	compare(s.admin, deleted.sessionID, feed(reader, deleted.sessionID))
+
 	var missing []string
 	for _, eventType := range eventwire.PublicEventTypes() {
 		if !seen[eventType] {
 			missing = append(missing, eventType)
 		}
 	}
-	t.Logf("types without a stored event in this scenario: %s", strings.Join(missing, ","))
+	if len(missing) > 0 {
+		t.Errorf("public event types that no writer stored: %s", strings.Join(missing, ","))
+	}
 }
