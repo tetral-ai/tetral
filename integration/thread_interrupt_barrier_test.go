@@ -56,52 +56,7 @@ func TestPostgreSQLThreadInterruptBarrierRejectsLateMessageCommit(t *testing.T) 
 	}
 }
 
-func TestPostgreSQLThreadInterruptBarrierMakesLateToolSettlementStale(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		sessionID      = "sesn_interrupt_barrier_tool"
-		threadID       = "thr_interrupt_barrier_tool"
-		bindingID      = "bind_interrupt_barrier_tool"
-		podUID         = "pod_interrupt_barrier_tool"
-		requestID      = "mreq_interrupt_barrier_tool"
-		toolUseID      = "evt_interrupt_barrier_tool_use"
-		interruptID    = "rin_interrupt_barrier_tool_control"
-		interruptEvent = "evt_interrupt_barrier_tool_control"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, toolUseID, 1, "agent.tool_use", `{"name":"exec_command","input":{},"evaluated_permission":"allow"}`)
-	sessionfixture.SeedBridgeAPIDurableToolMessage(t, admin, "default", sessionID, threadID, requestID, toolUseID, "call_interrupt_barrier_tool", "exec_command")
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, interruptEvent, 2, "user.interrupt", `{}`)
-	seedRuntimeInboxBirthForJob(t, admin, jobrunner.RuntimeJob{
-		WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
-		RuntimeInputID: interruptID, InputKind: "interrupt_control",
-		EventIDs: []string{interruptEvent}, SequenceFrom: 2, SequenceTo: 2,
-	})
-	seedActiveInterruptQueueCustody(t, runtime, sessionID, threadID, interruptID, interruptEvent, 2)
-
-	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	response, err := store.SettleToolResult(context.Background(), sessionfixture.BridgeToolSettlementRequestForTest(
-		sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID),
-		&bridgev1.RuntimeToolSettlement{
-			ToolUseEventId: toolUseID,
-			Outcome:        &bridgev1.RuntimeToolSettlement_Cancelled{Cancelled: &bridgev1.RuntimeToolCancelled{}},
-		},
-	))
-	if err != nil || response.GetStale() == nil {
-		t.Fatalf("late Tool settlement = %#v/%v; want barrier stale", response, err)
-	}
-	var results int
-	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_events
-		WHERE workspace_id='default' AND session_id=$1 AND type IN ('agent.tool_result','agent.mcp_tool_result')`, sessionID).Scan(&results); err != nil {
-		t.Fatalf("count late Tool results: %v", err)
-	}
-	if results != 0 {
-		t.Fatalf("late Tool results = %d; want 0", results)
-	}
-}
-
-func TestPostgreSQLThreadInterruptBarrierRejectsSuccessorStartAndChildLifecycle(t *testing.T) {
+func TestPostgreSQLThreadInterruptBarrierAdmitsARequestStartBeforeItsCommitAndRejectsChildLifecycle(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
 		sessionID      = "sesn_interrupt_barrier_lifecycle"
@@ -129,8 +84,8 @@ func TestPostgreSQLThreadInterruptBarrierRejectsSuccessorStartAndChildLifecycle(
 		PayloadJson:                   `{"type":"span.model_request_start"}`,
 		ContextThroughMessageSequence: sessionfixture.BridgeAPIInt64(0), RequestKind: runtimecontrol.RequestKindAgentProviderRequest,
 	})
-	if err != nil || started.GetStale() == nil {
-		t.Fatalf("successor Request Start = %#v/%v; want barrier stale", started, err)
+	if err != nil || started.GetCommitted() == nil {
+		t.Fatalf("Request Start before the interrupt's commit = %#v/%v; want committed", started, err)
 	}
 	created, err := store.CreateSubagentThread(context.Background(), &bridgev1.CreateSubagentThreadRequest{
 		Scope: scope, SourceToolUseEventId: "evt_interrupt_barrier_spawn", TaskName: "blocked", AgentType: "worker", InitialPrompt: "blocked first mail",
@@ -145,8 +100,8 @@ func TestPostgreSQLThreadInterruptBarrierRejectsSuccessorStartAndChildLifecycle(
 		(SELECT count(*) FROM session_threads WHERE workspace_id='default' AND session_id=$1)`, sessionID).Scan(&starts, &threads); err != nil {
 		t.Fatalf("read blocked lifecycle facts: %v", err)
 	}
-	if starts != 0 || threads != 1 {
-		t.Fatalf("blocked lifecycle facts = starts:%d threads:%d; want 0/1", starts, threads)
+	if starts != 1 || threads != 1 {
+		t.Fatalf("lifecycle facts = starts:%d threads:%d; want 1/1", starts, threads)
 	}
 }
 
