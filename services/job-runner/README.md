@@ -388,6 +388,17 @@ rows.
   exhaustion, a finalization-only lease performs no Runtime call and atomically
   fails only the target subagent, settles the exact Inbox and Queue custody, and
   emits one existing completion notification to its parent.
+- **A client's answer at exhaustion** (`endExhaustedAnswerTx` in
+  `runtime_delivery.go`). The transaction that writes the input's
+  `session.error` and sets the row `dead_lettered` also gives the answered call
+  its result by its stored state and writes the thread's step under the row's
+  `runtime_input_id`: nothing for a thread with an open run; an idle with
+  `requires_action` naming only the calls that still wait; the closing write of
+  a failed turn when the row holds `turn_error`; otherwise an idle with
+  `retries_exhausted`. After such an idle, when no thread runs, the same
+  transaction writes one further Session `session.status_idle` built from the
+  thread rows. A row that a run took is its run's, and the end of its job
+  writes nothing.
 - **Conformance.** Runner-owned:
   [job_runner_test.go](job_runner_test.go),
   [runtime_delivery_test.go](runtime_delivery_test.go),

@@ -1279,21 +1279,27 @@ func endExhaustedAnswerTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob,
 				eventIDs = append(eventIDs, eventID)
 			}
 		}
-		_, err := runtimecontrol.WriteThreadIdleTx(ctx, tx, runtimecontrol.ThreadIdle{
+		if _, err := runtimecontrol.WriteThreadIdleTx(ctx, tx, runtimecontrol.ThreadIdle{
 			Scope: scope, Thread: thread, StopReason: runtimecontrol.StopReasonRequiresAction, EventIDs: eventIDs,
 			RuntimeWriteID: job.RuntimeInputID, Now: now,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		return runtimecontrol.WriteFurtherSessionIdleTx(ctx, tx, job.WorkspaceID, job.SessionID, now)
 	}
 	if thread.HasTurnError() {
-		_, err := runtimecontrol.WriteTurnClosingTx(ctx, tx, scope, job.RuntimeInputID, now)
-		return err
+		if _, err := runtimecontrol.WriteTurnClosingTx(ctx, tx, scope, job.RuntimeInputID, now); err != nil {
+			return err
+		}
+		return runtimecontrol.WriteFurtherSessionIdleTx(ctx, tx, job.WorkspaceID, job.SessionID, now)
 	}
-	_, err = runtimecontrol.WriteThreadIdleTx(ctx, tx, runtimecontrol.ThreadIdle{
+	if _, err := runtimecontrol.WriteThreadIdleTx(ctx, tx, runtimecontrol.ThreadIdle{
 		Scope: scope, Thread: thread, StopReason: runtimecontrol.StopReasonRetriesExhausted,
 		RuntimeWriteID: job.RuntimeInputID, Now: now,
-	})
-	return err
+	}); err != nil {
+		return err
+	}
+	return runtimecontrol.WriteFurtherSessionIdleTx(ctx, tx, job.WorkspaceID, job.SessionID, now)
 }
 
 func (s *PostgreSQLRuntimeDeliveryStore) MarkRuntimeInputAccepted(ctx context.Context, job RuntimeJob, attempt RuntimeAttemptedBinding) (bool, error) {
