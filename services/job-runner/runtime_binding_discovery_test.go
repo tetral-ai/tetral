@@ -52,12 +52,12 @@ func TestJobRunnerBindingDiscoveryFunctionBoundary(t *testing.T) {
 		if !ok || upper != "ws_jr_disc_other/sesn_disc_h" {
 			t.Fatalf("upper = %q/%t; want the last binding key", upper, ok)
 		}
-		want := "default/sesn_disc_a:active default/sesn_disc_b:inactive default/sesn_disc_c:active default/sesn_disc_d:active " +
-			"default/sesn_disc_e:inactive default/sesn_disc_f:inactive ws_jr_disc_other/sesn_disc_g:active ws_jr_disc_other/sesn_disc_h:inactive"
+		want := "default/sesn_disc_a default/sesn_disc_b default/sesn_disc_c default/sesn_disc_d " +
+			"default/sesn_disc_e default/sesn_disc_f ws_jr_disc_other/sesn_disc_g ws_jr_disc_other/sesn_disc_h"
 		if got := bindingPageAs(t, w.DB, nil, nil, "ws_jr_disc_other", "sesn_disc_h", 128); got != want {
 			t.Fatalf("whole page = %q; want %q", got, want)
 		}
-		if got := bindingPageAs(t, w.DB, nil, nil, "default", "sesn_disc_c", 128); got != "default/sesn_disc_a:active default/sesn_disc_b:inactive default/sesn_disc_c:active" {
+		if got := bindingPageAs(t, w.DB, nil, nil, "default", "sesn_disc_c", 128); got != "default/sesn_disc_a default/sesn_disc_b default/sesn_disc_c" {
 			t.Fatalf("page bounded by upper = %q", got)
 		}
 		keys := strings.Fields(want)
@@ -68,7 +68,7 @@ func TestJobRunnerBindingDiscoveryFunctionBoundary(t *testing.T) {
 				t.Fatalf("page %d after %v/%v = %q; want %q", index, afterWorkspace, afterSession, got, key)
 			}
 			if key != "" {
-				identity := strings.SplitN(strings.SplitN(key, ":", 2)[0], "/", 2)
+				identity := strings.SplitN(key, "/", 2)
 				afterWorkspace, afterSession = identity[0], identity[1]
 			}
 		}
@@ -221,7 +221,7 @@ func TestJobRunnerBindingPageLimitsRawRowsBeforeEligibility(t *testing.T) {
 		}
 		seedDiscoveryBinding(t, admin, "default", fmt.Sprintf("sesn_plan_%02d", index), status, 0)
 	}
-	if _, err := admin.Exec(`ANALYZE session_runtime_bindings; ANALYZE session_runtime_status; ANALYZE sessions; ANALYZE session_runtime_inbox; ANALYZE runtime_processes; ANALYZE session_threads; ANALYZE session_tool_calls; ANALYZE session_model_requests`); err != nil {
+	if _, err := admin.Exec(`ANALYZE session_runtime_bindings; ANALYZE runtime_processes`); err != nil {
 		t.Fatal(err)
 	}
 	var runnerRole string
@@ -284,7 +284,7 @@ func TestJobRunnerBindingPageLimitsRawRowsBeforeEligibility(t *testing.T) {
 		if page.afterSession != nil && strings.Count(evidence.rawIndexCond, "ROW(workspace_id, session_id)") != 2 {
 			t.Fatalf("%s page bounds are not index conditions: %q\n%s", page.name, evidence.rawIndexCond, notices.raw())
 		}
-		for _, relation := range []string{"session_runtime_status", "sessions", "runtime_processes", "session_threads"} {
+		for _, relation := range []string{"runtime_processes"} {
 			if loops, ok := evidence.probes[relation]; !ok || loops > 8 {
 				t.Fatalf("%s page joins %s with %v index probes; want one per raw row\n%s", page.name, relation, loops, notices.raw())
 			}
@@ -427,7 +427,7 @@ func bindingUpperAs(t *testing.T, db *sql.DB) (string, bool) {
 
 func bindingPageAs(t *testing.T, db *sql.DB, afterWorkspace, afterSession any, upperWorkspace, upperSession string, limit int) string {
 	t.Helper()
-	rows, err := db.Query(`SELECT workspace_id, session_id, active, process_registered, is_current, phase
+	rows, err := db.Query(`SELECT workspace_id, session_id, process_registered, is_current, phase
 		FROM public.tetral_job_runner_binding_page($1, $2, $3, $4, $5)`, afterWorkspace, afterSession, upperWorkspace, upperSession, limit)
 	if err != nil {
 		t.Fatalf("binding page: %v", err)
@@ -436,18 +436,14 @@ func bindingPageAs(t *testing.T, db *sql.DB, afterWorkspace, afterSession any, u
 	var page []string
 	for rows.Next() {
 		var workspaceID, sessionID, phase string
-		var active, registered, current bool
-		if err := rows.Scan(&workspaceID, &sessionID, &active, &registered, &current, &phase); err != nil {
+		var registered, current bool
+		if err := rows.Scan(&workspaceID, &sessionID, &registered, &current, &phase); err != nil {
 			t.Fatal(err)
 		}
 		if !registered || !current || phase != "accepting" {
 			t.Fatalf("%s/%s process facts = %t/%t/%q; want the registered accepting process", workspaceID, sessionID, registered, current, phase)
 		}
-		state := "inactive"
-		if active {
-			state = "active"
-		}
-		page = append(page, workspaceID+"/"+sessionID+":"+state)
+		page = append(page, workspaceID+"/"+sessionID)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)

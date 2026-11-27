@@ -257,14 +257,27 @@ func TestPostgreSQLRuntimePodLossSweepRequiresFreshLossEvidence(t *testing.T) {
 	}
 }
 
-func TestPostgreSQLRuntimePodLossSweepLeavesIdleBindingForInputRecovery(t *testing.T) {
+func TestPostgreSQLRuntimePodLossSweepReleasesAnIdleBindingAndTheNextInputBindsAnotherPod(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	candidate := seedRuntimePodLossSweepSession(t, admin, 20, "idle")
 	store := runtimePodLossSweepStore(t, runtime, nil, func() enginekubernetes.BindingVisibilitySnapshot {
 		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
 	})
-	if repaired, err := runRuntimePodLossRepair(context.Background(), store); err != nil || repaired != 0 {
-		t.Fatalf("idle proactive sweep = %d/%v; want 0/nil", repaired, err)
+	if repaired, err := runRuntimePodLossRepair(context.Background(), store); err != nil || repaired != 1 {
+		t.Fatalf("idle proactive sweep = %d/%v; want 1/nil", repaired, err)
+	}
+	var bindingRows, recoveryJobs int
+	var statusBound, cleanupDue bool
+	if err := admin.QueryRowContext(context.Background(), `SELECT
+		(SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1),
+		(SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND kind='runtime_recovery' AND payload_json::jsonb->>'session_id'=$1),
+		(SELECT binding_id IS NOT NULL FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1),
+		(SELECT cleanup_after IS NOT NULL FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1)`,
+		candidate.sessionID).Scan(&bindingRows, &recoveryJobs, &statusBound, &cleanupDue); err != nil {
+		t.Fatalf("read idle release: %v", err)
+	}
+	if bindingRows != 0 || recoveryJobs != 0 || statusBound || cleanupDue {
+		t.Fatalf("idle release = bindings %d, recovery jobs %d, status bound %v, cleanup due %v; want 0, 0, false, false", bindingRows, recoveryJobs, statusBound, cleanupDue)
 	}
 
 	seedBridgeAPIEvent(t, admin, "default", candidate.sessionID, candidate.threadID, "evt_idle_rebind_input", 1, "user.message", `{"content":[{"type":"text","text":"continue"}]}`)
@@ -395,17 +408,22 @@ func TestPostgreSQLRuntimePodLossSweepRequiresMatchingRuntimeStatusBinding(t *te
 
 func TestPostgreSQLRuntimePodLossRepairRunsBoundedPagesAcrossRuns(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	active := map[int]bool{260: true, 261: true}
+	lost := map[int]bool{260: true, 261: true}
 	for index := 0; index < 12; index++ {
-		active[3+index*10] = true
+		lost[3+index*10] = true
 	}
 	seeds := map[int]runtimePodLossSweepSeed{}
+	var livePods []enginekubernetes.BindingCandidate
 	for index := 0; index < 262; index++ {
 		status := "idle"
-		if active[index] {
+		if lost[index] {
 			status = "running"
 		}
 		seeds[index] = seedRuntimePodLossSweepSession(t, admin, index, status)
+		if !lost[index] {
+			binding := seeds[index].binding
+			livePods = append(livePods, enginekubernetes.BindingCandidate{Namespace: binding.Namespace, PodName: binding.PodName, PodUID: binding.PodUID, PodIP: binding.PodIP})
+		}
 	}
 	ready := false
 	rebound := seeds[3]
@@ -424,7 +442,7 @@ func TestPostgreSQLRuntimePodLossRepairRunsBoundedPagesAcrossRuns(t *testing.T) 
 				}
 			})
 		}
-		return enginekubernetes.NewBindingVisibilitySnapshotForTest(ready, nil)
+		return enginekubernetes.NewBindingVisibilitySnapshotForTest(ready, livePods)
 	})
 	owner := NewRuntimePodLossRepair(store, nil, store.Logger)
 	runningBindings := func() int {
@@ -454,7 +472,7 @@ func TestPostgreSQLRuntimePodLossRepairRunsBoundedPagesAcrossRuns(t *testing.T) 
 	}
 	second := owner.RepairRun(context.Background())
 	if second.Pages != 2 || second.Candidates != 2 || second.Repaired != 6 || owner.inCycle || len(owner.pending) != 0 {
-		t.Fatalf("second run = %+v inCycle=%t; want 4 retained repairs, then the inactive page and the last page", second, owner.inCycle)
+		t.Fatalf("second run = %+v inCycle=%t; want 4 retained repairs, then the page of live pods and the last page", second, owner.inCycle)
 	}
 	if got := runningBindings(); got != 1 {
 		t.Fatalf("running bindings after the cycle = %d; want only the replaced binding", got)
@@ -472,7 +490,7 @@ func TestPostgreSQLRuntimePodLossRepairRunsBoundedPagesAcrossRuns(t *testing.T) 
 	}
 }
 
-func TestPostgreSQLRuntimePodLossSweepConvergesConcurrentReplicasAndActiveFences(t *testing.T) {
+func TestPostgreSQLRuntimePodLossSweepConvergesConcurrentReplicasAndReleasesASessionThatTurnedIdle(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	candidate := seedRuntimePodLossSweepSession(t, admin, 210, "running")
 	var entered atomic.Int32
@@ -505,24 +523,31 @@ func TestPostgreSQLRuntimePodLossSweepConvergesConcurrentReplicasAndActiveFences
 		t.Fatalf("concurrent sweeps = %+v %+v; want one repair and one stale no-op", first, second)
 	}
 
-	inactive := seedRuntimePodLossSweepSession(t, admin, 211, "running")
-	inactiveStore := runtimePodLossSweepStore(t, runtime, nil, func() enginekubernetes.BindingVisibilitySnapshot {
-		if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_status SET status='idle' WHERE workspace_id='default' AND session_id=$1`, inactive.sessionID); err != nil {
-			t.Fatalf("make frozen candidate inactive: %v", err)
-		}
+	var candidateBindings int
+	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, candidate.sessionID).Scan(&candidateBindings); err != nil || candidateBindings != 0 {
+		t.Fatalf("concurrently repaired binding rows = %d/%v; want 0/nil", candidateBindings, err)
+	}
+
+	turnedIdle := seedRuntimePodLossSweepSession(t, admin, 211, "running")
+	var turnIdleOnce sync.Once
+	turnedIdleStore := runtimePodLossSweepStore(t, runtime, nil, func() enginekubernetes.BindingVisibilitySnapshot {
+		turnIdleOnce.Do(func() {
+			if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_status SET status='idle' WHERE workspace_id='default' AND session_id=$1`, turnedIdle.sessionID); err != nil {
+				t.Errorf("turn the nominated Session idle: %v", err)
+			}
+		})
 		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
 	})
-	if repaired, err := runRuntimePodLossRepair(context.Background(), inactiveStore); err != nil || repaired != 0 {
-		t.Fatalf("inactive-fenced sweep = %d/%v; want 0/nil", repaired, err)
+	if repaired, err := runRuntimePodLossRepair(context.Background(), turnedIdleStore); err != nil || repaired != 1 {
+		t.Fatalf("sweep of a Session that turned idle = %d/%v; want 1/nil", repaired, err)
 	}
 	var bindingRows int
-	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, inactive.sessionID).Scan(&bindingRows); err != nil || bindingRows != 1 {
-		t.Fatalf("inactive-fenced binding rows = %d/%v; want 1/nil", bindingRows, err)
+	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, turnedIdle.sessionID).Scan(&bindingRows); err != nil || bindingRows != 0 {
+		t.Fatalf("binding rows of a Session that turned idle = %d/%v; want 0/nil", bindingRows, err)
 	}
-	_ = candidate
 }
 
-func TestPostgreSQLRuntimePodLossSweepTreatsDeletedFrozenCandidateAsInactiveAndContinues(t *testing.T) {
+func TestPostgreSQLRuntimePodLossSweepTreatsADeletedFrozenCandidateAsStaleAndContinues(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	deleted := seedRuntimePodLossSweepSession(t, admin, 311, "running")
 	later := seedRuntimePodLossSweepSession(t, admin, 312, "running")
@@ -596,8 +621,8 @@ func TestPostgreSQLRuntimePodLossSweepTreatsDeletedFrozenCandidateAsInactiveAndC
 			summary = record
 		}
 	}
-	if staleRecord == nil || staleRecord["stale.reason"] != "inactive" {
-		t.Fatalf("deleted frozen stale record = %#v; want inactive", staleRecord)
+	if staleRecord == nil || staleRecord["stale.reason"] != "session_superseded" {
+		t.Fatalf("deleted frozen stale record = %#v; want session_superseded", staleRecord)
 	}
 	if summary == nil || summary["repaired.count"] != float64(1) || summary["stale.count"] != float64(1) || summary["failed.count"] != float64(0) {
 		t.Fatalf("deleted frozen sweep summary = %#v; want repaired/stale/failed 1/1/0", summary)
@@ -960,7 +985,7 @@ func TestRuntimePodLossRepairRunsAtStartupOnPodDeletionAndAtItsDeadline(t *testi
 	}
 
 	spacing, _ := nextRun("startup")
-	runRepaired("startup", 0)
+	runRepaired("startup", 1)
 
 	seedRuntimePodLossSweepSession(t, admin, 1, "running")
 	pods.DeletePod("runtime-pod-sweep-001")

@@ -170,8 +170,8 @@ Sampling follows rollback of the initial preparation transaction. Commit then
 rechecks Kubernetes identity and current accepting process under Session
 arbitration; a concurrent committed binding is reused. The committing
 transaction writes the new binding's ID and generation to the Session's
-`session_runtime_status` row, so the loss repair counts the binding as active
-from its first accepted input, before the Runtime writes anything. Existing valid bindings
+`session_runtime_status` row, so the loss repair's status fence names the
+binding from its first accepted input, before the Runtime writes anything. Existing valid bindings
 perform no load probe. The single `runtime_placement` attempt record identifies
 committed/reused custody and observed load without payloads or credentials.
 Its `kubernetes.uid` and `runtime.process.id` identify the binding winner;
@@ -226,28 +226,27 @@ Discovery pages raw binding membership across workspaces in
 `(workspace_id, session_id)` key order through the Job Runner-only functions
 `tetral_job_runner_binding_upper()` and `tetral_job_runner_binding_page(...)`.
 A cycle captures its upper key first. A page selects at most 128 raw bindings
-before joining runtime status, Session state, accepted Inbox and process facts,
-and reports each binding as active when its exact binding runs, its Session is
-rescheduling, an accepted Inbox names that exact binding, or a thread of the
-Session that is not in a run owes work (a `requires_action` stop with no
-pending interrupt, no named call `pending` and no named `resolving` call whose
-answer still waits in the Inbox, or another stop with an open model request). The page query
-runs in a read-only repeatable-read transaction under a one-second limit, the
-watcher snapshot is taken after that query, and the transaction closes before
-any mutation. An active binding whose registered process is past startup and
-noncurrent, not visibly reusable or not accepting is nominated. Under the
-Session lock the mutation decides again: running Runtime status, a rescheduling
-Session, an accepted Inbox of the binding, or a thread whose stored facts
-(`runtimecontrol.ThreadFactsTx`) are due a continuation or a closing, or idle
-with an open model request, admits proactive closeout, which queues one
-recovery job per such thread. An idle retained binding with nothing owed
-remains for the next input to replace through the same Session lock and
-binding-generation/process fence.
+and joins only their process facts; it reads no Session, thread or Inbox state.
+The page query runs in a read-only repeatable-read transaction under a
+one-second limit, the watcher snapshot is taken after that query, and the
+transaction closes before any mutation. A binding whose registered process is
+past startup and noncurrent, not visibly reusable or not accepting is
+nominated. Under the Session lock the mutation decides again: the binding, the
+Session's runtime status naming that binding, and the process decision must
+still hold, or the candidate is stale. It then hands every input of the binding
+that was delivering or accepted and that no run took back to the Queue as a
+`queued` row with a `pending` job, and queues one recovery job per thread whose
+stored facts (`runtimecontrol.ThreadFactsTx`) owe work: an open request, an
+owed error, a due closing or continuation, a run whose calls are out, an
+interrupted run, a rescheduling thread, or an idle thread with an open model
+request. It deletes the binding and clears the runtime status's binding and
+cleanup due time. A Session with nothing owed gets no recovery job and no thread
+row change; its next input binds it to another Pod through placement.
 
 The owner keeps one page of nominated candidates and drains them before reading
 another page; a run performs at most 8 candidate mutations (3 seconds each)
-and reads at most 8 pages. The cursor moves past a page, including an
-all-inactive one, only once its candidates are owner state; a page error or an
+and reads at most 8 pages. The cursor moves past a page, including one
+with no candidate, only once its candidates are owner state; a page error or an
 unready watcher keeps it. Reaching the upper key ends the cycle and the run;
 bindings created behind the cursor are reached in the next cycle. A run thus
 reads at most 1,024 raw bindings, so a lost Pod's bindings are reached within

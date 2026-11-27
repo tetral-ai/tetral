@@ -211,39 +211,75 @@ func TestAPodLossKeepsTheOwedErrorOfATurn(t *testing.T) {
 	})
 }
 
-func TestAPodLossRepairsAnIdleSessionOnlyWhenAThreadOwesWork(t *testing.T) {
+func TestAPodLossReleasesAnIdleSessionAndRecoversOnlyAThreadThatOwesWork(t *testing.T) {
+	endTheTurn := func(s *rowsSession) {
+		runID, _ := s.openRun(s.mainID, "hello")
+		if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
+			s.t.Fatalf("the closing idle = %v", response)
+		}
+	}
 	for _, c := range []struct {
-		name     string
-		setup    func(*rowsSession)
-		repaired bool
+		name      string
+		setup     func(*rowsSession) string
+		recovered bool
+		next      bool
 	}{
-		{"every waited call ended", func(s *rowsSession) { s.endEveryWaitedCall() }, true},
-		{"a call waits for its approval", func(s *rowsSession) { s.waitForApproval(s.mainID, "read the file") }, false},
-		{"the turn ended", func(s *rowsSession) {
-			runID, _ := s.openRun(s.mainID, "hello")
-			if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
-				s.t.Fatalf("the closing idle = %v", response)
-			}
-		}, false},
+		{"every waited call ended", func(s *rowsSession) string { s.endEveryWaitedCall(); return "" }, true, false},
+		{"a call waits for its approval", func(s *rowsSession) string { s.waitForApproval(s.mainID, "read the file"); return "" }, false, false},
+		{"the turn ended", func(s *rowsSession) string { endTheTurn(s); return "" }, false, true},
+		{"a delivered message no run committed", func(s *rowsSession) string {
+			endTheTurn(s)
+			inputID := s.message("one more thing")
+			s.acceptByTheRuntime(inputID)
+			return inputID
+		}, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newRowsSession(t)
-			c.setup(s)
+			deliveredID := c.setup(s)
 			if status := s.queryString(`SELECT status FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1`); status != "idle" {
 				t.Fatalf("the Session's runtime status before the loss = %s; want idle", status)
 			}
+			lostBinding := s.bindingID
 			before := s.threadRows(s.mainID)
 			run := s.runTheRepair()
 			bindings := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`)
-			jobs := s.recoveryJobs(s.mainID)
-			if c.repaired && (run.Candidates != 1 || run.Repaired != 1 || bindings != 0 || len(jobs) != 1) {
-				t.Fatalf("the repair = %+v with %d bindings and recovery jobs %v; want the Session repaired and one recovery of its thread", run, bindings, jobs)
+			statusHeld := s.count(`SELECT count(*) FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1
+				AND (binding_id IS NOT NULL OR binding_generation IS NOT NULL OR cleanup_after IS NOT NULL)`)
+			if run.Candidates != 1 || run.Repaired != 1 || bindings != 0 || statusHeld != 0 {
+				t.Fatalf("the repair = %+v with %d bindings and %d held status rows; want the Session released", run, bindings, statusHeld)
 			}
-			if !c.repaired && (run.Candidates != 0 || run.Repaired != 0 || bindings != 1 || len(jobs) != 0) {
-				t.Fatalf("the repair = %+v with %d bindings and recovery jobs %v; want the binding kept for the next delivery and no recovery", run, bindings, jobs)
+			jobs := s.recoveryJobs(s.mainID)
+			if c.recovered != (len(jobs) == 1) || len(jobs) > 1 {
+				t.Fatalf("recovery jobs %v; want one only when the thread owes work (%t)", jobs, c.recovered)
 			}
 			if after := s.threadRows(s.mainID); after != before {
 				t.Fatalf("the repair changed the thread's rows:\n%s\nto\n%s", before, after)
+			}
+			if c.recovered {
+				return
+			}
+			s.startNewPod()
+			if deliveredID != "" {
+				var queueStatus string
+				if err := s.admin.QueryRowContext(s.ctx, `SELECT status FROM queue_jobs WHERE workspace_id='default' AND dedupe_key=$1 AND status IN ('pending','leased')`,
+					queue.FormatRuntimeInputDedupeKey("default", s.sessionID, deliveredID)).Scan(&queueStatus); err != nil {
+					t.Fatalf("the job of the handed-back input: %v", err)
+				}
+				if row := s.mailbox(deliveredID); row != "queued" || queueStatus != queue.StatusPending {
+					t.Fatalf("the delivered input after the repair = row %s, job %s; want queued and pending", row, queueStatus)
+				}
+				if plan := s.acceptByTheRuntime(deliveredID); plan.AttemptedBinding.BindingID == lostBinding || plan.AttemptedBinding.TargetPodUID != s.nextPod {
+					t.Fatalf("the handed-back input went to binding %s on %s; want a new binding on %s", plan.AttemptedBinding.BindingID, plan.AttemptedBinding.TargetPodUID, s.nextPod)
+				}
+				return
+			}
+			if !c.next {
+				return
+			}
+			next := s.message("next")
+			if plan := s.acceptByTheRuntime(next); plan.AttemptedBinding.BindingID == lostBinding || plan.AttemptedBinding.TargetPodUID != s.nextPod {
+				t.Fatalf("the next message went to binding %s on %s; want a new binding on %s", plan.AttemptedBinding.BindingID, plan.AttemptedBinding.TargetPodUID, s.nextPod)
 			}
 		})
 	}

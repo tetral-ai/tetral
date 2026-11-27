@@ -302,14 +302,14 @@ func (s *PostgreSQLRuntimeDeliveryStore) mutateLostRuntimeBinding(
 	sessionID string,
 	binding runtimecontrol.Binding,
 	now time.Time,
-	requireActive bool,
+	fromSweep bool,
 ) (runtimePodLossMutationResult, error) {
 	result := runtimePodLossMutationResult{status: runtimePodLossMutationRepaired}
 	handedOff := 0
 	err := s.Client.WithWorkspaceTx(ctx, workspaceID, "jobrunner.repair_lost_runtime_binding", func(tx *dbconnect.Tx) error {
 		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, workspaceID, sessionID); err != nil {
-			if code, ok := runtimecontrol.SentinelCode(err); requireActive && ok && code == runtimecontrol.ScopeSupersededCode {
-				result = runtimePodLossMutationResult{status: runtimePodLossMutationStale, staleReason: "inactive"}
+			if code, ok := runtimecontrol.SentinelCode(err); fromSweep && ok && code == runtimecontrol.ScopeSupersededCode {
+				result = runtimePodLossMutationResult{status: runtimePodLossMutationStale, staleReason: "session_superseded"}
 				return nil
 			}
 			return err
@@ -319,22 +319,28 @@ func (s *PostgreSQLRuntimeDeliveryStore) mutateLostRuntimeBinding(
 			return err
 		}
 		if !found || current.BindingID != binding.BindingID || current.BindingGeneration != binding.BindingGeneration {
-			if requireActive {
+			if fromSweep {
 				result = runtimePodLossMutationResult{status: runtimePodLossMutationStale, staleReason: "binding_changed"}
 				return nil
 			}
 			return runtimePodLostStaleFenceError("runtime pod-loss repair binding fence is stale")
 		}
 		binding = current
-		if requireActive {
-			active, err := runtimePodLossSessionActiveTx(ctx, tx, workspaceID, sessionID, binding)
-			if err != nil {
-				return err
-			}
-			if !active {
-				result = runtimePodLossMutationResult{status: runtimePodLossMutationStale, staleReason: "inactive"}
+		var statusHeld bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM session_runtime_status
+			  WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4
+			  FOR UPDATE)`,
+			workspaceID, sessionID, binding.BindingID, binding.BindingGeneration,
+		).Scan(&statusHeld); err != nil {
+			return err
+		}
+		if !statusHeld {
+			if fromSweep {
+				result = runtimePodLossMutationResult{status: runtimePodLossMutationStale, staleReason: "status_binding_changed"}
 				return nil
 			}
+			return runtimePodLostStaleFenceError("runtime pod-loss binding finalization fence is stale")
 		}
 		if resolver, ok := s.TargetResolver.(KubernetesRuntimeTargetResolver); ok {
 			decision, err := resolver.runtimeProcessDecisionTx(ctx, tx, binding)
@@ -383,7 +389,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) mutateLostRuntimeBinding(
 			if confirmErr != nil {
 				return runtimePodLossMutationResult{}, confirmErr
 			}
-			return s.mutateLostRuntimeBinding(context.WithValue(ctx, runtimePodObservationKey{}, observation), workspaceID, sessionID, binding, now, requireActive)
+			return s.mutateLostRuntimeBinding(context.WithValue(ctx, runtimePodObservationKey{}, observation), workspaceID, sessionID, binding, now, fromSweep)
 		}
 		return runtimePodLossMutationResult{}, err
 	}
@@ -392,93 +398,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) mutateLostRuntimeBinding(
 		SessionId:   sessionID,
 	}, "accepted_to_queued", handedOff)
 	return result, nil
-}
-
-func runtimePodLossSessionActiveTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	workspaceID string,
-	sessionID string,
-	binding runtimecontrol.Binding,
-) (bool, error) {
-	var active bool
-	err := tx.QueryRow(ctx,
-		`SELECT (
-		    runtime.status = 'running'
-		    OR session.status = 'rescheduling'
-		    OR EXISTS (
-		      SELECT 1
-		        FROM session_runtime_inbox inbox
-		       WHERE inbox.workspace_id = runtime.workspace_id
-		         AND inbox.session_id = runtime.session_id
-		         AND inbox.status = 'accepted'
-		         AND inbox.binding_id = $3
-		         AND inbox.binding_generation = $4
-		         AND inbox.target_pod_uid = $5
-		    )
-		  )
-		   FROM session_runtime_status runtime
-		   JOIN sessions session
-		     ON session.workspace_id = runtime.workspace_id
-		    AND session.id = runtime.session_id
-		  WHERE runtime.workspace_id = $1
-		    AND runtime.session_id = $2
-		    AND runtime.binding_id = $3
-		    AND runtime.binding_generation = $4
-		  FOR UPDATE OF runtime`,
-		workspaceID, sessionID, binding.BindingID, binding.BindingGeneration, binding.PodUID,
-	).Scan(&active)
-	if dbconnect.IsNoRows(err) {
-		return false, nil
-	}
-	if err != nil || active {
-		return active, err
-	}
-	return runtimePodLossThreadOwesWorkTx(ctx, tx, workspaceID, sessionID, binding)
-}
-
-func runtimePodLossThreadOwesWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, binding runtimecontrol.Binding) (bool, error) {
-	rows, err := tx.Query(ctx,
-		`SELECT id FROM session_threads WHERE workspace_id = $1 AND session_id = $2 ORDER BY id`,
-		workspaceID, sessionID,
-	)
-	if err != nil {
-		return false, err
-	}
-	threadIDs := make([]string, 0)
-	for rows.Next() {
-		var threadID string
-		if err := rows.Scan(&threadID); err != nil {
-			_ = rows.Close()
-			return false, err
-		}
-		threadIDs = append(threadIDs, threadID)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return false, err
-	}
-	_ = rows.Close()
-	for _, threadID := range threadIDs {
-		scope := runtimePodLostRepairScope(workspaceID, sessionID, threadID, binding)
-		thread, err := runtimecontrol.ReadThreadRowTx(ctx, tx, scope)
-		if err != nil {
-			return false, err
-		}
-		facts, err := runtimecontrol.ThreadFactsTx(ctx, tx, scope, thread)
-		if err != nil {
-			return false, err
-		}
-		switch facts.State() {
-		case runtimecontrol.ThreadContinuationDue, runtimecontrol.ThreadClosingDue:
-			return true, nil
-		case runtimecontrol.ThreadIdleDone:
-			if facts.OpenRequest {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
 }
 
 func runtimePodLostStaleFenceError(message string) runtimecontrol.PreparationError {
