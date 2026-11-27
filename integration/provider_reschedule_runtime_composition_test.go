@@ -61,8 +61,8 @@ func TestPostgreSQLPodLossAfterRetryStartReschedulesTheRetry(t *testing.T) {
 		sessionID, threadID, retryID).Scan(&sessionStatus, &threadStatus, &runtimeStatus, &providerAttempts, &retryEnds); err != nil {
 		t.Fatalf("read the repaired retry: %v", err)
 	}
-	if sessionStatus != "rescheduling" || threadStatus != "rescheduling" || providerAttempts != 2 || retryEnds != 1 {
-		t.Fatalf("pod loss of the retry: session/thread/runtime/attempts/retry ends = %s/%s/%s/%d/%d; want the retry failed and a second attempt rescheduled",
+	if sessionStatus != "rescheduling" || threadStatus != "rescheduling" || runtimeStatus != "running" || providerAttempts != 2 || retryEnds != 1 {
+		t.Fatalf("pod loss of the retry: session/thread/runtime/attempts/retry ends = %s/%s/%s/%d/%d; want the retry failed, a second attempt rescheduled and the Session running",
 			sessionStatus, threadStatus, runtimeStatus, providerAttempts, retryEnds)
 	}
 	var bindings int
