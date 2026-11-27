@@ -45,7 +45,17 @@ type attachmentEdge struct {
 
 type attachmentObjects struct {
 	*blob.FakeBlobStore
-	unreachable atomic.Bool
+	unreachable    atomic.Bool
+	writesRefused  atomic.Bool
+	writesReceived atomic.Int64
+}
+
+func (o *attachmentObjects) Put(ctx context.Context, key string, content io.Reader, size int64) error {
+	o.writesReceived.Add(1)
+	if o.writesRefused.Load() {
+		return errors.New("the object store refuses writes")
+	}
+	return o.FakeBlobStore.Put(ctx, key, content, size)
 }
 
 func (o *attachmentObjects) Get(ctx context.Context, key string) (io.ReadCloser, error) {
@@ -288,6 +298,50 @@ func TestAStoredMessageHoldsAttachmentReferencesAndNoBytes(t *testing.T) {
 				t.Fatalf("%s holds %q", label, content)
 			}
 		}
+	}
+}
+
+func TestAKeyedRepeatOfAnAttachmentPostIsAnsweredFromItsReceiptWithNoUpload(t *testing.T) {
+	e := startAttachmentEdge(t, nil)
+	body, err := json.Marshal(e.message(imageBlock("image/png", pngFile(t, 40, 40, 0)), pdfBlock(pdfFile(t, 1000))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyed := http.Header{"Idempotency-Key": {"attachments-repeated"}}
+	staged := func() int {
+		var count int
+		if err := e.admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_attachment_uploads`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	messages := func() int {
+		var count int
+		if err := e.admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_events WHERE session_id=$1 AND type='user.message'`, e.session).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	status, first := e.d.raw(t, http.MethodPost, e.eventsPath(), body, keyed)
+	if status != http.StatusOK {
+		t.Fatalf("the first keyed post = %d %s", status, first)
+	}
+	writes, uploads := e.objects.writesReceived.Load(), staged()
+	e.objects.writesRefused.Store(true)
+	for attempt := range 2 {
+		status, repeated := e.d.raw(t, http.MethodPost, e.eventsPath(), body, keyed)
+		if status != http.StatusOK || !bytes.Equal(repeated, first) {
+			t.Fatalf("keyed repeat %d while the store refuses writes = %d %s; want the first answer %s", attempt+1, status, repeated, first)
+		}
+	}
+	if got := e.objects.writesReceived.Load(); got != writes {
+		t.Fatalf("the object store received %d writes after the first post's %d; want none more", got, writes)
+	}
+	if got := staged(); got != uploads {
+		t.Fatalf("%d staged uploads after the repeats; want the first post's %d", got, uploads)
+	}
+	if got, rows := messages(), e.attachmentRows(t); got != 1 || rows != 2 {
+		t.Fatalf("the Session has %d messages and %d attachment rows; want 1 and 2", got, rows)
 	}
 }
 

@@ -59,6 +59,56 @@ func (s *PostgreSQLSessionEventStore) uploadAttachments(ctx context.Context, wor
 	return nil
 }
 
+func preparedEventsHaveAttachments(events []preparedEvent) bool {
+	for _, event := range events {
+		if len(event.attachments) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *PostgreSQLSessionEventStore) replayLiveReceipt(ctx context.Context, workspaceID workspace.ID, sessionID string, events []preparedEvent, idempotency appendIdempotency) (*appendOutcome, error) {
+	canonicalRequestHash, err := canonicalRequestHashForPreparedEvents(events)
+	if err != nil {
+		return nil, err
+	}
+	var outcome *appendOutcome
+	err = s.client.WithWorkspaceTx(ctx, string(workspaceID), "sessionevent.replay_client_events", func(tx *dbconnect.Tx) error {
+		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(workspaceID), sessionID); err != nil {
+			return err
+		}
+		if _, err := lockOpenSession(ctx, tx, workspaceID, sessionID); err != nil {
+			return err
+		}
+		outcome, _, _, err = liveReceiptTx(ctx, tx, workspaceID, sessionID, idempotency.keyDigest, canonicalRequestHash)
+		return err
+	})
+	return outcome, err
+}
+
+func liveReceiptTx(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, keyDigest, canonicalRequestHash []byte) (*appendOutcome, bool, time.Time, error) {
+	existing, found, err := readSessionEventIdempotency(ctx, tx, workspaceID, sessionID, keyDigest)
+	if err != nil {
+		return nil, false, time.Time{}, err
+	}
+	var admissionTime time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&admissionTime); err != nil {
+		return nil, false, time.Time{}, err
+	}
+	if !found || !admissionTime.Before(existing.createdAt.Add(idempotencyReceiptLifetime)) {
+		return nil, found, admissionTime, nil
+	}
+	if !bytes.Equal(existing.canonicalRequestHash, canonicalRequestHash) {
+		return nil, true, admissionTime, &ConflictError{Message: "idempotency key was used with a different request"}
+	}
+	replayedEvents, err := decodeSessionEventIdempotencyResponse(workspaceID, sessionID, existing.responseEventsJSON)
+	if err != nil {
+		return nil, true, admissionTime, err
+	}
+	return &appendOutcome{events: replayedEvents, replayed: true}, true, admissionTime, nil
+}
+
 func storedPayload(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID, threadID string, event preparedEvent, admitted map[string]eventwire.ResolvedAttachment) (json.RawMessage, error) {
 	if len(event.attachments) == 0 {
 		return event.payload, nil
@@ -78,6 +128,12 @@ func storedPayload(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.
 func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, workspaceID workspace.ID, sessionID string, events []preparedEvent, idempotency appendIdempotency, settings appendSettings) (*appendOutcome, error) {
 	if s == nil || s.client == nil {
 		return nil, &ValidationError{Message: "session event store is required"}
+	}
+	if idempotency.supplied && preparedEventsHaveAttachments(events) {
+		replayed, err := s.replayLiveReceipt(ctx, workspaceID, sessionID, events, idempotency)
+		if err != nil || replayed != nil {
+			return replayed, err
+		}
 	}
 	if err := s.uploadAttachments(ctx, workspaceID, events); err != nil {
 		return nil, err
@@ -102,23 +158,10 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 			if err != nil {
 				return err
 			}
-			existing, found, err := readSessionEventIdempotency(ctx, tx, workspaceID, sessionID, idempotency.keyDigest)
-			if err != nil {
+			var found bool
+			outcome, found, admissionTime, err = liveReceiptTx(ctx, tx, workspaceID, sessionID, idempotency.keyDigest, canonicalRequestHash)
+			if err != nil || outcome != nil {
 				return err
-			}
-			if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&admissionTime); err != nil {
-				return err
-			}
-			if found && admissionTime.Before(existing.createdAt.Add(idempotencyReceiptLifetime)) {
-				if !bytes.Equal(existing.canonicalRequestHash, canonicalRequestHash) {
-					return &ConflictError{Message: "idempotency key was used with a different request"}
-				}
-				replayedEvents, err := decodeSessionEventIdempotencyResponse(workspaceID, sessionID, existing.responseEventsJSON)
-				if err != nil {
-					return err
-				}
-				outcome = &appendOutcome{events: replayedEvents, replayed: true}
-				return nil
 			}
 			if found {
 				if _, err := tx.Exec(ctx,

@@ -414,7 +414,9 @@ Both admission caps are startup env config validated positive
 process serves). Text blocks are stored verbatim. Each image and document is
 uploaded through `imagestore.Upload` before the admission transaction and
 stored through `imagestore.Store` in it, for the message's Session and main
-thread; the stored payload and the stored answer of a keyed request hold the
+thread. A keyed request with attachments first reads its receipt under the
+Session fences, and a live matching receipt is answered from it with no upload
+and no staged row; the stored payload and the stored answer of a keyed request hold the
 reference `{"type": "attachment", "attachment_id", "media_type", "size_bytes"}`
 in the block's source in place of `data`, and no other copy of the bytes
 exists. The same bytes posted twice are two rows over one object. The first
@@ -451,7 +453,7 @@ Target resolution:
 | --- | --- |
 | omitted | admission reads and writes no idempotency receipt; every such request is a new admission with no cross-retry deduplication. |
 | supplied | must appear at most once, be non-blank, and be ≤ 255 bytes; a violation is `400 invalid_request_error`. |
-| replay — same key, identical canonical request, receipt live | `200` with the stored admitted events; no new rows or queue jobs; the receipt's timestamps do not move. |
+| replay — same key, identical canonical request, receipt live | `200` with the stored admitted events; no new rows, queue jobs or attachment uploads; the receipt's timestamps do not move. |
 | same key, different canonical request, receipt live | `409 invalid_request_error`. |
 | same key, receipt expired | an ordinary new admission that replaces the receipt in the same transaction. |
 
