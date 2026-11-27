@@ -2,9 +2,13 @@ package sessioneventwrite
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/eventwire"
 )
 
 const reserveStreamPositionSQL = `SELECT nextval(pg_get_serial_sequence('public.session_event_stream_changes', 'stream_position'))`
@@ -28,6 +32,15 @@ type InitialEvent struct {
 }
 
 func InsertInitialTx(ctx context.Context, tx *dbconnect.Tx, event InitialEvent) (int64, error) {
+	if slices.Contains(eventwire.PublicEventTypes(), event.Type) {
+		key, err := eventwire.UnservedStoredKey(event.Type, json.RawMessage(event.PayloadJSON))
+		if err != nil {
+			return 0, err
+		}
+		if key != "" {
+			return 0, fmt.Errorf("session event %s payload holds %s, which its public event does not serve", event.Type, key)
+		}
+	}
 	var position int64
 	if err := tx.QueryRow(ctx, reserveStreamPositionSQL).Scan(&position); err != nil {
 		return 0, err

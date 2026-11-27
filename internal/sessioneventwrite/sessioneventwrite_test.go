@@ -226,3 +226,37 @@ func TestPostgreSQLProcessedRevisionKeepsInsertPosition(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgreSQLInitialEventRefusesAPublicPayloadKeyItsEventDoesNotServe(t *testing.T) {
+	for _, workload := range []string{"api", "bridge", "job_runner"} {
+		t.Run(workload, func(t *testing.T) {
+			ctx := context.Background()
+			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+			client := dbconnect.NewClientForTesting(storagetest.OpenWorkloadDB(t, admin, workload).OpenWorkload(t, workload, nil))
+			const sessionID, threadID = "sesn_unserved_key", "thr_unserved_key"
+			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
+			now := time.Now().UTC()
+			write := func(eventID, payload string) error {
+				return client.WithWorkspaceTx(ctx, "default", "sessioneventwrite.test_unserved_key", func(tx *dbconnect.Tx) error {
+					_, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
+						WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
+						EventID: eventID, Sequence: 1, Type: "agent.message", PayloadJSON: payload,
+						Visibility: "public", SessionVisible: true, CreatedAt: now, ProcessedAt: &now,
+					})
+					return err
+				})
+			}
+			err := write("evt_unserved_"+workload, `{"type":"agent.message","content":[{"type":"text","text":"hi"}],"runtime_input_id":"rin_1"}`)
+			if err == nil || !strings.Contains(err.Error(), "runtime_input_id") {
+				t.Fatalf("%s write of an unserved key = %v; want a refusal naming runtime_input_id", workload, err)
+			}
+			var stored int
+			if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1`, sessionID).Scan(&stored); err != nil || stored != 0 {
+				t.Fatalf("events after the refused write = %d, %v; want 0", stored, err)
+			}
+			if err := write("evt_served_"+workload, `{"type":"agent.message","content":[{"type":"text","text":"hi"}]}`); err != nil {
+				t.Fatalf("%s write of served keys: %v", workload, err)
+			}
+		})
+	}
+}

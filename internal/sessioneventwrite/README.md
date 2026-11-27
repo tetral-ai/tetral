@@ -1,6 +1,7 @@
 # internal/sessioneventwrite
 
-Writes the Session event feed. It depends on the database client only.
+Writes the Session event feed. It depends on the database client and on
+`internal/eventwire`, which names the keys each public event serves.
 
 ## Writes (`sessioneventwrite.go`)
 
@@ -12,6 +13,11 @@ Writes the Session event feed. It depends on the database client only.
 Both run in the caller's open transaction, after the caller has taken its
 Session mutation serialization and any Thread or process fence. Neither
 authenticates, locks business rows, commits or opens another transaction.
+
+`InsertInitialTx` first refuses a public event type whose payload holds a key
+its served event does not serve (`eventwire.UnservedStoredKey`); the error names
+the key and nothing is written. Every writer of the feed stores only served
+keys, so the read projection never has an internal key to hide.
 
 `InsertInitialTx` reserves one feed position, inserts the event as revision 1
 with both stream positions at it, and inserts the revision-1 change at exactly
