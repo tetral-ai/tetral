@@ -272,7 +272,7 @@ func (s *rowsSession) interrupt(threadID string) string {
 	return s.accept(event)[0]
 }
 
-func (s *rowsSession) acceptByTheRuntime(inputID string) {
+func (s *rowsSession) acceptByTheRuntime(inputID string) jobrunner.RuntimeCommandPlan {
 	s.t.Helper()
 	leased := s.leaseInput(inputID)
 	job := s.runtimeJob(leased)
@@ -290,6 +290,7 @@ func (s *rowsSession) acceptByTheRuntime(inputID string) {
 	if !settled {
 		s.ack(leased)
 	}
+	return plan
 }
 
 func (s *rowsSession) leaseInput(inputID string) *queue.Job {
