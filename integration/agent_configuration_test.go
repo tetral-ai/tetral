@@ -282,6 +282,30 @@ func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 	}
 
 	delivery.deliver(t, sessionID)
+	lookup := `{"agent":{"tools":[{"type":"custom","name":"lookup","description":"looks something up","input_schema":{"type":"object","properties":{"q":{"type":"string"},"n":{"type":"integer","maximum":10.50}},"required":["q","n"]}}]}}`
+	reordered := `{"agent":{"tools":[{"input_schema":{"required":["q","n"],"properties":{"n":{"maximum":10.50,"type":"integer"},"q":{"type":"string"}},"type":"object"},"description":"looks something up","name":"lookup","type":"custom"}]}}`
+	if status, answer := d.raw(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", []byte(lookup), nil); status != http.StatusOK {
+		t.Fatalf("the custom tool: %d %s", status, answer)
+	}
+	_, customGeneration := sessionCopy(t, admin, sessionID)
+	delivery.deliver(t, sessionID)
+	for _, body := range []string{lookup, reordered} {
+		if status, answer := d.raw(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", []byte(body), nil); status != http.StatusOK {
+			t.Fatalf("the custom tool again as %s: %d %s", body, status, answer)
+		}
+		if _, again := sessionCopy(t, admin, sessionID); again != customGeneration {
+			t.Fatalf("the custom tool again as %s moved the config generation from %d to %d", body, customGeneration, again)
+		}
+		var deliveries int
+		if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM queue_jobs WHERE kind='runtime_config_update' AND status IN ('pending','leased') AND partition_key LIKE '%' || $1`, sessionID).Scan(&deliveries); err != nil {
+			t.Fatal(err)
+		}
+		if deliveries != 0 {
+			t.Fatalf("the custom tool again as %s enqueued %d config deliveries; want none", body, deliveries)
+		}
+	}
+
+	delivery.deliver(t, sessionID)
 	delivery.writeRunningThroughBridge(t, workloads, sessionID)
 	row = sessionRow(t, admin, sessionID)
 	if errorType, message := d.refusal(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{"tools": []any{toolset}}}, false, http.StatusConflict); errorType != "invalid_request_error" || strings.Contains(message, "pending") {

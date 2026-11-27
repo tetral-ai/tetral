@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 )
 
 type RuntimeAgentConfig struct {
@@ -33,12 +34,32 @@ func cloneRuntimeAgentConfigPointer(config *RuntimeAgentConfig) *RuntimeAgentCon
 }
 
 func runtimeAgentConfigEqual(a RuntimeAgentConfig, b RuntimeAgentConfig) bool {
-	left, leftErr := json.Marshal(normalizeRuntimeAgentConfig(a))
-	right, rightErr := json.Marshal(normalizeRuntimeAgentConfig(b))
-	if leftErr != nil || rightErr != nil {
+	left, right := normalizeRuntimeAgentConfig(a), normalizeRuntimeAgentConfig(b)
+	return jsonListsEqual(left.Tools, right.Tools) && jsonListsEqual(left.MCPServers, right.MCPServers)
+}
+
+func jsonListsEqual(a, b []json.RawMessage) bool {
+	if len(a) != len(b) {
 		return false
 	}
-	return bytes.Equal(left, right)
+	for index := range a {
+		left, leftErr := decodeJSONValue(a[index])
+		right, rightErr := decodeJSONValue(b[index])
+		if leftErr != nil || rightErr != nil || !reflect.DeepEqual(left, right) {
+			return false
+		}
+	}
+	return true
+}
+
+func decodeJSONValue(raw json.RawMessage) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	return value, nil
 }
 
 func cloneRawMessages(values []json.RawMessage) []json.RawMessage {
