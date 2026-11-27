@@ -105,7 +105,7 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 				if facts.InboxStatus != "delivering" && facts.InboxStatus != "accepted" {
 					return status.Error(codes.FailedPrecondition, "task notification input is not deliverable")
 				}
-				settled, err := runtimecontrol.SettleEnteredTaskNotificationInputTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), now)
+				settled, err := runtimecontrol.CommitInputRowTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), "", now)
 				if err != nil {
 					return err
 				}
@@ -159,7 +159,11 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 		if err != nil {
 			return err
 		}
-		committed, err := runtimecontrol.CommitTaskNotificationInputTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), now)
+		runID, err := runtimecontrol.ThreadRunIDTx(ctx, tx, request.GetScope())
+		if err != nil {
+			return err
+		}
+		committed, err := runtimecontrol.CommitInputRowTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), runID, now)
 		if err != nil {
 			return err
 		}
@@ -317,7 +321,7 @@ func rejectTaskNotificationDeclarationTx(
 	now time.Time,
 ) error {
 	scope := request.GetScope()
-	deadLettered, err := runtimecontrol.DeadLetterTaskNotificationInputTx(ctx, tx, scope, request.GetRuntimeInputId(), errorCode, now)
+	deadLettered, err := runtimecontrol.DeadLetterInputTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), request.GetRuntimeInputId(), errorCode, now)
 	if err != nil {
 		return err
 	}

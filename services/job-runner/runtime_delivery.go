@@ -1599,7 +1599,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Con
 		if err := insertRuntimeDeliveryExhaustionEventWithThreadScopeTx(ctx, tx, job, threadScope, now); err != nil {
 			return err
 		}
-		if _, err := runtimecontrol.DeadLetterUndeliveredInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, now); err != nil {
+		if _, err := runtimecontrol.DeadLetterInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, "", now); err != nil {
 			return err
 		}
 		if mailbox.InputKind == "tool_confirmation" {
@@ -1746,7 +1746,13 @@ func settleRuntimeRecoveryExactLeaseTx(
 	result RuntimeDeliveryResult,
 	now time.Time,
 ) (bool, error) {
-	return queue.DeadLetterExactLeaseAtAttemptTx(ctx, tx, queue.ExactLeaseRequest{WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken, Kind: job.Kind, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey}, job.AttemptCount, result.ErrorKind, result.ErrorMessage, now)
+	lease := queue.ExactLeaseRequest{WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken, Kind: job.Kind, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey}
+	current, err := queue.AssertExactLeaseAtAttemptTx(ctx, tx, lease, job.AttemptCount)
+	if err != nil || !current {
+		return false, err
+	}
+	return queue.DeadLetterTx(ctx, tx, queue.DeadLetterRequest{WorkspaceID: lease.WorkspaceID, JobID: lease.JobID, LeaseToken: lease.LeaseToken,
+		ErrorKind: result.ErrorKind, ErrorMessage: result.ErrorMessage, Now: now})
 }
 
 func finalizeInterruptDeliveryExhaustionTx(
@@ -2374,7 +2380,7 @@ func finalizeSubagentAgentMailFailureTx(
 	if found && mailbox.RunID.Valid {
 		return deadLetterExhaustedSubagentMailJobTx(ctx, tx, job, now)
 	}
-	inboxSettled, err := runtimecontrol.DeadLetterUndeliveredInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, now)
+	inboxSettled, err := runtimecontrol.DeadLetterInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, "", now)
 	if err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
@@ -2388,7 +2394,8 @@ func finalizeSubagentAgentMailFailureTx(
 }
 
 func deadLetterExhaustedSubagentMailJobTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (RuntimeDeliveryResult, error) {
-	deadLettered, err := queue.DeadLetterExactLeaseTx(ctx, tx, queue.ExactLeaseRequest{WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken, Kind: job.Kind, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey}, "runtime_delivery_exhausted", "sub-agent input exhausted before Runtime admission", now)
+	deadLettered, err := queue.DeadLetterTx(ctx, tx, queue.DeadLetterRequest{WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken,
+		ErrorKind: "runtime_delivery_exhausted", ErrorMessage: "sub-agent input exhausted before Runtime admission", Now: now})
 	if err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
@@ -2427,7 +2434,7 @@ func settleAgentMailDeliveryExhaustionTx(
 			return err
 		}
 	}
-	_, err = runtimecontrol.DeadLetterUndeliveredInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, now)
+	_, err = runtimecontrol.DeadLetterInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, "", now)
 	return err
 }
 
@@ -2534,7 +2541,7 @@ func finalizeTaskNotificationDeliveryTx(ctx context.Context, tx *dbconnect.Tx, j
 	if err := insertRuntimeDeliveryExhaustionEventWithThreadScopeTx(ctx, tx, job, threadScope, now); err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
-	if _, err := runtimecontrol.DeadLetterUndeliveredInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, now); err != nil {
+	if _, err := runtimecontrol.DeadLetterInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, "", now); err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
 	return runtimeDeliveryExhaustedResult(), nil

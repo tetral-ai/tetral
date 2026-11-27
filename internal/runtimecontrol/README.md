@@ -167,10 +167,8 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 | `session_runtime_inbox` | mail custody inserted | `BirthAgentMailCustodyTx` | Bridge |
 | `session_runtime_inbox` | task notification inserted | `TaskNotificationInboxTx` | runtimecontrol |
 | `session_runtime_inbox` | input taken by a run | `OpenThreadRunTx` | Bridge |
-| `session_runtime_inbox` | → `committed` | `CommitInputTx`, `CommitInterruptTx` | Bridge, Job Runner |
-| `session_runtime_inbox` | task notification → `committed`, named by the thread's open run when its entry is written | `CommitTaskNotificationInputTx`, `SettleEnteredTaskNotificationInputTx`; for a row that a run took, `CommitClaimedInputsTx` at the commit of an interrupt or at the closing write of a failed turn | Bridge, Job Runner |
+| `session_runtime_inbox` | `queued`/`delivering`/`accepted` → `committed`, named by the given run when the row names none | `CommitInputRowTx`, called by `CommitInputTx` with the thread's open run after the input's entries (a task notification's entry by `AppendTaskNotificationEntryTx`), by `CommitInterruptTx` with none, and by Bridge for a task notification whose entry is already written; for the rows that a run took, `CommitClaimedInputsTx` calls `CommitInputTx` at the commit of an interrupt or at the closing write of a failed turn | Bridge, Job Runner |
 | `session_events`, `session_messages`, `session_background_tasks` | a task notification's `runtime_notification` event and entry, and the task's `terminal_event_id` | `AppendTaskNotificationEntryTx` | Bridge, Job Runner |
-| `session_runtime_inbox` | task notification that no run took → `dead_lettered` | `DeadLetterTaskNotificationInputTx` | Bridge |
 | `session_runtime_inbox` | task notification that no run took → `parked` and back to `queued` | `ParkTaskNotificationInboxTx`, `RequeueParkedTaskNotificationTx` | Bridge, Job Runner |
 | `session_runtime_inbox` | `accepted` → `cancelled` below an interrupt | `CancelInterruptedAcceptedInputsTx` | runtimecontrol |
 | `session_runtime_inbox` | closed child's input → `cancelled` | `CancelClosedChildInputTx` | Bridge |
@@ -183,8 +181,7 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 | `session_runtime_inbox` | computer change `queued`/`delivering` → `accepted` with no binding when the Session has none | `AcceptUnboundComputerChangeTx` | Job Runner |
 | `session_runtime_inbox` | `delivering`/`accepted` → `accepted` under its binding; a `committed` row under it stays | `AcceptDeliveredInputTx` | Job Runner |
 | `session_runtime_inbox` | `delivering` → kind `rejection` with its reason | `RejectDeliveringInputTx` | Job Runner |
-| `session_runtime_inbox` | `queued`/`delivering`/`accepted` that no run took → `dead_lettered` when delivery is exhausted | `DeadLetterUndeliveredInputTx` | Job Runner |
-| `session_runtime_inbox` | `delivering`/`accepted` that no run took → `dead_lettered` beside a malformed job; a row that a run took stays, and only the job is dead-lettered | `DeadLetterDeliveredInputTx`, in `ReplaceMalformedRuntimeInputCustodyTx` | Job Runner |
+| `session_runtime_inbox` | `queued`/`delivering`/`accepted` that no run took → `dead_lettered`, with a rejection reason when one is given: when delivery is exhausted; for a delivered row beside a malformed job (`ReplaceMalformedRuntimeInputCustodyTx` calls it only for a `delivering` or `accepted` row and leaves a row that a run took, dead-lettering only the job); and for a task notification with an invalid stored result that no run took, delivered under the caller's binding (Bridge, reason `task_notification_result_invalid`) | `DeadLetterInputTx` | Bridge, Job Runner |
 | `session_runtime_inbox` | `queued`/`delivering`/`accepted` → `cancelled` under a barrier-stale job | `CancelActiveInputTx`, in `CancelLeasedRuntimeInputCustodyTx` | Job Runner |
 | `session_runtime_inbox` | `queued`/`delivering` → `queued` with no binding under a deferred job | `DeferInputDeliveryTx`, in `DeferLeasedRuntimeInputCustodyTx` | Job Runner |
 | `session_runtime_inbox` | `queued`/`delivering`/`accepted`/`parked` → `cancelled` at the Session's deletion | `CancelDeletedSessionInputsTx` | API (`internal/session`) |

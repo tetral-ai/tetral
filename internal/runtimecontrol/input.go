@@ -13,7 +13,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
 type InputFinalization struct {
@@ -236,54 +235,3 @@ func TaskNotificationTaskID(runtimeInputID string) string {
 	return value
 }
 
-func SettleEnteredTaskNotificationInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID string, now time.Time) (bool, error) {
-	result, err := tx.Exec(ctx, `UPDATE session_runtime_inbox SET status='committed',
-		committed_at=COALESCE(committed_at,$5),updated_at=$5
-		WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3
-		  AND input_kind='task_notification' AND status IN ('delivering','accepted')
-		  AND session_thread_id=$4`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), runtimeInputID, scope.GetSessionThreadId(), now,
-	)
-	if err != nil {
-		return false, err
-	}
-	return RowsAffected(result), nil
-}
-
-func CommitTaskNotificationInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID string, now time.Time) (bool, error) {
-	runID, err := ThreadRunIDTx(ctx, tx, scope)
-	if err != nil {
-		return false, err
-	}
-	result, err := tx.Exec(ctx,
-		`UPDATE session_runtime_inbox
-		    SET status = 'committed', committed_at = COALESCE(committed_at, $8), updated_at = $8,
-		        run_id = COALESCE(run_id, NULLIF($9, ''))
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND runtime_input_id = $4 AND binding_id = $5 AND binding_generation = $6
-		    AND target_pod_uid = $7 AND input_kind = 'task_notification'
-		    AND status IN ('delivering', 'accepted')`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-		runtimeInputID, scope.GetBinding().GetBindingId(),
-		scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetPodUid(), now, runID,
-	)
-	if err != nil {
-		return false, err
-	}
-	return RowsAffected(result), nil
-}
-
-func DeadLetterTaskNotificationInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID, reasonCode string, now time.Time) (bool, error) {
-	result, err := tx.Exec(ctx, `UPDATE session_runtime_inbox
-		SET status='dead_lettered', rejection_reason_code=$9, updated_at=$8
-		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND runtime_input_id=$4
-		  AND binding_id=$5 AND binding_generation=$6 AND target_pod_uid=$7
-		  AND input_kind='task_notification' AND status IN ('delivering','accepted') AND run_id IS NULL`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputID,
-		scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetPodUid(), now, reasonCode,
-	)
-	if err != nil {
-		return false, err
-	}
-	return RowsAffected(result), nil
-}

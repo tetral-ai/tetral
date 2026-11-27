@@ -783,18 +783,29 @@ func (s *PostgreSQLQueueStore) Heartbeat(ctx context.Context, request HeartbeatR
 }
 
 func AssertExactLeaseTx(ctx context.Context, tx *dbconnect.Tx, request ExactLeaseRequest) (bool, error) {
+	active, _, err := lockExactLeaseTx(ctx, tx, request)
+	return active, err
+}
+
+func AssertExactLeaseAtAttemptTx(ctx context.Context, tx *dbconnect.Tx, request ExactLeaseRequest, attemptCount int32) (bool, error) {
+	active, attempt, err := lockExactLeaseTx(ctx, tx, request)
+	return active && attempt == attemptCount, err
+}
+
+func lockExactLeaseTx(ctx context.Context, tx *dbconnect.Tx, request ExactLeaseRequest) (bool, int32, error) {
 	if tx == nil {
-		return false, &ValidationError{Message: "queue transaction is required"}
+		return false, 0, &ValidationError{Message: "queue transaction is required"}
 	}
 	if err := validateFencedRequest(request.WorkspaceID, request.JobID, request.LeaseToken); err != nil {
-		return false, err
+		return false, 0, err
 	}
 	if request.Kind == "" || request.PartitionKey == "" || request.DedupeKey == "" {
-		return false, &ValidationError{Message: "complete queue lease identity is required"}
+		return false, 0, &ValidationError{Message: "complete queue lease identity is required"}
 	}
-	var leasedUntil time.Time
+	var active bool
+	var attemptCount int32
 	if err := tx.QueryRow(ctx,
-		`SELECT leased_until
+		`SELECT leased_until > clock_timestamp(), attempt_count
 		   FROM queue_jobs
 		  WHERE workspace_id = $1
 		    AND id = $2
@@ -806,17 +817,13 @@ func AssertExactLeaseTx(ctx context.Context, tx *dbconnect.Tx, request ExactLeas
 		  FOR UPDATE`,
 		string(request.WorkspaceID), request.JobID, request.LeaseToken,
 		request.Kind, request.PartitionKey, request.DedupeKey,
-	).Scan(&leasedUntil); err != nil {
+	).Scan(&active, &attemptCount); err != nil {
 		if dbconnect.IsNoRows(err) {
-			return false, nil
+			return false, 0, nil
 		}
-		return false, err
+		return false, 0, err
 	}
-	var active bool
-	if err := tx.QueryRow(ctx, `SELECT $1::timestamptz > clock_timestamp()`, leasedUntil).Scan(&active); err != nil {
-		return false, err
-	}
-	return active, nil
+	return active, attemptCount, nil
 }
 
 func CancelRuntimeInputJobsTx(ctx context.Context, tx queueMutationTransaction, workspaceID, sessionID, runtimeInputID string, now time.Time) error {
@@ -927,40 +934,6 @@ func ReturnLeasedJobUnattemptedTx(ctx context.Context, tx queueMutationTransacti
 		    AND status='leased' AND leased_until > clock_timestamp()
 		    AND attempt_count > 0`,
 		string(workspaceID), jobID, leaseToken, now,
-	)
-	if err != nil {
-		return false, err
-	}
-	return rowsAffected(result), nil
-}
-
-func DeadLetterExactLeaseTx(ctx context.Context, tx queueMutationTransaction, lease ExactLeaseRequest, errorKind, errorMessage string, now time.Time) (bool, error) {
-	result, err := tx.Exec(ctx, `UPDATE queue_jobs
-		SET status='dead_lettered',dead_lettered_at=$4,last_error_kind=$8,
-		    last_error_message=$9,
-		    lease_token=NULL,leased_by=NULL,leased_at=NULL,leased_until=NULL,lease_previous_attempt_count=NULL,updated_at=$4
-		WHERE workspace_id=$1 AND id=$2 AND kind=$5 AND partition_key=$6 AND dedupe_key=$7
-		  AND status='leased' AND lease_token=$3 AND leased_until > clock_timestamp()`,
-		string(lease.WorkspaceID), lease.JobID, lease.LeaseToken, now, lease.Kind, lease.PartitionKey, lease.DedupeKey, errorKind, errorMessage)
-	if err != nil {
-		return false, err
-	}
-	return rowsAffected(result), nil
-}
-
-func DeadLetterExactLeaseAtAttemptTx(ctx context.Context, tx queueMutationTransaction, lease ExactLeaseRequest, attemptCount int32, errorKind, errorMessage string, now time.Time) (bool, error) {
-	result, err := tx.Exec(ctx,
-		`UPDATE queue_jobs
-		    SET status = 'dead_lettered', dead_lettered_at = $8,
-		        lease_token = NULL, leased_by = NULL, leased_at = NULL, leased_until = NULL,
-		        lease_previous_attempt_count = NULL,
-		        last_error_kind = $9, last_error_message = $10, updated_at = $8
-		  WHERE workspace_id = $1 AND id = $2 AND lease_token = $3
-		    AND kind = $4 AND partition_key = $5 AND dedupe_key = $6
-		    AND status = 'leased' AND leased_until > clock_timestamp()
-		    AND attempt_count = $7`,
-		string(lease.WorkspaceID), lease.JobID, lease.LeaseToken, lease.Kind, lease.PartitionKey, lease.DedupeKey,
-		attemptCount, now, errorKind, errorMessage,
 	)
 	if err != nil {
 		return false, err
@@ -1200,66 +1173,15 @@ func (s *PostgreSQLQueueStore) Retry(ctx context.Context, request RetryRequest) 
 		if effectiveMaxAttempts == 0 {
 			effectiveMaxAttempts = s.retryPolicy.MaxAttempts
 		}
-		if attemptCount >= effectiveMaxAttempts {
-			if interruptBarrier || agentMailFinalization || cleanupOutcomeReconciliation {
-				result, err := tx.Exec(ctx,
-					`UPDATE queue_jobs
-						    SET status = 'pending',
-						        available_at = $4,
-						        ready_at = clock_timestamp(),
-						        lease_token = NULL,
-						        leased_by = NULL,
-						        leased_at = NULL,
-						        leased_until = NULL,
-						        lease_previous_attempt_count = NULL,
-						        last_error_kind = $5,
-						        last_error_message = $6,
-						        updated_at = $4
-						  WHERE workspace_id = $1
-						    AND id = $2
-						    AND lease_token = $3
-						    AND status = 'leased'
-						    AND leased_until > clock_timestamp()`,
-					string(request.WorkspaceID), request.JobID, request.LeaseToken, now,
-					nullableString(request.ErrorKind), nullableString(request.ErrorMessage),
-				)
-				if err != nil {
-					return err
-				}
-				updated = rowsAffected(result)
-				return nil
-			}
-			result, err := tx.Exec(ctx,
-				`UPDATE queue_jobs
-				    SET status = 'dead_lettered',
-				        dead_lettered_at = $4,
-				        lease_token = NULL,
-				        leased_by = NULL,
-				        leased_at = NULL,
-				        leased_until = NULL,
-				        lease_previous_attempt_count = NULL,
-				        last_error_kind = $5,
-				        last_error_message = $6,
-				        updated_at = $4
-				  WHERE workspace_id = $1
-				    AND id = $2
-				    AND lease_token = $3
-				    AND status = 'leased'
-				    AND leased_until > clock_timestamp()`,
-				string(request.WorkspaceID),
-				request.JobID,
-				request.LeaseToken,
-				now,
-				nullableString(request.ErrorKind),
-				nullableString(request.ErrorMessage),
-			)
-			if err != nil {
-				return err
-			}
-			updated = rowsAffected(result)
-			return nil
+		var retryDelay time.Duration
+		if attemptCount < effectiveMaxAttempts {
+			retryDelay = queueRetryDelay(s.retryPolicy, attemptCount)
+		} else if !interruptBarrier && !agentMailFinalization && !cleanupOutcomeReconciliation {
+			var err error
+			updated, err = DeadLetterTx(ctx, tx, DeadLetterRequest{WorkspaceID: request.WorkspaceID, JobID: request.JobID, LeaseToken: request.LeaseToken,
+				ErrorKind: request.ErrorKind, ErrorMessage: request.ErrorMessage, Now: now})
+			return err
 		}
-		retryDelay := queueRetryDelay(s.retryPolicy, attemptCount)
 		result, err := tx.Exec(ctx,
 			`UPDATE queue_jobs
 			    SET status = 'pending',

@@ -99,29 +99,14 @@ func RejectDeliveringInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 	return RowsAffected(result), nil
 }
 
-func DeadLetterUndeliveredInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID string, now time.Time) (bool, error) {
+func DeadLetterInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID, reasonCode string, now time.Time) (bool, error) {
 	result, err := tx.Exec(ctx,
 		`UPDATE session_runtime_inbox
-		    SET status = 'dead_lettered', updated_at = $4
+		    SET status = 'dead_lettered', rejection_reason_code = COALESCE(NULLIF($5, ''), rejection_reason_code), updated_at = $4
 		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3
 		    AND status IN ('queued', 'delivering', 'accepted')
 		    AND run_id IS NULL`,
-		workspaceID, sessionID, runtimeInputID, now,
-	)
-	if err != nil {
-		return false, err
-	}
-	return RowsAffected(result), nil
-}
-
-func DeadLetterDeliveredInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID string, now time.Time) (bool, error) {
-	result, err := tx.Exec(ctx,
-		`UPDATE session_runtime_inbox
-		    SET status = 'dead_lettered', updated_at = $4
-		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3
-		    AND status IN ('delivering', 'accepted')
-		    AND run_id IS NULL`,
-		workspaceID, sessionID, runtimeInputID, now,
+		workspaceID, sessionID, runtimeInputID, now, reasonCode,
 	)
 	if err != nil {
 		return false, err
@@ -319,7 +304,7 @@ func ReplaceMalformedRuntimeInputCustodyTx(ctx context.Context, tx *dbconnect.Tx
 		return outcome, nil
 	}
 	if inboxStatus == "delivering" || inboxStatus == "accepted" {
-		settled, err := DeadLetterDeliveredInputTx(ctx, tx, string(request.WorkspaceID), request.SessionID, request.RuntimeInputID, request.Now)
+		settled, err := DeadLetterInputTx(ctx, tx, string(request.WorkspaceID), request.SessionID, request.RuntimeInputID, "", request.Now)
 		if err != nil {
 			return outcome, err
 		}

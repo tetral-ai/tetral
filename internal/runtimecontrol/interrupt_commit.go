@@ -106,12 +106,7 @@ func CommitInterruptTx(
 	if commit.CancelledRuntimeInputIDs, err = CancelInterruptedAcceptedInputsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), interrupt.RuntimeInputID, now); err != nil {
 		return InterruptCommit{}, err
 	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE session_runtime_inbox
-		    SET status = 'committed', committed_at = $4, updated_at = $4
-		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), interrupt.RuntimeInputID, now,
-	); err != nil {
+	if _, err := CommitInputRowTx(ctx, tx, scope, interrupt.RuntimeInputID, "", now); err != nil {
 		return InterruptCommit{}, err
 	}
 	if err := MarkEventsProcessedTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), interrupt.EventIDs, now); err != nil {

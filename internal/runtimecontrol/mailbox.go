@@ -95,6 +95,21 @@ type CommittedInput struct {
 	Inserted       bool
 }
 
+func CommitInputRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID, runID string, now time.Time) (bool, error) {
+	result, err := tx.Exec(ctx,
+		`UPDATE session_runtime_inbox
+		    SET status = 'committed', committed_at = COALESCE(committed_at, $5), updated_at = $5,
+		        run_id = COALESCE(run_id, NULLIF($6, ''))
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND runtime_input_id = $4
+		    AND status IN ('queued', 'delivering', 'accepted')`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputID, now, runID,
+	)
+	if err != nil {
+		return false, err
+	}
+	return RowsAffected(result), nil
+}
+
 func CommitInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, mailbox MailboxRow, now time.Time) (CommittedInput, error) {
 	committed := CommittedInput{RuntimeInputID: mailbox.RuntimeInputID}
 	switch mailbox.Status {
@@ -121,14 +136,12 @@ func CommitInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Runtim
 	if err != nil {
 		return CommittedInput{}, err
 	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE session_runtime_inbox
-		    SET status = 'committed', committed_at = $4, updated_at = $4,
-		        run_id = COALESCE(run_id, NULLIF($5, ''))
-		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), mailbox.RuntimeInputID, now, runID,
-	); err != nil {
+	moved, err := CommitInputRowTx(ctx, tx, scope, mailbox.RuntimeInputID, runID, now)
+	if err != nil {
 		return CommittedInput{}, err
+	}
+	if !moved {
+		return CommittedInput{}, errRuntimeInputNotDeliverable
 	}
 	if err := MarkEventsProcessedTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), mailbox.EventIDs, now); err != nil {
 		return CommittedInput{}, err
