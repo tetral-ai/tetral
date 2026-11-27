@@ -370,7 +370,7 @@ func TestPostgreSQLSeparatedOwnersCustodyReplay(t *testing.T) {
 		separatedEqual(t, separatedInputFacts(t, &other, otherJob), otherBefore)
 		t.Log("Runner committed input once; Queue ACK-loss replay sends=1; reclaimed token differs; obsolete finalizer preserves successor lease and accepted event/input identities")
 	})
-	t.Run("interrupt_precedence_main_and_child", func(t *testing.T) {
+	t.Run("queued_interrupt_leaves_settlement_main_and_child", func(t *testing.T) {
 		for _, child := range []bool{false, true} {
 			for _, interruptFirst := range []bool{false, true} {
 				t.Run(fmt.Sprintf("child_%t_interrupt_first_%t", child, interruptFirst), func(t *testing.T) {
@@ -387,12 +387,8 @@ func TestPostgreSQLSeparatedOwnersCustodyReplay(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						if interruptFirst {
-							if response.GetStale() == nil {
-								t.Fatalf("post-interrupt settlement=%v", response)
-							}
-						} else if response.GetCommitted() == nil {
-							t.Fatalf("pre-interrupt settlement=%v", response)
+						if response.GetCommitted() == nil {
+							t.Fatalf("the settlement beside a queued interrupt=%v; want committed", response)
 						}
 					}
 					interrupt := func() {
@@ -415,7 +411,7 @@ func TestPostgreSQLSeparatedOwnersCustodyReplay(t *testing.T) {
 					if child && f.count(t, `SELECT count(*) FROM session_events WHERE session_id=$1 AND session_thread_id=$2 AND type='user.interrupt'`, f.sessionID, f.threadID) != 0 {
 						t.Fatal("child interrupt leaked to main Thread")
 					}
-					t.Logf("interrupt_first=%t child=%t stale/committed precedence persisted; one queued interrupt owner and parent isolation", interruptFirst, child)
+					t.Logf("interrupt_first=%t child=%t settlement committed; one queued interrupt owner and parent isolation", interruptFirst, child)
 				})
 			}
 		}
