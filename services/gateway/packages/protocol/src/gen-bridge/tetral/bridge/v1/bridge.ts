@@ -681,6 +681,7 @@ export interface InputContentPage {
 export interface EntryContent {
   sequence: number;
   partsJson: string[];
+  forkCopy: boolean;
 }
 
 export interface InputContent {
@@ -5811,7 +5812,7 @@ export const InputContentPage: MessageFns<InputContentPage> = {
 };
 
 function createBaseEntryContent(): EntryContent {
-  return { sequence: 0, partsJson: [] };
+  return { sequence: 0, partsJson: [], forkCopy: false };
 }
 
 export const EntryContent: MessageFns<EntryContent> = {
@@ -5821,6 +5822,9 @@ export const EntryContent: MessageFns<EntryContent> = {
     }
     for (const v of message.partsJson) {
       writer.uint32(18).string(v!);
+    }
+    if (message.forkCopy !== false) {
+      writer.uint32(24).bool(message.forkCopy);
     }
     return writer;
   },
@@ -5848,6 +5852,14 @@ export const EntryContent: MessageFns<EntryContent> = {
           message.partsJson.push(reader.string());
           continue;
         }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.forkCopy = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5865,6 +5877,11 @@ export const EntryContent: MessageFns<EntryContent> = {
         : globalThis.Array.isArray(object?.parts_json)
         ? object.parts_json.map((e: any) => globalThis.String(e))
         : [],
+      forkCopy: isSet(object.forkCopy)
+        ? globalThis.Boolean(object.forkCopy)
+        : isSet(object.fork_copy)
+        ? globalThis.Boolean(object.fork_copy)
+        : false,
     };
   },
 
@@ -5876,6 +5893,9 @@ export const EntryContent: MessageFns<EntryContent> = {
     if (message.partsJson?.length) {
       obj.partsJson = message.partsJson;
     }
+    if (message.forkCopy !== false) {
+      obj.forkCopy = message.forkCopy;
+    }
     return obj;
   },
 
@@ -5886,6 +5906,7 @@ export const EntryContent: MessageFns<EntryContent> = {
     const message = createBaseEntryContent();
     message.sequence = object.sequence ?? 0;
     message.partsJson = object.partsJson?.map((e) => e) || [];
+    message.forkCopy = object.forkCopy ?? false;
     return message;
   },
 };

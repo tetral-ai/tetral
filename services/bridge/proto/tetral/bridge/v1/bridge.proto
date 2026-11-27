@@ -329,6 +329,7 @@ message InputContentPage {
 message EntryContent {
   int64 sequence = 1;
   repeated string parts_json = 2;
+  bool fork_copy = 3;
 }
 
 message InputContent {

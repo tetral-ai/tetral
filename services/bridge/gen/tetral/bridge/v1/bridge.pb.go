@@ -2975,6 +2975,7 @@ type EntryContent struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Sequence      int64                  `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
 	PartsJson     []string               `protobuf:"bytes,2,rep,name=parts_json,json=partsJson,proto3" json:"parts_json,omitempty"`
+	ForkCopy      bool                   `protobuf:"varint,3,opt,name=fork_copy,json=forkCopy,proto3" json:"fork_copy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3021,6 +3022,13 @@ func (x *EntryContent) GetPartsJson() []string {
 		return x.PartsJson
 	}
 	return nil
+}
+
+func (x *EntryContent) GetForkCopy() bool {
+	if x != nil {
+		return x.ForkCopy
+	}
+	return false
 }
 
 type InputContent struct {
@@ -13335,11 +13343,12 @@ const file_tetral_bridge_v1_bridge_proto_rawDesc = "" +
 	"\x10InputContentPage\x12:\n" +
 	"\bcontents\x18\x01 \x03(\v2\x1e.tetral.bridge.v1.InputContentR\bcontents\x12\"\n" +
 	"\fcontinuation\x18\x02 \x01(\tR\fcontinuation\x128\n" +
-	"\aentries\x18\x03 \x03(\v2\x1e.tetral.bridge.v1.EntryContentR\aentries\"I\n" +
+	"\aentries\x18\x03 \x03(\v2\x1e.tetral.bridge.v1.EntryContentR\aentries\"f\n" +
 	"\fEntryContent\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x03R\bsequence\x12\x1d\n" +
 	"\n" +
-	"parts_json\x18\x02 \x03(\tR\tpartsJson\"[\n" +
+	"parts_json\x18\x02 \x03(\tR\tpartsJson\x12\x1b\n" +
+	"\tfork_copy\x18\x03 \x01(\bR\bforkCopy\"[\n" +
 	"\fInputContent\x12(\n" +
 	"\x10runtime_input_id\x18\x01 \x01(\tR\x0eruntimeInputId\x12!\n" +
 	"\fcontent_json\x18\x02 \x01(\tR\vcontentJson\"\x13\n" +

@@ -92,11 +92,12 @@ type loadedInputContent struct {
 }
 
 type loadedContent struct {
-	entry   *bridgev1.LoadedEntry
-	parts   []string
-	digest  string
-	input   *bridgev1.LoadedInput
-	content string
+	entry    *bridgev1.LoadedEntry
+	forkCopy bool
+	parts    []string
+	digest   string
+	input    *bridgev1.LoadedInput
+	content  string
 }
 
 func (c *loadedContent) cost() int {
@@ -128,7 +129,14 @@ func (c *loadedContent) leaveOut() {
 }
 
 func (s *PostgreSQLBridgeAPIStore) pageLoadedContent(scope *bridgev1.RuntimeScope, response *bridgev1.LoadContextResponse, inputContents []loadedInputContent) error {
-	items := make([]*loadedContent, 0, len(response.GetEntries())+len(inputContents))
+	items := make([]*loadedContent, 0, len(response.GetForkCopy().GetEntries())+len(response.GetEntries())+len(inputContents))
+	for _, entry := range response.GetForkCopy().GetEntries() {
+		if len(entry.PartsJson) == 0 {
+			continue
+		}
+		items = append(items, &loadedContent{entry: entry, forkCopy: true, parts: entry.PartsJson})
+		entry.PartsJson = nil
+	}
 	for _, entry := range response.GetEntries() {
 		if len(entry.PartsJson) == 0 {
 			continue
@@ -168,7 +176,7 @@ func (s *PostgreSQLBridgeAPIStore) pageLoadedContent(scope *bridgev1.RuntimeScop
 				if item.digest == "" {
 					item.digest = entryPartsDigest(item.parts)
 				}
-				entries = append(entries, inputContentContinuationEntry{Sequence: item.entry.GetSequence(), Digest: item.digest})
+				entries = append(entries, inputContentContinuationEntry{Sequence: item.entry.GetSequence(), ForkCopy: item.forkCopy, Digest: item.digest})
 			}
 			var err error
 			if response.Continuation, err = s.inputContentContinuation(scope, entries, runtimeInputIDs); err != nil {
@@ -574,7 +582,7 @@ func (s *PostgreSQLBridgeAPIStore) ReadInputContent(ctx context.Context, request
 }
 
 func (s *PostgreSQLBridgeAPIStore) readContentPageTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, listed inputContentContinuationPayload, continuationBytes int) (*bridgev1.InputContentPage, error) {
-	entryBytes, err := listedEntryBytesTx(ctx, tx, scope, listed.Entries)
+	entryBytes, forkParts, err := listedEntryBytesTx(ctx, tx, scope, listed.Entries)
 	if err != nil {
 		return nil, err
 	}
@@ -604,22 +612,29 @@ func (s *PostgreSQLBridgeAPIStore) readContentPageTx(ctx context.Context, tx *db
 	if takenEntries > 0 {
 		sequences := make([]int64, 0, takenEntries)
 		for _, entry := range listed.Entries[:takenEntries] {
-			sequences = append(sequences, entry.Sequence)
+			if !entry.ForkCopy {
+				sequences = append(sequences, entry.Sequence)
+			}
 		}
-		loaded, err := loadThreadEntriesTx(ctx, tx, scope, sequences)
-		if err != nil {
-			return nil, err
-		}
-		parts := make(map[int64][]string, len(loaded))
-		for _, entry := range loaded {
-			parts[entry.GetSequence()] = entry.GetPartsJson()
+		ownParts := make(map[int64][]string, len(sequences))
+		if len(sequences) > 0 {
+			loaded, err := loadThreadEntriesTx(ctx, tx, scope, sequences)
+			if err != nil {
+				return nil, err
+			}
+			for _, entry := range loaded {
+				ownParts[entry.GetSequence()] = entry.GetPartsJson()
+			}
 		}
 		for _, entry := range listed.Entries[:takenEntries] {
-			stored, ok := parts[entry.Sequence]
+			stored, ok := ownParts[entry.Sequence]
+			if entry.ForkCopy {
+				stored, ok = forkParts[entry.Sequence]
+			}
 			if !ok || entryPartsDigest(stored) != entry.Digest {
 				return nil, status.Error(codes.FailedPrecondition, "input content continuation names entries that changed")
 			}
-			page.Entries = append(page.Entries, &bridgev1.EntryContent{Sequence: entry.Sequence, PartsJson: stored})
+			page.Entries = append(page.Entries, &bridgev1.EntryContent{Sequence: entry.Sequence, PartsJson: stored, ForkCopy: entry.ForkCopy})
 		}
 	}
 	if takenInputs > 0 {
@@ -658,46 +673,74 @@ func (s *PostgreSQLBridgeAPIStore) readContentPageTx(ctx context.Context, tx *db
 	}
 }
 
-func listedEntryBytesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, listed []inputContentContinuationEntry) ([]int, error) {
+func listedEntryBytesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, listed []inputContentContinuationEntry) ([]int, map[int64][]string, error) {
 	if len(listed) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	sequences := make([]int64, 0, len(listed))
+	forkListed := false
 	for _, entry := range listed {
+		if entry.ForkCopy {
+			forkListed = true
+			continue
+		}
 		sequences = append(sequences, entry.Sequence)
 	}
-	rows, err := tx.Query(ctx,
-		`SELECT m.sequence, COALESCE(SUM(octet_length(p.data_json)), 0), COUNT(p.part_index)
-		   FROM session_messages m
-		   LEFT JOIN session_message_parts p ON p.workspace_id = m.workspace_id AND p.message_id = m.message_id
-		  WHERE m.workspace_id = $1 AND m.session_id = $2 AND m.session_thread_id = $3 AND m.sequence = ANY($4::bigint[])
-		  GROUP BY m.sequence`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), sequences,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	costs := make(map[int64]int, len(listed))
-	for rows.Next() {
-		var sequence, bytes, parts int64
-		if err := rows.Scan(&sequence, &bytes, &parts); err != nil {
-			return nil, err
+	var forkParts map[int64][]string
+	if forkListed {
+		forkCopy, err := loadThreadForkCopyTx(ctx, tx, scope)
+		if err != nil {
+			return nil, nil, err
 		}
-		costs[sequence] = int(bytes + 8*parts + 16)
+		forkParts = make(map[int64][]string, len(forkCopy.GetEntries()))
+		for _, entry := range forkCopy.GetEntries() {
+			forkParts[entry.GetSequence()] = entry.GetPartsJson()
+		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	costs := make(map[int64]int, len(sequences))
+	if len(sequences) > 0 {
+		rows, err := tx.Query(ctx,
+			`SELECT m.sequence, COALESCE(SUM(octet_length(p.data_json)), 0), COUNT(p.part_index)
+			   FROM session_messages m
+			   LEFT JOIN session_message_parts p ON p.workspace_id = m.workspace_id AND p.message_id = m.message_id
+			  WHERE m.workspace_id = $1 AND m.session_id = $2 AND m.session_thread_id = $3 AND m.sequence = ANY($4::bigint[])
+			  GROUP BY m.sequence`,
+			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), sequences,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		for rows.Next() {
+			var sequence, bytes, parts int64
+			if err := rows.Scan(&sequence, &bytes, &parts); err != nil {
+				_ = rows.Close()
+				return nil, nil, err
+			}
+			costs[sequence] = int(bytes + 8*parts + 16)
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	out := make([]int, 0, len(listed))
 	for _, entry := range listed {
 		cost, ok := costs[entry.Sequence]
+		if entry.ForkCopy {
+			var parts []string
+			parts, ok = forkParts[entry.Sequence]
+			cost = 16
+			for _, part := range parts {
+				cost += len(part) + 8
+			}
+		}
 		if !ok {
-			return nil, status.Error(codes.FailedPrecondition, "input content continuation names entries that changed")
+			return nil, nil, status.Error(codes.FailedPrecondition, "input content continuation names entries that changed")
 		}
 		out = append(out, cost)
 	}
-	return out, nil
+	return out, forkParts, nil
 }
 
 func listedInputBytesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputIDs []string) ([]int, error) {
@@ -761,6 +804,7 @@ func listedInputContentsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev
 
 type inputContentContinuationEntry struct {
 	Sequence int64  `json:"sequence"`
+	ForkCopy bool   `json:"fork_copy,omitempty"`
 	Digest   string `json:"digest"`
 }
 

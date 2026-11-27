@@ -27,6 +27,9 @@ type loadedContents struct {
 	order     []string
 	entries   []string
 	sequences []int64
+	forks     []bool
+	parts     [][]string
+	answers   []int
 	sizes     []string
 }
 
@@ -52,7 +55,7 @@ func (l *loadedContents) add(t *testing.T, inputID, contentJSON string) {
 	}
 }
 
-func (l *loadedContents) addEntry(t *testing.T, sequence, contentBytes int64, parts []string) {
+func (l *loadedContents) addEntry(t *testing.T, sequence int64, forkCopy bool, contentBytes int64, parts []string) {
 	t.Helper()
 	var total int64
 	for _, part := range parts {
@@ -69,6 +72,9 @@ func (l *loadedContents) addEntry(t *testing.T, sequence, contentBytes int64, pa
 		t.Fatalf("the entry %d holds %d bytes of parts; its content_bytes is %d", sequence, total, contentBytes)
 	}
 	l.sequences = append(l.sequences, sequence)
+	l.forks = append(l.forks, forkCopy)
+	l.parts = append(l.parts, parts)
+	l.answers = append(l.answers, len(l.sizes)-1)
 }
 
 func (l *loadedContents) checkAnswerSize(t *testing.T, method string, answer proto.Message) {
@@ -88,23 +94,31 @@ func (s *rowsSession) loadAll(scope *bridgev1.RuntimeScope, beforeEachPage func(
 	}
 	out := loadedContents{statuses: map[string]string{}, runs: map[string]string{}}
 	out.checkAnswerSize(s.t, "LoadContext", loaded)
-	var pending []*bridgev1.LoadedEntry
-	for _, entry := range loaded.GetEntries() {
-		switch {
-		case len(entry.GetPartsJson()) > 0 && len(pending) > 0:
-			s.t.Fatalf("the load holds the parts of the entry %d after an entry whose content it left out", entry.GetSequence())
-		case len(entry.GetPartsJson()) > 0:
-			out.addEntry(s.t, entry.GetSequence(), entry.GetContentBytes(), entry.GetPartsJson())
-		case entry.GetContentBytes() > 0:
-			pending = append(pending, entry)
+	type leftOut struct {
+		entry    *bridgev1.LoadedEntry
+		forkCopy bool
+	}
+	var pending []leftOut
+	walk := func(entries []*bridgev1.LoadedEntry, forkCopy bool) {
+		for _, entry := range entries {
+			switch {
+			case len(entry.GetPartsJson()) > 0 && len(pending) > 0:
+				s.t.Fatalf("the load holds the parts of the entry %d (fork copy %t) after an entry whose content it left out", entry.GetSequence(), forkCopy)
+			case len(entry.GetPartsJson()) > 0:
+				out.addEntry(s.t, entry.GetSequence(), forkCopy, entry.GetContentBytes(), entry.GetPartsJson())
+			case entry.GetContentBytes() > 0:
+				pending = append(pending, leftOut{entry: entry, forkCopy: forkCopy})
+			}
 		}
 	}
+	walk(loaded.GetForkCopy().GetEntries(), true)
+	walk(loaded.GetEntries(), false)
 	for _, input := range loaded.GetInputs() {
 		out.statuses[input.GetRuntimeInputId()] = input.GetStatus()
 		out.runs[input.GetRuntimeInputId()] = input.GetRunId()
 		if input.ContentJson != nil {
 			if len(pending) > 0 {
-				s.t.Fatalf("the load holds the content of %s before the content of the entry %d", input.GetRuntimeInputId(), pending[0].GetSequence())
+				s.t.Fatalf("the load holds the content of %s before the content of the entry %d", input.GetRuntimeInputId(), pending[0].entry.GetSequence())
 			}
 			out.add(s.t, input.GetRuntimeInputId(), input.GetContentJson())
 		}
@@ -123,15 +137,15 @@ func (s *rowsSession) loadAll(scope *bridgev1.RuntimeScope, beforeEachPage func(
 			s.t.Fatalf("the content read = %v; want a page", read)
 		}
 		for _, entry := range page.GetEntries() {
-			if len(pending) == 0 || entry.GetSequence() != pending[0].GetSequence() {
-				s.t.Fatalf("the page holds the entry %d; want the next left-out entry of %v", entry.GetSequence(), pending)
+			if len(pending) == 0 || entry.GetSequence() != pending[0].entry.GetSequence() || entry.GetForkCopy() != pending[0].forkCopy {
+				s.t.Fatalf("the page holds the entry %d (fork copy %t); want the next left-out entry of %d", entry.GetSequence(), entry.GetForkCopy(), len(pending))
 			}
-			out.addEntry(s.t, entry.GetSequence(), pending[0].GetContentBytes(), entry.GetPartsJson())
+			out.addEntry(s.t, entry.GetSequence(), entry.GetForkCopy(), pending[0].entry.GetContentBytes(), entry.GetPartsJson())
 			pending = pending[1:]
 		}
 		for _, content := range page.GetContents() {
 			if len(pending) > 0 {
-				s.t.Fatalf("the page holds the content of %s before the content of the entry %d", content.GetRuntimeInputId(), pending[0].GetSequence())
+				s.t.Fatalf("the page holds the content of %s before the content of the entry %d", content.GetRuntimeInputId(), pending[0].entry.GetSequence())
 			}
 			out.add(s.t, content.GetRuntimeInputId(), content.GetContentJson())
 		}

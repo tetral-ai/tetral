@@ -419,6 +419,8 @@ pub struct EntryContent {
     pub sequence: i64,
     #[prost(string, repeated, tag="2")]
     pub parts_json: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(bool, tag="3")]
+    pub fork_copy: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct InputContent {
