@@ -37,9 +37,14 @@ func (s *toolSession) declare(tool, capability, permission string) string {
 
 func (s *toolSession) deniedWithResult(tool, capability string) string {
 	s.f.t.Helper()
-	use := s.declare(tool, capability, "deny")
+	return s.withResult(tool, capability, "deny")
+}
+
+func (s *toolSession) withResult(tool, capability, permission string) string {
+	s.f.t.Helper()
+	use := s.declare(tool, capability, permission)
 	settled, err := s.f.runtime.Bridge.SettleToolResult(s.f.ctx, sessionfixture.BridgeToolSettlementRequestForTest(s.scope,
-		sessionfixture.BridgeErrorToolSettlementForTest(use, "The call was denied.")))
+		sessionfixture.BridgeErrorToolSettlementForTest(use, "The call ended.")))
 	if err != nil || settled.GetCommitted() == nil {
 		s.f.t.Fatalf("the denial's result of %s = %v, %v", use, settled, err)
 	}
@@ -142,9 +147,10 @@ func TestAnAnsweredCallIsAdmittedFromItsStoredDecisionBeforeItsCommit(t *testing
 		"pending":         s.declare(protocol.ToolExecCommand, "machine_tool", "ask"),
 		"denied":          s.declare(protocol.ToolExecCommand, "machine_tool", "deny"),
 		"with its result": s.deniedWithResult(protocol.ToolExecCommand, "machine_tool"),
+		"allowed with its result": s.withResult(protocol.ToolExecCommand, "machine_tool", "allow"),
 		"another route":   s.declare(protocol.ToolExecCommand, "web_execute", "allow"),
 	}
-	want := map[string]string{"pending": "pending/", "denied": "resolving/deny", "with its result": "resolved/deny", "another route": "resolving/allow"}
+	want := map[string]string{"pending": "pending/", "denied": "resolving/deny", "with its result": "resolved/deny", "allowed with its result": "resolved/allow", "another route": "resolving/allow"}
 	for name, use := range refused {
 		if got := callRow(use); got != want[name] {
 			t.Fatalf("the %s call = %s; want %s", name, got, want[name])
@@ -155,10 +161,12 @@ func TestAnAnsweredCallIsAdmittedFromItsStoredDecisionBeforeItsCommit(t *testing
 			t.Fatalf("the admission of the %s call: %v with %d machine rows; want FailedPrecondition and none", name, err, machineRows(use))
 		}
 	}
-	control := s.deniedWithResult("write_stdin", "machine_control")
-	_, err = f.runtime.AdmitToolControl(f.ctx, &bridgev1.AdmitToolControlRequest{Scope: s.scope, ToolUseEventId: control,
-		TaskId: admitted.GetAdmitted().GetTaskId(), Chars: ""})
-	if status.Code(err) != codes.FailedPrecondition || machineRows(control) != 0 {
-		t.Fatalf("the admission of the write_stdin with its result: %v with %d machine rows; want FailedPrecondition and none", err, machineRows(control))
+	for _, permission := range []string{"deny", "allow"} {
+		control := s.withResult("write_stdin", "machine_control", permission)
+		_, err = f.runtime.AdmitToolControl(f.ctx, &bridgev1.AdmitToolControlRequest{Scope: s.scope, ToolUseEventId: control,
+			TaskId: admitted.GetAdmitted().GetTaskId(), Chars: ""})
+		if status.Code(err) != codes.FailedPrecondition || machineRows(control) != 0 {
+			t.Fatalf("the admission of the %s write_stdin with its result: %v with %d machine rows; want FailedPrecondition and none", permission, err, machineRows(control))
+		}
 	}
 }

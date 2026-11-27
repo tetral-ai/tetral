@@ -114,6 +114,7 @@ func (s *rowsSession) everything() string {
 
 type threadEvent struct {
 	Type, WriteID, Text, StopReason string
+	ErrorType, RetryStatus          string
 	EventIDs                        []string
 }
 
@@ -138,7 +139,11 @@ func (s *rowsSession) eventsOf(threadID string, after int) []threadEvent {
 		}
 		var decoded struct {
 			Error struct {
-				Message string `json:"message"`
+				Type        string `json:"type"`
+				Message     string `json:"message"`
+				RetryStatus struct {
+					Type string `json:"type"`
+				} `json:"retry_status"`
 			} `json:"error"`
 			StopReason struct {
 				Type     string   `json:"type"`
@@ -149,6 +154,7 @@ func (s *rowsSession) eventsOf(threadID string, after int) []threadEvent {
 			s.t.Fatalf("%s: %v", payload, err)
 		}
 		event.Text, event.StopReason, event.EventIDs = decoded.Error.Message, decoded.StopReason.Type, decoded.StopReason.EventIDs
+		event.ErrorType, event.RetryStatus = decoded.Error.Type, decoded.Error.RetryStatus.Type
 		out = append(out, event)
 	}
 	return out
@@ -186,9 +192,13 @@ func TestAnAnswerWhoseDeliveriesRunOutEndsItsTurnInOneTransaction(t *testing.T) 
 		for _, event := range events {
 			kinds = append(kinds, event.Type+"/"+event.StopReason)
 		}
-		if len(events) < 2 || events[0].Type != "session.error" || events[0].Text != exhaustedInputMessage ||
-			events[len(events)-1].Type != "session.status_idle" || events[len(events)-1].StopReason != "retries_exhausted" || events[len(events)-1].WriteID != answer {
-			t.Fatalf("the thread's events after the answer = %v; want the exhaustion error, then the idle with retries_exhausted keyed by the answer", kinds)
+		if len(events) != 2 || events[0].Type != "session.error" || events[0].Text != exhaustedInputMessage ||
+			events[0].ErrorType != "unknown_error" || events[0].RetryStatus != "exhausted" ||
+			events[1].Type != "session.status_idle" || events[1].StopReason != "retries_exhausted" || events[1].WriteID != answer {
+			t.Fatalf("the thread's events after the answer = %v %+v; want one exhaustion error, then one idle with retries_exhausted keyed by the answer", kinds, events)
+		}
+		if row := s.threadRow(s.mainID); row.Status != "idle" || row.RunID.Valid || row.TurnError.Valid || row.StopReason.String != "retries_exhausted" {
+			t.Fatalf("the thread after the end of its turn = %+v; want idle with retries_exhausted, no run and no turn error", row)
 		}
 		if got := s.mailbox(answer); got != "dead_lettered" {
 			t.Fatalf("the answer's row = %s; want dead_lettered", got)

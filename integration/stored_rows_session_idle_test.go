@@ -96,15 +96,22 @@ func TestTheSessionIdleIsBuiltFromTheThreadRows(t *testing.T) {
 		}
 	})
 
-	t.Run("the waiting calls of two threads, the main thread's first", func(t *testing.T) {
+	t.Run("the waiting calls of three threads, the main thread's first and the children's in creation order", func(t *testing.T) {
 		s := newRowsSession(t)
-		child := s.child(id.New("sthr_"))
+		laterID, earlierID := id.New("sthr_"), id.New("sthr_")
+		if laterID < earlierID {
+			laterID, earlierID = earlierID, laterID
+		}
+		first := s.child(laterID)
+		second := s.child(earlierID)
 		mainRun, _ := s.openRun(s.mainID, "hello")
-		childRun, _ := s.openRun(child, "")
-		childCall := s.waitInRun(child, childRun)
+		firstRun, _ := s.openRun(first, "")
+		secondRun, _ := s.openRun(second, "")
+		secondCall := s.waitInRun(second, secondRun)
+		firstCall := s.waitInRun(first, firstRun)
 		s.overwriteThreadIdles()
 		mainCall := s.waitInRun(s.mainID, mainRun)
-		if got, want := s.sessionIdles(), "requires_action "+mainCall+","+childCall; len(got) != 1 || got[0] != want {
+		if got, want := s.sessionIdles(), "requires_action "+mainCall+","+firstCall+","+secondCall; len(got) != 1 || got[0] != want {
 			t.Fatalf("the Session's idles = %v; want %s", got, want)
 		}
 	})

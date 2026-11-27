@@ -109,14 +109,18 @@ func TestTurnErrorIsPublishedOnceByTheClosingWrite(t *testing.T) {
 			thread.GetTurnError().GetStopReason() != stopReason || f.sessionErrors() != 0 {
 			t.Fatalf("%s: before the closing write thread %v, %d errors", stopReason, thread, f.sessionErrors())
 		}
-		first := f.idle(runID, stopReason)
-		second := f.idle(runID, stopReason)
+		first := f.idle(runID, "end_turn")
+		second := f.idle(runID, "end_turn")
 		thread = f.load().GetThread()
 		if f.sessionErrors() != 1 || thread.GetTurnError() != nil || thread.RunId != nil || thread.GetStopReason().GetType() != stopReason {
 			t.Fatalf("%s: after the closing write thread %v, %d errors", stopReason, thread, f.sessionErrors())
 		}
 		if second.GetDuplicate().GetIdleEventId() != first.GetCommitted().GetIdleEventId() {
 			t.Fatalf("%s: repeated closing write = %v; first %v", stopReason, second, first)
+		}
+		var idleReason string
+		if err := f.admin.QueryRowContext(f.ctx, `SELECT payload_json::jsonb->'stop_reason'->>'type' FROM session_events WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, f.scope.SessionId, first.GetCommitted().GetIdleEventId()).Scan(&idleReason); err != nil || idleReason != stopReason {
+			t.Fatalf("%s: the idle event's stop reason = %q, %v", stopReason, idleReason, err)
 		}
 		var content string
 		if err := f.admin.QueryRowContext(f.ctx, `SELECT payload_json::jsonb->'error'->>'message' FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='session.error'`, f.scope.SessionId).Scan(&content); err != nil || content != "The provider failed." {
