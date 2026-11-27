@@ -150,6 +150,7 @@ func decodeJSONLogRecords(t *testing.T, body []byte) []map[string]any {
 type recordingMaintenanceStore struct {
 	calls                   []string
 	reclaimErr              error
+	sweepErr                error
 	runnerRetention         queue.JobRunnerTerminalRetentionResult
 	runnerRetentionErr      error
 	runnerRetentionNow      time.Time
@@ -163,7 +164,7 @@ func (s *recordingMaintenanceStore) ReclaimExpiredLeases(_ context.Context, requ
 
 func (s *recordingMaintenanceStore) SweepEmptyPartitionCounters(_ context.Context, request queue.EmptyPartitionCounterSweepRequest) (int, error) {
 	s.calls = append(s.calls, "empty-counters:"+strconv.Itoa(request.Limit))
-	return 0, nil
+	return 0, s.sweepErr
 }
 
 func (s *recordingMaintenanceStore) PruneJobRunnerTerminalJobs(ctx context.Context, request queue.JobRunnerTerminalRetentionRequest) (queue.JobRunnerTerminalRetentionResult, error) {
