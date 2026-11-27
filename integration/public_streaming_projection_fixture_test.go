@@ -132,6 +132,9 @@ func newPublicProjectionFixture(t *testing.T, options publicProjectionOptions) *
 	edgeFactory := options.publicEdge
 	if edgeFactory == nil {
 		edgeFactory = func(t *testing.T, pools *storagetest.WorkloadDB, objects blob.BlobStore, events func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string, string) {
+			if objects == nil {
+				objects = blob.NewFakeBlobStore()
+			}
 			base, key := startContentPublicEdgeWithEvents(t, pools, objects, events)
 			return base, key, ""
 		}
