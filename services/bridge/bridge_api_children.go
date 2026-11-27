@@ -540,27 +540,26 @@ func (s *PostgreSQLBridgeAPIStore) ReadAgentMail(ctx context.Context, request *b
 		if err := verifyRuntimeScopeTx(ctx, tx, request.GetScope()); err != nil {
 			return err
 		}
-		var deliveryID, storedPayloadJSON string
+		var deliveryID, contentJSON string
 		err := tx.QueryRow(ctx,
-			`SELECT sent.agent_mail_delivery_id, sent.payload_json
-			   FROM session_events sent
+			`SELECT inbox.mail_delivery_id, inbox.content_json
+			   FROM session_runtime_inbox inbox
 			   JOIN session_threads source
-			     ON source.workspace_id=sent.workspace_id
-			    AND source.session_id=sent.session_id
+			     ON source.workspace_id=inbox.workspace_id
+			    AND source.session_id=inbox.session_id
 			    AND source.id=$4
 			    AND source.role='subagent'
 			    AND source.parent_thread_id=$3
-			  WHERE sent.workspace_id=$1
-			    AND sent.session_id=$2
-			    AND sent.session_thread_id=$4
-			    AND sent.type='agent.thread_message_sent'
-			    AND sent.agent_mail_source_thread_id=$4
-			    AND sent.agent_mail_target_thread_id=$3
-			  ORDER BY sent.sequence DESC, sent.event_id DESC
+			  WHERE inbox.workspace_id=$1
+			    AND inbox.session_id=$2
+			    AND inbox.session_thread_id=$3
+			    AND inbox.input_kind='agent_mail'
+			    AND inbox.mail_source_thread_id=$4
+			  ORDER BY inbox.accept_order DESC
 			  LIMIT 1`,
 			request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(),
 			request.GetScope().GetSessionThreadId(), request.GetSourceThreadId(),
-		).Scan(&deliveryID, &storedPayloadJSON)
+		).Scan(&deliveryID, &contentJSON)
 		if dbconnect.IsNoRows(err) {
 			response.Outcome = &bridgev1.ReadAgentMailResponse_Empty{Empty: &bridgev1.ReadAgentMailEmpty{}}
 			return nil
@@ -568,10 +567,11 @@ func (s *PostgreSQLBridgeAPIStore) ReadAgentMail(ctx context.Context, request *b
 		if err != nil {
 			return err
 		}
-		storedMessageJSON, err := runtimecontrol.AgentMailMessageFromEventPayload(storedPayloadJSON)
-		if err != nil {
-			return err
+		items, err := runtimecontrol.InputContentItems(contentJSON)
+		if err != nil || len(items) != 1 {
+			return status.Error(codes.FailedPrecondition, "agent mail envelope is malformed")
 		}
+		storedMessageJSON := items[0]
 		messageJSON, err := runtimecontrol.ValidatedPublicInterAgentMessageJSON(storedMessageJSON)
 		if err != nil {
 			return err
@@ -842,23 +842,17 @@ func agentMailMessageCoveredByRequestStartTx(
 	job runtimecontrol.InputIdentity,
 	inbox runtimecontrol.InputFinalization,
 ) (bool, error) {
-	if len(inbox.EventIDs) != 1 {
-		return false, nil
-	}
 	var covered bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1
 		  FROM session_messages message
-		  JOIN session_events request_start
-		    ON request_start.workspace_id=message.workspace_id
-		   AND request_start.session_id=message.session_id
-		   AND request_start.session_thread_id=message.session_thread_id
-		   AND request_start.type='span.model_request_start'
-		 WHERE message.workspace_id=$1 AND message.session_id=$2
-		   AND message.session_thread_id=$3 AND message.source_event_id=$4
-		   AND jsonb_typeof(request_start.projection_json::jsonb -> 'context_through_message_sequence')='number'
-		   AND (request_start.projection_json::jsonb ->> 'context_through_message_sequence')::bigint >= message.sequence
-	)`, job.WorkspaceID, job.SessionID, job.SessionThreadID, inbox.EventIDs[0]).Scan(&covered)
+		  JOIN session_model_requests request
+		    ON request.workspace_id = message.workspace_id AND request.session_id = message.session_id
+		   AND request.session_thread_id = message.session_thread_id
+		 WHERE message.workspace_id = $1 AND message.session_id = $2
+		   AND message.session_thread_id = $3 AND message.input_key = $4
+		   AND request.context_through_message_sequence >= message.sequence
+	)`, job.WorkspaceID, job.SessionID, job.SessionThreadID, job.RuntimeInputID).Scan(&covered)
 	return covered, err
 }
 
@@ -1383,7 +1377,7 @@ func validateSettledApprovalReviewerCloseTx(ctx context.Context, tx *dbconnect.T
 		}
 		var reviewerRequest bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (
-			SELECT 1 FROM request_usage_details
+			SELECT 1 FROM session_model_requests
 			WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
 			AND model_request_id=$4 AND request_kind='approval_reviewer')`,
 			scope.GetWorkspaceId(), scope.GetSessionId(), childThreadID, modelRequestID).Scan(&reviewerRequest); err != nil {
@@ -1404,7 +1398,7 @@ func validateSettledApprovalReviewerCloseTx(ctx context.Context, tx *dbconnect.T
 		    AND end_event.session_thread_id=start_event.session_thread_id
 		    AND end_event.model_request_id=start_event.model_request_id AND end_event.type='span.model_request_end'))
 		OR EXISTS (
-		 SELECT 1 FROM session_pending_tool_uses WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
+		 SELECT 1 FROM session_tool_calls WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
 		  AND status IN ('pending','resolving'))
 		OR EXISTS (
 		 SELECT 1 FROM session_runtime_inbox WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
@@ -1681,19 +1675,14 @@ func selectReviewerSidecarPrefixTx(ctx context.Context, tx *dbconnect.Tx, scope 
 	}
 	var boundaryEventID string
 	var boundarySequence int64
-	err := tx.QueryRow(ctx, `SELECT ended.event_id, assistant.sequence
-		FROM session_events ended
+	err := tx.QueryRow(ctx, `SELECT request.start_event_id, assistant.sequence
+		FROM session_model_requests request
 		JOIN session_messages assistant
-		  ON assistant.workspace_id=ended.workspace_id AND assistant.session_id=ended.session_id
-		 AND assistant.session_thread_id=ended.session_thread_id AND assistant.model_request_id=ended.model_request_id
-		WHERE ended.workspace_id=$1 AND ended.session_id=$2 AND ended.session_thread_id=$3
-		 AND ended.type='span.model_request_end'
-		 AND NOT COALESCE((ended.payload_json::jsonb ->> 'is_error')::boolean, FALSE)
-		 AND NOT EXISTS (SELECT 1 FROM session_events rescheduled
-		   WHERE rescheduled.workspace_id=ended.workspace_id AND rescheduled.session_id=ended.session_id
-		    AND rescheduled.session_thread_id=ended.session_thread_id AND rescheduled.model_request_id=ended.model_request_id
-		    AND rescheduled.type IN ('session.status_rescheduled','session.thread_status_rescheduled'))
-		ORDER BY ended.sequence DESC LIMIT 1 FOR SHARE OF ended, assistant`,
+		  ON assistant.workspace_id=request.workspace_id AND assistant.session_id=request.session_id
+		 AND assistant.session_thread_id=request.session_thread_id AND assistant.model_request_id=request.model_request_id
+		WHERE request.workspace_id=$1 AND request.session_id=$2 AND request.session_thread_id=$3
+		 AND request.state='completed'
+		ORDER BY assistant.sequence DESC LIMIT 1 FOR SHARE OF request, assistant`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), trunkThreadID,
 	).Scan(&boundaryEventID, &boundarySequence)
 	if dbconnect.IsNoRows(err) {
@@ -1720,64 +1709,14 @@ func loadDurablePrefixEntriesThroughTx(ctx context.Context, tx *dbconnect.Tx, sc
 	rows, err := tx.Query(ctx, `WITH latest_compaction AS (
 		SELECT MAX(sequence) AS boundary_sequence FROM session_messages
 		 WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND kind='compaction' AND sequence <= $4
-	) SELECT m.kind,m.sequence,`+runtimecontrol.StoredMessageContentSQL+`,m.model_request_id,
-		CASE
-		  WHEN m.kind <> 'assistant' OR m.model_request_id IS NULL THEN 'sealed'
-		  WHEN NOT EXISTS (
-		    SELECT 1 FROM session_events ended
-		     WHERE ended.workspace_id=m.workspace_id AND ended.session_id=m.session_id
-		       AND ended.session_thread_id=m.session_thread_id AND ended.model_request_id=m.model_request_id
-		       AND ended.type='span.model_request_end'
-		  ) THEN 'open'
-		  WHEN EXISTS (
-		    SELECT 1 FROM session_events ended
-		     WHERE ended.workspace_id=m.workspace_id AND ended.session_id=m.session_id
-		       AND ended.session_thread_id=m.session_thread_id AND ended.model_request_id=m.model_request_id
-		       AND ended.type='span.model_request_end'
-		       AND ended.payload_json::jsonb ->> 'error_kind' = 'runtime_pod_lost'
-		  ) THEN 'pod_lost'
-		  ELSE 'sealed'
-		END AS context_state,
-		EXISTS (
-		  SELECT 1 FROM session_events rescheduled
-		   WHERE rescheduled.workspace_id=m.workspace_id AND rescheduled.session_id=m.session_id
-		     AND rescheduled.session_thread_id=m.session_thread_id AND rescheduled.model_request_id=m.model_request_id
-		     AND rescheduled.type IN ('session.status_rescheduled','session.thread_status_rescheduled')
-		) AS request_rescheduled,
-		(
-		  (
-		    EXISTS (
-		      SELECT 1 FROM session_events tool_use
-		       WHERE tool_use.workspace_id=m.workspace_id AND tool_use.session_id=m.session_id
-		         AND tool_use.session_thread_id=m.session_thread_id AND tool_use.model_request_id=m.model_request_id
-		         AND tool_use.type IN ('agent.tool_use','agent.mcp_tool_use')
-		    )
-		    OR EXISTS (
-		      SELECT 1 FROM session_events repair
-		       WHERE repair.workspace_id=m.workspace_id AND repair.session_id=m.session_id
-		         AND repair.session_thread_id=m.session_thread_id AND repair.model_request_id=m.model_request_id
-		         AND repair.type='agent.tool_result'
-		         AND repair.model_tool_call_id IS NOT NULL
-		    )
-		  )
-		  AND NOT EXISTS (
-		    SELECT 1 FROM session_events tool_use
-		     WHERE tool_use.workspace_id=m.workspace_id AND tool_use.session_id=m.session_id
-		       AND tool_use.session_thread_id=m.session_thread_id AND tool_use.model_request_id=m.model_request_id
-		       AND tool_use.type IN ('agent.tool_use','agent.mcp_tool_use')
-		       AND NOT EXISTS (
-		         SELECT 1 FROM session_events tool_result
-		          WHERE tool_result.workspace_id=tool_use.workspace_id AND tool_result.session_id=tool_use.session_id
-		            AND tool_result.session_thread_id=tool_use.session_thread_id
-		            AND tool_result.type IN ('agent.tool_result','agent.mcp_tool_result')
-		            AND tool_result.tool_use_event_id=tool_use.event_id
-		       )
-		  )
-		) AS complete_tool_repair
+	) SELECT m.kind,m.sequence,`+runtimecontrol.StoredMessageContentSQL+`
 	FROM session_messages m CROSS JOIN latest_compaction c
 	`+runtimecontrol.StoredMessagePartsJoinSQL+`
 	WHERE m.workspace_id=$1 AND m.session_id=$2 AND m.session_thread_id=$3 AND m.sequence <= $4
 	 AND (c.boundary_sequence IS NULL OR m.sequence >= c.boundary_sequence)
+	 AND NOT EXISTS (SELECT 1 FROM session_model_requests open_request
+	   WHERE open_request.workspace_id=m.workspace_id AND open_request.session_id=m.session_id
+	     AND open_request.model_request_id=m.model_request_id AND open_request.state='open')
 	ORDER BY m.sequence`, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), boundarySequence)
 	if err != nil {
 		return nil, nil, err
@@ -1786,13 +1725,10 @@ func loadDurablePrefixEntriesThroughTx(ctx context.Context, tx *dbconnect.Tx, sc
 	var entries []bridgeRuntimeContextEntry
 	var kinds []string
 	for rows.Next() {
-		var kind, contextState string
+		var kind string
 		var content sql.NullString
 		var sequence int64
-		var modelRequestID sql.NullString
-		var requestRescheduled bool
-		var completeToolRepair bool
-		if err := rows.Scan(&kind, &sequence, &content, &modelRequestID, &contextState, &requestRescheduled, &completeToolRepair); err != nil {
+		if err := rows.Scan(&kind, &sequence, &content); err != nil {
 			return nil, nil, err
 		}
 		raw, err := runtimecontrol.StoredMessageContentJSON(content)
@@ -1802,17 +1738,6 @@ func loadDurablePrefixEntriesThroughTx(ctx context.Context, tx *dbconnect.Tx, sc
 		parts, err := runtimecontrol.DecodeStoredRuntimeContextParts(raw)
 		if err != nil {
 			return nil, nil, err
-		}
-		switch contextState {
-		case "sealed":
-		case "pod_lost":
-			if requestRescheduled || !completeToolRepair {
-				continue
-			}
-		case "open":
-			continue
-		default:
-			return nil, nil, status.Error(codes.FailedPrecondition, "durable context state is invalid")
 		}
 		entries = append(entries, bridgeRuntimeContextEntry{MessageSequence: sequence, ContextKind: kind, Parts: parts})
 		kinds = append(kinds, kind)
@@ -2037,7 +1962,7 @@ func insertChildThreadCreatedEventTx(
 	if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), SessionThreadID: scope.GetSessionThreadId(),
 		EventID: eventID, Sequence: sequence, Type: "session.thread_created",
-		PayloadJSON: payloadJSON, ProjectionJSON: payloadJSON, Visibility: eventVisibility, SessionVisible: sessionVisible,
+		PayloadJSON: payloadJSON, Visibility: eventVisibility, SessionVisible: sessionVisible,
 		CreatedAt: now, ProcessedAt: &now,
 	}); err != nil {
 		return "", 0, err

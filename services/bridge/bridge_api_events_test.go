@@ -233,14 +233,8 @@ func TestWriteEventAcceptsRuntimeSelectedRequestContextBoundary(t *testing.T) {
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_messages (
-		workspace_id, session_id, session_thread_id, message_id, sequence, kind,
-		data_json, created_at, updated_at
-	) VALUES
-		('default', $1, $2, 'msg_request_context_boundary_1', 1, 'user', '{"parts":[{"type":"text","text":"retained"}]}', now(), now()),
-		('default', $1, $2, 'msg_request_context_boundary_2', 2, 'assistant', '{"parts":[{"type":"text","text":"failed partial"}]}', now(), now())`, sessionID, threadID); err != nil {
-		t.Fatalf("seed request context boundary messages: %v", err)
-	}
+	sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, threadID, "msg_request_context_boundary_1", 1, "user", `{"type":"text","text":"retained"}`)
+	sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, threadID, "msg_request_context_boundary_2", 2, "assistant", `{"type":"text","text":"failed partial"}`)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
 	beyondHistory := int64(3)
@@ -394,11 +388,7 @@ func TestWriteEventRejectsHistoricalModelToolCallIDReuse(t *testing.T) {
 	}
 	if _, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_history_first_end", ModelRequestId: "mreq_history_first",
-		FinishReason: "tool_calls", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{
-			Disposition:     "completed",
-			ToolUseEventIds: []string{first.GetCommitted().GetEventId()},
-		},
+		FinishReason: "tool_calls",
 	}); err != nil {
 		t.Fatalf("seal first request: %v", err)
 	}

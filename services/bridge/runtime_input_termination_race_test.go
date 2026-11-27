@@ -66,7 +66,7 @@ func runTaskNotificationTerminationRace(t *testing.T, notificationFirst bool) {
 	notificationRequest := sessionfixture.BridgeTaskNotificationRequestForTest(t, scope, inputID)
 	terminationRequest := &bridgev1.CommitRuntimeTerminationRequest{
 		Scope: scope, RuntimeWriteId: turnID,
-		FailureJson: `{"type":"runtime","code":"runtime_invalid_sequence","message":"Runtime operation failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"},"reason":"runtime_contract_validation"}`,
+		Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"},
 	}
 	blocker, err := admin.BeginTx(context.Background(), nil)
 	if err != nil {
@@ -138,7 +138,7 @@ func runTaskNotificationTerminationRace(t *testing.T, notificationFirst bool) {
 		(SELECT status FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id=$2),
 		(SELECT status FROM sessions WHERE workspace_id='default' AND id=$1),
 		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='runtime_notification'),
-		(SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND kind='runtime_notification'),
+		(SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND kind='runtime_notification' AND input_key=$2),
 		(SELECT count(*) FROM session_bridge_operations WHERE workspace_id='default' AND session_id=$1
 		  AND operation='commit_task_notification_result' AND ack_status='rejected')`, sessionID, inputID,
 	).Scan(&inboxStatus, &sessionStatus, &notificationEvents, &notificationMessages, &rejectionOperations); err != nil {
@@ -219,7 +219,7 @@ func runInputCommitTerminationRace(t *testing.T, commitFirst bool) {
 	}
 	terminationRequest := &bridgev1.CommitRuntimeTerminationRequest{
 		Scope: scope, RuntimeWriteId: turnID,
-		FailureJson: `{"type":"runtime","code":"runtime_invalid_sequence","message":"Runtime operation failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"},"reason":"runtime_contract_validation"}`,
+		Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"},
 	}
 	blocker, err := admin.BeginTx(context.Background(), nil)
 	if err != nil {
@@ -289,13 +289,13 @@ func runInputCommitTerminationRace(t *testing.T, commitFirst bool) {
 	var messageCount, inboxCount, activeJobs int
 	var inboxStatus, queueStatus, sessionStatus string
 	if err := admin.QueryRowContext(context.Background(), `SELECT
-		(SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND source_event_id=$3),
+		(SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND input_key=$3 || ':0'),
 		(SELECT count(*) FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$4),
 		(SELECT status FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$4),
 		(SELECT status FROM queue_jobs WHERE workspace_id='default' AND id=$5),
 		(SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND partition_key='session:default:' || $1 AND status IN ('pending','leased')),
 		(SELECT status FROM sessions WHERE workspace_id='default' AND id=$1)`,
-		sessionID, threadID, eventID, inputID, queued.ID,
+		sessionID, threadID, inputID, inputID, queued.ID,
 	).Scan(&messageCount, &inboxCount, &inboxStatus, &queueStatus, &activeJobs, &sessionStatus); err != nil {
 		t.Fatalf("read commit/termination winner: %v", err)
 	}

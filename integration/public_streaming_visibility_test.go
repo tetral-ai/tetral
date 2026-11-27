@@ -79,7 +79,7 @@ func TestPostgreSQLPublicStreamingVisibility(t *testing.T) {
 		f.end(t, ri)
 		f.compact(t, concurrentCompaction, "hidden-compaction-text")
 		var summary string
-		if err := f.db.QueryRow(`SELECT data_json::jsonb->'parts'->0->>'text' FROM session_messages WHERE session_id=$1 AND session_thread_id=$2 AND kind='compaction'`, f.session, compactionChild).Scan(&summary); err != nil || summary != "hidden-compaction-text" {
+		if err := f.db.QueryRow(`SELECT p.data_json::jsonb->>'text' FROM session_messages m JOIN session_message_parts p ON p.workspace_id=m.workspace_id AND p.message_id=m.message_id AND p.part_index=0 WHERE m.session_id=$1 AND m.session_thread_id=$2 AND m.kind='compaction'`, f.session, compactionChild).Scan(&summary); err != nil || summary != "hidden-compaction-text" {
 			t.Fatal("concurrent compaction summary lacked exact durable private context")
 		}
 		f.end(t, rp)

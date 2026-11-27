@@ -43,6 +43,7 @@ func isRuntimePodBridgeAPIMethod(method string) bool {
 		bridgev1.AgentRuntimeBridgeService_ReportRuntimeProcess_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_ReleaseRuntimeBinding_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_LoadContext_FullMethodName,
+		bridgev1.AgentRuntimeBridgeService_ReadInputContent_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_RefreshRuntimeBindingToken_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_CommitInputs_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_CommitTaskNotificationResult_FullMethodName,
@@ -68,7 +69,6 @@ func isRuntimePodBridgeAPIMethod(method string) bool {
 		bridgev1.AgentRuntimeBridgeService_CancelToolCall_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AwaitToolCall_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AuthorizeWebToolExecution_FullMethodName,
-		bridgev1.AgentRuntimeBridgeService_CommitInternalToolRepair_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_CommitRuntimeTermination_FullMethodName:
 		return true
 	default:

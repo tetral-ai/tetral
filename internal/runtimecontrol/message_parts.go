@@ -52,7 +52,6 @@ type AssistantPartsAppend struct {
 	Scope           *bridgev1.RuntimeScope
 	ModelRequestID  string
 	Header          *AssistantMessageHeader
-	SourceEventID   string
 	Parts           []AssistantPart
 	ReasoningBudget *ReasoningBudget
 	Now             time.Time
@@ -69,9 +68,8 @@ type encodedAssistantPart struct {
 // has no assistant message.
 func LockAssistantMessageHeaderTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, modelRequestID string) (AssistantMessageHeader, bool, error) {
 	var header AssistantMessageHeader
-	var contentStorage string
 	err := tx.QueryRow(ctx,
-		`SELECT message_id, sequence, content_storage, next_part_index, reasoning_part_count, reasoning_bytes
+		`SELECT message_id, sequence, next_part_index, reasoning_part_count, reasoning_bytes
 		   FROM session_messages
 		  WHERE workspace_id = $1
 		    AND session_id = $2
@@ -80,14 +78,14 @@ func LockAssistantMessageHeaderTx(ctx context.Context, tx *dbconnect.Tx, scope *
 		    AND kind = 'assistant'
 		  FOR UPDATE`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), modelRequestID,
-	).Scan(&header.MessageID, &header.Sequence, &contentStorage, &header.NextPartIndex, &header.ReasoningPartCount, &header.ReasoningBytes)
+	).Scan(&header.MessageID, &header.Sequence, &header.NextPartIndex, &header.ReasoningPartCount, &header.ReasoningBytes)
 	if dbconnect.IsNoRows(err) {
 		return AssistantMessageHeader{}, false, nil
 	}
 	if err != nil {
 		return AssistantMessageHeader{}, false, err
 	}
-	if contentStorage != "parts" || header.NextPartIndex <= 0 || header.ReasoningPartCount < 0 ||
+	if header.NextPartIndex <= 0 || header.ReasoningPartCount < 0 ||
 		header.ReasoningBytes < 0 || header.ReasoningPartCount > header.NextPartIndex {
 		return AssistantMessageHeader{}, false, status.Error(codes.FailedPrecondition, "durable assistant context is invalid")
 	}
@@ -101,7 +99,7 @@ func LockAssistantMessageHeaderTx(ctx context.Context, tx *dbconnect.Tx, scope *
 // statement. Existing parts are never read or rewritten. An empty delta on an
 // existing header writes nothing.
 func AppendAssistantMessagePartsTx(ctx context.Context, tx *dbconnect.Tx, request AssistantPartsAppend) (AssistantMessageHeader, error) {
-	if request.Scope == nil || request.ModelRequestID == "" || (request.Header == nil && (len(request.Parts) == 0 || request.SourceEventID == "")) {
+	if request.Scope == nil || request.ModelRequestID == "" || (request.Header == nil && len(request.Parts) == 0) {
 		return AssistantMessageHeader{}, status.Error(codes.InvalidArgument, "assistant context append is incomplete")
 	}
 	if len(request.Parts) == 0 {
@@ -142,12 +140,12 @@ func AppendAssistantMessagePartsTx(ctx context.Context, tx *dbconnect.Tx, reques
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO session_messages (
 				workspace_id, session_id, session_thread_id, message_id, sequence, kind,
-				content_storage, data_json, next_part_index, reasoning_part_count, reasoning_bytes,
-				source_event_id, model_request_id, created_at, updated_at
-			) VALUES ($1, $2, $3, $4, $5, 'assistant', 'parts', NULL, $6, $7, $8, $9, $10, $11, $11)`,
+				next_part_index, reasoning_part_count, reasoning_bytes,
+				model_request_id, created_at, updated_at
+			) VALUES ($1, $2, $3, $4, $5, 'assistant', $6, $7, $8, $9, $10, $10)`,
 			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
 			header.MessageID, header.Sequence, nextPartIndex, totalReasoningParts, totalReasoningBytes,
-			request.SourceEventID, request.ModelRequestID, request.Now,
+			request.ModelRequestID, request.Now,
 		); err != nil {
 			return AssistantMessageHeader{}, err
 		}
@@ -162,7 +160,6 @@ func AppendAssistantMessagePartsTx(ctx context.Context, tx *dbconnect.Tx, reques
 			    AND session_id = $2
 			    AND session_thread_id = $3
 			    AND message_id = $4
-			    AND content_storage = 'parts'
 			    AND next_part_index = $9`,
 			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), header.MessageID,
 			nextPartIndex, totalReasoningParts, totalReasoningBytes, request.Now, header.NextPartIndex,
@@ -261,7 +258,6 @@ func checkedAdd(left int64, right int64) (int64, bool) {
 // rows assembled in index order only when they are exactly 0..next-1, and
 // NULL otherwise. The assembled text is never cast or re-serialized.
 const StoredMessageContentSQL = `CASE
-	WHEN m.content_storage = 'embedded' THEN m.data_json
 	WHEN stored_parts.part_count = m.next_part_index
 	 AND stored_parts.first_index = 0
 	 AND stored_parts.last_index = m.next_part_index - 1 THEN stored_parts.assembled
@@ -275,8 +271,7 @@ const StoredMessagePartsJoinSQL = `CROSS JOIN LATERAL (
 	       max(part.part_index) AS last_index,
 	       '{"parts":[' || string_agg(part.data_json, ',' ORDER BY part.part_index) || ']}' AS assembled
 	  FROM session_message_parts part
-	 WHERE m.content_storage = 'parts'
-	   AND part.workspace_id = m.workspace_id
+	 WHERE part.workspace_id = m.workspace_id
 	   AND part.message_id = m.message_id
 ) stored_parts`
 

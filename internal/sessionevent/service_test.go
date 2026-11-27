@@ -20,6 +20,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -1019,8 +1020,8 @@ func TestAppendClientEventsRejectsNonPendingToolConfirmationWithoutRows(t *testi
 			seedSessionEventPendingApproval(t, admin, workspace.DefaultID, testCase.sessionID, testCase.toolUseID)
 			if testCase.status != "pending" {
 				if _, err := admin.ExecContext(ctx,
-					`UPDATE session_pending_tool_uses
-					    SET status = $4
+					`UPDATE session_tool_calls
+					    SET status = $4, decision = CASE WHEN $4 = 'resolving' THEN 'allow' END
 					  WHERE workspace_id = $1 AND session_id = $2 AND tool_use_event_id = $3`,
 					string(workspace.DefaultID),
 					testCase.sessionID,
@@ -1832,19 +1833,7 @@ func seedSessionEventRunnableRuntime(t *testing.T, db *sql.DB, workspaceID works
 
 func seedSessionEventPendingApproval(t *testing.T, db *sql.DB, workspaceID workspace.ID, sessionID string, toolUseEventID string) {
 	t.Helper()
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_pending_tool_uses (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, model_tool_call_id,
-			tool_name, input_json, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, 'dangerous_tool', '{}', 'pending', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		string(workspaceID),
-		sessionID,
-		sessionEventMainThreadID(sessionID),
-		toolUseEventID,
-		"call_"+toolUseEventID,
-	); err != nil {
-		t.Fatalf("seed pending approval: %v", err)
-	}
+	sessionfixture.SeedPendingApprovalCallForTest(t, db, string(workspaceID), sessionID, sessionEventMainThreadID(sessionID), toolUseEventID, "call_"+toolUseEventID, "dangerous_tool")
 }
 
 func assertSessionEventPendingApprovalStatus(t *testing.T, db *sql.DB, sessionID string, toolUseEventID string, want string) {
@@ -1852,7 +1841,7 @@ func assertSessionEventPendingApprovalStatus(t *testing.T, db *sql.DB, sessionID
 	var got string
 	if err := db.QueryRowContext(context.Background(),
 		`SELECT status
-		   FROM session_pending_tool_uses
+		   FROM session_tool_calls
 		  WHERE workspace_id = $1 AND session_id = $2 AND tool_use_event_id = $3`,
 		string(workspace.DefaultID),
 		sessionID,
@@ -1872,7 +1861,7 @@ func assertSessionEventPendingApprovalDecision(t *testing.T, db *sql.DB, session
 	var gotDenyMessage sql.NullString
 	if err := db.QueryRowContext(context.Background(),
 		`SELECT status, decision, deny_message
-		   FROM session_pending_tool_uses
+		   FROM session_tool_calls
 		  WHERE workspace_id = $1 AND session_id = $2 AND tool_use_event_id = $3`,
 		string(workspace.DefaultID),
 		sessionID,

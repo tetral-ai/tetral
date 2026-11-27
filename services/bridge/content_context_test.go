@@ -11,7 +11,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 
@@ -47,16 +46,14 @@ func TestPostgreSQLContentColdContext(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				var payload struct {
-					RuntimeConfig struct {
-						InstalledTools []map[string]any `json:"installedTools"`
-					} `json:"runtimeConfig"`
+				var runtimeConfig struct {
+					InstalledTools []map[string]any `json:"installedTools"`
 				}
-				if err := json.Unmarshal([]byte(loaded.GetContextJson()), &payload); err != nil {
+				if err := json.Unmarshal([]byte(loaded.GetRuntimeConfigJson()), &runtimeConfig); err != nil {
 					t.Fatal(err)
 				}
-				if !reflect.DeepEqual(payload.RuntimeConfig.InstalledTools, vector.InstalledTools) {
-					t.Fatalf("actual cold installed policy differs from authoritative literal: installed=%v", payload.RuntimeConfig.InstalledTools)
+				if !reflect.DeepEqual(runtimeConfig.InstalledTools, vector.InstalledTools) {
+					t.Fatalf("actual cold installed policy differs from authoritative literal: installed=%v", runtimeConfig.InstalledTools)
 				}
 			})
 		}
@@ -80,7 +77,6 @@ func runContentColdContextVariants(t *testing.T) {
 				return response.GetCommitted().GetEventId()
 			}
 			durableTurnID := lifecycle("running", "session.status_running", `{"type":"session.status_running"}`)
-			var exhaustedFailureID string
 			f.start(t)
 			var sequence int64
 			var pendingToolID string
@@ -100,12 +96,11 @@ func runContentColdContextVariants(t *testing.T) {
 					t.Fatal(err)
 				}
 				pendingToolID = tool.GetCommitted().GetEventId()
-				end := &bridgev1.WriteRequestEndRequest{Scope: f.scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "tool_calls", UsageJson: `{}`, ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed", AssistantMessageSequence: &sequence, ToolUseEventIds: []string{tool.GetCommitted().GetEventId()}}}
+				end := &bridgev1.WriteRequestEndRequest{Scope: f.scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "tool_calls"}
 				if variant == "abnormal-end-retained-pending-tool" {
 					end.IsError = true
 					end.ErrorKind = "provider_error"
 					end.FinishReason = "error"
-					end.ProviderContextRetention.Disposition = "failed"
 				}
 				if _, err := f.store.WriteRequestEnd(f.ctx, end); err != nil {
 					t.Fatal(err)
@@ -116,23 +111,31 @@ func runContentColdContextVariants(t *testing.T) {
 				}
 				terminated, err := f.store.CommitRuntimeTermination(f.ctx, &bridgev1.CommitRuntimeTerminationRequest{
 					Scope: f.scope, RuntimeWriteId: durableTurnID,
-					FailureJson: `{"type":"runtime","code":"runtime_invalid_sequence","message":"Runtime operation failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"},"reason":"runtime_contract_validation"}`,
+					Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"},
 				})
 				if err != nil || terminated.GetCommitted() == nil {
 					t.Fatalf("actual Runtime termination = %v/%v", terminated, err)
 				}
 			case "closed", "exhausted", "latest-no-content", "requires-action", "requires-action-reopened":
-				f.end(t, &sequence)
-				stopReason := `{"type":"end_turn"}`
+				var waitingIDs []string
 				if variant == "requires-action" || variant == "requires-action-reopened" {
-					stopReason = `{"type":"requires_action"}`
+					tool, err := f.store.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{Scope: f.scope, RuntimeWriteId: "tool", ModelRequestId: "request", ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("call-a", "Read", `{"path":"a"}`, "ask", "machine_tool")})
+					if err != nil {
+						t.Fatal(err)
+					}
+					waitingIDs = []string{tool.GetCommitted().GetEventId()}
+				}
+				f.end(t, &sequence)
+				stopReason := "end_turn"
+				if waitingIDs != nil {
+					stopReason = "requires_action"
 				}
 				if variant == "exhausted" {
-					exhaustedFailureID = lifecycle("exhausted-error", "session.error", `{"type":"session.error","error":{"type":"unknown_error","message":"The request exhausted its retries.","retry_status":{"type":"exhausted"}}}`)
-					stopReason = `{"type":"retries_exhausted"}`
+					lifecycle("exhausted-error", "session.error", `{"type":"session.error","error":{"type":"unknown_error","message":"The request exhausted its retries.","retry_status":{"type":"exhausted"}}}`)
+					stopReason = "retries_exhausted"
 				}
 				idle, err := f.store.FinishIdle(context.Background(), &bridgev1.FinishIdleRequest{
-					Scope: f.scope, DurableTurnId: durableTurnID, StopReasonJson: stopReason,
+					Scope: f.scope, RunId: durableTurnID, StopReason: &bridgev1.IdleStopReason{Type: stopReason, EventIds: waitingIDs},
 				})
 				if err != nil || idle.GetCommitted() == nil {
 					t.Fatalf("actual FinishIdle = %v/%v", idle, err)
@@ -164,95 +167,77 @@ func runContentColdContextVariants(t *testing.T) {
 				if status.Code(err) != codes.FailedPrecondition || loaded != nil {
 					t.Fatalf("terminal LoadContext admission = %v/%v", loaded, err)
 				}
-				var contextJSON string
-				err = f.store.withScopeReadOnlyTx(f.ctx, f.scope, "agentruntimebridge.content_terminal_projection", func(tx *dbconnect.Tx) error {
-					var err error
-					contextJSON, err = loadThreadContextJSONTx(f.ctx, tx, f.scope, f.store.ProviderRescheduleBudget, f.store.CompactionRescheduleBudget)
-					return err
-				})
-				loaded = &bridgev1.LoadContextResponse{ContextJson: contextJSON}
+				if f.snapshot(t) != before {
+					t.Fatal("a refused cold load changed stored rows")
+				}
+				return
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			var wire map[string]json.RawMessage
-			if err := json.Unmarshal([]byte(loaded.GetContextJson()), &wire); err != nil {
-				t.Fatal(err)
-			}
-			if _, ok := wire["messages"]; !ok {
-				t.Fatal("messages absent")
-			}
-			if _, ok := wire["currentRequestMessage"]; !ok {
-				t.Fatal("current request reference absent")
-			}
-			for _, retired := range []string{"contextEntries", "openRequestDraft"} {
-				if _, ok := wire[retired]; ok {
-					t.Fatalf("retired envelope field %s remains", retired)
+			assistants := 0
+			for _, entry := range loaded.GetEntries() {
+				if entry.GetKind() != "assistant" {
+					continue
+				}
+				assistants++
+				if entry.GetSequence() != sequence || entry.GetModelRequestId() != "request" {
+					t.Fatalf("assistant entry = %v; want sequence %d of the request", entry, sequence)
 				}
 			}
-			var payload bridgeLoadContextPayload
-			if err := json.Unmarshal([]byte(loaded.GetContextJson()), &payload); err != nil {
-				t.Fatal(err)
+			wantAssistants := 1
+			if variant == "no-content-end" {
+				wantAssistants = 0
 			}
-			wantMessages := 1
-			if variant == "terminated-open" || variant == "no-content-end" {
-				wantMessages = 0
+			if assistants != wantAssistants {
+				t.Fatalf("assistant entries = %d; want %d in %v", assistants, wantAssistants, loaded.GetEntries())
 			}
-			if len(payload.Messages) != wantMessages || (wantMessages > 0 && (payload.Messages[0].MessageSequence != sequence || payload.Messages[0].ContextKind != "assistant")) {
-				t.Fatalf("durable Messages = %#v", payload.Messages)
+			thread := loaded.GetThread()
+			if (variant == "closed" || variant == "exhausted") && (thread.GetStatus() != "idle" || thread.RunId != nil) {
+				t.Fatalf("the idle did not close the run: %v", thread)
 			}
-			var openTurnID *string
-			if err := f.store.withScopeTx(f.ctx, f.scope, "agentruntimebridge.content_cold_diagnostic", func(tx *dbconnect.Tx) error {
-				var err error
-				openTurnID, err = runtimecontrol.LoadOpenDurableTurnIDTx(f.ctx, tx, f.scope)
-				return err
-			}); err != nil {
-				t.Fatal(err)
+			if variant == "exhausted" && thread.GetStopReason().GetType() != "retries_exhausted" {
+				t.Fatalf("exhausted stop reason = %v", thread.GetStopReason())
 			}
-			facts, _ := json.Marshal(payload.TurnFacts)
-			openTurnJSON, _ := json.Marshal(openTurnID)
-			t.Logf("owning state threadStatus=%s durableTurnID=%s facts=%s", payload.Thread.Status, openTurnJSON, facts)
-			if (variant == "closed" || variant == "exhausted") && (payload.Thread.Status != "idle" || openTurnID != nil) {
-				t.Fatalf("FinishIdle did not close durable state: status=%s open=%v", payload.Thread.Status, openTurnID)
+			openRequests := make([]string, 0)
+			for _, request := range loaded.GetOpenRequests() {
+				openRequests = append(openRequests, request.GetModelRequestId())
 			}
-			if variant == "closed" || variant == "exhausted" || variant == "latest-no-content" || variant == "terminated-open" || variant == "terminated-after-end" || variant == "no-content-end" {
-				if payload.CurrentRequestMessage != nil {
-					t.Fatalf("historic Assistant selected = %#v", payload.CurrentRequestMessage)
+			switch variant {
+			case "open":
+				if !reflect.DeepEqual(openRequests, []string{"request"}) {
+					t.Fatalf("open requests = %v", openRequests)
 				}
-			} else if payload.CurrentRequestMessage == nil || payload.CurrentRequestMessage.ModelRequestID != "request" || payload.CurrentRequestMessage.AssistantMessageSequence != sequence {
-				t.Fatalf("current Assistant = %#v", payload.CurrentRequestMessage)
-			}
-			if variant == "success-end-pending-tool" || variant == "abnormal-end-retained-pending-tool" {
-				if len(payload.PendingToolUses) != 1 {
-					t.Fatalf("pending Tool custody = %#v", payload.PendingToolUses)
+			case "latest-no-content":
+				if !reflect.DeepEqual(openRequests, []string{"request-b"}) || loaded.GetLatestEndedRequest().GetModelRequestId() != "request" {
+					t.Fatalf("open requests = %v, latest ended %v", openRequests, loaded.GetLatestEndedRequest())
+				}
+			default:
+				if len(openRequests) != 0 || loaded.GetLatestEndedRequest().GetModelRequestId() != "request" {
+					t.Fatalf("open requests = %v, latest ended %v", openRequests, loaded.GetLatestEndedRequest())
 				}
 			}
-			if variant == "terminated-open" || variant == "terminated-after-end" {
-				var hasFailure, hasCloseout bool
-				for _, event := range payload.TurnFacts.Events {
-					hasFailure = hasFailure || event.Failure != nil
-					hasCloseout = hasCloseout || event.Type == "session.status_terminated"
-				}
-				if openTurnID != nil || !hasFailure || !hasCloseout {
-					t.Fatal("terminal closeout or exact paired failure absent from cold facts")
-				}
+			waiting := make([]string, 0)
+			for _, call := range loaded.GetWaitingCalls() {
+				waiting = append(waiting, call.GetModelToolCallId()+"="+call.GetStatus()+"/"+call.GetDecision())
 			}
-			if variant == "exhausted" {
-				var failureIDs []string
-				for _, event := range payload.TurnFacts.Events {
-					if event.Failure != nil && event.Failure.RetryStatus == "exhausted" {
-						failureIDs = append(failureIDs, event.EventID)
-					}
-				}
-				if !reflect.DeepEqual(failureIDs, []string{exhaustedFailureID}) {
-					t.Fatalf("exhausted closeout lost its exact failure: %v", failureIDs)
-				}
+			wantWaiting := []string{}
+			switch variant {
+			case "success-end-pending-tool", "abnormal-end-retained-pending-tool", "requires-action", "requires-action-reopened":
+				wantWaiting = []string{"call-a=pending/"}
+			case "decided-allow":
+				wantWaiting = []string{"call-a=resolving/allow"}
+			case "decided-deny":
+				wantWaiting = []string{"call-a=resolving/deny"}
+			}
+			if !reflect.DeepEqual(waiting, wantWaiting) {
+				t.Fatalf("waiting calls = %v; want %v", waiting, wantWaiting)
 			}
 			if pinned[variant] {
-				pinBridgeContext(t, "content-"+variant, loaded.GetContextJson())
+				pinBridgeContext(t, "content-"+variant, loaded)
 			}
 			if f.snapshot(t) != before {
-				t.Fatal("cold loading changed content/Events/receipts")
+				t.Fatal("cold loading changed stored rows")
 			}
 		})
 	}

@@ -7,7 +7,7 @@ pub struct RuntimeContextDelta {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RuntimeContextPart {
-    #[prost(oneof="runtime_context_part::Content", tags="1, 2, 3, 4")]
+    #[prost(oneof="runtime_context_part::Content", tags="1, 2, 3, 4, 5")]
     pub content: ::core::option::Option<runtime_context_part::Content>,
 }
 /// Nested message and enum types in `RuntimeContextPart`.
@@ -22,7 +22,16 @@ pub mod runtime_context_part {
         ToolCall(super::RuntimeContextToolCall),
         #[prost(message, tag="4")]
         ToolResult(super::RuntimeContextToolResult),
+        #[prost(message, tag="5")]
+        Media(super::RuntimeContextMedia),
     }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RuntimeContextMedia {
+    #[prost(string, tag="1")]
+    pub attachment_ref: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub mime_type: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RuntimeContextText {
@@ -166,12 +175,249 @@ pub struct RecoveryLeaseRef {
     #[prost(string, tag="4")]
     pub dedupe_key: ::prost::alloc::string::String,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct LoadContextResponse {
-    #[prost(string, tag="1")]
-    pub context_json: ::prost::alloc::string::String,
     #[prost(string, tag="2")]
     pub runtime_binding_token: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="3")]
+    pub thread: ::core::option::Option<LoadedThread>,
+    #[prost(message, repeated, tag="4")]
+    pub open_requests: ::prost::alloc::vec::Vec<LoadedModelRequest>,
+    #[prost(message, optional, tag="5")]
+    pub latest_ended_request: ::core::option::Option<LoadedModelRequest>,
+    #[prost(message, optional, tag="6")]
+    pub latest_completed_request: ::core::option::Option<LoadedModelRequest>,
+    #[prost(message, repeated, tag="7")]
+    pub waiting_calls: ::prost::alloc::vec::Vec<LoadedToolCall>,
+    #[prost(message, repeated, tag="8")]
+    pub machine_calls: ::prost::alloc::vec::Vec<LoadedMachineCall>,
+    #[prost(message, repeated, tag="9")]
+    pub entries: ::prost::alloc::vec::Vec<LoadedEntry>,
+    #[prost(message, optional, tag="10")]
+    pub fork_copy: ::core::option::Option<LoadedForkCopy>,
+    #[prost(message, repeated, tag="11")]
+    pub inputs: ::prost::alloc::vec::Vec<LoadedInput>,
+    #[prost(string, tag="12")]
+    pub continuation: ::prost::alloc::string::String,
+    #[prost(string, tag="13")]
+    pub runtime_config_json: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="14")]
+    pub retry_budgets: ::core::option::Option<RetryBudgets>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RetryBudgets {
+    #[prost(int64, tag="1")]
+    pub provider_reschedule: i64,
+    #[prost(int64, tag="2")]
+    pub compaction_reschedule: i64,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LoadedThread {
+    #[prost(string, tag="1")]
+    pub session_thread_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub role: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub visibility: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub agent_type: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="5")]
+    pub parent_thread_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="6")]
+    pub task_name: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="7")]
+    pub parent_task_name: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, tag="8")]
+    pub status: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="9")]
+    pub run_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bool, tag="10")]
+    pub run_interrupted: bool,
+    #[prost(message, optional, tag="11")]
+    pub turn_error: ::core::option::Option<TurnError>,
+    #[prost(int32, tag="12")]
+    pub provider_attempts: i32,
+    #[prost(int32, tag="13")]
+    pub compaction_attempts: i32,
+    #[prost(string, optional, tag="14")]
+    pub retry_at: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(message, optional, tag="15")]
+    pub stop_reason: ::core::option::Option<IdleStopReason>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct IdleStopReason {
+    #[prost(string, tag="1")]
+    pub r#type: ::prost::alloc::string::String,
+    #[prost(string, repeated, tag="2")]
+    pub event_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RequestUsage {
+    #[prost(int64, tag="1")]
+    pub input_tokens: i64,
+    #[prost(int64, optional, tag="2")]
+    pub input_uncached_tokens: ::core::option::Option<i64>,
+    #[prost(int64, optional, tag="3")]
+    pub cache_read_input_tokens: ::core::option::Option<i64>,
+    #[prost(int64, optional, tag="4")]
+    pub cache_creation_input_tokens: ::core::option::Option<i64>,
+    #[prost(int64, tag="5")]
+    pub output_tokens: i64,
+    #[prost(int64, optional, tag="6")]
+    pub reasoning_output_tokens: ::core::option::Option<i64>,
+    #[prost(int64, optional, tag="7")]
+    pub total_tokens: ::core::option::Option<i64>,
+    #[prost(string, optional, tag="8")]
+    pub provider_usage_json: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LoadedModelRequest {
+    #[prost(string, tag="1")]
+    pub model_request_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub request_kind: ::prost::alloc::string::String,
+    #[prost(int64, tag="3")]
+    pub context_through_message_sequence: i64,
+    #[prost(string, tag="4")]
+    pub start_event_id: ::prost::alloc::string::String,
+    #[prost(int64, tag="5")]
+    pub start_sequence: i64,
+    #[prost(string, tag="6")]
+    pub state: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="7")]
+    pub error_kind: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="8")]
+    pub run_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(message, optional, tag="9")]
+    pub usage: ::core::option::Option<RequestUsage>,
+    #[prost(string, tag="10")]
+    pub started_at: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="11")]
+    pub ended_at: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LoadedToolCall {
+    #[prost(string, tag="1")]
+    pub tool_use_event_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub model_request_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub model_tool_call_id: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub tool_name: ::prost::alloc::string::String,
+    #[prost(string, tag="5")]
+    pub route_capability: ::prost::alloc::string::String,
+    #[prost(string, tag="6")]
+    pub evaluated_permission: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="7")]
+    pub decision: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="8")]
+    pub deny_message: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, tag="9")]
+    pub status: ::prost::alloc::string::String,
+    #[prost(string, tag="10")]
+    pub canonical_execution_input_json: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="11")]
+    pub provider_input_json: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="12")]
+    pub mcp_server_name: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LoadedMachineCall {
+    #[prost(string, tag="1")]
+    pub tool_use_event_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub tool_kind: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub tool_name: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="4")]
+    pub model_tool_call_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="5")]
+    pub task_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, tag="6")]
+    pub execution_state: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LoadedEntry {
+    #[prost(int64, tag="1")]
+    pub sequence: i64,
+    #[prost(string, tag="2")]
+    pub kind: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="3")]
+    pub source: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="4")]
+    pub input_key: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="5")]
+    pub model_request_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, repeated, tag="6")]
+    pub parts_json: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct LoadedForkCopy {
+    #[prost(string, tag="1")]
+    pub parent_thread_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub parent_boundary_event_id: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag="3")]
+    pub entries: ::prost::alloc::vec::Vec<LoadedEntry>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LoadedInput {
+    #[prost(string, tag="1")]
+    pub runtime_input_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub input_kind: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub status: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="4")]
+    pub run_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(int64, tag="5")]
+    pub content_bytes: i64,
+    #[prost(string, optional, tag="6")]
+    pub content_json: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="7")]
+    pub rejection_reason_code: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(int64, tag="8")]
+    pub accept_order: i64,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadInputContentRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub continuation: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ReadInputContentResponse {
+    #[prost(oneof="read_input_content_response::Outcome", tags="1, 2")]
+    pub outcome: ::core::option::Option<read_input_content_response::Outcome>,
+}
+/// Nested message and enum types in `ReadInputContentResponse`.
+pub mod read_input_content_response {
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Page(super::InputContentPage),
+        #[prost(message, tag="2")]
+        Stale(super::InputContentStale),
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct InputContentPage {
+    #[prost(message, repeated, tag="1")]
+    pub contents: ::prost::alloc::vec::Vec<InputContent>,
+    #[prost(string, tag="2")]
+    pub continuation: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InputContent {
+    #[prost(string, tag="1")]
+    pub runtime_input_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub content_json: ::prost::alloc::string::String,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InputContentStale {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RefreshRuntimeBindingTokenRequest {
@@ -263,6 +509,10 @@ pub struct CommitInputsContextApplication {
 pub struct CommitInputsInterruptApplication {
     #[prost(message, repeated, tag="1")]
     pub interrupt_tool_results: ::prost::alloc::vec::Vec<RuntimeInterruptToolResult>,
+    #[prost(string, repeated, tag="2")]
+    pub cancelled_runtime_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(message, repeated, tag="3")]
+    pub committed_entries: ::prost::alloc::vec::Vec<LoadedEntry>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CommitInputsCommitted {
@@ -464,69 +714,14 @@ pub struct McpToolRelinquishDuplicate {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct McpToolRelinquishStale {
 }
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct CommitInternalToolRepairRequest {
-    #[prost(message, optional, tag="1")]
-    pub scope: ::core::option::Option<RuntimeScope>,
-    #[prost(string, tag="2")]
-    pub model_request_id: ::prost::alloc::string::String,
-    #[prost(string, tag="3")]
-    pub model_tool_call_id: ::prost::alloc::string::String,
-    #[prost(string, tag="4")]
-    pub tool_name: ::prost::alloc::string::String,
-    #[prost(string, tag="5")]
-    pub canonical_input_json: ::prost::alloc::string::String,
-    #[prost(message, optional, tag="6")]
-    pub error: ::core::option::Option<RuntimeToolError>,
-    #[prost(string, tag="7")]
-    pub repair_key: ::prost::alloc::string::String,
-    /// Private stable reasoning immediately preceding this semantic repair member.
-    /// Absent or empty means no prefix; nonempty parts must all be reasoning.
-    #[prost(message, optional, tag="8")]
-    pub reasoning_prefix_context_delta: ::core::option::Option<RuntimeContextDelta>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct CommitInternalToolRepairResponse {
-    #[prost(oneof="commit_internal_tool_repair_response::Outcome", tags="1, 2, 3")]
-    pub outcome: ::core::option::Option<commit_internal_tool_repair_response::Outcome>,
-}
-/// Nested message and enum types in `CommitInternalToolRepairResponse`.
-pub mod commit_internal_tool_repair_response {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(message, tag="1")]
-        Committed(super::CommitInternalToolRepairCommitted),
-        #[prost(message, tag="2")]
-        Duplicate(super::CommitInternalToolRepairDuplicate),
-        #[prost(message, tag="3")]
-        Stale(super::CommitInternalToolRepairStale),
-    }
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct CommitInternalToolRepairCommitted {
-    #[prost(string, tag="1")]
-    pub repair_event_id: ::prost::alloc::string::String,
-    #[prost(int64, tag="2")]
-    pub assigned_message_sequence: i64,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct CommitInternalToolRepairDuplicate {
-    #[prost(string, tag="1")]
-    pub repair_event_id: ::prost::alloc::string::String,
-    #[prost(int64, tag="2")]
-    pub assigned_message_sequence: i64,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct CommitInternalToolRepairStale {
-}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommitRuntimeTerminationRequest {
     #[prost(message, optional, tag="1")]
     pub scope: ::core::option::Option<RuntimeScope>,
     #[prost(string, tag="2")]
     pub runtime_write_id: ::prost::alloc::string::String,
-    #[prost(string, tag="3")]
-    pub failure_json: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="7")]
+    pub failure: ::core::option::Option<RuntimeFailure>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommitRuntimeTerminationResponse {
@@ -544,6 +739,17 @@ pub mod commit_runtime_termination_response {
         #[prost(message, tag="3")]
         Stale(super::RuntimeTerminationStale),
     }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RuntimeFailure {
+    #[prost(string, tag="1")]
+    pub r#type: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub code: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub message: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub reason: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RuntimeTerminationCommitted {
@@ -674,10 +880,10 @@ pub struct WriteEventRequest {
     pub request_kind: ::prost::alloc::string::String,
     #[prost(message, optional, tag="18")]
     pub tool_declaration: ::core::option::Option<RuntimeToolDeclaration>,
-    /// Gateway identity for agent.message and agent.thinking only. Required for
-    /// those events and preserved through durable declaration replay.
     #[prost(string, optional, tag="19")]
     pub preallocated_event_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, repeated, tag="20")]
+    pub run_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RuntimeToolDeclaration {
@@ -784,8 +990,10 @@ pub struct WriteRequestEndRequest {
     pub model_request_id: ::prost::alloc::string::String,
     #[prost(string, tag="4")]
     pub finish_reason: ::prost::alloc::string::String,
-    #[prost(string, tag="5")]
-    pub usage_json: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="21")]
+    pub usage: ::core::option::Option<RequestUsage>,
+    #[prost(message, optional, tag="22")]
+    pub turn_error: ::core::option::Option<TurnError>,
     #[prost(bool, tag="7")]
     pub is_error: bool,
     #[prost(string, tag="8")]
@@ -806,19 +1014,17 @@ pub struct WriteRequestEndRequest {
     pub interrupt_settlement: ::core::option::Option<RequestEndInterruptSettlement>,
     #[prost(message, optional, tag="19")]
     pub compaction_context: ::core::option::Option<RuntimeContextDelta>,
-    #[prost(message, optional, tag="20")]
-    pub provider_context_retention: ::core::option::Option<ProviderContextRetention>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ProviderContextRetention {
+pub struct TurnError {
     #[prost(string, tag="1")]
-    pub disposition: ::prost::alloc::string::String,
-    #[prost(int64, optional, tag="2")]
-    pub assistant_message_sequence: ::core::option::Option<i64>,
-    #[prost(string, repeated, tag="3")]
-    pub tool_use_event_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-    #[prost(string, repeated, tag="4")]
-    pub repair_event_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    pub error_type: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub message: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub retry_status: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub stop_reason: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RequestEndInterruptSettlement {
@@ -919,12 +1125,12 @@ pub struct RequestEndReschedule {
 pub struct FinishIdleRequest {
     #[prost(message, optional, tag="1")]
     pub scope: ::core::option::Option<RuntimeScope>,
-    #[prost(string, tag="4")]
-    pub stop_reason_json: ::prost::alloc::string::String,
     #[prost(string, tag="5")]
-    pub durable_turn_id: ::prost::alloc::string::String,
+    pub run_id: ::prost::alloc::string::String,
     #[prost(string, optional, tag="6")]
     pub completion_mail_text: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(message, optional, tag="7")]
+    pub stop_reason: ::core::option::Option<IdleStopReason>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FinishIdleResponse {

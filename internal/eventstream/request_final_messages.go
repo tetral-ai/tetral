@@ -27,13 +27,13 @@ func (r *PostgreSQLReader) ReadPreviewRequest(ctx context.Context, ws workspace.
 		if err := ensureReadableThreadTx(ctx, tx, ws, sessionID, threadID); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `SELECT started.insert_stream_position,COALESCE(started.projection_json::jsonb ->> 'request_kind',''),
-   t.role,t.visibility,t.role='main',EXISTS (SELECT 1 FROM session_events ended
-    WHERE ended.workspace_id=started.workspace_id AND ended.session_id=started.session_id
-     AND ended.session_thread_id=started.session_thread_id AND ended.model_request_id=started.model_request_id
-     AND ended.type='span.model_request_end' AND ended.payload_json::jsonb ->> 'model_request_start_id'=started.event_id)
+		err := tx.QueryRow(ctx, `SELECT started.insert_stream_position,request.request_kind,
+   t.role,t.visibility,t.role='main',request.state <> 'open'
    FROM session_events started JOIN session_threads t ON t.workspace_id=started.workspace_id
     AND t.session_id=started.session_id AND t.id=started.session_thread_id
+   JOIN session_model_requests request ON request.workspace_id=started.workspace_id
+    AND request.session_id=started.session_id AND request.model_request_id=started.model_request_id
+    AND request.start_event_id=started.event_id
    WHERE started.workspace_id=$1 AND started.session_id=$2 AND started.session_thread_id=$3
     AND started.model_request_id=$4 AND started.event_id=$5 AND started.type='span.model_request_start'
     AND started.visibility='public' AND started.session_visible=TRUE`, string(ws), sessionID, threadID, modelRequestID, startEventID).

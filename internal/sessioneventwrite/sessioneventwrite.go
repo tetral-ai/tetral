@@ -33,27 +33,18 @@ type InitialEvent struct {
 	Sequence        int64
 	Type            string
 	PayloadJSON     string
-	ProjectionJSON  string
 	Visibility      string
 	SessionVisible  bool
 	RuntimeWriteID  string
 	ModelRequestID  string
 	ModelToolCallID string
 	ToolUseEventID  string
-	AgentMail       AgentMail
 	CreatedAt       time.Time
 	ProcessedAt     *time.Time
 }
 
 // AgentMail is the envelope identity an agent mail event stores in scalar
 // columns beside its payload; other events leave it empty.
-type AgentMail struct {
-	DeliveryID           string
-	SourceThreadID       string
-	TargetThreadID       string
-	SourceToolUseEventID string
-}
-
 // InsertInitialTx reserves one feed position, inserts the complete event as
 // revision 1 with both stream positions set to it, then inserts the matching
 // revision-1 change at exactly that position. It returns the position. An
@@ -64,10 +55,6 @@ func InsertInitialTx(ctx context.Context, tx *dbconnect.Tx, event InitialEvent) 
 	if err := tx.QueryRow(ctx, reserveStreamPositionSQL).Scan(&position); err != nil {
 		return 0, err
 	}
-	projectionJSON := event.ProjectionJSON
-	if projectionJSON == "" {
-		projectionJSON = "{}"
-	}
 	var processedAt any
 	if event.ProcessedAt != nil {
 		processedAt = *event.ProcessedAt
@@ -76,20 +63,17 @@ func InsertInitialTx(ctx context.Context, tx *dbconnect.Tx, event InitialEvent) 
 		`INSERT INTO session_events (
 			workspace_id, session_id, session_thread_id, event_id, sequence, revision, type, payload_json,
 			visibility, session_visible, latest_stream_position, insert_stream_position,
-			runtime_write_id, model_request_id, projection_json, model_tool_call_id, tool_use_event_id,
-			agent_mail_delivery_id, agent_mail_source_thread_id, agent_mail_target_thread_id, agent_mail_source_tool_use_event_id,
+			runtime_write_id, model_request_id, model_tool_call_id, tool_use_event_id,
 			created_at, updated_at, processed_at
 		) VALUES (
 			$1, $2, NULLIF($3, ''), $4, $5, 1, $6, $7,
 			$8, $9, $10, $10,
-			NULLIF($11, ''), NULLIF($12, ''), $13, NULLIF($14, ''), NULLIF($15, ''),
-			NULLIF($16, ''), NULLIF($17, ''), NULLIF($18, ''), NULLIF($19, ''),
-			$20, $20, $21
+			NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), NULLIF($14, ''),
+			$15, $15, $16
 		)`,
 		event.WorkspaceID, event.SessionID, event.SessionThreadID, event.EventID, event.Sequence, event.Type, event.PayloadJSON,
 		event.Visibility, event.SessionVisible, position,
-		event.RuntimeWriteID, event.ModelRequestID, projectionJSON, event.ModelToolCallID, event.ToolUseEventID,
-		event.AgentMail.DeliveryID, event.AgentMail.SourceThreadID, event.AgentMail.TargetThreadID, event.AgentMail.SourceToolUseEventID,
+		event.RuntimeWriteID, event.ModelRequestID, event.ModelToolCallID, event.ToolUseEventID,
 		event.CreatedAt, processedAt,
 	); err != nil {
 		return 0, err

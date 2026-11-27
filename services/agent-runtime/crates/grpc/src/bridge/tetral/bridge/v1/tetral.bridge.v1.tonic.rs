@@ -224,6 +224,39 @@ pub mod agent_runtime_bridge_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn read_input_content(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::bridge::v1::ReadInputContentRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::bridge::v1::ReadInputContentResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadInputContent",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.bridge.v1.AgentRuntimeBridgeService",
+                        "ReadInputContent",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn refresh_runtime_binding_token(
             &mut self,
             request: impl tonic::IntoRequest<
@@ -1214,39 +1247,6 @@ pub mod agent_runtime_bridge_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
-        pub async fn commit_internal_tool_repair(
-            &mut self,
-            request: impl tonic::IntoRequest<
-                ::tetral_runtime_protocol::tetral::bridge::v1::CommitInternalToolRepairRequest,
-            >,
-        ) -> std::result::Result<
-            tonic::Response<
-                ::tetral_runtime_protocol::tetral::bridge::v1::CommitInternalToolRepairResponse,
-            >,
-            tonic::Status,
-        > {
-            self.inner
-                .ready()
-                .await
-                .map_err(|e| {
-                    tonic::Status::unknown(
-                        format!("Service was not ready: {}", e.into()),
-                    )
-                })?;
-            let codec = tonic_prost::ProstCodec::default();
-            let path = http::uri::PathAndQuery::from_static(
-                "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitInternalToolRepair",
-            );
-            let mut req = request.into_request();
-            req.extensions_mut()
-                .insert(
-                    GrpcMethod::new(
-                        "tetral.bridge.v1.AgentRuntimeBridgeService",
-                        "CommitInternalToolRepair",
-                    ),
-                );
-            self.inner.unary(req, path, codec).await
-        }
         pub async fn commit_runtime_termination(
             &mut self,
             request: impl tonic::IntoRequest<
@@ -1336,6 +1336,17 @@ pub mod agent_runtime_bridge_service_server {
         ) -> std::result::Result<
             tonic::Response<
                 ::tetral_runtime_protocol::tetral::bridge::v1::LoadContextResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn read_input_content(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::bridge::v1::ReadInputContentRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::bridge::v1::ReadInputContentResponse,
             >,
             tonic::Status,
         >;
@@ -1669,17 +1680,6 @@ pub mod agent_runtime_bridge_service_server {
             >,
             tonic::Status,
         >;
-        async fn commit_internal_tool_repair(
-            &self,
-            request: tonic::Request<
-                ::tetral_runtime_protocol::tetral::bridge::v1::CommitInternalToolRepairRequest,
-            >,
-        ) -> std::result::Result<
-            tonic::Response<
-                ::tetral_runtime_protocol::tetral::bridge::v1::CommitInternalToolRepairResponse,
-            >,
-            tonic::Status,
-        >;
         async fn commit_runtime_termination(
             &self,
             request: tonic::Request<
@@ -1968,6 +1968,58 @@ pub mod agent_runtime_bridge_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = LoadContextSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadInputContent" => {
+                    #[allow(non_camel_case_types)]
+                    struct ReadInputContentSvc<T: AgentRuntimeBridgeService>(pub Arc<T>);
+                    impl<
+                        T: AgentRuntimeBridgeService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::bridge::v1::ReadInputContentRequest,
+                    > for ReadInputContentSvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::bridge::v1::ReadInputContentResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::bridge::v1::ReadInputContentRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentRuntimeBridgeService>::read_input_content(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = ReadInputContentSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(
@@ -3568,60 +3620,6 @@ pub mod agent_runtime_bridge_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = RelinquishMcpToolResultSvc(inner);
-                        let codec = tonic_prost::ProstCodec::default();
-                        let mut grpc = tonic::server::Grpc::new(codec)
-                            .apply_compression_config(
-                                accept_compression_encodings,
-                                send_compression_encodings,
-                            )
-                            .apply_max_message_size_config(
-                                max_decoding_message_size,
-                                max_encoding_message_size,
-                            );
-                        let res = grpc.unary(method, req).await;
-                        Ok(res)
-                    };
-                    Box::pin(fut)
-                }
-                "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitInternalToolRepair" => {
-                    #[allow(non_camel_case_types)]
-                    struct CommitInternalToolRepairSvc<T: AgentRuntimeBridgeService>(
-                        pub Arc<T>,
-                    );
-                    impl<
-                        T: AgentRuntimeBridgeService,
-                    > tonic::server::UnaryService<
-                        ::tetral_runtime_protocol::tetral::bridge::v1::CommitInternalToolRepairRequest,
-                    > for CommitInternalToolRepairSvc<T> {
-                        type Response = ::tetral_runtime_protocol::tetral::bridge::v1::CommitInternalToolRepairResponse;
-                        type Future = BoxFuture<
-                            tonic::Response<Self::Response>,
-                            tonic::Status,
-                        >;
-                        fn call(
-                            &mut self,
-                            request: tonic::Request<
-                                ::tetral_runtime_protocol::tetral::bridge::v1::CommitInternalToolRepairRequest,
-                            >,
-                        ) -> Self::Future {
-                            let inner = Arc::clone(&self.0);
-                            let fut = async move {
-                                <T as AgentRuntimeBridgeService>::commit_internal_tool_repair(
-                                        &inner,
-                                        request,
-                                    )
-                                    .await
-                            };
-                            Box::pin(fut)
-                        }
-                    }
-                    let accept_compression_encodings = self.accept_compression_encodings;
-                    let send_compression_encodings = self.send_compression_encodings;
-                    let max_decoding_message_size = self.max_decoding_message_size;
-                    let max_encoding_message_size = self.max_encoding_message_size;
-                    let inner = self.inner.clone();
-                    let fut = async move {
-                        let method = CommitInternalToolRepairSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

@@ -279,7 +279,7 @@ func assertRuntimeExhaustionRows(t *testing.T, db *sql.DB, job jobrunner.Runtime
 	}
 	var exhaustionMessageCount int
 	if err := db.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM session_messages WHERE workspace_id=$1 AND source_event_id IN (SELECT event_id FROM session_events WHERE workspace_id=$1 AND session_id=$2 AND type='session.error' AND payload_json::jsonb #>> '{error,retry_status,type}'='exhausted')`,
+		`SELECT count(*) FROM session_messages WHERE workspace_id=$1 AND session_id=$2 AND kind='runtime_notification'`,
 		job.WorkspaceID, job.SessionID,
 	).Scan(&exhaustionMessageCount); err != nil {
 		t.Fatalf("count exhaustion message projections: %v", err)

@@ -71,16 +71,12 @@ func TestPostgreSQLMCPErrorSettlementPreservesAnActiveClaim(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load model-visible in-flight MCP error: %v", err)
 	}
-	var payload bridgeLoadContextPayload
-	if err := json.Unmarshal([]byte(loaded.GetContextJson()), &payload); err != nil {
-		t.Fatalf("decode model-visible in-flight MCP error: %v", err)
-	}
-	var parts []json.RawMessage
-	if len(payload.Messages) == 1 {
-		parts = payload.Messages[0].Parts
+	var parts []string
+	if len(loaded.GetEntries()) == 1 {
+		parts = loaded.GetEntries()[0].GetPartsJson()
 	}
 	if len(parts) != 2 {
-		t.Fatalf("in-flight MCP error context = entries=%#v draft=%#v", payload.Messages, payload.CurrentRequestMessage)
+		t.Fatalf("in-flight MCP error context = entries=%v", loaded.GetEntries())
 	}
 	var resultPart struct {
 		Result struct {
@@ -90,7 +86,7 @@ func TestPostgreSQLMCPErrorSettlementPreservesAnActiveClaim(t *testing.T) {
 			} `json:"error"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(parts[1], &resultPart); err != nil ||
+	if err := json.Unmarshal([]byte(parts[1]), &resultPart); err != nil ||
 		resultPart.Result.Type != "error" || resultPart.Result.Error.Message != "durable MCP error settlement" {
 		t.Fatalf("model-visible MCP error settlement = %#v err=%v", resultPart, err)
 	}
@@ -266,7 +262,7 @@ func TestPostgreSQLBridgeAPIStoreMCPToolResultIdentityIncludesThread(t *testing.
 	}
 	for threadID, resultJSON := range results {
 		scope := sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_bridge_mcp_thread_identity", 1, "pod_uid_mcp_thread_identity")
-		toolUseEventID := writeDurableMCPToolUseForTest(t, store, scope)
+		toolUseEventID := writeDurableMCPToolUseInRequestForTest(t, store, scope, "mreq_mcp_durable_claim_"+threadID)
 		claim := &bridgev1.ClaimMcpToolResultRequest{
 			Scope: scope, ToolUseEventId: toolUseEventID, ClaimId: "claim_" + threadID,
 		}
@@ -797,7 +793,6 @@ func TestPostgreSQLBridgeAPIStoreMCPClaimEnforcesDurablePermissionHandoff(t *tes
 		{name: "direct allow", evaluatedPermission: "allow", wantCode: codes.OK, wantAcquired: true},
 		{name: "resolved ask allow", evaluatedPermission: "ask", approvalStatus: "resolving", approvalDecision: "allow", wantCode: codes.OK, wantAcquired: true},
 		{name: "deny", evaluatedPermission: "deny", wantCode: codes.FailedPrecondition},
-		{name: "ask missing approval", evaluatedPermission: "ask", wantCode: codes.FailedPrecondition},
 		{name: "ask unresolved", evaluatedPermission: "ask", approvalStatus: "pending", wantCode: codes.FailedPrecondition},
 		{name: "ask denied", evaluatedPermission: "ask", approvalStatus: "resolving", approvalDecision: "deny", wantCode: codes.FailedPrecondition},
 	} {
@@ -814,8 +809,8 @@ func TestPostgreSQLBridgeAPIStoreMCPClaimEnforcesDurablePermissionHandoff(t *tes
 			seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, toolUseID, 1, "agent.mcp_tool_use",
 				`{"name":"github_search","mcp_server_name":"github","input":{"query":"tetral"},"evaluated_permission":"`+testCase.evaluatedPermission+`"}`)
 			if _, err := admin.ExecContext(context.Background(),
-				`UPDATE session_events SET model_request_id = $2, projection_json = $4 WHERE workspace_id = $1 AND event_id = $3`,
-				"default", modelRequestID, toolUseID, `{"model_tool_call_id":"`+modelToolCallID+`"}`,
+				`UPDATE session_events SET model_request_id = $2 WHERE workspace_id = $1 AND event_id = $3`,
+				"default", modelRequestID, toolUseID,
 			); err != nil {
 				t.Fatalf("stamp MCP permission model request: %v", err)
 			}
@@ -829,12 +824,9 @@ func TestPostgreSQLBridgeAPIStoreMCPClaimEnforcesDurablePermissionHandoff(t *tes
 					approvalDecision = testCase.approvalDecision
 				}
 				if _, err := admin.ExecContext(context.Background(),
-					`INSERT INTO session_pending_tool_uses (
-						workspace_id, session_id, session_thread_id, tool_use_event_id, model_tool_call_id,
-						tool_name, input_json, decision, status, created_at, updated_at
-					) VALUES ('default', $1, $2, $3, $4, 'github_search', '{"query":"tetral"}', $5, $6,
-						'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-					sessionID, threadID, toolUseID, modelToolCallID, approvalDecision, testCase.approvalStatus,
+					`UPDATE session_tool_calls SET decision = $4, status = $5
+					  WHERE workspace_id = 'default' AND session_id = $1 AND session_thread_id = $2 AND tool_use_event_id = $3`,
+					sessionID, threadID, toolUseID, approvalDecision, testCase.approvalStatus,
 				); err != nil {
 					t.Fatalf("seed MCP permission approval: %v", err)
 				}
@@ -943,7 +935,7 @@ func TestPostgreSQLBridgeAPIStoreExpiredMCPClaimTakeoverRevalidatesRoute(t *test
 	if err != nil || first.GetAcquired() == nil {
 		t.Fatalf("first claim = %#v/%v; want acquired", first, err)
 	}
-	if _, err := admin.ExecContext(context.Background(), `UPDATE session_pending_tool_uses
+	if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls
 		SET status='cancelled', updated_at=now()
 		WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND tool_use_event_id=$3`,
 		sessionID, threadID, toolUseEventID); err != nil {
@@ -1173,7 +1165,11 @@ func TestPostgreSQLBridgeAPIStoreMCPClaimRejectsNonAuthoritativeTarget(t *testin
 
 func writeDurableMCPToolUseForTest(t *testing.T, store *PostgreSQLBridgeAPIStore, scope *bridgev1.RuntimeScope) string {
 	t.Helper()
-	const modelRequestID = "mreq_mcp_durable_claim"
+	return writeDurableMCPToolUseInRequestForTest(t, store, scope, "mreq_mcp_durable_claim")
+}
+
+func writeDurableMCPToolUseInRequestForTest(t *testing.T, store *PostgreSQLBridgeAPIStore, scope *bridgev1.RuntimeScope, modelRequestID string) string {
+	t.Helper()
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_mcp_durable_claim_start", modelRequestID, "agent_provider_request", 0)
 	response, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_mcp_durable_claim_use", ModelRequestId: modelRequestID,

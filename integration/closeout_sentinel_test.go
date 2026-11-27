@@ -43,14 +43,13 @@ func TestPostgreSQLRuntimeTerminationReceiptOwnsReplayAfterUnbinding(t *testing.
 	seedBridgeAPIRequestStart(t, fixture.store, scope, "rwrite_termination_replay_request_start", modelRequestID, runtimecontrol.RequestKindAgentProviderRequest, 1)
 	requestEndRequest := &bridgev1.WriteRequestEndRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_termination_replay_request_end", ModelRequestId: modelRequestID,
-		FinishReason: "stop", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed"},
+		FinishReason: "stop",
 	}
 	if ended, err := fixture.server.WriteRequestEnd(context.Background(), requestEndRequest); err != nil || ended.GetCommitted() == nil {
 		t.Fatalf("WriteRequestEnd before termination = %#v/%v; want committed", ended, err)
 	}
 	finishIdleRequest := &bridgev1.FinishIdleRequest{
-		Scope: scope, DurableTurnId: oldRunning.GetCommitted().GetEventId(), StopReasonJson: `{"type":"end_turn"}`,
+		Scope: scope, RunId: oldRunning.GetCommitted().GetEventId(), StopReason: &bridgev1.IdleStopReason{Type: "end_turn"},
 	}
 	if idle, err := fixture.store.FinishIdle(context.Background(), finishIdleRequest); err != nil || idle.GetCommitted() == nil {
 		t.Fatalf("FinishIdle before termination = %#v/%v; want committed", idle, err)
@@ -88,7 +87,7 @@ func TestPostgreSQLRuntimeTerminationReceiptOwnsReplayAfterUnbinding(t *testing.
 	}
 	request := &bridgev1.CommitRuntimeTerminationRequest{
 		Scope: scope, RuntimeWriteId: runtimeWriteID,
-		FailureJson: `{"type":"runtime","code":"runtime_invalid_sequence","message":"Runtime operation failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"},"reason":"runtime_contract_validation"}`,
+		Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"},
 	}
 	committed, err := fixture.server.CommitRuntimeTermination(context.Background(), request)
 	if err != nil || committed.GetCommitted() == nil {

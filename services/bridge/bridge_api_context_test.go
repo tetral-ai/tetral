@@ -3,8 +3,6 @@ package agentruntimebridge
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -44,53 +42,6 @@ func TestLoadContextRejectionEmitsBoundedBridgePhaseReason(t *testing.T) {
 		!strings.Contains(logText, `"workspace.id":"invalid"`) ||
 		strings.Contains(logText, unsafeIdentity) {
 		t.Fatalf("LoadContext rejection diagnostic = %q", logText)
-	}
-}
-
-func TestLoadContextReturnsDirectNarrowContextFacts(t *testing.T) {
-	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	workload := storagetest.OpenWorkloadDB(t, admin, "bridge")
-	runtimeDB := workload.DB
-	const (
-		sessionID = "sesn_narrow_context"
-		threadID  = "sthr_narrow_context"
-		bindingID = "bind_narrow_context"
-		podUID    = "pod_narrow_context"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	now := time.Date(2026, 8, 15, 1, 2, 3, 0, time.UTC)
-	if _, err := admin.Exec(`INSERT INTO session_messages (
-		workspace_id,session_id,session_thread_id,message_id,sequence,kind,data_json,created_at,updated_at
-	) VALUES ($1,$2,$3,'msg_bridge_owned',1,'user',$4,$5,$5)`,
-		"default", sessionID, threadID, `{"parts":[{"type":"text","text":"hello"}]}`, now); err != nil {
-		t.Fatalf("seed narrow context: %v", err)
-	}
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	store.RuntimeBindingTokenHMACKey = []byte("narrow-context-test-signing-key")
-	response, err := store.LoadContext(context.Background(), &bridgev1.LoadContextRequest{Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)})
-	if err != nil {
-		t.Fatalf("LoadContext: %v", err)
-	}
-	var payload bridgeLoadContextPayload
-	if err := json.Unmarshal([]byte(response.GetContextJson()), &payload); err != nil {
-		t.Fatalf("decode context: %v", err)
-	}
-	if len(payload.Messages) != 1 || payload.Messages[0].MessageSequence != 1 || payload.Messages[0].ContextKind != "user" || len(payload.Messages[0].Parts) != 1 {
-		t.Fatalf("context entries = %#v", payload.Messages)
-	}
-	var part map[string]any
-	if err := json.Unmarshal(payload.Messages[0].Parts[0], &part); err != nil {
-		t.Fatalf("decode part: %v", err)
-	}
-	if part["type"] != "text" || part["text"] != "hello" || len(part) != 2 {
-		t.Fatalf("narrow part = %#v", part)
-	}
-	if payload.CurrentRequestMessage != nil {
-		t.Fatalf("open request draft = %#v; want nil", payload.CurrentRequestMessage)
-	}
-	if response.GetRuntimeBindingToken() == "" {
-		t.Fatal("LoadContext omitted refreshed binding token")
 	}
 }
 
@@ -141,73 +92,6 @@ func TestLoadContextConsumesExactLiveRecoveryLeaseBeforeColdFacts(t *testing.T) 
 	}
 }
 
-func TestLoadContextOmitsTerminalFailureBelowCompactionFloor(t *testing.T) {
-	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		sessionID = "sesn_terminal_context"
-		threadID  = "thr_terminal_context"
-		bindingID = "bind_terminal_context"
-		podUID    = "pod_terminal_context"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_events (
-		workspace_id, session_id, session_thread_id, event_id, sequence, type, payload_json,
-		visibility, session_visible, runtime_write_id, model_request_id, projection_json,
-		created_at, updated_at, processed_at
-	) VALUES
-	('default',$1,$2,'evt_terminal_old_open',1,'span.model_request_start',
-	 '{"type":"span.model_request_start","model_request_id":"mreq_terminal_old_open"}',
-	 'internal',false,'rwrite_terminal_old_open','mreq_terminal_old_open',
-	 '{"context_through_message_sequence":0,"request_kind":"agent_provider_request"}',now(),now(),now()),
-	('default',$1,$2,'evt_terminal_error',2,'session.error',
-	 '{"type":"session.error","error":{"type":"unknown_error","message":"The runtime could not complete the request.","retry_status":{"type":"terminal"}}}',
-	 'public',true,'rwrite_terminal:error',NULL,'{}',now(),now(),now()),
-	('default',$1,$2,'evt_terminal_close',3,'session.status_terminated','{"type":"session.status_terminated"}',
-	 'public',true,'rwrite_terminal',NULL,'{}',now(),now(),now()),
-	('default',$1,$2,'evt_terminal_compaction_start',4,'span.model_request_start',
-	 '{"type":"span.model_request_start","model_request_id":"mreq_terminal_compaction"}',
-	 'internal',false,'rwrite_terminal_compaction_start','mreq_terminal_compaction',
-	 '{"context_through_message_sequence":1,"request_kind":"compaction_summary"}',now(),now(),now()),
-	('default',$1,$2,'evt_terminal_compaction_end',5,'span.model_request_end',
-	 '{"model_request_start_id":"evt_terminal_compaction_start","is_error":false,"provider_context_retention":{"disposition":"compacted","tool_use_event_ids":[],"repair_event_ids":[]}}',
-	 'internal',false,'rwrite_terminal_compaction_end','mreq_terminal_compaction','{}',now(),now(),now()),
-	('default',$1,$2,'evt_terminal_compacted',6,'agent.thread_context_compacted','{}',
-	 'internal',false,'rwrite_terminal_compacted','mreq_terminal_compaction','{}',now(),now(),now()),
-	('default',$1,$2,'evt_terminal_running',7,'session.status_running','{"type":"session.status_running"}',
-	 'internal',false,'rwrite_terminal_running',NULL,'{}',now(),now(),now())`, sessionID, threadID); err != nil {
-		t.Fatalf("seed terminal context facts: %v", err)
-	}
-	sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "default", sessionID, threadID, "msg_terminal_old_open", 1,
-		"evt_terminal_old_open", "mreq_terminal_old_open", `{"type":"text","text":"superseded"}`)
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_messages (
-		workspace_id, session_id, session_thread_id, message_id, sequence, kind, data_json,
-		source_event_id, model_request_id, created_at, updated_at
-	) VALUES
-	('default',$1,$2,'msg_terminal_compaction',2,'compaction','{"parts":[{"type":"text","text":"summary"}]}',
-	 'evt_terminal_compacted',NULL,now(),now())`, sessionID, threadID); err != nil {
-		t.Fatalf("seed terminal context messages: %v", err)
-	}
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	store.RuntimeBindingTokenHMACKey = []byte("terminal-context-signing-key")
-	loaded, err := store.LoadContext(context.Background(), &bridgev1.LoadContextRequest{Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)})
-	if err != nil {
-		t.Fatalf("LoadContext after compaction: %v", err)
-	}
-	var payload bridgeLoadContextPayload
-	if err := json.Unmarshal([]byte(loaded.GetContextJson()), &payload); err != nil {
-		t.Fatal(err)
-	}
-	var eventIDs []string
-	for _, event := range payload.TurnFacts.Events {
-		eventIDs = append(eventIDs, event.EventID)
-	}
-	if !reflect.DeepEqual(eventIDs, []string{"evt_terminal_running"}) {
-		t.Fatalf("turn facts after the compaction floor = %v", eventIDs)
-	}
-	pinBridgeContext(t, "compaction-floor-after-terminal-closeout", loaded.GetContextJson())
-}
-
 func TestLoadContextRejectsMalformedDurableContext(t *testing.T) {
 	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
@@ -218,11 +102,9 @@ func TestLoadContextRejectsMalformedDurableContext(t *testing.T) {
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	if _, err := admin.Exec(`INSERT INTO session_messages (
-		workspace_id,session_id,session_thread_id,message_id,sequence,kind,data_json,created_at,updated_at
-	) VALUES ($1,$2,$3,'msg_bad',1,'user',$4,now(),now())`,
-		"default", sessionID, threadID, `{"parts":[{"type":"text","text":"hello","status":"completed"}]}`); err != nil {
-		t.Fatalf("seed malformed context: %v", err)
+	sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, threadID, "msg_bad", 1, "user", `{"type":"text","text":"hello"}`, `{"type":"text","text":"world"}`)
+	if _, err := admin.Exec(`DELETE FROM session_message_parts WHERE workspace_id='default' AND message_id='msg_bad' AND part_index=0`); err != nil {
+		t.Fatalf("open a gap in the stored parts: %v", err)
 	}
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	store.RuntimeBindingTokenHMACKey = []byte("bad-context-test-signing-key")

@@ -462,28 +462,20 @@ func commitTaskNotificationDeclarationTx(
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO session_events (
 			workspace_id, session_id, session_thread_id, event_id, sequence, type, payload_json,
-			visibility, session_visible, runtime_write_id, projection_json, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, 'runtime_notification', $6, 'internal', false, $7, $6, $8, $8)`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		eventID,
-		eventSequence,
-		notificationJSON,
-		sourceID,
-		now,
+			visibility, session_visible, runtime_write_id, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, 'runtime_notification', $6, 'internal', false, $7, $8, $8)`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), eventID, eventSequence, notificationJSON, sourceID, now,
 	); err != nil {
 		return false, 0, err
 	}
-	draft := runtimeTextContextDraft("runtime_notification", []string{resultJSON})
-	draft.sourceEventID = eventID
-	assigned, err := insertCommitInputContextDraftsTx(ctx, tx, scope, []commitInputContextDraft{draft}, now)
+	sequence, _, err := runtimecontrol.InsertHistoryEntryTx(ctx, tx, runtimecontrol.HistoryEntry{
+		Scope: scope, Kind: "runtime_notification", InputKey: request.GetRuntimeInputId(),
+		Parts: []map[string]any{runtimecontrol.TextPart(resultJSON)}, Now: now,
+	})
 	if err != nil {
 		return false, 0, err
 	}
-	if len(assigned) != 1 {
-		return false, 0, status.Error(codes.Internal, "task notification context write is incomplete")
-	}
+	assigned := []int64{sequence}
 	result, err := tx.Exec(ctx,
 		`UPDATE session_background_tasks
 		    SET terminal_event_id = $6,

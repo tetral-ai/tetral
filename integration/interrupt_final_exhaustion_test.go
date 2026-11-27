@@ -191,10 +191,11 @@ func TestPostgreSQLJobRunnerFinalInterruptExhaustionTerminatesSessionAndFollower
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_interrupt_final_exhaustion_request", 2,
 		"span.model_request_start", `{"type":"span.model_request_start","model_request_id":"`+requestID+`"}`)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
-		SET model_request_id=$3, projection_json='{"request_kind":"agent_provider_request","context_through_message_sequence":0}'
+		SET model_request_id=$3
 		WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, sessionID, "evt_interrupt_final_exhaustion_request", requestID); err != nil {
 		t.Fatalf("seed open Request projection: %v", err)
 	}
+	sessionfixture.SeedOpenRequestForTest(t, admin, "default", sessionID, threadID, requestID, "agent_provider_request", "evt_interrupt_final_exhaustion_request", 2)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, toolUseEventID, 3, "agent.tool_use",
 		`{"type":"agent.tool_use","name":"exec_command","input":{},"evaluated_permission":"allow"}`)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
@@ -206,10 +207,11 @@ func TestPostgreSQLJobRunnerFinalInterruptExhaustionTerminatesSessionAndFollower
 	seedBridgeAPIEvent(t, admin, "default", sessionID, siblingID, "evt_interrupt_final_exhaustion_sibling_request", 1,
 		"span.model_request_start", `{"type":"span.model_request_start","model_request_id":"`+siblingRequest+`"}`)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
-		SET model_request_id=$3, projection_json='{"request_kind":"agent_provider_request","context_through_message_sequence":0}'
+		SET model_request_id=$3
 		WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, sessionID, "evt_interrupt_final_exhaustion_sibling_request", siblingRequest); err != nil {
 		t.Fatalf("seed sibling open Request projection: %v", err)
 	}
+	sessionfixture.SeedOpenRequestForTest(t, admin, "default", sessionID, siblingID, siblingRequest, "agent_provider_request", "evt_interrupt_final_exhaustion_sibling_request", 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, siblingID, siblingTool, 2, "agent.tool_use",
 		`{"type":"agent.tool_use","name":"exec_command","input":{},"evaluated_permission":"allow"}`)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
@@ -301,11 +303,11 @@ func TestPostgreSQLJobRunnerFinalInterruptExhaustionTerminatesSessionAndFollower
 			(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='agent.tool_result' AND tool_use_event_id IN ($4,$12)),
 			(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='session.error'),
 			(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='session.status_terminated'),
-			(SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND source_event_id IN ($5,$6,$7)),
+			(SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND (input_key LIKE $5 || ':%' OR input_key LIKE $6 || ':%' OR input_key LIKE $7 || ':%')),
 			(SELECT status FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id=$8),
 			(SELECT status FROM queue_jobs WHERE workspace_id='default' AND id=$9),
 			(SELECT status FROM queue_jobs WHERE workspace_id='default' AND id=$10)`,
-		sessionID, threadID, requestID, toolUseEventID, interruptEvent, followerEvent, secondEvent,
+		sessionID, threadID, requestID, toolUseEventID, interruptID, followerID, secondID,
 		reviewerAdmission.GetCommitted().GetRuntimeInputId(), configJob.ID, cleanupJob.ID, siblingRequest, siblingTool,
 		siblingID, monitorID, reviewerID,
 	).Scan(&sessionStatus, &threadStatus, &siblingStatus, &monitorStatus, &reviewerStatus, &bindingRows, &requestEnds, &toolResults, &terminalErrors, &terminalStatuses, &messages, &reviewerInboxStatus, &configQueueStatus, &cleanupQueueStatus); err != nil {

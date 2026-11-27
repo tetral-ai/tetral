@@ -22,7 +22,7 @@ type largeContextTransportServer struct {
 
 func (largeContextTransportServer) LoadContext(context.Context, *bridgev1.LoadContextRequest) (*bridgev1.LoadContextResponse, error) {
 	return &bridgev1.LoadContextResponse{
-		ContextJson: strings.Repeat("c", 33*1024*1024),
+		RuntimeConfigJson: strings.Repeat("c", 33*1024*1024),
 	}, nil
 }
 
@@ -61,8 +61,8 @@ func TestRuntimeDurableContextChannelCarriesMessagesAboveNarrowerFuses(t *testin
 	if err != nil {
 		t.Fatalf("LoadContext above command fuse: %v", err)
 	}
-	if len(response.GetContextJson()) != 33*1024*1024 {
-		t.Fatalf("LoadContext bytes = %d; want 33 MiB", len(response.GetContextJson()))
+	if len(response.GetRuntimeConfigJson()) != 33*1024*1024 {
+		t.Fatalf("LoadContext bytes = %d; want 33 MiB", len(response.GetRuntimeConfigJson()))
 	}
 	if _, err := bridgev1.NewAgentRuntimeBridgeServiceClient(connection).WriteEvent(
 		context.Background(),

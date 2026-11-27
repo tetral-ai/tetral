@@ -83,25 +83,49 @@ func TestPostgreSQLCompletionMailPersistsDeclaredEnvelopeVerbatim(t *testing.T) 
 		}
 	}
 	var identities string
-	if err := admin.QueryRowContext(context.Background(), `SELECT string_agg(concat_ws(' ', type, session_thread_id,
-		agent_mail_delivery_id, agent_mail_source_thread_id, agent_mail_target_thread_id, agent_mail_source_tool_use_event_id), '|' ORDER BY type DESC)
-		FROM session_events WHERE workspace_id='default' AND session_id=$1
-		AND type IN ('agent.thread_message_sent', 'agent.thread_message_received')`, completionTestSessionID(suffix)).Scan(&identities); err != nil {
-		t.Fatalf("read agent mail identity columns: %v", err)
+	if err := admin.QueryRowContext(context.Background(), `SELECT
+		(SELECT string_agg(concat_ws(' ', type, session_thread_id), '|' ORDER BY type DESC)
+		   FROM session_events WHERE workspace_id='default' AND session_id=$1
+		    AND type IN ('agent.thread_message_sent', 'agent.thread_message_received'))
+		|| '|' ||
+		(SELECT string_agg(concat_ws(' ', session_thread_id, mail_delivery_id, mail_source_thread_id, mail_cause), '|')
+		   FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND input_kind='agent_mail')`,
+		completionTestSessionID(suffix)).Scan(&identities); err != nil {
+		t.Fatalf("read agent mail identity: %v", err)
 	}
-	identity := deliveryID + " " + completionTestChildID(suffix) + " " + mainScope.GetSessionThreadId() + " sevt_bridge_child_spawn_" + suffix
-	if want := "agent.thread_message_sent " + completionTestChildID(suffix) + " " + identity +
-		"|agent.thread_message_received " + mainScope.GetSessionThreadId() + " " + identity; identities != want {
-		t.Fatalf("agent mail identity columns = %q; want %q", identities, want)
+	if want := "agent.thread_message_sent " + completionTestChildID(suffix) +
+		"|agent.thread_message_received " + mainScope.GetSessionThreadId() +
+		"|" + mainScope.GetSessionThreadId() + " " + deliveryID + " " + completionTestChildID(suffix) + " child_completion"; identities != want {
+		t.Fatalf("agent mail identity = %q; want %q", identities, want)
 	}
 	sessionfixture.RequireEventsProcessedForTest(t, admin, completionTestSessionID(suffix), true, "agent.thread_message_sent", "session.thread_status_idle")
 	sessionfixture.RequireEventsProcessedForTest(t, admin, completionTestSessionID(suffix), false, "agent.thread_message_received")
 	store.RuntimeBindingTokenHMACKey = []byte("completion-mail-verbatim-test-key")
 	loaded, err := store.LoadContext(context.Background(), &bridgev1.LoadContextRequest{Scope: mainScope})
-	var mainContext bridgeLoadContextPayload
-	if err != nil || json.Unmarshal([]byte(loaded.GetContextJson()), &mainContext) != nil ||
-		len(mainContext.PendingAgentMail) != 1 || mainContext.PendingAgentMail[0].Content != wantEnvelope {
-		t.Fatalf("parent cold load pending mail = %#v/%v; want the envelope verbatim", mainContext.PendingAgentMail, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mail []string
+	for _, input := range loaded.GetInputs() {
+		if input.GetInputKind() != "agent_mail" {
+			continue
+		}
+		items, err := runtimecontrol.InputContentItems(input.GetContentJson())
+		if err != nil || len(items) != 1 {
+			t.Fatalf("parent mail content = %q/%v", input.GetContentJson(), err)
+		}
+		public, err := runtimecontrol.ValidatedPublicInterAgentMessageJSON(items[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := runtimecontrol.AgentMailContentFromPublicMessage(public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mail = append(mail, text)
+	}
+	if len(mail) != 1 || mail[0] != wantEnvelope {
+		t.Fatalf("parent cold load pending mail = %q; want the envelope verbatim", mail)
 	}
 }
 
@@ -142,7 +166,7 @@ func TestPostgreSQLCompletionMailRequiresActionThenSameChildCompletesNextTurn(t 
 	store := completionMailTestStore(t, runtime)
 
 	first := bridgeAPIChildFinishIdleFailureRequest(suffix)
-	first.StopReasonJson = `{"type":"requires_action","event_ids":["evt_pending"]}`
+	first.StopReason = &bridgev1.IdleStopReason{Type: "requires_action", EventIds: []string{"evt_pending"}}
 	first.CompletionMailText = nil
 	if _, err := store.FinishIdle(context.Background(), first); err != nil {
 		t.Fatalf("FinishIdle requires_action: %v", err)
@@ -153,10 +177,11 @@ func TestPostgreSQLCompletionMailRequiresActionThenSameChildCompletesNextTurn(t 
 	}
 
 	if _, err := admin.ExecContext(context.Background(),
-		`UPDATE session_threads SET status='running'
+		`UPDATE session_threads SET status='running', run_id=$3, stop_reason=NULL, stop_reason_event_ids='{}'
 		  WHERE workspace_id='default' AND session_id=$1 AND id=$2`,
 		completionTestSessionID(suffix),
 		completionTestChildID(suffix),
+		"evt_completion_running_second_"+suffix,
 	); err != nil {
 		t.Fatalf("start next child turn: %v", err)
 	}
@@ -164,7 +189,7 @@ func TestPostgreSQLCompletionMailRequiresActionThenSameChildCompletesNextTurn(t 
 		"evt_completion_running_second_"+suffix, 4, "session.thread_status_running", `{"type":"session.thread_status_running"}`)
 
 	second := bridgeAPIChildFinishIdleFailureRequest(suffix)
-	second.DurableTurnId = "evt_completion_running_second_" + suffix
+	second.RunId = "evt_completion_running_second_" + suffix
 	second.CompletionMailText = bridgeString(completionMailEnvelope("main", "task_"+completionTestChildID(suffix), "completed after action"))
 	if _, err := store.FinishIdle(context.Background(), second); err != nil {
 		t.Fatalf("FinishIdle next clean turn: %v", err)
@@ -203,11 +228,11 @@ func TestPostgreSQLCompletionMailNeverLeavesApprovalReviewerThreads(t *testing.T
 		store := completionMailTestStore(t, runtime)
 		scope := sessionfixture.BridgeAPIScope(sessionID, reviewerID, "bind_completion_reviewer_idle", 1, "pod_completion_reviewer_idle")
 		request := &bridgev1.FinishIdleRequest{
-			Scope:          scope,
-			DurableTurnId:  "evt_completion_reviewer_running",
-			StopReasonJson: `{"type":"end_turn"}`,
+			Scope:      scope,
+			RunId:      "evt_completion_reviewer_running",
+			StopReason: &bridgev1.IdleStopReason{Type: "end_turn"},
 		}
-		seedBridgeAPIOpenDurableTurn(t, admin, scope, request.GetDurableTurnId())
+		seedBridgeAPIOpenDurableTurn(t, admin, scope, request.GetRunId())
 		if _, err := store.FinishIdle(context.Background(), request); err != nil {
 			t.Fatalf("FinishIdle reviewer: %v", err)
 		}
@@ -245,7 +270,7 @@ func TestPostgreSQLCompletionMailNeverLeavesApprovalReviewerThreads(t *testing.T
 		if _, err := store.CommitRuntimeTermination(context.Background(), &bridgev1.CommitRuntimeTerminationRequest{
 			Scope:          scope,
 			RuntimeWriteId: "rwrite_completion_reviewer_terminate",
-			FailureJson:    `{"type":"provider","code":"provider_invalid_request","message":"Reviewer failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"}}`,
+			Failure:        &bridgev1.RuntimeFailure{Type: "provider", Code: "provider_invalid_request", Message: "Reviewer failed."},
 		}); err != nil {
 			t.Fatalf("CommitRuntimeTermination reviewer: %v", err)
 		}
@@ -258,7 +283,7 @@ func TestPostgreSQLCompletionMailNeverLeavesApprovalReviewerThreads(t *testing.T
 		if err := admin.QueryRowContext(context.Background(), `SELECT
 			(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2
 			 AND type='agent.tool_result' AND tool_use_event_id=$3 AND visibility='internal'),
-			(SELECT status FROM session_pending_tool_uses WHERE workspace_id='default' AND session_id=$1
+			(SELECT status FROM session_tool_calls WHERE workspace_id='default' AND session_id=$1
 			 AND session_thread_id=$2 AND tool_use_event_id=$3)`, sessionID, reviewerID, privateToolUseID).
 			Scan(&privateResults, &routeStatus); err != nil {
 			t.Fatalf("read terminated private reviewer route: %v", err)
@@ -275,7 +300,7 @@ func TestBridgeAPIServerLateFinishIdleOnFailedChildIsSupersededWithoutCompletion
 	seedBridgeAPIChildFinishIdleFailureFixture(t, admin, suffix)
 	if _, err := admin.ExecContext(context.Background(),
 		`UPDATE session_threads
-		    SET status='failed'
+		    SET status='failed', run_id=NULL
 		  WHERE workspace_id='default' AND session_id=$1 AND id=$2`,
 		completionTestSessionID(suffix),
 		completionTestChildID(suffix),

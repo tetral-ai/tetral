@@ -36,8 +36,8 @@ func TestPostgreSQLPodLossAfterRetryStartSettlesConsumedReschedule(t *testing.T)
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_consumed_reschedule_original_start", originalID, runtimecontrol.RequestKindAgentProviderRequest, 0)
 	if ended, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_consumed_reschedule_original_end", ModelRequestId: originalID,
-		FinishReason: "error", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "rescheduled"}, IsError: true, ErrorKind: "gateway_stream_error",
+		FinishReason: "error",
+		IsError:      true, ErrorKind: "gateway_stream_error",
 		Reschedule: &bridgev1.RequestEndReschedule{
 			Attempt: 1, Deadline: acceptedAt.Add(time.Second).Format(time.RFC3339Nano), BackoffMs: 1_000,
 		},
@@ -55,10 +55,9 @@ func TestPostgreSQLPodLossAfterRetryStartSettlesConsumedReschedule(t *testing.T)
 		(SELECT status FROM sessions WHERE workspace_id='default' AND id=$1),
 		(SELECT status FROM session_threads WHERE workspace_id='default' AND session_id=$1 AND id=$2),
 		(SELECT status FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1),
-		(SELECT provider_attempts FROM session_turn_retries WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2),
-		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2
-		  AND type='span.model_request_end' AND model_request_id=$3
-		  AND payload_json::jsonb->>'error_kind'='runtime_pod_lost')`,
+		(SELECT provider_attempts FROM session_threads WHERE workspace_id='default' AND session_id=$1 AND id=$2),
+		(SELECT count(*) FROM session_model_requests WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2
+		  AND model_request_id=$3 AND state='failed' AND error_kind='runtime_pod_lost')`,
 		sessionID, threadID, retryID).Scan(&sessionStatus, &threadStatus, &runtimeStatus, &providerAttempts, &retryEnds); err != nil {
 		t.Fatalf("read consumed reschedule closeout: %v", err)
 	}

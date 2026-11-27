@@ -66,13 +66,37 @@ const (
 		closed_at TIMESTAMPTZ,
 		archived_at TIMESTAMPTZ,
 		updated_at TIMESTAMPTZ NOT NULL,
+		run_id TEXT,
+		run_interrupted BOOLEAN NOT NULL DEFAULT FALSE,
+		turn_error TEXT,
+		turn_error_stop_reason TEXT,
+		provider_attempts INTEGER NOT NULL DEFAULT 0,
+		compaction_attempts INTEGER NOT NULL DEFAULT 0,
+		retry_at TIMESTAMPTZ,
+		stop_reason TEXT,
+		stop_reason_event_ids TEXT[] NOT NULL DEFAULT '{}',
 		PRIMARY KEY (workspace_id, session_id, id),
 		UNIQUE (workspace_id, id),
 		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
 		FOREIGN KEY (workspace_id, session_id, parent_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
 		CONSTRAINT session_threads_role_shape CHECK (role IN ('main', 'subagent', 'approval_reviewer')),
 		CONSTRAINT session_threads_visibility_shape CHECK (visibility IN ('public', 'internal')),
-		CONSTRAINT session_threads_status_shape CHECK (status IN ('running', 'idle', 'requires_action', 'closed_for_runtime', 'rescheduling', 'terminated', 'failed')),
+		CONSTRAINT session_threads_status_shape CHECK (status IN ('running', 'idle', 'closed_for_runtime', 'rescheduling', 'terminated', 'failed')),
+		CONSTRAINT session_threads_run_shape CHECK (
+			((run_id IS NULL AND NOT run_interrupted) OR (run_id IS NOT NULL AND run_id <> ''))
+			AND (status NOT IN ('terminated', 'failed') OR run_id IS NULL)
+		),
+		CONSTRAINT session_threads_turn_error_shape CHECK (
+			(turn_error IS NULL AND turn_error_stop_reason IS NULL)
+			OR (turn_error IS NOT NULL AND turn_error_stop_reason IN ('retries_exhausted', 'end_turn'))
+		),
+		CONSTRAINT session_threads_attempts_shape CHECK (provider_attempts >= 0 AND compaction_attempts >= 0),
+		CONSTRAINT session_threads_retry_shape CHECK (retry_at IS NULL OR status = 'rescheduling'),
+		CONSTRAINT session_threads_stop_reason_shape CHECK (
+			(stop_reason IS NULL AND cardinality(stop_reason_event_ids) = 0)
+			OR (stop_reason IN ('end_turn', 'retries_exhausted') AND cardinality(stop_reason_event_ids) = 0)
+			OR (stop_reason = 'requires_action' AND cardinality(stop_reason_event_ids) > 0)
+		),
 		CONSTRAINT session_threads_subagent_task_name_shape CHECK (role <> 'subagent' OR (task_name IS NOT NULL AND task_name <> '')),
 		CONSTRAINT session_threads_main_parent_shape CHECK (
 			(role = 'main' AND parent_thread_id IS NULL)
@@ -95,13 +119,8 @@ const (
 		insert_stream_position BIGINT NOT NULL DEFAULT 0,
 		runtime_write_id TEXT,
 		model_request_id TEXT,
-		projection_json TEXT NOT NULL DEFAULT '{}',
 		model_tool_call_id TEXT,
 		tool_use_event_id TEXT,
-		agent_mail_delivery_id TEXT,
-		agent_mail_source_thread_id TEXT,
-		agent_mail_target_thread_id TEXT,
-		agent_mail_source_tool_use_event_id TEXT,
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
 		processed_at TIMESTAMPTZ,
@@ -139,21 +158,8 @@ const (
 				AND tool_use_event_id IS NULL),
 			FALSE)),
 		CONSTRAINT session_events_tool_use_jsonb_storable CHECK (CASE WHEN type IN ('agent.tool_use','agent.mcp_tool_use')
-			THEN payload_json::jsonb IS NOT NULL AND projection_json::jsonb IS NOT NULL
-			ELSE TRUE END),
-		CONSTRAINT session_events_agent_mail_shape CHECK (COALESCE(
-			(type IN ('agent.thread_message_sent', 'agent.thread_message_received')
-				AND session_thread_id IS NOT NULL
-				AND agent_mail_delivery_id <> ''
-				AND agent_mail_source_thread_id <> ''
-				AND agent_mail_target_thread_id <> ''
-				AND agent_mail_source_tool_use_event_id <> '')
-			OR (type NOT IN ('agent.thread_message_sent', 'agent.thread_message_received')
-				AND agent_mail_delivery_id IS NULL
-				AND agent_mail_source_thread_id IS NULL
-				AND agent_mail_target_thread_id IS NULL
-				AND agent_mail_source_tool_use_event_id IS NULL),
-			FALSE))
+			THEN payload_json::jsonb IS NOT NULL
+			ELSE TRUE END)
 	)`
 
 	createPostgreSQLSessionEventStreamChangesTable = `CREATE TABLE IF NOT EXISTS session_event_stream_changes (
@@ -180,40 +186,35 @@ const (
 		message_id TEXT NOT NULL,
 		sequence BIGINT NOT NULL,
 		kind TEXT NOT NULL,
-		content_storage TEXT NOT NULL DEFAULT 'embedded',
-		data_json TEXT,
+		source TEXT,
+		input_key TEXT,
 		next_part_index BIGINT NOT NULL DEFAULT 0,
 		reasoning_part_count INTEGER NOT NULL DEFAULT 0,
 		reasoning_bytes BIGINT NOT NULL DEFAULT 0,
-		source_event_id TEXT,
-		repair_key TEXT,
 		model_request_id TEXT,
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
 		PRIMARY KEY (workspace_id, message_id),
 		UNIQUE (workspace_id, session_id, session_thread_id, sequence),
-		CONSTRAINT session_messages_content_storage_key UNIQUE (workspace_id, session_id, session_thread_id, message_id, content_storage),
+		CONSTRAINT session_messages_scope_key UNIQUE (workspace_id, session_id, session_thread_id, message_id),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
+		CONSTRAINT session_messages_model_request_fkey
+			FOREIGN KEY (workspace_id, session_id, model_request_id) REFERENCES session_model_requests(workspace_id, session_id, model_request_id) ON DELETE CASCADE,
 		CONSTRAINT session_messages_sequence_shape CHECK (sequence > 0),
 		CONSTRAINT session_messages_kind_shape CHECK (kind IN ('user', 'assistant', 'runtime_notification', 'compaction')),
+		CONSTRAINT session_messages_source_shape CHECK (
+			(kind = 'user' AND source IN ('user', 'agent_message', 'tool_confirmation', 'approval_review'))
+			OR (kind <> 'user' AND source IS NULL)
+		),
+		CONSTRAINT session_messages_input_key_shape CHECK (input_key IS NULL OR input_key <> ''),
 		CONSTRAINT session_messages_model_request_id_shape CHECK (
 			model_request_id IS NULL OR (kind = 'assistant' AND model_request_id <> '')
 		),
-		CONSTRAINT session_messages_content_storage_shape CHECK (
-			(content_storage = 'parts'
-				AND kind = 'assistant'
-				AND model_request_id IS NOT NULL AND model_request_id <> ''
-				AND data_json IS NULL
-				AND next_part_index > 0
-				AND reasoning_part_count BETWEEN 0 AND 16
-				AND reasoning_bytes BETWEEN 0 AND 2097152
-				AND reasoning_part_count <= next_part_index)
-			OR (content_storage = 'embedded'
-				AND NOT (kind = 'assistant' AND model_request_id IS NOT NULL)
-				AND data_json IS NOT NULL
-				AND next_part_index = 0
-				AND reasoning_part_count = 0
-				AND reasoning_bytes = 0)
+		CONSTRAINT session_messages_parts_shape CHECK (
+			next_part_index >= 0
+			AND reasoning_part_count BETWEEN 0 AND 16
+			AND reasoning_bytes BETWEEN 0 AND 2097152
+			AND reasoning_part_count <= next_part_index
 		)
 	)`
 
@@ -222,19 +223,98 @@ const (
 		session_id TEXT NOT NULL,
 		session_thread_id TEXT NOT NULL,
 		message_id TEXT NOT NULL,
-		content_storage TEXT NOT NULL DEFAULT 'parts' CHECK (content_storage = 'parts'),
 		part_index BIGINT NOT NULL CHECK (part_index >= 0),
-		part_kind TEXT NOT NULL CHECK (part_kind IN ('text', 'reasoning', 'tool_call', 'tool_result')),
+		part_kind TEXT NOT NULL CHECK (part_kind IN ('text', 'reasoning', 'tool_call', 'tool_result', 'media')),
 		model_tool_call_id TEXT,
 		data_json TEXT NOT NULL,
 		PRIMARY KEY (workspace_id, message_id, part_index),
-		FOREIGN KEY (workspace_id, session_id, session_thread_id, message_id, content_storage)
-			REFERENCES session_messages(workspace_id, session_id, session_thread_id, message_id, content_storage)
+		FOREIGN KEY (workspace_id, session_id, session_thread_id, message_id)
+			REFERENCES session_messages(workspace_id, session_id, session_thread_id, message_id)
 			ON DELETE CASCADE,
 		CONSTRAINT session_message_parts_identity_shape CHECK (
 			(part_kind IN ('tool_call', 'tool_result')
 				AND model_tool_call_id IS NOT NULL AND model_tool_call_id <> '')
-			OR (part_kind IN ('text', 'reasoning') AND model_tool_call_id IS NULL)
+			OR (part_kind IN ('text', 'reasoning', 'media') AND model_tool_call_id IS NULL)
+		)
+	)`
+
+	createPostgreSQLSessionModelRequestsTable = `CREATE TABLE IF NOT EXISTS session_model_requests (
+		workspace_id TEXT NOT NULL,
+		session_id TEXT NOT NULL,
+		session_thread_id TEXT NOT NULL,
+		model_request_id TEXT NOT NULL,
+		request_kind TEXT NOT NULL,
+		context_through_message_sequence BIGINT NOT NULL DEFAULT 0,
+		start_event_id TEXT NOT NULL,
+		start_sequence BIGINT NOT NULL,
+		state TEXT NOT NULL,
+		error_kind TEXT,
+		run_id TEXT,
+		input_total_tokens BIGINT NOT NULL DEFAULT 0,
+		input_uncached_tokens BIGINT NOT NULL DEFAULT 0,
+		input_cache_read_tokens BIGINT,
+		input_cache_write_tokens BIGINT,
+		output_total_tokens BIGINT NOT NULL DEFAULT 0,
+		output_reasoning_tokens BIGINT,
+		total_tokens BIGINT,
+		provider_usage_json TEXT,
+		started_at TIMESTAMPTZ NOT NULL,
+		ended_at TIMESTAMPTZ,
+		PRIMARY KEY (workspace_id, session_id, model_request_id),
+		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
+		CONSTRAINT session_model_requests_kind_shape CHECK (request_kind IN ('agent_provider_request', 'compaction_summary', 'approval_reviewer')),
+		CONSTRAINT session_model_requests_state_shape CHECK (
+			(state = 'open' AND ended_at IS NULL AND error_kind IS NULL)
+			OR (state = 'completed' AND ended_at IS NOT NULL AND error_kind IS NULL)
+			OR (state = 'failed' AND ended_at IS NOT NULL AND error_kind IS NOT NULL AND error_kind <> '')
+			OR (state = 'interrupted' AND ended_at IS NOT NULL)
+		),
+		CONSTRAINT session_model_requests_identity_shape CHECK (model_request_id <> '' AND start_event_id <> '' AND (run_id IS NULL OR run_id <> '')),
+		CONSTRAINT session_model_requests_tokens_shape CHECK (
+			input_total_tokens >= 0 AND input_uncached_tokens >= 0 AND output_total_tokens >= 0
+			AND (input_cache_read_tokens IS NULL OR input_cache_read_tokens >= 0)
+			AND (input_cache_write_tokens IS NULL OR input_cache_write_tokens >= 0)
+			AND (output_reasoning_tokens IS NULL OR output_reasoning_tokens >= 0)
+			AND (total_tokens IS NULL OR total_tokens >= 0)
+		)
+	)`
+
+	createPostgreSQLSessionToolCallsTable = `CREATE TABLE IF NOT EXISTS session_tool_calls (
+		workspace_id TEXT NOT NULL,
+		session_id TEXT NOT NULL,
+		session_thread_id TEXT NOT NULL,
+		tool_use_event_id TEXT NOT NULL,
+		model_request_id TEXT,
+		model_tool_call_id TEXT NOT NULL,
+		tool_name TEXT NOT NULL,
+		route_capability TEXT NOT NULL,
+		evaluated_permission TEXT NOT NULL,
+		decision TEXT,
+		deny_message TEXT,
+		status TEXT NOT NULL,
+		canonical_execution_input TEXT NOT NULL,
+		provider_input TEXT,
+		mcp_server_name TEXT,
+		result_event_id TEXT,
+		created_at TIMESTAMPTZ NOT NULL,
+		updated_at TIMESTAMPTZ NOT NULL,
+		PRIMARY KEY (workspace_id, session_id, session_thread_id, tool_use_event_id),
+		CONSTRAINT session_tool_calls_model_call_key UNIQUE (workspace_id, session_id, session_thread_id, model_tool_call_id),
+		CONSTRAINT session_tool_calls_result_key UNIQUE (workspace_id, session_id, session_thread_id, result_event_id),
+		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
+		CONSTRAINT session_tool_calls_model_request_fkey
+			FOREIGN KEY (workspace_id, session_id, model_request_id) REFERENCES session_model_requests(workspace_id, session_id, model_request_id) ON DELETE CASCADE,
+		CONSTRAINT session_tool_calls_decision_shape CHECK (decision IS NULL OR decision IN ('allow', 'deny')),
+		CONSTRAINT session_tool_calls_permission_shape CHECK (evaluated_permission IN ('allow', 'ask', 'deny')),
+		CONSTRAINT session_tool_calls_status_shape CHECK (
+			(status = 'pending' AND decision IS NULL AND result_event_id IS NULL)
+			OR (status = 'resolving' AND decision IS NOT NULL AND result_event_id IS NULL)
+			OR (status = 'resolved' AND result_event_id IS NOT NULL)
+			OR status = 'cancelled'
+		),
+		CONSTRAINT session_tool_calls_identity_shape CHECK (
+			tool_use_event_id <> '' AND model_tool_call_id <> '' AND tool_name <> '' AND route_capability <> ''
+			AND (result_event_id IS NULL OR result_event_id <> '')
 		)
 	)`
 
@@ -250,32 +330,10 @@ const (
 		PRIMARY KEY (workspace_id, session_id, child_thread_id),
 		FOREIGN KEY (workspace_id, session_id, child_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
 		FOREIGN KEY (workspace_id, session_id, parent_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
-		FOREIGN KEY (workspace_id, parent_boundary_event_id) REFERENCES session_events(workspace_id, event_id) ON DELETE RESTRICT,
 		FOREIGN KEY (workspace_id, consumed_by_checkpoint_message_id) REFERENCES session_messages(workspace_id, message_id) ON DELETE RESTRICT,
 		CONSTRAINT session_thread_context_prefixes_identity_shape CHECK (
 			child_thread_id <> '' AND parent_thread_id <> '' AND parent_boundary_event_id <> ''
 		)
-	)`
-
-	createPostgreSQLSessionPendingToolUsesTable = `CREATE TABLE IF NOT EXISTS session_pending_tool_uses (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		session_thread_id TEXT NOT NULL,
-		tool_use_event_id TEXT NOT NULL,
-		model_tool_call_id TEXT NOT NULL,
-		tool_name TEXT NOT NULL,
-		input_json TEXT NOT NULL,
-		decision TEXT,
-		deny_message TEXT,
-		status TEXT NOT NULL,
-		result_event_id TEXT,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		resolved_at TIMESTAMPTZ,
-		PRIMARY KEY (workspace_id, session_id, session_thread_id, tool_use_event_id),
-		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_pending_tool_uses_decision_shape CHECK (decision IS NULL OR decision IN ('allow', 'deny')),
-		CONSTRAINT session_pending_tool_uses_status_shape CHECK (status IN ('pending', 'resolving', 'resolved', 'cancelled'))
 	)`
 
 	createPostgreSQLSessionBackgroundTasksTable = `CREATE TABLE IF NOT EXISTS session_background_tasks (
@@ -309,9 +367,15 @@ const (
 		session_id TEXT NOT NULL,
 		session_thread_id TEXT NOT NULL,
 		runtime_input_id TEXT NOT NULL,
+		accept_order BIGINT GENERATED ALWAYS AS IDENTITY,
 		input_kind TEXT NOT NULL,
 		rejection_reason_code TEXT,
 		event_ids_json TEXT NOT NULL DEFAULT '[]',
+		content_json TEXT,
+		run_id TEXT,
+		mail_delivery_id TEXT,
+		mail_source_thread_id TEXT,
+		mail_cause TEXT,
 		sequence_from BIGINT,
 		sequence_to BIGINT,
 		status TEXT NOT NULL,
@@ -325,6 +389,17 @@ const (
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
 		CONSTRAINT session_runtime_inbox_kind_shape CHECK (input_kind IN ('messages', 'interrupt_control', 'tool_confirmation', 'task_notification', 'agent_mail', 'approval_review', 'rejection', 'machine_message', 'drive_sync')),
 		CONSTRAINT session_runtime_inbox_status_shape CHECK (status IN ('queued', 'delivering', 'accepted', 'parked', 'committed', 'cancelled', 'dead_lettered')),
+		CONSTRAINT session_runtime_inbox_accept_order_key UNIQUE (workspace_id, session_id, accept_order),
+		CONSTRAINT session_runtime_inbox_mail_delivery_key UNIQUE (workspace_id, session_id, mail_delivery_id),
+		CONSTRAINT session_runtime_inbox_run_shape CHECK (
+			(run_id IS NULL OR run_id <> '')
+			AND (status NOT IN ('parked', 'dead_lettered') OR run_id IS NULL)
+		),
+		CONSTRAINT session_runtime_inbox_mail_shape CHECK (
+			(input_kind = 'agent_mail' AND COALESCE(mail_delivery_id, '') <> '' AND COALESCE(mail_source_thread_id, '') <> ''
+				AND COALESCE(mail_cause, '') IN ('spawn_agent', 'send_message', 'child_completion'))
+			OR (input_kind <> 'agent_mail' AND mail_delivery_id IS NULL AND mail_source_thread_id IS NULL AND mail_cause IS NULL)
+		),
 		CONSTRAINT session_runtime_inbox_sequence_shape CHECK (
 			(sequence_from IS NULL AND sequence_to IS NULL)
 			OR (sequence_from IS NOT NULL AND sequence_to IS NOT NULL AND sequence_from <= sequence_to)
@@ -447,19 +522,6 @@ const (
 		CONSTRAINT session_runtime_status_active_seconds_shape CHECK (active_seconds_total >= 0)
 	)`
 
-	createPostgreSQLSessionTurnRetriesTable = `CREATE TABLE IF NOT EXISTS session_turn_retries (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		session_thread_id TEXT NOT NULL,
-		provider_attempts BIGINT NOT NULL DEFAULT 0,
-		compaction_attempts BIGINT NOT NULL DEFAULT 0,
-		updated_at TIMESTAMPTZ NOT NULL,
-		PRIMARY KEY (workspace_id, session_id, session_thread_id),
-		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_turn_retries_provider_attempts_shape CHECK (provider_attempts >= 0),
-		CONSTRAINT session_turn_retries_compaction_attempts_shape CHECK (compaction_attempts >= 0)
-	)`
-
 	createPostgreSQLSessionBridgeOperationsTable = `CREATE TABLE IF NOT EXISTS session_bridge_operations (
 		workspace_id TEXT NOT NULL,
 		session_id TEXT NOT NULL,
@@ -500,7 +562,6 @@ const (
 			'create_transient_attachment',
 			'commit_mcp_tool_result',
 			'relinquish_mcp_tool_result',
-			'commit_internal_tool_repair',
 			'commit_runtime_termination'
 		)),
 		CONSTRAINT session_bridge_operations_ack_shape CHECK (ack_status IN ('committed', 'rejected')),
@@ -531,7 +592,6 @@ const (
 		updated_at TIMESTAMPTZ NOT NULL,
 		PRIMARY KEY (workspace_id, session_id, session_thread_id, tool_use_event_id),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
-		FOREIGN KEY (workspace_id, consumed_by_terminal_event_id) REFERENCES session_events(workspace_id, event_id),
 		CONSTRAINT session_runtime_tool_results_kind_shape CHECK (tool_kind IN ('mcp', 'machine_tool', 'machine_control')),
 		CONSTRAINT session_runtime_tool_results_ack_shape CHECK (ack_status IN ('committed', 'rejected')),
 		CONSTRAINT session_runtime_tool_results_execution_state_shape CHECK (
@@ -611,34 +671,6 @@ const (
 		check_after TIMESTAMPTZ NOT NULL,
 		PRIMARY KEY (workspace_id, upload_id),
 		CONSTRAINT session_attachment_uploads_content_shape CHECK (content_sha256 ~ '^[0-9a-f]{64}$')
-	)`
-
-	createPostgreSQLRequestUsageDetailsTable = `CREATE TABLE IF NOT EXISTS request_usage_details (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		session_thread_id TEXT NOT NULL,
-		model_request_id TEXT NOT NULL,
-		runtime_write_id TEXT NOT NULL,
-		request_kind TEXT NOT NULL,
-		input_total_tokens BIGINT NOT NULL DEFAULT 0,
-		input_uncached_tokens BIGINT NOT NULL DEFAULT 0,
-		input_cache_read_tokens BIGINT,
-		input_cache_write_tokens BIGINT,
-		output_total_tokens BIGINT NOT NULL DEFAULT 0,
-		output_reasoning_tokens BIGINT,
-		total_tokens BIGINT,
-		provider_usage_json TEXT,
-		created_at TIMESTAMPTZ NOT NULL,
-		PRIMARY KEY (workspace_id, session_id, model_request_id, runtime_write_id),
-		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
-		CONSTRAINT request_usage_details_input_total_shape CHECK (input_total_tokens >= 0),
-		CONSTRAINT request_usage_details_input_uncached_shape CHECK (input_uncached_tokens >= 0),
-		CONSTRAINT request_usage_details_cache_read_shape CHECK (input_cache_read_tokens IS NULL OR input_cache_read_tokens >= 0),
-		CONSTRAINT request_usage_details_cache_write_shape CHECK (input_cache_write_tokens IS NULL OR input_cache_write_tokens >= 0),
-		CONSTRAINT request_usage_details_output_total_shape CHECK (output_total_tokens >= 0),
-		CONSTRAINT request_usage_details_reasoning_shape CHECK (output_reasoning_tokens IS NULL OR output_reasoning_tokens >= 0),
-		CONSTRAINT request_usage_details_total_shape CHECK (total_tokens IS NULL OR total_tokens >= 0),
-		CONSTRAINT request_usage_details_kind_shape CHECK (request_kind IN ('agent_provider_request', 'compaction_summary', 'approval_reviewer'))
 	)`
 
 	createPostgreSQLSessionProviderAuthTable = `CREATE TABLE IF NOT EXISTS session_provider_auth (
@@ -976,18 +1008,15 @@ END $$`
 	createPostgreSQLSessionEventsModelToolCallUniqueIndex   = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_events_model_tool_call_unique ON session_events(workspace_id, session_id, session_thread_id, model_tool_call_id) WHERE model_tool_call_id IS NOT NULL`
 	createPostgreSQLSessionEventsToolResultUniqueIndex      = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_events_tool_result_unique ON session_events(workspace_id, session_id, session_thread_id, tool_use_event_id) WHERE tool_use_event_id IS NOT NULL`
 	createPostgreSQLSessionMessagesKindSeqIndex             = `CREATE INDEX IF NOT EXISTS idx_session_messages_kind_seq ON session_messages(workspace_id, session_id, session_thread_id, kind, sequence)`
-	createPostgreSQLSessionMessagesSourceEventIndex         = `CREATE INDEX IF NOT EXISTS idx_session_messages_source_event ON session_messages(workspace_id, source_event_id)`
-	createPostgreSQLSessionMessagesSourceEventUniqueIndex   = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_messages_source_event_unique ON session_messages(workspace_id, session_id, session_thread_id, source_event_id) WHERE source_event_id IS NOT NULL`
-	createPostgreSQLSessionMessagesRepairKeyIndex           = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_messages_repair_key_unique ON session_messages(workspace_id, session_id, session_thread_id, repair_key) WHERE repair_key IS NOT NULL`
 	createPostgreSQLSessionMessagesModelRequestIndex        = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_messages_model_request_unique ON session_messages(workspace_id, session_id, session_thread_id, model_request_id) WHERE model_request_id IS NOT NULL`
+	createPostgreSQLSessionMessagesInputKeyIndex            = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_messages_input_key_unique ON session_messages(workspace_id, session_id, session_thread_id, input_key) WHERE input_key IS NOT NULL`
+	createPostgreSQLSessionModelRequestsThreadIndex         = `CREATE INDEX IF NOT EXISTS idx_session_model_requests_thread ON session_model_requests(workspace_id, session_id, session_thread_id, start_sequence)`
+	createPostgreSQLSessionToolCallsStatusIndex             = `CREATE INDEX IF NOT EXISTS idx_session_tool_calls_status ON session_tool_calls(workspace_id, session_id, session_thread_id, status)`
 	createPostgreSQLSessionMessagePartsToolIdentityIndex    = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_message_parts_tool_identity ON session_message_parts(workspace_id, message_id, part_kind, model_tool_call_id) WHERE model_tool_call_id IS NOT NULL`
 	createPostgreSQLSessionRuntimeInboxAttachmentIndex      = `CREATE INDEX IF NOT EXISTS session_runtime_inbox_attachment_authority_lookup ON session_runtime_inbox(workspace_id, session_id, session_thread_id, runtime_input_id) INCLUDE (input_kind, status)`
-	createPostgreSQLSessionEventsAgentMailDeliveryIndex     = `CREATE INDEX IF NOT EXISTS idx_session_events_agent_mail_delivery ON session_events(workspace_id, session_id, agent_mail_delivery_id) WHERE agent_mail_delivery_id IS NOT NULL`
-	createPostgreSQLPendingToolUsesStatusIndex              = `CREATE INDEX IF NOT EXISTS idx_session_pending_tool_uses_status ON session_pending_tool_uses(workspace_id, session_id, session_thread_id, status)`
 	createPostgreSQLBackgroundTasksStatusIndex              = `CREATE INDEX IF NOT EXISTS idx_session_background_tasks_status ON session_background_tasks(workspace_id, session_id, status, updated_at)`
 	createPostgreSQLBridgeOperationsRuntimeWriteIndex       = `CREATE INDEX IF NOT EXISTS idx_session_bridge_operations_runtime_write ON session_bridge_operations(workspace_id, session_id, runtime_write_id) WHERE runtime_write_id IS NOT NULL`
 	createPostgreSQLRuntimeToolResultsKindIndex             = `CREATE INDEX IF NOT EXISTS idx_session_runtime_tool_results_kind ON session_runtime_tool_results(workspace_id, session_id, tool_kind, updated_at)`
-	createPostgreSQLRequestUsageDetailsThreadIndex          = `CREATE INDEX IF NOT EXISTS idx_request_usage_details_thread ON request_usage_details(workspace_id, session_id, session_thread_id, created_at)`
 	createPostgreSQLSessionProviderAuthCredentialIndex      = `CREATE INDEX IF NOT EXISTS idx_session_provider_auth_credential ON session_provider_auth(workspace_id, vault_id, credential_id) WHERE deleted_at IS NULL` //nolint:gosec // Credential id index name, not a secret value.
 	createPostgreSQLPlatformProviderKeysProviderStatusIndex = `CREATE INDEX IF NOT EXISTS idx_platform_provider_keys_provider_status ON platform_provider_keys(provider_id, status, priority, key_id)`                   //nolint:gosec // Provider key-pool index name, not a secret value.
 	createPostgreSQLQueueJobsActiveDedupeIndex              = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_active_dedupe ON queue_jobs(workspace_id, dedupe_key) WHERE status IN ('pending', 'leased')`
@@ -1069,11 +1098,11 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_session_event_stream_changes", createPostgreSQLSessionEventStreamChangesTable},
 		{"create_session_event_idempotency_keys", createPostgreSQLSessionEventIdempotencyKeysTable},
 		{"create_session_event_feed_retention", createPostgreSQLSessionEventFeedRetentionTable},
+		{"create_session_model_requests", createPostgreSQLSessionModelRequestsTable},
 		{"create_session_messages", createPostgreSQLSessionMessagesTable},
 		{"create_session_message_parts", createPostgreSQLSessionMessagePartsTable},
 		{"create_session_thread_context_prefixes", createPostgreSQLSessionThreadContextPrefixesTable},
-		{"create_session_turn_retries", createPostgreSQLSessionTurnRetriesTable},
-		{"create_session_pending_tool_uses", createPostgreSQLSessionPendingToolUsesTable},
+		{"create_session_tool_calls", createPostgreSQLSessionToolCallsTable},
 		{"create_session_background_tasks", createPostgreSQLSessionBackgroundTasksTable},
 		{"create_session_runtime_inbox", createPostgreSQLSessionRuntimeInboxTable},
 		{"create_session_runtime_binding_generation_sequence", createPostgreSQLSessionRuntimeBindingGenerationSequence},
@@ -1101,7 +1130,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_attachment_uploads_check_after", "CREATE INDEX IF NOT EXISTS idx_session_attachment_uploads_check_after ON session_attachment_uploads(check_after)"},
 		{"create_session_resources", createPostgreSQLSessionResourcesTable},
 		{"create_session_github_repository_resources", createPostgreSQLSessionGitHubRepositoryResourcesTable},
-		{"create_request_usage_details", createPostgreSQLRequestUsageDetailsTable},
 		{"create_session_provider_auth", createPostgreSQLSessionProviderAuthTable},
 		{"create_platform_provider_keys", createPostgreSQLPlatformProviderKeysTable},
 		{"create_queue_partition_counters", createPostgreSQLQueuePartitionCountersTable},
@@ -1134,20 +1162,17 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_events_model_tool_call_unique", createPostgreSQLSessionEventsModelToolCallUniqueIndex},
 		{"index_session_events_tool_result_unique", createPostgreSQLSessionEventsToolResultUniqueIndex},
 		{"index_session_messages_kind_seq", createPostgreSQLSessionMessagesKindSeqIndex},
-		{"index_session_messages_source_event", createPostgreSQLSessionMessagesSourceEventIndex},
-		{"index_session_messages_source_event_unique", createPostgreSQLSessionMessagesSourceEventUniqueIndex},
-		{"index_session_messages_repair_key", createPostgreSQLSessionMessagesRepairKeyIndex},
 		{"index_session_messages_model_request_unique", createPostgreSQLSessionMessagesModelRequestIndex},
+		{"index_session_messages_input_key_unique", createPostgreSQLSessionMessagesInputKeyIndex},
+		{"index_session_model_requests_thread", createPostgreSQLSessionModelRequestsThreadIndex},
+		{"index_session_tool_calls_status", createPostgreSQLSessionToolCallsStatusIndex},
 		{"index_session_message_parts_tool_identity", createPostgreSQLSessionMessagePartsToolIdentityIndex},
 		{"index_session_runtime_inbox_attachment_authority", createPostgreSQLSessionRuntimeInboxAttachmentIndex},
 		{"index_session_runtime_inbox_accepted_binding", createPostgreSQLSessionRuntimeInboxAcceptedBindingIndex},
-		{"index_session_events_agent_mail_delivery", createPostgreSQLSessionEventsAgentMailDeliveryIndex},
-		{"index_session_pending_tool_uses_status", createPostgreSQLPendingToolUsesStatusIndex},
 		{"index_session_background_tasks_status", createPostgreSQLBackgroundTasksStatusIndex},
 		{"index_session_runtime_status_cleanup_global_due", createPostgreSQLRuntimeStatusCleanupGlobalDueIndex},
 		{"index_session_bridge_operations_runtime_write", createPostgreSQLBridgeOperationsRuntimeWriteIndex},
 		{"index_session_runtime_tool_results_kind", createPostgreSQLRuntimeToolResultsKindIndex},
-		{"index_request_usage_details_thread", createPostgreSQLRequestUsageDetailsThreadIndex},
 		{"index_session_provider_auth_credential", createPostgreSQLSessionProviderAuthCredentialIndex},
 		{"index_platform_provider_keys_provider_status", createPostgreSQLPlatformProviderKeysProviderStatusIndex},
 		{"index_queue_jobs_active_dedupe", createPostgreSQLQueueJobsActiveDedupeIndex},

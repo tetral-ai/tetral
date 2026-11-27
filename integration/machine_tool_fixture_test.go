@@ -409,7 +409,7 @@ func (s *toolSession) child(name string) (*toolSession, string) {
 func (s *toolSession) terminate(turn string) *bridgev1.CommitRuntimeTerminationResponse {
 	s.f.t.Helper()
 	response, err := s.f.runtime.Bridge.CommitRuntimeTermination(s.f.ctx, &bridgev1.CommitRuntimeTerminationRequest{Scope: s.scope, RuntimeWriteId: turn,
-		FailureJson: `{"type":"runtime","code":"runtime_invalid_sequence","message":"Runtime operation failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"},"reason":"runtime_contract_validation"}`})
+		Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"}})
 	if err != nil {
 		s.f.t.Fatalf("terminate %s: %v", s.thread, err)
 	}

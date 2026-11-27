@@ -110,8 +110,8 @@ func TestPostgreSQLInitialEventInsertsOneEventAndChangeUnderServingRoles(t *test
 				position, err = sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 					WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
 					EventID: "evt_initial_" + workload, Sequence: 1, Type: "session.status_running",
-					PayloadJSON: `{"type":"session.status_running"}`, ProjectionJSON: `{"type":"session.status_running"}`,
-					Visibility: "internal", SessionVisible: false, RuntimeWriteID: "write_" + workload,
+					PayloadJSON: `{"type":"session.status_running"}`,
+					Visibility:  "internal", SessionVisible: false, RuntimeWriteID: "write_" + workload,
 					CreatedAt: now, ProcessedAt: &now,
 				})
 				return err

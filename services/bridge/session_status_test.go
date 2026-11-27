@@ -82,11 +82,11 @@ func (f *sessionStatusFixture) start(threadID, writeID string) string {
 	return response.GetCommitted().GetEventId()
 }
 
-func (f *sessionStatusFixture) idle(threadID, turnID, stopReasonJSON string) {
+func (f *sessionStatusFixture) idle(threadID, turnID string, stopReason *bridgev1.IdleStopReason) {
 	f.t.Helper()
 	f.now = f.now.Add(time.Second)
 	response, err := f.store.FinishIdle(context.Background(), &bridgev1.FinishIdleRequest{
-		Scope: f.scope(threadID), DurableTurnId: turnID, StopReasonJson: stopReasonJSON,
+		Scope: f.scope(threadID), RunId: turnID, StopReason: stopReason,
 	})
 	if err != nil || response.GetCommitted() == nil {
 		f.t.Fatalf("FinishIdle %s = %#v/%v; want committed", turnID, response, err)
@@ -205,7 +205,7 @@ func TestSessionStatusFollowsEveryThread(t *testing.T) {
 		t.Fatalf("primary after both starts = %q; want %q", got, want)
 	}
 
-	f.idle(mainID, mainTurn, `{"type":"retries_exhausted"}`)
+	f.idle(mainID, mainTurn, &bridgev1.IdleStopReason{Type: "retries_exhausted"})
 	if status, _, _ := f.runtimeStatus(); status != "running" || slices.Contains(f.primaryTypes(), "session.status_idle") {
 		t.Fatalf("after the main idle with the child running: status %s, primary %q; want running and no session.status_idle", status, f.primaryTypes())
 	}
@@ -213,7 +213,7 @@ func TestSessionStatusFollowsEveryThread(t *testing.T) {
 		t.Fatalf("computer addition while the child runs = %d %s; want 409 invalid_request_error", code, errorType)
 	}
 
-	f.idle(childID, childTurn, `{"type":"requires_action","event_ids":["sevt_child_waits_for_client"]}`)
+	f.idle(childID, childTurn, &bridgev1.IdleStopReason{Type: "requires_action", EventIds: []string{"sevt_child_waits_for_client"}})
 	idleAt := f.now
 	events := f.primary()
 	if got := f.primaryTypes(); !slices.Equal(got, []string{"session.status_running", "session.thread_status_running", "session.thread_status_idle", "session.status_idle"}) {
@@ -233,7 +233,7 @@ func TestSessionStatusFollowsEveryThread(t *testing.T) {
 	}
 
 	childTurn = f.start(childID, "child-running-again")
-	f.idle(childID, childTurn, `{"type":"end_turn"}`)
+	f.idle(childID, childTurn, &bridgev1.IdleStopReason{Type: "end_turn"})
 	events = f.primary()
 	var sessionEvents []sessionStatusEvent
 	for _, event := range events {
@@ -258,9 +258,9 @@ func TestSessionStatusFollowsEveryThread(t *testing.T) {
 		main := f.start("sthr_waiting_main", "main-union")
 		first := f.start("sthr_first_child", "first-union")
 		second := f.start("sthr_second_child", "second-union")
-		f.idle("sthr_second_child", second, `{"type":"requires_action","event_ids":["second-call"]}`)
-		f.idle("sthr_waiting_main", main, `{"type":"requires_action","event_ids":["main-call-1","main-call-2"]}`)
-		f.idle("sthr_first_child", first, `{"type":"requires_action","event_ids":["first-call"]}`)
+		f.idle("sthr_second_child", second, &bridgev1.IdleStopReason{Type: "requires_action", EventIds: []string{"second-call"}})
+		f.idle("sthr_waiting_main", main, &bridgev1.IdleStopReason{Type: "requires_action", EventIds: []string{"main-call-1", "main-call-2"}})
+		f.idle("sthr_first_child", first, &bridgev1.IdleStopReason{Type: "requires_action", EventIds: []string{"first-call"}})
 		var idleEvents int
 		for _, event := range f.primary() {
 			if event.Thread != "" || event.Type != "session.status_idle" {
@@ -299,16 +299,16 @@ func TestSessionStatusOfAMainThreadOnly(t *testing.T) {
 	f.store.RuntimeBindingTokenHMACKey = []byte("session-status-test-signing-key")
 
 	turn := f.start(mainID, "turn-one")
-	f.idle(mainID, turn, `{"type":"end_turn"}`)
+	f.idle(mainID, turn, &bridgev1.IdleStopReason{Type: "end_turn"})
 
 	turn = f.start(mainID, "turn-two")
 	scope := f.scope(mainID)
 	seedBridgeAPIRequestStart(t, f.store, scope, "turn-two-request", "mreq_status_main_only", runtimecontrol.RequestKindAgentProviderRequest, 0)
 	ended, err := f.store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
 		Scope: scope, RuntimeWriteId: "turn-two-request-end", ModelRequestId: "mreq_status_main_only",
-		FinishReason: "error", UsageJson: `{}`, IsError: true, ErrorKind: "gateway_stream_error",
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "rescheduled"},
-		Reschedule:               &bridgev1.RequestEndReschedule{Attempt: 1, Deadline: f.now.Add(time.Minute).Format(time.RFC3339Nano), BackoffMs: 1_000},
+		FinishReason: "error", IsError: true, ErrorKind: "gateway_stream_error",
+
+		Reschedule: &bridgev1.RequestEndReschedule{Attempt: 1, Deadline: f.now.Add(time.Minute).Format(time.RFC3339Nano), BackoffMs: 1_000},
 	})
 	if err != nil || ended.GetCommitted().GetRescheduled() == nil {
 		t.Fatalf("rescheduled WriteRequestEnd = %#v/%v; want rescheduled", ended, err)
@@ -324,7 +324,7 @@ func TestSessionStatusOfAMainThreadOnly(t *testing.T) {
 	if lifecycle != "active" || association != "attached" {
 		t.Fatalf("after the refused archive: lifecycle %s, computer %s; want active and attached", lifecycle, association)
 	}
-	f.idle(mainID, turn, `{"type":"end_turn"}`)
+	f.idle(mainID, turn, &bridgev1.IdleStopReason{Type: "end_turn"})
 
 	want := []string{"session.status_running", "session.status_idle", "session.status_running", "session.status_idle"}
 	if got := f.primaryTypes(); !slices.Equal(got, want) {

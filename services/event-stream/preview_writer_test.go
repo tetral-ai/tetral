@@ -113,12 +113,21 @@ func seedProjectionSession(t *testing.T, db *sql.DB) {
 }
 func seedProjectionEvent(t *testing.T, db *sql.DB, id string, sequence int, eventType, model, payload string) {
 	t.Helper()
-	projection := `{}`
-	if eventType == "span.model_request_start" {
-		projection = `{"request_kind":"agent_provider_request"}`
-	}
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO session_events(workspace_id,session_id,session_thread_id,event_id,sequence,type,payload_json,model_request_id,projection_json,created_at,updated_at,processed_at) VALUES('default','sesn_preview','thr_main',$1,$2,$3,$4,NULLIF($5,''),$6,now(),now(),now())`, id, sequence, eventType, payload, model, projection); err != nil {
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO session_events(workspace_id,session_id,session_thread_id,event_id,sequence,type,payload_json,model_request_id,created_at,updated_at,processed_at) VALUES('default','sesn_preview','thr_main',$1,$2,$3,$4,NULLIF($5,''),now(),now(),now())`, id, sequence, eventType, payload, model); err != nil {
 		t.Fatal(err)
+	}
+	switch eventType {
+	case "span.model_request_start":
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO session_model_requests (
+			workspace_id, session_id, session_thread_id, model_request_id, request_kind, start_event_id, start_sequence, state, started_at
+		) VALUES ('default', 'sesn_preview', 'thr_main', $1, 'agent_provider_request', $2, $3, 'open', now())`, model, id, sequence); err != nil {
+			t.Fatal(err)
+		}
+	case "span.model_request_end":
+		if _, err := db.ExecContext(t.Context(), `UPDATE session_model_requests SET state='completed', ended_at=now()
+			WHERE workspace_id='default' AND session_id='sesn_preview' AND model_request_id=$1`, model); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var position int64
 	if err := db.QueryRowContext(t.Context(), `INSERT INTO session_event_stream_changes(workspace_id,session_id,event_id,session_thread_id,revision,visibility,session_visible,changed_at) VALUES('default','sesn_preview',$1,'thr_main',1,'public',TRUE,now()) RETURNING stream_position`, id).Scan(&position); err != nil {

@@ -271,12 +271,20 @@ func (s *PostgreSQLSessionEventStore) enqueueRuntimeInputJobs(ctx context.Contex
 			if err != nil {
 				return err
 			}
+			contents := make([]json.RawMessage, 0, len(chunk))
+			for _, event := range chunk {
+				contents = append(contents, event.Payload)
+			}
+			contentJSON, err := json.Marshal(contents)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
 				workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,
-				event_ids_json,sequence_from,sequence_to,status,created_at,updated_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9,$9)`,
+				event_ids_json,content_json,sequence_from,sequence_to,status,created_at,updated_at
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$10)`,
 				string(workspaceID), sessionID, chunk[0].ThreadID, runtimeInputID,
-				segment.inputKind, string(eventIDsJSON), chunk[0].Sequence,
+				segment.inputKind, string(eventIDsJSON), string(contentJSON), chunk[0].Sequence,
 				chunk[len(chunk)-1].Sequence, now,
 			); err != nil {
 				return err
@@ -419,7 +427,7 @@ func resolveInterruptTargetThreadID(ctx context.Context, tx *dbconnect.Tx, works
 func resolvePendingToolConfirmationTarget(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, toolUseEventID string) (string, error) {
 	row := tx.QueryRow(ctx,
 		`SELECT p.session_thread_id
-		   FROM session_pending_tool_uses p
+		   FROM session_tool_calls p
 		   JOIN session_threads t
 		     ON t.workspace_id = p.workspace_id
 		    AND t.session_id = p.session_id
@@ -471,6 +479,7 @@ func runtimeInputSegments(events []*Event) []runtimeInputSegment {
 		}
 		last := len(segments) - 1
 		if last < 0 ||
+			inputKind != RuntimeInputKindMessages ||
 			segments[last].inputKind != inputKind ||
 			segments[last].events[0].ThreadID != event.ThreadID ||
 			segments[last].events[len(segments[last].events)-1].Sequence+1 != event.Sequence {
@@ -543,7 +552,7 @@ func rejectMessageWhileApprovalPending(ctx context.Context, tx *dbconnect.Tx, wo
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (
 			SELECT 1
-			  FROM session_pending_tool_uses p
+			  FROM session_tool_calls p
 			 WHERE p.workspace_id = $1
 			   AND p.session_id = $2
 			   AND p.status = 'pending'
@@ -562,7 +571,7 @@ func rejectMessageWhileApprovalPending(ctx context.Context, tx *dbconnect.Tx, wo
 func resolvePendingToolConfirmation(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, toolUseEventID string, decision string, denyMessage string, now time.Time) (string, error) {
 	row := tx.QueryRow(ctx,
 		`SELECT p.session_thread_id, p.status
-		   FROM session_pending_tool_uses p
+		   FROM session_tool_calls p
 		   JOIN session_threads t
 		     ON t.workspace_id = p.workspace_id
 		    AND t.session_id = p.session_id
@@ -592,7 +601,7 @@ func resolvePendingToolConfirmation(ctx context.Context, tx *dbconnect.Tx, works
 		storedDenyMessage = denyMessage
 	}
 	result, err := tx.Exec(ctx,
-		`UPDATE session_pending_tool_uses
+		`UPDATE session_tool_calls
 		    SET status = 'resolving',
 		        decision = $4,
 		        deny_message = $5,

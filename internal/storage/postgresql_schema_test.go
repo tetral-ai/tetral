@@ -157,7 +157,7 @@ func TestTransientAttachmentThreadMustBelongToSession(t *testing.T) {
 	}
 }
 
-func TestSessionMessagesSourceEventProjectionIsDurablyUnique(t *testing.T) {
+func TestSessionMessagesInputKeyIsDurablyUnique(t *testing.T) {
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_message_source", "sesn_message_source")
 	if _, err := admin.ExecContext(context.Background(),
@@ -184,36 +184,42 @@ func TestSessionMessagesSourceEventProjectionIsDurablyUnique(t *testing.T) {
 	); err != nil {
 		t.Fatalf("seed child thread: %v", err)
 	}
-	insertMessage := func(messageID string, threadID string, sequence int, sourceEventID any) error {
+	insertMessage := func(messageID string, threadID string, sequence int, inputKey any) error {
+		kind, source := "assistant", any(nil)
+		if inputKey != nil {
+			kind, source = "user", "user"
+		}
 		_, err := admin.ExecContext(context.Background(),
 			`INSERT INTO session_messages (
 				workspace_id, session_id, session_thread_id, message_id, sequence, kind,
-				data_json, source_event_id, created_at, updated_at
+				source, input_key, created_at, updated_at
 			) VALUES (
-				'workspace_message_source', 'sesn_message_source', $1, $2, $3, 'assistant',
-				'{}', $4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+				'workspace_message_source', 'sesn_message_source', $1, $2, $3, $4,
+				$5, $6, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 			)`,
 			threadID,
 			messageID,
 			sequence,
-			sourceEventID,
+			kind,
+			source,
+			inputKey,
 		)
 		return err
 	}
-	if err := insertMessage("msg_source_first", "thr_message_source", 1, "evt_source_once"); err != nil {
-		t.Fatalf("insert first source projection: %v", err)
+	if err := insertMessage("msg_source_first", "thr_message_source", 1, "rin_source_once:0"); err != nil {
+		t.Fatalf("insert first input message: %v", err)
 	}
-	if err := insertMessage("msg_source_duplicate", "thr_message_source", 2, "evt_source_once"); err == nil {
-		t.Fatal("duplicate source_event_id projection inserted in same thread; want unique violation")
+	if err := insertMessage("msg_source_duplicate", "thr_message_source", 2, "rin_source_once:0"); err == nil {
+		t.Fatal("duplicate input_key inserted in same thread; want unique violation")
 	}
-	if err := insertMessage("msg_source_other_thread", "thr_message_source_other", 1, "evt_source_once"); err != nil {
-		t.Fatalf("same source_event_id in different thread should be scoped independently: %v", err)
+	if err := insertMessage("msg_source_other_thread", "thr_message_source_other", 1, "rin_source_once:0"); err != nil {
+		t.Fatalf("same input_key in different thread should be scoped independently: %v", err)
 	}
 	if err := insertMessage("msg_source_null_a", "thr_message_source", 3, nil); err != nil {
-		t.Fatalf("insert first null source projection: %v", err)
+		t.Fatalf("insert first keyless message: %v", err)
 	}
 	if err := insertMessage("msg_source_null_b", "thr_message_source", 4, nil); err != nil {
-		t.Fatalf("insert second null source projection: %v", err)
+		t.Fatalf("insert second keyless message: %v", err)
 	}
 }
 
@@ -232,14 +238,23 @@ func TestSessionMessagesModelRequestAssociationIsAssistantOnlyAndScopedUnique(t 
 	); err != nil {
 		t.Fatalf("seed model association thread: %v", err)
 	}
+	if _, err := admin.ExecContext(context.Background(),
+		`INSERT INTO session_model_requests (
+			workspace_id, session_id, session_thread_id, model_request_id, request_kind,
+			start_event_id, start_sequence, state, started_at
+		) VALUES ('workspace_message_model', 'sesn_message_model', 'thr_message_model', 'mreq_unique',
+			'agent_provider_request', 'evt_start_unique', 1, 'open', '2026-01-01T00:00:00Z')`,
+	); err != nil {
+		t.Fatalf("seed model association request: %v", err)
+	}
 	insert := func(messageID string, sequence int, kind string, modelRequestID any) error {
 		_, err := admin.ExecContext(context.Background(),
 			`INSERT INTO session_messages (
 				workspace_id, session_id, session_thread_id, message_id, sequence, kind,
-				content_storage, data_json, next_part_index, model_request_id, created_at, updated_at
+				source, next_part_index, model_request_id, created_at, updated_at
 			) VALUES (
 				'workspace_message_model', 'sesn_message_model', 'thr_message_model', $1, $2, $3,
-				'parts', NULL, 1, $4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+				CASE WHEN $3 = 'user' THEN 'user' END, 1, $4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 			)`,
 			messageID, sequence, kind, modelRequestID,
 		)
@@ -408,16 +423,16 @@ func TestSessionBackgroundTaskStatusShapeIncludesTerminalFacts(t *testing.T) {
 	}
 }
 
-func TestRequestUsageDetailsKindShapeOnlyAllowsRuntimeRequestKinds(t *testing.T) {
+func TestModelRequestKindShapeOnlyAllowsRuntimeRequestKinds(t *testing.T) {
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
-	definition := readCheckConstraintDefinition(t, db, schema, "request_usage_details", "request_usage_details_kind_shape")
+	definition := readCheckConstraintDefinition(t, db, schema, "session_model_requests", "session_model_requests_kind_shape")
 	for _, required := range []string{
 		"agent_provider_request",
 		"compaction_summary",
 		"approval_reviewer",
 	} {
 		if !strings.Contains(definition, required) {
-			t.Fatalf("request_usage_details_kind_shape missing request kind %q: %s", required, definition)
+			t.Fatalf("session_model_requests_kind_shape missing request kind %q: %s", required, definition)
 		}
 	}
 	for _, forbidden := range []string{
@@ -425,7 +440,7 @@ func TestRequestUsageDetailsKindShapeOnlyAllowsRuntimeRequestKinds(t *testing.T)
 		"request_too_large",
 	} {
 		if strings.Contains(definition, forbidden) {
-			t.Fatalf("request_usage_details_kind_shape still admits old/invalid value %q: %s", forbidden, definition)
+			t.Fatalf("session_model_requests_kind_shape still admits old/invalid value %q: %s", forbidden, definition)
 		}
 	}
 }
@@ -508,13 +523,8 @@ func TestSessionEventsSchemaMatchesDraftLedger(t *testing.T) {
 		"insert_stream_position",
 		"runtime_write_id",
 		"model_request_id",
-		"projection_json",
 		"model_tool_call_id",
 		"tool_use_event_id",
-		"agent_mail_delivery_id",
-		"agent_mail_source_thread_id",
-		"agent_mail_target_thread_id",
-		"agent_mail_source_tool_use_event_id",
 		"created_at",
 		"updated_at",
 		"processed_at",
@@ -553,19 +563,16 @@ func TestDraftDurableRuntimeTablesExist(t *testing.T) {
 			"session_thread_id", "revision", "visibility", "session_visible", "changed_at",
 		},
 		"session_messages": {
-			"workspace_id", "session_id", "session_thread_id", "message_id",
-			"sequence", "kind", "content_storage", "data_json", "next_part_index",
-			"reasoning_part_count", "reasoning_bytes", "source_event_id",
-			"repair_key", "model_request_id", "created_at", "updated_at",
+			"workspace_id", "session_id", "session_thread_id", "message_id", "sequence", "kind", "source", "input_key", "next_part_index", "reasoning_part_count", "reasoning_bytes", "model_request_id", "created_at", "updated_at",
 		},
 		"session_message_parts": {
-			"workspace_id", "session_id", "session_thread_id", "message_id",
-			"content_storage", "part_index", "part_kind", "model_tool_call_id", "data_json",
+			"workspace_id", "session_id", "session_thread_id", "message_id", "part_index", "part_kind", "model_tool_call_id", "data_json",
 		},
-		"session_pending_tool_uses": {
-			"workspace_id", "session_id", "session_thread_id", "tool_use_event_id",
-			"model_tool_call_id", "tool_name", "input_json", "decision", "deny_message", "status",
-			"result_event_id", "created_at", "updated_at", "resolved_at",
+		"session_model_requests": {
+			"workspace_id", "session_id", "session_thread_id", "model_request_id", "request_kind", "context_through_message_sequence", "start_event_id", "start_sequence", "state", "error_kind", "run_id", "input_total_tokens", "input_uncached_tokens", "input_cache_read_tokens", "input_cache_write_tokens", "output_total_tokens", "output_reasoning_tokens", "total_tokens", "provider_usage_json", "started_at", "ended_at",
+		},
+		"session_tool_calls": {
+			"workspace_id", "session_id", "session_thread_id", "tool_use_event_id", "model_request_id", "model_tool_call_id", "tool_name", "route_capability", "evaluated_permission", "decision", "deny_message", "status", "canonical_execution_input", "provider_input", "mcp_server_name", "result_event_id", "created_at", "updated_at",
 		},
 		"session_background_tasks": {
 			"workspace_id", "session_id", "session_thread_id", "task_id",
@@ -574,10 +581,7 @@ func TestDraftDurableRuntimeTablesExist(t *testing.T) {
 			"created_at", "updated_at", "terminal_at",
 		},
 		"session_runtime_inbox": {
-			"workspace_id", "session_id", "session_thread_id", "runtime_input_id",
-			"input_kind", "rejection_reason_code", "event_ids_json", "sequence_from", "sequence_to", "status",
-			"binding_id", "binding_generation", "target_pod_uid", "created_at",
-			"updated_at", "committed_at",
+			"workspace_id", "session_id", "session_thread_id", "runtime_input_id", "accept_order", "input_kind", "rejection_reason_code", "event_ids_json", "content_json", "run_id", "mail_delivery_id", "mail_source_thread_id", "mail_cause", "sequence_from", "sequence_to", "status", "binding_id", "binding_generation", "target_pod_uid", "created_at", "updated_at", "committed_at",
 		},
 		"session_runtime_status": {
 			"workspace_id", "session_id", "status", "status_event_id", "idle_since",
@@ -585,10 +589,6 @@ func TestDraftDurableRuntimeTablesExist(t *testing.T) {
 			"cleanup_after", "cleanup_enqueued_at", "cleanup_claimed_at",
 			"cleanup_job_id", "binding_id", "binding_generation", "created_at",
 			"updated_at",
-		},
-		"session_turn_retries": {
-			"workspace_id", "session_id", "session_thread_id", "provider_attempts",
-			"compaction_attempts", "updated_at",
 		},
 		"session_bridge_operations": {
 			"workspace_id", "session_id", "session_thread_id", "operation",
@@ -1904,7 +1904,6 @@ func expectedVersionOneControlPlaneTables() []string {
 		"platform_provider_keys",
 		"queue_jobs",
 		"queue_partition_counters",
-		"request_usage_details",
 		"runtime_process_liveness", "runtime_process_pods", "runtime_processes",
 		"session_attachment_uploads",
 		"session_attachments",
@@ -1920,7 +1919,7 @@ func expectedVersionOneControlPlaneTables() []string {
 		"session_machine_messages",
 		"session_message_parts",
 		"session_messages",
-		"session_pending_tool_uses",
+		"session_model_requests",
 		"session_provider_auth",
 		"session_resources",
 		"session_runtime_bindings",
@@ -1930,10 +1929,10 @@ func expectedVersionOneControlPlaneTables() []string {
 		"session_runtime_tool_results",
 		"session_thread_context_prefixes",
 		"session_threads",
+		"session_tool_calls",
 		"session_tool_dispatches",
 		"session_tool_reports",
 		"session_transient_attachments",
-		"session_turn_retries",
 		"sessions",
 		"vaults",
 		"workspaces",

@@ -1,71 +1,39 @@
 {
-  "messages": [],
-  "currentRequestMessage": null,
-  "turnFacts": {
-    "events": [],
-    "internalRepairs": []
+  "thread": {
+    "session_thread_id": "thr_0000000000000001",
+    "role": "subagent",
+    "visibility": "public",
+    "agent_type": "worker",
+    "parent_thread_id": "thr_actor_production_parent",
+    "task_name": "durable-child",
+    "status": "idle"
   },
-  "threadContextPrefix": {
-    "childThreadId": "thr_0000000000000001",
-    "parentThreadId": "thr_actor_production_parent",
-    "parentBoundaryEventId": "evt_actor_production_spawn",
+  "fork_copy": {
+    "parent_thread_id": "thr_actor_production_parent",
+    "parent_boundary_event_id": "evt_actor_production_spawn",
     "entries": [
       {
-        "messageSequence": 1,
-        "contextKind": "user",
-        "parts": [
-          {
-            "text": "safe parent prefix text",
-            "type": "text"
-          }
+        "sequence": "1",
+        "kind": "user",
+        "parts_json": [
+          "{\"text\":\"safe parent prefix text\",\"type\":\"text\"}"
         ]
       }
     ]
   },
-  "thread": {
-    "parentThreadId": "thr_actor_production_parent",
-    "parentTaskName": null,
-    "role": "subagent",
-    "visibility": "public",
-    "taskName": "durable-child",
-    "agentType": "worker",
-    "status": "idle"
-  },
-  "runtimeConfig": {
-    "configGeneration": 1,
-    "system": null,
-    "agent": {
-      "id": "agent_sesn_actor_production",
-      "version": 1,
-      "configHash": "",
-      "config": {
-        "name": "agent",
-        "model": "openai/gpt-6.2-astra",
-        "tools": [
-          {
-            "type": "tetral_agent_toolset"
-          }
-        ]
-      }
-    },
-    "environment": {
-      "id": "env_sesn_actor_production",
-      "currentGeneration": 1,
-      "config": {}
-    },
-    "toolPolicy": {
-      "mcpServers": [],
-      "mcpToolsets": []
-    },
-    "installedTools": [
-      {
-        "type": "tetral_agent_toolset"
-      }
-    ],
-    "providerRescheduleBudget": 3,
-    "compactionRescheduleBudget": 2
-  },
-  "pendingToolUses": [],
-  "pendingAttachments": [],
-  "pendingAgentMail": []
+  "inputs": [
+    {
+      "runtime_input_id": "agent_mail:delivery_00000000000000000000000000000002",
+      "input_kind": "agent_mail",
+      "status": "queued",
+      "content_bytes": "82",
+      "content_json": "[{\"content\":[{\"text\":\"inspect the target-owned durable envelope\",\"type\":\"text\"}]}]",
+      "accept_order": "1"
+    }
+  ],
+  "runtime_config_json": "{\"configGeneration\":1,\"system\":null,\"agent\":{\"id\":\"agent_sesn_actor_production\",\"version\":1,\"configHash\":\"\",\"config\":{\"name\":\"agent\",\"model\":\"openai/gpt-6.2-astra\",\"tools\":[{\"type\":\"tetral_agent_toolset\"}]}},\"environment\":{\"id\":\"env_sesn_actor_production\",\"currentGeneration\":1,\"config\":{}},\"toolPolicy\":{\"mcpServers\":[],\"mcpToolsets\":[]},\"installedTools\":[{\"type\":\"tetral_agent_toolset\"}]}",
+  "retry_budgets": {
+    "provider_reschedule": "3",
+    "compaction_reschedule": "2"
+  }
 }

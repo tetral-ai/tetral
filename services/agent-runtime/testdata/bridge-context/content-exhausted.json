@@ -1,124 +1,56 @@
 {
-  "messages": [
+  "thread": {
+    "session_thread_id": "thr_0000000000000001",
+    "role": "main",
+    "visibility": "public",
+    "agent_type": "default",
+    "status": "idle",
+    "stop_reason": {
+      "type": "retries_exhausted"
+    }
+  },
+  "latest_ended_request": {
+    "model_request_id": "request",
+    "request_kind": "agent_provider_request",
+    "start_event_id": "evt_0000000000000002",
+    "start_sequence": "3",
+    "state": "completed",
+    "run_id": "evt_0000000000000003",
+    "usage": {
+      "input_uncached_tokens": "0",
+      "total_tokens": "0"
+    },
+    "started_at": "2026-01-01T00:00:01Z",
+    "ended_at": "2026-01-01T00:00:02Z"
+  },
+  "latest_completed_request": {
+    "model_request_id": "request",
+    "request_kind": "agent_provider_request",
+    "start_event_id": "evt_0000000000000002",
+    "start_sequence": "3",
+    "state": "completed",
+    "run_id": "evt_0000000000000003",
+    "usage": {
+      "input_uncached_tokens": "0",
+      "total_tokens": "0"
+    },
+    "started_at": "2026-01-01T00:00:01Z",
+    "ended_at": "2026-01-01T00:00:02Z"
+  },
+  "entries": [
     {
-      "messageSequence": 1,
-      "contextKind": "assistant",
-      "parts": [
-        {
-          "providerMetadata": {
-            "anthropic": {
-              "signature": "fixture-signature-text"
-            }
-          },
-          "text": "reason-before-text",
-          "type": "reasoning"
-        },
-        {
-          "text": "alpha",
-          "type": "text"
-        }
+      "sequence": "1",
+      "kind": "assistant",
+      "model_request_id": "request",
+      "parts_json": [
+        "{\"providerMetadata\":{\"anthropic\":{\"signature\":\"fixture-signature-text\"}},\"text\":\"reason-before-text\",\"type\":\"reasoning\"}",
+        "{\"text\":\"alpha\",\"type\":\"text\"}"
       ]
     }
   ],
-  "currentRequestMessage": null,
-  "turnFacts": {
-    "events": [
-      {
-        "eventId": "evt_0000000000000001",
-        "eventSequence": 1,
-        "type": "session.status_running"
-      },
-      {
-        "eventId": "evt_0000000000000002",
-        "eventSequence": 2,
-        "type": "span.model_request_start",
-        "modelRequestId": "request",
-        "requestStart": {
-          "requestKind": "agent_provider_request",
-          "contextThroughMessageSequence": 0
-        }
-      },
-      {
-        "eventId": "evt_0000000000000003",
-        "eventSequence": 4,
-        "type": "span.model_request_end",
-        "modelRequestId": "request",
-        "requestEnd": {
-          "requestStartEventId": "evt_0000000000000002",
-          "isError": false,
-          "providerContextRetention": {
-            "disposition": "completed",
-            "assistantMessageSequence": 1,
-            "toolUseEventIds": [],
-            "repairEventIds": []
-          }
-        }
-      },
-      {
-        "eventId": "evt_0000000000000004",
-        "eventSequence": 5,
-        "type": "session.error",
-        "failure": {
-          "errorType": "unknown_error",
-          "retryStatus": "exhausted"
-        }
-      },
-      {
-        "eventId": "evt_0000000000000005",
-        "eventSequence": 6,
-        "type": "session.status_idle",
-        "idle": {
-          "stopReason": "retries_exhausted"
-        }
-      }
-    ],
-    "internalRepairs": []
-  },
-  "threadContextPrefix": null,
-  "thread": {
-    "parentThreadId": null,
-    "parentTaskName": null,
-    "role": "main",
-    "visibility": "public",
-    "taskName": null,
-    "agentType": "default",
-    "status": "idle"
-  },
-  "runtimeConfig": {
-    "configGeneration": 1,
-    "system": null,
-    "agent": {
-      "id": "agent_sesn_0000000000000006",
-      "version": 1,
-      "configHash": "",
-      "config": {
-        "name": "agent",
-        "model": "openai/gpt-6.2-astra",
-        "tools": [
-          {
-            "type": "tetral_agent_toolset"
-          }
-        ]
-      }
-    },
-    "environment": {
-      "id": "env_sesn_0000000000000006",
-      "currentGeneration": 1,
-      "config": {}
-    },
-    "toolPolicy": {
-      "mcpServers": [],
-      "mcpToolsets": []
-    },
-    "installedTools": [
-      {
-        "type": "tetral_agent_toolset"
-      }
-    ],
-    "providerRescheduleBudget": 3,
-    "compactionRescheduleBudget": 2
-  },
-  "pendingToolUses": [],
-  "pendingAttachments": [],
-  "pendingAgentMail": []
+  "runtime_config_json": "{\"configGeneration\":1,\"system\":null,\"agent\":{\"id\":\"agent_sesn_0000000000000004\",\"version\":1,\"configHash\":\"\",\"config\":{\"name\":\"agent\",\"model\":\"openai/gpt-6.2-astra\",\"tools\":[{\"type\":\"tetral_agent_toolset\"}]}},\"environment\":{\"id\":\"env_sesn_0000000000000004\",\"currentGeneration\":1,\"config\":{}},\"toolPolicy\":{\"mcpServers\":[],\"mcpToolsets\":[]},\"installedTools\":[{\"type\":\"tetral_agent_toolset\"}]}",
+  "retry_budgets": {
+    "provider_reschedule": "3",
+    "compaction_reschedule": "2"
+  }
 }

@@ -5,7 +5,6 @@ the other side's tests without running the two together.
 
 | Vectors | Written by | Read by |
 |---|---|---|
-| `current-request-selection.json` | by hand: the truth table both sides implement | Bridge `bridge_api_context_current_request_test.go` |
 | `installed-builtin-policy.json` | by hand | Bridge `content_context_test.go` |
 | `bridge-context/*.json` | Bridge's tests: each is the envelope `LoadContext` returned for one stored state | no reader yet |
 
@@ -17,7 +16,9 @@ files yet: the Runtime code that reads one of these inputs, or writes one of
 these outputs, brings its reader or writer back as a test of that code.
 
 A vector a test writes is the producer's real output, with generated
-identifiers renamed in order of first appearance. The producer's test
+identifiers renamed in order of first appearance. A `LoadContext` envelope
+leaves out its binding token and its continuation, which are signed for one
+binding, and its times are numbered in order of first appearance. The producer's test
 compares its output with the file and fails on any difference. It rewrites
 the file only when `TETRAL_UPDATE_VECTORS=1` is set, which CI never does; run
 the readers after a rewrite. A reader fails on a vector it has no expectation

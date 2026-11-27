@@ -101,7 +101,7 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 						response, err := writer.CommitInputs(ctx, &bridgev1.CommitInputsRequest{Scope: scope, RuntimeInputId: "input-race"})
 						return mutationOutcome{response.GetStale() != nil, err}
 					case "request checkpoint":
-						response, err := writer.WriteRequestEnd(ctx, &bridgev1.WriteRequestEndRequest{Scope: scope, RuntimeWriteId: "end-race", ModelRequestId: modelRequest, FinishReason: "tool-calls", UsageJson: `{}`, ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed", AssistantMessageSequence: &sequence, ToolUseEventIds: []string{tool}}})
+						response, err := writer.WriteRequestEnd(ctx, &bridgev1.WriteRequestEndRequest{Scope: scope, RuntimeWriteId: "end-race", ModelRequestId: modelRequest, FinishReason: "tool-calls"})
 						return mutationOutcome{response.GetStale() != nil, err}
 					case "tool settlement":
 						response, err := writer.SettleToolResult(ctx, sessionfixture.BridgeToolSettlementRequestForTest(scope, sessionfixture.BridgeCompletedToolSettlementForTest(tool, "original")))
@@ -394,13 +394,13 @@ func assertServingMutationEffects(t *testing.T, admin *sql.DB, scope *bridgev1.R
 		query = `SELECT EXISTS(SELECT 1 FROM session_events e JOIN session_messages m ON m.session_id=e.session_id AND m.model_request_id=e.model_request_id WHERE e.session_id=$1 AND e.runtime_write_id='write-race' AND e.type='agent.message' AND e.payload_json::jsonb #>> '{content,0,text}'='original' AND m.kind='assistant' AND (` + sessionfixture.MessageContentSQL + `)::jsonb @> '{"parts":[{"type":"text","text":"original"}]}')`
 		args = []any{scope.SessionId}
 	case "tool declaration":
-		query = `SELECT EXISTS(SELECT 1 FROM session_events e JOIN session_messages m ON m.session_id=e.session_id AND m.model_request_id=e.model_request_id WHERE e.session_id=$1 AND e.runtime_write_id='write-race' AND e.type='agent.tool_use' AND e.projection_json::jsonb->>'model_tool_call_id'='call-race' AND e.projection_json::jsonb->>'tool_name'='Read' AND ` + sessionfixture.MessageContentSQL + ` LIKE '%call-race%' AND ` + sessionfixture.MessageContentSQL + ` LIKE '%/workspace/once%')`
+		query = `SELECT EXISTS(SELECT 1 FROM session_events e JOIN session_messages m ON m.session_id=e.session_id AND m.model_request_id=e.model_request_id WHERE e.session_id=$1 AND e.runtime_write_id='write-race' AND e.type='agent.tool_use' AND EXISTS(SELECT 1 FROM session_tool_calls c WHERE c.session_id=e.session_id AND c.tool_use_event_id=e.event_id AND c.model_tool_call_id='call-race' AND c.tool_name='Read') AND ` + sessionfixture.MessageContentSQL + ` LIKE '%call-race%' AND ` + sessionfixture.MessageContentSQL + ` LIKE '%/workspace/once%')`
 		args = []any{scope.SessionId}
 	case "input commit":
-		query = `SELECT EXISTS(SELECT 1 FROM session_runtime_inbox i JOIN session_messages m ON m.session_id=i.session_id AND m.source_event_id='event-race-input' WHERE i.session_id=$1 AND i.runtime_input_id='input-race' AND i.status='committed' AND i.committed_at IS NOT NULL AND m.kind='user' AND m.data_json::jsonb @> '{"parts":[{"type":"text","text":"input"}]}')`
+		query = `SELECT EXISTS(SELECT 1 FROM session_runtime_inbox i JOIN session_messages m ON m.session_id=i.session_id AND m.input_key='input-race:0' WHERE i.session_id=$1 AND i.runtime_input_id='input-race' AND i.status='committed' AND i.committed_at IS NOT NULL AND m.kind='user' AND (` + sessionfixture.MessageContentSQL + `)::jsonb @> '{"parts":[{"type":"text","text":"input"}]}')`
 		args = []any{scope.SessionId}
 	case "request checkpoint":
-		query = `SELECT EXISTS(SELECT 1 FROM session_events e JOIN session_messages m ON m.session_id=e.session_id AND m.model_request_id=e.model_request_id WHERE e.session_id=$1 AND e.runtime_write_id='end-race' AND e.type='span.model_request_end' AND e.payload_json::jsonb #>> '{provider_context_retention,disposition}'='completed' AND e.payload_json::jsonb #>> '{provider_context_retention,assistant_message_sequence}'=$2 AND e.payload_json::jsonb #> '{provider_context_retention,tool_use_event_ids}'=jsonb_build_array($3::text) AND m.sequence=$2::bigint AND m.model_request_id=$4)`
+		query = `SELECT EXISTS(SELECT 1 FROM session_events e JOIN session_messages m ON m.session_id=e.session_id AND m.model_request_id=e.model_request_id WHERE e.session_id=$1 AND e.runtime_write_id='end-race' AND e.type='span.model_request_end' AND EXISTS(SELECT 1 FROM session_model_requests r WHERE r.session_id=e.session_id AND r.model_request_id=$4 AND r.state='completed' AND r.ended_at IS NOT NULL) AND EXISTS(SELECT 1 FROM session_tool_calls c WHERE c.session_id=e.session_id AND c.model_request_id=$4 AND c.tool_use_event_id=$3) AND m.sequence=$2::bigint AND m.model_request_id=$4)`
 		args = []any{scope.SessionId, fmt.Sprint(sequence), tool, modelRequest}
 	case "tool settlement":
 		query = `SELECT EXISTS(SELECT 1 FROM session_events e JOIN session_messages m ON m.session_id=e.session_id AND m.model_request_id=e.model_request_id WHERE e.session_id=$1 AND e.type='agent.tool_result' AND e.payload_json::jsonb->>'tool_use_id'=$2 AND ` + sessionfixture.MessageContentSQL + ` LIKE '%tool_result%' AND ` + sessionfixture.MessageContentSQL + ` LIKE '%original%')`
@@ -636,17 +636,6 @@ func TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce(t *testing.
 		}
 		return outcome(response.GetCommitted() != nil, response)
 	})
-	verified("internal Tool repair", once, func() error {
-		response, err := store.CommitInternalToolRepair(ctx, &bridgev1.CommitInternalToolRepairRequest{
-			Scope: scope, ModelRequestId: request, ModelToolCallId: "call_single_lock_repair", ToolName: "unknown_tool",
-			RepairKey: internalToolRepairKey(request, "call_single_lock_repair", "unknown_tool"), CanonicalInputJson: `{"q":"x"}`,
-			Error: &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"invalid tool","retryable":false}`},
-		})
-		if err != nil {
-			return err
-		}
-		return outcome(response.GetCommitted() != nil, response)
-	})
 	verified("approval reviewer trunk", once, func() error {
 		response, err := store.EnsureApprovalReviewerTrunk(ctx, &bridgev1.EnsureApprovalReviewerTrunkRequest{Scope: scope, EnsureOperationId: "ensure_single_lock_reviewer"})
 		if err != nil {
@@ -676,7 +665,7 @@ func TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce(t *testing.
 	idleScope := sessionfixture.BridgeAPIScope(idleSessionID, idleThreadID, idleBindingID, 1, idlePodUID)
 	seedBridgeAPIOpenDurableTurn(t, admin, idleScope, idleTurn)
 	verified("FinishIdle", []scopeLocks{{1, 1}}, func() error {
-		response, err := store.FinishIdle(context.Background(), &bridgev1.FinishIdleRequest{Scope: idleScope, DurableTurnId: idleTurn, StopReasonJson: `{"type":"end_turn"}`})
+		response, err := store.FinishIdle(context.Background(), &bridgev1.FinishIdleRequest{Scope: idleScope, RunId: idleTurn, StopReason: &bridgev1.IdleStopReason{Type: "end_turn"}})
 		if err != nil {
 			return err
 		}

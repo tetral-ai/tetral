@@ -96,8 +96,7 @@ func (f contentDeclarationFixture) snapshot(t *testing.T) string {
 func (f contentDeclarationFixture) end(t *testing.T, messageSequence *int64) {
 	t.Helper()
 	_, err := f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{
-		Scope: f.scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "stop", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed", AssistantMessageSequence: messageSequence},
+		Scope: f.scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "stop",
 	})
 	if err != nil {
 		t.Fatalf("commit request End: %v", err)
@@ -111,7 +110,7 @@ func TestPostgreSQLRequestEndWithoutItsStartIsALineageRejection(t *testing.T) {
 	var output bytes.Buffer
 	f.store.Logger = workloadtest.Logger(t, &output, ServiceNameBridgeAPI, "")
 	_, err := f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{
-		Scope: f.scope, RuntimeWriteId: "end-without-start", ModelRequestId: "never-started", FinishReason: "stop", UsageJson: `{}`,
+		Scope: f.scope, RuntimeWriteId: "end-without-start", ModelRequestId: "never-started", FinishReason: "stop",
 	})
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("request end error = %v; want FailedPrecondition", err)

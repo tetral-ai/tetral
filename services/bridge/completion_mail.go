@@ -64,13 +64,10 @@ func appendSubagentMailEnvelopeTx(
 		return runtimecontrol.StoredAgentMailEnvelope{}, err
 	}
 	eventPayloadJSON, err := runtimecontrol.MarshalJSON(map[string]any{
-		"type":                     "agent.thread_message_sent",
-		"delivery_id":              deliveryID,
-		"source_thread_id":         scope.GetSessionThreadId(),
-		"target_thread_id":         targetThreadID,
-		"target_task_name":         targetTaskName,
-		"source_tool_use_event_id": sourceToolUseEventID,
-		"message":                  json.RawMessage(messageJSON),
+		"type":             "agent.thread_message_sent",
+		"target_thread_id": targetThreadID,
+		"target_task_name": targetTaskName,
+		"message":          json.RawMessage(messageJSON),
 	})
 	if err != nil {
 		return runtimecontrol.StoredAgentMailEnvelope{}, err
@@ -83,22 +80,21 @@ func appendSubagentMailEnvelopeTx(
 	if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), SessionThreadID: scope.GetSessionThreadId(),
 		EventID: eventID, Sequence: sequence, Type: "agent.thread_message_sent",
-		PayloadJSON: eventPayloadJSON, ProjectionJSON: eventPayloadJSON, Visibility: "public", SessionVisible: true,
-		AgentMail: sessioneventwrite.AgentMail{
-			DeliveryID: deliveryID, SourceThreadID: scope.GetSessionThreadId(),
-			TargetThreadID: targetThreadID, SourceToolUseEventID: sourceToolUseEventID,
-		},
+		PayloadJSON: eventPayloadJSON, Visibility: "public", SessionVisible: true,
 		RuntimeWriteID: deliveryID, CreatedAt: now, ProcessedAt: &now,
 	}); err != nil {
 		return runtimecontrol.StoredAgentMailEnvelope{}, err
 	}
-	if err := runtimecontrol.BirthCompletionMailCustodyTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), targetThreadID, deliveryID, now); err != nil {
+	if err := runtimecontrol.BirthAgentMailCustodyTx(ctx, tx, runtimecontrol.AgentMailCustody{
+		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(),
+		SourceThreadID: scope.GetSessionThreadId(), TargetThreadID: targetThreadID,
+		DeliveryID: deliveryID, Cause: runtimecontrol.AgentMailCauseSendMessage, MessageJSON: messageJSON, Now: now,
+	}); err != nil {
 		return runtimecontrol.StoredAgentMailEnvelope{}, err
 	}
 	return runtimecontrol.StoredAgentMailEnvelope{
-		SentEventID: eventID, SentSequence: sequence, SentThreadID: scope.GetSessionThreadId(),
 		DeliveryID: deliveryID, SourceThreadID: scope.GetSessionThreadId(), TargetThreadID: targetThreadID,
-		SourceToolUseEventID: sourceToolUseEventID, Content: content, PublicMessageJSON: json.RawMessage(messageJSON),
+		Cause: runtimecontrol.AgentMailCauseSendMessage, Content: content, PublicMessageJSON: json.RawMessage(messageJSON),
 	}, nil
 }
 
@@ -136,13 +132,10 @@ func appendDeclaredSubagentInitialEnvelopeTx(
 		return runtimecontrol.StoredAgentMailEnvelope{}, err
 	}
 	eventPayloadJSON, err := runtimecontrol.MarshalJSON(map[string]any{
-		"type":                     "agent.thread_message_sent",
-		"delivery_id":              deliveryID,
-		"source_thread_id":         scope.GetSessionThreadId(),
-		"target_thread_id":         targetThreadID,
-		"target_task_name":         targetTaskName,
-		"source_tool_use_event_id": sourceToolUseEventID,
-		"message":                  json.RawMessage(messageJSON),
+		"type":             "agent.thread_message_sent",
+		"target_thread_id": targetThreadID,
+		"target_task_name": targetTaskName,
+		"message":          json.RawMessage(messageJSON),
 	})
 	if err != nil {
 		return runtimecontrol.StoredAgentMailEnvelope{}, err
@@ -155,22 +148,21 @@ func appendDeclaredSubagentInitialEnvelopeTx(
 	if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), SessionThreadID: scope.GetSessionThreadId(),
 		EventID: eventID, Sequence: sequence, Type: "agent.thread_message_sent",
-		PayloadJSON: eventPayloadJSON, ProjectionJSON: eventPayloadJSON, Visibility: "public", SessionVisible: true,
-		AgentMail: sessioneventwrite.AgentMail{
-			DeliveryID: deliveryID, SourceThreadID: scope.GetSessionThreadId(),
-			TargetThreadID: targetThreadID, SourceToolUseEventID: sourceToolUseEventID,
-		},
+		PayloadJSON: eventPayloadJSON, Visibility: "public", SessionVisible: true,
 		RuntimeWriteID: deliveryID, CreatedAt: now, ProcessedAt: &now,
 	}); err != nil {
 		return runtimecontrol.StoredAgentMailEnvelope{}, err
 	}
-	if err := runtimecontrol.BirthCompletionMailCustodyTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), targetThreadID, deliveryID, now); err != nil {
+	if err := runtimecontrol.BirthAgentMailCustodyTx(ctx, tx, runtimecontrol.AgentMailCustody{
+		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(),
+		SourceThreadID: scope.GetSessionThreadId(), TargetThreadID: targetThreadID,
+		DeliveryID: deliveryID, Cause: runtimecontrol.AgentMailCauseSpawnAgent, MessageJSON: messageJSON, Now: now,
+	}); err != nil {
 		return runtimecontrol.StoredAgentMailEnvelope{}, err
 	}
 	return runtimecontrol.StoredAgentMailEnvelope{
-		SentEventID: eventID, SentSequence: sequence, SentThreadID: scope.GetSessionThreadId(),
 		DeliveryID: deliveryID, SourceThreadID: scope.GetSessionThreadId(), TargetThreadID: targetThreadID,
-		SourceToolUseEventID: sourceToolUseEventID, Content: content, PublicMessageJSON: json.RawMessage(messageJSON),
+		Cause: runtimecontrol.AgentMailCauseSpawnAgent, Content: content, PublicMessageJSON: json.RawMessage(messageJSON),
 	}, nil
 }
 
@@ -196,12 +188,10 @@ func appendDeclaredSubagentReceivedEventTx(
 		return "", err
 	}
 	eventPayloadJSON, err := runtimecontrol.MarshalJSON(map[string]any{
-		"type":                     "agent.thread_message_received",
-		"delivery_id":              envelope.DeliveryID,
-		"source_thread_id":         envelope.SourceThreadID,
-		"source_task_name":         runtimecontrol.NullableJSONString(sourceTaskName),
-		"source_tool_use_event_id": envelope.SourceToolUseEventID,
-		"message":                  envelope.PublicMessageJSON,
+		"type":             "agent.thread_message_received",
+		"source_thread_id": envelope.SourceThreadID,
+		"source_task_name": runtimecontrol.NullableJSONString(sourceTaskName),
+		"message":          envelope.PublicMessageJSON,
 	})
 	if err != nil {
 		return "", err
@@ -215,11 +205,7 @@ func appendDeclaredSubagentReceivedEventTx(
 	if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 		WorkspaceID: targetScope.GetWorkspaceId(), SessionID: targetScope.GetSessionId(), SessionThreadID: targetScope.GetSessionThreadId(),
 		EventID: eventID, Sequence: sequence, Type: "agent.thread_message_received",
-		PayloadJSON: eventPayloadJSON, ProjectionJSON: eventPayloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
-		AgentMail: sessioneventwrite.AgentMail{
-			DeliveryID: envelope.DeliveryID, SourceThreadID: envelope.SourceThreadID,
-			TargetThreadID: targetScope.GetSessionThreadId(), SourceToolUseEventID: envelope.SourceToolUseEventID,
-		},
+		PayloadJSON: eventPayloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
 		CreatedAt: now,
 	}); err != nil {
 		return "", err

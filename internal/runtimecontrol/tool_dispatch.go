@@ -40,13 +40,11 @@ const (
 
 // Causes of a turn-end cancel and the unknown-outcome text of each.
 const (
-	CancelTurnEnd     = "turn_end"
-	CancelInterrupt   = "interrupt"
-	CancelTermination = "termination"
+	CancelTurnEnd   = "turn_end"
+	CancelInterrupt = "interrupt"
 
-	MessageOutcomeUnknownTurnEnd     = "Tool execution outcome is unknown because the turn ended."
-	MessageOutcomeUnknownInterrupt   = "Tool execution outcome is unknown because the Thread was interrupted."
-	MessageOutcomeUnknownTermination = "Tool execution outcome is unknown because the runtime terminated."
+	MessageOutcomeUnknownTurnEnd   = "Tool execution outcome is unknown because the turn ended."
+	MessageOutcomeUnknownInterrupt = "Tool execution outcome is unknown because the Thread was interrupted."
 )
 
 // Admission outcomes besides an error.
@@ -757,8 +755,6 @@ func CancelToolCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, ca
 	switch cause {
 	case CancelInterrupt:
 		unknown = MessageOutcomeUnknownInterrupt
-	case CancelTermination:
-		unknown = MessageOutcomeUnknownTermination
 	}
 	call, found, err := readMachineCallTx(ctx, tx, key, false)
 	if err != nil || !found || call.ExecutionState != "pending" {

@@ -753,6 +753,7 @@ type PostgreSQLRuntimeDeliveryStore struct {
 	TargetResolver      RuntimeTargetResolver
 	AttachmentBlobStore blob.BlobStore
 	Clock               func() time.Time
+	RetryBudgets        runtimeRetryBudgets
 }
 
 func NewPostgreSQLRuntimeDeliveryStore(client *dbconnect.Client, runtimeGRPCPort int, resolver RuntimeTargetResolver) *PostgreSQLRuntimeDeliveryStore {
@@ -761,6 +762,7 @@ func NewPostgreSQLRuntimeDeliveryStore(client *dbconnect.Client, runtimeGRPCPort
 		RuntimeGRPCPort: runtimeGRPCPort,
 		TargetResolver:  resolver,
 		Clock:           func() time.Time { return storage.Now() },
+		RetryBudgets:    runtimeRetryBudgets{ProviderReschedule: defaultProviderRescheduleBudget, CompactionReschedule: defaultCompactionRescheduleBudget},
 	}
 }
 
@@ -774,6 +776,7 @@ func NewJobRunnerRuntimeDeliveryStore(
 	store := NewPostgreSQLRuntimeDeliveryStore(client, cfg.AgentRuntimeGRPCPort, KubernetesRuntimeTargetResolver{Snapshot: bindingSnapshot, PlacementPolicy: cfg.PlacementPolicy, ProcessPolicy: cfg.ProcessPolicy, PlacementMetrics: metrics})
 	store.Logger = logger
 	store.PlacementMetrics = metrics
+	store.RetryBudgets = runtimeRetryBudgets{ProviderReschedule: cfg.ProviderRescheduleBudget, CompactionReschedule: cfg.CompactionRescheduleBudget}
 	return store
 }
 
@@ -1192,24 +1195,105 @@ func interruptDeliveryAuthorityTx(ctx context.Context, tx *dbconnect.Tx, job Run
 }
 
 func settleUnboundIdleInterruptTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (bool, error) {
-	var idleUnbound bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM session_runtime_status srs JOIN session_threads thread
-		ON thread.workspace_id=srs.workspace_id AND thread.session_id=srs.session_id
-		WHERE srs.workspace_id=$1 AND srs.session_id=$2 AND srs.status='idle'
-		AND thread.id=$3 AND thread.status='idle'
-		AND NOT EXISTS (SELECT 1 FROM session_runtime_bindings binding WHERE binding.workspace_id=$1 AND binding.session_id=$2))`,
-		job.WorkspaceID, job.SessionID, job.SessionThreadID).Scan(&idleUnbound); err != nil || !idleUnbound {
+	var unbound bool
+	if err := tx.QueryRow(ctx,
+		`SELECT NOT EXISTS (SELECT 1 FROM session_runtime_bindings binding WHERE binding.workspace_id = $1 AND binding.session_id = $2)`,
+		job.WorkspaceID, job.SessionID).Scan(&unbound); err != nil || !unbound {
 		return false, err
 	}
-	if err := markRuntimeInputEventsProcessedByIDTx(ctx, tx, job.WorkspaceID, job.SessionID, job.EventIDs, now); err != nil {
+	scope := runtimecontrol.SessionScope(job.WorkspaceID, job.SessionID, job.SessionThreadID)
+	thread, err := runtimecontrol.LockThreadRowTx(ctx, tx, scope)
+	if err != nil || thread.HasOpenRun() {
 		return false, err
 	}
-	return queue.CancelLeasedRuntimeInputCustodyTx(ctx, tx, queue.CancelLeasedRuntimeInputRequest{
-		Lease: queue.ExactLeaseRequest{WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken,
-			Kind: job.Kind, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey},
-		SessionID: job.SessionID, RuntimeInputID: job.RuntimeInputID, InputKind: job.InputKind, Now: now,
+	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
+	if err != nil || !found {
+		return false, err
+	}
+	commitCtx := runtimecontrol.WithInterruptCloseout(ctx, job.WorkspaceID, job.SessionID, job.SessionThreadID, job.RuntimeInputID)
+	if _, err := runtimecontrol.CommitInterruptTx(commitCtx, tx, scope, mailbox, func(waiting bool) error {
+		return closeOutThreadCallsTx(commitCtx, tx, scope, nil, runtimecontrol.CancelInterrupt, waiting, job.RuntimeInputID, now)
+	}, now); err != nil {
+		return false, err
+	}
+	if err := runtimecontrol.EnsureIdleCleanupScheduledTx(ctx, tx, job.WorkspaceID, job.SessionID, now); err != nil {
+		return false, err
+	}
+	return queue.AckTx(ctx, tx, queue.AckRequest{
+		WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken, Now: now,
 	})
+}
+
+func closeOutThreadCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventIDs []string, cause string, waiting bool, runtimeWriteID string, now time.Time) error {
+	calls, err := runtimecontrol.UnfinishedCallsTx(ctx, tx, scope, toolUseEventIDs)
+	if err != nil || len(calls) == 0 {
+		return err
+	}
+	threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, scope)
+	if err != nil {
+		return err
+	}
+	for _, call := range calls {
+		if _, err := runtimecontrol.CloseOutCallTx(ctx, tx, scope, threadScope, call, cause, waiting, runtimeWriteID, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func endExhaustedAnswerTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, mailbox runtimecontrol.MailboxRow, now time.Time) error {
+	scope := runtimecontrol.SessionScope(job.WorkspaceID, job.SessionID, job.SessionThreadID)
+	items, err := runtimecontrol.InputContentItems(runtimecontrol.DefaultString(mailbox.ContentJSON.String, "[]"))
+	if err != nil {
+		return err
+	}
+	answered := make([]string, 0, len(items))
+	for _, item := range items {
+		var answer struct {
+			ToolUseID string `json:"tool_use_id"`
+		}
+		if err := json.Unmarshal(item, &answer); err != nil || answer.ToolUseID == "" {
+			return runtimecontrol.PreparationError{Kind: "runtime_inbox_invariant", Message: "answer content names no call", Retryable: false}
+		}
+		answered = append(answered, answer.ToolUseID)
+	}
+	if err := closeOutThreadCallsTx(ctx, tx, scope, answered, runtimecontrol.CancelTurnEnd, true, job.RuntimeInputID, now); err != nil {
+		return err
+	}
+	thread, err := runtimecontrol.LockThreadRowTx(ctx, tx, scope)
+	if err != nil || thread.HasOpenRun() || thread.Status == "terminated" || thread.Status == "failed" {
+		return err
+	}
+	waiting, err := runtimecontrol.UnfinishedCallsTx(ctx, tx, scope, thread.StopReasonEventIDs)
+	if err != nil {
+		return err
+	}
+	if len(waiting) != 0 {
+		stillWaiting := make(map[string]bool, len(waiting))
+		for _, call := range waiting {
+			stillWaiting[call.ToolUseEventID] = true
+		}
+		eventIDs := make([]string, 0, len(waiting))
+		for _, eventID := range thread.StopReasonEventIDs {
+			if stillWaiting[eventID] {
+				eventIDs = append(eventIDs, eventID)
+			}
+		}
+		_, err := runtimecontrol.WriteThreadIdleTx(ctx, tx, runtimecontrol.ThreadIdle{
+			Scope: scope, Thread: thread, StopReason: runtimecontrol.StopReasonRequiresAction, EventIDs: eventIDs,
+			RuntimeWriteID: job.RuntimeInputID, Now: now,
+		})
+		return err
+	}
+	if thread.HasTurnError() {
+		_, err := runtimecontrol.WriteTurnClosingTx(ctx, tx, scope, job.RuntimeInputID, now)
+		return err
+	}
+	_, err = runtimecontrol.WriteThreadIdleTx(ctx, tx, runtimecontrol.ThreadIdle{
+		Scope: scope, Thread: thread, StopReason: runtimecontrol.StopReasonRetriesExhausted,
+		RuntimeWriteID: job.RuntimeInputID, Now: now,
+	})
+	return err
 }
 
 func (s *PostgreSQLRuntimeDeliveryStore) MarkRuntimeInputAccepted(ctx context.Context, job RuntimeJob, attempt RuntimeAttemptedBinding) (bool, error) {
@@ -1536,6 +1620,14 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Con
 			finalized = replayed
 			return nil
 		}
+		mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
+		if err != nil {
+			return err
+		}
+		finalized = runtimeDeliveryExhaustedResult()
+		if !found || mailbox.RunID.Valid {
+			return nil
+		}
 		if err := markRuntimeInputEventsProcessedByIDTx(ctx, tx, job.WorkspaceID, job.SessionID, job.EventIDs, now); err != nil {
 			return err
 		}
@@ -1558,7 +1650,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Con
 		if err != nil {
 			return err
 		}
-		finalized = runtimeDeliveryExhaustedResult()
+		if mailbox.InputKind == "tool_confirmation" {
+			if err := endExhaustedAnswerTx(ctx, tx, job, mailbox, now); err != nil {
+				return err
+			}
+		}
 		return runtimecontrol.EnsureIdleCleanupScheduledTx(ctx, tx, job.WorkspaceID, job.SessionID, now)
 	})
 	if err != nil {
@@ -1797,7 +1893,7 @@ func finalizeInterruptDeliveryTerminalTx(
 	if err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
-	turnID, err := runtimecontrol.LoadOpenDurableTurnIDTx(ctx, tx, scope)
+	turnID, err := runtimecontrol.OpenRunIDTx(ctx, tx, scope)
 	if err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
@@ -1872,7 +1968,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) ReplayRuntimeDeliveryFinalization(ctx c
 					PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey,
 				},
 				SessionID: job.SessionID, SessionThreadID: job.SessionThreadID,
-				InterruptFenceSequence: job.SequenceTo,
+				InterruptRuntimeInputID: job.RuntimeInputID, Now: storage.Now(),
 			})
 			if err != nil {
 				return err
@@ -2200,43 +2296,20 @@ func committedInterruptCloseoutNeedsRuntimeTx(ctx context.Context, tx *dbconnect
 	if job.InputKind != "interrupt_control" {
 		return false, nil
 	}
-	var committed bool
-	if err := tx.QueryRow(ctx,
+	var needsRuntime bool
+	err := tx.QueryRow(ctx,
 		`SELECT EXISTS (
 		   SELECT 1
 		     FROM session_runtime_inbox inbox
-		     JOIN session_bridge_operations receipt
-		       ON receipt.workspace_id = inbox.workspace_id
-		      AND receipt.session_id = inbox.session_id
-		      AND receipt.session_thread_id = inbox.session_thread_id
-		      AND receipt.operation = $5
-		      AND receipt.source_kind = 'interrupt_control'
-		      AND receipt.idempotency_key = inbox.runtime_input_id
-		      AND receipt.receipt_json <> ''
-		    WHERE inbox.workspace_id = $1
-		      AND inbox.session_id = $2
-		      AND inbox.session_thread_id = $3
-		      AND inbox.runtime_input_id = $4
-		      AND inbox.input_kind = 'interrupt_control'
-		      AND inbox.status = 'committed'
-		 )`,
-		job.WorkspaceID,
-		job.SessionID,
-		job.SessionThreadID,
-		job.RuntimeInputID,
-		runtimecontrol.OperationCommitInputs,
-	).Scan(&committed); err != nil {
-		return false, err
-	}
-	if !committed {
-		return false, nil
-	}
-	openTurn, err := runtimecontrol.LoadOpenDurableTurnIDTx(ctx, tx, &bridgev1.RuntimeScope{
-		WorkspaceId:     job.WorkspaceID,
-		SessionId:       job.SessionID,
-		SessionThreadId: job.SessionThreadID,
-	})
-	return openTurn != nil, err
+		     JOIN session_threads thread
+		       ON thread.workspace_id = inbox.workspace_id AND thread.session_id = inbox.session_id
+		      AND thread.id = inbox.session_thread_id
+		    WHERE inbox.workspace_id = $1 AND inbox.session_id = $2 AND inbox.session_thread_id = $3
+		      AND inbox.runtime_input_id = $4 AND inbox.input_kind = 'interrupt_control' AND inbox.status = 'committed'
+		      AND thread.run_id IS NOT NULL AND thread.run_interrupted)`,
+		job.WorkspaceID, job.SessionID, job.SessionThreadID, job.RuntimeInputID,
+	).Scan(&needsRuntime)
+	return needsRuntime, err
 }
 
 func replayAgentMailDeliveryFinalizationTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (RuntimeDeliveryResult, bool, error) {
@@ -2391,24 +2464,16 @@ func settleAgentMailDeliveryExhaustionTx(
 	if deliveryID == "" || deliveryID == job.RuntimeInputID {
 		return runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "agent mail runtime input id is invalid", Retryable: false}
 	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE session_events
-		    SET processed_at = COALESCE(processed_at, $5),
-		        updated_at = $5
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		    AND type = 'agent.thread_message_received'
-		    AND agent_mail_delivery_id = $4`,
-		job.WorkspaceID,
-		job.SessionID,
-		job.SessionThreadID,
-		deliveryID,
-		now,
-	); err != nil {
+	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
+	if err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx,
+	if found {
+		if err := runtimecontrol.MarkEventsProcessedTx(ctx, tx, job.WorkspaceID, job.SessionID, mailbox.EventIDs, now); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx,
 		`UPDATE session_runtime_inbox
 		    SET status = 'dead_lettered',
 		        updated_at = $4
@@ -2582,7 +2647,7 @@ func insertRuntimeDeliveryExhaustionEventWithThreadScopeTx(ctx context.Context, 
 	if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 		WorkspaceID: job.WorkspaceID, SessionID: job.SessionID, SessionThreadID: job.SessionThreadID,
 		EventID: eventID, Sequence: sequence, Type: "session.error",
-		PayloadJSON: payloadJSON, ProjectionJSON: payloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
+		PayloadJSON: payloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
 		CreatedAt: now, ProcessedAt: &now,
 	}); err != nil {
 		return err
@@ -2992,30 +3057,23 @@ func runtimeSessionConfigCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx,
 }
 
 func acceptedMessageCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, error) {
-	if len(job.EventIDs) == 0 || job.SessionThreadID == "" {
+	if job.RuntimeInputID == "" || job.SessionThreadID == "" {
 		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "message runtime input is incomplete", Retryable: false}
 	}
-	messages := make([]json.RawMessage, 0, len(job.EventIDs))
-	for _, eventID := range job.EventIDs {
-		var eventType string
-		var payloadJSON string
-		if err := tx.QueryRow(ctx,
-			`SELECT type, payload_json
-			   FROM session_events
-			  WHERE workspace_id = $1
-			    AND session_id = $2
-			    AND session_thread_id = $3
-			    AND event_id = $4`,
-			job.WorkspaceID, job.SessionID, job.SessionThreadID, eventID,
-		).Scan(&eventType, &payloadJSON); dbconnect.IsNoRows(err) {
-			return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "message runtime input event is missing", Retryable: false}
-		} else if err != nil {
-			return "", err
-		}
-		if eventType != "user.message" {
-			return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "message runtime input event type is invalid", Retryable: false}
-		}
-		messageJSON, err := runtimecontrol.UserMessageContextDraftJSON(payloadJSON)
+	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
+	if err != nil {
+		return "", err
+	}
+	if !found || mailbox.InputKind != "messages" || mailbox.SessionThreadID != job.SessionThreadID || !mailbox.ContentJSON.Valid {
+		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "message runtime input row is missing", Retryable: false}
+	}
+	items, err := runtimecontrol.InputContentItems(mailbox.ContentJSON.String)
+	if err != nil {
+		return "", err
+	}
+	messages := make([]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		messageJSON, err := runtimecontrol.UserMessageDraftJSON(item)
 		if err != nil {
 			return "", err
 		}
@@ -3025,39 +3083,44 @@ func acceptedMessageCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job 
 }
 
 func interruptControlCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, error) {
-	eventID, eventType, _, sequence, err := loadSingleRuntimeInputEventTx(ctx, tx, job)
+	mailbox, sequence, err := singleSourceMailboxRowTx(ctx, tx, job)
 	if err != nil {
 		return "", err
 	}
-	if eventType != "user.interrupt" && eventType != runtimecontrol.ChildInterruptRequestedEventType {
-		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "interrupt control event type is invalid", Retryable: false}
+	if mailbox.InputKind != "interrupt_control" {
+		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "interrupt control input kind is invalid", Retryable: false}
+	}
+	origin := "user"
+	if !mailbox.ContentJSON.Valid {
+		origin = "agent"
 	}
 	return runtimecontrol.MarshalJSON(map[string]any{
-		"source_event_id":          eventID,
+		"source_event_id":          mailbox.EventIDs[0],
 		"interrupt_fence_sequence": sequence,
-		"origin":                   map[bool]string{true: "agent", false: "user"}[eventType == runtimecontrol.ChildInterruptRequestedEventType],
+		"origin":                   origin,
 		"reason":                   nil,
 	})
 }
 
 func toolConfirmationCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, error) {
-	eventID, eventType, payloadJSON, _, err := loadSingleRuntimeInputEventTx(ctx, tx, job)
+	mailbox, _, err := singleSourceMailboxRowTx(ctx, tx, job)
 	if err != nil {
 		return "", err
 	}
-	if eventType != "user.tool_confirmation" {
-		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "tool confirmation event type is invalid", Retryable: false}
+	items, err := runtimecontrol.InputContentItems(runtimecontrol.DefaultString(mailbox.ContentJSON.String, "[]"))
+	if err != nil || mailbox.InputKind != "tool_confirmation" || len(items) != 1 {
+		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "tool confirmation input is invalid", Retryable: false}
 	}
 	var payload struct {
 		ToolUseID   string  `json:"tool_use_id"`
 		Result      string  `json:"result"`
 		DenyMessage *string `json:"deny_message"`
 	}
-	if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil || payload.ToolUseID == "" || (payload.Result != "allow" && payload.Result != "deny") {
-		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "tool confirmation event payload is invalid", Retryable: false}
+	if err := json.Unmarshal(items[0], &payload); err != nil || payload.ToolUseID == "" || (payload.Result != "allow" && payload.Result != "deny") {
+		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "tool confirmation content is invalid", Retryable: false}
 	}
 	command := map[string]any{
-		"source_event_id":   eventID,
+		"source_event_id":   mailbox.EventIDs[0],
 		"tool_use_event_id": payload.ToolUseID,
 		"decision":          payload.Result,
 	}
@@ -3067,33 +3130,23 @@ func toolConfirmationCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job
 	return runtimecontrol.MarshalJSON(command)
 }
 
-func loadSingleRuntimeInputEventTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, string, string, int64, error) {
-	if len(job.EventIDs) != 1 {
-		return "", "", "", 0, runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "control runtime input must reference exactly one event", Retryable: false}
-	}
-	eventID := job.EventIDs[0]
-	var eventType string
-	var payloadJSON string
-	var sequence int64
-	err := tx.QueryRow(ctx,
-		`SELECT type, payload_json, sequence
-		   FROM session_events
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		    AND event_id = $4`,
-		job.WorkspaceID,
-		job.SessionID,
-		job.SessionThreadID,
-		eventID,
-	).Scan(&eventType, &payloadJSON, &sequence)
-	if dbconnect.IsNoRows(err) {
-		return "", "", "", 0, runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "control runtime input event is missing", Retryable: false}
-	}
+func singleSourceMailboxRowTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (runtimecontrol.MailboxRow, int64, error) {
+	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
 	if err != nil {
-		return "", "", "", 0, err
+		return runtimecontrol.MailboxRow{}, 0, err
 	}
-	return eventID, eventType, payloadJSON, sequence, nil
+	if !found || mailbox.SessionThreadID != job.SessionThreadID || len(mailbox.EventIDs) != 1 {
+		return runtimecontrol.MailboxRow{}, 0, runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "control runtime input must reference exactly one source", Retryable: false}
+	}
+	var sequence int64
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(sequence_from, 0) FROM session_runtime_inbox
+		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3`,
+		job.WorkspaceID, job.SessionID, job.RuntimeInputID,
+	).Scan(&sequence); err != nil {
+		return runtimecontrol.MailboxRow{}, 0, err
+	}
+	return mailbox, sequence, nil
 }
 
 func (s *PostgreSQLRuntimeDeliveryStore) prepareAgentMailCommandTx(
@@ -3627,29 +3680,15 @@ func readRuntimeCommandSessionThreadIDTx(ctx context.Context, tx *dbconnect.Tx, 
 }
 
 func allRuntimeInputEventsProcessedTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (bool, error) {
-	if len(job.EventIDs) == 0 {
-		return false, nil
-	}
-	placeholders := make([]string, 0, len(job.EventIDs))
-	args := []any{job.WorkspaceID, job.SessionID}
-	for index, eventID := range job.EventIDs {
-		placeholders = append(placeholders, "$"+strconv.Itoa(index+3))
-		args = append(args, eventID)
-	}
-	row := tx.QueryRow(ctx,
-		`SELECT count(*), count(processed_at)
-		   FROM session_events
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND event_id IN (`+strings.Join(placeholders, ", ")+`)`,
-		args...,
-	)
-	var total int
-	var processed int
-	if err := row.Scan(&total, &processed); err != nil {
+	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
+	if err != nil || !found {
 		return false, err
 	}
-	return total == len(job.EventIDs) && processed == len(job.EventIDs), nil
+	switch mailbox.Status {
+	case "committed", "cancelled", "dead_lettered":
+		return true, nil
+	}
+	return false, nil
 }
 
 func claimRuntimeInboxDeliveryTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, binding runtimecontrol.Binding, now time.Time) error {

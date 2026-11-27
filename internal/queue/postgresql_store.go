@@ -877,122 +877,105 @@ func AssertExactLeaseTx(ctx context.Context, tx *dbconnect.Tx, request ExactLeas
 	return active, nil
 }
 
-// CancelInterruptFencedMessagesTx cancels pending message notifications only
-// while the complete interrupt Queue identity still owns a live lease. Queue
-// candidates are defined by the same cancellable Inbox identity join used by
-// both updates; accepted custody is delivery residue, not a follower. The exact
-// rows remain locked through cancellation, so lease reclaim and follower
-// mutation have one durable winner. Returned event IDs belong only to the
-// cancelled jobs; the caller settles their processed revisions in this transaction.
-func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, request InterruptFenceRequest) (bool, int, []string, error) {
+func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, request InterruptFenceRequest) (bool, []string, []string, error) {
 	if request.Lease.Kind != KindRuntimeInput {
-		return false, 0, nil, &ValidationError{Message: "interrupt fence lease kind must be runtime_input"}
+		return false, nil, nil, &ValidationError{Message: "interrupt fence lease kind must be runtime_input"}
 	}
-	cancelRequest := CancelRequest{
-		WorkspaceID:            request.Lease.WorkspaceID,
-		SessionID:              request.SessionID,
-		SessionThreadID:        request.SessionThreadID,
-		InterruptFenceSequence: request.InterruptFenceSequence,
-		Now:                    request.Now,
-	}
-	if err := validateCancelRequest(cancelRequest); err != nil {
-		return false, 0, nil, err
+	if request.Lease.WorkspaceID == "" || request.SessionID == "" || request.SessionThreadID == "" || request.InterruptRuntimeInputID == "" {
+		return false, nil, nil, &ValidationError{Message: "complete interrupt fence identity is required"}
 	}
 	if request.Lease.PartitionKey != FormatSessionPartitionKey(request.Lease.WorkspaceID, request.SessionID) {
-		return false, 0, nil, &IntegrityError{Message: "interrupt fence lease partition does not match Session"}
+		return false, nil, nil, &IntegrityError{Message: "interrupt fence lease partition does not match Session"}
 	}
 	active, err := AssertExactLeaseTx(ctx, tx, request.Lease)
 	if err != nil || !active {
-		return active, 0, nil, err
+		return active, nil, nil, err
 	}
-	var payloadSessionID, payloadThreadID, payloadInputKind string
-	var payloadSequenceTo int64
+	var payloadSessionID, payloadThreadID, payloadInputKind, payloadInputID string
 	if err := tx.QueryRow(ctx,
 		`SELECT payload_json::jsonb ->> 'session_id',
 		        payload_json::jsonb ->> 'session_thread_id',
 		        payload_json::jsonb ->> 'input_kind',
-		        (payload_json::jsonb ->> 'sequence_to')::bigint
+		        payload_json::jsonb ->> 'runtime_input_id'
 		   FROM queue_jobs
 		  WHERE workspace_id=$1 AND id=$2`,
 		string(request.Lease.WorkspaceID), request.Lease.JobID,
-	).Scan(&payloadSessionID, &payloadThreadID, &payloadInputKind, &payloadSequenceTo); err != nil {
-		return false, 0, nil, err
+	).Scan(&payloadSessionID, &payloadThreadID, &payloadInputKind, &payloadInputID); err != nil {
+		return false, nil, nil, err
 	}
 	if payloadSessionID != request.SessionID || payloadThreadID != request.SessionThreadID ||
-		payloadInputKind != "interrupt_control" || payloadSequenceTo != request.InterruptFenceSequence {
-		return false, 0, nil, &IntegrityError{Message: "interrupt fence lease payload does not match cancellation scope"}
+		payloadInputKind != "interrupt_control" || payloadInputID != request.InterruptRuntimeInputID {
+		return false, nil, nil, &IntegrityError{Message: "interrupt fence lease payload does not match cancellation scope"}
 	}
-	if cancelRequest.Now.IsZero() {
-		cancelRequest.Now = storage.Now()
+	now := request.Now
+	if now.IsZero() {
+		now = storage.Now()
 	}
-	var candidateQueue, selectedFollowers, cancelledQueue, cancelledInbox int
-	var eventIDsJSON string
+	var candidates, cancelledQueue, cancelledInbox int
+	var inputIDsJSON, eventIDsJSON string
 	err = tx.QueryRow(ctx,
-		`WITH candidate_queue AS MATERIALIZED (
-		   SELECT queue.id AS job_id,
-		          queue.payload_json::jsonb ->> 'runtime_input_id' AS runtime_input_id
-		     FROM queue_jobs queue
-		     JOIN session_runtime_inbox inbox
-		       ON inbox.workspace_id = queue.workspace_id
-		      AND inbox.session_id = $6
-		      AND inbox.session_thread_id = $4
-		      AND inbox.runtime_input_id = queue.payload_json::jsonb ->> 'runtime_input_id'
-		      AND inbox.input_kind IN ('messages', 'rejection')
-		      AND inbox.status IN ('queued', 'delivering')
-		    WHERE queue.workspace_id = $1
+		`WITH fence AS (
+		   SELECT accept_order FROM session_runtime_inbox
+		    WHERE workspace_id = $1 AND session_id = $4 AND session_thread_id = $5 AND runtime_input_id = $6
+		      AND input_kind = 'interrupt_control'
+		 ), candidate AS MATERIALIZED (
+		   SELECT queue.id AS job_id, inbox.runtime_input_id, inbox.event_ids_json
+		     FROM session_runtime_inbox inbox
+		     JOIN queue_jobs queue
+		       ON queue.workspace_id = inbox.workspace_id
 		      AND queue.partition_key = $2
-		      AND queue.status = 'pending'
 		      AND queue.kind = 'runtime_input'
-		      AND queue.payload_json::jsonb ->> 'session_thread_id' = $4
-		      AND queue.payload_json::jsonb ->> 'input_kind' = 'messages'
-		      AND (queue.payload_json::jsonb ->> 'sequence_to')::bigint < $5
+		      AND queue.status = 'pending'
+		      AND queue.dedupe_key = 'runtime_input:' || $1 || ':' || $4 || ':' || inbox.runtime_input_id
+		    WHERE inbox.workspace_id = $1
+		      AND inbox.session_id = $4
+		      AND inbox.session_thread_id = $5
+		      AND inbox.input_kind IN ('messages', 'rejection', 'tool_confirmation')
+		      AND inbox.status IN ('queued', 'delivering')
+		      AND inbox.run_id IS NULL
+		      AND inbox.accept_order < (SELECT accept_order FROM fence)
 		    FOR UPDATE OF queue, inbox
-		), follower_identity AS MATERIALIZED (
-		   SELECT job_id, runtime_input_id
-		     FROM candidate_queue
-		), cancelled_queue AS (
+		 ), cancelled_queue AS (
 		   UPDATE queue_jobs queue
-		      SET status = 'cancelled',
-		          cancelled_at = $3,
-		          updated_at = $3
-		     FROM follower_identity follower
-		    WHERE queue.workspace_id = $1
-		      AND queue.id = follower.job_id
-		  RETURNING follower.runtime_input_id, queue.payload_json::jsonb -> 'event_ids' AS event_ids
-		), cancelled_inbox AS (
+		      SET status = 'cancelled', cancelled_at = $3, updated_at = $3
+		     FROM candidate
+		    WHERE queue.workspace_id = $1 AND queue.id = candidate.job_id
+		  RETURNING queue.id
+		 ), cancelled_inbox AS (
 		   UPDATE session_runtime_inbox inbox
 		      SET status = 'cancelled', updated_at = $3
-		     FROM follower_identity follower
-		    WHERE inbox.workspace_id = $1
-		      AND inbox.session_id = $6
-		      AND inbox.session_thread_id = $4
-		      AND inbox.runtime_input_id = follower.runtime_input_id
+		     FROM candidate
+		    WHERE inbox.workspace_id = $1 AND inbox.session_id = $4
+		      AND inbox.runtime_input_id = candidate.runtime_input_id
 		  RETURNING inbox.runtime_input_id
-		)
-		SELECT (SELECT count(*) FROM candidate_queue),
-		       (SELECT count(*) FROM follower_identity),
-		       (SELECT count(*) FROM cancelled_queue),
-		       (SELECT count(*) FROM cancelled_inbox),
-		       (SELECT COALESCE(jsonb_agg(event_id), '[]'::jsonb)::text FROM cancelled_queue,
-		          LATERAL jsonb_array_elements_text(event_ids) AS event_id)`,
-		string(cancelRequest.WorkspaceID),
-		FormatSessionPartitionKey(cancelRequest.WorkspaceID, cancelRequest.SessionID),
-		cancelRequest.Now.UTC(),
-		cancelRequest.SessionThreadID,
-		cancelRequest.InterruptFenceSequence,
-		cancelRequest.SessionID,
-	).Scan(&candidateQueue, &selectedFollowers, &cancelledQueue, &cancelledInbox, &eventIDsJSON)
+		 )
+		 SELECT (SELECT count(*) FROM candidate),
+		        (SELECT count(*) FROM cancelled_queue),
+		        (SELECT count(*) FROM cancelled_inbox),
+		        (SELECT COALESCE(jsonb_agg(runtime_input_id ORDER BY runtime_input_id), '[]'::jsonb)::text FROM cancelled_inbox),
+		        (SELECT COALESCE(jsonb_agg(event_id), '[]'::jsonb)::text FROM candidate,
+		           LATERAL jsonb_array_elements_text(candidate.event_ids_json::jsonb) AS event_id)`,
+		string(request.Lease.WorkspaceID),
+		FormatSessionPartitionKey(request.Lease.WorkspaceID, request.SessionID),
+		now.UTC(),
+		request.SessionID,
+		request.SessionThreadID,
+		request.InterruptRuntimeInputID,
+	).Scan(&candidates, &cancelledQueue, &cancelledInbox, &inputIDsJSON, &eventIDsJSON)
 	if err != nil {
-		return false, 0, nil, err
+		return false, nil, nil, err
 	}
-	if candidateQueue != selectedFollowers || selectedFollowers != cancelledQueue || cancelledQueue != cancelledInbox {
-		return false, 0, nil, &IntegrityError{Message: "interrupt fence Queue and Inbox cancellation diverged"}
+	if candidates != cancelledQueue || cancelledQueue != cancelledInbox {
+		return false, nil, nil, &IntegrityError{Message: "interrupt fence Queue and Inbox cancellation diverged"}
 	}
-	var eventIDs []string
+	var inputIDs, eventIDs []string
+	if err := json.Unmarshal([]byte(inputIDsJSON), &inputIDs); err != nil {
+		return false, nil, nil, err
+	}
 	if err := json.Unmarshal([]byte(eventIDsJSON), &eventIDs); err != nil {
-		return false, 0, nil, err
+		return false, nil, nil, err
 	}
-	return true, cancelledQueue, eventIDs, nil
+	return true, inputIDs, eventIDs, nil
 }
 
 // CancelLeasedRuntimeInputCustodyTx atomically closes the exact Queue lease and

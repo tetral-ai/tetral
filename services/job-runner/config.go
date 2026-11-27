@@ -52,27 +52,49 @@ type Env interface {
 }
 
 type JobRunnerConfig struct {
-	CommandPolicy             RuntimeCommandPolicy
-	TransportProfile          string
-	RuntimeDirectServerName   string
-	RuntimeDirectPeerURI      string
-	DrainTimeout              time.Duration
-	CancelJoinTimeout         time.Duration
-	ProcessPolicy             runtimecontrol.ProcessPolicy
-	PlacementPolicy           RuntimePlacementPolicy
-	HTTPAddress               string
-	QueueGRPCAddress          string
-	LeaseOwner                string
-	LeaseDuration             time.Duration
-	HeartbeatInterval         time.Duration
-	MaxJobs                   int
-	DeploymentEnvironment     string
-	ServiceVersion            string
-	DatabaseURL               string
-	KubernetesNamespace       string
-	AgentRuntimeLabelSelector string
-	AgentRuntimeGRPCPort      int
-	RuntimePodTokenPath       string
+	CommandPolicy              RuntimeCommandPolicy
+	TransportProfile           string
+	RuntimeDirectServerName    string
+	RuntimeDirectPeerURI       string
+	DrainTimeout               time.Duration
+	CancelJoinTimeout          time.Duration
+	ProcessPolicy              runtimecontrol.ProcessPolicy
+	PlacementPolicy            RuntimePlacementPolicy
+	HTTPAddress                string
+	QueueGRPCAddress           string
+	LeaseOwner                 string
+	LeaseDuration              time.Duration
+	HeartbeatInterval          time.Duration
+	MaxJobs                    int
+	DeploymentEnvironment      string
+	ServiceVersion             string
+	DatabaseURL                string
+	KubernetesNamespace        string
+	AgentRuntimeLabelSelector  string
+	AgentRuntimeGRPCPort       int
+	RuntimePodTokenPath        string
+	ProviderRescheduleBudget   int64
+	CompactionRescheduleBudget int64
+}
+
+const (
+	EnvProviderRescheduleBudget   = "TETRAL_PROVIDER_RESCHEDULE_BUDGET"
+	EnvCompactionRescheduleBudget = "TETRAL_COMPACTION_RESCHEDULE_BUDGET"
+
+	defaultProviderRescheduleBudget   = int64(3)
+	defaultCompactionRescheduleBudget = int64(2)
+)
+
+func parseRescheduleBudget(raw string, name string, fallback int64) (int64, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || value < 0 {
+		return 0, workload.NewConfigError(name + " must be a nonnegative integer")
+	}
+	return value, nil
 }
 
 func JobRunnerConfigFromEnv(env Env) (JobRunnerConfig, error) {
@@ -103,8 +125,10 @@ func JobRunnerConfigFromEnv(env Env) (JobRunnerConfig, error) {
 		AgentRuntimeLabelSelector: strings.TrimSpace(
 			env.Getenv(EnvAgentRuntimeLabelSelector),
 		),
-		AgentRuntimeGRPCPort: defaultAgentRuntimeGRPCPort,
-		RuntimePodTokenPath:  strings.TrimSpace(env.Getenv(EnvRuntimePodServiceTokenPath)),
+		AgentRuntimeGRPCPort:       defaultAgentRuntimeGRPCPort,
+		RuntimePodTokenPath:        strings.TrimSpace(env.Getenv(EnvRuntimePodServiceTokenPath)),
+		ProviderRescheduleBudget:   defaultProviderRescheduleBudget,
+		CompactionRescheduleBudget: defaultCompactionRescheduleBudget,
 	}
 	if cfg.QueueGRPCAddress == "" {
 		return JobRunnerConfig{}, workload.NewConfigError(EnvQueueGRPCAddress + " is required")
@@ -129,6 +153,12 @@ func JobRunnerConfigFromEnv(env Env) (JobRunnerConfig, error) {
 		return JobRunnerConfig{}, workload.NewConfigError(dbconnect.EnvDBMaxOpenConns + " must be at least 2 for the job runner")
 	}
 	var err error
+	if cfg.ProviderRescheduleBudget, err = parseRescheduleBudget(env.Getenv(EnvProviderRescheduleBudget), EnvProviderRescheduleBudget, defaultProviderRescheduleBudget); err != nil {
+		return JobRunnerConfig{}, err
+	}
+	if cfg.CompactionRescheduleBudget, err = parseRescheduleBudget(env.Getenv(EnvCompactionRescheduleBudget), EnvCompactionRescheduleBudget, defaultCompactionRescheduleBudget); err != nil {
+		return JobRunnerConfig{}, err
+	}
 	if raw := env.Getenv(EnvJobRunnerLeaseDurationMS); raw != "" {
 		cfg.LeaseDuration, err = parsePositiveMilliseconds(raw, EnvJobRunnerLeaseDurationMS)
 		if err != nil {

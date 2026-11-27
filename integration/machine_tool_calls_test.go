@@ -985,7 +985,7 @@ func TestRuntimeTerminationClosesItsMachineCalls(t *testing.T) {
 		}
 	}
 	notExecuted := map[string]any{"settlement": "not_executed", "code": runtimecontrol.CodeCancelledBeforeStart}
-	unknown := map[string]any{"settlement": "unknown_outcome", "message": runtimecontrol.MessageOutcomeUnknownTermination}
+	unknown := map[string]any{"settlement": "unknown_outcome", "message": runtimecontrol.MessageOutcomeUnknownTurnEnd}
 	executes := func(s *toolSession, use string) int {
 		return f.count(`SELECT count(*) FROM connection_instructions i JOIN session_tool_dispatches d ON d.message_id=i.message_id
 			WHERE d.session_id=$1 AND d.tool_use_event_id=$2 AND i.type='tool.execute'`, s.id, use)

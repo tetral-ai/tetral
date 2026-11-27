@@ -132,7 +132,7 @@ func validateAgentMailFinalizationIdentityTx(ctx context.Context, tx *dbconnect.
 		}
 		return err
 	}
-	if envelope.TargetThreadID != job.SessionThreadID || envelope.SourceThreadID == "" || envelope.SourceToolUseEventID == "" {
+	if envelope.TargetThreadID != job.SessionThreadID || envelope.SourceThreadID == "" {
 		return InvalidRuntimeFinalizationIdentity("agent mail envelope conflicts with Queue custody")
 	}
 	if inbox.Status == "queued" {
@@ -145,14 +145,12 @@ func validateAgentMailFinalizationIdentityTx(ctx context.Context, tx *dbconnect.
 		return InvalidRuntimeFinalizationIdentity("agent mail received identity conflicts with Inbox custody")
 	}
 	var sequence int64
-	var sourceThreadID, sourceToolUseEventID string
-	err = tx.QueryRow(ctx, `SELECT sequence, agent_mail_source_thread_id, agent_mail_source_tool_use_event_id
+	err = tx.QueryRow(ctx, `SELECT sequence
 		FROM session_events WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
-		AND event_id=$4 AND type='agent.thread_message_received'
-		AND agent_mail_delivery_id=$5 FOR UPDATE`,
-		job.WorkspaceID, job.SessionID, job.SessionThreadID, receivedEventID, deliveryID,
-	).Scan(&sequence, &sourceThreadID, &sourceToolUseEventID)
-	if dbconnect.IsNoRows(err) || (err == nil && (sequence != inbox.SequenceFrom.Int64 || sourceThreadID != envelope.SourceThreadID || sourceToolUseEventID != envelope.SourceToolUseEventID)) {
+		AND event_id=$4 AND type='agent.thread_message_received' FOR UPDATE`,
+		job.WorkspaceID, job.SessionID, job.SessionThreadID, receivedEventID,
+	).Scan(&sequence)
+	if dbconnect.IsNoRows(err) || (err == nil && sequence != inbox.SequenceFrom.Int64) {
 		return InvalidRuntimeFinalizationIdentity("agent mail received event conflicts with durable envelope")
 	}
 	return err
@@ -177,12 +175,11 @@ func committedAgentMailSourceEventTx(
 		  ON message.workspace_id=event.workspace_id
 		 AND message.session_id=event.session_id
 		 AND message.session_thread_id=event.session_thread_id
-		 AND message.source_event_id=event.event_id
+		 AND message.input_key=$5
 		WHERE event.workspace_id=$1 AND event.session_id=$2 AND event.session_thread_id=$3
 		  AND event.event_id=$4 AND event.type='agent.thread_message_received'
-		  AND event.agent_mail_delivery_id=$5
 		FOR UPDATE OF event, message`,
-		job.WorkspaceID, job.SessionID, job.SessionThreadID, sourceEventID, deliveryID,
+		job.WorkspaceID, job.SessionID, job.SessionThreadID, sourceEventID, job.RuntimeInputID,
 	).Scan(&eventSequence, &messageSequence)
 	if dbconnect.IsNoRows(err) {
 		return "", InvalidRuntimeFinalizationIdentity("committed agent mail Message relation is missing")

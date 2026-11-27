@@ -157,10 +157,9 @@ func RuntimeToolRouteCapabilityAllowed(value string) bool {
 
 func ResolveSettledToolRouteTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID string, resultEventID string, now time.Time) error {
 	result, err := tx.Exec(ctx,
-		`UPDATE session_pending_tool_uses
+		`UPDATE session_tool_calls
 		    SET status = 'resolved',
 		        result_event_id = $5,
-		        resolved_at = $6,
 		        updated_at = $6
 		  WHERE workspace_id = $1
 		    AND session_id = $2
@@ -182,37 +181,4 @@ func ResolveSettledToolRouteTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		return status.Error(codes.FailedPrecondition, "durable Tool route settlement did not close its exact route")
 	}
 	return nil
-}
-
-func UserMessageContextDraftJSON(payloadJSON string) (string, error) {
-	var payload struct {
-		Content []struct {
-			Type   string    `json:"type"`
-			Text   string    `json:"text"`
-			Source *struct{} `json:"source"`
-		} `json:"content"`
-	}
-	if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
-		return "", status.Error(codes.FailedPrecondition, "user message event payload is not projectable")
-	}
-	if len(payload.Content) == 0 {
-		return "", status.Error(codes.FailedPrecondition, "user message event payload is not projectable")
-	}
-	parts := make([]map[string]any, 0, len(payload.Content))
-	for _, item := range payload.Content {
-		switch item.Type {
-		case "text":
-			if item.Text == "" || item.Source != nil {
-				return "", status.Error(codes.FailedPrecondition, "user message event payload is not projectable")
-			}
-		default:
-			return "", status.Error(codes.FailedPrecondition, "user message event payload is not projectable")
-		}
-		parts = append(parts, map[string]any{
-			"type":      "text",
-			"text":      item.Text,
-			"truncated": false,
-		})
-	}
-	return MarshalDataJSON(map[string]any{"parts": parts})
 }

@@ -253,15 +253,11 @@ func TestPostgreSQLRuntimePodLossReplacementQueueCustodyPreservesInboxOrder(t *t
 	if err != nil {
 		t.Fatalf("load replacement Context: %v", err)
 	}
-	var payload bridgeLoadContextPayload
-	if err := json.Unmarshal([]byte(loaded.GetContextJson()), &payload); err != nil {
-		t.Fatalf("decode replacement Context: %v", err)
+	if len(loaded.GetEntries()) != 4 {
+		t.Fatalf("replacement Context messages = %v; want source Assistant and three mixed-kind inputs", loaded.GetEntries())
 	}
-	if len(payload.Messages) != 4 {
-		t.Fatalf("replacement Context messages = %s; want source Assistant and three mixed-kind inputs", loaded.GetContextJson())
-	}
-	source := payload.Messages[0]
-	if source.ContextKind != "assistant" || source.MessageSequence != 1 || len(source.Parts) != 2 {
+	source := loaded.GetEntries()[0]
+	if source.GetKind() != "assistant" || source.GetSequence() != 1 || len(source.GetPartsJson()) != 2 {
 		t.Fatalf("source Assistant identity changed: %+v", source)
 	}
 	for index, literal := range []string{
@@ -269,28 +265,28 @@ func TestPostgreSQLRuntimePodLossReplacementQueueCustodyPreservesInboxOrder(t *t
 		`{"type":"tool_result","modelToolCallId":"call_evt_pod_loss_task_source","result":{"type":"completed","output":{"text":"Background command accepted."}}}`,
 	} {
 		var got, want any
-		if json.Unmarshal(source.Parts[index], &got) != nil || json.Unmarshal([]byte(literal), &want) != nil || !reflect.DeepEqual(got, want) {
-			t.Fatalf("source Assistant part changed: got=%s want=%s", source.Parts[index], literal)
+		if json.Unmarshal([]byte(source.GetPartsJson()[index]), &got) != nil || json.Unmarshal([]byte(literal), &want) != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("source Assistant part changed: got=%s want=%s", source.GetPartsJson()[index], literal)
 		}
 	}
 	var contextTexts []string
-	for index, entry := range payload.Messages[1:] {
-		if entry.MessageSequence != int64(index+2) || entry.ContextKind != []string{"user", "runtime_notification", "user"}[index] {
+	for index, entry := range loaded.GetEntries()[1:] {
+		if entry.GetSequence() != int64(index+2) || entry.GetKind() != []string{"user", "runtime_notification", "user"}[index] {
 			t.Fatalf("replacement input identity/order changed: %+v", entry)
 		}
 		var part struct {
 			Text string `json:"text"`
 		}
-		if len(entry.Parts) != 1 {
-			t.Fatalf("replacement Context entry parts = %#v; want one", entry.Parts)
+		if len(entry.GetPartsJson()) != 1 {
+			t.Fatalf("replacement Context entry parts = %#v; want one", entry.GetPartsJson())
 		}
-		if err := json.Unmarshal(entry.Parts[0], &part); err != nil {
-			t.Fatalf("decode replacement Context part: %v; part=%s", err, entry.Parts[0])
+		if err := json.Unmarshal([]byte(entry.GetPartsJson()[0]), &part); err != nil {
+			t.Fatalf("decode replacement Context part: %v; part=%s", err, entry.GetPartsJson()[0])
 		}
 		contextTexts = append(contextTexts, part.Text)
 	}
 	if len(contextTexts) != 3 || contextTexts[0] != "first" || !strings.Contains(contextTexts[1], taskID) || contextTexts[2] != "third" {
-		t.Fatalf("replacement Context order = %v; want user/task/agent-mail creation order; context=%s", contextTexts, loaded.GetContextJson())
+		t.Fatalf("replacement Context order = %v; want user/task/agent-mail creation order; context=%v", contextTexts, loaded.GetEntries())
 	}
 }
 
@@ -383,7 +379,7 @@ func TestPostgreSQLRuntimePodLossReplacementCommitsTheSameAcceptedInputOnce(t *t
 	if err := admin.QueryRowContext(context.Background(), `SELECT
 		(SELECT status FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id=$1),
 		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND event_id=$2 AND processed_at IS NOT NULL),
-		(SELECT count(*) FROM session_messages WHERE workspace_id='default' AND source_event_id=$2),
+		(SELECT count(*) FROM session_messages WHERE workspace_id='default' AND input_key LIKE $1 || ':%'),
 		(SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND dedupe_key=$3)`,
 		runtimeInputID, eventID, request.DedupeKey,
 	).Scan(&inboxStatus, &processed, &messages, &lineage); err != nil {

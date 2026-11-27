@@ -209,7 +209,7 @@ func terminateDriveSyncChild(t *testing.T, f driveSyncChild) {
 	childScope := sessionfixture.BridgeAPIScope(f.sessionID, f.childID, f.bindingID, 1, f.podUID)
 	seedBridgeAPIOpenDurableTurn(t, f.admin, childScope, "rwrite_dsync_close")
 	if _, err := f.store.CommitRuntimeTermination(f.ctx, &bridgev1.CommitRuntimeTerminationRequest{Scope: childScope, RuntimeWriteId: "rwrite_dsync_close",
-		FailureJson: `{"type":"runtime","code":"runtime_invalid_sequence","message":"Runtime operation failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"},"reason":"runtime_contract_validation"}`,
+		Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"},
 	}); err != nil {
 		t.Fatalf("terminate the child: %v", err)
 	}

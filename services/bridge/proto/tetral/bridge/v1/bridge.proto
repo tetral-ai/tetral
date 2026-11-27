@@ -9,6 +9,7 @@ service AgentRuntimeBridgeService {
   rpc ReportRuntimeProcess(ReportRuntimeProcessRequest) returns (ReportRuntimeProcessResponse);
   rpc ReleaseRuntimeBinding(ReleaseRuntimeBindingRequest) returns (ReleaseRuntimeBindingResponse);
   rpc LoadContext(LoadContextRequest) returns (LoadContextResponse);
+  rpc ReadInputContent(ReadInputContentRequest) returns (ReadInputContentResponse);
   rpc RefreshRuntimeBindingToken(RefreshRuntimeBindingTokenRequest) returns (RefreshRuntimeBindingTokenResponse);
   rpc CommitInputs(CommitInputsRequest) returns (CommitInputsResponse);
   rpc CommitTaskNotificationResult(CommitTaskNotificationResultRequest) returns (CommitTaskNotificationResultResponse);
@@ -39,7 +40,6 @@ service AgentRuntimeBridgeService {
   rpc ClaimMcpToolResult(ClaimMcpToolResultRequest) returns (ClaimMcpToolResultResponse);
   rpc CommitMcpToolResult(CommitMcpToolResultRequest) returns (CommitMcpToolResultResponse);
   rpc RelinquishMcpToolResult(RelinquishMcpToolResultRequest) returns (RelinquishMcpToolResultResponse);
-  rpc CommitInternalToolRepair(CommitInternalToolRepairRequest) returns (CommitInternalToolRepairResponse);
   rpc CommitRuntimeTermination(CommitRuntimeTerminationRequest) returns (CommitRuntimeTerminationResponse);
 }
 
@@ -86,7 +86,13 @@ message RuntimeContextPart {
     RuntimeContextReasoning reasoning = 2;
     RuntimeContextToolCall tool_call = 3;
     RuntimeContextToolResult tool_result = 4;
+    RuntimeContextMedia media = 5;
   }
+}
+
+message RuntimeContextMedia {
+  string attachment_ref = 1;
+  string mime_type = 2;
 }
 
 message RuntimeContextText {
@@ -181,9 +187,149 @@ message RecoveryLeaseRef {
 }
 
 message LoadContextResponse {
-  string context_json = 1;
+  reserved 1;
+  reserved "context_json";
   string runtime_binding_token = 2;
+  LoadedThread thread = 3;
+  repeated LoadedModelRequest open_requests = 4;
+  LoadedModelRequest latest_ended_request = 5;
+  LoadedModelRequest latest_completed_request = 6;
+  repeated LoadedToolCall waiting_calls = 7;
+  repeated LoadedMachineCall machine_calls = 8;
+  repeated LoadedEntry entries = 9;
+  LoadedForkCopy fork_copy = 10;
+  repeated LoadedInput inputs = 11;
+  string continuation = 12;
+  string runtime_config_json = 13;
+  RetryBudgets retry_budgets = 14;
 }
+
+message RetryBudgets {
+  int64 provider_reschedule = 1;
+  int64 compaction_reschedule = 2;
+}
+
+message LoadedThread {
+  string session_thread_id = 1;
+  string role = 2;
+  string visibility = 3;
+  string agent_type = 4;
+  optional string parent_thread_id = 5;
+  optional string task_name = 6;
+  optional string parent_task_name = 7;
+  string status = 8;
+  optional string run_id = 9;
+  bool run_interrupted = 10;
+  TurnError turn_error = 11;
+  int32 provider_attempts = 12;
+  int32 compaction_attempts = 13;
+  optional string retry_at = 14;
+  IdleStopReason stop_reason = 15;
+}
+
+message IdleStopReason {
+  string type = 1;
+  repeated string event_ids = 2;
+}
+
+message RequestUsage {
+  int64 input_tokens = 1;
+  optional int64 input_uncached_tokens = 2;
+  optional int64 cache_read_input_tokens = 3;
+  optional int64 cache_creation_input_tokens = 4;
+  int64 output_tokens = 5;
+  optional int64 reasoning_output_tokens = 6;
+  optional int64 total_tokens = 7;
+  optional string provider_usage_json = 8;
+}
+
+message LoadedModelRequest {
+  string model_request_id = 1;
+  string request_kind = 2;
+  int64 context_through_message_sequence = 3;
+  string start_event_id = 4;
+  int64 start_sequence = 5;
+  string state = 6;
+  optional string error_kind = 7;
+  optional string run_id = 8;
+  RequestUsage usage = 9;
+  string started_at = 10;
+  optional string ended_at = 11;
+}
+
+message LoadedToolCall {
+  string tool_use_event_id = 1;
+  string model_request_id = 2;
+  string model_tool_call_id = 3;
+  string tool_name = 4;
+  string route_capability = 5;
+  string evaluated_permission = 6;
+  optional string decision = 7;
+  optional string deny_message = 8;
+  string status = 9;
+  string canonical_execution_input_json = 10;
+  optional string provider_input_json = 11;
+  optional string mcp_server_name = 12;
+}
+
+message LoadedMachineCall {
+  string tool_use_event_id = 1;
+  string tool_kind = 2;
+  string tool_name = 3;
+  optional string model_tool_call_id = 4;
+  optional string task_id = 5;
+  string execution_state = 6;
+}
+
+message LoadedEntry {
+  int64 sequence = 1;
+  string kind = 2;
+  optional string source = 3;
+  optional string input_key = 4;
+  optional string model_request_id = 5;
+  repeated string parts_json = 6;
+}
+
+message LoadedForkCopy {
+  string parent_thread_id = 1;
+  string parent_boundary_event_id = 2;
+  repeated LoadedEntry entries = 3;
+}
+
+message LoadedInput {
+  string runtime_input_id = 1;
+  string input_kind = 2;
+  string status = 3;
+  optional string run_id = 4;
+  int64 content_bytes = 5;
+  optional string content_json = 6;
+  optional string rejection_reason_code = 7;
+  int64 accept_order = 8;
+}
+
+message ReadInputContentRequest {
+  RuntimeScope scope = 1;
+  string continuation = 2;
+}
+
+message ReadInputContentResponse {
+  oneof outcome {
+    InputContentPage page = 1;
+    InputContentStale stale = 2;
+  }
+}
+
+message InputContentPage {
+  repeated InputContent contents = 1;
+  string continuation = 2;
+}
+
+message InputContent {
+  string runtime_input_id = 1;
+  string content_json = 2;
+}
+
+message InputContentStale {}
 
 message RefreshRuntimeBindingTokenRequest {
   RuntimeScope scope = 1;
@@ -243,6 +389,8 @@ message CommitInputsContextApplication {
 
 message CommitInputsInterruptApplication {
   repeated RuntimeInterruptToolResult interrupt_tool_results = 1;
+  repeated string cancelled_runtime_input_ids = 2;
+  repeated LoadedEntry committed_entries = 3;
 }
 
 message CommitInputsCommitted {
@@ -371,40 +519,12 @@ message McpToolRelinquishRelinquished {}
 message McpToolRelinquishDuplicate {}
 message McpToolRelinquishStale {}
 
-message CommitInternalToolRepairRequest {
-  RuntimeScope scope = 1;
-  string model_request_id = 2;
-  string model_tool_call_id = 3;
-  string tool_name = 4;
-  string canonical_input_json = 5;
-  RuntimeToolError error = 6;
-  string repair_key = 7;
-  // Private stable reasoning immediately preceding this semantic repair member.
-  // Absent or empty means no prefix; nonempty parts must all be reasoning.
-  optional RuntimeContextDelta reasoning_prefix_context_delta = 8;
-}
-
-message CommitInternalToolRepairResponse {
-  oneof outcome {
-    CommitInternalToolRepairCommitted committed = 1;
-    CommitInternalToolRepairDuplicate duplicate = 2;
-    CommitInternalToolRepairStale stale = 3;
-  }
-}
-message CommitInternalToolRepairCommitted {
-  string repair_event_id = 1;
-  int64 assigned_message_sequence = 2;
-}
-message CommitInternalToolRepairDuplicate {
-  string repair_event_id = 1;
-  int64 assigned_message_sequence = 2;
-}
-message CommitInternalToolRepairStale {}
-
 message CommitRuntimeTerminationRequest {
   RuntimeScope scope = 1;
   string runtime_write_id = 2;
-  string failure_json = 3;
+  reserved 3;
+  reserved "failure_json";
+  RuntimeFailure failure = 7;
   reserved 4, 5, 6;
   reserved "tool_settlements", "completion_mail_create";
 }
@@ -415,6 +535,13 @@ message CommitRuntimeTerminationResponse {
     RuntimeTerminationDuplicate duplicate = 2;
     RuntimeTerminationStale stale = 3;
   }
+}
+
+message RuntimeFailure {
+  string type = 1;
+  string code = 2;
+  string message = 3;
+  string reason = 4;
 }
 
 message RuntimeTerminationCommitted {
@@ -511,9 +638,8 @@ message WriteEventRequest {
   reserved 17;
   reserved "canonical_execution_input_json";
   RuntimeToolDeclaration tool_declaration = 18;
-  // Gateway identity for agent.message and agent.thinking only. Required for
-  // those events and preserved through durable declaration replay.
   optional string preallocated_event_id = 19;
+  repeated string run_input_ids = 20;
 }
 
 enum RuntimeToolEventKind {
@@ -588,7 +714,10 @@ message WriteRequestEndRequest {
   string runtime_write_id = 2;
   string model_request_id = 3;
   string finish_reason = 4;
-  string usage_json = 5;
+  reserved 5;
+  reserved "usage_json";
+  RequestUsage usage = 21;
+  TurnError turn_error = 22;
   reserved 6;
   reserved "model_request_start_event_id";
   bool is_error = 7;
@@ -606,14 +735,15 @@ message WriteRequestEndRequest {
   string compaction_event_payload_json = 17;
   RequestEndInterruptSettlement interrupt_settlement = 18;
   RuntimeContextDelta compaction_context = 19;
-  ProviderContextRetention provider_context_retention = 20;
+  reserved 20;
+  reserved "provider_context_retention";
 }
 
-message ProviderContextRetention {
-  string disposition = 1;
-  optional int64 assistant_message_sequence = 2;
-  repeated string tool_use_event_ids = 3;
-  repeated string repair_event_ids = 4;
+message TurnError {
+  string error_type = 1;
+  string message = 2;
+  string retry_status = 3;
+  string stop_reason = 4;
 }
 
 message RequestEndInterruptSettlement {
@@ -674,9 +804,11 @@ message RequestEndReschedule {
 message FinishIdleRequest {
   RuntimeScope scope = 1;
   reserved 2, 3;
-  string stop_reason_json = 4;
-  string durable_turn_id = 5;
+  reserved 4;
+  reserved "stop_reason_json";
+  string run_id = 5;
   optional string completion_mail_text = 6;
+  IdleStopReason stop_reason = 7;
 }
 
 message FinishIdleResponse {

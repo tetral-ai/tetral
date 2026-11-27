@@ -97,7 +97,7 @@ func writeSessionEvents(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, 
 		eventType, _ := event["type"].(string)
 		if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 			WorkspaceID: string(ws), SessionID: sessionID, EventID: id.New("evt_"), Sequence: sequence, Type: eventType,
-			PayloadJSON: payload, ProjectionJSON: payload, Visibility: "public", SessionVisible: true, CreatedAt: now, ProcessedAt: &now,
+			PayloadJSON: payload, Visibility: "public", SessionVisible: true, CreatedAt: now, ProcessedAt: &now,
 		}); err != nil {
 			return err
 		}

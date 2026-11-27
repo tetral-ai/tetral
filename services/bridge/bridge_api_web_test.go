@@ -34,7 +34,7 @@ func TestPostgreSQLBridgeAPIStoreAuthorizesOnlyExecutableWebRoute(t *testing.T) 
 	if err != nil || authorized.GetAuthorized() == nil {
 		t.Fatalf("AuthorizeWebToolExecution executable = response %+v err %v; want authorized", authorized, err)
 	}
-	if _, err := admin.ExecContext(context.Background(), `UPDATE session_pending_tool_uses
+	if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls
 		SET status='cancelled', decision='allow', updated_at=now()
 		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4`,
 		workspaceID, sessionID, threadID, toolUseEventID); err != nil {

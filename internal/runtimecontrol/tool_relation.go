@@ -14,6 +14,7 @@ import (
 // so the caller returns the mapped error and rolls back everything it wrote.
 const (
 	toolCallIdentityConstraint = "idx_session_events_model_tool_call_unique"
+	toolCallRowConstraint      = "session_tool_calls_model_call_key"
 	toolResultConstraint       = "idx_session_events_tool_result_unique"
 	eventIdentityConstraint    = "session_events_pkey"
 )
@@ -31,7 +32,7 @@ func ToolRelationInsertError(err error) error {
 		return err
 	}
 	switch pgError.ConstraintName {
-	case toolCallIdentityConstraint:
+	case toolCallIdentityConstraint, toolCallRowConstraint:
 		return status.Error(codes.AlreadyExists, "model tool call id already has a durable declaration")
 	case eventIdentityConstraint:
 		return status.Error(codes.AlreadyExists, "event identity conflict")

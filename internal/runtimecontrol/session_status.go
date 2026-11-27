@@ -2,8 +2,9 @@ package runtimecontrol
 
 import (
 	"context"
-	"encoding/json"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
@@ -72,58 +73,38 @@ func insertSessionIdleEventTx(ctx context.Context, tx *dbconnect.Tx, workspaceID
 	return insertSessionStatusEventTx(ctx, tx, workspaceID, sessionID, "session.status_idle", payload, now)
 }
 
-// sessionIdleStopReasonTx is the stop reason of the Session's idle: when the
-// latest idle of an idle main or sub-agent thread stopped with
-// requires_action, requires_action with the event_ids of every such idle,
-// the main thread's first and then the sub-agents' in creation order;
-// otherwise the main thread's latest idle stop reason.
 func sessionIdleStopReasonTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) (string, error) {
-	rows, err := tx.Query(ctx, `SELECT t.role,latest.payload_json FROM session_threads t
-		CROSS JOIN LATERAL (SELECT e.payload_json FROM session_events e
-			WHERE e.workspace_id=t.workspace_id AND e.session_id=t.session_id AND e.session_thread_id=t.id
-			AND e.type IN ('session.status_idle','session.thread_status_idle') ORDER BY e.sequence DESC LIMIT 1) latest
-		WHERE t.workspace_id=$1 AND t.session_id=$2 AND t.role IN ('main','subagent') AND t.status IN ('idle','requires_action')
-		ORDER BY t.role='main' DESC,t.storage_sequence`, workspaceID, sessionID)
+	rows, err := tx.Query(ctx, `SELECT role, status, COALESCE(stop_reason, ''), stop_reason_event_ids FROM session_threads
+		WHERE workspace_id=$1 AND session_id=$2 AND role IN ('main','subagent')
+		ORDER BY role='main' DESC, storage_sequence`, workspaceID, sessionID)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = rows.Close() }()
-	mainStopReason := `{"type":"end_turn"}`
+	mainStopReason := StopReasonEndTurn
 	var waiting []string
 	requiresAction := false
 	for rows.Next() {
-		var role, payloadJSON string
-		if err := rows.Scan(&role, &payloadJSON); err != nil {
+		var role, threadStatus, stopReason string
+		var eventIDs []string
+		if err := rows.Scan(&role, &threadStatus, &stopReason, pgtype.NewMap().SQLScanner(&eventIDs)); err != nil {
 			return "", err
 		}
-		var payload struct {
-			StopReason json.RawMessage `json:"stop_reason"`
+		if role == "main" && stopReason != "" && stopReason != StopReasonRequiresAction {
+			mainStopReason = stopReason
 		}
-		if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil || len(payload.StopReason) == 0 {
-			continue
-		}
-		var stop struct {
-			Type     string   `json:"type"`
-			EventIDs []string `json:"event_ids"`
-		}
-		if err := json.Unmarshal(payload.StopReason, &stop); err != nil {
-			continue
-		}
-		if role == "main" {
-			mainStopReason = string(payload.StopReason)
-		}
-		if stop.Type == "requires_action" {
+		if threadStatus == "idle" && stopReason == StopReasonRequiresAction {
 			requiresAction = true
-			waiting = append(waiting, stop.EventIDs...)
+			waiting = append(waiting, eventIDs...)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
 	if !requiresAction {
-		return mainStopReason, nil
+		return StopReasonJSON(mainStopReason, nil)
 	}
-	return MarshalJSON(map[string]any{"type": "requires_action", "event_ids": append([]string{}, waiting...)})
+	return StopReasonJSON(StopReasonRequiresAction, waiting)
 }
 
 // insertSessionStatusEventTx writes a Session event, which belongs to no
@@ -137,7 +118,7 @@ func insertSessionStatusEventTx(ctx context.Context, tx *dbconnect.Tx, workspace
 	eventID := id.New("evt_")
 	_, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 		WorkspaceID: workspaceID, SessionID: sessionID, EventID: eventID, Sequence: sequence, Type: eventType,
-		PayloadJSON: payloadJSON, ProjectionJSON: payloadJSON, Visibility: "public", SessionVisible: true,
+		PayloadJSON: payloadJSON, Visibility: "public", SessionVisible: true,
 		CreatedAt: now, ProcessedAt: &now,
 	})
 	return eventID, err

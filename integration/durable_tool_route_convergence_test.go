@@ -31,16 +31,17 @@ func TestPostgreSQLRuntimeTerminationClosesMainAndSiblingToolRoutesAtomically(t 
 	childScope := sessionfixture.BridgeAPIScope(fixture.sessionID, childID, fixture.bindingID, 1, fixture.podUID)
 	mainToolID := writeDurableOrdinaryToolUseForTest(t, fixture.store, mainScope, "mreq_termination_main_tool", "call_termination_main_tool", "Read", `{"path":"main.txt"}`)
 	childToolID := writeDurableOrdinaryToolUseForTest(t, fixture.store, childScope, "mreq_termination_child_tool", "call_termination_child_tool", "Read", `{"path":"child.txt"}`)
-	if _, err := fixture.admin.ExecContext(context.Background(), `UPDATE session_pending_tool_uses SET status='pending',decision=NULL WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, fixture.sessionID, childToolID); err != nil {
+	if _, err := fixture.admin.ExecContext(context.Background(), `UPDATE session_tool_calls SET status='pending',decision=NULL WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, fixture.sessionID, childToolID); err != nil {
 		t.Fatalf("make sibling pending/ask route: %v", err)
 	}
 	seedBridgeAPIEvent(t, fixture.admin, "default", fixture.sessionID, requestChildID, requestStartID, 1,
 		"span.model_request_start", `{"type":"span.model_request_start","model_request_id":"`+requestID+`"}`)
 	if _, err := fixture.admin.ExecContext(context.Background(), `UPDATE session_events
-		SET model_request_id=$3, projection_json='{"request_kind":"agent_provider_request","context_through_message_sequence":0}'
+		SET model_request_id=$3
 		WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, fixture.sessionID, requestStartID, requestID); err != nil {
 		t.Fatalf("seed sibling open Request: %v", err)
 	}
+	sessionfixture.SeedOpenRequestForTest(t, fixture.admin, "default", fixture.sessionID, requestChildID, requestID, "agent_provider_request", requestStartID, 1)
 	seedBridgeAPIEvent(t, fixture.admin, "default", fixture.sessionID, interruptChildID, interruptEventID, 1,
 		"user.interrupt", `{"type":"user.interrupt"}`)
 	seedRuntimeInboxBirthForJob(t, fixture.admin, jobrunner.RuntimeJob{
@@ -57,10 +58,10 @@ func TestPostgreSQLRuntimeTerminationClosesMainAndSiblingToolRoutesAtomically(t 
 	}
 	request := &bridgev1.CommitRuntimeTerminationRequest{
 		Scope: mainScope, RuntimeWriteId: running.GetCommitted().GetEventId(),
-		FailureJson: `{"type":"runtime","code":"runtime_invalid_sequence","message":"Runtime operation failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"},"reason":"runtime_contract_validation"}`,
+		Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"},
 	}
 	if _, err := fixture.admin.ExecContext(context.Background(), `CREATE FUNCTION fail_terminal_sibling_route_close() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'injected terminal route failure'; END; $$ LANGUAGE plpgsql;
-		CREATE TRIGGER fail_terminal_sibling_route_close BEFORE UPDATE ON session_pending_tool_uses
+		CREATE TRIGGER fail_terminal_sibling_route_close BEFORE UPDATE ON session_tool_calls
 		FOR EACH ROW WHEN (OLD.session_thread_id = 'thr_termination_tool_routes_child') EXECUTE FUNCTION fail_terminal_sibling_route_close()`); err != nil {
 		t.Fatalf("install terminal route rollback trigger: %v", err)
 	}
@@ -72,14 +73,14 @@ func TestPostgreSQLRuntimeTerminationClosesMainAndSiblingToolRoutesAtomically(t 
 	if err := fixture.admin.QueryRowContext(context.Background(), `SELECT
 		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type IN ('session.status_terminated','session.thread_status_terminated')),
 		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='agent.tool_result' AND tool_use_event_id IN ($2,$3)),
-		(SELECT count(*) FROM session_pending_tool_uses WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id IN ($2,$3) AND status IN ('pending','resolving'))`,
+		(SELECT count(*) FROM session_tool_calls WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id IN ($2,$3) AND status IN ('pending','resolving'))`,
 		fixture.sessionID, mainToolID, childToolID).Scan(&terminalEvents, &results, &nonterminalRoutes); err != nil {
 		t.Fatalf("read rolled-back termination routes: %v", err)
 	}
 	if terminalEvents != 0 || results != 0 || nonterminalRoutes != 2 {
 		t.Fatalf("rolled-back termination = terminal:%d results:%d nonterminal:%d", terminalEvents, results, nonterminalRoutes)
 	}
-	if _, err := fixture.admin.ExecContext(context.Background(), `DROP TRIGGER fail_terminal_sibling_route_close ON session_pending_tool_uses; DROP FUNCTION fail_terminal_sibling_route_close()`); err != nil {
+	if _, err := fixture.admin.ExecContext(context.Background(), `DROP TRIGGER fail_terminal_sibling_route_close ON session_tool_calls; DROP FUNCTION fail_terminal_sibling_route_close()`); err != nil {
 		t.Fatalf("remove terminal route rollback trigger: %v", err)
 	}
 	committed, err := fixture.server.CommitRuntimeTermination(context.Background(), request)
@@ -89,7 +90,7 @@ func TestPostgreSQLRuntimeTerminationClosesMainAndSiblingToolRoutesAtomically(t 
 	if err := fixture.admin.QueryRowContext(context.Background(), `SELECT
 		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type IN ('session.status_terminated','session.thread_status_terminated')),
 		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='agent.tool_result' AND tool_use_event_id IN ($2,$3)),
-		(SELECT count(*) FROM session_pending_tool_uses WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id IN ($2,$3) AND status IN ('pending','resolving')),
+		(SELECT count(*) FROM session_tool_calls WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id IN ($2,$3) AND status IN ('pending','resolving')),
 		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='span.model_request_end' AND model_request_id=$4),
 		(SELECT status FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id=$5),
 		(SELECT status FROM queue_jobs WHERE workspace_id='default' AND dedupe_key=$6)`,

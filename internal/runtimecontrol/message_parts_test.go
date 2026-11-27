@@ -43,14 +43,10 @@ func TestPostgreSQLAssistantPartsAreAppendOnlyForServingRoles(t *testing.T) {
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 			sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, threadID, otherThread)
 			sessionfixture.SeedBridgeAPISession(t, admin, "ws_parts_other", "sesn_parts_other", "thr_parts_other")
-			if _, err := admin.ExecContext(ctx, `INSERT INTO session_messages (
-				workspace_id,session_id,session_thread_id,message_id,sequence,kind,data_json,created_at,updated_at
-			) VALUES ('default',$1,$2,'msg_parts_roles_user',1,'user','{"parts":[{"type":"text","text":"hi"}]}',now(),now())`, sessionID, threadID); err != nil {
-				t.Fatalf("seed embedded message: %v", err)
-			}
-			sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "default", sessionID, threadID, messageID, 2, nil, "mreq_parts_roles",
+			sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, threadID, "msg_parts_roles_user", 1, "user", `{"type":"text","text":"hi"}`)
+			sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "default", sessionID, threadID, messageID, 2, "mreq_parts_roles",
 				`{"type":"text","text":"seeded"}`)
-			sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "ws_parts_other", "sesn_parts_other", "thr_parts_other", "msg_parts_other", 1, nil, "mreq_parts_other",
+			sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "ws_parts_other", "sesn_parts_other", "thr_parts_other", "msg_parts_other", 1, "mreq_parts_other",
 				`{"type":"text","text":"other workspace"}`)
 
 			scope := &bridgev1.RuntimeScope{WorkspaceId: "default", SessionId: sessionID, SessionThreadId: threadID}
@@ -98,8 +94,6 @@ func TestPostgreSQLAssistantPartsAreAppendOnlyForServingRoles(t *testing.T) {
 				insert, "ws_parts_other", "sesn_parts_other", "thr_parts_other", "msg_parts_other", 1), "42501")
 			requireSQLState(t, "INSERT under another Thread", statement("wrong_thread",
 				insert, "default", sessionID, otherThread, messageID, 2), "23503")
-			requireSQLState(t, "INSERT under an embedded message", statement("embedded_parent",
-				insert, "default", sessionID, threadID, "msg_parts_roles_user", 0), "23503")
 			var visible int
 			if err := client.WithWorkspaceTx(ctx, "default", "runtimecontrol.test_parts_visibility", func(tx *dbconnect.Tx) error {
 				return tx.QueryRow(ctx, `SELECT count(*) FROM session_message_parts WHERE workspace_id='ws_parts_other'`).Scan(&visible)

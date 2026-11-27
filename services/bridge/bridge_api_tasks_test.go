@@ -162,8 +162,8 @@ func TestPostgreSQLBridgeAPIStoreCommitTaskNotificationProjectsRuntimeNotificati
 		t.Fatalf("read runtime notification messages: %v", err)
 	}
 	if err := admin.QueryRowContext(context.Background(),
-		`SELECT data_json
-		   FROM session_messages
+		`SELECT `+sessionfixture.MessageContentSQL+`
+		   FROM session_messages m
 		  WHERE workspace_id = 'default'
 		    AND session_id = 'sesn_bridge_task_notify'
 		    AND kind = 'runtime_notification'`).Scan(&notificationDataJSON); err != nil {

@@ -2,9 +2,7 @@ package agentruntimebridge
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,8 +66,7 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 		if _, err := f.admin.ExecContext(f.ctx, `CREATE FUNCTION reject_tool_use_rewrite() RETURNS trigger AS $$
 			BEGIN RAISE EXCEPTION 'Tool Use row rewritten after its declaration INSERT'; END; $$ LANGUAGE plpgsql;
 			CREATE TRIGGER reject_tool_use_rewrite BEFORE UPDATE ON session_events
-			FOR EACH ROW WHEN (OLD.model_tool_call_id LIKE 'call_relation_%' AND (NEW.projection_json IS DISTINCT FROM OLD.projection_json
-				OR NEW.payload_json IS DISTINCT FROM OLD.payload_json OR NEW.model_tool_call_id IS DISTINCT FROM OLD.model_tool_call_id))
+			FOR EACH ROW WHEN (OLD.model_tool_call_id LIKE 'call_relation_%' AND (NEW.payload_json IS DISTINCT FROM OLD.payload_json OR NEW.model_tool_call_id IS DISTINCT FROM OLD.model_tool_call_id))
 			EXECUTE FUNCTION reject_tool_use_rewrite()`); err != nil {
 			t.Fatalf("install Tool Use rewrite guard: %v", err)
 		}
@@ -77,13 +74,6 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 			sessionfixture.BridgeToolDeclarationForTest("call_relation_tool", "Read", `{"path":"a.txt"}`, "allow", "machine_tool"))
 		mcpUse := declareToolForRelationTest(t, f, f.scope, "relation-mcp", "request",
 			bridgeMCPToolDeclarationForTest("call_relation_mcp", "search", "github", `{"q":"x"}`, "allow"))
-		repairRequest := contentRepairRequest(f.scope)
-		repairRequest.ModelToolCallId = "call_relation_repair"
-		repairRequest.RepairKey = internalToolRepairKey("request", "call_relation_repair", "unknown")
-		repaired, err := f.store.CommitInternalToolRepair(f.ctx, repairRequest)
-		if err != nil || repaired.GetCommitted() == nil {
-			t.Fatalf("invalid-tool repair = %#v/%v; want committed", repaired, err)
-		}
 		for _, settlement := range []*bridgev1.RuntimeToolSettlement{
 			sessionfixture.BridgeCompletedToolSettlementForTest(toolUse, "read"),
 			sessionfixture.BridgeErrorToolSettlementForTest(mcpUse, "connector failed"),
@@ -105,26 +95,15 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 		if result := relationResultFor(t, facts, mcpUse); result.EventType != "agent.mcp_tool_result" {
 			t.Fatalf("MCP result = %+v", result)
 		}
-		repair := facts[repaired.GetCommitted().GetRepairEventId()]
-		if !repair.Repair || repair.ModelToolCallID != "call_relation_repair" || repair.ToolUseEventID != "" || len(facts) != 5 {
-			t.Fatalf("repair fact = %+v among %d Tool events", repair, len(facts))
-		}
-		var projection map[string]json.RawMessage
-		var projectionJSON string
-		if err := f.admin.QueryRowContext(f.ctx, `SELECT projection_json FROM session_events WHERE event_id=$1`, mcpUse).Scan(&projectionJSON); err != nil {
+		var callID, toolName, route, permission, server, canonical, provider string
+		if err := f.admin.QueryRowContext(f.ctx, `SELECT model_tool_call_id, tool_name, route_capability, evaluated_permission,
+			COALESCE(mcp_server_name, ''), canonical_execution_input, COALESCE(provider_input, '')
+			FROM session_tool_calls WHERE tool_use_event_id=$1`, mcpUse).Scan(&callID, &toolName, &route, &permission, &server, &canonical, &provider); err != nil {
 			t.Fatal(err)
 		}
-		if err := json.Unmarshal([]byte(projectionJSON), &projection); err != nil {
-			t.Fatal(err)
-		}
-		keys := make([]string, 0, len(projection))
-		for key := range projection {
-			keys = append(keys, key)
-		}
-		slices.Sort(keys)
-		if strings.Join(keys, ",") != "canonical_execution_input,evaluated_permission,event_type,mcp_server_name,model_tool_call_id,provider_input,route_capability,tool_name" ||
-			string(projection["mcp_server_name"]) != `"github"` {
-			t.Fatalf("MCP Tool Use projection = %s; want the complete declaration projection", projectionJSON)
+		if callID != "call_relation_mcp" || toolName != "search" || route != "mcp_execute" || permission != "allow" || server != "github" ||
+			canonical != `{"q":"x"}` || provider != `{"q":"x"}` {
+			t.Fatalf("MCP call row = %s/%s/%s/%s/%s/%s/%s; want the complete declaration", callID, toolName, route, permission, server, canonical, provider)
 		}
 	})
 
@@ -144,9 +123,9 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 		lease := mustLeaseBridgeQueueJob(t, queueStore, "relation-interrupt")
 		ended, err := f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{
 			Scope: f.scope, RuntimeWriteId: "relation-interrupt-end", ModelRequestId: "request",
-			FinishReason: "cancelled", UsageJson: `{}`, IsError: true, ErrorKind: "runtime_interrupted",
-			ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "interrupted", ToolUseEventIds: []string{toolUse}},
-			InterruptSettlement:      &bridgev1.RequestEndInterruptSettlement{RuntimeInputId: "rin_relation_interrupt", InterruptLeaseRef: sessionfixture.BridgeInterruptLeaseRef(lease)},
+			FinishReason: "cancelled", IsError: true, ErrorKind: "runtime_interrupted",
+
+			InterruptSettlement: &bridgev1.RequestEndInterruptSettlement{RuntimeInputId: "rin_relation_interrupt", InterruptLeaseRef: sessionfixture.BridgeInterruptLeaseRef(lease)},
 		})
 		if err != nil || ended.GetCommitted() == nil || len(ended.GetCommitted().GetInterruptToolResults()) != 1 {
 			t.Fatalf("interrupt request end = %#v/%v; want one interrupt Tool result", ended, err)
@@ -154,7 +133,7 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 		sessionfixture.RequireEventsProcessedForTest(t, f.admin, f.scope.SessionId, true, "agent.tool_result", "span.model_request_end")
 		facts := sessionfixture.RequireToolRelationFactsForTest(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId)
 		result := relationResultFor(t, facts, toolUse)
-		if relationRuntimeWriteID(t, f, result.EventID) != runtimecontrol.StableRuntimeID("interrupt_tool_result", "evt_relation_interrupt", toolUse) {
+		if relationRuntimeWriteID(t, f, result.EventID) != runtimecontrol.StableRuntimeID("call_closeout", "rin_relation_interrupt", toolUse) {
 			t.Fatalf("interrupt result %+v was not written by the interrupt writer", result)
 		}
 	})
@@ -181,7 +160,7 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 			sessionfixture.BridgeToolDeclarationForTest("call_relation_main", "Read", `{"path":"main.txt"}`, "allow", "machine_tool"))
 		if _, err := f.store.CommitRuntimeTermination(f.ctx, &bridgev1.CommitRuntimeTerminationRequest{
 			Scope: f.scope, RuntimeWriteId: "relation-termination",
-			FailureJson: `{"type":"provider","code":"provider_invalid_request","message":"Main failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"}}`,
+			Failure: &bridgev1.RuntimeFailure{Type: "provider", Code: "provider_invalid_request", Message: "Main failed."},
 		}); err != nil {
 			t.Fatalf("CommitRuntimeTermination: %v", err)
 		}
@@ -189,11 +168,11 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 			"agent.tool_result", "span.model_request_end", "session.error", "session.status_terminated", "session.thread_status_terminated")
 		facts := sessionfixture.RequireToolRelationFactsForTest(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId)
 		mainResult := relationResultFor(t, facts, mainUse)
-		if relationRuntimeWriteID(t, f, mainResult.EventID) != runtimecontrol.StableRuntimeID("runtime_termination_tool_result", "relation-termination", mainUse) {
+		if relationRuntimeWriteID(t, f, mainResult.EventID) != runtimecontrol.StableRuntimeID("call_closeout", "relation-termination", mainUse) {
 			t.Fatalf("main result %+v was not written by the Thread termination writer", mainResult)
 		}
 		childResult := relationResultFor(t, facts, childUse)
-		if childResult.ThreadID != childID || relationRuntimeWriteID(t, f, childResult.EventID) != "rwrite_session_termination_tool_relation-termination_"+childUse {
+		if childResult.ThreadID != childID || relationRuntimeWriteID(t, f, childResult.EventID) != runtimecontrol.StableRuntimeID("call_closeout", "relation-termination", childUse) {
 			t.Fatalf("child result %+v was not written by the shared terminal writer", childResult)
 		}
 	})
@@ -261,15 +240,6 @@ func TestPostgreSQLWriteEventToolUseStorabilityAndMessageIndependence(t *testing
 		t.Fatalf("settle Tool Result with escaped U+0000: %v", err)
 	}
 	sessionfixture.BridgeRequireToolSettlementOutcomeForTest(t, settled, "committed")
-	var resultProjection string
-	if err := f.admin.QueryRowContext(f.ctx, `SELECT projection_json FROM session_events
-		WHERE workspace_id=$1 AND session_id=$2 AND type='agent.tool_result' AND tool_use_event_id=$3`,
-		f.scope.WorkspaceId, f.scope.SessionId, toolUse).Scan(&resultProjection); err != nil {
-		t.Fatalf("read committed Tool Result: %v", err)
-	}
-	if !strings.Contains(resultProjection, `\u0000`) {
-		t.Fatalf("committed Tool Result projection = %s; want escaped U+0000", resultProjection)
-	}
 }
 
 // Call-ID identity is the Thread's unique index: reuse after settlement and
@@ -295,16 +265,15 @@ func TestPostgreSQLToolCallIdentityIsThreadScopedAcrossCompaction(t *testing.T) 
 	sessionfixture.BridgeRequireToolSettlementOutcomeForTest(t, settled, "committed")
 	assistant := first.GetCommitted().GetAssignedMessageSequence()
 	if _, err := f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{
-		Scope: f.scope, RuntimeWriteId: "identity-end", ModelRequestId: "request", FinishReason: "tool_calls", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed", AssistantMessageSequence: &assistant, ToolUseEventIds: []string{toolUse}},
+		Scope: f.scope, RuntimeWriteId: "identity-end", ModelRequestId: "request", FinishReason: "tool_calls",
 	}); err != nil {
 		t.Fatalf("seal c1 request: %v", err)
 	}
 	seedBridgeAPIRequestStart(t, f.store, f.scope, "identity-compact-start", "compact", runtimecontrol.RequestKindCompactionSummary, assistant)
 	compacted, err := f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{
-		Scope: f.scope, RuntimeWriteId: "identity-compact-end", ModelRequestId: "compact", FinishReason: "end_turn", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "compacted"},
-		CompactionContext:        sessionfixture.BridgeTextContextDeltaForTest("summary"), CompactedThroughMessageSequence: &assistant,
+		Scope: f.scope, RuntimeWriteId: "identity-compact-end", ModelRequestId: "compact", FinishReason: "end_turn",
+
+		CompactionContext: sessionfixture.BridgeTextContextDeltaForTest("summary"), CompactedThroughMessageSequence: &assistant,
 		CompactionEventPayloadJson: `{"type":"agent.thread_context_compacted"}`,
 	})
 	if err != nil || compacted.GetCommitted() == nil {
@@ -390,7 +359,6 @@ func TestPostgreSQLToolRelationConstraintsRejectMalformedRows(t *testing.T) {
 		{"message with reference", f.scope.SessionThreadId, "agent.message", `{}`, "request", nil, toolUse, "23514", "session_events_tool_relation_shape"},
 		{"empty call ID", f.scope.SessionThreadId, "agent.tool_use", `{}`, "request", "", nil, "23514", "session_events_tool_relation_shape"},
 		{"unstorable Tool Use", f.scope.SessionThreadId, "agent.tool_use", `{"input":"a\u0000b"}`, "request", "call_constraint_nul", nil, "22P05", ""},
-		{"agent mail without envelope identity", f.scope.SessionThreadId, "agent.thread_message_sent", `{"delivery_id":"delivery_constraint"}`, nil, nil, nil, "23514", "session_events_agent_mail_shape"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := insert(tc.thread, "evt_constraint_"+strings.ReplaceAll(tc.name, " ", "_"), tc.eventType, tc.payload, tc.request, tc.call, tc.use)
@@ -401,34 +369,6 @@ func TestPostgreSQLToolRelationConstraintsRejectMalformedRows(t *testing.T) {
 		})
 	}
 
-	repairRequest := contentRepairRequest(f.scope)
-	repaired, err := f.store.CommitInternalToolRepair(f.ctx, repairRequest)
-	if err != nil || repaired.GetCommitted() == nil {
-		t.Fatalf("invalid-tool repair = %#v/%v", repaired, err)
-	}
-	repairID := repaired.GetCommitted().GetRepairEventId()
-	var callParts, errorResults, references, repairCalls, unfinished int
-	if err := f.admin.QueryRowContext(f.ctx, `SELECT
-		(SELECT count(*) FROM session_message_parts part
-		  WHERE part.workspace_id=$1 AND part.session_id=$2 AND part.part_kind='tool_call' AND part.model_tool_call_id='call'),
-		(SELECT count(*) FROM session_message_parts part
-		  WHERE part.workspace_id=$1 AND part.session_id=$2 AND part.part_kind='tool_result' AND part.model_tool_call_id='call' AND part.data_json::jsonb->'result'->>'type'='error'),
-		(SELECT count(*) FROM session_events WHERE event_id=$3 AND tool_use_event_id IS NOT NULL),
-		(SELECT count(*) FROM session_events WHERE workspace_id=$1 AND session_id=$2 AND model_tool_call_id='call'),
-		(SELECT count(*) FROM session_events tool WHERE tool.workspace_id=$1 AND tool.session_id=$2
-		  AND tool.type IN ('agent.tool_use','agent.mcp_tool_use')
-		  AND NOT EXISTS (SELECT 1 FROM session_events result WHERE result.workspace_id=tool.workspace_id
-		    AND result.session_id=tool.session_id AND result.session_thread_id=tool.session_thread_id
-		    AND result.tool_use_event_id=tool.event_id))`,
-		f.scope.WorkspaceId, f.scope.SessionId, repairID).Scan(&callParts, &errorResults, &references, &repairCalls, &unfinished); err != nil {
-		t.Fatalf("read repair relation: %v", err)
-	}
-	if callParts != 1 || errorResults != 1 || references != 0 || repairCalls != 1 || unfinished != 0 {
-		t.Fatalf("repair relation = calls %d errors %d references %d call rows %d unfinished %d", callParts, errorResults, references, repairCalls, unfinished)
-	}
-	if !sessionfixture.RequireToolRelationFactsForTest(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId)[repairID].Repair {
-		t.Fatal("repair event is not classified by its call-ID column")
-	}
 }
 
 // A unique violation raised by a Tool event INSERT maps by constraint name.
@@ -459,7 +399,7 @@ func TestPostgreSQLToolRelationUniqueViolationsMapByConstraint(t *testing.T) {
 	var attempts int64
 	var routeStatus string
 	if err := f.admin.QueryRowContext(f.ctx, `SELECT (SELECT last_value FROM forced_result_conflicts),
-		(SELECT status FROM session_pending_tool_uses WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3)`,
+		(SELECT status FROM session_tool_calls WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3)`,
 		f.scope.WorkspaceId, f.scope.SessionId, toolUse).Scan(&attempts, &routeStatus); err != nil {
 		t.Fatal(err)
 	}
@@ -470,15 +410,6 @@ func TestPostgreSQLToolRelationUniqueViolationsMapByConstraint(t *testing.T) {
 		t.Fatal("forced result conflict left events, messages, changes or receipts")
 	}
 
-	repairRequest := contentRepairRequest(f.scope)
-	repairRequest.ModelToolCallId = "call_mapping"
-	repairRequest.RepairKey = internalToolRepairKey("request", "call_mapping", "unknown")
-	if repaired, err := f.store.CommitInternalToolRepair(f.ctx, repairRequest); status.Code(err) != codes.AlreadyExists || repaired != nil {
-		t.Fatalf("repair reusing a declared call ID = %#v/%v; want AlreadyExists", repaired, err)
-	}
-	if after := f.snapshot(t); after != before {
-		t.Fatal("rejected repair left events, messages, changes or receipts")
-	}
 }
 
 // A compaction checkpoint admits only text parts: empty text and text at the
@@ -506,9 +437,9 @@ func TestPostgreSQLCompactionAdmitsOnlyTextParts(t *testing.T) {
 	}
 	end := func(scope *bridgev1.RuntimeScope, request string, writeID string, boundary int64, consume *bridgev1.PrefixConsumptionDraft, parts []*bridgev1.RuntimeContextPart) (*bridgev1.WriteRequestEndResponse, error) {
 		return f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{
-			Scope: scope, RuntimeWriteId: writeID, ModelRequestId: request, FinishReason: "end_turn", UsageJson: `{}`,
-			ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "compacted"},
-			CompactionContext:        &bridgev1.RuntimeContextDelta{Parts: parts}, CompactedThroughMessageSequence: &boundary,
+			Scope: scope, RuntimeWriteId: writeID, ModelRequestId: request, FinishReason: "end_turn",
+
+			CompactionContext: &bridgev1.RuntimeContextDelta{Parts: parts}, CompactedThroughMessageSequence: &boundary,
 			CompactionEventPayloadJson: `{"type":"agent.thread_context_compacted"}`, PrefixConsumption: consume,
 		})
 	}
@@ -518,8 +449,8 @@ func TestPostgreSQLCompactionAdmitsOnlyTextParts(t *testing.T) {
 		t.Helper()
 		var state string
 		if err := f.admin.QueryRowContext(f.ctx, `SELECT
-			COALESCE((SELECT string_agg(session_thread_id || ':' || sequence || ':' || data_json, '|' ORDER BY session_thread_id, sequence)
-			  FROM session_messages WHERE workspace_id=$1 AND session_id=$2 AND kind='compaction'), '') || '#' ||
+			COALESCE((SELECT string_agg(m.session_thread_id || ':' || m.sequence || ':' || `+sessionfixture.MessageContentSQL+`, '|' ORDER BY m.session_thread_id, m.sequence)
+			  FROM session_messages m WHERE workspace_id=$1 AND session_id=$2 AND kind='compaction'), '') || '#' ||
 			COALESCE((SELECT consumed_by_checkpoint_message_id FROM session_thread_context_prefixes WHERE workspace_id=$1 AND child_thread_id=$3), '')`,
 			f.scope.WorkspaceId, f.scope.SessionId, childID).Scan(&state); err != nil {
 			t.Fatalf("read checkpoints: %v", err)
@@ -633,9 +564,9 @@ func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing
 			lease := mustLeaseBridgeQueueJob(t, queueStore, "race-interrupt")
 			response, err := f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{
 				Scope: f.scope, RuntimeWriteId: "race-interrupt-end", ModelRequestId: "request",
-				FinishReason: "cancelled", UsageJson: `{}`, IsError: true, ErrorKind: "runtime_interrupted",
-				ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "interrupted", ToolUseEventIds: []string{toolUse}},
-				InterruptSettlement:      &bridgev1.RequestEndInterruptSettlement{RuntimeInputId: "rin_race_interrupt", InterruptLeaseRef: sessionfixture.BridgeInterruptLeaseRef(lease)},
+				FinishReason: "cancelled", IsError: true, ErrorKind: "runtime_interrupted",
+
+				InterruptSettlement: &bridgev1.RequestEndInterruptSettlement{RuntimeInputId: "rin_race_interrupt", InterruptLeaseRef: sessionfixture.BridgeInterruptLeaseRef(lease)},
 			})
 			if err != nil || response.GetCommitted() == nil {
 				t.Fatalf("interrupt = %#v/%v; want committed", response, err)
@@ -700,7 +631,7 @@ func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing
 		}
 		results, parts, _ := toolResultCustody(t, f, toolUse, "call_rollback")
 		var routeStatus string
-		if err := f.admin.QueryRowContext(f.ctx, `SELECT status FROM session_pending_tool_uses WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3`,
+		if err := f.admin.QueryRowContext(f.ctx, `SELECT status FROM session_tool_calls WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3`,
 			f.scope.WorkspaceId, f.scope.SessionId, toolUse).Scan(&routeStatus); err != nil {
 			t.Fatal(err)
 		}
@@ -871,66 +802,5 @@ func TestPostgreSQLChildControlAndAgentMailSourcesFollowToolResult(t *testing.T)
 	}
 	if childStatus == "closed_for_runtime" || closeReceipts != 0 || sentMail != 0 {
 		t.Fatalf("child status %s, close receipts %d, sent mail %d; want the child open and no receipt or mail", childStatus, closeReceipts, sentMail)
-	}
-}
-
-// A child's frozen prefix includes a Pod-lost Assistant message only when its
-// request's Tool Calls are complete. Completeness is read from the relation:
-// a Tool Use answered through tool_use_event_id, or the invalid-tool repair
-// recognized by its call-ID column. An unanswered Tool Use excludes the
-// message.
-func TestPostgreSQLPodLostPrefixEligibilityFollowsToolRelation(t *testing.T) {
-	f := newContentDeclarationFixture(t)
-	call := func(id string) string {
-		return `{"type":"tool_call","modelToolCallId":"` + id + `","toolName":"Read","canonicalInput":{}}`
-	}
-	result := func(id string) string {
-		return `{"type":"tool_result","modelToolCallId":"` + id + `","result":{"type":"error","error":{"type":"runtime_pod_lost","message":"lost","retryable":false}}}`
-	}
-	for i, message := range []struct {
-		request string
-		parts   []string
-	}{
-		{"mreq_prefix_answered", []string{call("call_prefix_answered"), result("call_prefix_answered")}},
-		{"mreq_prefix_unanswered", []string{call("call_prefix_unanswered")}},
-		{"mreq_prefix_repaired", []string{call("call_prefix_repaired"), result("call_prefix_repaired")}},
-	} {
-		sessionfixture.SeedAssistantMessagePartsForTest(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId,
-			"msg_"+message.request, int64(i+1), nil, message.request, message.parts...)
-		seedBridgeAPIEvent(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, "evt_end_"+message.request,
-			sessionfixture.NextBridgeAPIEventSequenceForTest(t, f.admin, f.scope.SessionId, f.scope.SessionThreadId),
-			"span.model_request_end", `{"is_error":true,"error_kind":"runtime_pod_lost"}`)
-		if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_events SET model_request_id=$2 WHERE event_id=$1`, "evt_end_"+message.request, message.request); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, request := range []string{"mreq_prefix_answered", "mreq_prefix_unanswered"} {
-		toolUse := "evt_use_" + request
-		seedBridgeAPIEvent(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, toolUse,
-			sessionfixture.NextBridgeAPIEventSequenceForTest(t, f.admin, f.scope.SessionId, f.scope.SessionThreadId),
-			"agent.tool_use", `{"name":"Read","input":{}}`)
-		if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_events SET model_request_id=$2 WHERE event_id=$1`, toolUse, request); err != nil {
-			t.Fatal(err)
-		}
-	}
-	answerToolUseForRelationTest(t, f.admin, f.scope, "evt_use_mreq_prefix_answered")
-	seedBridgeAPIEvent(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, "evt_repair_prefix",
-		sessionfixture.NextBridgeAPIEventSequenceForTest(t, f.admin, f.scope.SessionId, f.scope.SessionThreadId),
-		"agent.tool_result", `{"type":"agent.tool_result","model_tool_call_id":"call_prefix_repaired","tool_name":"Read","repair_kind":"invalid_tool"}`)
-	if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_events SET model_request_id='mreq_prefix_repaired' WHERE event_id='evt_repair_prefix'`); err != nil {
-		t.Fatal(err)
-	}
-	var sequences []int64
-	if err := dbconnect.NewClientForTesting(f.workload.DB).WithWorkspaceTx(f.ctx, f.scope.WorkspaceId, "test.pod_lost_prefix", func(tx *dbconnect.Tx) error {
-		entries, _, err := loadDurablePrefixEntriesThroughTx(f.ctx, tx, f.scope, 3)
-		for _, entry := range entries {
-			sequences = append(sequences, entry.MessageSequence)
-		}
-		return err
-	}); err != nil {
-		t.Fatalf("load frozen prefix: %v", err)
-	}
-	if !slices.Equal(sequences, []int64{1, 3}) {
-		t.Fatalf("Pod-lost prefix messages = %v; want the answered and repaired requests only", sequences)
 	}
 }

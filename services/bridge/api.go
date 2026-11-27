@@ -17,6 +17,7 @@ type BridgeAPIStore interface {
 	RegisterRuntimeProcess(context.Context, *bridgev1.RegisterRuntimeProcessRequest) (*bridgev1.RegisterRuntimeProcessResponse, error)
 	ReportRuntimeProcess(context.Context, *bridgev1.ReportRuntimeProcessRequest) (*bridgev1.ReportRuntimeProcessResponse, error)
 	LoadContext(context.Context, *bridgev1.LoadContextRequest) (*bridgev1.LoadContextResponse, error)
+	ReadInputContent(context.Context, *bridgev1.ReadInputContentRequest) (*bridgev1.ReadInputContentResponse, error)
 	RefreshRuntimeBindingToken(context.Context, *bridgev1.RefreshRuntimeBindingTokenRequest) (*bridgev1.RefreshRuntimeBindingTokenResponse, error)
 	CommitInputs(context.Context, *bridgev1.CommitInputsRequest) (*bridgev1.CommitInputsResponse, error)
 	CommitTaskNotificationResult(context.Context, *bridgev1.CommitTaskNotificationResultRequest) (*bridgev1.CommitTaskNotificationResultResponse, error)
@@ -47,7 +48,6 @@ type BridgeAPIStore interface {
 	ClaimMcpToolResult(context.Context, *bridgev1.ClaimMcpToolResultRequest) (*bridgev1.ClaimMcpToolResultResponse, error)
 	CommitMcpToolResult(context.Context, *bridgev1.CommitMcpToolResultRequest) (*bridgev1.CommitMcpToolResultResponse, error)
 	RelinquishMcpToolResult(context.Context, *bridgev1.RelinquishMcpToolResultRequest) (*bridgev1.RelinquishMcpToolResultResponse, error)
-	CommitInternalToolRepair(context.Context, *bridgev1.CommitInternalToolRepairRequest) (*bridgev1.CommitInternalToolRepairResponse, error)
 	CommitRuntimeTermination(context.Context, *bridgev1.CommitRuntimeTerminationRequest) (*bridgev1.CommitRuntimeTerminationResponse, error)
 }
 
@@ -78,6 +78,14 @@ func (s BridgeAPIServer) LoadContext(ctx context.Context, request *bridgev1.Load
 		return nil, err
 	}
 	return store.LoadContext(ctx, request)
+}
+
+func (s BridgeAPIServer) ReadInputContent(ctx context.Context, request *bridgev1.ReadInputContentRequest) (*bridgev1.ReadInputContentResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	return store.ReadInputContent(ctx, request)
 }
 
 func (s BridgeAPIServer) RefreshRuntimeBindingToken(ctx context.Context, request *bridgev1.RefreshRuntimeBindingTokenRequest) (*bridgev1.RefreshRuntimeBindingTokenResponse, error) {
@@ -358,12 +366,4 @@ func (s BridgeAPIServer) RelinquishMcpToolResult(ctx context.Context, request *b
 		return nil, err
 	}
 	return store.RelinquishMcpToolResult(ctx, request)
-}
-
-func (s BridgeAPIServer) CommitInternalToolRepair(ctx context.Context, request *bridgev1.CommitInternalToolRepairRequest) (*bridgev1.CommitInternalToolRepairResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.CommitInternalToolRepair(ctx, request)
 }

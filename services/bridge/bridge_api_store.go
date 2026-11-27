@@ -57,7 +57,6 @@ const (
 	bridgeOpCancelCommand            = "cancel_command"
 	bridgeOpCommitMcpToolResult      = "commit_mcp_tool_result"
 	bridgeOpRelinquishMcpToolResult  = "relinquish_mcp_tool_result"
-	bridgeOpCommitInternalToolRepair = "commit_internal_tool_repair"
 	bridgeOpCommitRuntimeTermination = "commit_runtime_termination"
 
 	bridgeToolKindMCP            = "mcp"
@@ -592,13 +591,6 @@ func verifyRuntimeThreadScopeTx(ctx context.Context, tx *dbconnect.Tx, scope *br
 		return err
 	}
 	return nil
-}
-
-func nullableInt64(value *int64) sql.NullInt64 {
-	if value == nil {
-		return sql.NullInt64{}
-	}
-	return sql.NullInt64{Int64: *value, Valid: true}
 }
 
 // defaultTime parses a wire timestamp, falling back when the caller omitted it.

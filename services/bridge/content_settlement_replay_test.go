@@ -65,7 +65,7 @@ func TestPostgreSQLToolSettlementReplayTransactions(t *testing.T) {
 			}
 			if variant == "precommit-rollback" {
 				if _, err := f.admin.ExecContext(f.ctx, `CREATE FUNCTION content_fail_settlement() RETURNS trigger AS $$ BEGIN RETURN NULL; END; $$ LANGUAGE plpgsql;
-				CREATE TRIGGER content_fail_settlement BEFORE UPDATE ON session_pending_tool_uses FOR EACH ROW EXECUTE FUNCTION content_fail_settlement()`); err != nil {
+				CREATE TRIGGER content_fail_settlement BEFORE UPDATE ON session_tool_calls FOR EACH ROW EXECUTE FUNCTION content_fail_settlement()`); err != nil {
 					t.Fatal(err)
 				}
 				if response, err := client.SettleToolResult(ctx, request); err == nil || response != nil {
@@ -75,7 +75,7 @@ func TestPostgreSQLToolSettlementReplayTransactions(t *testing.T) {
 					t.Fatal("precommit failure leaked content/Event/change/receipt")
 				}
 				assertContentSettlementRoute(t, f, toolID, "resolving", 0)
-				if _, err := f.admin.ExecContext(f.ctx, `DROP TRIGGER content_fail_settlement ON session_pending_tool_uses; DROP FUNCTION content_fail_settlement()`); err != nil {
+				if _, err := f.admin.ExecContext(f.ctx, `DROP TRIGGER content_fail_settlement ON session_tool_calls; DROP FUNCTION content_fail_settlement()`); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -160,7 +160,7 @@ func assertContentSettlementRoute(t *testing.T, f contentDeclarationFixture, too
 	t.Helper()
 	var statusValue string
 	var results int
-	if err := f.admin.QueryRowContext(f.ctx, `SELECT status,(SELECT count(*) FROM session_events e WHERE e.workspace_id=p.workspace_id AND e.session_id=p.session_id AND e.type='agent.tool_result' AND e.payload_json::jsonb->>'tool_use_id'=p.tool_use_event_id) FROM session_pending_tool_uses p WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, f.scope.SessionId, toolID).Scan(&statusValue, &results); err != nil {
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT status,(SELECT count(*) FROM session_events e WHERE e.workspace_id=p.workspace_id AND e.session_id=p.session_id AND e.type='agent.tool_result' AND e.payload_json::jsonb->>'tool_use_id'=p.tool_use_event_id) FROM session_tool_calls p WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, f.scope.SessionId, toolID).Scan(&statusValue, &results); err != nil {
 		t.Fatal(err)
 	}
 	if statusValue != wantStatus || results != wantResults {

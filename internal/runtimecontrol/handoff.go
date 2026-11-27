@@ -165,14 +165,11 @@ func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, ses
 	for _, fact := range facts {
 		var openProvider, unownedTool, uncommittedReviewer, pendingTool bool
 		err := tx.QueryRow(ctx, `SELECT
-   EXISTS(SELECT 1 FROM session_events started WHERE started.workspace_id=$1 AND started.session_id=$2 AND started.session_thread_id=$3 AND started.type='span.model_request_start'
-    AND NOT EXISTS(SELECT 1 FROM session_events ended WHERE ended.workspace_id=started.workspace_id AND ended.session_id=started.session_id AND ended.session_thread_id=started.session_thread_id AND ended.model_request_id=started.model_request_id AND ended.type='span.model_request_end')),
-   EXISTS(SELECT 1 FROM session_events tool WHERE tool.workspace_id=$1 AND tool.session_id=$2 AND tool.session_thread_id=$3 AND tool.type IN ('agent.tool_use','agent.mcp_tool_use')
-    AND NOT EXISTS(SELECT 1 FROM session_events settled WHERE settled.workspace_id=tool.workspace_id AND settled.session_id=tool.session_id AND settled.session_thread_id=tool.session_thread_id AND settled.type IN ('agent.tool_result','agent.mcp_tool_result')
-      AND settled.tool_use_event_id=tool.event_id)
-    AND NOT EXISTS(SELECT 1 FROM session_pending_tool_uses approval WHERE approval.workspace_id=tool.workspace_id AND approval.session_id=tool.session_id AND approval.session_thread_id=tool.session_thread_id AND approval.tool_use_event_id=tool.event_id AND approval.status IN ('pending','resolving') AND (approval.decision IS NULL OR approval.decision='deny') AND tool.projection_json::jsonb->>'evaluated_permission'='ask')),
+   EXISTS(SELECT 1 FROM session_model_requests request WHERE request.workspace_id=$1 AND request.session_id=$2 AND request.session_thread_id=$3 AND request.state='open'),
+   EXISTS(SELECT 1 FROM session_tool_calls tool WHERE tool.workspace_id=$1 AND tool.session_id=$2 AND tool.session_thread_id=$3 AND tool.result_event_id IS NULL
+    AND NOT (tool.evaluated_permission='ask' AND tool.status IN ('pending','resolving') AND (tool.decision IS NULL OR tool.decision='deny'))),
    EXISTS(SELECT 1 FROM session_runtime_inbox reviewer WHERE reviewer.workspace_id=$1 AND reviewer.session_id=$2 AND reviewer.session_thread_id=$3 AND reviewer.input_kind='approval_review' AND reviewer.status IN ('delivering','accepted')),
-   EXISTS(SELECT 1 FROM session_pending_tool_uses pending WHERE pending.workspace_id=$1 AND pending.session_id=$2 AND pending.session_thread_id=$3 AND pending.status IN ('pending','resolving'))`, workspaceID, sessionID, fact.id).Scan(&openProvider, &unownedTool, &uncommittedReviewer, &pendingTool)
+   EXISTS(SELECT 1 FROM session_tool_calls pending WHERE pending.workspace_id=$1 AND pending.session_id=$2 AND pending.session_thread_id=$3 AND pending.status IN ('pending','resolving'))`, workspaceID, sessionID, fact.id).Scan(&openProvider, &unownedTool, &uncommittedReviewer, &pendingTool)
 		if err != nil {
 			return nil, err
 		}
@@ -183,7 +180,7 @@ func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, ses
 		if openProvider || unownedTool || uncommittedReviewer || closing {
 			return nil, LifecycleError(codes.FailedPrecondition, "RUNTIME_NOT_CHECKPOINTED", "runtime Thread has unresolved checkpoint custody")
 		}
-		turnID, err := LoadOpenDurableTurnIDTx(ctx, tx, SessionScope(workspaceID, sessionID, fact.id))
+		turnID, err := OpenRunIDTx(ctx, tx, SessionScope(workspaceID, sessionID, fact.id))
 		if err != nil {
 			return nil, err
 		}

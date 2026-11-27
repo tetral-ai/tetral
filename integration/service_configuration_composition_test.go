@@ -47,7 +47,10 @@ func TestPostgreSQLSeparatedOwnersRuntimeConfiguration(t *testing.T) {
 			delete(hot, "session_id")
 			separatedEqual(t, hot, vectors[name].Hot)
 			scope := f.declare(t)
-			cold := f.cold(t, scope)["runtimeConfig"].(map[string]any)
+			var cold map[string]any
+			if err := json.Unmarshal([]byte(f.cold(t, scope).GetRuntimeConfigJson()), &cold); err != nil {
+				t.Fatal(err)
+			}
 			projection := map[string]any{}
 			for key := range vectors[name].Cold {
 				projection[key] = cold[key]

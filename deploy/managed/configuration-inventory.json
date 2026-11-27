@@ -704,7 +704,6 @@
         "TETRAL_BRIDGE_CLOSE_APPROVAL_REVIEWER_TIMEOUT_MS",
         "TETRAL_BRIDGE_CLOSE_CHILD_CONTROL_TIMEOUT_MS",
         "TETRAL_BRIDGE_COMMIT_INPUTS_TIMEOUT_MS",
-        "TETRAL_BRIDGE_COMMIT_INTERNAL_TOOL_REPAIR_TIMEOUT_MS",
         "TETRAL_BRIDGE_COMMIT_MCP_TOOL_RESULT_TIMEOUT_MS",
         "TETRAL_BRIDGE_COMMIT_RUNTIME_TERMINATION_TIMEOUT_MS",
         "TETRAL_BRIDGE_COMMIT_TASK_NOTIFICATION_RESULT_TIMEOUT_MS",
@@ -717,6 +716,7 @@
         "TETRAL_BRIDGE_LOAD_CONTEXT_TIMEOUT_MS",
         "TETRAL_BRIDGE_MARK_CHILD_THREAD_ACTIVE_TIMEOUT_MS",
         "TETRAL_BRIDGE_READ_AGENT_MAIL_TIMEOUT_MS",
+        "TETRAL_BRIDGE_READ_INPUT_CONTENT_TIMEOUT_MS",
         "TETRAL_BRIDGE_REFRESH_RUNTIME_BINDING_TOKEN_TIMEOUT_MS",
         "TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS",
         "TETRAL_BRIDGE_RELINQUISH_MCP_TOOL_RESULT_TIMEOUT_MS",
@@ -733,6 +733,11 @@
         "loadContext": {
           "kind": "fixed",
           "environment_key": "TETRAL_BRIDGE_LOAD_CONTEXT_TIMEOUT_MS",
+          "timeout_ms": 30000
+        },
+        "readInputContent": {
+          "kind": "fixed",
+          "environment_key": "TETRAL_BRIDGE_READ_INPUT_CONTENT_TIMEOUT_MS",
           "timeout_ms": 30000
         },
         "refreshRuntimeBindingToken": {
@@ -883,11 +888,6 @@
           "kind": "fixed",
           "environment_key": "TETRAL_BRIDGE_RELINQUISH_MCP_TOOL_RESULT_TIMEOUT_MS",
           "timeout_ms": 10000
-        },
-        "commitInternalToolRepair": {
-          "kind": "fixed",
-          "environment_key": "TETRAL_BRIDGE_COMMIT_INTERNAL_TOOL_REPAIR_TIMEOUT_MS",
-          "timeout_ms": 3000
         },
         "commitRuntimeTermination": {
           "kind": "fixed",

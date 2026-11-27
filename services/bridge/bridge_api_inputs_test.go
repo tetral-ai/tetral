@@ -74,8 +74,8 @@ func TestPostgreSQLWriteRequestEndAtomicallyCommitsActiveRunInterrupt(t *testing
 	interruptLease := mustLeaseBridgeQueueJob(t, queueStore, "atomic-active-interrupt")
 	ended, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_atomic_active_end", ModelRequestId: modelRequestID,
-		FinishReason: "cancelled", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "interrupted"}, IsError: true, ErrorKind: "runtime_interrupted",
+		FinishReason: "cancelled",
+		IsError:      true, ErrorKind: "runtime_interrupted",
 		InterruptSettlement: &bridgev1.RequestEndInterruptSettlement{RuntimeInputId: interruptID, InterruptLeaseRef: sessionfixture.BridgeInterruptLeaseRef(interruptLease)},
 	})
 	if err != nil || ended.GetCommitted() == nil {
@@ -123,19 +123,19 @@ func TestPostgreSQLInterruptCommitCancelsTheAcceptedInputsTheRuntimeDrops(t *tes
 	inbox(childID, "rin_drops_message", "messages", "accepted", 1)
 	inbox(childID, "rin_drops_rejection", "rejection", "accepted", 2)
 	inbox(childID, "rin_drops_committed", "messages", "committed", 3)
-	inbox(childID, "rin_drops_after_fence", "messages", "accepted", 5)
 	inbox(mainID, "rin_drops_other_thread", "messages", "accepted", 1)
 	if _, err := admin.Exec(`INSERT INTO session_runtime_inbox (workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
-		event_ids_json, status, binding_id, binding_generation, target_pod_uid, created_at, updated_at)
-		VALUES ('default', $1, $2, 'task_notification:task_drops', 'task_notification', '[]', 'accepted', $3, 1, $4, now(), now()),
-		       ('default', $1, $2, 'agent_mail:mail_drops', 'agent_mail', '[]', 'accepted', $3, 1, $4, now(), now())`,
-		sessionID, childID, bindingID, podUID); err != nil {
+		event_ids_json, status, binding_id, binding_generation, target_pod_uid, mail_delivery_id, mail_source_thread_id, mail_cause, created_at, updated_at)
+		VALUES ('default', $1, $2, 'task_notification:task_drops', 'task_notification', '[]', 'accepted', $3, 1, $4, NULL, NULL, NULL, now(), now()),
+		       ('default', $1, $2, 'agent_mail:mail_drops', 'agent_mail', '[]', 'accepted', $3, 1, $4, 'mail_drops', $5, 'send_message', now(), now())`,
+		sessionID, childID, bindingID, podUID, mainID); err != nil {
 		t.Fatal(err)
 	}
 
 	seedBridgeAPIEvent(t, admin, "default", sessionID, childID, eventID, 4, "user.interrupt", `{}`)
 	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, childID, interruptID, "interrupt_control",
 		`["`+eventID+`"]`, "accepted", bindingID, podUID, 4, 4)
+	inbox(childID, "rin_drops_after_fence", "messages", "accepted", 5)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, childID, interruptID, "interrupt_control", eventID, 4, queue.DefaultMaxAttempts, time.Now().UTC())
 	interruptLease := mustLeaseBridgeQueueJob(t, queueStore, "interrupt-drops-accepted")
@@ -208,26 +208,22 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsAcceptedMessage(t *testing.
 	if err != nil {
 		t.Fatalf("LoadContext committed input: %v", err)
 	}
-	var loaded bridgeLoadContextPayload
-	if err := json.Unmarshal([]byte(loadResponse.GetContextJson()), &loaded); err != nil {
-		t.Fatalf("decode committed input context: %v", err)
-	}
-	if len(loaded.Messages) != 1 {
-		t.Fatalf("loaded context entries = %d; want one committed input", len(loaded.Messages))
+	if len(loadResponse.GetEntries()) != 1 {
+		t.Fatalf("loaded context entries = %d; want one committed input", len(loadResponse.GetEntries()))
 	}
 	var loadedPart struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	}
-	if len(loaded.Messages[0].Parts) != 1 {
-		t.Fatalf("loaded context parts = %d; want one text part", len(loaded.Messages[0].Parts))
+	if len(loadResponse.GetEntries()[0].GetPartsJson()) != 1 {
+		t.Fatalf("loaded context parts = %d; want one text part", len(loadResponse.GetEntries()[0].GetPartsJson()))
 	}
-	if err := json.Unmarshal(loaded.Messages[0].Parts[0], &loadedPart); err != nil {
+	if err := json.Unmarshal([]byte(loadResponse.GetEntries()[0].GetPartsJson()[0]), &loadedPart); err != nil {
 		t.Fatalf("decode loaded committed input: %v", err)
 	}
-	if loaded.Messages[0].MessageSequence != assignedSequence ||
-		loaded.Messages[0].ContextKind != "user" || loadedPart.Type != "text" || loadedPart.Text != "hello" {
-		t.Fatalf("loaded committed input = %#v/%#v; want equivalent durable user content", loaded.Messages[0], loadedPart)
+	if loadResponse.GetEntries()[0].GetSequence() != assignedSequence ||
+		loadResponse.GetEntries()[0].GetKind() != "user" || loadedPart.Type != "text" || loadedPart.Text != "hello" {
+		t.Fatalf("loaded committed input = %#v/%#v; want equivalent durable user content", loadResponse.GetEntries()[0], loadedPart)
 	}
 	replay, err := store.CommitInputs(context.Background(), request)
 	if err != nil {
@@ -304,11 +300,11 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsAcceptedMessage(t *testing.
 		t.Fatalf("read processed_at: %v", err)
 	}
 	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM session_messages WHERE workspace_id = 'default' AND source_event_id = 'evt_bridge_commit' AND kind = 'user'`).Scan(&messageCount); err != nil {
+		`SELECT count(*) FROM session_messages WHERE workspace_id = 'default' AND input_key = 'rin_bridge_commit:0' AND kind = 'user' AND source = 'user'`).Scan(&messageCount); err != nil {
 		t.Fatalf("read projected message count: %v", err)
 	}
 	if err := admin.QueryRowContext(context.Background(),
-		`SELECT data_json FROM session_messages WHERE workspace_id = 'default' AND source_event_id = 'evt_bridge_commit' AND kind = 'user'`).Scan(&messageDataJSON); err != nil {
+		`SELECT `+sessionfixture.MessageContentSQL+` FROM session_messages m WHERE workspace_id = 'default' AND input_key = 'rin_bridge_commit:0' AND kind = 'user'`).Scan(&messageDataJSON); err != nil {
 		t.Fatalf("read projected user message: %v", err)
 	}
 	if err := admin.QueryRowContext(context.Background(),
@@ -390,11 +386,11 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsRejectsToolConfirmationAsMessage(t 
 		t.Fatalf("read processed_at: %v", err)
 	}
 	if err := admin.QueryRowContext(context.Background(),
-		`SELECT status FROM session_pending_tool_uses WHERE workspace_id = 'default' AND tool_use_event_id = 'evt_bridge_message_tool'`).Scan(&pendingStatus); err != nil {
+		`SELECT status FROM session_tool_calls WHERE workspace_id = 'default' AND tool_use_event_id = 'evt_bridge_message_tool'`).Scan(&pendingStatus); err != nil {
 		t.Fatalf("read pending status: %v", err)
 	}
 	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM session_messages WHERE workspace_id = 'default' AND source_event_id = 'evt_bridge_confirmation_as_message'`).Scan(&messageCount); err != nil {
+		`SELECT count(*) FROM session_messages WHERE workspace_id = 'default' AND input_key LIKE 'rin_bridge_confirmation_as_message%'`).Scan(&messageCount); err != nil {
 		t.Fatalf("read message count: %v", err)
 	}
 	if inboxStatus != "accepted" || processedAt.Valid || pendingStatus != "resolving" || messageCount != 0 {
@@ -448,26 +444,26 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsRecordsGeneratedPendingApprovalDeci
 	}
 	var pendingStatus string
 	var decision sql.NullString
-	var resolvedAt sql.NullString
+	var resultEventID sql.NullString
 	if err := admin.QueryRowContext(context.Background(),
-		`SELECT status, decision, resolved_at
-		   FROM session_pending_tool_uses
+		`SELECT status, decision, result_event_id
+		   FROM session_tool_calls
 		  WHERE workspace_id = 'default'
 		    AND session_id = 'sesn_bridge_generated_confirm'
 		    AND session_thread_id = 'thr_bridge_generated_confirm'
 		    AND tool_use_event_id = $1`,
-		toolUseEventID).Scan(&pendingStatus, &decision, &resolvedAt); err != nil {
+		toolUseEventID).Scan(&pendingStatus, &decision, &resultEventID); err != nil {
 		t.Fatalf("read generated pending approval after confirmation: %v", err)
 	}
 	if response.GetCommitted() == nil ||
-		pendingStatus != "resolving" || !decision.Valid || decision.String != "allow" || resolvedAt.Valid {
-		t.Fatalf("generated confirmation outcome=%#v pending=%q decision=%v resolved=%v; want committed/resolving/allow/unresolved",
-			response, pendingStatus, decision, resolvedAt.Valid)
+		pendingStatus != "resolving" || !decision.Valid || decision.String != "allow" || resultEventID.Valid {
+		t.Fatalf("generated confirmation outcome=%#v pending=%q decision=%v result=%v; want committed/resolving/allow/no result",
+			response, pendingStatus, decision, resultEventID.Valid)
 	}
 	var confirmationMessages int
 	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_messages
 		WHERE workspace_id='default' AND session_id='sesn_bridge_generated_confirm'
-		  AND session_thread_id='thr_bridge_generated_confirm' AND source_event_id='evt_bridge_generated_confirm'`).Scan(&confirmationMessages); err != nil {
+		  AND session_thread_id='thr_bridge_generated_confirm' AND source='tool_confirmation'`).Scan(&confirmationMessages); err != nil {
 		t.Fatalf("count generated confirmation context: %v", err)
 	}
 	if confirmationMessages != 1 {
@@ -522,10 +518,11 @@ func TestPostgreSQLBridgeAPIStoreCompletionCommitReplayProjectsOnce(t *testing.T
 			(SELECT count(*) FROM session_events
 			  WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2
 			    AND type='agent.thread_message_received'
-			    AND agent_mail_delivery_id=$3),
-			(SELECT count(*) FROM session_messages
+			    AND event_id IN (SELECT jsonb_array_elements_text(i.event_ids_json::jsonb) FROM session_runtime_inbox i
+			      WHERE i.workspace_id='default' AND i.session_id=$1 AND i.mail_delivery_id=$3)),
+			(SELECT count(*) FROM session_messages m
 			  WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2
-			    AND kind='user' AND data_json LIKE '%Message Type: FINAL_ANSWER%')`,
+			    AND kind='user' AND `+sessionfixture.MessageContentSQL+` LIKE '%Message Type: FINAL_ANSWER%')`,
 		sessionID,
 		mainID,
 		delivery,
@@ -599,10 +596,11 @@ func TestPostgreSQLBridgeAPIStoreConcurrentCompletionCommitCreatesOneReceipt(t *
 			(SELECT count(*) FROM session_events
 			  WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2
 			    AND type='agent.thread_message_received'
-			    AND agent_mail_delivery_id=$3),
-			(SELECT count(*) FROM session_messages
+			    AND event_id IN (SELECT jsonb_array_elements_text(i.event_ids_json::jsonb) FROM session_runtime_inbox i
+			      WHERE i.workspace_id='default' AND i.session_id=$1 AND i.mail_delivery_id=$3)),
+			(SELECT count(*) FROM session_messages m
 			  WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2
-			    AND kind='user' AND data_json LIKE '%Message Type: FINAL_ANSWER%')`,
+			    AND kind='user' AND `+sessionfixture.MessageContentSQL+` LIKE '%Message Type: FINAL_ANSWER%')`,
 		sessionID,
 		mainID,
 		delivery,
@@ -654,14 +652,15 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsCompletionMailOnMainExactly
 		`SELECT count(*) FROM session_events
 		  WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2
 		    AND type='agent.thread_message_received'
-		    AND agent_mail_delivery_id='delivery_bridge_completion_main'`,
+		    AND event_id IN (SELECT jsonb_array_elements_text(i.event_ids_json::jsonb) FROM session_runtime_inbox i
+		      WHERE i.workspace_id='default' AND i.session_id=$1 AND i.mail_delivery_id='delivery_bridge_completion_main')`,
 		sessionID, mainThreadID).Scan(&receivedCount); err != nil {
 		t.Fatalf("count main completion receipts: %v", err)
 	}
 	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM session_messages
+		`SELECT count(*) FROM session_messages m
 		  WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND kind='user'
-		    AND data_json LIKE '%Message Type: FINAL_ANSWER%'`,
+		    AND `+sessionfixture.MessageContentSQL+` LIKE '%Message Type: FINAL_ANSWER%'`,
 		sessionID, mainThreadID).Scan(&messageCount); err != nil {
 		t.Fatalf("count main completion messages: %v", err)
 	}
@@ -669,10 +668,10 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsCompletionMailOnMainExactly
 		t.Fatalf("main completion receipt/message count = %d/%d; want 1/1", receivedCount, messageCount)
 	}
 	if err := admin.QueryRowContext(context.Background(),
-		`SELECT data_json
-		   FROM session_messages
+		`SELECT `+sessionfixture.MessageContentSQL+`
+		   FROM session_messages m
 		  WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND kind='user'
-		    AND data_json LIKE '%Message Type: FINAL_ANSWER%'`,
+		    AND `+sessionfixture.MessageContentSQL+` LIKE '%Message Type: FINAL_ANSWER%'`,
 		sessionID, mainThreadID,
 	).Scan(&projectedDataJSON); err != nil {
 		t.Fatalf("read main completion context: %v", err)
@@ -735,41 +734,18 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsReviewerAndRejectionDrafts(
 			t.Fatalf("reviewer input outcome = %#v; want one assigned context sequence", response)
 		}
 
-		var eventID string
-		var eventType string
-		var payloadJSON string
-		var visibility string
-		var sessionVisible bool
-		var processed bool
-		if err := admin.QueryRowContext(context.Background(),
-			`SELECT event_id, type, payload_json, visibility, session_visible, processed_at IS NOT NULL
-			   FROM session_events
-			  WHERE workspace_id = 'default'
-			    AND session_id = $1
-			    AND session_thread_id = $2
-			    AND type = 'approval_review.input'`,
-			sessionID,
-			reviewerID,
-		).Scan(&eventID, &eventType, &payloadJSON, &visibility, &sessionVisible, &processed); err != nil {
-			t.Fatalf("read reviewer input event: %v", err)
-		}
-		if eventType != "approval_review.input" || visibility != "internal" || sessionVisible || !processed {
-			t.Fatalf("reviewer input event = type %q visibility %q session_visible %v processed %v; want internal processed approval_review.input", eventType, visibility, sessionVisible, processed)
-		}
-		if got := sessionfixture.JSONPathString(t, payloadJSON, "runtime_input_id"); got != inputID {
-			t.Fatalf("reviewer input runtime_input_id = %q; want %q", got, inputID)
-		}
 		var storedMessageJSON string
 		if err := admin.QueryRowContext(context.Background(),
-			`SELECT data_json
-			   FROM session_messages
+			`SELECT `+sessionfixture.MessageContentSQL+`
+			   FROM session_messages m
 			  WHERE workspace_id = 'default'
 			    AND session_id = $1
 			    AND session_thread_id = $2
-			    AND source_event_id = $3`,
+			    AND input_key = $3
+			    AND source = 'approval_review'`,
 			sessionID,
 			reviewerID,
-			eventID,
+			inputID,
 		).Scan(&storedMessageJSON); err != nil {
 			t.Fatalf("read reviewer input message: %v", err)
 		}
@@ -781,18 +757,10 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsReviewerAndRejectionDrafts(
 		if err != nil {
 			t.Fatalf("LoadContext reviewer input: %v", err)
 		}
-		var loaded bridgeLoadContextPayload
-		if err := json.Unmarshal([]byte(loadResponse.GetContextJson()), &loaded); err != nil {
-			t.Fatalf("decode reviewer input context: %v", err)
+		if len(loadResponse.GetEntries()) != 1 || loadResponse.GetEntries()[0].GetKind() != "user" {
+			t.Fatalf("loaded reviewer context entries = %#v; want one user entry", loadResponse.GetEntries())
 		}
-		if len(loaded.Messages) != 1 || loaded.Messages[0].ContextKind != "user" {
-			t.Fatalf("loaded reviewer context entries = %#v; want one user entry", loaded.Messages)
-		}
-		loadedEntry, err := json.Marshal(loaded.Messages[0])
-		if err != nil {
-			t.Fatalf("encode loaded reviewer context: %v", err)
-		}
-		assertReviewerInputDeclarationValues(t, string(loadedEntry))
+		assertReviewerInputDeclarationValues(t, `{"parts":[`+strings.Join(loadResponse.GetEntries()[0].GetPartsJson(), ",")+`]}`)
 
 		replay, err := store.CommitInputs(context.Background(), request)
 		if err != nil {
@@ -847,23 +815,22 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsReviewerAndRejectionDrafts(
 		var eventCount int
 		var messageCount int
 		if err := admin.QueryRowContext(context.Background(),
-			`SELECT COUNT(*) FROM session_events WHERE workspace_id = 'default' AND session_id = $1 AND session_thread_id = $2 AND event_id = $3`,
+			`SELECT COUNT(*) FROM session_events WHERE workspace_id = 'default' AND session_id = $1 AND session_thread_id = $2`,
 			sessionID,
 			reviewerID,
-			eventID,
 		).Scan(&eventCount); err != nil {
 			t.Fatalf("count reviewer input events: %v", err)
 		}
 		if err := admin.QueryRowContext(context.Background(),
-			`SELECT COUNT(*) FROM session_messages WHERE workspace_id = 'default' AND session_id = $1 AND session_thread_id = $2 AND source_event_id = $3`,
+			`SELECT COUNT(*) FROM session_messages WHERE workspace_id = 'default' AND session_id = $1 AND session_thread_id = $2 AND input_key = $3`,
 			sessionID,
 			reviewerID,
-			eventID,
+			inputID,
 		).Scan(&messageCount); err != nil {
 			t.Fatalf("count reviewer input messages: %v", err)
 		}
-		if eventCount != 1 || messageCount != 1 {
-			t.Fatalf("reviewer input durable rows = %d events/%d messages; want 1/1", eventCount, messageCount)
+		if eventCount != 0 || messageCount != 1 {
+			t.Fatalf("reviewer input durable rows = %d events/%d messages; want 0/1", eventCount, messageCount)
 		}
 	})
 
@@ -948,12 +915,11 @@ func TestAdmitAgentMailDeliveryRejectsApprovalReviewerTarget(t *testing.T) {
 			tx,
 			sessionfixture.BridgeAPIScope(sessionID, reviewerID, bindingID, 1, podUID),
 			runtimecontrol.StoredAgentMailEnvelope{
-				DeliveryID:           "delivery_reviewer_rejected",
-				SourceThreadID:       sourceID,
-				TargetThreadID:       reviewerID,
-				SourceToolUseEventID: "sevt_reviewer_rejected_spawn",
-				Content:              "completion",
-				PublicMessageJSON:    json.RawMessage(sessionfixture.BridgePublicMessageJSONForTest(t, "completion")),
+				DeliveryID:        "delivery_reviewer_rejected",
+				SourceThreadID:    sourceID,
+				TargetThreadID:    reviewerID,
+				Content:           "completion",
+				PublicMessageJSON: json.RawMessage(sessionfixture.BridgePublicMessageJSONForTest(t, "completion")),
 			},
 			binding,
 			time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC),

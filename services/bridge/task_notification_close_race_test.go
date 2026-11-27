@@ -47,8 +47,7 @@ func TestPostgreSQLChildControlAdmissionAndParentRequestEndSerializeBothOrders(t
 			}
 			endRequest := &bridgev1.WriteRequestEndRequest{
 				Scope: scope, RuntimeWriteId: "rwrite_child_end_finish_" + suffix, ModelRequestId: modelRequestID,
-				FinishReason: "stop", UsageJson: `{}`,
-				ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed"},
+				FinishReason: "stop",
 			}
 
 			blocker, err := admin.BeginTx(ctx, nil)

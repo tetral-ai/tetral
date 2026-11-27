@@ -42,7 +42,7 @@ func TestBridgeAPIMethodAuthorizerSeparatesConnectorPrivileges(t *testing.T) {
 		bridgev1.AgentRuntimeBridgeService_RelinquishMcpToolResult_FullMethodName,
 	}
 	for _, sa := range []string{"provider-gateway", "mcp-connector", "bridge", "job-runner", "gateway", "unknown"} {
-		for _, method := range append(append(append([]string{}, provider...), mcp...), bridgev1.AgentRuntimeBridgeService_WriteEvent_FullMethodName, bridgev1.AgentRuntimeBridgeService_CommitInternalToolRepair_FullMethodName, "/unknown") {
+		for _, method := range append(append(append([]string{}, provider...), mcp...), bridgev1.AgentRuntimeBridgeService_WriteEvent_FullMethodName, "/unknown") {
 			want := sa == "provider-gateway" && containsAuthMethod(provider, method) || sa == "mcp-connector" && containsAuthMethod(mcp, method)
 			for _, ns := range []string{"tetral-system", "wrong-system"} {
 				err := BridgeAPIMethodAuthorizer(auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: ns, Name: sa}}, method)
@@ -61,7 +61,6 @@ func TestBridgeAPIMethodAuthorizerSeparatesConnectorPrivileges(t *testing.T) {
 func TestBridgeAPIMethodAuthorizerPreservesRuntimePrivileges(t *testing.T) {
 	caller := auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}}
 	for _, method := range []string{
-		bridgev1.AgentRuntimeBridgeService_CommitInternalToolRepair_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_SettleToolResult_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_RefreshRuntimeBindingToken_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AdmitChildInterrupt_FullMethodName,

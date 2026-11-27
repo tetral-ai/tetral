@@ -25,61 +25,85 @@ type AcceptedRuntimeInput struct {
 	QueueStatus     sql.NullString
 }
 
-// CancelInterruptedAcceptedInputsTx cancels, in the interrupt's commit, the
-// thread's accepted messages and rejections before the interrupt's fence,
-// which the Runtime drops at that interrupt, each with its pending job (one
-// whose lease expired before its acknowledgement). Queue's interrupt
-// cancellation settles the queued and delivering ones the same way; without
-// this, a later hand-back would deliver an interrupted message again. While
-// the interrupt's job is leased no other input of the thread is delivered or
-// leased, so none of their jobs is leased. The caller settles the returned
-// source events as processed in the same transaction.
-func CancelInterruptedAcceptedInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID, interruptEventID string, now time.Time) ([]string, error) {
-	var eventType string
+func CancelInterruptedAcceptedInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID, interruptRuntimeInputID string, now time.Time) ([]string, error) {
 	var fence int64
 	if err := tx.QueryRow(ctx,
-		`SELECT type, sequence FROM session_events
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND event_id = $4`,
-		workspaceID, sessionID, threadID, interruptEventID,
-	).Scan(&eventType, &fence); dbconnect.IsNoRows(err) {
-		return nil, PreparationError{Kind: "runtime_inbox_invariant", Message: "interrupt event is missing", Retryable: false}
+		`SELECT accept_order FROM session_runtime_inbox
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND runtime_input_id = $4
+		    AND input_kind = 'interrupt_control'`,
+		workspaceID, sessionID, threadID, interruptRuntimeInputID,
+	).Scan(&fence); dbconnect.IsNoRows(err) {
+		return nil, PreparationError{Kind: "runtime_inbox_invariant", Message: "interrupt input is missing", Retryable: false}
 	} else if err != nil {
 		return nil, err
-	}
-	if eventType != "user.interrupt" && eventType != ChildInterruptRequestedEventType {
-		return nil, PreparationError{Kind: "runtime_inbox_invariant", Message: "interrupt event type is invalid", Retryable: false}
 	}
 	rows, err := tx.Query(ctx,
 		`WITH cancelled AS (
 		   UPDATE session_runtime_inbox
 		      SET status = 'cancelled', updated_at = $5
 		    WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		      AND status = 'accepted'
-		      AND input_kind IN ('messages', 'rejection') AND sequence_to < $4
+		      AND status IN ('queued', 'delivering', 'accepted') AND run_id IS NULL
+		      AND input_kind IN ('messages', 'rejection', 'tool_confirmation') AND accept_order < $4
 		   RETURNING runtime_input_id, event_ids_json
 		 ), cancelled_jobs AS (
-		 UPDATE queue_jobs job
-		    SET status = 'cancelled', cancelled_at = $5, updated_at = $5
-		   FROM cancelled
-		  WHERE job.workspace_id = $1 AND job.kind = 'runtime_input' AND job.status = 'pending'
-		    AND job.dedupe_key = 'runtime_input:' || $1 || ':' || $2 || ':' || cancelled.runtime_input_id
-		 RETURNING job.id
+		   UPDATE queue_jobs job
+		      SET status = 'cancelled', cancelled_at = $5, updated_at = $5
+		     FROM cancelled
+		    WHERE job.workspace_id = $1 AND job.kind = 'runtime_input' AND job.status = 'pending'
+		      AND job.dedupe_key = 'runtime_input:' || $1 || ':' || $2 || ':' || cancelled.runtime_input_id
+		   RETURNING job.id
 		 ) SELECT jsonb_array_elements_text(event_ids_json::jsonb) FROM cancelled`,
 		workspaceID, sessionID, threadID, fence, now,
 	)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
 	var eventIDs []string
 	for rows.Next() {
 		var eventID string
 		if err := rows.Scan(&eventID); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
 		eventIDs = append(eventIDs, eventID)
 	}
-	return eventIDs, rows.Err()
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	_ = rows.Close()
+	if err := MarkEventsProcessedTx(ctx, tx, workspaceID, sessionID, eventIDs, now); err != nil {
+		return nil, err
+	}
+	return InterruptCancelledInputIDsTx(ctx, tx, workspaceID, sessionID, threadID, fence)
+}
+
+func InterruptCancelledInputIDsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string, fence int64) ([]string, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT runtime_input_id FROM session_runtime_inbox inbox
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		    AND status = 'cancelled' AND run_id IS NULL
+		    AND input_kind IN ('messages', 'rejection', 'tool_confirmation') AND accept_order < $4
+		    AND accept_order > COALESCE((
+		        SELECT max(earlier.accept_order) FROM session_runtime_inbox earlier
+		         WHERE earlier.workspace_id = $1 AND earlier.session_id = $2 AND earlier.session_thread_id = $3
+		           AND earlier.input_kind = 'interrupt_control' AND earlier.accept_order < $4), 0)
+		  ORDER BY accept_order`,
+		workspaceID, sessionID, threadID, fence,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	inputIDs := make([]string, 0)
+	for rows.Next() {
+		var inputID string
+		if err := rows.Scan(&inputID); err != nil {
+			return nil, err
+		}
+		inputIDs = append(inputIDs, inputID)
+	}
+	return inputIDs, rows.Err()
 }
 
 // HandBackRuntimeInputsTx transfers noncommitted input custody to Queue. The

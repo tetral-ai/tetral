@@ -8,6 +8,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 
@@ -15,12 +19,19 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+)
+
+const (
+	loadAnswerLimitBytes           = sessionrpc.MaxBridgeAPIGRPCMessageBytes
+	inputContentContinuationPrefix = "ricc_v1."
 )
 
 func (s *PostgreSQLBridgeAPIStore) LoadContext(ctx context.Context, request *bridgev1.LoadContextRequest) (response *bridgev1.LoadContextResponse, resultErr error) {
@@ -35,6 +46,7 @@ func (s *PostgreSQLBridgeAPIStore) LoadContext(ctx context.Context, request *bri
 		return nil, status.Error(codes.InvalidArgument, "recovery source requires exact Queue lease")
 	}
 	phase = "scope_validation"
+	var contents []loadedInputContent
 	if err := s.withScopeTx(ctx, request.GetScope(), "agentruntimebridge.load_context", func(tx *dbconnect.Tx) error {
 		if err := verifyRuntimeScopeTx(ctx, tx, request.GetScope()); err != nil {
 			return err
@@ -49,32 +61,568 @@ func (s *PostgreSQLBridgeAPIStore) LoadContext(ctx context.Context, request *bri
 		if err := verifyRuntimeThreadScopeTx(ctx, tx, request.GetScope()); err != nil {
 			return err
 		}
-		phase = "durable_projection"
-		contextJSON, err := loadThreadContextJSONTx(
-			ctx,
-			tx,
-			request.GetScope(),
-			s.providerRescheduleBudget(),
-			s.compactionRescheduleBudget(),
-		)
+		phase = "durable_rows"
+		var err error
+		response, contents, err = s.loadThreadRowsTx(ctx, tx, request.GetScope())
 		if err != nil {
 			return err
 		}
 		phase = "binding_token"
-		token, err := s.runtimeBindingToken(request.GetScope())
+		response.RuntimeBindingToken, err = s.runtimeBindingToken(request.GetScope())
 		if err != nil {
 			return err
-		}
-		response = &bridgev1.LoadContextResponse{
-			ContextJson:         contextJSON,
-			RuntimeBindingToken: token,
 		}
 		phase = "complete"
 		return nil
 	}); err != nil {
 		return nil, err
 	}
+	phase = "content_page"
+	remaining, err := fillLoadedInputContent(response, contents)
+	if err != nil {
+		return nil, err
+	}
+	if len(remaining) > 0 {
+		response.Continuation, err = s.inputContentContinuation(request.GetScope(), remaining)
+		if err != nil {
+			return nil, err
+		}
+		for proto.Size(response) > loadAnswerLimitBytes {
+			last := lastFilledLoadedInput(response)
+			if last == nil {
+				return nil, status.Error(codes.ResourceExhausted, "thread load does not fit its transport")
+			}
+			last.ContentJson = nil
+			remaining = append([]string{last.GetRuntimeInputId()}, remaining...)
+			response.Continuation, err = s.inputContentContinuation(request.GetScope(), remaining)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	phase = "complete"
 	return response, nil
+}
+
+type loadedInputContent struct {
+	RuntimeInputID string
+	ContentJSON    string
+}
+
+func fillLoadedInputContent(response *bridgev1.LoadContextResponse, contents []loadedInputContent) ([]string, error) {
+	byID := make(map[string]string, len(contents))
+	for _, content := range contents {
+		byID[content.RuntimeInputID] = content.ContentJSON
+	}
+	size := proto.Size(response)
+	remaining := make([]string, 0)
+	for _, input := range response.GetInputs() {
+		content, ok := byID[input.GetRuntimeInputId()]
+		if !ok {
+			continue
+		}
+		cost := len(content) + 16
+		if len(remaining) == 0 && size+cost <= loadAnswerLimitBytes {
+			input.ContentJson = &content
+			size += cost
+			continue
+		}
+		remaining = append(remaining, input.GetRuntimeInputId())
+	}
+	return remaining, nil
+}
+
+func lastFilledLoadedInput(response *bridgev1.LoadContextResponse) *bridgev1.LoadedInput {
+	inputs := response.GetInputs()
+	for index := len(inputs) - 1; index >= 0; index-- {
+		if inputs[index].ContentJson != nil {
+			return inputs[index]
+		}
+	}
+	return nil
+}
+
+func (s *PostgreSQLBridgeAPIStore) loadThreadRowsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (*bridgev1.LoadContextResponse, []loadedInputContent, error) {
+	thread, err := loadThreadForContextTx(ctx, tx, scope)
+	if err != nil {
+		return nil, nil, err
+	}
+	runtimeConfigJSON, err := loadThreadRuntimeConfigJSONTx(ctx, tx, scope)
+	if err != nil {
+		return nil, nil, err
+	}
+	response := &bridgev1.LoadContextResponse{
+		Thread:            thread,
+		RuntimeConfigJson: runtimeConfigJSON,
+		RetryBudgets: &bridgev1.RetryBudgets{
+			ProviderReschedule:   s.providerRescheduleBudget(),
+			CompactionReschedule: s.compactionRescheduleBudget(),
+		},
+	}
+	openRequests, err := runtimecontrol.ThreadModelRequestsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), []string{scope.GetSessionThreadId()}, runtimecontrol.ModelRequestOpen, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, request := range openRequests {
+		response.OpenRequests = append(response.OpenRequests, loadedModelRequest(request))
+	}
+	if request, ok, err := runtimecontrol.LatestEndedModelRequestTx(ctx, tx, scope, false); err != nil {
+		return nil, nil, err
+	} else if ok {
+		response.LatestEndedRequest = loadedModelRequest(request)
+	}
+	if request, ok, err := runtimecontrol.LatestEndedModelRequestTx(ctx, tx, scope, true); err != nil {
+		return nil, nil, err
+	} else if ok {
+		response.LatestCompletedRequest = loadedModelRequest(request)
+	}
+	if response.WaitingCalls, err = loadThreadWaitingCallsTx(ctx, tx, scope); err != nil {
+		return nil, nil, err
+	}
+	if response.MachineCalls, err = loadThreadMachineCallsTx(ctx, tx, scope); err != nil {
+		return nil, nil, err
+	}
+	if response.Entries, err = loadThreadEntriesTx(ctx, tx, scope, nil); err != nil {
+		return nil, nil, err
+	}
+	if response.ForkCopy, err = loadThreadForkCopyTx(ctx, tx, scope); err != nil {
+		return nil, nil, err
+	}
+	inputs, contents, err := loadThreadInputsTx(ctx, tx, scope)
+	if err != nil {
+		return nil, nil, err
+	}
+	response.Inputs = inputs
+	return response, contents, nil
+}
+
+func loadThreadForContextTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (*bridgev1.LoadedThread, error) {
+	row, err := runtimecontrol.ReadThreadRowTx(ctx, tx, scope)
+	if err != nil {
+		return nil, err
+	}
+	thread := &bridgev1.LoadedThread{
+		SessionThreadId:    row.ThreadID,
+		Role:               row.Role,
+		Visibility:         row.Visibility,
+		AgentType:          row.AgentType,
+		Status:             row.Status,
+		RunInterrupted:     row.RunInterrupted,
+		ProviderAttempts:   int32(row.ProviderAttempts),
+		CompactionAttempts: int32(row.CompactionAttempts),
+	}
+	if row.ParentThreadID.Valid {
+		thread.ParentThreadId = &row.ParentThreadID.String
+		var parentTaskName sql.NullString
+		if err := tx.QueryRow(ctx,
+			`SELECT task_name FROM session_threads WHERE workspace_id = $1 AND session_id = $2 AND id = $3`,
+			scope.GetWorkspaceId(), scope.GetSessionId(), row.ParentThreadID.String,
+		).Scan(&parentTaskName); err != nil {
+			return nil, err
+		}
+		if parentTaskName.Valid {
+			thread.ParentTaskName = &parentTaskName.String
+		}
+	}
+	if row.TaskName.Valid {
+		thread.TaskName = &row.TaskName.String
+	}
+	if row.HasOpenRun() {
+		thread.RunId = &row.RunID
+	}
+	if row.HasTurnError() {
+		stored, err := runtimecontrol.ParseSessionErrorPayload(row.TurnError)
+		if err != nil {
+			return nil, err
+		}
+		thread.TurnError = &bridgev1.TurnError{
+			ErrorType: stored.Type, Message: stored.Message, RetryStatus: stored.RetryStatus, StopReason: row.TurnErrorStopReason,
+		}
+	}
+	if row.RetryAt.Valid {
+		retryAt := row.RetryAt.Time.UTC().Format(time.RFC3339Nano)
+		thread.RetryAt = &retryAt
+	}
+	if row.StopReason != "" {
+		thread.StopReason = &bridgev1.IdleStopReason{Type: row.StopReason, EventIds: append([]string(nil), row.StopReasonEventIDs...)}
+	}
+	return thread, nil
+}
+
+func loadedModelRequest(row runtimecontrol.ModelRequestRow) *bridgev1.LoadedModelRequest {
+	request := &bridgev1.LoadedModelRequest{
+		ModelRequestId:                row.ModelRequestID,
+		RequestKind:                   row.RequestKind,
+		ContextThroughMessageSequence: row.ContextThroughMessageSequence,
+		StartEventId:                  row.StartEventID,
+		StartSequence:                 row.StartSequence,
+		State:                         row.State,
+		StartedAt:                     row.StartedAt.UTC().Format(time.RFC3339Nano),
+	}
+	if row.ErrorKind.Valid {
+		request.ErrorKind = &row.ErrorKind.String
+	}
+	if row.RunID.Valid {
+		request.RunId = &row.RunID.String
+	}
+	if row.EndedAt.Valid {
+		endedAt := row.EndedAt.Time.UTC().Format(time.RFC3339Nano)
+		request.EndedAt = &endedAt
+		uncached := row.Usage.InputUncached
+		request.Usage = &bridgev1.RequestUsage{
+			InputTokens:              row.Usage.InputTotal,
+			InputUncachedTokens:      &uncached,
+			CacheReadInputTokens:     row.Usage.InputCacheRead,
+			CacheCreationInputTokens: row.Usage.InputCacheWrite,
+			OutputTokens:             row.Usage.OutputTotal,
+			ReasoningOutputTokens:    row.Usage.OutputReasoning,
+			TotalTokens:              row.Usage.Total,
+		}
+		if row.ProviderUsageJSON.Valid {
+			request.Usage.ProviderUsageJson = &row.ProviderUsageJSON.String
+		}
+	}
+	return request
+}
+
+func loadThreadWaitingCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) ([]*bridgev1.LoadedToolCall, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT tool_use_event_id, model_request_id, model_tool_call_id, tool_name, route_capability, evaluated_permission,
+		        decision, deny_message, status, canonical_execution_input, provider_input, mcp_server_name
+		   FROM session_tool_calls
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		    AND status IN ('pending', 'resolving') AND model_request_id IS NOT NULL
+		  ORDER BY created_at, tool_use_event_id`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	calls := make([]*bridgev1.LoadedToolCall, 0)
+	for rows.Next() {
+		call := &bridgev1.LoadedToolCall{}
+		var decision, denyMessage, providerInput, mcpServerName sql.NullString
+		if err := rows.Scan(&call.ToolUseEventId, &call.ModelRequestId, &call.ModelToolCallId, &call.ToolName, &call.RouteCapability,
+			&call.EvaluatedPermission, &decision, &denyMessage, &call.Status, &call.CanonicalExecutionInputJson, &providerInput, &mcpServerName); err != nil {
+			return nil, err
+		}
+		call.Decision = nullStringPointer(decision)
+		call.DenyMessage = nullStringPointer(denyMessage)
+		call.ProviderInputJson = nullStringPointer(providerInput)
+		call.McpServerName = nullStringPointer(mcpServerName)
+		calls = append(calls, call)
+	}
+	return calls, rows.Err()
+}
+
+func loadThreadMachineCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) ([]*bridgev1.LoadedMachineCall, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT tool_use_event_id, tool_kind, tool_name, model_tool_call_id, task_id, execution_state
+		   FROM session_runtime_tool_results
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		    AND tool_kind IN ('machine_tool', 'machine_control') AND execution_state <> 'consumed'
+		  ORDER BY created_at, tool_use_event_id`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	calls := make([]*bridgev1.LoadedMachineCall, 0)
+	for rows.Next() {
+		call := &bridgev1.LoadedMachineCall{}
+		var modelToolCallID, taskID sql.NullString
+		if err := rows.Scan(&call.ToolUseEventId, &call.ToolKind, &call.ToolName, &modelToolCallID, &taskID, &call.ExecutionState); err != nil {
+			return nil, err
+		}
+		call.ModelToolCallId = nullStringPointer(modelToolCallID)
+		call.TaskId = nullStringPointer(taskID)
+		calls = append(calls, call)
+	}
+	return calls, rows.Err()
+}
+
+func loadThreadEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, sequences []int64) ([]*bridgev1.LoadedEntry, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT m.sequence, m.kind, m.source, m.input_key, m.model_request_id, m.next_part_index,
+		        COALESCE(parts.indexes, '{}'), COALESCE(parts.data, '{}')
+		   FROM session_messages m
+		   LEFT JOIN LATERAL (
+		        SELECT array_agg(p.part_index ORDER BY p.part_index) AS indexes,
+		               array_agg(p.data_json ORDER BY p.part_index) AS data
+		          FROM session_message_parts p
+		         WHERE p.workspace_id = m.workspace_id AND p.message_id = m.message_id
+		   ) parts ON TRUE
+		  WHERE m.workspace_id = $1 AND m.session_id = $2 AND m.session_thread_id = $3
+		    AND (($4::bigint[] IS NULL AND m.sequence >= COALESCE((
+		        SELECT MAX(c.sequence) FROM session_messages c
+		         WHERE c.workspace_id = m.workspace_id AND c.session_id = m.session_id
+		           AND c.session_thread_id = m.session_thread_id AND c.kind = 'compaction'), 0))
+		      OR m.sequence = ANY($4::bigint[]))
+		  ORDER BY m.sequence`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), sequences,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	entries := make([]*bridgev1.LoadedEntry, 0)
+	types := pgtype.NewMap()
+	for rows.Next() {
+		entry := &bridgev1.LoadedEntry{}
+		var source, inputKey, modelRequestID sql.NullString
+		var nextPartIndex int64
+		var indexes []int64
+		if err := rows.Scan(&entry.Sequence, &entry.Kind, &source, &inputKey, &modelRequestID, &nextPartIndex, types.SQLScanner(&indexes), types.SQLScanner(&entry.PartsJson)); err != nil {
+			return nil, err
+		}
+		if int64(len(indexes)) != nextPartIndex {
+			return nil, status.Error(codes.FailedPrecondition, "stored entry parts are not contiguous")
+		}
+		for position, index := range indexes {
+			if index != int64(position) {
+				return nil, status.Error(codes.FailedPrecondition, "stored entry parts are not contiguous")
+			}
+		}
+		entry.Source = nullStringPointer(source)
+		entry.InputKey = nullStringPointer(inputKey)
+		entry.ModelRequestId = nullStringPointer(modelRequestID)
+		entries = append(entries, entry)
+	}
+	return entries, rows.Err()
+}
+
+func loadThreadForkCopyTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (*bridgev1.LoadedForkCopy, error) {
+	var copy bridgev1.LoadedForkCopy
+	var entriesJSON string
+	err := tx.QueryRow(ctx,
+		`SELECT parent_thread_id, parent_boundary_event_id, entries_json
+		   FROM session_thread_context_prefixes
+		  WHERE workspace_id = $1 AND session_id = $2 AND child_thread_id = $3
+		    AND consumed_by_checkpoint_message_id IS NULL`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
+	).Scan(&copy.ParentThreadId, &copy.ParentBoundaryEventId, &entriesJSON)
+	if dbconnect.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var stored []bridgeRuntimeContextEntry
+	if err := json.Unmarshal([]byte(entriesJSON), &stored); err != nil || stored == nil {
+		return nil, status.Error(codes.FailedPrecondition, "thread context prefix is malformed")
+	}
+	for _, entry := range stored {
+		loaded := &bridgev1.LoadedEntry{Sequence: entry.MessageSequence, Kind: entry.ContextKind}
+		for _, part := range entry.Parts {
+			loaded.PartsJson = append(loaded.PartsJson, string(part))
+		}
+		copy.Entries = append(copy.Entries, loaded)
+	}
+	return &copy, nil
+}
+
+func loadThreadInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) ([]*bridgev1.LoadedInput, []loadedInputContent, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT i.runtime_input_id, i.input_kind, i.status, i.run_id, octet_length(COALESCE(i.content_json, '')),
+		        i.content_json, i.rejection_reason_code, i.accept_order
+		   FROM session_runtime_inbox i
+		  WHERE i.workspace_id = $1 AND i.session_id = $2 AND i.session_thread_id = $3
+		    AND (i.status IN ('queued', 'delivering', 'accepted')
+		         OR (i.status = 'committed' AND EXISTS (
+		             SELECT 1 FROM session_messages m
+		              WHERE m.workspace_id = i.workspace_id AND m.session_id = i.session_id
+		                AND m.session_thread_id = i.session_thread_id
+		                AND (m.input_key = i.runtime_input_id OR left(m.input_key, length(i.runtime_input_id) + 1) = i.runtime_input_id || ':')
+		                AND m.sequence >= COALESCE((
+		                    SELECT MAX(c.sequence) FROM session_messages c
+		                     WHERE c.workspace_id = m.workspace_id AND c.session_id = m.session_id
+		                       AND c.session_thread_id = m.session_thread_id AND c.kind = 'compaction'), 0))))
+		  ORDER BY i.accept_order`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	inputs := make([]*bridgev1.LoadedInput, 0)
+	contents := make([]loadedInputContent, 0)
+	for rows.Next() {
+		input := &bridgev1.LoadedInput{}
+		var runID, content, rejection sql.NullString
+		if err := rows.Scan(&input.RuntimeInputId, &input.InputKind, &input.Status, &runID, &input.ContentBytes, &content, &rejection, &input.AcceptOrder); err != nil {
+			return nil, nil, err
+		}
+		input.RunId = nullStringPointer(runID)
+		input.RejectionReasonCode = nullStringPointer(rejection)
+		if content.Valid {
+			contents = append(contents, loadedInputContent{RuntimeInputID: input.RuntimeInputId, ContentJSON: content.String})
+		}
+		inputs = append(inputs, input)
+	}
+	return inputs, contents, rows.Err()
+}
+
+func (s *PostgreSQLBridgeAPIStore) ReadInputContent(ctx context.Context, request *bridgev1.ReadInputContentRequest) (*bridgev1.ReadInputContentResponse, error) {
+	if request == nil {
+		return nil, status.Error(codes.InvalidArgument, "input content request is required")
+	}
+	runtimeInputIDs, err := s.verifyInputContentContinuation(request.GetScope(), request.GetContinuation())
+	if err != nil {
+		return nil, err
+	}
+	contents := make(map[string]string, len(runtimeInputIDs))
+	stale := false
+	if err := s.withScopeTx(ctx, request.GetScope(), "agentruntimebridge.read_input_content", func(tx *dbconnect.Tx) error {
+		var deleted bool
+		if err := tx.QueryRow(ctx,
+			`SELECT lifecycle_state = 'deleted' FROM sessions WHERE workspace_id = $1 AND id = $2`,
+			request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(),
+		).Scan(&deleted); dbconnect.IsNoRows(err) || (err == nil && deleted) {
+			return status.Error(codes.FailedPrecondition, "input content continuation names rows that are gone")
+		} else if err != nil {
+			return err
+		}
+		if err := verifyRuntimeScopeTx(ctx, tx, request.GetScope()); err != nil {
+			if runtimecontrol.IsScopeSupersededError(err) {
+				stale = true
+				return nil
+			}
+			return err
+		}
+		rows, err := tx.Query(ctx,
+			`SELECT runtime_input_id, content_json FROM session_runtime_inbox
+			  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+			    AND runtime_input_id = ANY($4::text[]) AND content_json IS NOT NULL`,
+			request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), runtimeInputIDs,
+		)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var runtimeInputID, content string
+			if err := rows.Scan(&runtimeInputID, &content); err != nil {
+				return err
+			}
+			contents[runtimeInputID] = content
+		}
+		return rows.Err()
+	}); err != nil {
+		return nil, err
+	}
+	if stale {
+		return &bridgev1.ReadInputContentResponse{Outcome: &bridgev1.ReadInputContentResponse_Stale{Stale: &bridgev1.InputContentStale{}}}, nil
+	}
+	page := &bridgev1.InputContentPage{}
+	for position, runtimeInputID := range runtimeInputIDs {
+		content, ok := contents[runtimeInputID]
+		if !ok {
+			return nil, status.Error(codes.FailedPrecondition, "input content continuation names rows that are gone")
+		}
+		item := &bridgev1.InputContent{RuntimeInputId: runtimeInputID, ContentJson: content}
+		if len(page.Contents) > 0 && proto.Size(page)+proto.Size(item)+1024 > loadAnswerLimitBytes {
+			page.Continuation, err = s.inputContentContinuation(request.GetScope(), runtimeInputIDs[position:])
+			if err != nil {
+				return nil, err
+			}
+			for proto.Size(page) > loadAnswerLimitBytes && len(page.Contents) > 1 {
+				page.Contents = page.Contents[:len(page.Contents)-1]
+				position--
+				page.Continuation, err = s.inputContentContinuation(request.GetScope(), runtimeInputIDs[position:])
+				if err != nil {
+					return nil, err
+				}
+			}
+			break
+		}
+		page.Contents = append(page.Contents, item)
+	}
+	if proto.Size(page) > loadAnswerLimitBytes {
+		return nil, status.Error(codes.ResourceExhausted, "input content does not fit its transport")
+	}
+	return &bridgev1.ReadInputContentResponse{Outcome: &bridgev1.ReadInputContentResponse_Page{Page: page}}, nil
+}
+
+type inputContentContinuationPayload struct {
+	Version           int      `json:"v"`
+	WorkspaceID       string   `json:"workspace_id"`
+	SessionID         string   `json:"session_id"`
+	SessionThreadID   string   `json:"session_thread_id"`
+	BindingID         string   `json:"binding_id"`
+	BindingGeneration int64    `json:"binding_generation"`
+	RuntimePodUID     string   `json:"runtime_pod_uid"`
+	RuntimeProcessID  string   `json:"runtime_process_id"`
+	RuntimeInputIDs   []string `json:"runtime_input_ids"`
+}
+
+func continuationPayloadForScope(scope *bridgev1.RuntimeScope, runtimeInputIDs []string) inputContentContinuationPayload {
+	return inputContentContinuationPayload{
+		Version:           1,
+		WorkspaceID:       scope.GetWorkspaceId(),
+		SessionID:         scope.GetSessionId(),
+		SessionThreadID:   scope.GetSessionThreadId(),
+		BindingID:         scope.GetBinding().GetBindingId(),
+		BindingGeneration: scope.GetBinding().GetBindingGeneration(),
+		RuntimePodUID:     scope.GetBinding().GetTargetPodUid(),
+		RuntimeProcessID:  scope.GetBinding().GetRuntimeProcessId(),
+		RuntimeInputIDs:   runtimeInputIDs,
+	}
+}
+
+func (s *PostgreSQLBridgeAPIStore) inputContentContinuation(scope *bridgev1.RuntimeScope, runtimeInputIDs []string) (string, error) {
+	if len(s.RuntimeBindingTokenHMACKey) == 0 {
+		return "", status.Error(codes.FailedPrecondition, "runtime binding token signer is unavailable")
+	}
+	payload, err := runtimecontrol.MarshalJSON(continuationPayloadForScope(scope, runtimeInputIDs))
+	if err != nil {
+		return "", err
+	}
+	payloadPart := base64.RawURLEncoding.EncodeToString([]byte(payload))
+	return inputContentContinuationPrefix + payloadPart + "." + s.inputContentSignature(payloadPart), nil
+}
+
+func (s *PostgreSQLBridgeAPIStore) inputContentSignature(payloadPart string) string {
+	mac := hmac.New(sha256.New, s.RuntimeBindingTokenHMACKey)
+	_, _ = mac.Write([]byte(inputContentContinuationPrefix + payloadPart))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func (s *PostgreSQLBridgeAPIStore) verifyInputContentContinuation(scope *bridgev1.RuntimeScope, continuation string) ([]string, error) {
+	invalid := status.Error(codes.InvalidArgument, "input content continuation is invalid")
+	if len(s.RuntimeBindingTokenHMACKey) == 0 || validateRuntimeScope(scope) != nil {
+		return nil, invalid
+	}
+	body, found := strings.CutPrefix(continuation, inputContentContinuationPrefix)
+	payloadPart, signaturePart, split := strings.Cut(body, ".")
+	if !found || !split || !hmac.Equal([]byte(signaturePart), []byte(s.inputContentSignature(payloadPart))) {
+		return nil, invalid
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payloadPart)
+	if err != nil {
+		return nil, invalid
+	}
+	var payload inputContentContinuationPayload
+	if err := json.Unmarshal(raw, &payload); err != nil || len(payload.RuntimeInputIDs) == 0 {
+		return nil, invalid
+	}
+	if payload.Version != 1 || payload.WorkspaceID != scope.GetWorkspaceId() || payload.SessionID != scope.GetSessionId() || payload.SessionThreadID != scope.GetSessionThreadId() {
+		return nil, invalid
+	}
+	binding := scope.GetBinding()
+	if payload.BindingID != binding.GetBindingId() || payload.BindingGeneration != binding.GetBindingGeneration() ||
+		payload.RuntimePodUID != binding.GetTargetPodUid() || payload.RuntimeProcessID != binding.GetRuntimeProcessId() {
+		return nil, runtimecontrol.ScopeSupersededError(status.Error(codes.FailedPrecondition, "input content continuation belongs to another binding"))
+	}
+	return payload.RuntimeInputIDs, nil
+}
+
+func nullStringPointer(value sql.NullString) *string {
+	if !value.Valid {
+		return nil
+	}
+	return &value.String
 }
 
 func verifyRuntimeRecoveryLoadAuthorityTx(
@@ -175,84 +723,13 @@ func (s *PostgreSQLBridgeAPIStore) RefreshRuntimeBindingToken(ctx context.Contex
 	return &bridgev1.RefreshRuntimeBindingTokenResponse{RuntimeBindingToken: token}, nil
 }
 
-type bridgeLoadContextPayload struct {
-	Messages              []bridgeRuntimeContextEntry          `json:"messages"`
-	CurrentRequestMessage *bridgeRuntimeCurrentRequestMessage  `json:"currentRequestMessage"`
-	TurnFacts             bridgeLoadContextTurnFacts           `json:"turnFacts"`
-	ThreadContextPrefix   *bridgeLoadContextThreadPrefix       `json:"threadContextPrefix"`
-	Thread                bridgeLoadContextThread              `json:"thread"`
-	RuntimeConfig         bridgeLoadContextRuntimeConfig       `json:"runtimeConfig"`
-	PendingToolUses       []bridgeLoadContextPendingTool       `json:"pendingToolUses"`
-	PendingAttachments    []bridgeLoadContextPendingAttachment `json:"pendingAttachments"`
-	PendingAgentMail      []bridgeLoadContextAgentMail         `json:"pendingAgentMail"`
-}
-
-type bridgeLoadContextMessageDescriptor struct {
-	MessageSequence int64
-	Kind            string
-	SourceEventID   *string
-	ModelRequestID  *string
-}
-
-type bridgeRuntimeContextEntry struct {
-	MessageSequence int64             `json:"messageSequence"`
-	ContextKind     string            `json:"contextKind"`
-	Parts           []json.RawMessage `json:"parts"`
-}
-
-type bridgeRuntimeCurrentRequestMessage struct {
-	ModelRequestID           string `json:"modelRequestId"`
-	AssistantMessageSequence int64  `json:"assistantMessageSequence"`
-}
-
-type bridgeLoadContextThreadPrefix struct {
-	ChildThreadID         string                      `json:"childThreadId"`
-	ParentThreadID        string                      `json:"parentThreadId"`
-	ParentBoundaryEventID string                      `json:"parentBoundaryEventId"`
-	Entries               []bridgeRuntimeContextEntry `json:"entries"`
-}
-
-type bridgeLoadContextThread struct {
-	ParentThreadID *string `json:"parentThreadId"`
-	ParentTaskName *string `json:"parentTaskName"`
-	Role           string  `json:"role"`
-	Visibility     string  `json:"visibility"`
-	TaskName       *string `json:"taskName"`
-	AgentType      string  `json:"agentType"`
-	Status         string  `json:"status"`
-}
-
-type bridgeLoadContextAgentMail struct {
-	DeliveryID string `json:"deliveryId"`
-	Content    string `json:"content"`
-}
-
-type bridgeLoadContextPendingAttachment struct {
-	Origin   bridgeLoadContextAttachmentOrigin `json:"origin"`
-	Mime     string                            `json:"mime"`
-	Filename string                            `json:"filename"`
-}
-
-type bridgeLoadContextAttachmentOrigin struct {
-	Transient *bridgeLoadContextTransientAttachment `json:"transient,omitempty"`
-}
-
-type bridgeLoadContextTransientAttachment struct {
-	AttachmentRef string `json:"attachmentRef"`
-	SourcePath    string `json:"sourcePath,omitempty"`
-	PageRange     string `json:"pageRange,omitempty"`
-	Detail        string `json:"detail,omitempty"`
-}
-
 type bridgeLoadContextRuntimeConfig struct {
-	ConfigGeneration           int64           `json:"configGeneration"`
-	System                     *string         `json:"system"`
-	Agent                      bridgeLoadAgent `json:"agent"`
-	Environment                bridgeLoadEnv   `json:"environment"`
-	ToolPolicy                 map[string]any  `json:"toolPolicy"`
-	InstalledTools             json.RawMessage `json:"installedTools"`
-	ProviderRescheduleBudget   int64           `json:"providerRescheduleBudget"`
-	CompactionRescheduleBudget int64           `json:"compactionRescheduleBudget"`
+	ConfigGeneration int64           `json:"configGeneration"`
+	System           *string         `json:"system"`
+	Agent            bridgeLoadAgent `json:"agent"`
+	Environment      bridgeLoadEnv   `json:"environment"`
+	ToolPolicy       map[string]any  `json:"toolPolicy"`
+	InstalledTools   json.RawMessage `json:"installedTools"`
 }
 
 type bridgeLoadAgent struct {
@@ -266,458 +743,6 @@ type bridgeLoadEnv struct {
 	ID                string          `json:"id"`
 	CurrentGeneration int64           `json:"currentGeneration"`
 	Config            json.RawMessage `json:"config"`
-}
-
-type bridgeLoadContextPendingTool struct {
-	ToolUseEventID  string          `json:"toolUseEventId"`
-	ModelRequestID  string          `json:"modelRequestId"`
-	ModelToolCallID string          `json:"modelToolCallId"`
-	ToolName        string          `json:"toolName"`
-	Input           json.RawMessage `json:"input"`
-	Decision        *string         `json:"decision,omitempty"`
-	DenyMessage     *string         `json:"denyMessage,omitempty"`
-	Status          string          `json:"status"`
-}
-
-func loadThreadContextJSONTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-	providerRescheduleBudget int64,
-	compactionRescheduleBudget int64,
-) (string, error) {
-	runtimeConfig, err := loadThreadRuntimeConfigTx(ctx, tx, scope)
-	if err != nil {
-		return "", err
-	}
-	runtimeConfig.ProviderRescheduleBudget = providerRescheduleBudget
-	runtimeConfig.CompactionRescheduleBudget = compactionRescheduleBudget
-	pendingToolUses, err := loadThreadPendingToolUsesTx(ctx, tx, scope)
-	if err != nil {
-		return "", err
-	}
-	pendingModelRequestIDs, pendingToolUseEventIDs := loadContextPendingToolIdentities(pendingToolUses)
-	pendingModelRequestIDsJSON, _ := json.Marshal(pendingModelRequestIDs)
-	pendingAttachments, err := loadThreadPendingAttachmentsTx(ctx, tx, scope)
-	if err != nil {
-		return "", err
-	}
-	pendingAgentMail, err := loadThreadPendingAgentMailTx(ctx, tx, scope)
-	if err != nil {
-		return "", err
-	}
-	thread, err := loadThreadMetadataForContextTx(ctx, tx, scope)
-	if err != nil {
-		return "", err
-	}
-	threadContextPrefix, err := loadThreadContextPrefixTx(ctx, tx, scope)
-	if err != nil {
-		return "", err
-	}
-	rows, err := tx.Query(ctx,
-		`WITH latest_compaction AS (
-			SELECT MAX(sequence) AS boundary_sequence
-			  FROM session_messages
-			 WHERE workspace_id = $1
-			   AND session_id = $2
-			   AND session_thread_id = $3
-			   AND kind = 'compaction'
-		), pending_requests AS (
-			SELECT jsonb_array_elements_text($4::jsonb) AS model_request_id
-		), cancelled_message_sources AS MATERIALIZED (
-			SELECT event_identity.source_event_id
-			  FROM session_runtime_inbox inbox
-			 CROSS JOIN LATERAL jsonb_array_elements_text(inbox.event_ids_json::jsonb) event_identity(source_event_id)
-			 WHERE inbox.workspace_id = $1
-			   AND inbox.session_id = $2
-			   AND inbox.session_thread_id = $3
-			   AND inbox.input_kind = 'agent_mail'
-			   AND inbox.status = 'cancelled'
-		)
-			SELECT m.kind,
-			       m.sequence,
-			       `+runtimecontrol.StoredMessageContentSQL+`,
-			       m.source_event_id,
-			       m.model_request_id
-		  FROM session_messages m
-		  CROSS JOIN latest_compaction c
-		  `+runtimecontrol.StoredMessagePartsJoinSQL+`
-		 WHERE m.workspace_id = $1
-		   AND m.session_id = $2
-		   AND m.session_thread_id = $3
-		   AND (c.boundary_sequence IS NULL OR m.sequence >= c.boundary_sequence)
-		   AND NOT EXISTS (
-		     SELECT 1
-		       FROM cancelled_message_sources cancelled
-		      WHERE cancelled.source_event_id = m.source_event_id
-		   )
-		   AND (
-		     m.kind <> 'assistant'
-		     OR (
-		       m.model_request_id IS NOT NULL
-		       AND (
-		         NOT EXISTS (
-		           SELECT 1 FROM session_events ended
-		            WHERE ended.workspace_id = m.workspace_id
-		              AND ended.session_id = m.session_id
-		              AND ended.session_thread_id = m.session_thread_id
-		              AND ended.model_request_id = m.model_request_id
-		              AND ended.type = 'span.model_request_end'
-		         )
-		         OR EXISTS (
-		           SELECT 1 FROM session_events ended
-		            WHERE ended.workspace_id = m.workspace_id
-		              AND ended.session_id = m.session_id
-		              AND ended.session_thread_id = m.session_thread_id
-		              AND ended.model_request_id = m.model_request_id
-		              AND ended.type = 'span.model_request_end'
-		              AND ended.payload_json::jsonb #>> '{provider_context_retention,assistant_message_sequence}' = m.sequence::text
-		         )
-		         OR EXISTS (
-		           SELECT 1 FROM session_events ended
-		           JOIN session_bridge_operations receipt
-		             ON receipt.workspace_id = ended.workspace_id
-		            AND receipt.session_id = ended.session_id
-		            AND receipt.session_thread_id = ended.session_thread_id
-		            AND receipt.operation = 'write_request_end'
-		            AND receipt.source_kind = 'model_request'
-		            AND receipt.idempotency_key = ended.model_request_id
-		            AND receipt.receipt_json::jsonb ->> 'requestEndEventId' = ended.event_id
-		            WHERE ended.workspace_id = m.workspace_id
-		              AND ended.session_id = m.session_id
-		              AND ended.session_thread_id = m.session_thread_id
-		              AND ended.model_request_id = m.model_request_id
-		              AND ended.type = 'span.model_request_end'
-		              AND ended.payload_json::jsonb #>> '{provider_context_retention,disposition}' = 'completed'
-		              AND receipt.receipt_json::jsonb #>> '{ordinary,sealedMessageSequence}' = m.sequence::text
-		         )
-		         OR EXISTS (
-		           SELECT 1 FROM pending_requests pending
-		            WHERE pending.model_request_id = m.model_request_id
-		         )
-		       )
-		     )
-		   )
-		 ORDER BY m.sequence ASC`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		string(pendingModelRequestIDsJSON),
-	)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = rows.Close() }()
-	messages := make([]bridgeRuntimeContextEntry, 0)
-	messageDescriptors := make([]bridgeLoadContextMessageDescriptor, 0)
-	for rows.Next() {
-		var kind string
-		var sequence int64
-		var content sql.NullString
-		var sourceEventID sql.NullString
-		var modelRequestID sql.NullString
-		if err := rows.Scan(
-			&kind,
-			&sequence,
-			&content,
-			&sourceEventID,
-			&modelRequestID,
-		); err != nil {
-			return "", err
-		}
-		raw, err := runtimecontrol.StoredMessageContentJSON(content)
-		if err != nil {
-			return "", err
-		}
-		if !json.Valid([]byte(raw)) {
-			return "", status.Error(codes.FailedPrecondition, "session message projection is malformed")
-		}
-		parts, err := runtimecontrol.DecodeStoredRuntimeContextParts(raw)
-		if err != nil {
-			return "", err
-		}
-		messages = append(messages, bridgeRuntimeContextEntry{MessageSequence: sequence, ContextKind: kind, Parts: parts})
-		descriptor := bridgeLoadContextMessageDescriptor{Kind: kind, MessageSequence: sequence}
-		if sourceEventID.Valid {
-			descriptor.SourceEventID = &sourceEventID.String
-		}
-		if modelRequestID.Valid {
-			descriptor.ModelRequestID = &modelRequestID.String
-		}
-		messageDescriptors = append(messageDescriptors, descriptor)
-	}
-	if err := rows.Err(); err != nil {
-		return "", err
-	}
-	if err := rows.Close(); err != nil {
-		return "", err
-	}
-	compactionFloor, err := loadContextCompactionEventFloorTx(ctx, tx, scope, messageDescriptors)
-	if err != nil {
-		return "", err
-	}
-	durableTurnID, err := runtimecontrol.LoadOpenDurableTurnIDTx(ctx, tx, scope)
-	if err != nil {
-		return "", err
-	}
-	turnFacts, err := loadThreadTurnFactsTx(
-		ctx,
-		tx,
-		scope,
-		messageDescriptors,
-		durableTurnID,
-		pendingModelRequestIDs,
-		pendingToolUseEventIDs,
-		thread.Status,
-		compactionFloor,
-	)
-	if err != nil {
-		return "", err
-	}
-	currentRequestMessage, err := selectCurrentRequestMessage(turnFacts, messageDescriptors)
-	if err != nil {
-		return "", err
-	}
-	return runtimecontrol.MarshalJSON(bridgeLoadContextPayload{
-		Messages:              messages,
-		CurrentRequestMessage: currentRequestMessage,
-		TurnFacts:             turnFacts,
-		ThreadContextPrefix:   threadContextPrefix,
-		Thread:                thread,
-		RuntimeConfig:         runtimeConfig,
-		PendingToolUses:       pendingToolUses,
-		PendingAttachments:    pendingAttachments,
-		PendingAgentMail:      pendingAgentMail,
-	})
-}
-
-func loadContextPendingToolIdentities(pendingToolUses []bridgeLoadContextPendingTool) ([]string, []string) {
-	modelRequestIDs := make([]string, 0, len(pendingToolUses))
-	toolUseEventIDs := make([]string, 0, len(pendingToolUses))
-	seenRequests := make(map[string]struct{})
-	seenTools := make(map[string]struct{})
-	appendIdentity := func(modelRequestID, toolUseEventID string) {
-		if _, exists := seenRequests[modelRequestID]; !exists {
-			seenRequests[modelRequestID] = struct{}{}
-			modelRequestIDs = append(modelRequestIDs, modelRequestID)
-		}
-		if _, exists := seenTools[toolUseEventID]; !exists {
-			seenTools[toolUseEventID] = struct{}{}
-			toolUseEventIDs = append(toolUseEventIDs, toolUseEventID)
-		}
-	}
-	for _, pending := range pendingToolUses {
-		appendIdentity(pending.ModelRequestID, pending.ToolUseEventID)
-	}
-	return modelRequestIDs, toolUseEventIDs
-}
-
-func loadThreadContextPrefixTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-) (*bridgeLoadContextThreadPrefix, error) {
-	var prefix bridgeLoadContextThreadPrefix
-	var entriesJSON string
-	err := tx.QueryRow(ctx,
-		`SELECT child_thread_id,
-		        parent_thread_id,
-		        parent_boundary_event_id,
-		        entries_json
-		   FROM session_thread_context_prefixes
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND child_thread_id = $3
-		    AND consumed_by_checkpoint_message_id IS NULL`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-	).Scan(
-		&prefix.ChildThreadID,
-		&prefix.ParentThreadID,
-		&prefix.ParentBoundaryEventID,
-		&entriesJSON,
-	)
-	if dbconnect.IsNoRows(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal([]byte(entriesJSON), &prefix.Entries); err != nil || prefix.Entries == nil {
-		return nil, status.Error(codes.FailedPrecondition, "thread context prefix is malformed")
-	}
-	return &prefix, nil
-}
-
-func loadThreadMetadataForContextTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-) (bridgeLoadContextThread, error) {
-	var thread bridgeLoadContextThread
-	var parentThreadID sql.NullString
-	var parentTaskName sql.NullString
-	var taskName sql.NullString
-	if err := tx.QueryRow(ctx,
-		`SELECT child.parent_thread_id,
-		        parent.task_name,
-		        child.role,
-		        child.visibility,
-		        child.task_name,
-		        child.agent_type,
-		        child.status
-		   FROM session_threads child
-		   LEFT JOIN session_threads parent
-		     ON parent.workspace_id=child.workspace_id
-		    AND parent.session_id=child.session_id
-		    AND parent.id=child.parent_thread_id
-		  WHERE child.workspace_id=$1 AND child.session_id=$2 AND child.id=$3`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-	).Scan(&parentThreadID, &parentTaskName, &thread.Role, &thread.Visibility, &taskName, &thread.AgentType, &thread.Status); err != nil {
-		return bridgeLoadContextThread{}, err
-	}
-	if parentThreadID.Valid {
-		thread.ParentThreadID = &parentThreadID.String
-	}
-	if parentTaskName.Valid {
-		thread.ParentTaskName = &parentTaskName.String
-	}
-	if taskName.Valid {
-		thread.TaskName = &taskName.String
-	}
-	return thread, nil
-}
-
-func loadThreadPendingAgentMailTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-) ([]bridgeLoadContextAgentMail, error) {
-	rows, err := tx.Query(ctx,
-		`SELECT sent.agent_mail_delivery_id, sent.payload_json
-		   FROM session_events sent
-			   JOIN session_threads source
-			     ON source.workspace_id = sent.workspace_id
-			    AND source.session_id = sent.session_id
-			    AND source.id = sent.session_thread_id
-			    AND source.id = sent.agent_mail_source_thread_id
-			   JOIN session_threads target
-			     ON target.workspace_id = sent.workspace_id
-			    AND target.session_id = sent.session_id
-			    AND target.id = $3
-			   JOIN session_runtime_inbox inbox
-			     ON inbox.workspace_id = sent.workspace_id
-			    AND inbox.session_id = sent.session_id
-			    AND inbox.session_thread_id = $3
-			    AND inbox.runtime_input_id = 'agent_mail:' || sent.agent_mail_delivery_id
-			    AND inbox.input_kind = 'agent_mail'
-			    AND inbox.status IN ('delivering', 'accepted')
-			  WHERE sent.workspace_id = $1
-			    AND sent.session_id = $2
-			    AND sent.type = 'agent.thread_message_sent'
-			    AND sent.agent_mail_target_thread_id = $3
-			    AND (
-			        (source.role = 'subagent' AND source.parent_thread_id = target.id)
-			        OR (target.role = 'subagent' AND target.parent_thread_id = source.id)
-			    )
-		    AND NOT EXISTS (
-		        SELECT 1
-		          FROM session_events received
-		         WHERE received.workspace_id = sent.workspace_id
-		           AND received.session_id = sent.session_id
-		           AND received.session_thread_id = $3
-		           AND received.type = 'agent.thread_message_received'
-		           AND received.agent_mail_delivery_id = sent.agent_mail_delivery_id
-		           AND received.processed_at IS NOT NULL
-		    )
-		  ORDER BY sent.sequence ASC, sent.event_id ASC
-		  LIMIT 4`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	pending := make([]bridgeLoadContextAgentMail, 0)
-	for rows.Next() {
-		var mail bridgeLoadContextAgentMail
-		var storedPayloadJSON string
-		if err := rows.Scan(&mail.DeliveryID, &storedPayloadJSON); err != nil {
-			return nil, err
-		}
-		storedMessageJSON, err := runtimecontrol.AgentMailMessageFromEventPayload(storedPayloadJSON)
-		if err != nil {
-			return nil, err
-		}
-		publicMessage, err := runtimecontrol.ValidatedPublicInterAgentMessageJSON(storedMessageJSON)
-		if err != nil {
-			return nil, err
-		}
-		mail.Content, err = runtimecontrol.AgentMailContentFromPublicMessage(publicMessage)
-		if err != nil {
-			return nil, err
-		}
-		pending = append(pending, mail)
-	}
-	return pending, rows.Err()
-}
-
-func loadThreadPendingAttachmentsTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-) ([]bridgeLoadContextPendingAttachment, error) {
-	pending := make([]bridgeLoadContextPendingAttachment, 0)
-	transientRows, err := tx.Query(ctx,
-		`SELECT attachment_ref, mime, metadata_json
-		   FROM session_transient_attachments
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		    AND status = 'active'
-		  ORDER BY storage_sequence ASC`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-	)
-	if err != nil {
-		return nil, err
-	}
-	for transientRows.Next() {
-		var attachmentRef, mime, metadataJSON string
-		if err := transientRows.Scan(&attachmentRef, &mime, &metadataJSON); err != nil {
-			_ = transientRows.Close()
-			return nil, err
-		}
-		var metadata transientAttachmentMetadata
-		if err := json.Unmarshal([]byte(runtimecontrol.DefaultString(metadataJSON, "{}")), &metadata); err != nil {
-			_ = transientRows.Close()
-			return nil, status.Error(codes.FailedPrecondition, "transient attachment metadata is malformed")
-		}
-		pending = append(pending, bridgeLoadContextPendingAttachment{
-			Origin: bridgeLoadContextAttachmentOrigin{Transient: &bridgeLoadContextTransientAttachment{
-				AttachmentRef: attachmentRef,
-				SourcePath:    metadata.SourcePath,
-				PageRange:     metadata.PageRange,
-				Detail:        metadata.Detail,
-			}},
-			Mime:     mime,
-			Filename: metadata.Filename,
-		})
-	}
-	if err := transientRows.Err(); err != nil {
-		_ = transientRows.Close()
-		return nil, err
-	}
-	if err := transientRows.Close(); err != nil {
-		return nil, err
-	}
-	return pending, nil
 }
 
 func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (bridgeLoadContextRuntimeConfig, error) {
@@ -803,69 +828,18 @@ func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 	}, nil
 }
 
-func loadThreadPendingToolUsesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) ([]bridgeLoadContextPendingTool, error) {
-	rows, err := tx.Query(ctx,
-		`SELECT p.tool_use_event_id,
-		        COALESCE(e.model_request_id, ''),
-		        p.model_tool_call_id,
-		        p.tool_name,
-		        p.input_json,
-		        p.decision,
-		        p.deny_message,
-		        p.status
-		   FROM session_pending_tool_uses p
-		   LEFT JOIN session_events e
-		     ON e.workspace_id = p.workspace_id
-		    AND e.session_id = p.session_id
-		    AND e.session_thread_id = p.session_thread_id
-		    AND e.event_id = p.tool_use_event_id
-		  WHERE p.workspace_id = $1
-		    AND p.session_id = $2
-		    AND p.session_thread_id = $3
-		    AND p.status IN ('pending', 'resolving')
-		  ORDER BY e.sequence ASC, p.tool_use_event_id ASC`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-	)
+func loadThreadRuntimeConfigJSONTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (string, error) {
+	config, err := loadThreadRuntimeConfigTx(ctx, tx, scope)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	defer func() { _ = rows.Close() }()
-	pending := make([]bridgeLoadContextPendingTool, 0)
-	for rows.Next() {
-		var item bridgeLoadContextPendingTool
-		var inputJSON string
-		var decision sql.NullString
-		var denyMessage sql.NullString
-		if err := rows.Scan(
-			&item.ToolUseEventID,
-			&item.ModelRequestID,
-			&item.ModelToolCallID,
-			&item.ToolName,
-			&inputJSON,
-			&decision,
-			&denyMessage,
-			&item.Status,
-		); err != nil {
-			return nil, err
-		}
-		if item.ModelRequestID == "" {
-			return nil, status.Error(codes.FailedPrecondition, "pending tool use has no model request id")
-		}
-		item.Input = bridgeRawJSON(inputJSON, "{}")
-		if decision.Valid {
-			item.Decision = &decision.String
-		}
-		if denyMessage.Valid {
-			item.DenyMessage = &denyMessage.String
-		}
-		pending = append(pending, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return pending, nil
+	return runtimecontrol.MarshalJSON(config)
+}
+
+type bridgeRuntimeContextEntry struct {
+	MessageSequence int64             `json:"messageSequence"`
+	ContextKind     string            `json:"contextKind"`
+	Parts           []json.RawMessage `json:"parts"`
 }
 
 type runtimeBindingTokenPayload struct {

@@ -92,15 +92,7 @@ func TestPostgreSQLMCPConnectorExecutionLostACKAndLeaseTakeover(t *testing.T) {
 	cleanupToolUseEventID := cleanupToolUse.GetCommitted().GetEventId()
 	if _, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_mcp_production_end", ModelRequestId: "mreq_mcp_durable_claim",
-		FinishReason: "tool-calls", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{
-			Disposition:              "completed",
-			AssistantMessageSequence: cleanupToolUse.GetCommitted().AssignedMessageSequence,
-			ToolUseEventIds: []string{
-				toolUseEventID, cancelledToolUseEventID, oauthSuccessToolUseEventID,
-				oauthFailureToolUseEventID, cleanupToolUseEventID,
-			},
-		},
+		FinishReason: "tool-calls",
 	}); err != nil {
 		t.Fatalf("seal MCP production request: %v", err)
 	}
@@ -319,18 +311,14 @@ func TestPostgreSQLMCPConnectorExecutionLostACKAndLeaseTakeover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cold-load MCP production settlement: %v", err)
 	}
-	var payload bridgeLoadContextPayload
-	if err := json.Unmarshal([]byte(loaded.GetContextJson()), &payload); err != nil {
-		t.Fatalf("decode MCP production cold context: %v", err)
-	}
 	var mainCalls, mainResults, cleanupCalls, cleanupResults int
-	for _, entry := range payload.Messages {
-		for _, raw := range entry.Parts {
+	for _, entry := range loaded.GetEntries() {
+		for _, raw := range entry.GetPartsJson() {
 			var part struct {
 				Type            string `json:"type"`
 				ModelToolCallID string `json:"modelToolCallId"`
 			}
-			if err := json.Unmarshal(raw, &part); err != nil {
+			if err := json.Unmarshal([]byte(raw), &part); err != nil {
 				t.Fatalf("decode MCP production context part: %v", err)
 			}
 			switch part.ModelToolCallID {
@@ -368,14 +356,12 @@ func TestPostgreSQLMCPConnectorExecutionLostACKAndLeaseTakeover(t *testing.T) {
 	}
 	// The Runtime's tests restore this envelope to the next provider request
 	// and the Gateway's tests pair its five calls on every model path.
-	pinBridgeContext(t, "mcp-five-tools-settled", finalLoaded.GetContextJson())
+	pinBridgeContext(t, "mcp-five-tools-settled", finalLoaded)
 	var durablePublicSurfaces string
 	if err := admin.QueryRowContext(context.Background(), `
 		SELECT COALESCE(string_agg(surface, ''), '')
 		FROM (
 			SELECT payload_json AS surface FROM session_events WHERE workspace_id='default' AND session_id=$1
-			UNION ALL
-			SELECT data_json AS surface FROM session_messages WHERE workspace_id='default' AND session_id=$1
 			UNION ALL
 			SELECT data_json AS surface FROM session_message_parts WHERE workspace_id='default' AND session_id=$1
 			UNION ALL
@@ -383,7 +369,7 @@ func TestPostgreSQLMCPConnectorExecutionLostACKAndLeaseTakeover(t *testing.T) {
 		) surfaces`, sessionID).Scan(&durablePublicSurfaces); err != nil {
 		t.Fatalf("read MCP OAuth durable public surfaces: %v", err)
 	}
-	publicSurfaces := bytes.Join([][]byte{stdout.Bytes(), []byte(loaded.GetContextJson()), []byte(finalLoaded.GetContextJson()), []byte(durablePublicSurfaces)}, nil)
+	publicSurfaces := bytes.Join([][]byte{stdout.Bytes(), []byte(loadedJSON(t, loaded)), []byte(loadedJSON(t, finalLoaded)), []byte(durablePublicSurfaces)}, nil)
 	for _, forbidden := range []string{"ACCESS_TOKEN_CANARY", "REFRESH_TOKEN_CANARY", "RAW_ISSUER_ERROR_CANARY"} {
 		if bytes.Contains(publicSurfaces, []byte(forbidden)) {
 			t.Fatalf("MCP OAuth public surfaces exposed %q", forbidden)

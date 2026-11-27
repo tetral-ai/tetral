@@ -2,7 +2,6 @@ package agentruntimebridge
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -12,15 +11,12 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/eventstream"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -72,25 +68,20 @@ func TestPostgreSQLBridgeAPIStoreApplyPatchInputSplitRoundTrips(t *testing.T) {
 		t.Fatalf("authoritative Tool Use payload = %s", durableEventPayload)
 	}
 
-	load := func(_ string) bridgeLoadContextPayload {
+	load := func(_ string) *bridgev1.LoadContextResponse {
 		t.Helper()
 		response, err := store.LoadContext(context.Background(), &bridgev1.LoadContextRequest{Scope: scope})
 		if err != nil {
 			t.Fatalf("LoadContext: %v", err)
 		}
-		var payload bridgeLoadContextPayload
-		if err := json.Unmarshal([]byte(response.GetContextJson()), &payload); err != nil {
-			t.Fatalf("decode LoadContext: %v", err)
-		}
-		return payload
+		return response
 	}
-	assertRuntimeScalar := func(payload bridgeLoadContextPayload) {
+	assertRuntimeScalar := func(response *bridgev1.LoadContextResponse) {
 		t.Helper()
-		entries := payload.Messages
-		for _, entry := range entries {
-			for _, rawPart := range entry.Parts {
+		for _, entry := range response.GetEntries() {
+			for _, rawPart := range entry.GetPartsJson() {
 				var part map[string]any
-				if err := json.Unmarshal(rawPart, &part); err != nil {
+				if err := json.Unmarshal([]byte(rawPart), &part); err != nil {
 					t.Fatalf("decode Runtime context part: %v", err)
 				}
 				if part["modelToolCallId"] == modelToolCallID {
@@ -107,16 +98,12 @@ func TestPostgreSQLBridgeAPIStoreApplyPatchInputSplitRoundTrips(t *testing.T) {
 
 	beforeAcceptance := load("rin_bridge_patch_split_before_acceptance")
 	assertRuntimeScalar(beforeAcceptance)
-	if len(beforeAcceptance.PendingToolUses) != 1 ||
-		beforeAcceptance.PendingToolUses[0].ToolUseEventID != toolUseEventID ||
-		beforeAcceptance.PendingToolUses[0].ModelRequestID != modelRequestID ||
-		beforeAcceptance.PendingToolUses[0].ModelToolCallID != modelToolCallID ||
-		beforeAcceptance.PendingToolUses[0].ToolName != "apply_patch" ||
-		string(beforeAcceptance.PendingToolUses[0].Input) != string(executionInputJSON) ||
-		beforeAcceptance.PendingToolUses[0].Status != "resolving" ||
-		beforeAcceptance.PendingToolUses[0].Decision == nil ||
-		*beforeAcceptance.PendingToolUses[0].Decision != "allow" {
-		t.Fatalf("admitted apply_patch route = %#v; want durable allow execution identity", beforeAcceptance.PendingToolUses)
+	calls := beforeAcceptance.GetWaitingCalls()
+	if len(calls) != 1 || calls[0].GetToolUseEventId() != toolUseEventID || calls[0].GetModelRequestId() != modelRequestID ||
+		calls[0].GetModelToolCallId() != modelToolCallID || calls[0].GetToolName() != "apply_patch" ||
+		calls[0].GetCanonicalExecutionInputJson() != string(executionInputJSON) ||
+		calls[0].GetStatus() != "resolving" || calls[0].GetDecision() != "allow" {
+		t.Fatalf("admitted apply_patch route = %v; want durable allow execution identity", calls)
 	}
 
 	canonicalInput, _, err := runtimecontrol.CanonicalRunToolInput(string(executionInputJSON))
@@ -125,299 +112,6 @@ func TestPostgreSQLBridgeAPIStoreApplyPatchInputSplitRoundTrips(t *testing.T) {
 	}
 	if canonicalInput != string(executionInputJSON) {
 		t.Fatalf("canonical patch input = %q; want %q", canonicalInput, executionInputJSON)
-	}
-}
-
-func TestInternalToolRepairKeyIsBoundedTupleSafeAndCrossLanguageStable(t *testing.T) {
-	key := internalToolRepairKey("request", "call:a", "b")
-	const expected = "internal_invalid_tool_6b53f75d29a34b47f5fdadebf740525a170464690d545d7deb4c9b859818b6fd"
-	if key != expected {
-		t.Fatalf("internalToolRepairKey() = %q; want %q", key, expected)
-	}
-	if key == internalToolRepairKey("request", "call", "a:b") {
-		t.Fatal("internalToolRepairKey aliases distinct tuples")
-	}
-	if unicodeKey := internalToolRepairKey("请求", "调用", "工具"); len(unicodeKey) != len("internal_invalid_tool_")+sha256.Size*2 {
-		t.Fatalf("unicode internalToolRepairKey length = %d; want fixed length", len(unicodeKey))
-	}
-}
-
-func TestPostgreSQLBridgeAPIStoreCommitInternalToolRepairPersistsReplaysAndLoads(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_repair", "thr_bridge_repair")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_repair", "bind_bridge_repair", 1, "pod_uid_repair")
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	store.RuntimeBindingTokenHMACKey = []byte("internal-repair-test-signing-key")
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_repair", "thr_bridge_repair", "bind_bridge_repair", 1, "pod_uid_repair")
-	seedBridgeAPIRequestStart(t, store, scope, "rwrite_bridge_repair_start", "mreq_repair", "agent_provider_request", 0)
-	repairKey := internalToolRepairKey("mreq_repair", "call_repair", "unknown_tool")
-	request := &bridgev1.CommitInternalToolRepairRequest{
-		Scope: scope, ModelRequestId: "mreq_repair", ModelToolCallId: "call_repair", ToolName: "unknown_tool",
-		RepairKey: repairKey, CanonicalInputJson: `{"q":"x"}`,
-		Error: &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"invalid tool","retryable":false}`},
-	}
-	response, err := store.CommitInternalToolRepair(context.Background(), request)
-	if err != nil {
-		t.Fatalf("CommitInternalToolRepair: %v", err)
-	}
-	if response.GetCommitted() == nil || response.GetCommitted().GetRepairEventId() == "" || response.GetCommitted().GetAssignedMessageSequence() <= 0 {
-		t.Fatalf("committed repair result = %#v", response)
-	}
-	replay, err := store.CommitInternalToolRepair(context.Background(), request)
-	if err != nil {
-		t.Fatalf("CommitInternalToolRepair replay: %v", err)
-	}
-	if replay.GetDuplicate() == nil || replay.GetDuplicate().GetRepairEventId() != response.GetCommitted().GetRepairEventId() ||
-		replay.GetDuplicate().GetAssignedMessageSequence() != response.GetCommitted().GetAssignedMessageSequence() {
-		t.Fatalf("duplicate repair result = %#v; first=%#v", replay, response)
-	}
-	var dataJSON string
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT `+sessionfixture.MessageContentSQL+` FROM session_messages m
-		  WHERE workspace_id='default' AND session_id='sesn_bridge_repair'
-		    AND session_thread_id='thr_bridge_repair' AND model_request_id='mreq_repair'`,
-	).Scan(&dataJSON); err != nil {
-		t.Fatalf("read repair context: %v", err)
-	}
-	parts, err := runtimecontrol.DecodeStoredRuntimeContextParts(dataJSON)
-	if err != nil || len(parts) != 2 {
-		t.Fatalf("repair context parts = %s err=%v", dataJSON, err)
-	}
-	loaded, err := store.LoadContext(context.Background(), &bridgev1.LoadContextRequest{Scope: scope})
-	if err != nil {
-		t.Fatalf("LoadContext after repair: %v", err)
-	}
-	var payload bridgeLoadContextPayload
-	if err := json.Unmarshal([]byte(loaded.GetContextJson()), &payload); err != nil {
-		t.Fatalf("decode LoadContext: %v", err)
-	}
-	if len(payload.TurnFacts.InternalRepairs) != 1 {
-		t.Fatalf("repair facts = %#v", payload.TurnFacts.InternalRepairs)
-	}
-	fact := payload.TurnFacts.InternalRepairs[0]
-	if fact.RepairKey != repairKey || fact.ModelToolCallID != "call_repair" || fact.ToolName != "unknown_tool" {
-		t.Fatalf("repair direct fact = %#v", fact)
-	}
-	// A Runtime that starts again rebuilds the Thread's context from what
-	// LoadContext returns; the model gets the repair from it.
-	repairSequence := response.GetCommitted().GetAssignedMessageSequence()
-	var loadedParts []json.RawMessage
-	for _, entry := range payload.Messages {
-		if entry.MessageSequence == repairSequence {
-			loadedParts = entry.Parts
-		}
-	}
-	if len(loadedParts) != len(parts) {
-		t.Fatalf("loaded context at the repair's sequence %d = %d parts; want the stored %d", repairSequence, len(loadedParts), len(parts))
-	}
-	// The call was never a public Tool Use, so a developer sees no result
-	// of it in the Session's or the Thread's list or stream.
-	reader := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(runtime))
-	sessionPage, err := reader.ListSessionEvents(context.Background(), workspace.DefaultID, "sesn_bridge_repair", eventstream.ListOptions{Limit: 100})
-	if err != nil {
-		t.Fatalf("list the Session's events: %v", err)
-	}
-	threadPage, err := reader.ListThreadEvents(context.Background(), workspace.DefaultID, "sesn_bridge_repair", "thr_bridge_repair", eventstream.ListOptions{Limit: 100})
-	if err != nil {
-		t.Fatalf("list the Thread's events: %v", err)
-	}
-	sessionChanges, err := reader.ListSessionEventChanges(context.Background(), workspace.DefaultID, "sesn_bridge_repair", 0, 100)
-	if err != nil {
-		t.Fatalf("read the Session's stream: %v", err)
-	}
-	threadChanges, err := reader.ListThreadEventChanges(context.Background(), workspace.DefaultID, "sesn_bridge_repair", "thr_bridge_repair", 0, 100)
-	if err != nil {
-		t.Fatalf("read the Thread's stream: %v", err)
-	}
-	public := append(sessionPage.Data, threadPage.Data...)
-	for _, change := range append(sessionChanges, threadChanges...) {
-		public = append(public, change.Event)
-	}
-	for _, event := range public {
-		if event.ID == response.GetCommitted().GetRepairEventId() {
-			t.Fatalf("public reads hold the internal repair event %s %s", event.Type, event.Payload)
-		}
-	}
-	conflict := proto.Clone(request).(*bridgev1.CommitInternalToolRepairRequest)
-	conflict.Error = &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"different","retryable":false}`}
-	if _, err := store.CommitInternalToolRepair(context.Background(), conflict); status.Code(err) != codes.AlreadyExists {
-		t.Fatalf("conflicting CommitInternalToolRepair err = %v; want AlreadyExists", err)
-	}
-	if _, err := admin.ExecContext(context.Background(), `UPDATE session_bridge_operations SET receipt_json='{}'
-		WHERE workspace_id='default' AND session_id='sesn_bridge_repair' AND operation=$1`,
-		bridgeOpCommitInternalToolRepair); err != nil {
-		t.Fatalf("corrupt superseded internal repair memo: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(), `DELETE FROM session_runtime_bindings
-		WHERE workspace_id='default' AND session_id='sesn_bridge_repair'`); err != nil {
-		t.Fatalf("supersede internal repair Runtime scope: %v", err)
-	}
-	staleReplay, err := store.CommitInternalToolRepair(context.Background(), request)
-	if err != nil || staleReplay.GetStale() == nil {
-		t.Fatalf("stale-scope internal repair replay = %#v/%v; want typed stale", staleReplay, err)
-	}
-	var repairOperations, repairEvents int
-	if err := admin.QueryRowContext(context.Background(), `SELECT
-		(SELECT count(*) FROM session_bridge_operations WHERE workspace_id='default' AND session_id='sesn_bridge_repair' AND operation=$1),
-		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id='sesn_bridge_repair' AND runtime_write_id=$2)`,
-		bridgeOpCommitInternalToolRepair, repairKey).Scan(&repairOperations, &repairEvents); err != nil {
-		t.Fatalf("read stale-scope internal repair effects: %v", err)
-	}
-	if repairOperations != 1 || repairEvents != 1 {
-		t.Fatalf("stale-scope internal repair effects = operations:%d events:%d; want 1/1", repairOperations, repairEvents)
-	}
-}
-
-func TestPostgreSQLBridgeAPIStoreRejectsPublicAndRepairToolCallIdentityCollision(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_collision", "sthr_collision")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_collision", "bind_collision", 1, "pod_collision")
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	scope := sessionfixture.BridgeAPIScope("sesn_collision", "sthr_collision", "bind_collision", 1, "pod_collision")
-	seedBridgeAPIRequestStart(t, store, scope, "rwrite_collision_start", "mreq_collision", runtimecontrol.RequestKindAgentProviderRequest, 0)
-	public, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
-		Scope: scope, RuntimeWriteId: "rwrite_collision_tool", ModelRequestId: "mreq_collision",
-		ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest("call_collision", "unknown_tool", `{}`, "allow", "machine_tool"),
-	})
-	if err != nil || public.GetCommitted() == nil {
-		t.Fatalf("seed public Tool Call: response=%#v err=%v", public, err)
-	}
-	repairKey := internalToolRepairKey("mreq_collision", "call_collision", "unknown_tool")
-	_, err = store.CommitInternalToolRepair(context.Background(), &bridgev1.CommitInternalToolRepairRequest{
-		Scope: scope, ModelRequestId: "mreq_collision", ModelToolCallId: "call_collision", ToolName: "unknown_tool",
-		RepairKey: repairKey, CanonicalInputJson: `{}`,
-		Error: &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"invalid","retryable":false}`},
-	})
-	if status.Code(err) != codes.AlreadyExists {
-		t.Fatalf("repair collision error = %v; want AlreadyExists", err)
-	}
-}
-
-func TestPostgreSQLBridgeAPIStoreKeepsOrdinaryAssistantAndRepairMembersInOneDraft(t *testing.T) {
-	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_mixed_draft", "sthr_mixed_draft")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_mixed_draft", "bind_mixed_draft", 1, "pod_mixed_draft")
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	store.RuntimeBindingTokenHMACKey = []byte("mixed-draft-test-signing-key")
-	scope := sessionfixture.BridgeAPIScope("sesn_mixed_draft", "sthr_mixed_draft", "bind_mixed_draft", 1, "pod_mixed_draft")
-	seedBridgeAPIRequestStart(t, store, scope, "rwrite_mixed_start", "mreq_mixed", runtimecontrol.RequestKindAgentProviderRequest, 0)
-
-	written, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
-		Scope: scope, RuntimeWriteId: "rwrite_mixed_text", ModelRequestId: "mreq_mixed",
-		PreallocatedEventId: bridgeString("evt_00000000000000000000000000000001"), EventType: "agent.message", PayloadJson: `{"type":"agent.message","content":"continuing"}`,
-		AssistantContextDelta: sessionfixture.BridgeTextContextDeltaForTest("continuing"),
-	})
-	if err != nil || written.GetCommitted() == nil {
-		t.Fatalf("write ordinary Assistant member: response=%#v err=%v", written, err)
-	}
-
-	repairKey := internalToolRepairKey("mreq_mixed", "call_mixed", "unknown_tool")
-	repaired, err := store.CommitInternalToolRepair(context.Background(), &bridgev1.CommitInternalToolRepairRequest{
-		Scope: scope, ModelRequestId: "mreq_mixed", ModelToolCallId: "call_mixed", ToolName: "unknown_tool",
-		RepairKey: repairKey, CanonicalInputJson: `{"q":"x"}`,
-		Error: &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"invalid tool","retryable":false}`},
-	})
-	if err != nil || repaired.GetCommitted() == nil {
-		t.Fatalf("commit internal Tool repair: response=%#v err=%v", repaired, err)
-	}
-
-	var rowCount int
-	var dataJSON string
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*), max(`+sessionfixture.MessageContentSQL+`)
-		   FROM session_messages m
-		  WHERE workspace_id='default' AND session_id='sesn_mixed_draft'
-		    AND session_thread_id='sthr_mixed_draft' AND model_request_id='mreq_mixed'`,
-	).Scan(&rowCount, &dataJSON); err != nil {
-		t.Fatalf("read mixed Assistant draft: %v", err)
-	}
-	parts, err := runtimecontrol.DecodeStoredRuntimeContextParts(dataJSON)
-	if err != nil || rowCount != 1 || len(parts) != 3 {
-		t.Fatalf("mixed Assistant draft rows/parts = %d/%d data=%s err=%v; want 1/3", rowCount, len(parts), dataJSON, err)
-	}
-	var kinds [3]struct {
-		Type string `json:"type"`
-	}
-	for index := range parts {
-		if err := json.Unmarshal(parts[index], &kinds[index]); err != nil {
-			t.Fatalf("decode mixed Assistant draft part %d: %v", index, err)
-		}
-	}
-	if kinds[0].Type != "text" || kinds[1].Type != "tool_call" || kinds[2].Type != "tool_result" {
-		t.Fatalf("mixed Assistant draft parts = %#v", parts)
-	}
-
-	loaded, err := store.LoadContext(context.Background(), &bridgev1.LoadContextRequest{Scope: scope})
-	if err != nil {
-		t.Fatalf("LoadContext mixed Assistant draft: %v", err)
-	}
-	var payload bridgeLoadContextPayload
-	if err := json.Unmarshal([]byte(loaded.GetContextJson()), &payload); err != nil {
-		t.Fatalf("decode mixed Assistant draft: %v", err)
-	}
-	if payload.CurrentRequestMessage == nil || payload.CurrentRequestMessage.ModelRequestID != "mreq_mixed" ||
-		len(payload.Messages) != 1 || len(payload.Messages[0].Parts) != 3 || len(payload.TurnFacts.InternalRepairs) != 1 {
-		t.Fatalf("mixed Assistant recovery = draft=%#v repairs=%#v", payload.CurrentRequestMessage, payload.TurnFacts.InternalRepairs)
-	}
-	if payload.TurnFacts.InternalRepairs[0].RepairKey != repairKey {
-		t.Fatalf("mixed Assistant repair fact = %#v", payload.TurnFacts.InternalRepairs[0])
-	}
-}
-
-func TestPostgreSQLBridgeAPIStoreCommitInternalToolRepairRejectsRequestEndSeal(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		sessionID      = "sesn_repair_after_end"
-		threadID       = "thr_repair_after_end"
-		modelRequestID = "mreq_repair_after_end"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_repair_after_end", 1, "pod_repair_after_end")
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_repair_after_end", 1, "pod_repair_after_end")
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	seedBridgeAPIRequestStart(t, store, scope, "rwrite_repair_after_end_start", modelRequestID, runtimecontrol.RequestKindAgentProviderRequest, 0)
-	if _, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
-		Scope: scope, RuntimeWriteId: "rwrite_repair_after_end_close", ModelRequestId: modelRequestID,
-		FinishReason: "tool_calls", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed"},
-	}); err != nil {
-		t.Fatalf("write request end: %v", err)
-	}
-	request := &bridgev1.CommitInternalToolRepairRequest{
-		Scope: scope, ModelRequestId: modelRequestID, ModelToolCallId: "call_repair_after_end", ToolName: "unknown_tool",
-		RepairKey: internalToolRepairKey(modelRequestID, "call_repair_after_end", "unknown_tool"), CanonicalInputJson: `{}`,
-		Error: &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"invalid tool","retryable":false}`},
-	}
-	if _, err := store.CommitInternalToolRepair(context.Background(), request); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("post-seal internal repair err = %v; want FailedPrecondition", err)
-	}
-}
-
-func TestPostgreSQLBridgeAPIStoreCommitInternalToolRepairRejectsStaleBinding(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_repair_stale", "thr_bridge_repair_stale")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_repair_stale", "bind_bridge_repair_stale", 1, "pod_uid_repair_stale")
-
-	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	response, err := store.CommitInternalToolRepair(context.Background(), &bridgev1.CommitInternalToolRepairRequest{
-		Scope:              sessionfixture.BridgeAPIScope("sesn_bridge_repair_stale", "thr_bridge_repair_stale", "bind_bridge_repair_stale", 2, "pod_uid_repair_stale"),
-		ModelRequestId:     "mreq_repair_stale",
-		ModelToolCallId:    "call_repair_stale",
-		ToolName:           "unknown_tool",
-		RepairKey:          internalToolRepairKey("mreq_repair_stale", "call_repair_stale", "unknown_tool"),
-		CanonicalInputJson: `{}`,
-		Error:              &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"invalid tool","retryable":false}`},
-	})
-	if err != nil || response.GetStale() == nil {
-		t.Fatalf("stale CommitInternalToolRepair = %#v/%v; want typed stale", response, err)
-	}
-	var messageCount int
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM session_messages WHERE workspace_id = 'default' AND session_id = 'sesn_bridge_repair_stale'`).Scan(&messageCount); err != nil {
-		t.Fatalf("read stale repair message count: %v", err)
-	}
-	if messageCount != 0 {
-		t.Fatalf("stale repair message count = %d; want 0", messageCount)
 	}
 }
 

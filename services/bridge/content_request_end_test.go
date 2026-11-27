@@ -28,7 +28,7 @@ func TestPostgreSQLRequestEndAppends(t *testing.T) {
 				}
 				existing = written.GetCommitted().AssignedMessageSequence
 			}
-			request := &bridgev1.WriteRequestEndRequest{Scope: f.scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "stop", UsageJson: `{}`, ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed", AssistantMessageSequence: existing}}
+			request := &bridgev1.WriteRequestEndRequest{Scope: f.scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "stop"}
 			if variant != "empty-request" {
 				request.TrailingContextDelta = &bridgev1.RuntimeContextDelta{Parts: []*bridgev1.RuntimeContextPart{{Content: &bridgev1.RuntimeContextPart_Reasoning{Reasoning: &bridgev1.RuntimeContextReasoning{Text: "reason-tail", ProviderMetadataJson: bridgeString(`{"anthropic":{"signature":"tail-signature"}}`)}}}}}
 			}
@@ -36,7 +36,6 @@ func TestPostgreSQLRequestEndAppends(t *testing.T) {
 				request.IsError = true
 				request.ErrorKind = "provider_error"
 				request.FinishReason = "error"
-				request.ProviderContextRetention.Disposition = "failed"
 			}
 			if variant == "stale-suffix" {
 				request.Scope = proto.Clone(f.scope).(*bridgev1.RuntimeScope)
@@ -86,50 +85,38 @@ func TestPostgreSQLRequestEndAppends(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var payload bridgeLoadContextPayload
-			if err := json.Unmarshal([]byte(loaded.GetContextJson()), &payload); err != nil {
-				t.Fatal(err)
+			var assistants []*bridgev1.LoadedEntry
+			for _, entry := range loaded.GetEntries() {
+				if entry.GetKind() == "assistant" {
+					assistants = append(assistants, entry)
+				}
 			}
 			if variant == "empty-request" {
-				if len(payload.Messages) != 0 || payload.CurrentRequestMessage != nil {
-					t.Fatalf("empty cold context = %#v", payload)
+				if len(loaded.GetEntries()) != 0 {
+					t.Fatalf("empty cold context = %v", loaded.GetEntries())
 				}
 				return
 			}
-			if len(payload.Messages) != 1 || payload.Messages[0].MessageSequence != *sequence || payload.CurrentRequestMessage == nil || payload.CurrentRequestMessage.ModelRequestID != "request" || payload.CurrentRequestMessage.AssistantMessageSequence != *sequence {
-				t.Fatalf("End-created/retained cold Assistant = %#v/%#v", payload.Messages, payload.CurrentRequestMessage)
+			if len(assistants) != 1 || assistants[0].GetSequence() != *sequence || assistants[0].GetModelRequestId() != "request" {
+				t.Fatalf("End-created/retained cold Assistant = %v", loaded.GetEntries())
 			}
 			wantParts := 1
 			if existing != nil {
 				wantParts = 3
 			}
-			if len(payload.Messages[0].Parts) != wantParts {
-				t.Fatalf("cold parts = %#v; want %d", payload.Messages[0].Parts, wantParts)
+			if len(assistants[0].GetPartsJson()) != wantParts {
+				t.Fatalf("cold parts = %v; want %d", assistants[0].GetPartsJson(), wantParts)
 			}
 			var tail map[string]any
-			if err := json.Unmarshal(payload.Messages[0].Parts[wantParts-1], &tail); err != nil {
+			if err := json.Unmarshal([]byte(assistants[0].GetPartsJson()[wantParts-1]), &tail); err != nil {
 				t.Fatal(err)
 			}
 			metadataJSON, _ := json.Marshal(tail["providerMetadata"])
 			if tail["type"] != "reasoning" || tail["text"] != "reason-tail" || string(metadataJSON) != `{"anthropic":{"signature":"tail-signature"}}` {
 				t.Fatalf("cold suffix = %#v", tail)
 			}
-			var start, end int
-			for _, event := range payload.TurnFacts.Events {
-				if event.ModelRequestID != nil && *event.ModelRequestID == "request" {
-					if event.RequestStart != nil {
-						start++
-					}
-					if event.RequestEnd != nil {
-						end++
-						if existing == nil && event.RequestEnd.ProviderContextRetention.AssistantMessageSequence != nil {
-							t.Fatal("cold loader invented caller retention selection")
-						}
-					}
-				}
-			}
-			if start != 1 || end != 1 {
-				t.Fatalf("cold direct Start/End facts = %d/%d", start, end)
+			if ended := loaded.GetLatestEndedRequest(); ended.GetModelRequestId() != "request" || len(loaded.GetOpenRequests()) != 0 {
+				t.Fatalf("ended request = %v, open %v", ended, loaded.GetOpenRequests())
 			}
 			if f.snapshot(t) != before {
 				t.Fatal("cold End readback modified durable declarations")

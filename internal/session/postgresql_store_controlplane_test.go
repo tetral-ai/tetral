@@ -15,6 +15,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -1139,12 +1140,12 @@ func seedThreadRequestUsage(t *testing.T, db *sql.DB, sessionID string, threadID
 	t.Helper()
 	runtimeWriteID := "rwrite_" + modelRequestID
 	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO request_usage_details (
-			workspace_id, session_id, session_thread_id, model_request_id, runtime_write_id,
-			request_kind, input_total_tokens, input_uncached_tokens, input_cache_read_tokens,
-			input_cache_write_tokens, output_total_tokens, created_at
-		) VALUES ($1, $2, $3, $4, $5, 'agent_provider_request', $6, 0, $7, $8, $9, $10)`,
-		string(workspace.DefaultID), sessionID, threadID, modelRequestID, runtimeWriteID,
+		`INSERT INTO session_model_requests (
+			workspace_id, session_id, session_thread_id, model_request_id, request_kind,
+			start_event_id, start_sequence, state, input_total_tokens, input_uncached_tokens,
+			input_cache_read_tokens, input_cache_write_tokens, output_total_tokens, started_at, ended_at
+		) VALUES ($1, $2, $3, $4, 'agent_provider_request', $5, 99, 'completed', $6, 0, $7, $8, $9, $10, $10)`,
+		string(workspace.DefaultID), sessionID, threadID, modelRequestID, "sevt_start_"+modelRequestID,
 		inputTokens, cacheRead, cacheWrite, outputTokens, "2026-06-09T15:30:00Z"); err != nil {
 		t.Fatalf("seed thread request usage: %v", err)
 	}
@@ -1444,20 +1445,7 @@ func leaseJobRunnerJobsUntilLeased(ctx context.Context, store *queue.PostgreSQLQ
 
 func seedThreadPendingWait(t *testing.T, db *sql.DB, ws workspace.ID, sessionID string, threadID string, toolUseEventID string) {
 	t.Helper()
-	now := time.Date(2026, 6, 9, 16, 6, 0, 0, time.UTC)
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_pending_tool_uses (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, model_tool_call_id,
-			tool_name, input_json, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, 'tool_call_wait', 'bash', '{}', 'pending', $5, $5)`,
-		string(ws),
-		sessionID,
-		threadID,
-		toolUseEventID,
-		now.Format(time.RFC3339Nano),
-	); err != nil {
-		t.Fatalf("seed pending wait: %v", err)
-	}
+	sessionfixture.SeedPendingApprovalCallForTest(t, db, string(ws), sessionID, threadID, toolUseEventID, "tool_call_wait", "bash")
 }
 
 func nullableTestTime(value *time.Time) sql.NullString {

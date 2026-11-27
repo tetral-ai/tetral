@@ -114,38 +114,24 @@ func readRequestEndInterruptResultTx(
 	return unmarshalCommitInputsReplay("interrupt_control", existing.ReceiptJSON)
 }
 
-type writeRequestEndStartFact struct {
-	EventID     string
-	RequestKind string
-}
-
-func (s *PostgreSQLBridgeAPIStore) loadWriteRequestEndStartFact(
+func (s *PostgreSQLBridgeAPIStore) loadWriteRequestEndStart(
 	ctx context.Context,
 	scope *bridgev1.RuntimeScope,
 	modelRequestID string,
-) (writeRequestEndStartFact, error) {
-	var fact writeRequestEndStartFact
+) (runtimecontrol.ModelRequestRow, error) {
+	var start runtimecontrol.ModelRequestRow
 	err := s.withScopeReadOnlyTx(ctx, scope, "agentruntimebridge.read_request_start", func(tx *dbconnect.Tx) error {
-		var projectionJSON string
-		if err := tx.QueryRow(ctx,
-			`SELECT event_id, projection_json
-			   FROM session_events
-			  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
-			    AND model_request_id=$4 AND type='span.model_request_start'`,
-			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), modelRequestID,
-		).Scan(&fact.EventID, &projectionJSON); dbconnect.IsNoRows(err) {
-			return status.Error(codes.FailedPrecondition, "model request start span is missing")
-		} else if err != nil {
+		row, ok, err := runtimecontrol.ReadModelRequestTx(ctx, tx, scope, modelRequestID, false)
+		if err != nil {
 			return err
 		}
-		requestKind, err := runtimecontrol.RequestKindFromModelRequestStartProjection(projectionJSON)
-		if err != nil {
-			return status.Error(codes.FailedPrecondition, "model request start projection is malformed")
+		if !ok {
+			return status.Error(codes.FailedPrecondition, "model request start span is missing")
 		}
-		fact.RequestKind = requestKind
+		start = row
 		return nil
 	})
-	return fact, err
+	return start, err
 }
 
 func (s *PostgreSQLBridgeAPIStore) WriteRequestEnd(ctx context.Context, request *bridgev1.WriteRequestEndRequest) (response *bridgev1.WriteRequestEndResponse, resultErr error) {
@@ -184,16 +170,16 @@ func (s *PostgreSQLBridgeAPIStore) WriteRequestEnd(ctx context.Context, request 
 	if len(consumedTransientAttachments.Refs) > MaxProviderRequestAttachments {
 		return nil, status.Error(codes.InvalidArgument, "too many consumed attachments")
 	}
-	usageJSON := runtimecontrol.DefaultString(request.GetUsageJson(), "{}")
-	if !json.Valid([]byte(usageJSON)) {
-		return nil, status.Error(codes.InvalidArgument, "usage must be JSON")
+	usage, providerUsageJSON, err := requestEndUsage(request.GetUsage())
+	if err != nil {
+		return nil, err
 	}
-	providerUsageJSON, err := parseProviderUsageJSON(usageJSON)
+	turnError, err := requestEndTurnError(request)
 	if err != nil {
 		return nil, err
 	}
 	evidence.Kind = "transaction"
-	requestStart, err := s.loadWriteRequestEndStartFact(ctx, request.GetScope(), request.GetModelRequestId())
+	requestStart, err := s.loadWriteRequestEndStart(ctx, request.GetScope(), request.GetModelRequestId())
 	if err != nil {
 		return nil, err
 	}
@@ -207,25 +193,14 @@ func (s *PostgreSQLBridgeAPIStore) WriteRequestEnd(ctx context.Context, request 
 	if err != nil {
 		return nil, err
 	}
-	if err := validateProviderContextRetention(request); err != nil {
-		return nil, err
-	}
 	finishReason := runtimecontrol.DefaultString(request.GetFinishReason(), "unknown")
-	usage, err := parseBridgeUsage(usageJSON)
-	if err != nil {
-		return nil, err
-	}
-	payloadJSON, err := runtimecontrol.ModelRequestEndPayloadJSON(request, requestStart.EventID, requestKind, finishReason, usage)
-	if err != nil {
-		return nil, err
-	}
 	key := request.GetModelRequestId()
 	evidence.Kind = "canonicality"
 	declarationDigest, err := writeRequestEndDeclarationDigest(
 		request,
 		requestKind,
 		finishReason,
-		usageJSON,
+		requestEndUsageDeclaration(usage, providerUsageJSON),
 		consumedTransientAttachments.CanonicalJSON,
 	)
 	if err != nil {
@@ -304,23 +279,16 @@ func (s *PostgreSQLBridgeAPIStore) WriteRequestEnd(ctx context.Context, request 
 			}
 			mutationCtx = runtimecontrol.WithInterruptCloseout(ctx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), interruptRequest.GetRuntimeInputId())
 		}
-		if err := verifyModelRequestStartTx(ctx, tx, request.GetScope(), requestStart.EventID, request.GetModelRequestId(), requestKind); err != nil {
-			return err
-		}
 		if _, exists, err := runtimecontrol.ModelRequestEndExistsTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), request.GetModelRequestId()); err != nil {
 			return err
 		} else if exists {
 			return status.Error(codes.AlreadyExists, "model request is already closed")
-		}
-		if err := verifyProviderContextRetentionReferencesTx(ctx, tx, request); err != nil {
-			return err
 		}
 		threadScope, err := runtimecontrol.LockThreadMutationTx(mutationCtx, tx, request.GetScope())
 		if err != nil {
 			return err
 		}
 		evidence.ThreadRole = threadScope.Role
-		visibility, sessionVisible := threadScope.PublicProjection("span.model_request_end")
 		activeTransientAttachmentRefs, err := validateTransientAttachmentsForConsumptionTx(
 			ctx,
 			tx,
@@ -335,53 +303,26 @@ func (s *PostgreSQLBridgeAPIStore) WriteRequestEnd(ctx context.Context, request 
 				return err
 			}
 		}
-		eventID := id.New("evt_")
-		sequence, err := runtimecontrol.NextSessionEventSequenceTx(ctx, tx, request.GetScope())
+		ended, err := runtimecontrol.EndModelRequestTx(ctx, tx, runtimecontrol.ModelRequestEnd{
+			Scope:             request.GetScope(),
+			Thread:            threadScope,
+			ModelRequestID:    request.GetModelRequestId(),
+			State:             requestEndState(request),
+			ErrorKind:         request.GetErrorKind(),
+			Usage:             usage,
+			ProviderUsageJSON: providerUsageJSON,
+			RuntimeWriteID:    request.GetRuntimeWriteId(),
+			Now:               now,
+		})
 		if err != nil {
 			return err
 		}
-		if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
-			WorkspaceID: request.GetScope().GetWorkspaceId(), SessionID: request.GetScope().GetSessionId(),
-			SessionThreadID: request.GetScope().GetSessionThreadId(), EventID: eventID, Sequence: sequence, Type: "span.model_request_end",
-			PayloadJSON: payloadJSON, ProjectionJSON: payloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
-			RuntimeWriteID: request.GetRuntimeWriteId(), ModelRequestID: request.GetModelRequestId(), CreatedAt: now, ProcessedAt: &now,
-		}); err != nil {
+		eventID := ended.EventID
+		if err := incrementSessionUsageTx(ctx, tx, request.GetScope(), usage, now); err != nil {
 			return err
 		}
-		usageResult, err := tx.Exec(ctx,
-			`INSERT INTO request_usage_details (
-				workspace_id, session_id, session_thread_id, model_request_id, runtime_write_id,
-				request_kind, input_total_tokens, input_uncached_tokens, input_cache_read_tokens,
-				input_cache_write_tokens, output_total_tokens, output_reasoning_tokens, total_tokens,
-				provider_usage_json, created_at
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-			ON CONFLICT (workspace_id, session_id, model_request_id, runtime_write_id) DO NOTHING`,
-			request.GetScope().GetWorkspaceId(),
-			request.GetScope().GetSessionId(),
-			request.GetScope().GetSessionThreadId(),
-			request.GetModelRequestId(),
-			request.GetRuntimeWriteId(),
-			requestKind,
-			usage.InputTotal,
-			usage.InputUncached,
-			nullableInt64(usage.InputCacheRead),
-			nullableInt64(usage.InputCacheWrite),
-			usage.OutputTotal,
-			nullableInt64(usage.OutputReasoning),
-			nullableInt64(usage.Total),
-			providerUsageJSON,
-			now,
-		)
-		if err != nil {
-			return err
-		}
-		// sessions.usage accumulates usage for every request kind, approval_reviewer
-		// included. But a reviewer request settles on its own sidecar thread scope:
-		// its usage stops here — it never updates the parent thread's
-		// context-window usage hint and never projects into the parent
-		// session_messages.
-		if runtimecontrol.RowsAffected(usageResult) {
-			if err := incrementSessionUsageTx(ctx, tx, request.GetScope(), usage, now); err != nil {
+		if turnError != nil {
+			if err := runtimecontrol.StoreTurnErrorTx(ctx, tx, request.GetScope(), *turnError, request.GetTurnError().GetStopReason(), now); err != nil {
 				return err
 			}
 		}
@@ -514,81 +455,6 @@ func (s *PostgreSQLBridgeAPIStore) WriteRequestEnd(ctx context.Context, request 
 	return &bridgev1.WriteRequestEndResponse{Outcome: &bridgev1.WriteRequestEndResponse_Committed{Committed: requestEndCommittedResult(facts)}}, nil
 }
 
-func verifyProviderContextRetentionReferencesTx(ctx context.Context, tx *dbconnect.Tx, request *bridgev1.WriteRequestEndRequest) error {
-	selection := request.GetProviderContextRetention()
-	if sequence := selection.AssistantMessageSequence; sequence != nil {
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (
-			SELECT 1 FROM session_messages
-			 WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
-			   AND model_request_id=$4 AND kind='assistant' AND sequence=$5
-		)`, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), request.GetModelRequestId(), sequence).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return status.Error(codes.FailedPrecondition, "retained Assistant owner does not belong to the request")
-		}
-	}
-	declaredToolUses := make(map[string]struct{}, len(selection.GetToolUseEventIds()))
-	for _, eventID := range selection.GetToolUseEventIds() {
-		declaredToolUses[eventID] = struct{}{}
-	}
-	declaredRepairs := make(map[string]struct{}, len(selection.GetRepairEventIds()))
-	for _, eventID := range selection.GetRepairEventIds() {
-		declaredRepairs[eventID] = struct{}{}
-	}
-	rows, err := tx.Query(ctx, `SELECT member.event_id,
-		CASE WHEN member.type IN ('agent.tool_use','agent.mcp_tool_use') THEN 'tool_use' ELSE 'repair' END,
-		EXISTS (SELECT 1 FROM session_events result
-		 WHERE result.workspace_id=member.workspace_id AND result.session_id=member.session_id
-		   AND result.session_thread_id=member.session_thread_id AND result.model_request_id=member.model_request_id
-		   AND result.type IN ('agent.tool_result','agent.mcp_tool_result')
-		   AND result.tool_use_event_id=member.event_id)
-		FROM session_events member
-		WHERE member.workspace_id=$1 AND member.session_id=$2 AND member.session_thread_id=$3 AND member.model_request_id=$4
-		  AND (member.type IN ('agent.tool_use','agent.mcp_tool_use') OR
-		       (member.type='agent.tool_result' AND member.model_tool_call_id IS NOT NULL))`,
-		request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(),
-		request.GetScope().GetSessionThreadId(), request.GetModelRequestId())
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	matchedToolUses := 0
-	matchedRepairs := 0
-	for rows.Next() {
-		var eventID, memberKind string
-		var terminal bool
-		if err := rows.Scan(&eventID, &memberKind, &terminal); err != nil {
-			return err
-		}
-		if memberKind == "tool_use" {
-			if _, ok := declaredToolUses[eventID]; !ok {
-				// Abnormal retention may exclude completed siblings from provider
-				// history. It must still name every unsettled Tool, whose custody
-				// and eventual result cannot be discarded by context selection.
-				if terminal && (selection.GetDisposition() == "failed" || selection.GetDisposition() == "interrupted" || selection.GetDisposition() == "rescheduled") {
-					continue
-				}
-				return status.Error(codes.FailedPrecondition, "provider-context retention omits a request Tool Use")
-			}
-			matchedToolUses++
-			continue
-		}
-		if _, ok := declaredRepairs[eventID]; !ok {
-			return status.Error(codes.FailedPrecondition, "provider-context retention omits a request Tool repair")
-		}
-		matchedRepairs++
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if matchedToolUses != len(declaredToolUses) || matchedRepairs != len(declaredRepairs) {
-		return status.Error(codes.FailedPrecondition, "provider-context retention references a foreign request member")
-	}
-	return nil
-}
-
 func requestEndCommittedResult(facts requestEndDurableFacts) *bridgev1.WriteRequestEndCommitted {
 	result := &bridgev1.WriteRequestEndCommitted{
 		RequestEndEventId:    facts.RequestEndEventID,
@@ -711,115 +577,36 @@ func (s *PostgreSQLBridgeAPIStore) applyRequestEndRescheduleTx(
 	reschedule *normalizedRequestEndReschedule,
 	now time.Time,
 ) (*requestEndDispositionResult, error) {
-	providerAttempts, compactionAttempts, err := lockTurnRetryCountersTx(ctx, tx, request.GetScope(), now)
+	thread, err := runtimecontrol.ReadThreadRowTx(ctx, tx, request.GetScope())
 	if err != nil {
 		return nil, err
 	}
-	current := providerAttempts
+	earlier := thread.ProviderAttempts
 	budget := s.providerRescheduleBudget()
 	if requestKind == runtimecontrol.RequestKindCompactionSummary {
-		current = compactionAttempts
+		earlier = thread.CompactionAttempts
 		budget = s.compactionRescheduleBudget()
 	}
-	wouldBeAttempt := current + 1
-	if int64(reschedule.Attempt) != wouldBeAttempt {
-		return &requestEndDispositionResult{
-			Status:       "denied",
-			DenialReason: "attempt_mismatch",
-			Attempt:      reschedule.Attempt,
-		}, nil
+	if int64(reschedule.Attempt) != earlier+1 {
+		return &requestEndDispositionResult{Status: "denied", DenialReason: "attempt_mismatch", Attempt: reschedule.Attempt}, nil
 	}
-	if wouldBeAttempt > budget {
-		return &requestEndDispositionResult{
-			Status:       "denied",
-			DenialReason: "budget_exhausted",
-			Attempt:      reschedule.Attempt,
-		}, nil
-	}
-	if err := incrementTurnRetryCounterTx(ctx, tx, request.GetScope(), requestKind, now); err != nil {
+	delay := effectiveRequestEndRescheduleDeadline(now, reschedule).Sub(now)
+	attempt, err := runtimecontrol.CountRetryAttemptTx(ctx, tx, request.GetScope(), requestKind, budget, &delay, now)
+	if err != nil {
 		return nil, err
 	}
-	effectiveDeadline := effectiveRequestEndRescheduleDeadline(now, reschedule)
+	if !attempt.Admitted {
+		return &requestEndDispositionResult{Status: "denied", DenialReason: "budget_exhausted", Attempt: reschedule.Attempt}, nil
+	}
 	accepted := &requestEndDispositionResult{
-		Status:             "accepted",
-		Attempt:            reschedule.Attempt,
-		EffectiveDeadline:  effectiveDeadline.UTC().Format(time.RFC3339Nano),
-		ProviderAttempts:   providerAttempts,
-		CompactionAttempts: compactionAttempts,
+		Status:            "accepted",
+		Attempt:           reschedule.Attempt,
+		EffectiveDeadline: attempt.RetryAt.UTC().Format(time.RFC3339Nano),
 	}
-	if requestKind == runtimecontrol.RequestKindCompactionSummary {
-		accepted.CompactionAttempts++
-	} else {
-		accepted.ProviderAttempts++
-	}
-	if err := appendRequestRescheduledStatusTx(ctx, tx, request, threadScope, accepted, now); err != nil {
+	if err := appendRequestRescheduledStatusTx(ctx, tx, request, threadScope, now); err != nil {
 		return nil, err
 	}
 	return accepted, nil
-}
-
-func lockTurnRetryCountersTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) (int64, int64, error) {
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO session_turn_retries (
-			workspace_id, session_id, session_thread_id, provider_attempts, compaction_attempts, updated_at
-		) VALUES ($1, $2, $3, 0, 0, $4)
-		ON CONFLICT (workspace_id, session_id, session_thread_id) DO NOTHING`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		now,
-	); err != nil {
-		return 0, 0, err
-	}
-	var providerAttempts, compactionAttempts int64
-	if err := tx.QueryRow(ctx,
-		`SELECT provider_attempts, compaction_attempts
-		   FROM session_turn_retries
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		  FOR UPDATE`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-	).Scan(&providerAttempts, &compactionAttempts); err != nil {
-		return 0, 0, err
-	}
-	return providerAttempts, compactionAttempts, nil
-}
-
-func incrementTurnRetryCounterTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, requestKind string, now time.Time) error {
-	statement := `UPDATE session_turn_retries
-		    SET provider_attempts = provider_attempts + 1,
-		        updated_at = $4
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3`
-	if requestKind == runtimecontrol.RequestKindCompactionSummary {
-		statement = `UPDATE session_turn_retries
-		    SET compaction_attempts = compaction_attempts + 1,
-		        updated_at = $4
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3`
-	}
-	_, err := tx.Exec(ctx, statement,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		now,
-	)
-	return err
-}
-
-func idleStopReasonSettlesTurn(raw string) bool {
-	var stopReason struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal([]byte(raw), &stopReason); err != nil {
-		return false
-	}
-	return stopReason.Type == "end_turn" || stopReason.Type == "retries_exhausted"
 }
 
 type finishIdleDurableFacts struct {
@@ -831,7 +618,6 @@ func appendRequestRescheduledStatusTx(
 	tx *dbconnect.Tx,
 	request *bridgev1.WriteRequestEndRequest,
 	threadScope runtimecontrol.ThreadMutationScope,
-	accepted *requestEndDispositionResult,
 	now time.Time,
 ) error {
 	eventType := "session.status_rescheduled"
@@ -844,49 +630,136 @@ func appendRequestRescheduledStatusTx(
 			return err
 		}
 	}
-	projectionJSON, err := json.Marshal(map[string]any{
-		"attempt":             accepted.Attempt,
-		"effective_deadline":  accepted.EffectiveDeadline,
-		"provider_attempts":   accepted.ProviderAttempts,
-		"compaction_attempts": accepted.CompactionAttempts,
-	})
-	if err != nil {
-		return err
-	}
-	visibility, sessionVisible := threadScope.PublicProjection(eventType)
-	eventID := id.New("evt_")
-	sequence, err := runtimecontrol.NextSessionEventSequenceTx(ctx, tx, request.GetScope())
-	if err != nil {
-		return err
-	}
-	if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
-		WorkspaceID: request.GetScope().GetWorkspaceId(), SessionID: request.GetScope().GetSessionId(),
-		SessionThreadID: request.GetScope().GetSessionThreadId(), EventID: eventID, Sequence: sequence, Type: eventType,
-		PayloadJSON: payloadJSON, ProjectionJSON: string(projectionJSON), Visibility: visibility, SessionVisible: sessionVisible,
-		RuntimeWriteID: request.GetRuntimeWriteId(), ModelRequestID: request.GetModelRequestId(), CreatedAt: now, ProcessedAt: &now,
+	if _, err := runtimecontrol.InsertThreadEventTx(ctx, tx, runtimecontrol.ThreadEvent{
+		Scope: request.GetScope(), Thread: threadScope, Type: eventType, PayloadJSON: payloadJSON,
+		RuntimeWriteID: request.GetRuntimeWriteId(), ModelRequestID: request.GetModelRequestId(), Now: now,
 	}); err != nil {
 		return err
 	}
 	if threadScope.Role == "main" {
 		return markPublicSessionReschedulingTx(ctx, tx, request.GetScope(), now)
 	}
-	return updateChildThreadStatusTx(ctx, tx, request.GetScope(), "rescheduling", now)
+	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), now)
+}
+
+func requestEndState(request *bridgev1.WriteRequestEndRequest) string {
+	switch {
+	case !request.GetIsError():
+		return runtimecontrol.ModelRequestCompleted
+	case request.GetErrorKind() == "runtime_interrupted":
+		return runtimecontrol.ModelRequestInterrupted
+	default:
+		return runtimecontrol.ModelRequestFailed
+	}
+}
+
+func requestEndTurnError(request *bridgev1.WriteRequestEndRequest) (*runtimecontrol.SessionError, error) {
+	turnError := request.GetTurnError()
+	if turnError == nil {
+		return nil, nil
+	}
+	if !request.GetIsError() || request.GetReschedule() != nil {
+		return nil, status.Error(codes.InvalidArgument, "a turn error belongs to a request end that failed without a retry")
+	}
+	stored := runtimecontrol.SessionError{Type: turnError.GetErrorType(), Message: turnError.GetMessage(), RetryStatus: turnError.GetRetryStatus()}
+	if err := stored.Validate(); err != nil {
+		return nil, err
+	}
+	switch turnError.GetStopReason() {
+	case runtimecontrol.StopReasonEndTurn, runtimecontrol.StopReasonRetriesExhausted:
+	default:
+		return nil, status.Error(codes.InvalidArgument, "turn error stop reason is invalid")
+	}
+	return &stored, nil
+}
+
+func requestEndUsage(usage *bridgev1.RequestUsage) (runtimecontrol.Usage, string, error) {
+	if usage == nil {
+		usage = &bridgev1.RequestUsage{}
+	}
+	counts := []int64{usage.GetInputTokens(), usage.GetOutputTokens()}
+	for _, value := range []*int64{usage.InputUncachedTokens, usage.CacheReadInputTokens, usage.CacheCreationInputTokens, usage.ReasoningOutputTokens, usage.TotalTokens} {
+		if value != nil {
+			counts = append(counts, *value)
+		}
+	}
+	for _, count := range counts {
+		if count < 0 {
+			return runtimecontrol.Usage{}, "", status.Error(codes.InvalidArgument, "usage counters must be nonnegative integers")
+		}
+	}
+	inputTotal := usage.GetInputTokens()
+	cached := optionalInt64Value(usage.CacheReadInputTokens) + optionalInt64Value(usage.CacheCreationInputTokens)
+	inputUncached := inputTotal - cached
+	if usage.InputUncachedTokens != nil {
+		if usage.GetInputUncachedTokens()+cached != inputTotal {
+			return runtimecontrol.Usage{}, "", status.Error(codes.InvalidArgument, "usage input token arithmetic is invalid")
+		}
+		inputUncached = usage.GetInputUncachedTokens()
+	}
+	if inputUncached < 0 {
+		return runtimecontrol.Usage{}, "", status.Error(codes.InvalidArgument, "usage input token arithmetic is invalid")
+	}
+	outputTotal := usage.GetOutputTokens()
+	if optionalInt64Value(usage.ReasoningOutputTokens) > outputTotal {
+		return runtimecontrol.Usage{}, "", status.Error(codes.InvalidArgument, "usage output token arithmetic is invalid")
+	}
+	total := inputTotal + outputTotal
+	if usage.TotalTokens != nil && usage.GetTotalTokens() != total {
+		return runtimecontrol.Usage{}, "", status.Error(codes.InvalidArgument, "usage total token arithmetic is invalid")
+	}
+	providerUsageJSON := usage.GetProviderUsageJson()
+	if providerUsageJSON != "" && !json.Valid([]byte(providerUsageJSON)) {
+		return runtimecontrol.Usage{}, "", status.Error(codes.InvalidArgument, "provider usage must be JSON")
+	}
+	return runtimecontrol.Usage{
+		InputTotal:      inputTotal,
+		InputUncached:   inputUncached,
+		InputCacheRead:  usage.CacheReadInputTokens,
+		InputCacheWrite: usage.CacheCreationInputTokens,
+		OutputTotal:     outputTotal,
+		OutputReasoning: usage.ReasoningOutputTokens,
+		Total:           &total,
+	}, providerUsageJSON, nil
+}
+
+func requestEndUsageDeclaration(usage runtimecontrol.Usage, providerUsageJSON string) map[string]any {
+	return map[string]any{
+		"input_tokens":                usage.InputTotal,
+		"input_uncached_tokens":       usage.InputUncached,
+		"cache_read_input_tokens":     usage.InputCacheRead,
+		"cache_creation_input_tokens": usage.InputCacheWrite,
+		"output_tokens":               usage.OutputTotal,
+		"reasoning_output_tokens":     usage.OutputReasoning,
+		"total_tokens":                usage.Total,
+		"provider_usage_json":         nullableDeclarationString(providerUsageJSON),
+	}
 }
 
 func (s *PostgreSQLBridgeAPIStore) FinishIdle(ctx context.Context, request *bridgev1.FinishIdleRequest) (*bridgev1.FinishIdleResponse, error) {
-	if request.GetDurableTurnId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "durable turn id is required")
+	if request.GetRunId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "run id is required")
 	}
-	stopReasonJSON := runtimecontrol.DefaultString(request.GetStopReasonJson(), `{"type":"end_turn"}`)
-	if !json.Valid([]byte(stopReasonJSON)) {
-		return nil, status.Error(codes.InvalidArgument, "idle stop reason must be JSON")
+	stopReason := runtimecontrol.DefaultString(request.GetStopReason().GetType(), runtimecontrol.StopReasonEndTurn)
+	stopReasonEventIDs := request.GetStopReason().GetEventIds()
+	switch stopReason {
+	case runtimecontrol.StopReasonEndTurn, runtimecontrol.StopReasonRetriesExhausted:
+		if len(stopReasonEventIDs) > 0 {
+			return nil, status.Error(codes.InvalidArgument, "only requires_action names waiting calls")
+		}
+	case runtimecontrol.StopReasonRequiresAction:
+		if len(stopReasonEventIDs) == 0 {
+			return nil, status.Error(codes.InvalidArgument, "requires_action names no waiting call")
+		}
+	default:
+		return nil, status.Error(codes.InvalidArgument, "idle stop reason is invalid")
 	}
-	payloadJSON, err := runtimecontrol.IdleStatusPayloadJSON(stopReasonJSON)
+	stopReasonJSON, err := runtimecontrol.StopReasonJSON(stopReason, stopReasonEventIDs)
 	if err != nil {
 		return nil, err
 	}
-	const sourceKind = "turn_closeout"
-	key := request.GetDurableTurnId()
+	const sourceKind = "run"
+	key := request.GetRunId()
 	declarationDigest, err := finishIdleDeclarationDigest(request, stopReasonJSON)
 	if err != nil {
 		return nil, err
@@ -941,60 +814,34 @@ func (s *PostgreSQLBridgeAPIStore) FinishIdle(ctx context.Context, request *brid
 		if err != nil {
 			return err
 		}
-		openDurableTurnID, err := runtimecontrol.LoadOpenDurableTurnIDTx(ctx, tx, request.GetScope())
+		thread, err := runtimecontrol.LockThreadRowTx(ctx, tx, request.GetScope())
 		if err != nil {
 			return err
 		}
-		if openDurableTurnID == nil || *openDurableTurnID != key {
-			return runtimecontrol.ScopeSupersededError(status.Error(codes.FailedPrecondition, "durable turn is not open"))
+		if thread.RunID != key {
+			return runtimecontrol.ScopeSupersededError(status.Error(codes.FailedPrecondition, "run is not open"))
 		}
 		if threadScope.Role != "subagent" && request.CompletionMailText != nil {
 			return status.Error(codes.InvalidArgument, "completion mail is only valid for a sub-agent thread")
 		}
-		projectionEventType := "session.status_idle"
-		if threadScope.Role != "main" {
-			projectionEventType = "session.thread_status_idle"
-		}
-		visibility, sessionVisible := threadScope.PublicProjection(projectionEventType)
-		if idleStopReasonSettlesTurn(stopReasonJSON) {
-			if err := runtimecontrol.ResetTurnRetryCountersTx(ctx, tx, request.GetScope(), now); err != nil {
-				return err
-			}
-		}
-		eventID := id.New("evt_")
-		sequence, err := runtimecontrol.NextSessionEventSequenceTx(ctx, tx, request.GetScope())
-		if err != nil {
-			return err
-		}
-		if threadScope.Role != "main" {
-			childPayloadJSON, err := runtimecontrol.ThreadStatusPayloadJSON("session.thread_status_idle", request.GetScope(), threadScope, stopReasonJSON)
+		var eventID string
+		if thread.HasTurnError() && stopReason != runtimecontrol.StopReasonRequiresAction {
+			closing, err := runtimecontrol.WriteTurnClosingTx(ctx, tx, request.GetScope(), key, now)
 			if err != nil {
 				return err
 			}
-			if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
-				WorkspaceID: request.GetScope().GetWorkspaceId(), SessionID: request.GetScope().GetSessionId(),
-				SessionThreadID: request.GetScope().GetSessionThreadId(), EventID: eventID, Sequence: sequence, Type: "session.thread_status_idle",
-				PayloadJSON: childPayloadJSON, ProjectionJSON: childPayloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
-				RuntimeWriteID: key, CreatedAt: now, ProcessedAt: &now,
-			}); err != nil {
-				return err
-			}
-			if err := updateChildThreadStatusTx(ctx, tx, request.GetScope(), "idle", now); err != nil {
-				return err
-			}
+			eventID = closing.IdleEventID
 		} else {
-			if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
-				WorkspaceID: request.GetScope().GetWorkspaceId(), SessionID: request.GetScope().GetSessionId(),
-				SessionThreadID: request.GetScope().GetSessionThreadId(), EventID: eventID, Sequence: sequence, Type: "session.status_idle",
-				PayloadJSON: payloadJSON, ProjectionJSON: payloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
-				RuntimeWriteID: key, CreatedAt: now, ProcessedAt: &now,
-			}); err != nil {
+			eventID, err = runtimecontrol.WriteThreadIdleTx(ctx, tx, runtimecontrol.ThreadIdle{
+				Scope: request.GetScope(), Thread: thread, StopReason: stopReason, EventIDs: stopReasonEventIDs,
+				RuntimeWriteID: key, Now: now,
+			})
+			if err != nil {
 				return err
 			}
+		}
+		if threadScope.Role == "main" {
 			if err := updateRuntimeStatusBindingTx(ctx, tx, request.GetScope(), now); err != nil {
-				return err
-			}
-			if err := markPublicSessionIdleTx(ctx, tx, request.GetScope(), now, now); err != nil {
 				return err
 			}
 		}
@@ -1061,7 +908,7 @@ func (s *PostgreSQLBridgeAPIStore) CommitRuntimeTermination(ctx context.Context,
 	if request.GetRuntimeWriteId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "runtime write id is required")
 	}
-	failure, failureJSON, err := parseRuntimeTerminationFailure(request.GetFailureJson())
+	failure, failureJSON, err := parseRuntimeTerminationFailure(request.GetFailure())
 	if err != nil {
 		return nil, err
 	}
@@ -1127,13 +974,6 @@ func (s *PostgreSQLBridgeAPIStore) CommitRuntimeTermination(ctx context.Context,
 		if threadScope.Role != terminatingRole {
 			return status.Error(codes.FailedPrecondition, "runtime termination Thread role changed during arbitration")
 		}
-		openDurableTurnID, err := runtimecontrol.LoadOpenDurableTurnIDTx(ctx, tx, request.GetScope())
-		if err != nil {
-			return err
-		}
-		if openDurableTurnID == nil || *openDurableTurnID != request.GetRuntimeWriteId() {
-			return runtimecontrol.ScopeSupersededError(status.Error(codes.FailedPrecondition, "runtime termination durable turn is not open"))
-		}
 		result, custodyTransitions, err = runtimecontrol.SettleRuntimeTerminationTx(
 			ctx, tx, request.GetScope(), threadScope, request.GetRuntimeWriteId(), failure, failureJSON, now,
 		)
@@ -1168,42 +1008,14 @@ func (s *PostgreSQLBridgeAPIStore) CommitRuntimeTermination(ctx context.Context,
 }
 
 type requestEndDispositionResult struct {
-	Status             string `json:"status"`
-	DenialReason       string `json:"denial_reason,omitempty"`
-	Attempt            int32  `json:"attempt,omitempty"`
-	EffectiveDeadline  string `json:"effective_deadline,omitempty"`
-	ProviderAttempts   int64  `json:"provider_attempts,omitempty"`
-	CompactionAttempts int64  `json:"compaction_attempts,omitempty"`
+	Status            string `json:"status"`
+	DenialReason      string `json:"denial_reason,omitempty"`
+	Attempt           int32  `json:"attempt,omitempty"`
+	EffectiveDeadline string `json:"effective_deadline,omitempty"`
 }
 
 type createChildThreadResult struct {
 	ChildThreadID string `json:"child_thread_id"`
-}
-
-func validateProviderContextRetention(request *bridgev1.WriteRequestEndRequest) error {
-	selection := request.GetProviderContextRetention()
-	if selection == nil {
-		return status.Error(codes.InvalidArgument, "provider-context retention declaration is required")
-	}
-	switch selection.GetDisposition() {
-	case "completed", "interrupted", "rescheduled", "failed", "compacted":
-	default:
-		return status.Error(codes.InvalidArgument, "provider-context retention disposition is invalid")
-	}
-	if len(selection.GetToolUseEventIds()) > 128 || len(selection.GetRepairEventIds()) > 128 {
-		return status.Error(codes.InvalidArgument, "provider-context retention declaration exceeds its bound")
-	}
-	seen := make(map[string]struct{}, len(selection.GetToolUseEventIds())+len(selection.GetRepairEventIds()))
-	for _, identity := range append(append([]string{}, selection.GetToolUseEventIds()...), selection.GetRepairEventIds()...) {
-		if identity == "" {
-			return status.Error(codes.InvalidArgument, "provider-context retention identity is invalid")
-		}
-		if _, exists := seen[identity]; exists {
-			return status.Error(codes.InvalidArgument, "provider-context retention identities must be unique")
-		}
-		seen[identity] = struct{}{}
-	}
-	return nil
 }
 
 func validateRequestEndErrorKind(request *bridgev1.WriteRequestEndRequest) error {
@@ -1215,7 +1027,7 @@ func validateRequestEndErrorKind(request *bridgev1.WriteRequestEndRequest) error
 		return nil
 	}
 	switch errorKind {
-	case "provider_error", "gateway_stream_error", "gateway_protocol_error", "runtime_interrupted", "runtime_persistence_error", "runtime_semantic_error", "runtime_pod_lost":
+	case "provider_error", "context_overflow", "gateway_stream_error", "gateway_protocol_error", "runtime_interrupted", "runtime_persistence_error", "runtime_semantic_error", "runtime_pod_lost":
 		return nil
 	case "":
 		return status.Error(codes.InvalidArgument, "error_kind is required for request errors")
@@ -1320,7 +1132,7 @@ func insertChildThreadIdleStatusEventTx(
 	_, err = sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), SessionThreadID: scope.GetSessionThreadId(),
 		EventID: eventID, Sequence: sequence, Type: "session.thread_status_idle",
-		PayloadJSON: payloadJSON, ProjectionJSON: payloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
+		PayloadJSON: payloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
 		RuntimeWriteID: runtimeWriteID, CreatedAt: now, ProcessedAt: &now,
 	})
 	return err
@@ -1372,129 +1184,6 @@ func updateChildThreadStatusTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 		return runtimecontrol.CloseoutUnrepairableError(status.Error(codes.FailedPrecondition, "child thread status update failed"))
 	}
 	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
-}
-
-func parseBridgeUsage(raw string) (runtimecontrol.Usage, error) {
-	var payload map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		return runtimecontrol.Usage{}, status.Error(codes.InvalidArgument, "usage must be a JSON object")
-	}
-	if payload == nil {
-		return runtimecontrol.Usage{}, status.Error(codes.InvalidArgument, "usage must be a JSON object")
-	}
-	allowed := map[string]struct{}{
-		"input_tokens": {}, "input_uncached_tokens": {}, "cache_read_input_tokens": {},
-		"cache_creation_input_tokens": {}, "output_tokens": {}, "reasoning_output_tokens": {},
-		"total_tokens":        {},
-		"provider_usage_json": {},
-	}
-	for key := range payload {
-		if _, ok := allowed[key]; !ok {
-			return runtimecontrol.Usage{}, status.Error(codes.InvalidArgument, "usage contains an unknown field")
-		}
-	}
-	inputTotal, _, err := nonnegativeUsageInteger(payload, "input_tokens")
-	if err != nil {
-		return runtimecontrol.Usage{}, err
-	}
-	cacheRead, _, err := optionalNonnegativeUsageInteger(payload, "cache_read_input_tokens")
-	if err != nil {
-		return runtimecontrol.Usage{}, err
-	}
-	cacheWrite, _, err := optionalNonnegativeUsageInteger(payload, "cache_creation_input_tokens")
-	if err != nil {
-		return runtimecontrol.Usage{}, err
-	}
-	inputUncached, hasInputUncached, err := optionalNonnegativeUsageInteger(payload, "input_uncached_tokens")
-	if err != nil {
-		return runtimecontrol.Usage{}, err
-	}
-	if inputUncached == nil {
-		value := inputTotal - optionalInt64Value(cacheRead) - optionalInt64Value(cacheWrite)
-		if value < 0 {
-			return runtimecontrol.Usage{}, status.Error(codes.InvalidArgument, "usage input token arithmetic is invalid")
-		}
-		inputUncached = &value
-	}
-	if hasInputUncached && *inputUncached+optionalInt64Value(cacheRead)+optionalInt64Value(cacheWrite) != inputTotal {
-		return runtimecontrol.Usage{}, status.Error(codes.InvalidArgument, "usage input token arithmetic is invalid")
-	}
-	outputTotal, _, err := nonnegativeUsageInteger(payload, "output_tokens")
-	if err != nil {
-		return runtimecontrol.Usage{}, err
-	}
-	outputReasoning, _, err := optionalNonnegativeUsageInteger(payload, "reasoning_output_tokens")
-	if err != nil {
-		return runtimecontrol.Usage{}, err
-	}
-	if optionalInt64Value(outputReasoning) > outputTotal {
-		return runtimecontrol.Usage{}, status.Error(codes.InvalidArgument, "usage output token arithmetic is invalid")
-	}
-	total, hasTotal, err := optionalNonnegativeUsageInteger(payload, "total_tokens")
-	if err != nil {
-		return runtimecontrol.Usage{}, err
-	}
-	if total == nil {
-		value := inputTotal + outputTotal
-		total = &value
-	} else if hasTotal && *total != inputTotal+outputTotal {
-		return runtimecontrol.Usage{}, status.Error(codes.InvalidArgument, "usage total token arithmetic is invalid")
-	}
-	return runtimecontrol.Usage{
-		InputTotal:      inputTotal,
-		InputUncached:   *inputUncached,
-		InputCacheRead:  cacheRead,
-		InputCacheWrite: cacheWrite,
-		OutputTotal:     outputTotal,
-		OutputReasoning: outputReasoning,
-		Total:           total,
-	}, nil
-}
-
-func nonnegativeUsageInteger(payload map[string]json.RawMessage, key string) (int64, bool, error) {
-	value, present := payload[key]
-	if !present {
-		return 0, false, nil
-	}
-	var parsed int64
-	if err := json.Unmarshal(value, &parsed); err != nil || parsed < 0 {
-		return 0, true, status.Error(codes.InvalidArgument, "usage counters must be nonnegative integers")
-	}
-	return parsed, true, nil
-}
-
-func optionalNonnegativeUsageInteger(payload map[string]json.RawMessage, key string) (*int64, bool, error) {
-	value, present := payload[key]
-	if !present || string(value) == "null" {
-		return nil, present, nil
-	}
-	parsed, _, err := nonnegativeUsageInteger(payload, key)
-	if err != nil {
-		return nil, true, err
-	}
-	return &parsed, true, nil
-}
-
-func parseProviderUsageJSON(raw string) (string, error) {
-	var payload map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		return "{}", nil
-	}
-	value, ok := payload["provider_usage_json"]
-	if !ok {
-		return "{}", nil
-	}
-	var providerUsageJSON string
-	if err := json.Unmarshal(value, &providerUsageJSON); err != nil {
-		return "", status.Error(codes.InvalidArgument, "provider usage must be a JSON string")
-	}
-	if providerUsageJSON == "" {
-		return "{}", nil
-	}
-	if !json.Valid([]byte(providerUsageJSON)) {
-		return "", status.Error(codes.InvalidArgument, "provider usage must be JSON")
-	}
-	return providerUsageJSON, nil
 }
 
 func optionalInt64Value(value *int64) int64 {

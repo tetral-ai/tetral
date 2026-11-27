@@ -65,8 +65,7 @@ func testToolDeclarationReplay(t *testing.T, afterEnd bool) {
 		t.Fatalf("two prepared Tool contexts = %s; want literal %s", actualJSON, expectedJSON)
 	}
 	if afterEnd {
-		sequence := first.GetCommitted().GetAssignedMessageSequence()
-		if _, err := f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{Scope: f.scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "tool_calls", UsageJson: `{}`, ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed", AssistantMessageSequence: &sequence, ToolUseEventIds: []string{first.GetCommitted().GetEventId(), second.GetCommitted().GetEventId()}}}); err != nil {
+		if _, err := f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{Scope: f.scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "tool_calls"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -116,8 +115,7 @@ func testToolDeclarationReplay(t *testing.T, afterEnd bool) {
 		t.Fatal("custody replay changed content/Events/receipts")
 	}
 	if !afterEnd {
-		sequence := first.GetCommitted().GetAssignedMessageSequence()
-		if _, err := other.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{Scope: current.Scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "tool_calls", UsageJson: `{}`, ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed", AssistantMessageSequence: &sequence, ToolUseEventIds: []string{first.GetCommitted().GetEventId(), second.GetCommitted().GetEventId()}}}); err != nil {
+		if _, err := other.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{Scope: current.Scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "tool_calls"}); err != nil {
 			t.Fatal(err)
 		}
 	}

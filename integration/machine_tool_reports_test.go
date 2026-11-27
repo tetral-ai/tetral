@@ -227,7 +227,7 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 	endRequest := func(t *testing.T, s *toolSession, uses ...string) {
 		t.Helper()
 		ended, err := s.f.runtime.Bridge.WriteRequestEnd(s.f.ctx, &bridgev1.WriteRequestEndRequest{Scope: s.scope, RuntimeWriteId: "rwrite_end_" + s.request,
-			ModelRequestId: s.request, FinishReason: "stop", UsageJson: `{}`, ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed", ToolUseEventIds: uses}})
+			ModelRequestId: s.request, FinishReason: "stop"})
 		if err != nil || ended.GetCommitted() == nil {
 			t.Fatalf("end the model request of %s = %v, %v", s.thread, ended, err)
 		}

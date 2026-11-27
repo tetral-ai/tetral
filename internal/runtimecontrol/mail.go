@@ -192,15 +192,12 @@ func normalizeJSONForCompare(raw json.RawMessage) string {
 const AgentMailContentMaxBytes = 2 * 1024 * 1024
 
 type StoredAgentMailEnvelope struct {
-	SentEventID          string
-	SentSequence         int64
-	SentThreadID         string
-	DeliveryID           string
-	SourceThreadID       string
-	TargetThreadID       string
-	SourceToolUseEventID string
-	Content              string
-	PublicMessageJSON    json.RawMessage
+	DeliveryID        string
+	SourceThreadID    string
+	TargetThreadID    string
+	Cause             string
+	Content           string
+	PublicMessageJSON json.RawMessage
 }
 
 type admittedAgentMailDelivery struct {
@@ -272,57 +269,26 @@ func LoadStoredAgentMailEnvelopeByDeliveryTx(
 	sessionID string,
 	deliveryID string,
 ) (StoredAgentMailEnvelope, error) {
-	rows, err := tx.Query(ctx,
-		`SELECT event_id, sequence, session_thread_id, payload_json
-		   FROM session_events
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND type = 'agent.thread_message_sent'
-		    AND agent_mail_delivery_id = $3
-		  ORDER BY sequence ASC, event_id ASC
-		  LIMIT 2
+	envelope := StoredAgentMailEnvelope{DeliveryID: deliveryID}
+	var contentJSON sql.NullString
+	err := tx.QueryRow(ctx,
+		`SELECT session_thread_id, mail_source_thread_id, mail_cause, content_json
+		   FROM session_runtime_inbox
+		  WHERE workspace_id = $1 AND session_id = $2 AND mail_delivery_id = $3
 		  FOR UPDATE`,
-		workspaceID,
-		sessionID,
-		deliveryID,
-	)
+		workspaceID, sessionID, deliveryID,
+	).Scan(&envelope.TargetThreadID, &envelope.SourceThreadID, &envelope.Cause, &contentJSON)
+	if dbconnect.IsNoRows(err) {
+		return StoredAgentMailEnvelope{}, status.Error(codes.NotFound, "agent mail envelope not found")
+	}
 	if err != nil {
 		return StoredAgentMailEnvelope{}, err
 	}
-	defer func() { _ = rows.Close() }()
-	var envelope StoredAgentMailEnvelope
-	var payloadJSON string
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return StoredAgentMailEnvelope{}, err
-		}
-		return StoredAgentMailEnvelope{}, status.Error(codes.NotFound, "agent mail envelope not found")
-	}
-	if err := rows.Scan(&envelope.SentEventID, &envelope.SentSequence, &envelope.SentThreadID, &payloadJSON); err != nil {
-		return StoredAgentMailEnvelope{}, err
-	}
-	if rows.Next() {
-		return StoredAgentMailEnvelope{}, status.Error(codes.AlreadyExists, "agent mail delivery id is not unique")
-	}
-	if err := rows.Err(); err != nil {
-		return StoredAgentMailEnvelope{}, err
-	}
-	var payload struct {
-		DeliveryID           string          `json:"delivery_id"`
-		SourceThreadID       string          `json:"source_thread_id"`
-		TargetThreadID       string          `json:"target_thread_id"`
-		SourceToolUseEventID string          `json:"source_tool_use_event_id"`
-		Message              json.RawMessage `json:"message"`
-	}
-	if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil ||
-		payload.DeliveryID == "" ||
-		payload.SourceThreadID == "" ||
-		payload.TargetThreadID == "" ||
-		payload.SourceToolUseEventID == "" ||
-		len(payload.Message) == 0 {
+	items, err := InputContentItems(contentJSON.String)
+	if err != nil || len(items) != 1 {
 		return StoredAgentMailEnvelope{}, status.Error(codes.FailedPrecondition, "agent mail envelope is malformed")
 	}
-	publicMessage, err := ValidatedPublicInterAgentMessageJSON(payload.Message)
+	publicMessage, err := ValidatedPublicInterAgentMessageJSON(items[0])
 	if err != nil {
 		return StoredAgentMailEnvelope{}, err
 	}
@@ -330,15 +296,8 @@ func LoadStoredAgentMailEnvelopeByDeliveryTx(
 	if err != nil {
 		return StoredAgentMailEnvelope{}, err
 	}
-	envelope.DeliveryID = payload.DeliveryID
-	envelope.SourceThreadID = payload.SourceThreadID
-	envelope.TargetThreadID = payload.TargetThreadID
-	envelope.SourceToolUseEventID = payload.SourceToolUseEventID
 	envelope.Content = content
 	envelope.PublicMessageJSON = publicMessage
-	if envelope.SentThreadID != envelope.SourceThreadID {
-		return StoredAgentMailEnvelope{}, status.Error(codes.FailedPrecondition, "agent mail sent event does not belong to its declared source")
-	}
 	if err := validateAgentMailEnvelopeRelationshipTx(ctx, tx, workspaceID, sessionID, envelope); err != nil {
 		return StoredAgentMailEnvelope{}, err
 	}
@@ -432,48 +391,43 @@ func AdmitAgentMailDeliveryTx(
 		return admittedAgentMailDelivery{}, err
 	}
 	eventPayloadJSON, err := MarshalJSON(map[string]any{
-		"type":                     "agent.thread_message_received",
-		"delivery_id":              envelope.DeliveryID,
-		"source_thread_id":         envelope.SourceThreadID,
-		"source_task_name":         NullableJSONString(sourceTaskName),
-		"source_tool_use_event_id": envelope.SourceToolUseEventID,
-		"message":                  envelope.PublicMessageJSON,
+		"type":             "agent.thread_message_received",
+		"source_thread_id": envelope.SourceThreadID,
+		"source_task_name": NullableJSONString(sourceTaskName),
+		"message":          envelope.PublicMessageJSON,
 	})
 	if err != nil {
 		return admittedAgentMailDelivery{}, err
 	}
-	var (
-		receivedEventID     string
-		receivedSequence    int64
-		receivedPayloadJSON string
-	)
-	err = tx.QueryRow(ctx,
-		`SELECT event_id, sequence, payload_json
-		   FROM session_events
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		    AND type = 'agent.thread_message_received'
-		    AND agent_mail_delivery_id = $4
-		  ORDER BY sequence ASC, event_id ASC
-		  LIMIT 1
-		  FOR UPDATE`,
+	receivedEventID := StableRuntimeID(
+		"agent_mail_received_event",
 		targetScope.GetWorkspaceId(),
 		targetScope.GetSessionId(),
 		targetScope.GetSessionThreadId(),
 		envelope.DeliveryID,
-	).Scan(&receivedEventID, &receivedSequence, &receivedPayloadJSON)
+	)
+	var (
+		receivedSequence    int64
+		receivedPayloadJSON string
+	)
+	err = tx.QueryRow(ctx,
+		`SELECT sequence, payload_json
+		   FROM session_events
+		  WHERE workspace_id = $1
+		    AND session_id = $2
+		    AND session_thread_id = $3
+		    AND event_id = $4
+		    AND type = 'agent.thread_message_received'
+		  FOR UPDATE`,
+		targetScope.GetWorkspaceId(),
+		targetScope.GetSessionId(),
+		targetScope.GetSessionThreadId(),
+		receivedEventID,
+	).Scan(&receivedSequence, &receivedPayloadJSON)
 	if dbconnect.IsNoRows(err) {
 		if !threadReceivableTx(threadScope) {
 			return admittedAgentMailDelivery{}, status.Error(codes.FailedPrecondition, "agent mail target is not receivable")
 		}
-		receivedEventID = StableRuntimeID(
-			"agent_mail_received_event",
-			targetScope.GetWorkspaceId(),
-			targetScope.GetSessionId(),
-			targetScope.GetSessionThreadId(),
-			envelope.DeliveryID,
-		)
 		receivedSequence, err = NextSessionEventSequenceTx(ctx, tx, targetScope)
 		if err != nil {
 			return admittedAgentMailDelivery{}, err
@@ -482,11 +436,7 @@ func AdmitAgentMailDeliveryTx(
 		if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 			WorkspaceID: targetScope.GetWorkspaceId(), SessionID: targetScope.GetSessionId(), SessionThreadID: targetScope.GetSessionThreadId(),
 			EventID: receivedEventID, Sequence: receivedSequence, Type: "agent.thread_message_received",
-			PayloadJSON: eventPayloadJSON, ProjectionJSON: eventPayloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
-			AgentMail: sessioneventwrite.AgentMail{
-				DeliveryID: envelope.DeliveryID, SourceThreadID: envelope.SourceThreadID,
-				TargetThreadID: targetScope.GetSessionThreadId(), SourceToolUseEventID: envelope.SourceToolUseEventID,
-			},
+			PayloadJSON: eventPayloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
 			CreatedAt: now,
 		}); err != nil {
 			return admittedAgentMailDelivery{}, err
@@ -597,7 +547,7 @@ func AppendDeclaredCompletionMailForSourceTx(
 		return "", status.Error(codes.InvalidArgument, "completion mail requires a live sub-agent thread")
 	}
 
-	parentThreadID, sourceToolUseEventID, targetTaskName, err := completionLineageTx(ctx, tx, scope)
+	parentThreadID, _, targetTaskName, err := completionLineageTx(ctx, tx, scope)
 	if err != nil {
 		return "", err
 	}
@@ -620,13 +570,10 @@ func AppendDeclaredCompletionMailForSourceTx(
 		return "", err
 	}
 	eventPayloadJSON, err := MarshalJSON(map[string]any{
-		"type":                     "agent.thread_message_sent",
-		"delivery_id":              deliveryID,
-		"source_thread_id":         scope.GetSessionThreadId(),
-		"target_thread_id":         parentThreadID,
-		"target_task_name":         NullableJSONString(targetTaskName),
-		"source_tool_use_event_id": sourceToolUseEventID,
-		"message":                  json.RawMessage(messageJSON),
+		"type":             "agent.thread_message_sent",
+		"target_thread_id": parentThreadID,
+		"target_task_name": NullableJSONString(targetTaskName),
+		"message":          json.RawMessage(messageJSON),
 	})
 	if err != nil {
 		return "", err
@@ -640,59 +587,53 @@ func AppendDeclaredCompletionMailForSourceTx(
 	if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), SessionThreadID: scope.GetSessionThreadId(),
 		EventID: eventID, Sequence: sequence, Type: "agent.thread_message_sent",
-		PayloadJSON: eventPayloadJSON, ProjectionJSON: eventPayloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
-		AgentMail: sessioneventwrite.AgentMail{
-			DeliveryID: deliveryID, SourceThreadID: scope.GetSessionThreadId(),
-			TargetThreadID: parentThreadID, SourceToolUseEventID: sourceToolUseEventID,
-		},
+		PayloadJSON: eventPayloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
 		RuntimeWriteID: sourceID, CreatedAt: now, ProcessedAt: &now,
 	}); err != nil {
 		return "", err
 	}
-	if err := BirthCompletionMailCustodyTx(
-		ctx,
-		tx,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		parentThreadID,
-		deliveryID,
-		now,
-	); err != nil {
+	if err := BirthAgentMailCustodyTx(ctx, tx, AgentMailCustody{
+		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(),
+		SourceThreadID: scope.GetSessionThreadId(), TargetThreadID: parentThreadID,
+		DeliveryID: deliveryID, Cause: AgentMailCauseChildCompletion, MessageJSON: messageJSON, Now: now,
+	}); err != nil {
 		return "", err
 	}
 	return eventID, nil
 }
 
-// Completion mail is born with its Runtime Inbox row and Queue job in the same
-// transaction as the sent event. Delivery only binds this existing custody to
-// a Runtime; no later lifecycle may reconstruct it from the event ledger.
-func BirthCompletionMailCustodyTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	workspaceID string,
-	sessionID string,
-	targetThreadID string,
-	deliveryID string,
-	now time.Time,
-) error {
-	runtimeInputID := CompletionRuntimeInputID(deliveryID)
+const (
+	AgentMailCauseSpawnAgent      = "spawn_agent"
+	AgentMailCauseSendMessage     = "send_message"
+	AgentMailCauseChildCompletion = "child_completion"
+)
+
+type AgentMailCustody struct {
+	WorkspaceID    string
+	SessionID      string
+	SourceThreadID string
+	TargetThreadID string
+	DeliveryID     string
+	Cause          string
+	MessageJSON    string
+	Now            time.Time
+}
+
+func BirthAgentMailCustodyTx(ctx context.Context, tx *dbconnect.Tx, custody AgentMailCustody) error {
+	contentJSON, err := InputContentJSON(json.RawMessage(custody.MessageJSON))
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
 		workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,
-		event_ids_json,status,created_at,updated_at
-	) VALUES ($1,$2,$3,$4,'agent_mail','[]','queued',$5,$5)`,
-		workspaceID, sessionID, targetThreadID, runtimeInputID, now,
+		event_ids_json,content_json,mail_delivery_id,mail_source_thread_id,mail_cause,status,created_at,updated_at
+	) VALUES ($1,$2,$3,$4,'agent_mail','[]',$5,$6,$7,$8,'queued',$9,$9)`,
+		custody.WorkspaceID, custody.SessionID, custody.TargetThreadID, CompletionRuntimeInputID(custody.DeliveryID),
+		contentJSON, custody.DeliveryID, custody.SourceThreadID, custody.Cause, custody.Now,
 	); err != nil {
 		return err
 	}
-	_, err := enqueueAgentMailWakeTx(
-		ctx,
-		tx,
-		workspaceID,
-		sessionID,
-		targetThreadID,
-		deliveryID,
-		now,
-	)
+	_, err = enqueueAgentMailWakeTx(ctx, tx, custody.WorkspaceID, custody.SessionID, custody.TargetThreadID, custody.DeliveryID, custody.Now)
 	return err
 }
 

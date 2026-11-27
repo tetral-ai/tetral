@@ -23,7 +23,7 @@ import (
 // fence, and the retirement tests hold those replays.
 var runtimeProcessCallerInventory = map[string]string{
 	"RegisterRuntimeProcess": "registry", "ReportRuntimeProcess": "registry", "ReleaseRuntimeBinding": "handoff",
-	"LoadContext": "current", "RefreshRuntimeBindingToken": "current", "CommitInputs": "mutation", "CommitTaskNotificationResult": "mutation", "WriteEvent": "mutation", "SettleToolResult": "mutation", "WriteRequestEnd": "mutation", "FinishIdle": "mutation", "CreateSubagentThread": "mutation", "EnsureApprovalReviewerTrunk": "mutation", "EnsureApprovalReviewerSidecar": "mutation", "AdmitApprovalReviewInput": "mutation", "ResolveChildThread": "read", "ListChildThreads": "read", "DeliverInterAgentMail": "mutation", "ReadAgentMail": "read", "AdmitChildInterrupt": "mutation", "AwaitChildInterrupt": "read", "CloseChildControl": "mutation", "CloseApprovalReviewer": "mutation", "MarkChildThreadActive": "mutation", "AdmitToolCall": "mutation", "AdmitToolControl": "mutation", "CancelToolCall": "mutation", "AwaitToolCall": "receipt-read", "AuthorizeWebToolExecution": "current", "ResolveTransientAttachment": "read", "ResolveAttachment": "read", "ClaimMcpToolResult": "mutation", "CommitMcpToolResult": "mutation", "RelinquishMcpToolResult": "mutation", "CommitInternalToolRepair": "mutation", "CommitRuntimeTermination": "mutation",
+	"LoadContext": "current", "RefreshRuntimeBindingToken": "current", "ReadInputContent": "current", "CommitInputs": "mutation", "CommitTaskNotificationResult": "mutation", "WriteEvent": "mutation", "SettleToolResult": "mutation", "WriteRequestEnd": "mutation", "FinishIdle": "mutation", "CreateSubagentThread": "mutation", "EnsureApprovalReviewerTrunk": "mutation", "EnsureApprovalReviewerSidecar": "mutation", "AdmitApprovalReviewInput": "mutation", "ResolveChildThread": "read", "ListChildThreads": "read", "DeliverInterAgentMail": "mutation", "ReadAgentMail": "read", "AdmitChildInterrupt": "mutation", "AwaitChildInterrupt": "read", "CloseChildControl": "mutation", "CloseApprovalReviewer": "mutation", "MarkChildThreadActive": "mutation", "AdmitToolCall": "mutation", "AdmitToolControl": "mutation", "CancelToolCall": "mutation", "AwaitToolCall": "receipt-read", "AuthorizeWebToolExecution": "current", "ResolveTransientAttachment": "read", "ResolveAttachment": "read", "ClaimMcpToolResult": "mutation", "CommitMcpToolResult": "mutation", "RelinquishMcpToolResult": "mutation", "CommitRuntimeTermination": "mutation",
 }
 
 func TestEachRPCIsClassified(t *testing.T) {
@@ -48,6 +48,7 @@ func TestEachRPCIsClassified(t *testing.T) {
 func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
+	store.RuntimeBindingTokenHMACKey = []byte("retired-fence-test-signing-key-32")
 	ctx := context.Background()
 	const (
 		sessionID = "sesn_retired_fence"
@@ -133,15 +134,20 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 	settleBridgeAPIBackgroundTask(t, admin, sessionID, "task_retired_fence_notify", "expired", `{"task_id":"task_retired_fence_notify","source_tool_use_event_id":"evt_retired_fence_notify_source","status":"expired","stdout":{"text":"","truncated":false},"stderr":{"text":"","truncated":false},"exit_code":null}`)
 	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, "task_notification:task_retired_fence_notify", bindingID, podUID)
 
+	continuation, err := store.inputContentContinuation(scope, []string{"rin_retired_fence"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	newWork := map[string]proto.Message{
 		"LoadContext":                   &bridgev1.LoadContextRequest{Scope: scope},
+		"ReadInputContent":              &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: continuation},
 		"RefreshRuntimeBindingToken":    &bridgev1.RefreshRuntimeBindingTokenRequest{Scope: scope},
 		"CommitInputs":                  &bridgev1.CommitInputsRequest{Scope: scope, RuntimeInputId: "rin_retired_fence"},
 		"CommitTaskNotificationResult":  &bridgev1.CommitTaskNotificationResultRequest{Scope: scope, RuntimeInputId: "task_notification:task_retired_fence_notify"},
 		"WriteEvent":                    &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "rwrite_retired_fence_message", ModelRequestId: request, PreallocatedEventId: bridgeString("evt_00000000000000000000000000000003"), EventType: "agent.message", PayloadJson: `{"type":"agent.message","content":[{"type":"text","text":"new"}]}`, AssistantContextDelta: sessionfixture.BridgeTextContextDeltaForTest("new")},
 		"SettleToolResult":              sessionfixture.BridgeToolSettlementRequestForTest(scope, sessionfixture.BridgeCompletedToolSettlementForTest(settledTool, "settled")),
-		"WriteRequestEnd":               &bridgev1.WriteRequestEndRequest{Scope: scope, RuntimeWriteId: "rwrite_retired_fence_end", ModelRequestId: request, FinishReason: "stop", UsageJson: `{}`, ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed"}},
-		"FinishIdle":                    &bridgev1.FinishIdleRequest{Scope: idleScope, DurableTurnId: "evt_retired_fence_idle_turn", StopReasonJson: `{"type":"end_turn"}`},
+		"WriteRequestEnd":               &bridgev1.WriteRequestEndRequest{Scope: scope, RuntimeWriteId: "rwrite_retired_fence_end", ModelRequestId: request, FinishReason: "stop"},
+		"FinishIdle":                    &bridgev1.FinishIdleRequest{Scope: idleScope, RunId: "evt_retired_fence_idle_turn", StopReason: &bridgev1.IdleStopReason{Type: "end_turn"}},
 		"CreateSubagentThread":          &bridgev1.CreateSubagentThreadRequest{Scope: scope, SourceToolUseEventId: newSpawnTool, TaskName: "fence-new", AgentType: "worker", InitialPrompt: "work"},
 		"EnsureApprovalReviewerTrunk":   &bridgev1.EnsureApprovalReviewerTrunkRequest{Scope: scope, EnsureOperationId: "ensure_retired_fence"},
 		"EnsureApprovalReviewerSidecar": &bridgev1.EnsureApprovalReviewerSidecarRequest{Scope: scope, ReviewId: "review_retired_fence_new"},
@@ -158,8 +164,7 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 		"ClaimMcpToolResult":            &bridgev1.ClaimMcpToolResultRequest{Scope: scope, ToolUseEventId: mcpClaimTool, ClaimId: "claim_retired_fence"},
 		"CommitMcpToolResult":           &bridgev1.CommitMcpToolResultRequest{Scope: scope, ToolUseEventId: mcpHeldTool, ClaimId: "claim_fence_held", ResultJson: `{"response":{"status":1,"result_text":"created","attachments":[]},"content_items":1,"refresh_triggered":false}`},
 		"RelinquishMcpToolResult":       &bridgev1.RelinquishMcpToolResultRequest{Scope: scope, ToolUseEventId: mcpReleasedTool, ClaimId: "claim_fence_released"},
-		"CommitInternalToolRepair":      &bridgev1.CommitInternalToolRepairRequest{Scope: scope, ModelRequestId: request, ModelToolCallId: "call_retired_fence_repair", ToolName: "unknown_tool", RepairKey: internalToolRepairKey(request, "call_retired_fence_repair", "unknown_tool"), CanonicalInputJson: `{"q":"x"}`, Error: &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"invalid tool","retryable":false}`}},
-		"CommitRuntimeTermination":      &bridgev1.CommitRuntimeTerminationRequest{Scope: scope, RuntimeWriteId: running.GetCommitted().GetEventId(), FailureJson: `{"type":"runtime","code":"runtime_invalid_sequence","message":"Runtime operation failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"},"reason":"runtime_contract_validation"}`},
+		"CommitRuntimeTermination":      &bridgev1.CommitRuntimeTerminationRequest{Scope: scope, RuntimeWriteId: running.GetCommitted().GetEventId(), Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"}},
 	}
 
 	identity := runtimecontrol.ProcessIdentity{Namespace: "tetral-agent-runtime", PodUID: podUID, ID: "process_retired_fence_replacement"}

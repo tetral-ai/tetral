@@ -204,11 +204,6 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/services/bridge",
-      "name": "TestPostgreSQLInternalToolRepairReasoningPrefix",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
       "name": "TestPostgreSQLRequestEndAppends",
       "dependencies": ["postgresql"]
     },

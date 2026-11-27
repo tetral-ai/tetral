@@ -12,23 +12,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-func ResetTurnRetryCountersTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) error {
-	_, err := tx.Exec(ctx,
-		`UPDATE session_turn_retries
-		    SET provider_attempts = 0,
-		        compaction_attempts = 0,
-		        updated_at = $4
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		now,
-	)
-	return err
-}
-
 type RuntimeTerminationResult struct {
 	FailureEventID  string `json:"failure_event_id"`
 	CloseoutEventID string `json:"closeout_event_id"`
@@ -56,11 +39,11 @@ func SettleRuntimeTerminationTx(
 	if err := settleRuntimeTerminationDurableFactsTx(ctx, tx, scope, threadScope, runtimeWriteID, failure, now); err != nil {
 		return RuntimeTerminationResult{}, RuntimeTerminationCustodyTransitions{}, err
 	}
-	orphanToolUses, err := runtimeTerminationOrphanToolUsesTx(ctx, tx, scope, false)
+	remaining, err := UnfinishedCallsTx(ctx, tx, scope, nil)
 	if err != nil {
 		return RuntimeTerminationResult{}, RuntimeTerminationCustodyTransitions{}, err
 	}
-	if len(orphanToolUses) != 0 {
+	if len(remaining) != 0 {
 		return RuntimeTerminationResult{}, RuntimeTerminationCustodyTransitions{}, status.Error(codes.FailedPrecondition, "runtime termination has a live Tool use after derived settlement")
 	}
 	if threadScope.Role == "main" {
@@ -102,43 +85,6 @@ func ScopeForThread(scope *bridgev1.RuntimeScope, threadID string) *bridgev1.Run
 			RuntimeProcessId:  scope.GetBinding().GetRuntimeProcessId(),
 		},
 	}
-}
-
-func ModelRequestEndPayloadJSON(request *bridgev1.WriteRequestEndRequest, requestStartEventID string, requestKind string, finishReason string, usage Usage) (string, error) {
-	cacheRead := int64(0)
-	if usage.InputCacheRead != nil {
-		cacheRead = *usage.InputCacheRead
-	}
-	cacheWrite := int64(0)
-	if usage.InputCacheWrite != nil {
-		cacheWrite = *usage.InputCacheWrite
-	}
-	payload := map[string]any{
-		"type":                   "span.model_request_end",
-		"model_request_id":       request.GetModelRequestId(),
-		"model_request_start_id": requestStartEventID,
-		"request_kind":           requestKind,
-		"is_error":               request.GetIsError(),
-		"finish_reason":          finishReason,
-		"model_usage": map[string]any{
-			"input_tokens":                usage.InputTotal,
-			"output_tokens":               usage.OutputTotal,
-			"cache_creation_input_tokens": cacheWrite,
-			"cache_read_input_tokens":     cacheRead,
-			"speed":                       nil,
-		},
-		"request_usage": json.RawMessage(DefaultString(request.GetUsageJson(), "{}")),
-		"provider_context_retention": map[string]any{
-			"disposition":                request.GetProviderContextRetention().GetDisposition(),
-			"assistant_message_sequence": request.GetProviderContextRetention().AssistantMessageSequence,
-			"tool_use_event_ids":         request.GetProviderContextRetention().GetToolUseEventIds(),
-			"repair_event_ids":           request.GetProviderContextRetention().GetRepairEventIds(),
-		},
-	}
-	if request.GetErrorKind() != "" {
-		payload["error_kind"] = request.GetErrorKind()
-	}
-	return MarshalJSON(payload)
 }
 
 func NormalizeRequestKind(value string) (string, error) {

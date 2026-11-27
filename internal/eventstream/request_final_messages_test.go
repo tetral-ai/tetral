@@ -3,7 +3,6 @@ package eventstream_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"os"
 	"testing"
 
@@ -15,16 +14,21 @@ import (
 func seedRequestEvent(t *testing.T, db *sql.DB, sessionID, threadID, eventID string, sequence int64, eventType, modelID, payload, kind string, visible bool) {
 	t.Helper()
 	seedEventStreamEvent(t, db, "default", sessionID, threadID, eventID, sequence, eventType, payload, "public", visible, "2026-10-01T00:00:00Z")
-	projection := `{}`
+	if _, err := db.ExecContext(t.Context(), `UPDATE session_events SET model_request_id=NULLIF($2,'') WHERE event_id=$1`, eventID, modelID); err != nil {
+		t.Fatal(err)
+	}
 	if kind != "" {
-		encoded, err := json.Marshal(map[string]string{"request_kind": kind})
-		if err != nil {
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO session_model_requests (
+			workspace_id, session_id, session_thread_id, model_request_id, request_kind, start_event_id, start_sequence, state, started_at
+		) VALUES ('default', $1, $2, $3, $4, $5, $6, 'open', now())`, sessionID, threadID, modelID, kind, eventID, sequence); err != nil {
 			t.Fatal(err)
 		}
-		projection = string(encoded)
 	}
-	if _, err := db.ExecContext(t.Context(), `UPDATE session_events SET model_request_id=NULLIF($2,''),projection_json=$3 WHERE event_id=$1`, eventID, modelID, projection); err != nil {
-		t.Fatal(err)
+	if eventType == "span.model_request_end" {
+		if _, err := db.ExecContext(t.Context(), `UPDATE session_model_requests SET state='completed', ended_at=now()
+			WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$2`, sessionID, modelID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	seedEventStreamChange(t, db, "default", sessionID, threadID, eventID, 1, "public", visible)
 }

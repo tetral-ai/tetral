@@ -432,7 +432,7 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
 		rows, err := tx.Query(ctx, `SELECT c.stream_position, e.event_id, COALESCE(e.session_thread_id,''), e.sequence,e.type,
     CASE WHEN e.type = 'agent.message' AND e.model_request_id IS NOT NULL THEN NULL ELSE e.payload_json END,
     e.processed_at, COALESCE(e.model_request_id,''),
-    COALESCE(started.event_id,''),COALESCE(started.insert_stream_position,0),COALESCE(started.projection_json::jsonb ->> 'request_kind',''),COALESCE(t.role,''),
+    COALESCE(started.event_id,''),COALESCE(started.insert_stream_position,0),COALESCE(request.request_kind,''),COALESCE(t.role,''),
     e.type = 'agent.message' AND e.model_request_id IS NOT NULL
    FROM session_event_stream_changes c
    JOIN session_events e ON e.workspace_id = c.workspace_id AND e.session_id = c.session_id
@@ -440,6 +440,8 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
    LEFT JOIN session_threads t ON t.workspace_id = c.workspace_id AND t.session_id = c.session_id AND t.id = c.session_thread_id
    LEFT JOIN session_events started ON started.workspace_id = e.workspace_id AND started.session_id = e.session_id
     AND started.session_thread_id = e.session_thread_id AND started.model_request_id = e.model_request_id AND started.type = 'span.model_request_start'
+   LEFT JOIN session_model_requests request ON request.workspace_id = e.workspace_id AND request.session_id = e.session_id
+    AND request.model_request_id = e.model_request_id
    WHERE c.workspace_id = $1 AND c.session_id = $2 AND c.visibility = 'public'
     AND (c.session_thread_id IS NULL OR (t.visibility = 'public' AND t.role <> 'approval_reviewer'))
     AND (($3 = '' AND c.session_visible = TRUE) OR c.session_thread_id = NULLIF($3,''))

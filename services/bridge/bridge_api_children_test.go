@@ -37,22 +37,14 @@ func TestDurablePrefixIncludesAcknowledgedFailedAndRescheduledAssistantParts(t *
 		threadID  = "thr_prefix_sealed_only"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "default", sessionID, threadID, "msg_prefix_success", 1, nil, "mreq_prefix_success", `{"type":"text","text":"success"}`)
-	sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "default", sessionID, threadID, "msg_prefix_failed", 2, nil, "mreq_prefix_failed", `{"type":"text","text":"failed partial"}`)
-	sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "default", sessionID, threadID, "msg_prefix_rescheduled", 3, nil, "mreq_prefix_rescheduled", `{"type":"text","text":"rescheduled partial"}`)
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_messages (
-		workspace_id,session_id,session_thread_id,message_id,sequence,kind,data_json,model_request_id,created_at,updated_at
-	) VALUES
-		('default',$1,$2,'msg_prefix_user',4,'user','{"parts":[{"type":"text","text":"next input"}]}',NULL,now(),now())`, sessionID, threadID); err != nil {
-		t.Fatalf("seed prefix messages: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_events (
-		workspace_id,session_id,session_thread_id,event_id,sequence,type,payload_json,model_request_id,created_at,updated_at
-	) VALUES
-		('default',$1,$2,'evt_prefix_success_end',1,'span.model_request_end','{"is_error":false}','mreq_prefix_success',now(),now()),
-		('default',$1,$2,'evt_prefix_failed_end',2,'span.model_request_end','{"is_error":true}','mreq_prefix_failed',now(),now()),
-		('default',$1,$2,'evt_prefix_rescheduled_end',3,'span.model_request_end','{"is_error":false}','mreq_prefix_rescheduled',now(),now()),
-		('default',$1,$2,'evt_prefix_rescheduled',4,'session.status_rescheduled','{}','mreq_prefix_rescheduled',now(),now())`, sessionID, threadID); err != nil {
+	sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "default", sessionID, threadID, "msg_prefix_success", 1, "mreq_prefix_success", `{"type":"text","text":"success"}`)
+	sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "default", sessionID, threadID, "msg_prefix_failed", 2, "mreq_prefix_failed", `{"type":"text","text":"failed partial"}`)
+	sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "default", sessionID, threadID, "msg_prefix_rescheduled", 3, "mreq_prefix_rescheduled", `{"type":"text","text":"rescheduled partial"}`)
+	sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, threadID, "msg_prefix_user", 4, "user", `{"type":"text","text":"next input"}`)
+	if _, err := admin.ExecContext(context.Background(), `UPDATE session_model_requests
+		SET state = CASE model_request_id WHEN 'mreq_prefix_failed' THEN 'failed' ELSE 'completed' END,
+		    error_kind = CASE model_request_id WHEN 'mreq_prefix_failed' THEN 'provider_error' END, ended_at = now()
+		WHERE workspace_id='default' AND session_id=$1`, sessionID); err != nil {
 		t.Fatalf("seed prefix request dispositions: %v", err)
 	}
 	client := dbconnect.NewClientForTesting(runtimeDB)
@@ -124,16 +116,6 @@ func TestCreateSubagentThreadPreservesLiveToolAdmissionFences(t *testing.T) {
 		t.Fatalf("authorize valid live spawn source: %v", err)
 	}
 	sessionfixture.SeedBridgeAPIDurableToolMessage(t, admin, "default", sessionID, parentID, requestID, validID, "call_live_spawn_fences", "spawn_agent")
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_pending_tool_uses (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, model_tool_call_id,
-			tool_name, input_json, status, created_at, updated_at
-		) VALUES ('default',$1,$2,$3,'call_live_spawn_fences','spawn_agent',
-			'{"task_name":"worker","agent_type":"worker","fork_turns":"all"}','pending',now(),now())`,
-		sessionID, parentID, validID,
-	); err != nil {
-		t.Fatalf("seed pending spawn authorization: %v", err)
-	}
 	seedBridgeAPIEvent(t, admin, "default", sessionID, parentID, "evt_live_spawn_fences_wrong_name", 2, "agent.tool_use",
 		`{"type":"agent.tool_use","name":"Read","input":{"task_name":"worker","agent_type":"worker","fork_turns":"all"}}`)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
@@ -175,7 +157,7 @@ func TestCreateSubagentThreadPreservesLiveToolAdmissionFences(t *testing.T) {
 	if response, err := store.CreateSubagentThread(context.Background(), request(validID, "worker", scope)); status.Code(err) != codes.FailedPrecondition || response != nil {
 		t.Fatalf("pending spawn authorization = %#v/%v; want FailedPrecondition", response, err)
 	}
-	if _, err := admin.ExecContext(context.Background(), `UPDATE session_pending_tool_uses
+	if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls
 		SET status='resolving',decision='deny',updated_at=clock_timestamp()
 		WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND tool_use_event_id=$3`,
 		sessionID, parentID, validID); err != nil {
@@ -184,7 +166,7 @@ func TestCreateSubagentThreadPreservesLiveToolAdmissionFences(t *testing.T) {
 	if response, err := store.CreateSubagentThread(context.Background(), request(validID, "worker", scope)); status.Code(err) != codes.FailedPrecondition || response != nil {
 		t.Fatalf("denied spawn authorization = %#v/%v; want FailedPrecondition", response, err)
 	}
-	if _, err := admin.ExecContext(context.Background(), `UPDATE session_pending_tool_uses
+	if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls
 		SET status='cancelled',decision=NULL,updated_at=clock_timestamp()
 		WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND tool_use_event_id=$3`,
 		sessionID, parentID, validID); err != nil {
@@ -193,26 +175,24 @@ func TestCreateSubagentThreadPreservesLiveToolAdmissionFences(t *testing.T) {
 	if response, err := store.CreateSubagentThread(context.Background(), request(validID, "worker", scope)); status.Code(err) != codes.FailedPrecondition || response != nil {
 		t.Fatalf("cancelled spawn authorization = %#v/%v; want FailedPrecondition", response, err)
 	}
-	if _, err := admin.ExecContext(context.Background(), `UPDATE session_pending_tool_uses
+	if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls
 		SET status='resolving',decision='allow',updated_at=clock_timestamp()
 		WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND tool_use_event_id=$3`,
 		sessionID, parentID, validID); err != nil {
 		t.Fatalf("allow spawn authorization: %v", err)
 	}
-	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
-		SET projection_json=jsonb_set(projection_json::jsonb,'{provider_input}',
-			'{"task_name":"other","agent_type":"worker","fork_turns":"all"}'::jsonb)::text
-		WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, sessionID, validID); err != nil {
+	if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls
+		SET provider_input='{"task_name":"other","agent_type":"worker","fork_turns":"all"}'
+		WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, validID); err != nil {
 		t.Fatalf("mutate provider-visible spawn declaration: %v", err)
 	}
 	created, err := store.CreateSubagentThread(context.Background(), request(validID, "worker", scope))
 	if err != nil || created.GetCommitted().GetChildThreadId() == "" {
 		t.Fatalf("Runtime-owned spawn declaration = %#v/%v; want committed", created, err)
 	}
-	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
-		SET projection_json=jsonb_set(projection_json::jsonb,'{provider_input}',
-			(payload_json::jsonb -> 'input'))::text
-		WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, sessionID, validID); err != nil {
+	if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls
+		SET provider_input=canonical_execution_input
+		WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, validID); err != nil {
 		t.Fatalf("restore provider-visible spawn declaration: %v", err)
 	}
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_threads SET status='closed_for_runtime'
@@ -252,7 +232,7 @@ func TestPostgreSQLSubagentPrefixExcludesSourceAssistantBeforeAndAfterRequestEnd
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
 			seedBridgeAPIProjectedUserMessage(t, admin, sessionID, threadID, "msg_spawn_prefix_"+name, "evt_spawn_prefix_user_"+name, 1)
-			if _, err := admin.Exec(`UPDATE session_messages SET data_json='{"parts":[{"type":"text","text":"prior-user"}]}' WHERE session_id=$1 AND sequence=1`, sessionID); err != nil {
+			if _, err := admin.Exec(`UPDATE session_message_parts SET data_json='{"type":"text","text":"prior-user"}' WHERE session_id=$1 AND message_id IN (SELECT message_id FROM session_messages WHERE session_id=$1 AND sequence=1)`, sessionID); err != nil {
 				t.Fatal(err)
 			}
 			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
@@ -279,11 +259,7 @@ func TestPostgreSQLSubagentPrefixExcludesSourceAssistantBeforeAndAfterRequestEnd
 			if requestEnded {
 				if _, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
 					Scope: scope, RuntimeWriteId: "rwrite_spawn_prefix_end_" + name, ModelRequestId: modelRequestID,
-					FinishReason: "tool_calls", UsageJson: `{}`,
-					ProviderContextRetention: &bridgev1.ProviderContextRetention{
-						Disposition: "completed", AssistantMessageSequence: toolUse.GetCommitted().AssignedMessageSequence,
-						ToolUseEventIds: []string{toolUse.GetCommitted().GetEventId()},
-					},
+					FinishReason: "tool_calls",
 				}); err != nil {
 					t.Fatalf("end source spawn request: %v", err)
 				}
@@ -326,8 +302,8 @@ func TestPostgreSQLSubagentPrefixExcludesSourceAssistantBeforeAndAfterRequestEnd
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(loaded.GetContextJson(), "prior-user") || strings.Contains(loaded.GetContextJson(), "source-assistant") || strings.Contains(loaded.GetContextJson(), "late-parent-growth") {
-				t.Fatalf("cold child context changed after parent append: %s", loaded.GetContextJson())
+			if !strings.Contains(loadedJSON(t, loaded), "prior-user") || strings.Contains(loadedJSON(t, loaded), "source-assistant") || strings.Contains(loadedJSON(t, loaded), "late-parent-growth") {
+				t.Fatalf("cold child context changed after parent append: %s", loadedJSON(t, loaded))
 			}
 		})
 	}

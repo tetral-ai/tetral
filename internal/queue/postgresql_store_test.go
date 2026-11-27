@@ -2058,8 +2058,8 @@ func TestCancelInterruptFencedMessagesUsesCanonicalFollowerIdentity(t *testing.T
 	}{
 		{id: "rin_interrupt_follower_delivering", inboxKind: "messages", status: "delivering", sequence: 2},
 		{id: "rin_interrupt_follower_rejection", inboxKind: "rejection", status: "queued", sequence: 3},
-		{id: "rin_interrupt_follower_after", inboxKind: "messages", status: "queued", sequence: 6},
 		{id: interruptID, inboxKind: "interrupt_control", status: "queued", sequence: 5},
+		{id: "rin_interrupt_follower_after", inboxKind: "messages", status: "queued", sequence: 6},
 	} {
 		if _, err := admin.ExecContext(ctx, `INSERT INTO session_runtime_inbox (
 			workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,
@@ -2106,14 +2106,14 @@ func TestCancelInterruptFencedMessagesUsesCanonicalFollowerIdentity(t *testing.T
 			WorkspaceID: workspace.DefaultID, JobID: leased.ID, LeaseToken: leased.LeaseToken,
 			Kind: leased.Kind, PartitionKey: leased.PartitionKey, DedupeKey: leased.DedupeKey,
 		},
-		SessionID: sessionID, SessionThreadID: threadID, InterruptFenceSequence: 5, Now: now.Add(2 * time.Second),
+		SessionID: sessionID, SessionThreadID: threadID, InterruptRuntimeInputID: interruptID, Now: now.Add(2 * time.Second),
 	}
 	stale := request
 	stale.Lease.LeaseToken = "lease_stale"
 	if err := store.client.WithWorkspaceTx(ctx, string(workspace.DefaultID), "queue.test_interrupt_stale_lease", func(tx *dbconnect.Tx) error {
 		active, cancelled, _, err := CancelInterruptFencedMessagesTx(ctx, tx, stale)
-		if err != nil || active || cancelled != 0 {
-			t.Fatalf("stale interrupt lease cancellation = %v/%d/%v; want false/0/nil", active, cancelled, err)
+		if err != nil || active || len(cancelled) != 0 {
+			t.Fatalf("stale interrupt lease cancellation = %v/%v/%v; want false/0/nil", active, cancelled, err)
 		}
 		return nil
 	}); err != nil {
@@ -2122,8 +2122,8 @@ func TestCancelInterruptFencedMessagesUsesCanonicalFollowerIdentity(t *testing.T
 
 	if err := store.client.WithWorkspaceTx(ctx, string(workspace.DefaultID), "queue.test_interrupt_followers", func(tx *dbconnect.Tx) error {
 		active, cancelled, _, err := CancelInterruptFencedMessagesTx(ctx, tx, request)
-		if err != nil || !active || cancelled != 3 {
-			t.Fatalf("interrupt follower cancellation = %v/%d/%v; want true/3/nil", active, cancelled, err)
+		if err != nil || !active || len(cancelled) != 3 {
+			t.Fatalf("interrupt follower cancellation = %v/%v/%v; want true/3/nil", active, cancelled, err)
 		}
 		return nil
 	}); err != nil {
@@ -2184,10 +2184,10 @@ func TestCancelInterruptFencedMessagesRollsBackBothCustodySides(t *testing.T) {
 	err := store.client.WithWorkspaceTx(ctx, string(workspace.DefaultID), "queue.test_interrupt_followers_rollback", func(tx *dbconnect.Tx) error {
 		active, cancelled, _, err := CancelInterruptFencedMessagesTx(ctx, tx, InterruptFenceRequest{
 			Lease:     ExactLeaseRequest{WorkspaceID: workspace.DefaultID, JobID: leased.ID, LeaseToken: leased.LeaseToken, Kind: leased.Kind, PartitionKey: leased.PartitionKey, DedupeKey: leased.DedupeKey},
-			SessionID: sessionID, SessionThreadID: threadID, InterruptFenceSequence: 2, Now: now.Add(2 * time.Second),
+			SessionID: sessionID, SessionThreadID: threadID, InterruptRuntimeInputID: interruptID, Now: now.Add(2 * time.Second),
 		})
-		if err != nil || !active || cancelled != 1 {
-			t.Fatalf("rollback cancellation = %v/%d/%v; want true/1/nil", active, cancelled, err)
+		if err != nil || !active || len(cancelled) != 1 {
+			t.Fatalf("rollback cancellation = %v/%v/%v; want true/1/nil", active, cancelled, err)
 		}
 		return rollbackErr
 	})
@@ -2496,7 +2496,10 @@ func seedQueueRuntimeInbox(
 		{`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at) VALUES ('default', $1, $2, 1, '{}', $3, $4)`, []any{agentVersionID, agentID, "hash_" + sessionID, now}},
 		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, installed_tools_json, created_at, updated_at) VALUES ('default', $1, $2, 'session', 'idle', 'active', $3, 1, '{}', $4, $4)`, []any{sessionID, threadID, agentID, now}},
 		{`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at) VALUES ('default', $1, $2, 'main', 'public', 'idle', $3, $3, $3)`, []any{threadID, sessionID, now}},
-		{`INSERT INTO session_runtime_inbox (workspace_id, session_id, session_thread_id, runtime_input_id, input_kind, event_ids_json, sequence_from, sequence_to, status, created_at, updated_at) VALUES ('default', $1, $2, $3, $4, $5, $6, $7, 'queued', $8, $8)`, []any{sessionID, threadID, runtimeInputID, inputKind, eventIDsJSON, sequenceFrom, sequenceTo, now}},
+		{`INSERT INTO session_runtime_inbox (workspace_id, session_id, session_thread_id, runtime_input_id, input_kind, event_ids_json, sequence_from, sequence_to, status,
+			mail_delivery_id, mail_source_thread_id, mail_cause, created_at, updated_at)
+			VALUES ('default', $1, $2, $3, $4, $5, $6, $7, 'queued',
+			CASE WHEN $4 = 'agent_mail' THEN 'mail_' || $3 END, CASE WHEN $4 = 'agent_mail' THEN $2 END, CASE WHEN $4 = 'agent_mail' THEN 'send_message' END, $8, $8)`, []any{sessionID, threadID, runtimeInputID, inputKind, eventIDsJSON, sequenceFrom, sequenceTo, now}},
 	}
 	for _, statement := range statements {
 		if _, err := db.ExecContext(context.Background(), statement.query, statement.args...); err != nil {

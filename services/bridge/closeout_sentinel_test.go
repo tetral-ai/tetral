@@ -57,22 +57,21 @@ func TestBridgeAPIServerReturnsClosedStaleResultsForSupersededCloseouts(t *testi
 		t.Fatalf("WriteEvent stale result = %#v err=%v", written, err)
 	}
 	idle, err := fixture.server.FinishIdle(context.Background(), &bridgev1.FinishIdleRequest{
-		Scope: scope, DurableTurnId: "rwrite_start_" + fixture.sessionID, StopReasonJson: `{"type":"end_turn"}`,
+		Scope: scope, RunId: "rwrite_start_" + fixture.sessionID, StopReason: &bridgev1.IdleStopReason{Type: "end_turn"},
 	})
 	if err != nil || idle.GetStale() == nil {
 		t.Fatalf("FinishIdle stale result = %#v err=%v", idle, err)
 	}
 	ended, err := fixture.server.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_end_" + fixture.sessionID, ModelRequestId: modelRequestID,
-		FinishReason: "stop", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed"},
+		FinishReason: "stop",
 	})
 	if err != nil || ended.GetStale() == nil {
 		t.Fatalf("WriteRequestEnd stale result = %#v err=%v", ended, err)
 	}
 	terminated, err := fixture.server.CommitRuntimeTermination(context.Background(), &bridgev1.CommitRuntimeTerminationRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_termination_" + fixture.sessionID,
-		FailureJson: `{"type":"runtime","code":"runtime_invalid_sequence","message":"Runtime operation failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"},"reason":"runtime_contract_validation"}`,
+		Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"},
 	})
 	if err != nil || terminated.GetStale() == nil {
 		t.Fatalf("CommitRuntimeTermination stale result = %#v err=%v", terminated, err)
@@ -93,7 +92,7 @@ func TestPostgreSQLRuntimeTerminationRejectsAbsentResidencyRowAtomically(t *test
 	}
 	committed, err := fixture.server.CommitRuntimeTermination(context.Background(), &bridgev1.CommitRuntimeTerminationRequest{
 		Scope: scope, RuntimeWriteId: running.GetCommitted().GetEventId(),
-		FailureJson: `{"type":"runtime","code":"runtime_invalid_sequence","message":"Runtime operation failed.","retryable":false,"fatal":true,"retryStatus":{"type":"terminal"},"reason":"runtime_contract_validation"}`,
+		Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"},
 	})
 	if committed != nil || status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("CommitRuntimeTermination without residency row = %#v/%v; want FailedPrecondition", committed, err)

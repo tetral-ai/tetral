@@ -23,6 +23,7 @@ const (
 	AgentRuntimeBridgeService_ReportRuntimeProcess_FullMethodName          = "/tetral.bridge.v1.AgentRuntimeBridgeService/ReportRuntimeProcess"
 	AgentRuntimeBridgeService_ReleaseRuntimeBinding_FullMethodName         = "/tetral.bridge.v1.AgentRuntimeBridgeService/ReleaseRuntimeBinding"
 	AgentRuntimeBridgeService_LoadContext_FullMethodName                   = "/tetral.bridge.v1.AgentRuntimeBridgeService/LoadContext"
+	AgentRuntimeBridgeService_ReadInputContent_FullMethodName              = "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadInputContent"
 	AgentRuntimeBridgeService_RefreshRuntimeBindingToken_FullMethodName    = "/tetral.bridge.v1.AgentRuntimeBridgeService/RefreshRuntimeBindingToken"
 	AgentRuntimeBridgeService_CommitInputs_FullMethodName                  = "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitInputs"
 	AgentRuntimeBridgeService_CommitTaskNotificationResult_FullMethodName  = "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitTaskNotificationResult"
@@ -53,7 +54,6 @@ const (
 	AgentRuntimeBridgeService_ClaimMcpToolResult_FullMethodName            = "/tetral.bridge.v1.AgentRuntimeBridgeService/ClaimMcpToolResult"
 	AgentRuntimeBridgeService_CommitMcpToolResult_FullMethodName           = "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitMcpToolResult"
 	AgentRuntimeBridgeService_RelinquishMcpToolResult_FullMethodName       = "/tetral.bridge.v1.AgentRuntimeBridgeService/RelinquishMcpToolResult"
-	AgentRuntimeBridgeService_CommitInternalToolRepair_FullMethodName      = "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitInternalToolRepair"
 	AgentRuntimeBridgeService_CommitRuntimeTermination_FullMethodName      = "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitRuntimeTermination"
 )
 
@@ -65,6 +65,7 @@ type AgentRuntimeBridgeServiceClient interface {
 	ReportRuntimeProcess(ctx context.Context, in *ReportRuntimeProcessRequest, opts ...grpc.CallOption) (*ReportRuntimeProcessResponse, error)
 	ReleaseRuntimeBinding(ctx context.Context, in *ReleaseRuntimeBindingRequest, opts ...grpc.CallOption) (*ReleaseRuntimeBindingResponse, error)
 	LoadContext(ctx context.Context, in *LoadContextRequest, opts ...grpc.CallOption) (*LoadContextResponse, error)
+	ReadInputContent(ctx context.Context, in *ReadInputContentRequest, opts ...grpc.CallOption) (*ReadInputContentResponse, error)
 	RefreshRuntimeBindingToken(ctx context.Context, in *RefreshRuntimeBindingTokenRequest, opts ...grpc.CallOption) (*RefreshRuntimeBindingTokenResponse, error)
 	CommitInputs(ctx context.Context, in *CommitInputsRequest, opts ...grpc.CallOption) (*CommitInputsResponse, error)
 	CommitTaskNotificationResult(ctx context.Context, in *CommitTaskNotificationResultRequest, opts ...grpc.CallOption) (*CommitTaskNotificationResultResponse, error)
@@ -95,7 +96,6 @@ type AgentRuntimeBridgeServiceClient interface {
 	ClaimMcpToolResult(ctx context.Context, in *ClaimMcpToolResultRequest, opts ...grpc.CallOption) (*ClaimMcpToolResultResponse, error)
 	CommitMcpToolResult(ctx context.Context, in *CommitMcpToolResultRequest, opts ...grpc.CallOption) (*CommitMcpToolResultResponse, error)
 	RelinquishMcpToolResult(ctx context.Context, in *RelinquishMcpToolResultRequest, opts ...grpc.CallOption) (*RelinquishMcpToolResultResponse, error)
-	CommitInternalToolRepair(ctx context.Context, in *CommitInternalToolRepairRequest, opts ...grpc.CallOption) (*CommitInternalToolRepairResponse, error)
 	CommitRuntimeTermination(ctx context.Context, in *CommitRuntimeTerminationRequest, opts ...grpc.CallOption) (*CommitRuntimeTerminationResponse, error)
 }
 
@@ -141,6 +141,16 @@ func (c *agentRuntimeBridgeServiceClient) LoadContext(ctx context.Context, in *L
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(LoadContextResponse)
 	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_LoadContext_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentRuntimeBridgeServiceClient) ReadInputContent(ctx context.Context, in *ReadInputContentRequest, opts ...grpc.CallOption) (*ReadInputContentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadInputContentResponse)
+	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_ReadInputContent_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -447,16 +457,6 @@ func (c *agentRuntimeBridgeServiceClient) RelinquishMcpToolResult(ctx context.Co
 	return out, nil
 }
 
-func (c *agentRuntimeBridgeServiceClient) CommitInternalToolRepair(ctx context.Context, in *CommitInternalToolRepairRequest, opts ...grpc.CallOption) (*CommitInternalToolRepairResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(CommitInternalToolRepairResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_CommitInternalToolRepair_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *agentRuntimeBridgeServiceClient) CommitRuntimeTermination(ctx context.Context, in *CommitRuntimeTerminationRequest, opts ...grpc.CallOption) (*CommitRuntimeTerminationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CommitRuntimeTerminationResponse)
@@ -475,6 +475,7 @@ type AgentRuntimeBridgeServiceServer interface {
 	ReportRuntimeProcess(context.Context, *ReportRuntimeProcessRequest) (*ReportRuntimeProcessResponse, error)
 	ReleaseRuntimeBinding(context.Context, *ReleaseRuntimeBindingRequest) (*ReleaseRuntimeBindingResponse, error)
 	LoadContext(context.Context, *LoadContextRequest) (*LoadContextResponse, error)
+	ReadInputContent(context.Context, *ReadInputContentRequest) (*ReadInputContentResponse, error)
 	RefreshRuntimeBindingToken(context.Context, *RefreshRuntimeBindingTokenRequest) (*RefreshRuntimeBindingTokenResponse, error)
 	CommitInputs(context.Context, *CommitInputsRequest) (*CommitInputsResponse, error)
 	CommitTaskNotificationResult(context.Context, *CommitTaskNotificationResultRequest) (*CommitTaskNotificationResultResponse, error)
@@ -505,7 +506,6 @@ type AgentRuntimeBridgeServiceServer interface {
 	ClaimMcpToolResult(context.Context, *ClaimMcpToolResultRequest) (*ClaimMcpToolResultResponse, error)
 	CommitMcpToolResult(context.Context, *CommitMcpToolResultRequest) (*CommitMcpToolResultResponse, error)
 	RelinquishMcpToolResult(context.Context, *RelinquishMcpToolResultRequest) (*RelinquishMcpToolResultResponse, error)
-	CommitInternalToolRepair(context.Context, *CommitInternalToolRepairRequest) (*CommitInternalToolRepairResponse, error)
 	CommitRuntimeTermination(context.Context, *CommitRuntimeTerminationRequest) (*CommitRuntimeTerminationResponse, error)
 	mustEmbedUnimplementedAgentRuntimeBridgeServiceServer()
 }
@@ -528,6 +528,9 @@ func (UnimplementedAgentRuntimeBridgeServiceServer) ReleaseRuntimeBinding(contex
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) LoadContext(context.Context, *LoadContextRequest) (*LoadContextResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method LoadContext not implemented")
+}
+func (UnimplementedAgentRuntimeBridgeServiceServer) ReadInputContent(context.Context, *ReadInputContentRequest) (*ReadInputContentResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReadInputContent not implemented")
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) RefreshRuntimeBindingToken(context.Context, *RefreshRuntimeBindingTokenRequest) (*RefreshRuntimeBindingTokenResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RefreshRuntimeBindingToken not implemented")
@@ -618,9 +621,6 @@ func (UnimplementedAgentRuntimeBridgeServiceServer) CommitMcpToolResult(context.
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) RelinquishMcpToolResult(context.Context, *RelinquishMcpToolResultRequest) (*RelinquishMcpToolResultResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RelinquishMcpToolResult not implemented")
-}
-func (UnimplementedAgentRuntimeBridgeServiceServer) CommitInternalToolRepair(context.Context, *CommitInternalToolRepairRequest) (*CommitInternalToolRepairResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method CommitInternalToolRepair not implemented")
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) CommitRuntimeTermination(context.Context, *CommitRuntimeTerminationRequest) (*CommitRuntimeTerminationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CommitRuntimeTermination not implemented")
@@ -715,6 +715,24 @@ func _AgentRuntimeBridgeService_LoadContext_Handler(srv interface{}, ctx context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentRuntimeBridgeServiceServer).LoadContext(ctx, req.(*LoadContextRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentRuntimeBridgeService_ReadInputContent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadInputContentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentRuntimeBridgeServiceServer).ReadInputContent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentRuntimeBridgeService_ReadInputContent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentRuntimeBridgeServiceServer).ReadInputContent(ctx, req.(*ReadInputContentRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1259,24 +1277,6 @@ func _AgentRuntimeBridgeService_RelinquishMcpToolResult_Handler(srv interface{},
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimeBridgeService_CommitInternalToolRepair_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CommitInternalToolRepairRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentRuntimeBridgeServiceServer).CommitInternalToolRepair(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentRuntimeBridgeService_CommitInternalToolRepair_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimeBridgeServiceServer).CommitInternalToolRepair(ctx, req.(*CommitInternalToolRepairRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _AgentRuntimeBridgeService_CommitRuntimeTermination_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CommitRuntimeTerminationRequest)
 	if err := dec(in); err != nil {
@@ -1317,6 +1317,10 @@ var AgentRuntimeBridgeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "LoadContext",
 			Handler:    _AgentRuntimeBridgeService_LoadContext_Handler,
+		},
+		{
+			MethodName: "ReadInputContent",
+			Handler:    _AgentRuntimeBridgeService_ReadInputContent_Handler,
 		},
 		{
 			MethodName: "RefreshRuntimeBindingToken",
@@ -1437,10 +1441,6 @@ var AgentRuntimeBridgeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RelinquishMcpToolResult",
 			Handler:    _AgentRuntimeBridgeService_RelinquishMcpToolResult_Handler,
-		},
-		{
-			MethodName: "CommitInternalToolRepair",
-			Handler:    _AgentRuntimeBridgeService_CommitInternalToolRepair_Handler,
 		},
 		{
 			MethodName: "CommitRuntimeTermination",

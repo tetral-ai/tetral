@@ -103,17 +103,13 @@ func (f *separatedOwners) declare(t *testing.T) *bridgev1.RuntimeScope {
 	return observedAttemptScope(f.configJob("1"), plan.AttemptedBinding)
 }
 
-func (f *separatedOwners) cold(t *testing.T, scope *bridgev1.RuntimeScope) map[string]any {
+func (f *separatedOwners) cold(t *testing.T, scope *bridgev1.RuntimeScope) *bridgev1.LoadContextResponse {
 	t.Helper()
 	response, err := f.bridge.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: scope})
 	if err != nil || response.GetRuntimeBindingToken() == "" {
 		t.Fatalf("Bridge cold load/token: %v/%v", response, err)
 	}
-	var value map[string]any
-	if err := json.Unmarshal([]byte(response.GetContextJson()), &value); err != nil {
-		t.Fatal(err)
-	}
-	return value
+	return response
 }
 
 func (f *separatedOwners) worker(sender jobrunner.RuntimeCommandSender) *jobrunner.JobRunner {

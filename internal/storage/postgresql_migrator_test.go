@@ -36,7 +36,8 @@ func TestMigrateSchemaCreatesAndStampsBaselineAtomically(t *testing.T) {
 		t.Fatalf("migration stamp count = %d, want 1", count)
 	}
 	assertTableExists(t, db, "sessions", true)
-	assertTableExists(t, db, "session_turn_retries", true)
+	assertTableExists(t, db, "session_model_requests", true)
+	assertTableExists(t, db, "session_turn_retries", false)
 }
 
 func TestMigrateSchemaCreatesQueuePartitionSequenceSchema(t *testing.T) {
@@ -530,28 +531,6 @@ func TestMigrateSchemaRequiresGitHubResourceCredential(t *testing.T) {
 			'https://github.com/tetral-ai/nulltoken', '/workspace/nulltoken', NULL, NULL, NULL, 'comp_sesn_github_credential', '/workspace/nulltoken'
 		)`); err == nil {
 		t.Fatal("GitHub resource accepted a NULL authorization token")
-	}
-}
-
-func TestMigrateSchemaCreatesAgentMailDeliveryIndex(t *testing.T) {
-	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
-	ctx := context.Background()
-	if err := storage.MigrateSchema(ctx, db); err != nil {
-		t.Fatalf("MigrateSchema: %v", err)
-	}
-	var definition string
-	if err := db.QueryRowContext(ctx,
-		`SELECT indexdef
-		   FROM pg_indexes
-		  WHERE schemaname = current_schema()
-		    AND indexname = 'idx_session_events_agent_mail_delivery'`,
-	).Scan(&definition); err != nil {
-		t.Fatalf("read agent mail delivery index: %v", err)
-	}
-	if !strings.Contains(definition, "(workspace_id, session_id, agent_mail_delivery_id)") ||
-		!strings.Contains(definition, "WHERE (agent_mail_delivery_id IS NOT NULL)") ||
-		strings.Contains(definition, "payload_json") {
-		t.Fatalf("agent mail delivery index = %q; want the scalar delivery column and no payload read", definition)
 	}
 }
 

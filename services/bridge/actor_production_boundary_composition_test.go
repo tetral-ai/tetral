@@ -55,12 +55,7 @@ func TestSubagentMailColdLoadAcrossGeneratedGRPCAndPostgreSQL(t *testing.T) {
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_messages (
-		workspace_id,session_id,session_thread_id,message_id,sequence,kind,data_json,created_at,updated_at
-	) VALUES ('default',$1,$2,'msg_actor_production_user',1,'user',
-		'{"parts":[{"type":"text","text":"safe parent prefix text"}]}',now(),now())`, sessionID, parentID); err != nil {
-		t.Fatalf("seed stable parent prefix: %v", err)
-	}
+	sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, parentID, "msg_actor_production_user", 1, "user", `{"type":"text","text":"safe parent prefix text"}`)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, parentID, spawnSourceID, 1, "agent.tool_use",
 		`{"type":"agent.tool_use","name":"spawn_agent","input":{"task_name":"`+taskName+`","agent_type":"worker","fork_turns":"all"},"evaluated_permission":"ask"}`)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
@@ -143,7 +138,7 @@ func TestSubagentMailColdLoadAcrossGeneratedGRPCAndPostgreSQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cold-load child first provider context: %v", err)
 	}
-	pinBridgeContext(t, "subagent-first-request-with-parent-prefix", firstLoaded.GetContextJson())
+	pinBridgeContext(t, "subagent-first-request-with-parent-prefix", firstLoaded)
 
 	seedActorSourceEvent(t, admin, sessionID, parentID, mailSourceID, "agent.tool_use",
 		`{"type":"agent.tool_use","name":"send_message","input":{"task_name":"provider-owned-different","message":"provider-owned-different"}}`)
@@ -163,10 +158,10 @@ func TestSubagentMailColdLoadAcrossGeneratedGRPCAndPostgreSQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cold-load target-owned mail through generated gRPC = %#v/%v", loaded, err)
 	}
-	if !strings.Contains(loaded.GetContextJson(), deliveryID) || !strings.Contains(loaded.GetContextJson(), mailContent) {
-		t.Fatalf("cold target context does not contain durable delivery/content: %s", loaded.GetContextJson())
+	if !strings.Contains(loadedJSON(t, loaded), deliveryID) || !strings.Contains(loadedJSON(t, loaded), mailContent) {
+		t.Fatalf("cold target context does not contain durable delivery/content: %s", loadedJSON(t, loaded))
 	}
-	pinBridgeContext(t, "subagent-mail-delivered", loaded.GetContextJson())
+	pinBridgeContext(t, "subagent-mail-delivered", loaded)
 }
 
 func seedActorSourceEvent(t *testing.T, db *sql.DB, sessionID, threadID, eventID, eventType, payload string) {

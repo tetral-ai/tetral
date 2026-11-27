@@ -1,141 +1,68 @@
 {
-  "messages": [
+  "thread": {
+    "session_thread_id": "thr_0000000000000001",
+    "role": "main",
+    "visibility": "public",
+    "agent_type": "default",
+    "status": "running",
+    "run_id": "evt_0000000000000002"
+  },
+  "latest_ended_request": {
+    "model_request_id": "request",
+    "request_kind": "agent_provider_request",
+    "start_event_id": "evt_0000000000000003",
+    "start_sequence": "3",
+    "state": "completed",
+    "run_id": "evt_0000000000000002",
+    "usage": {
+      "input_uncached_tokens": "0",
+      "total_tokens": "0"
+    },
+    "started_at": "2026-01-01T00:00:01Z",
+    "ended_at": "2026-01-01T00:00:02Z"
+  },
+  "latest_completed_request": {
+    "model_request_id": "request",
+    "request_kind": "agent_provider_request",
+    "start_event_id": "evt_0000000000000003",
+    "start_sequence": "3",
+    "state": "completed",
+    "run_id": "evt_0000000000000002",
+    "usage": {
+      "input_uncached_tokens": "0",
+      "total_tokens": "0"
+    },
+    "started_at": "2026-01-01T00:00:01Z",
+    "ended_at": "2026-01-01T00:00:02Z"
+  },
+  "waiting_calls": [
     {
-      "messageSequence": 1,
-      "contextKind": "assistant",
-      "parts": [
-        {
-          "providerMetadata": {
-            "anthropic": {
-              "signature": "fixture-signature-text"
-            }
-          },
-          "text": "reason-before-text",
-          "type": "reasoning"
-        },
-        {
-          "text": "alpha",
-          "type": "text"
-        },
-        {
-          "canonicalInput": {
-            "path": "a"
-          },
-          "modelToolCallId": "call-a",
-          "toolName": "Read",
-          "type": "tool_call"
-        }
+      "tool_use_event_id": "evt_0000000000000004",
+      "model_request_id": "request",
+      "model_tool_call_id": "call-a",
+      "tool_name": "Read",
+      "route_capability": "machine_tool",
+      "evaluated_permission": "ask",
+      "status": "pending",
+      "canonical_execution_input_json": "{\"path\":\"a\"}",
+      "provider_input_json": "{\"path\":\"a\"}"
+    }
+  ],
+  "entries": [
+    {
+      "sequence": "1",
+      "kind": "assistant",
+      "model_request_id": "request",
+      "parts_json": [
+        "{\"providerMetadata\":{\"anthropic\":{\"signature\":\"fixture-signature-text\"}},\"text\":\"reason-before-text\",\"type\":\"reasoning\"}",
+        "{\"text\":\"alpha\",\"type\":\"text\"}",
+        "{\"canonicalInput\":{\"path\":\"a\"},\"modelToolCallId\":\"call-a\",\"toolName\":\"Read\",\"type\":\"tool_call\"}"
       ]
     }
   ],
-  "currentRequestMessage": {
-    "modelRequestId": "request",
-    "assistantMessageSequence": 1
-  },
-  "turnFacts": {
-    "events": [
-      {
-        "eventId": "evt_0000000000000001",
-        "eventSequence": 1,
-        "type": "session.status_running"
-      },
-      {
-        "eventId": "evt_0000000000000002",
-        "eventSequence": 2,
-        "type": "span.model_request_start",
-        "modelRequestId": "request",
-        "requestStart": {
-          "requestKind": "agent_provider_request",
-          "contextThroughMessageSequence": 0
-        }
-      },
-      {
-        "eventId": "evt_0000000000000003",
-        "eventSequence": 4,
-        "type": "agent.tool_use",
-        "modelRequestId": "request",
-        "toolUse": {
-          "modelToolCallId": "call-a",
-          "toolName": "Read"
-        }
-      },
-      {
-        "eventId": "evt_0000000000000004",
-        "eventSequence": 5,
-        "type": "span.model_request_end",
-        "modelRequestId": "request",
-        "requestEnd": {
-          "requestStartEventId": "evt_0000000000000002",
-          "isError": false,
-          "providerContextRetention": {
-            "disposition": "completed",
-            "assistantMessageSequence": 1,
-            "toolUseEventIds": [
-              "evt_0000000000000003"
-            ],
-            "repairEventIds": []
-          }
-        }
-      }
-    ],
-    "internalRepairs": []
-  },
-  "threadContextPrefix": null,
-  "thread": {
-    "parentThreadId": null,
-    "parentTaskName": null,
-    "role": "main",
-    "visibility": "public",
-    "taskName": null,
-    "agentType": "default",
-    "status": "running"
-  },
-  "runtimeConfig": {
-    "configGeneration": 1,
-    "system": null,
-    "agent": {
-      "id": "agent_sesn_0000000000000005",
-      "version": 1,
-      "configHash": "",
-      "config": {
-        "name": "agent",
-        "model": "openai/gpt-6.2-astra",
-        "tools": [
-          {
-            "type": "tetral_agent_toolset"
-          }
-        ]
-      }
-    },
-    "environment": {
-      "id": "env_sesn_0000000000000005",
-      "currentGeneration": 1,
-      "config": {}
-    },
-    "toolPolicy": {
-      "mcpServers": [],
-      "mcpToolsets": []
-    },
-    "installedTools": [
-      {
-        "type": "tetral_agent_toolset"
-      }
-    ],
-    "providerRescheduleBudget": 3,
-    "compactionRescheduleBudget": 2
-  },
-  "pendingToolUses": [
-    {
-      "toolUseEventId": "evt_0000000000000003",
-      "modelRequestId": "request",
-      "modelToolCallId": "call-a",
-      "toolName": "Read",
-      "input": {
-        "path": "a"
-      },
-      "status": "pending"
-    }
-  ],
-  "pendingAttachments": [],
-  "pendingAgentMail": []
+  "runtime_config_json": "{\"configGeneration\":1,\"system\":null,\"agent\":{\"id\":\"agent_sesn_0000000000000005\",\"version\":1,\"configHash\":\"\",\"config\":{\"name\":\"agent\",\"model\":\"openai/gpt-6.2-astra\",\"tools\":[{\"type\":\"tetral_agent_toolset\"}]}},\"environment\":{\"id\":\"env_sesn_0000000000000005\",\"currentGeneration\":1,\"config\":{}},\"toolPolicy\":{\"mcpServers\":[],\"mcpToolsets\":[]},\"installedTools\":[{\"type\":\"tetral_agent_toolset\"}]}",
+  "retry_budgets": {
+    "provider_reschedule": "3",
+    "compaction_reschedule": "2"
+  }
 }

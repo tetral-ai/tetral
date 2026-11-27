@@ -1,9 +1,5 @@
 [
   {
-    "path": "services/agent-runtime/testdata/bridge-context/compaction-floor-after-terminal-closeout.json",
-    "test": "TestLoadContextOmitsTerminalFailureBelowCompactionFloor"
-  },
-  {
     "path": "services/agent-runtime/testdata/bridge-context/content-abnormal-end-retained-pending-tool.json",
     "test": "TestPostgreSQLContentColdContext"
   },
@@ -38,10 +34,6 @@
   {
     "path": "services/agent-runtime/testdata/bridge-context/content-success-end-pending-tool.json",
     "test": "TestPostgreSQLContentColdContext"
-  },
-  {
-    "path": "services/agent-runtime/testdata/bridge-context/invalid-tool-repair-continued.json",
-    "test": "TestPostgreSQLInvalidToolRepairStoresOnlyItsPair"
   },
   {
     "path": "services/agent-runtime/testdata/bridge-context/mcp-five-tools-settled.json",

@@ -35,7 +35,7 @@ func TestAppendClientEventsChecksCommittedChildCloseWithAPIRole(t *testing.T) {
 	}
 	service := newSessionEventServiceForTest(workload.DB)
 	seedSessionEventPendingApproval(t, admin, workspace.DefaultID, sessionID, "evt_child_pending_tool")
-	if _, err := admin.Exec(`UPDATE session_pending_tool_uses SET session_thread_id=$2
+	if _, err := admin.Exec(`UPDATE session_tool_calls SET session_thread_id=$2
  WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id='evt_child_pending_tool'`, sessionID, childID); err != nil {
 		t.Fatal(err)
 	}

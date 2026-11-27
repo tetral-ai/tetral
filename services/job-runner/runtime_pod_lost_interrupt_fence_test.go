@@ -16,7 +16,7 @@ import (
 
 func TestPostgreSQLRuntimePodLossInterruptFenceMatrix(t *testing.T) {
 	for _, role := range []string{"main", "child"} {
-		for _, state := range []string{"before_snapshot_ack", "snapshot_acked", "committed_input_above", "committed_inter_agent_above", "orphan_inter_agent_above"} {
+		for _, state := range []string{"accepted_interrupt", "committed_interrupt"} {
 			t.Run(role+"/"+state, func(t *testing.T) {
 				runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 				suffix := role + "_" + state
@@ -24,81 +24,35 @@ func TestPostgreSQLRuntimePodLossInterruptFenceMatrix(t *testing.T) {
 				mainThreadID := "thrd_pod_loss_interrupt_main_" + suffix
 				targetThreadID := mainThreadID
 				sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainThreadID)
-				if role == "main" {
-					if _, err := admin.ExecContext(context.Background(), `UPDATE session_threads SET status='running' WHERE workspace_id='default' AND session_id=$1 AND id=$2`, sessionID, mainThreadID); err != nil {
-						t.Fatal(err)
-					}
-				}
 				if role == "child" {
 					targetThreadID = "thrd_pod_loss_interrupt_child_" + suffix
-					if _, err := admin.ExecContext(context.Background(),
-						`INSERT INTO session_threads (
-							workspace_id, id, session_id, parent_thread_id, role, visibility, status,
-							task_name, created_at, last_active_at, updated_at
-						) VALUES ('default', $1, $2, $3, 'subagent', 'public', 'running', $1, $4, $4, $4)`,
-						targetThreadID, sessionID, mainThreadID, "2026-01-01T00:00:00Z"); err != nil {
-						t.Fatalf("seed child thread: %v", err)
-					}
+					sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, targetThreadID)
 				}
 				bindingID := "bind_pod_loss_interrupt_" + suffix
 				binding := sessionfixture.RuntimePodLostBinding(sessionID, bindingID, 1)
 				seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.PodUID)
-				runtimeStatus := "running"
-				if role == "child" {
-					runtimeStatus = "idle"
-				}
-				if _, err := admin.ExecContext(context.Background(),
-					`INSERT INTO session_runtime_status (
-						workspace_id, session_id, status, binding_id, binding_generation, created_at, updated_at
-					) VALUES ('default', $1, $2, $3, 1, $4, $4)
-					ON CONFLICT (workspace_id, session_id) DO UPDATE SET status = EXCLUDED.status,
-						idle_since = CASE WHEN EXCLUDED.status = 'idle' THEN session_runtime_status.idle_since END,
-						binding_id = EXCLUDED.binding_id, binding_generation = EXCLUDED.binding_generation`,
-					sessionID, runtimeStatus, bindingID, "2026-01-01T00:00:00Z"); err != nil {
-					t.Fatalf("seed runtime status: %v", err)
-				}
-				seedBridgeAPIEvent(t, admin, "default", sessionID, targetThreadID, "sevt_interrupt_"+suffix, 2, "user.interrupt", `{}`)
-				if state != "before_snapshot_ack" {
-					if _, err := admin.ExecContext(context.Background(),
-						`UPDATE session_events SET processed_at = $3
-						  WHERE workspace_id = 'default' AND session_id = $1 AND event_id = $2`,
-						sessionID, "sevt_interrupt_"+suffix, "2026-01-01T00:00:01Z"); err != nil {
-						t.Fatalf("mark interrupt processed: %v", err)
+				sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, bindingID, 1)
+				requestID := "mreq_pod_loss_interrupt_" + suffix
+				startID := "sevt_start_" + suffix
+				seedBridgeAPIEvent(t, admin, "default", sessionID, targetThreadID, startID, 1, "span.model_request_start",
+					`{"type":"span.model_request_start","model_request_id":"`+requestID+`","request_kind":"agent_provider_request"}`)
+				sessionfixture.SeedRunningRequestForTest(t, admin, "default", sessionID, targetThreadID, requestID, "agent_provider_request", startID, 1)
+				interruptEventID := "sevt_interrupt_" + suffix
+				seedBridgeAPIEvent(t, admin, "default", sessionID, targetThreadID, interruptEventID, 2, "user.interrupt", `{}`)
+				interruptStatus := "accepted"
+				if state == "committed_interrupt" {
+					interruptStatus = "committed"
+					if _, err := admin.ExecContext(context.Background(), `UPDATE session_threads SET run_interrupted = TRUE
+						WHERE workspace_id='default' AND session_id=$1 AND id=$2`, sessionID, targetThreadID); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := admin.ExecContext(context.Background(), `UPDATE session_model_requests SET state='interrupted', ended_at=now()
+						WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$2`, sessionID, requestID); err != nil {
+						t.Fatal(err)
 					}
 				}
-				if state == "committed_input_above" {
-					seedBridgeAPIEvent(t, admin, "default", sessionID, targetThreadID, "sevt_above_"+suffix, 3, "user.message", `{}`)
-					if _, err := admin.ExecContext(context.Background(),
-						`UPDATE session_events SET processed_at = $3
-						  WHERE workspace_id = 'default' AND session_id = $1 AND event_id = $2`,
-						sessionID, "sevt_above_"+suffix, "2026-01-01T00:00:02Z"); err != nil {
-						t.Fatalf("mark above-fence input processed: %v", err)
-					}
-				}
-				if state == "committed_inter_agent_above" || state == "orphan_inter_agent_above" {
-					deliveryID := "delivery_inter_agent_above_" + suffix
-					receivedEventID := "sevt_inter_agent_above_" + suffix
-					seedBridgeAPIEvent(t, admin, "default", sessionID, targetThreadID, receivedEventID, 3, "agent.thread_message_received", `{"delivery_id":"`+deliveryID+`","source_thread_id":"thrd_pod_loss_interrupt_source_`+suffix+`","source_tool_use_event_id":"sevt_pod_loss_interrupt_source_`+suffix+`","message":{"content":[{"type":"text","text":"mail\u0000text"}]}}`)
-					if state == "committed_inter_agent_above" {
-						sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, targetThreadID, "agent_mail:"+deliveryID, "agent_mail", `[`+fmt.Sprintf("%q", receivedEventID)+`]`, "committed", bindingID, binding.PodUID, 3, 3)
-					}
-				}
-				otherThreadID := "thrd_pod_loss_interrupt_other_" + suffix
-				if _, err := admin.ExecContext(context.Background(),
-					`INSERT INTO session_threads (
-						workspace_id, id, session_id, parent_thread_id, role, visibility, status,
-						task_name, created_at, last_active_at, updated_at
-					) VALUES ('default', $1, $2, $3, 'subagent', 'public', 'idle', $1, $4, $4, $4)`,
-					otherThreadID, sessionID, mainThreadID, "2026-01-01T00:00:00Z"); err != nil {
-					t.Fatalf("seed other thread: %v", err)
-				}
-				seedBridgeAPIEvent(t, admin, "default", sessionID, otherThreadID, "sevt_other_"+suffix, 99, "user.message", `{}`)
-				if _, err := admin.ExecContext(context.Background(),
-					`UPDATE session_events SET processed_at = $3
-					  WHERE workspace_id = 'default' AND session_id = $1 AND event_id = $2`,
-					sessionID, "sevt_other_"+suffix, "2026-01-01T00:00:03Z"); err != nil {
-					t.Fatalf("mark other-thread input processed: %v", err)
-				}
+				sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, targetThreadID, "rin_interrupt_"+suffix, "interrupt_control",
+					`["`+interruptEventID+`"]`, interruptStatus, bindingID, binding.PodUID, 2, 2)
 
 				now := time.Date(2026, 1, 1, 0, 0, 4, 0, time.UTC)
 				for attempt := 0; attempt < 2; attempt++ {
@@ -107,45 +61,35 @@ func TestPostgreSQLRuntimePodLossInterruptFenceMatrix(t *testing.T) {
 					}
 				}
 
-				var errorCount, endTurnCount, exhaustedCount, completionMailCount, completionJobCount int
 				idleType := "session.status_idle"
 				if role == "child" {
 					idleType = "session.thread_status_idle"
 				}
+				var errorCount, endTurnCount, completionMailCount int
+				var requestState, threadStatus, inboxStatus string
+				var providerAttempts int64
 				if err := admin.QueryRowContext(context.Background(),
 					`SELECT
-					   count(*) FILTER (WHERE type = 'session.error'),
-					   count(*) FILTER (WHERE type = $3 AND payload_json::jsonb #>> '{stop_reason,type}' = 'end_turn'),
-					   count(*) FILTER (WHERE type = $3 AND payload_json::jsonb #>> '{stop_reason,type}' = 'retries_exhausted')
-					 FROM session_events
-					 WHERE workspace_id = 'default' AND session_id = $1 AND session_thread_id = $2`,
-					sessionID, targetThreadID, idleType).Scan(&errorCount, &endTurnCount, &exhaustedCount); err != nil {
+					   (SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND type='session.error'),
+					   (SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND type=$3
+					      AND payload_json::jsonb #>> '{stop_reason,type}' = 'end_turn'),
+					   (SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='agent.thread_message_sent'),
+					   (SELECT state FROM session_model_requests WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$4),
+					   (SELECT status FROM session_threads WHERE workspace_id='default' AND session_id=$1 AND id=$2),
+					   (SELECT provider_attempts FROM session_threads WHERE workspace_id='default' AND session_id=$1 AND id=$2),
+					   (SELECT status FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$5)`,
+					sessionID, targetThreadID, idleType, requestID, "rin_interrupt_"+suffix,
+				).Scan(&errorCount, &endTurnCount, &completionMailCount, &requestState, &threadStatus, &providerAttempts, &inboxStatus); err != nil {
 					t.Fatalf("read settlement facts: %v", err)
 				}
-				if state == "snapshot_acked" || state == "orphan_inter_agent_above" {
-					if errorCount != 0 || endTurnCount != 1 || exhaustedCount != 0 {
-						t.Fatalf("settlement error/end_turn/exhausted = %d/%d/%d; want 0/1/0", errorCount, endTurnCount, exhaustedCount)
-					}
-				} else if errorCount != 1 || endTurnCount != 0 || exhaustedCount != 1 {
-					t.Fatalf("settlement error/end_turn/exhausted = %d/%d/%d; want 1/0/1", errorCount, endTurnCount, exhaustedCount)
+				got := fmt.Sprintf("errors=%d end_turn=%d mail=%d request=%s thread=%s attempts=%d interrupt=%s",
+					errorCount, endTurnCount, completionMailCount, requestState, threadStatus, providerAttempts, inboxStatus)
+				want := "errors=0 end_turn=0 mail=0 request=open thread=running attempts=0 interrupt=queued"
+				if state == "committed_interrupt" {
+					want = "errors=0 end_turn=1 mail=0 request=interrupted thread=idle attempts=0 interrupt=committed"
 				}
-				if err := admin.QueryRowContext(context.Background(),
-					`SELECT count(*) FROM session_events
-					  WHERE workspace_id='default' AND session_id=$1 AND type='agent.thread_message_sent'`,
-					sessionID,
-				).Scan(&completionMailCount); err != nil {
-					t.Fatalf("count pod-loss completion mail: %v", err)
-				}
-				if err := admin.QueryRowContext(context.Background(),
-					`SELECT count(*) FROM queue_jobs
-					  WHERE workspace_id='default' AND payload_json::jsonb ->> 'input_kind'='agent_mail'
-					    AND payload_json::jsonb ->> 'session_id'=$1`,
-					sessionID,
-				).Scan(&completionJobCount); err != nil {
-					t.Fatalf("count pod-loss completion jobs: %v", err)
-				}
-				if completionMailCount != 0 || completionJobCount != 0 {
-					t.Fatalf("pod-loss completion rows = mail %d job %d; want 0/0", completionMailCount, completionJobCount)
+				if got != want {
+					t.Fatalf("settlement = %s; want %s", got, want)
 				}
 			})
 		}
@@ -187,12 +131,12 @@ func TestPostgreSQLRuntimePodLossRepairsSiblingWithoutClosingInterruptedThread(t
 		seedBridgeAPIEvent(t, admin, "default", sessionID, request.threadID, request.startID, 1,
 			"span.model_request_start", `{"type":"span.model_request_start","model_request_id":"`+request.requestID+`","request_kind":"agent_provider_request"}`)
 		if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
-			SET visibility='internal', session_visible=false, model_request_id=$3,
-			    projection_json='{"context_through_message_sequence":0,"request_kind":"agent_provider_request"}'
+			SET visibility='internal', session_visible=false, model_request_id=$3
 			WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`,
 			sessionID, request.startID, request.requestID); err != nil {
 			t.Fatalf("seed mixed pod-loss Request Start: %v", err)
 		}
+		sessionfixture.SeedRunningRequestForTest(t, admin, "default", sessionID, request.threadID, request.requestID, "agent_provider_request", request.startID, 1)
 		seedBridgeAPIEvent(t, admin, "default", sessionID, request.threadID, request.toolID, 2,
 			"agent.tool_use", `{"type":"agent.tool_use","name":"Read","input":{"file_path":"README.md"},"evaluated_permission":"allow"}`)
 		if _, err := admin.ExecContext(context.Background(), `UPDATE session_events
@@ -232,8 +176,8 @@ func TestPostgreSQLRuntimePodLossRepairsSiblingWithoutClosingInterruptedThread(t
 	).Scan(&interruptedEnds, &interruptedResults, &siblingEnds, &siblingResults, &bindings, &interruptedStatus, &siblingStatus); err != nil {
 		t.Fatalf("read mixed pod-loss settlement: %v", err)
 	}
-	if interruptedEnds != 0 || interruptedResults != 0 || siblingEnds != 1 || siblingResults != 1 || bindings != 0 ||
-		interruptedStatus != "running" || siblingStatus != "idle" {
+	if interruptedEnds != 0 || interruptedResults != 0 || siblingEnds != 1 || siblingResults != 0 || bindings != 0 ||
+		interruptedStatus != "running" || siblingStatus != "rescheduling" {
 		t.Fatalf("mixed pod-loss settlement = interrupted end/result/status %d/%d/%s, sibling %d/%d/%s, bindings %d",
 			interruptedEnds, interruptedResults, interruptedStatus, siblingEnds, siblingResults, siblingStatus, bindings)
 	}

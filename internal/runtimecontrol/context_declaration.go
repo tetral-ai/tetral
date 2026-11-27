@@ -138,6 +138,11 @@ func ValidateStoredRuntimeContextPart(part map[string]any) error {
 			!runtimeJSONValue(part["canonicalInput"]) || RuntimeJSONBytes(part["canonicalInput"]) > RuntimeToolInputJSONMaxBytes {
 			return fmt.Errorf("invalid tool call")
 		}
+	case "media":
+		if RequireRuntimeObjectFields(part, []string{"type", "attachmentRef", "mimeType"}, []string{"type", "attachmentRef", "mimeType"}) != nil ||
+			!RuntimeAlreadyCanonicalIdentifier(part["attachmentRef"]) || !RuntimeAlreadyCanonicalIdentifier(part["mimeType"]) {
+			return fmt.Errorf("invalid media")
+		}
 	case "tool_result":
 		if RequireRuntimeObjectFields(part,
 			[]string{"type", "modelToolCallId", "result"},

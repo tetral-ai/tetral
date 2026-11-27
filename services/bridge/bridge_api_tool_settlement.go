@@ -130,14 +130,10 @@ func (s *PostgreSQLBridgeAPIStore) SettleToolResult(
 			return err
 		}
 		visibility, sessionVisible := threadScope.PublicProjection(resultEventType)
-		projectionJSON, err := runtimecontrol.MarshalJSON(projection)
-		if err != nil {
-			return err
-		}
 		if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 			WorkspaceID: request.GetScope().GetWorkspaceId(), SessionID: request.GetScope().GetSessionId(),
 			SessionThreadID: request.GetScope().GetSessionThreadId(), EventID: eventID, Sequence: sequence, Type: resultEventType,
-			PayloadJSON: payloadJSON, ProjectionJSON: projectionJSON, Visibility: visibility, SessionVisible: sessionVisible,
+			PayloadJSON: payloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
 			ModelRequestID: tool.ModelRequestID, ToolUseEventID: toolUseEventID, CreatedAt: now, ProcessedAt: &now,
 		}); err != nil {
 			return runtimecontrol.ToolRelationInsertError(err)

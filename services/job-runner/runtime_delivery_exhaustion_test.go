@@ -554,8 +554,8 @@ func assertRuntimeExhaustionRows(t *testing.T, db *sql.DB, job RuntimeJob, inbox
 	}
 	var exhaustionMessageCount int
 	if err := db.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM session_messages WHERE workspace_id=$1 AND source_event_id=$2`,
-		job.WorkspaceID, runtimeDeliveryExhaustionEventID(job),
+		`SELECT count(*) FROM session_messages WHERE workspace_id=$1 AND input_key LIKE $2 || '%'`,
+		job.WorkspaceID, job.RuntimeInputID,
 	).Scan(&exhaustionMessageCount); err != nil {
 		t.Fatalf("count exhaustion message projections: %v", err)
 	}

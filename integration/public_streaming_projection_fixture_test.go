@@ -333,7 +333,7 @@ func (f *publicProjectionFixture) reviewer(t *testing.T) string {
 }
 
 func (f *publicProjectionFixture) endRequest(request *publicProjectionRequest) *bridgev1.WriteRequestEndRequest {
-	return &bridgev1.WriteRequestEndRequest{Scope: request.scope, RuntimeWriteId: id.New("rwrite_"), ModelRequestId: request.id, FinishReason: "end_turn", UsageJson: `{}`, ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed", AssistantMessageSequence: request.sequence, ToolUseEventIds: request.tools}}
+	return &bridgev1.WriteRequestEndRequest{Scope: request.scope, RuntimeWriteId: id.New("rwrite_"), ModelRequestId: request.id, FinishReason: "end_turn"}
 }
 func (f *publicProjectionFixture) end(t *testing.T, request *publicProjectionRequest) string {
 	t.Helper()
@@ -347,7 +347,6 @@ func (f *publicProjectionFixture) end(t *testing.T, request *publicProjectionReq
 func (f *publicProjectionFixture) compact(t *testing.T, request *publicProjectionRequest, summary string) string {
 	t.Helper()
 	end := f.endRequest(request)
-	end.ProviderContextRetention.Disposition = "compacted"
 	end.CompactionContext = sessionfixture.BridgeTextContextDeltaForTest(summary)
 	end.CompactionEventPayloadJson = `{"type":"agent.thread_context_compacted"}`
 	var boundary int64

@@ -145,7 +145,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionKeepsResolvingConfirmationA
 		t.Fatalf("cleanup confirmation plan = %#v; want claimed Runtime command", plan)
 	}
 	if _, err := admin.ExecContext(context.Background(),
-		`UPDATE session_pending_tool_uses
+		`UPDATE session_tool_calls
 		    SET status = 'resolving',
 		        decision = 'allow',
 		        updated_at = '2026-01-01T00:31:05Z'
@@ -167,17 +167,16 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionKeepsResolvingConfirmationA
 	var pendingStatus string
 	var decision sql.NullString
 	var resultEventID sql.NullString
-	var resolvedAt sql.NullString
 	if err := admin.QueryRowContext(context.Background(),
-		`SELECT status, decision, result_event_id, resolved_at
-		   FROM session_pending_tool_uses
+		`SELECT status, decision, result_event_id
+		   FROM session_tool_calls
 		  WHERE workspace_id = 'default'
 		    AND session_id = 'sesn_bridge_cleanup_confirm'
-		    AND tool_use_event_id = 'sevt_cleanup_confirm_wait'`).Scan(&pendingStatus, &decision, &resultEventID, &resolvedAt); err != nil {
+		    AND tool_use_event_id = 'sevt_cleanup_confirm_wait'`).Scan(&pendingStatus, &decision, &resultEventID); err != nil {
 		t.Fatalf("read resolving pending approval: %v", err)
 	}
-	if pendingStatus != "resolving" || !decision.Valid || decision.String != "allow" || resultEventID.Valid || resolvedAt.Valid {
-		t.Fatalf("pending approval after cleanup = status %q decision %v result %v resolved %v; want resolving allow without cleanup result", pendingStatus, decision, resultEventID, resolvedAt)
+	if pendingStatus != "resolving" || !decision.Valid || decision.String != "allow" || resultEventID.Valid {
+		t.Fatalf("pending approval after cleanup = status %q decision %v result %v; want resolving allow without cleanup result", pendingStatus, decision, resultEventID)
 	}
 	var confirmationProcessedAt sql.NullString
 	if err := admin.QueryRowContext(context.Background(),
@@ -547,7 +546,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionFinalizesWhenRuntimePodProv
 	var pendingStatus string
 	if err := admin.QueryRowContext(context.Background(),
 		`SELECT status
-		   FROM session_pending_tool_uses
+		   FROM session_tool_calls
 		  WHERE workspace_id = 'default'
 		    AND session_id = 'sesn_bridge_cleanup_gone'
 		    AND tool_use_event_id = 'sevt_cleanup_gone_wait'`).Scan(&pendingStatus); err != nil {
@@ -598,17 +597,13 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 	toolUseEventID := toolUse.GetCommitted().GetEventId()
 	if _, err := bridgeStore.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_cleanup_cold_approval_end", ModelRequestId: modelRequestID,
-		FinishReason: "tool_calls", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{
-			Disposition: "completed", AssistantMessageSequence: toolUse.GetCommitted().AssignedMessageSequence,
-			ToolUseEventIds: []string{toolUseEventID},
-		},
+		FinishReason: "tool_calls",
 	}); err != nil {
 		t.Fatalf("seal cleanup approval request: %v", err)
 	}
 	if _, err := bridgeStore.FinishIdle(context.Background(), &bridgev1.FinishIdleRequest{
-		Scope: scope, DurableTurnId: durableTurnID,
-		StopReasonJson: `{"type":"requires_action","event_ids":["` + toolUseEventID + `"]}`,
+		Scope: scope, RunId: durableTurnID,
+		StopReason: &bridgev1.IdleStopReason{Type: "requires_action", EventIds: []string{toolUseEventID}},
 	}); err != nil {
 		t.Fatalf("finish cleanup approval requires-action turn: %v", err)
 	}
@@ -660,25 +655,21 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 	if err != nil {
 		t.Fatalf("LoadContext after ordinary cleanup: %v", err)
 	}
-	var payload bridgeLoadContextPayload
-	if err := json.Unmarshal([]byte(loaded.GetContextJson()), &payload); err != nil {
-		t.Fatalf("decode cleanup approval context: %v", err)
-	}
-	if len(payload.PendingToolUses) != 1 ||
-		payload.PendingToolUses[0].ToolUseEventID != toolUseEventID ||
-		payload.PendingToolUses[0].ModelRequestID != modelRequestID ||
-		payload.PendingToolUses[0].Status != "pending" {
-		t.Fatalf("pending approval after ordinary cleanup = %#v; want same requires-action member", payload.PendingToolUses)
+	if waiting := loaded.GetWaitingCalls(); len(waiting) != 1 ||
+		waiting[0].GetToolUseEventId() != toolUseEventID ||
+		waiting[0].GetModelRequestId() != modelRequestID ||
+		waiting[0].GetStatus() != "pending" {
+		t.Fatalf("pending approval after ordinary cleanup = %v; want same requires-action member", waiting)
 	}
 	foundCleanupPart := false
-	for _, entry := range payload.Messages {
-		for _, rawPart := range entry.Parts {
+	for _, entry := range loaded.GetEntries() {
+		for _, rawPart := range entry.GetPartsJson() {
 			var part struct {
 				Type            string         `json:"type"`
 				ModelToolCallID string         `json:"modelToolCallId"`
 				CanonicalInput  map[string]any `json:"canonicalInput"`
 			}
-			if err := json.Unmarshal(rawPart, &part); err != nil {
+			if err := json.Unmarshal([]byte(rawPart), &part); err != nil {
 				t.Fatalf("decode cleanup approval context part: %v", err)
 			}
 			if part.Type != "tool_call" || part.ModelToolCallID != "tool-call-cleanup-cold-approval" {
@@ -732,7 +723,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 	var resultEventID sql.NullString
 	if err := admin.QueryRowContext(context.Background(),
 		`SELECT status, result_event_id
-		   FROM session_pending_tool_uses
+		   FROM session_tool_calls
 		  WHERE workspace_id = 'default' AND session_id = $1 AND session_thread_id = $2 AND tool_use_event_id = $3`,
 		sessionID, threadID, toolUseEventID,
 	).Scan(&pendingStatus, &resultEventID); err != nil {

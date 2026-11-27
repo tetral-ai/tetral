@@ -46,11 +46,11 @@ func TestPodLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
 			seedBridgeAPIEvent(t, admin, "default", sessionID, childID, "evt_child_start", 1,
 				"span.model_request_start", `{"type":"span.model_request_start","model_request_id":"`+childReq+`","request_kind":"agent_provider_request"}`)
 			if _, err := admin.ExecContext(ctx, `UPDATE session_events
-				SET visibility='internal', session_visible=false, model_request_id=$3,
-				    projection_json='{"context_through_message_sequence":0,"request_kind":"agent_provider_request"}'
+				SET visibility='internal', session_visible=false, model_request_id=$3
 				WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, sessionID, "evt_child_start", childReq); err != nil {
 				t.Fatal(err)
 			}
+			sessionfixture.SeedRunningRequestForTest(t, admin, "default", sessionID, childID, childReq, "agent_provider_request", "evt_child_start", 1)
 			client := dbconnect.NewClientForTesting(workloads.DB)
 			{
 				if err := client.WithWorkspaceTx(ctx, "default", "test.refresh", func(tx *dbconnect.Tx) error {
@@ -70,6 +70,7 @@ func TestPodLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
 			store := NewPostgreSQLRuntimeDeliveryStore(client, 9090, KubernetesRuntimeTargetResolver{GetPod: fixtureAbsentRuntimePod, Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
 				return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
 			}})
+			store.RetryBudgets = runtimeRetryBudgets{}
 			if _, err := store.mutateLostRuntimeBinding(ctx, "default", sessionID, binding, now, false); err != nil {
 				t.Fatalf("repair: %v", err)
 			}

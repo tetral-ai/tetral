@@ -280,33 +280,36 @@ func SeedBridgeAPIDurableToolMessage(
 	if err != nil {
 		t.Fatalf("marshal durable tool message: %v", err)
 	}
-	SeedAssistantMessagePartsForTest(t, db, workspaceID, sessionID, threadID, messageID, messageSequence,
-		toolUseEventID, modelRequestID, string(callJSON))
+	SeedAssistantMessagePartsForTest(t, db, workspaceID, sessionID, threadID, messageID, messageSequence, modelRequestID, string(callJSON))
 	if _, err := db.ExecContext(context.Background(),
 		`UPDATE session_events
 		    SET model_request_id = $4,
-		        model_tool_call_id = CASE WHEN type IN ('agent.tool_use','agent.mcp_tool_use') THEN $5 ELSE model_tool_call_id END,
-		        projection_json = COALESCE(projection_json, '{}')::jsonb || jsonb_build_object(
-		          'event_type', type,
-		          'evaluated_permission', COALESCE(payload_json::jsonb ->> 'evaluated_permission','allow'),
-		          'model_tool_call_id', $5::text,
-		          'tool_name', $6::text,
-		          'provider_input', payload_json::jsonb -> 'input',
-		          'canonical_execution_input', payload_json::jsonb -> 'input',
-		          'route_capability', CASE WHEN type='agent.mcp_tool_use' THEN 'mcp_execute' ELSE $7::text END,
-		          'mcp_server_name', payload_json::jsonb ->> 'mcp_server_name',
-		          'state', 'running'
-		        )
+		        model_tool_call_id = CASE WHEN type IN ('agent.tool_use','agent.mcp_tool_use') THEN $5 ELSE model_tool_call_id END
 		  WHERE workspace_id = $1 AND session_id = $2 AND event_id = $3`,
-		workspaceID,
-		sessionID,
-		toolUseEventID,
-		modelRequestID,
-		toolCallID,
-		toolName,
-		BridgeToolDeclarationWithRouteForTest(toolCallID, toolName, `{}`, "allow").GetRouteCapability(),
+		workspaceID, sessionID, toolUseEventID, modelRequestID, toolCallID,
 	); err != nil {
 		t.Fatalf("seed durable Tool Use identity: %v", err)
+	}
+	if _, err := db.ExecContext(context.Background(),
+		`INSERT INTO session_tool_calls (
+			workspace_id, session_id, session_thread_id, tool_use_event_id, model_request_id, model_tool_call_id,
+			tool_name, route_capability, evaluated_permission, decision, status,
+			canonical_execution_input, provider_input, mcp_server_name, created_at, updated_at
+		)
+		SELECT e.workspace_id, e.session_id, e.session_thread_id, e.event_id, $4, $5, $6,
+		       CASE WHEN e.type='agent.mcp_tool_use' THEN 'mcp_execute' ELSE $7 END,
+		       COALESCE(e.payload_json::jsonb ->> 'evaluated_permission','allow'),
+		       CASE COALESCE(e.payload_json::jsonb ->> 'evaluated_permission','allow') WHEN 'ask' THEN NULL ELSE COALESCE(e.payload_json::jsonb ->> 'evaluated_permission','allow') END,
+		       CASE COALESCE(e.payload_json::jsonb ->> 'evaluated_permission','allow') WHEN 'ask' THEN 'pending' ELSE 'resolving' END,
+		       COALESCE(e.payload_json::jsonb -> 'input', '{}'::jsonb)::text, COALESCE(e.payload_json::jsonb -> 'input', '{}'::jsonb)::text,
+		       e.payload_json::jsonb ->> 'mcp_server_name', clock_timestamp(), clock_timestamp()
+		  FROM session_events e
+		 WHERE e.workspace_id = $1 AND e.session_id = $2 AND e.event_id = $3
+		ON CONFLICT (workspace_id, session_id, session_thread_id, tool_use_event_id) DO NOTHING`,
+		workspaceID, sessionID, toolUseEventID, modelRequestID, toolCallID, toolName,
+		BridgeToolDeclarationWithRouteForTest(toolCallID, toolName, `{}`, "allow").GetRouteCapability(),
+	); err != nil {
+		t.Fatalf("seed durable Tool call row: %v", err)
 	}
 }
 
@@ -319,47 +322,47 @@ func SeedBridgeAPIAllowedToolRoute(
 	toolUseEventID string,
 ) {
 	t.Helper()
-	if _, err := db.ExecContext(context.Background(), `UPDATE session_events AS event
-		SET model_request_id=COALESCE(NULLIF(event.model_request_id,''),'mreq_' || event.event_id),
-		    projection_json=jsonb_build_object(
-		      'event_type', event.type,
-		      'evaluated_permission', COALESCE(NULLIF(event.projection_json::jsonb ->> 'evaluated_permission',''),event.payload_json::jsonb ->> 'evaluated_permission','allow'),
-		      'model_tool_call_id', event.model_tool_call_id,
-		      'tool_name', COALESCE(NULLIF(event.projection_json::jsonb ->> 'tool_name',''),event.payload_json::jsonb ->> 'name'),
-		      'provider_input', COALESCE(event.projection_json::jsonb -> 'provider_input',event.payload_json::jsonb -> 'input'),
-		      'canonical_execution_input', COALESCE(event.projection_json::jsonb -> 'canonical_execution_input',event.payload_json::jsonb -> 'input'),
-		      'route_capability', COALESCE(NULLIF(event.projection_json::jsonb ->> 'route_capability',''),CASE
-		        WHEN event.type='agent.mcp_tool_use' THEN 'mcp_execute'
-		        WHEN event.payload_json::jsonb ->> 'name' IN ('web_search','web_fetch') THEN 'web_execute'
-		        WHEN event.payload_json::jsonb ->> 'name'='write_stdin' THEN 'machine_control'
-		        WHEN event.payload_json::jsonb ->> 'name'='spawn_agent' THEN 'child_create'
-		        WHEN event.payload_json::jsonb ->> 'name' IN ('send_message','send_input') THEN 'child_message'
-		        WHEN event.payload_json::jsonb ->> 'name' IN ('wait','wait_agent','wait_threads') THEN 'child_wait'
-		        WHEN event.payload_json::jsonb ->> 'name'='interrupt_agent' THEN 'child_interrupt'
-		        WHEN event.payload_json::jsonb ->> 'name'='close_agent' THEN 'child_close'
-		        WHEN event.payload_json::jsonb ->> 'name'='resume_agent' THEN 'child_resume'
-		        WHEN event.payload_json::jsonb ->> 'name'='list_agents' THEN 'child_list'
-		        ELSE 'machine_tool' END),
-		      'mcp_server_name', COALESCE(NULLIF(event.projection_json::jsonb ->> 'mcp_server_name',''),event.payload_json::jsonb ->> 'mcp_server_name'),
-		      'state', 'running'
-		    )
-		WHERE event.workspace_id=$1 AND event.session_id=$2 AND event.session_thread_id=$3 AND event.event_id=$4
-		  AND event.type IN ('agent.tool_use','agent.mcp_tool_use')`,
+	if _, err := db.ExecContext(context.Background(), `UPDATE session_events
+		SET model_request_id = COALESCE(NULLIF(model_request_id, ''), 'mreq_' || event_id),
+		    model_tool_call_id = COALESCE(NULLIF(model_tool_call_id, ''), 'call_' || event_id)
+		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND event_id=$4
+		  AND type IN ('agent.tool_use','agent.mcp_tool_use')`,
 		workspaceID, sessionID, threadID, toolUseEventID); err != nil {
-		t.Fatalf("seed allowed Tool declaration projection: %v", err)
+		t.Fatalf("seed allowed Tool identity: %v", err)
 	}
+	var modelRequestID string
+	if err := db.QueryRowContext(context.Background(), `SELECT model_request_id FROM session_events WHERE workspace_id=$1 AND session_id=$2 AND event_id=$3`,
+		workspaceID, sessionID, toolUseEventID).Scan(&modelRequestID); err != nil {
+		t.Fatalf("read allowed Tool request: %v", err)
+	}
+	SeedModelRequestForTest(t, db, workspaceID, sessionID, threadID, modelRequestID)
 	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_pending_tool_uses (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, model_tool_call_id,
-			tool_name, input_json, status, decision, created_at, updated_at
+		`INSERT INTO session_tool_calls (
+			workspace_id, session_id, session_thread_id, tool_use_event_id, model_request_id, model_tool_call_id,
+			tool_name, route_capability, evaluated_permission, decision, status,
+			canonical_execution_input, provider_input, mcp_server_name, created_at, updated_at
 		)
-		SELECT e.workspace_id, e.session_id, e.session_thread_id, e.event_id,
-		       e.model_tool_call_id,
-		       COALESCE(e.projection_json::jsonb ->> 'tool_name', e.payload_json::jsonb ->> 'name'),
-		       COALESCE(e.projection_json::jsonb -> 'canonical_execution_input', e.payload_json::jsonb -> 'input')::text,
-		       'resolving', 'allow', clock_timestamp(), clock_timestamp()
+		SELECT e.workspace_id, e.session_id, e.session_thread_id, e.event_id, e.model_request_id, e.model_tool_call_id,
+		       e.payload_json::jsonb ->> 'name',
+		       CASE
+		         WHEN e.type='agent.mcp_tool_use' THEN 'mcp_execute'
+		         WHEN e.payload_json::jsonb ->> 'name' IN ('web_search','web_fetch') THEN 'web_execute'
+		         WHEN e.payload_json::jsonb ->> 'name'='write_stdin' THEN 'machine_control'
+		         WHEN e.payload_json::jsonb ->> 'name'='spawn_agent' THEN 'child_create'
+		         WHEN e.payload_json::jsonb ->> 'name' IN ('send_message','send_input') THEN 'child_message'
+		         WHEN e.payload_json::jsonb ->> 'name' IN ('wait','wait_agent','wait_threads') THEN 'child_wait'
+		         WHEN e.payload_json::jsonb ->> 'name'='interrupt_agent' THEN 'child_interrupt'
+		         WHEN e.payload_json::jsonb ->> 'name'='close_agent' THEN 'child_close'
+		         WHEN e.payload_json::jsonb ->> 'name'='resume_agent' THEN 'child_resume'
+		         WHEN e.payload_json::jsonb ->> 'name'='list_agents' THEN 'child_list'
+		         ELSE 'machine_tool' END,
+		       'allow', 'allow', 'resolving',
+		       COALESCE(e.payload_json::jsonb -> 'input', '{}'::jsonb)::text, COALESCE(e.payload_json::jsonb -> 'input', '{}'::jsonb)::text,
+		       e.payload_json::jsonb ->> 'mcp_server_name', clock_timestamp(), clock_timestamp()
 		  FROM session_events e
-		 WHERE e.workspace_id=$1 AND e.session_id=$2 AND e.session_thread_id=$3 AND e.event_id=$4`,
+		 WHERE e.workspace_id=$1 AND e.session_id=$2 AND e.session_thread_id=$3 AND e.event_id=$4
+		ON CONFLICT (workspace_id, session_id, session_thread_id, tool_use_event_id)
+		DO UPDATE SET evaluated_permission='allow', decision='allow', status='resolving', updated_at=clock_timestamp()`,
 		workspaceID, sessionID, threadID, toolUseEventID,
 	); err != nil {
 		t.Fatalf("seed allowed Tool route: %v", err)
@@ -432,6 +435,7 @@ func SeedBridgeAPIRuntimeInbox(t testing.TB, db *sql.DB, workspaceID string, ses
 		workspaceID, sessionID, threadID, runtimeInputID, inputKind, eventsJSON, sequenceFrom, sequenceTo, status, bindingID, podUID); err != nil {
 		t.Fatalf("seed runtime inbox: %v", err)
 	}
+	FillInboxContentFromEventsForTest(t, db, workspaceID, sessionID, runtimeInputID)
 }
 
 func NextBridgeAPIEventSequenceForTest(t testing.TB, db *sql.DB, sessionID string, threadID string) int64 {
@@ -492,8 +496,9 @@ func SeedBridgeAPIStreamChange(t *testing.T, db *sql.DB, workspaceID string, ses
 func SetBridgeAPIPendingApprovalStatus(t *testing.T, db *sql.DB, workspaceID string, sessionID string, threadID string, toolUseEventID string, status string) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
-		`UPDATE session_pending_tool_uses
+		`UPDATE session_tool_calls
 		    SET status = $5,
+		        decision = CASE $5 WHEN 'resolving' THEN COALESCE(decision, 'allow') WHEN 'pending' THEN NULL ELSE decision END,
 		        updated_at = '2026-01-01T00:00:01Z'
 		  WHERE workspace_id = $1
 		    AND session_id = $2
@@ -524,10 +529,45 @@ func SeedBridgeAPITaskNotificationInbox(t *testing.T, db *sql.DB, workspaceID st
 func SeedAgentMailCustody(t *testing.T, db *sql.DB, sessionID string, targetThreadID string, deliveryID string, now time.Time) {
 	t.Helper()
 	runtimeInputID := runtimecontrol.CompletionRuntimeInputID(deliveryID)
+	rows, err := db.QueryContext(context.Background(), `SELECT session_thread_id, payload_json FROM session_events
+		WHERE workspace_id='default' AND session_id=$1 AND type='agent.thread_message_sent'`, sessionID)
+	if err != nil {
+		t.Fatalf("read the sent mail of %s: %v", deliveryID, err)
+	}
+	var sourceThreadID string
+	var sent struct {
+		DeliveryID string          `json:"delivery_id"`
+		Message    json.RawMessage `json:"message"`
+	}
+	for rows.Next() && sourceThreadID == "" {
+		var threadID, payload string
+		if err := rows.Scan(&threadID, &payload); err != nil {
+			t.Fatalf("read the sent mail of %s: %v", deliveryID, err)
+		}
+		if err := json.Unmarshal([]byte(payload), &sent); err != nil {
+			t.Fatalf("decode the sent mail of %s: %v", deliveryID, err)
+		}
+		if sent.DeliveryID == deliveryID {
+			sourceThreadID = threadID
+		}
+	}
+	_ = rows.Close()
+	if sourceThreadID == "" {
+		t.Fatalf("the sent mail of %s is missing", deliveryID)
+	}
+	publicMessage, err := runtimecontrol.ValidatedPublicInterAgentMessageJSON(sent.Message)
+	if err != nil {
+		t.Fatalf("normalize the sent mail of %s: %v", deliveryID, err)
+	}
+	contentJSON, err := runtimecontrol.InputContentJSON(publicMessage)
+	if err != nil {
+		t.Fatalf("encode the sent mail of %s: %v", deliveryID, err)
+	}
 	if _, err := db.ExecContext(context.Background(), `INSERT INTO session_runtime_inbox (
-		workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,status,created_at,updated_at
-	) VALUES ('default',$1,$2,$3,'agent_mail','[]','queued',$4,$4)`,
-		sessionID, targetThreadID, runtimeInputID, now,
+		workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,content_json,
+		mail_delivery_id,mail_source_thread_id,mail_cause,status,created_at,updated_at
+	) VALUES ('default',$1,$2,$3,'agent_mail','[]',$5,$6,$7,$8,'queued',$4,$4)`,
+		sessionID, targetThreadID, runtimeInputID, now, contentJSON, deliveryID, sourceThreadID, runtimecontrol.AgentMailCauseChildCompletion,
 	); err != nil {
 		t.Fatalf("seed agent-mail Inbox custody: %v", err)
 	}

@@ -48,9 +48,8 @@ func TestPostgreSQLRuntimePodLossSweepPreservesActiveToolOwnerAndIsIdempotent(t 
 
 	var requestEnds, toolResults, sessionErrors, bindingRows int
 	var sessionStatus string
-	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_events
-		WHERE workspace_id='default' AND session_id=$1 AND type='span.model_request_end'
-		  AND payload_json::jsonb ->> 'error_kind'='runtime_pod_lost'`, fixture.sessionID).Scan(&requestEnds); err != nil {
+	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_model_requests
+		WHERE workspace_id='default' AND session_id=$1 AND state='failed' AND error_kind='runtime_pod_lost'`, fixture.sessionID).Scan(&requestEnds); err != nil {
 		t.Fatalf("count repaired request end: %v", err)
 	}
 	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_events
@@ -69,8 +68,8 @@ func TestPostgreSQLRuntimePodLossSweepPreservesActiveToolOwnerAndIsIdempotent(t 
 	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, fixture.sessionID).Scan(&bindingRows); err != nil {
 		t.Fatalf("count repaired binding: %v", err)
 	}
-	if requestEnds != 1 || toolResults != 0 || sessionErrors != 0 || sessionStatus != "idle" || bindingRows != 0 {
-		t.Fatalf("recovery facts end=%d result=%d errors=%d status=%s bindings=%d; want 1/0/0/idle/0", requestEnds, toolResults, sessionErrors, sessionStatus, bindingRows)
+	if requestEnds != 1 || toolResults != 0 || sessionErrors != 0 || sessionStatus != "rescheduling" || bindingRows != 0 {
+		t.Fatalf("recovery facts end=%d result=%d errors=%d status=%s bindings=%d; want 1/0/0/rescheduling/0", requestEnds, toolResults, sessionErrors, sessionStatus, bindingRows)
 	}
 	for _, event := range []string{"runtime_pod_loss_detected", "runtime_pod_loss_repaired", "runtime_pod_loss_repair_run_completed"} {
 		if !strings.Contains(logs.String(), `"event":"`+event+`"`) {
@@ -129,9 +128,8 @@ func TestPostgreSQLRuntimePodLossPreservesRequestForExactInterruptOwner(t *testi
 	}
 	var requestEnds, bindingRows int
 	var interruptStatus string
-	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_events
-		WHERE workspace_id='default' AND session_id=$1 AND type='span.model_request_end'
-		  AND payload_json::jsonb ->> 'error_kind'='runtime_pod_lost'`, fixture.sessionID).Scan(&requestEnds); err != nil {
+	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_model_requests
+		WHERE workspace_id='default' AND session_id=$1 AND state='failed' AND error_kind='runtime_pod_lost'`, fixture.sessionID).Scan(&requestEnds); err != nil {
 		t.Fatalf("count interrupt-fenced request end: %v", err)
 	}
 	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_runtime_bindings
@@ -692,9 +690,8 @@ func TestPostgreSQLRuntimePodLossSweepRacingInputWritesOneCloseout(t *testing.T)
 		t.Fatalf("racing input plan = %#v; want replacement target", input.plan)
 	}
 	var requestEnds, toolResults int
-	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_events
-		WHERE workspace_id='default' AND session_id=$1 AND type='span.model_request_end'
-		  AND payload_json::jsonb ->> 'error_kind'='runtime_pod_lost'`, fixture.sessionID).Scan(&requestEnds); err != nil {
+	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_model_requests
+		WHERE workspace_id='default' AND session_id=$1 AND state='failed' AND error_kind='runtime_pod_lost'`, fixture.sessionID).Scan(&requestEnds); err != nil {
 		t.Fatalf("count racing request ends: %v", err)
 	}
 	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_events

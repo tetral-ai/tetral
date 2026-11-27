@@ -2,7 +2,6 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -119,13 +118,9 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsInterAgentMessageExactlyOnc
 	if err != nil {
 		t.Fatalf("LoadContext inter-agent message: %v", err)
 	}
-	var loaded bridgeLoadContextPayload
-	if err := json.Unmarshal([]byte(loadResponse.GetContextJson()), &loaded); err != nil {
-		t.Fatalf("decode inter-agent context: %v", err)
-	}
-	if len(loaded.Messages) != 1 || loaded.Messages[0].ContextKind != "user" || len(loaded.Messages[0].Parts) != 1 ||
-		sessionfixture.JSONPathString(t, string(loaded.Messages[0].Parts[0]), "type") != "text" {
-		t.Fatalf("loaded inter-agent context = %s; want one user text entry", loadResponse.GetContextJson())
+	if len(loadResponse.GetEntries()) != 1 || loadResponse.GetEntries()[0].GetKind() != "user" || len(loadResponse.GetEntries()[0].GetPartsJson()) != 1 ||
+		sessionfixture.JSONPathString(t, string(loadResponse.GetEntries()[0].GetPartsJson()[0]), "type") != "text" {
+		t.Fatalf("loaded inter-agent context = %v; want one user text entry", loadResponse.GetEntries())
 	}
 	var receivedEventID string
 	var receivedVisibility string
@@ -137,8 +132,7 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsInterAgentMessageExactlyOnc
 		  WHERE workspace_id = 'default'
 		    AND session_id = 'sesn_bridge_inter_agent'
 		    AND session_thread_id = 'thr_bridge_inter_agent_child'
-		    AND type = 'agent.thread_message_received'
-		    AND agent_mail_delivery_id = $1`, deliveryID).Scan(&receivedEventID, &receivedVisibility, &receivedSessionVisible, &receivedPayloadJSON); err != nil {
+		    AND type = 'agent.thread_message_received'`).Scan(&receivedEventID, &receivedVisibility, &receivedSessionVisible, &receivedPayloadJSON); err != nil {
 		t.Fatalf("read received event: %v", err)
 	}
 	if receivedVisibility != "public" || !receivedSessionVisible ||
@@ -157,8 +151,7 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsInterAgentMessageExactlyOnc
 		  WHERE workspace_id = 'default'
 		    AND session_id = 'sesn_bridge_inter_agent'
 		    AND session_thread_id = 'thr_bridge_inter_agent_parent'
-		    AND type = 'agent.thread_message_sent'
-		    AND agent_mail_delivery_id = $1`, deliveryID).Scan(&sentPayloadJSON); err != nil {
+		    AND type = 'agent.thread_message_sent'`).Scan(&sentPayloadJSON); err != nil {
 		t.Fatalf("read sent event: %v", err)
 	}
 	if sessionfixture.JSONPathString(t, sentPayloadJSON, "target_thread_id") != childThreadID ||
@@ -174,8 +167,8 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsInterAgentMessageExactlyOnc
 		    AND session_id = 'sesn_bridge_inter_agent'
 		    AND session_thread_id = 'thr_bridge_inter_agent_child'
 		    AND kind = 'user'
-		    AND source_event_id = $1`,
-		receivedEventID,
+		    AND input_key = $1`,
+		runtimeInputID,
 	).Scan(&messageCount); err != nil {
 		t.Fatalf("read received projection count: %v", err)
 	}

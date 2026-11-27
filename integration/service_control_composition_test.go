@@ -2,7 +2,6 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
@@ -108,10 +108,6 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 			seedBridgeAPIRequestStart(t, f.bridge, sibling, "rwrite_sibling_start", "mreq_sibling", runtimecontrol.RequestKindAgentProviderRequest, 0)
 			acceptedID := separatedDeclareTool(t, f, sibling, "mreq_sibling", "call_accepted", "allow")
 			approvalID := separatedDeclareTool(t, f, sibling, "mreq_sibling", "call_approval", "ask")
-			repair, err := f.bridge.CommitInternalToolRepair(f.ctx, &bridgev1.CommitInternalToolRepairRequest{Scope: sibling, ModelRequestId: "mreq_sibling", ModelToolCallId: "call_internal_repair", ToolName: "unknown_tool", RepairKey: "internal_invalid_tool_07e8b9e605f4fd441939c9b6f8b56aa020566c68d2f7491d81d1af184b7037cf", CanonicalInputJson: `{"q":"x"}`, Error: &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"invalid tool","retryable":false}`}})
-			if err != nil || repair.GetCommitted() == nil {
-				t.Fatalf("sibling internal repair=%v/%v", repair, err)
-			}
 			confirmationStarted, allowConfirmation := make(chan struct{}), make(chan struct{})
 			var confirmationOnce sync.Once
 			releaseConfirmation := func() { confirmationOnce.Do(func() { close(allowConfirmation) }) }
@@ -221,15 +217,14 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 			if f.count(t, `SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, f.sessionID) != 0 {
 				t.Fatal("settlement-first path created an unrequested replacement")
 			}
-			if f.count(t, `SELECT count(*) FROM session_pending_tool_uses WHERE session_id=$1 AND tool_use_event_id=$2 AND status='pending' AND decision IS NULL`, f.sessionID, approvalID) != 1 {
+			if f.count(t, `SELECT count(*) FROM session_tool_calls WHERE session_id=$1 AND tool_use_event_id=$2 AND status='pending' AND decision IS NULL`, f.sessionID, approvalID) != 1 {
 				t.Fatal("loss changed sibling pending approval")
 			}
 			replacement := declareReplacementScope(t, f.bridge.Client, f.runner.Client, scope)
 			if f.count(t, `SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, f.sessionID) != 1 || f.count(t, `SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1 AND binding_id=$2 AND binding_generation=$3 AND agent_runtime_pod_uid=$4`, f.sessionID, replacement.Binding.BindingId, replacement.Binding.BindingGeneration, replacement.Binding.TargetPodUid) != 1 {
 				t.Fatal("current binding does not match actual replacement receipt identity")
 			}
-			cold := f.cold(t, replacement)
-			if bytes, _ := json.Marshal(cold); !strings.Contains(string(bytes), toolID) || !strings.Contains(string(bytes), "runtime_pod_lost") {
+			if bytes, _ := protojson.Marshal(f.cold(t, replacement)); !strings.Contains(string(bytes), toolID) || !strings.Contains(string(bytes), "runtime_pod_lost") {
 				t.Fatal("replacement cold context lost original pair or loss boundary")
 			}
 			late, lateErr := f.bridge.SettleToolResult(f.ctx, sessionfixture.BridgeToolSettlementRequestForTest(scope, sessionfixture.BridgeCompletedToolSettlementForTest(toolID, "late-forbidden")))
@@ -238,12 +233,11 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 			}
 			childColdScope := proto.Clone(replacement).(*bridgev1.RuntimeScope)
 			childColdScope.SessionThreadId = sibling.SessionThreadId
-			siblingCold := f.cold(t, childColdScope)
-			siblingRaw, _ := json.Marshal(siblingCold)
-			if !strings.Contains(string(siblingRaw), acceptedID) || !strings.Contains(string(siblingRaw), approvalID) || !strings.Contains(string(siblingRaw), repair.GetCommitted().GetRepairEventId()) {
+			siblingRaw, _ := protojson.Marshal(f.cold(t, childColdScope))
+			if !strings.Contains(string(siblingRaw), acceptedID) || !strings.Contains(string(siblingRaw), approvalID) {
 				t.Fatalf("sibling cold identities not retained=%s", siblingRaw)
 			}
-			t.Logf("winner=settlement thread=%s selected_backend=%d waiters=%v persisted_result=%s sequence=%d request_end_sequence=%d; sibling execution/approval/repair retained; actual Runner replacement cold load", thread, firstPIDs[0], pids, resultID, resultSequence, endSequence)
+			t.Logf("winner=settlement thread=%s selected_backend=%d waiters=%v persisted_result=%s sequence=%d request_end_sequence=%d; sibling execution/approval retained; actual Runner replacement cold load", thread, firstPIDs[0], pids, resultID, resultSequence, endSequence)
 		})
 	}
 }
@@ -456,7 +450,7 @@ func separatedRouteFacts(t *testing.T, f *separatedOwners, scope *bridgev1.Runti
 	t.Helper()
 	var route, decision string
 	var executions, results, ends, bindings int
-	if err := f.admin.QueryRowContext(f.ctx, `SELECT p.status,COALESCE(p.decision,''),(SELECT count(*) FROM session_runtime_tool_results WHERE session_id=$1 AND tool_use_event_id=$2),(SELECT count(*) FROM session_events WHERE session_id=$1 AND type='agent.tool_result' AND tool_use_event_id=$2),(SELECT count(*) FROM session_events WHERE session_id=$1 AND session_thread_id=$3 AND type='span.model_request_end' AND model_request_id='mreq_race'),(SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1) FROM session_pending_tool_uses p WHERE p.session_id=$1 AND p.tool_use_event_id=$2`, f.sessionID, toolID, scope.SessionThreadId).Scan(&route, &decision, &executions, &results, &ends, &bindings); err != nil {
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT p.status,COALESCE(p.decision,''),(SELECT count(*) FROM session_runtime_tool_results WHERE session_id=$1 AND tool_use_event_id=$2),(SELECT count(*) FROM session_events WHERE session_id=$1 AND type='agent.tool_result' AND tool_use_event_id=$2),(SELECT count(*) FROM session_events WHERE session_id=$1 AND session_thread_id=$3 AND type='span.model_request_end' AND model_request_id='mreq_race'),(SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1) FROM session_tool_calls p WHERE p.session_id=$1 AND p.tool_use_event_id=$2`, f.sessionID, toolID, scope.SessionThreadId).Scan(&route, &decision, &executions, &results, &ends, &bindings); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("phase=%s original_tool=%s route=%s decision=%s accepted_executions=%d paired_results=%d request_ends=%d live_bindings=%d", phase, toolID, route, decision, executions, results, ends, bindings)

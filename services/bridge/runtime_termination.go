@@ -1,10 +1,10 @@
 package agentruntimebridge
 
 import (
-	"encoding/json"
 	"strings"
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -12,22 +12,18 @@ import (
 
 const runtimeTerminationFailureMaxBytes = 64 * 1024
 
-func parseRuntimeTerminationFailure(raw string) (runtimecontrol.RuntimeTerminationFailure, string, error) {
-	if raw == "" || len(raw) > runtimeTerminationFailureMaxBytes {
+func parseRuntimeTerminationFailure(declared *bridgev1.RuntimeFailure) (runtimecontrol.RuntimeTerminationFailure, string, error) {
+	if declared == nil || len(declared.GetType())+len(declared.GetCode())+len(declared.GetMessage())+len(declared.GetReason()) > runtimeTerminationFailureMaxBytes {
 		return runtimecontrol.RuntimeTerminationFailure{}, "", status.Error(codes.InvalidArgument, "runtime termination failure is invalid")
 	}
-	var object map[string]any
-	if err := json.Unmarshal([]byte(raw), &object); err != nil || object == nil {
-		return runtimecontrol.RuntimeTerminationFailure{}, "", status.Error(codes.InvalidArgument, "runtime termination failure must be a JSON object")
+	failure := runtimecontrol.RuntimeTerminationFailure{
+		Type: declared.GetType(), Code: declared.GetCode(), Message: declared.GetMessage(), Reason: declared.GetReason(),
 	}
-	var failure runtimecontrol.RuntimeTerminationFailure
-	if err := json.Unmarshal([]byte(raw), &failure); err != nil {
-		return runtimecontrol.RuntimeTerminationFailure{}, "", status.Error(codes.InvalidArgument, "runtime termination failure is invalid")
-	}
-	if failure.Retryable || failure.RetryStatus.Type != "terminal" || !isWhitelistedRuntimeTerminationFailure(failure) {
+	failure.RetryStatus.Type = runtimecontrol.RetryStatusTerminal
+	if !isWhitelistedRuntimeTerminationFailure(failure) {
 		return runtimecontrol.RuntimeTerminationFailure{}, "", status.Error(codes.InvalidArgument, "runtime failure is not terminal")
 	}
-	canonical, err := runtimecontrol.MarshalJSON(object)
+	canonical, err := runtimecontrol.MarshalJSON(failure)
 	if err != nil {
 		return runtimecontrol.RuntimeTerminationFailure{}, "", status.Error(codes.InvalidArgument, "runtime termination failure is invalid")
 	}

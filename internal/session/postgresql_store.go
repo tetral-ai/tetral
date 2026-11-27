@@ -1245,7 +1245,7 @@ func (t *postgresqlTransaction) appendPublicProcessedSessionEvent(ctx context.Co
 	_, err = sessioneventwrite.InsertInitialTx(ctx, rawTx, sessioneventwrite.InitialEvent{
 		WorkspaceID: string(t.workspaceID), SessionID: sessionID, SessionThreadID: sessionThreadID,
 		EventID: eventID, Sequence: sequence, Type: eventType,
-		PayloadJSON: string(payload), ProjectionJSON: string(payload), Visibility: "public", SessionVisible: sessionVisible,
+		PayloadJSON: string(payload), Visibility: "public", SessionVisible: sessionVisible,
 		CreatedAt: eventTimestamp, ProcessedAt: &eventTimestamp,
 	})
 	return err
@@ -1352,10 +1352,11 @@ func (t *postgresqlTransaction) loadThreadUsage(ctx context.Context, sessionID s
 		        COALESCE(SUM(r.output_total_tokens), 0),
 		        COALESCE(SUM(r.input_cache_read_tokens), 0),
 		        COALESCE(SUM(r.input_cache_write_tokens), 0)
-		   FROM request_usage_details r
+		   FROM session_model_requests r
 		  WHERE r.workspace_id = $1
 		    AND r.session_id = $2
-		    AND r.session_thread_id = $3`,
+		    AND r.session_thread_id = $3
+		    AND r.state <> 'open'`,
 		string(t.workspaceID), sessionID, threadID,
 	).Scan(
 		&requestCount,
@@ -1548,7 +1549,7 @@ func (t *postgresqlTransaction) rejectUnresolvedThreadWait(ctx context.Context, 
 	if err := t.tx.QueryRowScanner(ctx,
 		`SELECT EXISTS (
 			SELECT 1
-			  FROM session_pending_tool_uses
+			  FROM session_tool_calls
 			 WHERE workspace_id = $1
 			   AND session_id = $2
 			   AND session_thread_id = $3

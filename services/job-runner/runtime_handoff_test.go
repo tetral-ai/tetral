@@ -23,6 +23,10 @@ func TestPostgreSQLRuntimeHandoffRecoveryExactSourceAndLease(t *testing.T) {
 	seedBridgeAPIRuntimeBinding(t, admin, "default", "session_handoff", "binding_old", 1, "pod_old")
 	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, "session_handoff", "binding_old", 1)
 	seedBridgeAPIEvent(t, admin, "default", "session_handoff", "thread_handoff", "turn-open", 1, "session.status_running", "{}")
+	if _, err := admin.ExecContext(ctx, `UPDATE session_threads SET status='running', run_id='run_handoff'
+		WHERE workspace_id='default' AND session_id='session_handoff' AND id='thread_handoff'`); err != nil {
+		t.Fatal(err)
+	}
 	identity := runtimecontrol.ProcessIdentity{Namespace: "tetral-agent-runtime", PodUID: "pod_old", ID: "process_pod_old"}
 	var receipt string
 	if err := admin.QueryRowContext(ctx, `SELECT registration_receipt FROM runtime_processes WHERE runtime_process_id=$1`, identity.ID).Scan(&receipt); err != nil {

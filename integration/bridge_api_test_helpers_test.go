@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protojson"
+
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -29,106 +31,6 @@ func repoRootFromBridgeTest(t *testing.T) string {
 		t.Fatalf("getwd: %v", err)
 	}
 	return filepath.Clean(filepath.Join(wd, ".."))
-}
-
-func bridgeAgentMailCommitRequestForTest(
-	t *testing.T,
-	db *sql.DB,
-	scope *bridgev1.RuntimeScope,
-	runtimeInputID string,
-	deliveryID string,
-	sourceThreadID string,
-	sourceToolUseEventID string,
-	messageJSON string,
-) *bridgev1.CommitInputsRequest {
-	t.Helper()
-	eventID := runtimecontrol.StableRuntimeID(
-		"agent_mail_received_event",
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		deliveryID,
-	)
-	var existing int
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM session_events
-		  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND event_id=$4`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), eventID,
-	).Scan(&existing); err != nil {
-		t.Fatalf("find admitted agent mail event: %v", err)
-	}
-	var sequence int64
-	if existing == 0 {
-		publicMessage, err := runtimecontrol.ValidatedPublicInterAgentMessageJSON(json.RawMessage(messageJSON))
-		if err != nil {
-			t.Fatalf("normalize admitted agent mail message: %v", err)
-		}
-		var sourceTaskName sql.NullString
-		if err := db.QueryRowContext(context.Background(),
-			`SELECT CASE WHEN role='main' THEN NULL ELSE task_name END
-			   FROM session_threads WHERE workspace_id=$1 AND session_id=$2 AND id=$3`,
-			scope.GetWorkspaceId(), scope.GetSessionId(), sourceThreadID,
-		).Scan(&sourceTaskName); err != nil {
-			t.Fatalf("read agent mail source task name: %v", err)
-		}
-		if err := db.QueryRowContext(context.Background(),
-			`SELECT COALESCE(MAX(sequence), 0) + 1 FROM session_events
-			  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3`,
-			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-		).Scan(&sequence); err != nil {
-			t.Fatalf("allocate agent mail event sequence: %v", err)
-		}
-		payload, err := json.Marshal(map[string]any{
-			"type":                     "agent.thread_message_received",
-			"delivery_id":              deliveryID,
-			"source_thread_id":         sourceThreadID,
-			"source_task_name":         runtimecontrol.NullableJSONString(sourceTaskName),
-			"source_tool_use_event_id": sourceToolUseEventID,
-			"message":                  publicMessage,
-		})
-		if err != nil {
-			t.Fatalf("marshal admitted agent mail event: %v", err)
-		}
-		seedBridgeAPIEvent(t, db, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), eventID, sequence, "agent.thread_message_received", string(payload))
-		sessionfixture.SeedBridgeAPIStreamChange(t, db, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), eventID, 1, "public", true)
-	} else if err := db.QueryRowContext(context.Background(),
-		`SELECT sequence FROM session_events
-		  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND event_id=$4`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), eventID,
-	).Scan(&sequence); err != nil {
-		t.Fatalf("read admitted agent mail event sequence: %v", err)
-	}
-	var inboxExists bool
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT EXISTS (SELECT 1 FROM session_runtime_inbox WHERE workspace_id=$1 AND runtime_input_id=$2)`,
-		scope.GetWorkspaceId(), runtimeInputID,
-	).Scan(&inboxExists); err != nil {
-		t.Fatalf("find admitted agent mail inbox: %v", err)
-	}
-	if !inboxExists {
-		sessionfixture.SeedBridgeAPIRuntimeInbox(t, db, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputID, "agent_mail", fmt.Sprintf("[%q]", eventID), "accepted", scope.GetBinding().GetBindingId(), scope.GetBinding().GetTargetPodUid(), sequence, sequence)
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`UPDATE session_runtime_inbox
-		    SET status='accepted',
-		        event_ids_json=$3,
-		        sequence_from=$4,
-		        sequence_to=$4,
-		        binding_id=$5,
-		        binding_generation=$6,
-		        target_pod_uid=$7,
-		        updated_at=now()
-		  WHERE workspace_id=$1
-		    AND runtime_input_id=$2
-		    AND status IN ('queued', 'delivering', 'accepted')`,
-		scope.GetWorkspaceId(), runtimeInputID, fmt.Sprintf("[%q]", eventID), sequence,
-		scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetPodUid(),
-	); err != nil {
-		t.Fatalf("align admitted agent mail inbox: %v", err)
-	}
-	return &bridgev1.CommitInputsRequest{
-		Scope: scope, RuntimeInputId: runtimeInputID,
-	}
 }
 
 // Seed an attachment and bytes as fixture input; the assertions exercise real
@@ -260,11 +162,11 @@ func bridgeAPIFinishIdleRequest(
 ) *bridgev1.FinishIdleRequest {
 	t.Helper()
 	seedBridgeAPIOpenDurableTurn(t, db, scope, durableTurnID)
-	return &bridgev1.FinishIdleRequest{
-		Scope:          scope,
-		DurableTurnId:  durableTurnID,
-		StopReasonJson: stopReasonJSON,
+	var stopReason bridgev1.IdleStopReason
+	if err := protojson.Unmarshal([]byte(stopReasonJSON), &stopReason); err != nil {
+		t.Fatalf("decode idle stop reason %s: %v", stopReasonJSON, err)
 	}
+	return &bridgev1.FinishIdleRequest{Scope: scope, RunId: durableTurnID, StopReason: &stopReason}
 }
 
 func seedBridgeAPIRequestStart(
@@ -366,8 +268,8 @@ func bridgeAPIChildFinishIdleFailureRequest(suffix string) *bridgev1.FinishIdleR
 	durableTurnID := "evt_bridge_child_finish_idle_running_" + suffix
 	return &bridgev1.FinishIdleRequest{
 		Scope:              scope,
-		DurableTurnId:      durableTurnID,
-		StopReasonJson:     `{"type":"end_turn"}`,
+		RunId:              durableTurnID,
+		StopReason:         &bridgev1.IdleStopReason{Type: "end_turn"},
 		CompletionMailText: bridgeString(completionMailEnvelope("main", "task_"+"thr_bridge_child_finish_idle_"+suffix, "completed")),
 	}
 }
@@ -398,6 +300,7 @@ func seedBridgeAPIRuntimeInput(t *testing.T, db *sql.DB, workspaceID string, ses
 		workspaceID, sessionID, threadID, runtimeInputID, `["`+eventID+`"]`, bindingID, podUID); err != nil {
 		t.Fatalf("seed runtime inbox: %v", err)
 	}
+	sessionfixture.FillInboxContentFromEventsForTest(t, db, workspaceID, sessionID, runtimeInputID)
 }
 
 func seedRuntimeInboxBirthForJob(t *testing.T, db *sql.DB, job jobrunner.RuntimeJob) {
@@ -419,22 +322,20 @@ func seedRuntimeInboxBirthForJob(t *testing.T, db *sql.DB, job jobrunner.Runtime
 	); err != nil {
 		t.Fatalf("seed Runtime Inbox birth: %v", err)
 	}
+	sessionfixture.FillInboxContentFromEventsForTest(t, db, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
 }
 
 func seedBridgeAPIEvent(t testing.TB, db *sql.DB, workspaceID string, sessionID string, threadID string, eventID string, sequence int64, eventType string, payloadJSON string) {
 	t.Helper()
 	relation := sessionfixture.ToolEventRelationForTest(t, db, workspaceID, eventID, eventType, payloadJSON)
-	mail := sessionfixture.AgentMailRelationForTest(t, eventType, threadID, payloadJSON)
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_events (
 			workspace_id, session_id, session_thread_id, event_id, sequence, type,
 			payload_json, model_request_id, model_tool_call_id, tool_use_event_id,
-			agent_mail_delivery_id, agent_mail_source_thread_id, agent_mail_target_thread_id, agent_mail_source_tool_use_event_id,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 		workspaceID, sessionID, threadID, eventID, sequence, eventType, payloadJSON,
-		relation.ModelRequestID, relation.ModelToolCallID, relation.ToolUseEventID,
-		mail.DeliveryID, mail.SourceThreadID, mail.TargetThreadID, mail.SourceToolUseEventID); err != nil {
+		relation.ModelRequestID, relation.ModelToolCallID, relation.ToolUseEventID); err != nil {
 		t.Fatalf("seed bridge api event: %v", err)
 	}
 }
@@ -507,20 +408,20 @@ func seedBridgeAPINotifiableBackgroundTask(t *testing.T, db *sql.DB, workspaceID
 		"mreq_"+sourceToolUseEventID, sourceToolUseEventID, "call_"+sourceToolUseEventID, "exec_command")
 	if _, err := db.ExecContext(context.Background(), `INSERT INTO session_events (
 		workspace_id, session_id, session_thread_id, event_id, sequence, type, payload_json,
-		visibility, session_visible, model_request_id, tool_use_event_id, projection_json, created_at, updated_at
+		visibility, session_visible, model_request_id, tool_use_event_id, created_at, updated_at
 	) SELECT $1, $2, $3, 'evt_result_' || $4,
 		COALESCE((SELECT MAX(sequence) + 1 FROM session_events WHERE workspace_id=$1 AND session_id=$2), 1),
 		'agent.tool_result', jsonb_build_object('type','agent.tool_result','tool_use_id',$4,'content',jsonb_build_array(jsonb_build_object('type','text','text','Background command accepted.'))),
 		'internal', false, 'mreq_' || $4, $4,
-		jsonb_build_object(
-			'model_tool_call_id','call_' || $4,'tool_name','exec_command',
-			'provider_input','{}'::jsonb,'canonical_execution_input','{}'::jsonb,'state','completed',
-			'output',jsonb_build_object('text','Background command accepted.','truncated',false)
-		),
 		'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 	WHERE NOT EXISTS (SELECT 1 FROM session_events WHERE workspace_id=$1 AND session_id=$2 AND event_id='evt_result_' || $4)`,
 		workspaceID, sessionID, threadID, sourceToolUseEventID); err != nil {
 		t.Fatalf("seed background task source Tool Result: %v", err)
+	}
+	if _, err := db.ExecContext(context.Background(), `UPDATE session_tool_calls SET status='resolved', result_event_id='evt_result_' || $4
+		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4`,
+		workspaceID, sessionID, threadID, sourceToolUseEventID); err != nil {
+		t.Fatalf("resolve background task source call: %v", err)
 	}
 	sessionfixture.AppendAssistantMessagePartsForTest(t, db, workspaceID, sessionID, threadID, "mreq_"+sourceToolUseEventID,
 		`{"type":"tool_result","modelToolCallId":"call_`+sourceToolUseEventID+`","result":{"type":"completed","output":{"text":"Background command accepted."}}}`)
@@ -531,29 +432,23 @@ func seedBridgeAPIPendingApproval(t *testing.T, db *sql.DB, workspaceID string, 
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_events (
 			workspace_id, session_id, session_thread_id, event_id, sequence, type, payload_json,
-			visibility, session_visible, model_request_id, model_tool_call_id, projection_json, created_at, updated_at
+			visibility, session_visible, model_request_id, model_tool_call_id, created_at, updated_at
 		) VALUES ($1, $2, $3, $4, $5, 'agent.tool_use', $6, 'public', true, 'mrq_pending_approval',
-			'toolu_cleanup_wait', '{"model_tool_call_id":"toolu_cleanup_wait"}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		workspaceID,
-		sessionID,
-		threadID,
-		toolUseEventID,
-		sequence,
+			'toolu_cleanup_wait', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		workspaceID, sessionID, threadID, toolUseEventID, sequence,
 		`{"type":"agent.tool_use","name":"dangerous_tool","input":{},"evaluated_permission":"ask"}`,
 	); err != nil {
 		t.Fatalf("seed pending approval tool event: %v", err)
 	}
 	sessionfixture.SeedBridgeAPIStreamChange(t, db, workspaceID, sessionID, threadID, toolUseEventID, 1, "public", true)
+	sessionfixture.SeedModelRequestForTest(t, db, workspaceID, sessionID, threadID, "mrq_pending_approval")
 	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_pending_tool_uses (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, model_tool_call_id,
-			tool_name, input_json, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, 'toolu_cleanup_wait', 'dangerous_tool', '{}', 'pending',
+		`INSERT INTO session_tool_calls (
+			workspace_id, session_id, session_thread_id, tool_use_event_id, model_request_id, model_tool_call_id,
+			tool_name, route_capability, evaluated_permission, status, canonical_execution_input, provider_input, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, 'mrq_pending_approval', 'toolu_cleanup_wait', 'dangerous_tool', 'machine_tool', 'ask', 'pending', '{}', '{}',
 			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		workspaceID,
-		sessionID,
-		threadID,
-		toolUseEventID,
+		workspaceID, sessionID, threadID, toolUseEventID,
 	); err != nil {
 		t.Fatalf("seed pending approval row: %v", err)
 	}
@@ -564,8 +459,8 @@ func seedBridgeAPIUserMessageEvent(t *testing.T, db *sql.DB, workspaceID string,
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_events (
 			workspace_id, session_id, session_thread_id, event_id, sequence, type, payload_json,
-			visibility, session_visible, projection_json, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, 'user.message', $6, 'public', true, $6, '2026-01-01T00:31:00Z', '2026-01-01T00:31:00Z')`,
+			visibility, session_visible, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, 'user.message', $6, 'public', true, '2026-01-01T00:31:00Z', '2026-01-01T00:31:00Z')`,
 		workspaceID,
 		sessionID,
 		threadID,
@@ -591,8 +486,8 @@ func seedBridgeAPIToolConfirmationEvent(t *testing.T, db *sql.DB, workspaceID st
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_events (
 			workspace_id, session_id, session_thread_id, event_id, sequence, type, payload_json,
-			visibility, session_visible, projection_json, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, 'user.tool_confirmation', $6, 'public', true, $6, '2026-01-01T00:31:05Z', '2026-01-01T00:31:05Z')`,
+			visibility, session_visible, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, 'user.tool_confirmation', $6, 'public', true, '2026-01-01T00:31:05Z', '2026-01-01T00:31:05Z')`,
 		workspaceID,
 		sessionID,
 		threadID,
@@ -623,14 +518,18 @@ func bridgeString(value string) *string { return &value }
 
 func seedBridgeAPIProjectedUserMessage(t *testing.T, db *sql.DB, sessionID, threadID, messageID, sourceEventID string, sequence int64) {
 	t.Helper()
-	dataJSON := `{"parts":[]}`
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_messages (
-			workspace_id, session_id, session_thread_id, message_id, sequence, kind,
-			data_json, source_event_id, created_at, updated_at
-		) VALUES ('default', $1, $2, $3, $4, 'user', $5, $6, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		sessionID, threadID, messageID, sequence, dataJSON, sourceEventID); err != nil {
+			workspace_id, session_id, session_thread_id, message_id, sequence, kind, source, input_key, next_part_index, created_at, updated_at
+		) VALUES ('default', $1, $2, $3, $4, 'user', 'user', $5, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		sessionID, threadID, messageID, sequence, "input_"+sourceEventID); err != nil {
 		t.Fatalf("seed projected user message %s: %v", sourceEventID, err)
+	}
+	if _, err := db.ExecContext(context.Background(),
+		`INSERT INTO session_message_parts (workspace_id, session_id, session_thread_id, message_id, part_index, part_kind, data_json)
+		 VALUES ('default', $1, $2, $3, 0, 'text', '{"type":"text","text":"seeded"}')`,
+		sessionID, threadID, messageID); err != nil {
+		t.Fatalf("seed projected user message part %s: %v", sourceEventID, err)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -151,46 +150,6 @@ func TestPostgreSQLThreadInterruptBarrierRejectsSuccessorStartAndChildLifecycle(
 	}
 }
 
-func TestPostgreSQLThreadInterruptBarrierRejectsInternalToolRepair(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		sessionID = "sesn_interrupt_barrier_internal_repair"
-		threadID  = "thr_interrupt_barrier_internal_repair"
-		bindingID = "bind_interrupt_barrier_internal_repair"
-		podUID    = "pod_interrupt_barrier_internal_repair"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_interrupt_barrier_internal_repair", 1, "user.interrupt", `{}`)
-	seedRuntimeInboxBirthForJob(t, admin, jobrunner.RuntimeJob{
-		WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
-		RuntimeInputID: "rin_interrupt_barrier_internal_repair", InputKind: "interrupt_control",
-		EventIDs: []string{"evt_interrupt_barrier_internal_repair"}, SequenceFrom: 1, SequenceTo: 1,
-	})
-	seedActiveInterruptQueueCustody(t, runtime, sessionID, threadID, "rin_interrupt_barrier_internal_repair", "evt_interrupt_barrier_internal_repair", 1)
-	request := &bridgev1.CommitInternalToolRepairRequest{
-		Scope:          sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID),
-		ModelRequestId: "mreq_interrupt_barrier_internal_repair", ModelToolCallId: "call_interrupt_barrier_internal_repair",
-		ToolName: "unknown_tool", CanonicalInputJson: `{}`,
-		RepairKey: "internal_invalid_tool_3739ecf5202cc30f8a0b05a24f670596b528dd917bea6796f30e0b1323ea1789",
-		Error:     &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"invalid tool","retryable":false}`},
-	}
-	response, err := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime)).CommitInternalToolRepair(context.Background(), request)
-	if err != nil || response.GetStale() == nil {
-		t.Fatalf("internal Tool repair behind interrupt barrier = %#v/%v; want typed stale", response, err)
-	}
-	var events, messages, operations int
-	if err := admin.QueryRowContext(context.Background(), `SELECT
-		(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='agent.tool_result'),
-		(SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1),
-		(SELECT count(*) FROM session_bridge_operations WHERE workspace_id='default' AND session_id=$1 AND operation='commit_internal_tool_repair')`, sessionID).Scan(&events, &messages, &operations); err != nil {
-		t.Fatalf("read blocked internal repair residue: %v", err)
-	}
-	if events != 0 || messages != 0 || operations != 0 {
-		t.Fatalf("blocked internal repair residue = events:%d messages:%d operations:%d; want zero", events, messages, operations)
-	}
-}
-
 func TestPostgreSQLColdLoadRemainsAvailableWhileInterruptBarrierIsActive(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
@@ -215,9 +174,8 @@ func TestPostgreSQLColdLoadRemainsAvailableWhileInterruptBarrierIsActive(t *test
 	response, err := store.LoadContext(context.Background(), &bridgev1.LoadContextRequest{
 		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID),
 	})
-	if err != nil || response.GetRuntimeBindingToken() == "" ||
-		!strings.Contains(response.GetContextJson(), `"messageSequence":1`) ||
-		!strings.Contains(response.GetContextJson(), `"type":"user.interrupt"`) {
+	if err != nil || response.GetRuntimeBindingToken() == "" || len(response.GetEntries()) != 1 || response.GetEntries()[0].GetSequence() != 1 ||
+		len(response.GetInputs()) != 1 || response.GetInputs()[0].GetRuntimeInputId() != "rin_interrupt_barrier_cold_control" {
 		t.Fatalf("cold LoadContext during active interrupt barrier = %#v/%v; want durable message and interrupt custody", response, err)
 	}
 }

@@ -97,7 +97,7 @@ func seedTransportMCP(t *testing.T, runtimeDB, admin *sql.DB) (*bridge.PostgreSQ
 		t.Fatalf("MCP declaration %v/%v", response, err)
 	}
 	eventID := response.GetCommitted().EventId
-	end, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{Scope: scope, RuntimeWriteId: "end_transport_mcp", ModelRequestId: "request_transport_mcp", FinishReason: "tool-calls", UsageJson: `{}`, ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "completed", AssistantMessageSequence: response.GetCommitted().AssignedMessageSequence, ToolUseEventIds: []string{eventID}}})
+	end, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{Scope: scope, RuntimeWriteId: "end_transport_mcp", ModelRequestId: "request_transport_mcp", FinishReason: "tool-calls"})
 	if err != nil || end.GetCommitted() == nil {
 		t.Fatalf("MCP request seal %v/%v", end, err)
 	}

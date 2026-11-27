@@ -46,9 +46,9 @@ func TestPostgreSQLBridgeCompactionRoleCommitsCheckpointAndConsumesPrefix(t *tes
 			seedBridgeAPIRequestStart(t, store, scope, "rw_start", "mreq_compaction_role", runtimecontrol.RequestKindCompactionSummary, 0)
 			boundary := int64(0)
 			request := &bridgev1.WriteRequestEndRequest{
-				Scope: scope, RuntimeWriteId: "rw_end", ModelRequestId: "mreq_compaction_role", FinishReason: "end_turn", UsageJson: `{}`,
-				ProviderContextRetention: &bridgev1.ProviderContextRetention{Disposition: "compacted"},
-				CompactionContext:        sessionfixture.BridgeTextContextDeltaForTest("retained summary"), CompactedThroughMessageSequence: &boundary,
+				Scope: scope, RuntimeWriteId: "rw_end", ModelRequestId: "mreq_compaction_role", FinishReason: "end_turn",
+
+				CompactionContext: sessionfixture.BridgeTextContextDeltaForTest("retained summary"), CompactedThroughMessageSequence: &boundary,
 				CompactionEventPayloadJson: `{"type":"agent.thread_context_compacted"}`, PrefixConsumption: prefix,
 			}
 			workload.RequirePrivilege(t, "session_thread_context_prefixes", "UPDATE", func() error {

@@ -3,7 +3,6 @@ package runtimecontrol
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -37,54 +36,40 @@ func LoadDurableToolExecutionTx(
 	eventType string,
 	lock bool,
 ) (DurableToolExecution, error) {
-	query := `SELECT projection_json, model_request_id
-		  FROM session_events
-		 WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		   AND event_id = $4 AND type = $5`
+	query := `SELECT COALESCE(model_request_id, ''), model_tool_call_id, tool_name, COALESCE(mcp_server_name, ''),
+		       COALESCE(provider_input, ''), canonical_execution_input, route_capability, evaluated_permission
+		  FROM session_tool_calls
+		 WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4`
 	if lock {
 		query += ` FOR UPDATE`
 	}
-	var projectionJSON string
-	var modelRequestID sql.NullString
+	var tool DurableToolExecution
+	var canonicalInput string
 	if err := tx.QueryRow(ctx, query,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID, eventType,
-	).Scan(&projectionJSON, &modelRequestID); dbconnect.IsNoRows(err) {
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID,
+	).Scan(&tool.ModelRequestID, &tool.ModelToolCallID, &tool.ToolName, &tool.MCPServerName,
+		&tool.ProviderInputJSON, &canonicalInput, &tool.RouteCapability, &tool.EvaluatedPermission); dbconnect.IsNoRows(err) {
 		return DurableToolExecution{}, status.Error(codes.FailedPrecondition, "durable tool use is missing")
 	} else if err != nil {
 		return DurableToolExecution{}, err
 	}
-	var projection struct {
-		ModelToolCallID         string          `json:"model_tool_call_id"`
-		ToolName                string          `json:"tool_name"`
-		ProviderInput           json.RawMessage `json:"provider_input"`
-		CanonicalExecutionInput json.RawMessage `json:"canonical_execution_input"`
-		RouteCapability         string          `json:"route_capability"`
-		EvaluatedPermission     string          `json:"evaluated_permission"`
-		EventType               string          `json:"event_type"`
-		MCPServerName           string          `json:"mcp_server_name"`
+	if ToolUseEventType(tool.MCPServerName) != eventType {
+		return DurableToolExecution{}, status.Error(codes.FailedPrecondition, "durable tool use is missing")
 	}
-	if err := json.Unmarshal([]byte(projectionJSON), &projection); err != nil {
-		return DurableToolExecution{}, status.Error(codes.FailedPrecondition, "durable tool use projection is invalid")
-	}
-	inputJSON, inputHash, err := CanonicalRunToolInput(string(projection.CanonicalExecutionInput))
-	if err != nil || !modelRequestID.Valid || modelRequestID.String == "" || projection.ModelToolCallID == "" ||
-		projection.ToolName == "" || len(projection.ProviderInput) == 0 ||
-		!RuntimeToolRouteCapabilityAllowed(projection.RouteCapability) ||
-		projection.EventType != eventType ||
-		(projection.EvaluatedPermission != "allow" && projection.EvaluatedPermission != "ask" && projection.EvaluatedPermission != "deny") {
+	inputJSON, inputHash, err := CanonicalRunToolInput(canonicalInput)
+	if err != nil || tool.ModelRequestID == "" || tool.ProviderInputJSON == "" || !RuntimeToolRouteCapabilityAllowed(tool.RouteCapability) {
 		return DurableToolExecution{}, status.Error(codes.FailedPrecondition, "durable tool execution facts are incomplete")
 	}
-	return DurableToolExecution{
-		ModelRequestID:      modelRequestID.String,
-		ModelToolCallID:     projection.ModelToolCallID,
-		ToolName:            projection.ToolName,
-		MCPServerName:       projection.MCPServerName,
-		ProviderInputJSON:   string(projection.ProviderInput),
-		InputJSON:           inputJSON,
-		NormalizedInputHash: inputHash,
-		EvaluatedPermission: projection.EvaluatedPermission,
-		RouteCapability:     projection.RouteCapability,
-	}, nil
+	tool.InputJSON = inputJSON
+	tool.NormalizedInputHash = inputHash
+	return tool, nil
+}
+
+func ToolUseEventType(mcpServerName string) string {
+	if mcpServerName != "" {
+		return "agent.mcp_tool_use"
+	}
+	return "agent.tool_use"
 }
 
 // StableRuntimeID derives deterministic identities for durable replay keys.
@@ -110,18 +95,18 @@ func SettleRuntimeToolPartTx(
 	if modelRequestID == "" || settlement == nil || settlement.GetToolUseEventId() == "" {
 		return ToolProjection{}, status.Error(codes.InvalidArgument, "runtime Tool settlement is incomplete")
 	}
-	var eventType string
+	var mcpServerName string
 	if err := tx.QueryRow(ctx,
-		`SELECT type FROM session_events
-		  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
-		    AND event_id=$4 AND type IN ('agent.tool_use','agent.mcp_tool_use')
+		`SELECT COALESCE(mcp_server_name, '') FROM session_tool_calls
+		  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4
 		  FOR UPDATE`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), settlement.GetToolUseEventId(),
-	).Scan(&eventType); dbconnect.IsNoRows(err) {
+	).Scan(&mcpServerName); dbconnect.IsNoRows(err) {
 		return ToolProjection{}, status.Error(codes.FailedPrecondition, "Tool settlement target is missing")
 	} else if err != nil {
 		return ToolProjection{}, err
 	}
+	eventType := ToolUseEventType(mcpServerName)
 	tool, err := LoadDurableToolExecutionTx(ctx, tx, scope, settlement.GetToolUseEventId(), eventType, false)
 	if err != nil {
 		return ToolProjection{}, err

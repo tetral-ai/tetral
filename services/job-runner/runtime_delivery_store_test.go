@@ -260,33 +260,54 @@ func TestRuntimeRecoveryFinalExhaustionTerminatesSessionAndPendingRecovery(t *te
 			t.Fatalf("enqueue recovery Queue job: %v", err)
 		}
 	}
-	directLease, err := leaseJobRunnerJobsUntilLeased(context.Background(), queueStore, queue.LeaseJobRunnerJobsRequest{
-		LeaseOwner: "final-owner", MaxJobs: 1, LeaseDuration: time.Minute,
-	})
-	leased := directLease.Jobs
-	if err != nil || len(leased) != 1 {
-		t.Fatalf("lease final recovery = %#v/%v", leased, err)
-	}
-	var leasedPayload struct {
-		SourceEventID string `json:"source_event_id"`
-	}
-	if err := json.Unmarshal(leased[0].PayloadJSON, &leasedPayload); err != nil || leasedPayload.SourceEventID == "" {
-		t.Fatalf("decode leased recovery payload: %#v/%v", leasedPayload, err)
-	}
-	job := RuntimeJob{
-		JobID: leased[0].ID, LeaseToken: leased[0].LeaseToken, Kind: leased[0].Kind,
-		PartitionKey: leased[0].PartitionKey, DedupeKey: leased[0].DedupeKey,
-		WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
-		RecoverySourceEventID: leasedPayload.SourceEventID, PayloadJSON: string(leased[0].PayloadJSON),
-		AttemptCount: int32(leased[0].MaxAttempts), MaxAttempts: int32(leased[0].MaxAttempts),
-	}
 	store := fixtureRuntimeDeliveryStore(client, admin, 9090)
-	result, err := store.FinalizeRuntimeDelivery(context.Background(), job, RuntimeDeliveryResult{
-		Status: RuntimeDeliveryRejected, Retryable: true,
-		ErrorKind: "runtime_transport_unavailable", ErrorMessage: "runtime recovery failed",
-	})
-	if err != nil || result.Status != RuntimeDeliveryRejected || !result.QueueLeaseSettled {
-		t.Fatalf("finalize recovery exhaustion = %#v/%v", result, err)
+	exhaust := func(owner string) RuntimeDeliveryResult {
+		t.Helper()
+		directLease, err := leaseJobRunnerJobsUntilLeased(context.Background(), queueStore, queue.LeaseJobRunnerJobsRequest{
+			LeaseOwner: owner, MaxJobs: 1, LeaseDuration: time.Minute,
+		})
+		leased := directLease.Jobs
+		if err != nil || len(leased) != 1 {
+			t.Fatalf("lease final recovery = %#v/%v", leased, err)
+		}
+		var leasedPayload struct {
+			SourceEventID string `json:"source_event_id"`
+		}
+		if err := json.Unmarshal(leased[0].PayloadJSON, &leasedPayload); err != nil || leasedPayload.SourceEventID == "" {
+			t.Fatalf("decode leased recovery payload: %#v/%v", leasedPayload, err)
+		}
+		job := RuntimeJob{
+			JobID: leased[0].ID, LeaseToken: leased[0].LeaseToken, Kind: leased[0].Kind,
+			PartitionKey: leased[0].PartitionKey, DedupeKey: leased[0].DedupeKey,
+			WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
+			RecoverySourceEventID: leasedPayload.SourceEventID, PayloadJSON: string(leased[0].PayloadJSON),
+			AttemptCount: int32(leased[0].MaxAttempts), MaxAttempts: int32(leased[0].MaxAttempts),
+		}
+		result, err := store.FinalizeRuntimeDelivery(context.Background(), job, RuntimeDeliveryResult{
+			Status: RuntimeDeliveryRejected, Retryable: true,
+			ErrorKind: "runtime_transport_unavailable", ErrorMessage: "runtime recovery failed",
+		})
+		if err != nil {
+			t.Fatalf("finalize recovery exhaustion: %v", err)
+		}
+		if result.Status == RuntimeDeliveryDuplicate {
+			if updated, err := queueStore.Ack(context.Background(), queue.AckRequest{
+				WorkspaceID: workspace.DefaultID, JobID: job.JobID, LeaseToken: job.LeaseToken,
+			}); err != nil || !updated {
+				t.Fatalf("ack the earlier job = %v/%v", updated, err)
+			}
+		}
+		return result
+	}
+	if result := exhaust("earlier-owner"); result.Status != RuntimeDeliveryDuplicate {
+		t.Fatalf("the earlier job's last delivery = %#v; want a duplicate that writes nothing", result)
+	}
+	var earlierSessionStatus string
+	if err := admin.QueryRowContext(context.Background(), `SELECT status FROM sessions WHERE workspace_id='default' AND id=$1`, sessionID).Scan(&earlierSessionStatus); err != nil || earlierSessionStatus == "terminated" {
+		t.Fatalf("Session after the earlier job's exhaustion = %s/%v; want it as it was", earlierSessionStatus, err)
+	}
+	if result := exhaust("final-owner"); result.Status != RuntimeDeliveryRejected || !result.QueueLeaseSettled {
+		t.Fatalf("finalize recovery exhaustion = %#v", result)
 	}
 	var sessionStatus, threadStatus, runtimeStatus string
 	var liveRecoveryJobs, bindingCount int
@@ -518,8 +539,9 @@ func TestRuntimeRecoveryChildEndSettlesLeaseAndRecomputesResidency(t *testing.T)
 			if testCase.mainWaits {
 				seedBridgeAPIEvent(t, admin, "default", sessionID, mainThreadID, "evt_child_recovery_main_waits_"+suffix, 3, "session.status_idle",
 					`{"type":"session.status_idle","stop_reason":{"type":"requires_action","event_ids":["evt_child_recovery_call_`+suffix+`"]}}`)
-				if _, err := admin.ExecContext(context.Background(), `UPDATE session_threads SET status='requires_action'
-					WHERE workspace_id='default' AND session_id=$1 AND id=$2`, sessionID, mainThreadID); err != nil {
+				if _, err := admin.ExecContext(context.Background(), `UPDATE session_threads SET status='idle', stop_reason='requires_action',
+					stop_reason_event_ids=ARRAY[$3]
+					WHERE workspace_id='default' AND session_id=$1 AND id=$2`, sessionID, mainThreadID, "evt_child_recovery_call_"+suffix); err != nil {
 					t.Fatalf("seed waiting main thread: %v", err)
 				}
 			}
@@ -939,6 +961,9 @@ func TestAcceptedMessageCommandPayloadAvoidsHTMLExpansionAtTheAdmissionLimit(t *
 		t.Fatalf("fixture payload bytes = %d; want at most %d", len(payloadJSON), bodyCap)
 	}
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.message", payloadJSON)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_escape_fuse", 1, "pod_bridge_escape_fuse")
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, "rin_bridge_escape_fuse", "messages",
+		`["`+eventID+`"]`, "accepted", "bind_bridge_escape_fuse", "pod_bridge_escape_fuse", 1, 1)
 
 	commandPayload := bridgeAcceptedMessageDeliveryPayload(
 		t,
@@ -1903,8 +1928,9 @@ func TestPodLossNeverHandsBackAnInterruptedMessage(t *testing.T) {
 	seedBridgeAPIEvent(t, f.admin, "default", f.sessionID, f.mainID, message, f.nextSequence(), "user.message", `{"content":[{"type":"text","text":"follow-up"}]}`)
 	sessionfixture.SeedBridgeAPIRuntimeInbox(t, f.admin, "default", f.sessionID, f.mainID, "rin_m2", "messages", `["`+message+`"]`, "accepted", binding.BindingID, binding.PodUID, 1, 1)
 	seedBridgeAPIEvent(t, f.admin, "default", f.sessionID, f.mainID, interrupt, f.nextSequence(), "user.interrupt", `{}`)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, f.admin, "default", f.sessionID, f.mainID, "rin_interrupt", "interrupt_control", `["`+interrupt+`"]`, "accepted", binding.BindingID, binding.PodUID, 2, 2)
 	if err := dbconnect.NewClientForTesting(f.workloads.DB).WithWorkspaceTx(f.ctx, "default", "test.interrupt_commit", func(tx *dbconnect.Tx) error {
-		_, err := runtimecontrol.CancelInterruptedAcceptedInputsTx(f.ctx, tx, "default", f.sessionID, f.mainID, interrupt, time.Now().UTC())
+		_, err := runtimecontrol.CancelInterruptedAcceptedInputsTx(f.ctx, tx, "default", f.sessionID, f.mainID, "rin_interrupt", time.Now().UTC())
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -1925,8 +1951,8 @@ func TestPodLossNeverHandsBackAnInterruptedMessage(t *testing.T) {
 		FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id='rin_m2'`, f.sessionID).Scan(&status, &jobs); err != nil {
 		t.Fatal(err)
 	}
-	if processed != 0 || status != "cancelled" || jobs != 0 {
-		t.Fatalf("interrupted message after the pod loss = %s with %d jobs, %d jobs processed; want cancelled with none", status, jobs, processed)
+	if processed != 1 || status != "cancelled" || jobs != 0 {
+		t.Fatalf("interrupted message after the pod loss = %s with %d jobs, %d jobs processed; want cancelled with none, and only the interrupt delivered", status, jobs, processed)
 	}
 	for _, request := range f.sender.requests {
 		if _, ok := request.(*agentruntimev1.AcceptInputRequest); ok {

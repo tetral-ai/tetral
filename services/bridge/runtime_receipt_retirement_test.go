@@ -58,12 +58,6 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	scope, _ := seedAwaitExecutionNotificationFixture(t, store, admin, "retiredreceipts")
 	podUID := scope.GetBinding().GetTargetPodUid()
-	client := processRegistryRPC(t, dbconnect.NewClientForTesting(runtime), podUID)
-	repairRequest := &bridgev1.CommitInternalToolRepairRequest{Scope: scope, ModelRequestId: "mreq_exec_notify_retiredreceipts", ModelToolCallId: "call_retired_repair", ToolName: "unknown", RepairKey: internalToolRepairKey("mreq_exec_notify_retiredreceipts", "call_retired_repair", "unknown"), CanonicalInputJson: `{"q":"original"}`, Error: &bridgev1.RuntimeToolError{ErrorJson: `{"type":"provider_tool_protocol_error","message":"invalid tool","retryable":false}`}}
-	repairFirst, err := client.CommitInternalToolRepair(context.Background(), repairRequest)
-	if err != nil || repairFirst.GetCommitted() == nil {
-		t.Fatalf("repair admission=%v/%v", repairFirst, err)
-	}
 	mcpScope := sessionfixture.BridgeAPIScope("session_retired_mcp", "thread_retired_mcp", "binding_retired_mcp", 1, podUID)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", mcpScope.SessionId, mcpScope.SessionThreadId)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", mcpScope.SessionId, mcpScope.Binding.BindingId, 1, podUID)
@@ -103,10 +97,6 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 	}
 	before := receiptTenantSnapshot(t, admin)
 	for batch := 0; batch < 3; batch++ {
-		repair, err := client.CommitInternalToolRepair(context.Background(), repairRequest)
-		if err != nil || repair.GetDuplicate().GetRepairEventId() != repairFirst.GetCommitted().GetRepairEventId() {
-			t.Fatalf("retired repair=%v/%v", repair, err)
-		}
 		mcpReplay, err := mcp.CommitMcpToolResult(context.Background(), mcpCommit)
 		if err != nil || mcpReplay.GetDuplicate() == nil {
 			t.Fatalf("retired MCP commit=%v/%v", mcpReplay, err)
@@ -139,10 +129,6 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 	mcpAfterUnbind, err := mcp.CommitMcpToolResult(context.Background(), mcpCommit)
 	if err != nil || mcpAfterUnbind.GetStale() == nil {
 		t.Fatalf("MCP receipt disclosed afterunbind=%v/%v", mcpAfterUnbind, err)
-	}
-	repairAfterUnbind, err := client.CommitInternalToolRepair(context.Background(), repairRequest)
-	if err == nil && repairAfterUnbind.GetStale() == nil {
-		t.Fatal("repair receipt disclosed afterunbind")
 	}
 	if after := receiptTenantSnapshot(t, admin); !reflect.DeepEqual(afterRelease, after) {
 		t.Fatal("denied receipt mutated tenant data")

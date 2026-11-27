@@ -39,7 +39,7 @@ func TestPostgreSQLActorEffectsUseExecutableRouteGate(t *testing.T) {
 				input = fmt.Sprintf(`{"task_name":"task_%s","message":"blocked"}`, childID)
 			}
 			toolUseID := writeDurableOrdinaryToolUseForTest(t, store, scope, "mreq_actor_route_"+suffix, "call_actor_route_"+suffix, toolName, input)
-			if _, err := admin.ExecContext(context.Background(), `UPDATE session_pending_tool_uses SET decision='deny' WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, toolUseID); err != nil {
+			if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls SET decision='deny', status='resolving' WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, toolUseID); err != nil {
 				t.Fatalf("deny actor route: %v", err)
 			}
 			switch toolName {
@@ -164,7 +164,7 @@ func TestPostgreSQLToolSettlementClosesExactRouteAtomically(t *testing.T) {
 			scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
 			toolUseID := writeDurableOrdinaryToolUseForTest(t, store, scope, "mreq_settlement_route_"+decision, "call_settlement_route_"+decision, "Read", `{"path":"owned.txt"}`)
 			if decision == "deny" {
-				if _, err := admin.ExecContext(context.Background(), `UPDATE session_pending_tool_uses SET decision='deny' WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, toolUseID); err != nil {
+				if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls SET decision='deny', status='resolving' WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, toolUseID); err != nil {
 					t.Fatalf("deny settlement route: %v", err)
 				}
 			}
@@ -174,7 +174,7 @@ func TestPostgreSQLToolSettlementClosesExactRouteAtomically(t *testing.T) {
 			}
 			request := sessionfixture.BridgeToolSettlementRequestForTest(scope, settlement)
 			if _, err := admin.ExecContext(context.Background(), `CREATE FUNCTION fail_exact_route_settlement() RETURNS trigger AS $$ BEGIN RETURN NULL; END; $$ LANGUAGE plpgsql;
-				CREATE TRIGGER fail_exact_route_settlement BEFORE UPDATE ON session_pending_tool_uses
+				CREATE TRIGGER fail_exact_route_settlement BEFORE UPDATE ON session_tool_calls
 				FOR EACH ROW EXECUTE FUNCTION fail_exact_route_settlement()`); err != nil {
 				t.Fatalf("install settlement rollback trigger: %v", err)
 			}
@@ -185,14 +185,14 @@ func TestPostgreSQLToolSettlementClosesExactRouteAtomically(t *testing.T) {
 			var routeStatus string
 			if err := admin.QueryRowContext(context.Background(), `SELECT
 				(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='agent.tool_result' AND payload_json::jsonb->>'tool_use_id'=$2),
-				(SELECT status FROM session_pending_tool_uses WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2)`,
+				(SELECT status FROM session_tool_calls WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2)`,
 				sessionID, toolUseID).Scan(&resultCount, &routeStatus); err != nil {
 				t.Fatalf("read rolled-back settlement: %v", err)
 			}
 			if resultCount != 0 || routeStatus != "resolving" {
 				t.Fatalf("rolled-back settlement = results:%d route:%s", resultCount, routeStatus)
 			}
-			if _, err := admin.ExecContext(context.Background(), `DROP TRIGGER fail_exact_route_settlement ON session_pending_tool_uses; DROP FUNCTION fail_exact_route_settlement()`); err != nil {
+			if _, err := admin.ExecContext(context.Background(), `DROP TRIGGER fail_exact_route_settlement ON session_tool_calls; DROP FUNCTION fail_exact_route_settlement()`); err != nil {
 				t.Fatalf("remove settlement rollback trigger: %v", err)
 			}
 
@@ -233,7 +233,7 @@ func TestPostgreSQLToolSettlementClosesExactRouteAtomically(t *testing.T) {
 			var resultEventID sql.NullString
 			var resultEventType, resultToolUseID sql.NullString
 			if err := admin.QueryRowContext(context.Background(), `SELECT route.status,route.result_event_id,result.type,result.payload_json::jsonb->>'tool_use_id'
-				FROM session_pending_tool_uses route
+				FROM session_tool_calls route
 				LEFT JOIN session_events result ON result.workspace_id=route.workspace_id AND result.session_id=route.session_id AND result.event_id=route.result_event_id
 				WHERE route.workspace_id='default' AND route.session_id=$1 AND route.tool_use_event_id=$2`, sessionID, toolUseID).Scan(&routeStatus, &resultEventID, &resultEventType, &resultToolUseID); err != nil {
 				t.Fatalf("read committed settlement route: %v", err)
@@ -260,15 +260,15 @@ func TestPostgreSQLToolSettlementRejectsNonsettleableRoutesWithoutResult(t *test
 			toolUseID := writeDurableOrdinaryToolUseForTest(t, store, scope, "mreq_nonsettleable_"+routeState, "call_nonsettleable_"+routeState, "Read", `{"path":"owned.txt"}`)
 			switch routeState {
 			case "missing":
-				if _, err := admin.ExecContext(context.Background(), `DELETE FROM session_pending_tool_uses WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, toolUseID); err != nil {
+				if _, err := admin.ExecContext(context.Background(), `DELETE FROM session_tool_calls WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, toolUseID); err != nil {
 					t.Fatalf("delete settlement route: %v", err)
 				}
 			case "pending":
-				if _, err := admin.ExecContext(context.Background(), `UPDATE session_pending_tool_uses SET status='pending',decision=NULL WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, toolUseID); err != nil {
+				if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls SET status='pending',decision=NULL WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, toolUseID); err != nil {
 					t.Fatalf("make pending settlement route: %v", err)
 				}
 			case "cancelled":
-				if _, err := admin.ExecContext(context.Background(), `UPDATE session_pending_tool_uses SET status='cancelled' WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, toolUseID); err != nil {
+				if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls SET status='cancelled' WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, toolUseID); err != nil {
 					t.Fatalf("make cancelled settlement route: %v", err)
 				}
 			}

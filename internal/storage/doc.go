@@ -106,7 +106,7 @@
 //	session_message_parts                                  internal/runtimecontrol append primitive (Bridge declaration     Bridge LoadContext and prefix readers;
 //	                                                        and settlement, Job Runner terminal settlement and Pod-loss      Pod-loss repair reads only identities
 //	                                                        repair); insert-only
-//	session_pending_tool_uses                              Bridge (declaration insert, settlement, interrupt); Job Runner   Bridge LoadContext cold-resume,
+//	session_tool_calls                              Bridge (declaration insert, settlement, interrupt); Job Runner   Bridge LoadContext cold-resume,
 //	                                                        settlement through internal/runtimecontrol; api approval         Runtime pending ToolJob, api approval
 //	                                                        decision (pending -> resolving)                                  lookup
 //	session_runtime_status                                 status: runtimecontrol.RefreshSessionStatusTx (Bridge, Job       cleanup scheduler (discovery function

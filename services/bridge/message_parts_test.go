@@ -108,7 +108,7 @@ func readStoredAssistant(t *testing.T, f contentDeclarationFixture, scope *bridg
 		(SELECT count(*) FROM session_messages WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3),
 		message_id, sequence, next_part_index, reasoning_part_count, reasoning_bytes
 		FROM session_messages
-		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND model_request_id=$4 AND content_storage='parts'`,
+		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND model_request_id=$4`,
 		scope.WorkspaceId, scope.SessionId, scope.SessionThreadId, modelRequestID,
 	).Scan(&header.messages, &header.messageID, &header.sequence, &header.next, &header.reasoningParts, &header.reasoningBytes); err != nil {
 		t.Fatalf("read assistant header of %s: %v", modelRequestID, err)
@@ -143,16 +143,16 @@ func loadedMessageParts(t *testing.T, store *PostgreSQLBridgeAPIStore, scope *br
 	if err != nil {
 		t.Fatalf("LoadContext: %v", err)
 	}
-	var loaded bridgeLoadContextPayload
-	if err := json.Unmarshal([]byte(response.GetContextJson()), &loaded); err != nil {
-		t.Fatalf("decode LoadContext: %v", err)
-	}
-	for _, message := range loaded.Messages {
-		if message.MessageSequence == sequence {
-			return message.Parts
+	for _, entry := range response.GetEntries() {
+		if entry.GetSequence() == sequence {
+			parts := make([]json.RawMessage, 0, len(entry.GetPartsJson()))
+			for _, part := range entry.GetPartsJson() {
+				parts = append(parts, json.RawMessage(part))
+			}
+			return parts
 		}
 	}
-	t.Fatalf("LoadContext omitted message %d: %s", sequence, response.GetContextJson())
+	t.Fatalf("LoadContext omitted entry %d", sequence)
 	return nil
 }
 
@@ -312,13 +312,10 @@ func TestPostgreSQLAssistantPartsAppendInCommitOrder(t *testing.T) {
 	sessionfixture.BridgeRequireToolSettlementOutcomeForTest(t, settledA, "committed")
 	sequence := header.sequence
 	ended, err := f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{
-		Scope: f.scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "stop", UsageJson: `{}`,
+		Scope: f.scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "stop",
 		TrailingContextDelta: &bridgev1.RuntimeContextDelta{Parts: []*bridgev1.RuntimeContextPart{
 			{Content: &bridgev1.RuntimeContextPart_Reasoning{Reasoning: &bridgev1.RuntimeContextReasoning{Text: "z"}}},
 		}},
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{
-			Disposition: "completed", AssistantMessageSequence: &sequence, ToolUseEventIds: []string{toolA, toolB},
-		},
 	})
 	if err != nil || ended.GetCommitted() == nil {
 		t.Fatalf("request End with trailing reasoning = %#v/%v", ended, err)
@@ -381,15 +378,6 @@ func TestPostgreSQLAssistantReasoningBudgetIsChargedAtAdmission(t *testing.T) {
 		header, _ := readStoredAssistant(t, f, f.scope, "request")
 		if header.reasoningParts != 16 || header.reasoningBytes != 32 {
 			t.Fatalf("sixteen empty reasoning counters = %d/%d; want 16/32", header.reasoningParts, header.reasoningBytes)
-		}
-		before := f.snapshot(t)
-		repair := contentRepairRequest(f.scope)
-		repair.ReasoningPrefixContextDelta.Parts[0].GetReasoning().ProviderMetadataJson = nil
-		if _, err := f.store.CommitInternalToolRepair(f.ctx, repair); status.Code(err) != codes.InvalidArgument {
-			t.Fatalf("seventeenth reasoning part through repair prefix = %v; want InvalidArgument", err)
-		}
-		if f.snapshot(t) != before {
-			t.Fatal("rejected repair prefix wrote an event, part, counter or receipt")
 		}
 	})
 
@@ -547,10 +535,7 @@ func TestPostgreSQLRawAssistantPartsSurviveSettlementAndReads(t *testing.T) {
 	admittedCharge := int64(len("why") + len(`{"k":"<v>"}`))
 	sequence := header.sequence
 	ended, err := f.store.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{
-		Scope: f.scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "tool_calls", UsageJson: `{}`,
-		ProviderContextRetention: &bridgev1.ProviderContextRetention{
-			Disposition: "completed", AssistantMessageSequence: &sequence, ToolUseEventIds: []string{completedUse, failedUse},
-		},
+		Scope: f.scope, RuntimeWriteId: "end", ModelRequestId: "request", FinishReason: "tool_calls",
 	})
 	if err != nil || ended.GetCommitted() == nil {
 		t.Fatalf("request End = %#v/%v", ended, err)

@@ -141,7 +141,7 @@ func writeRequestEndDeclarationDigest(
 	request *bridgev1.WriteRequestEndRequest,
 	requestKind string,
 	finishReason string,
-	usageJSON string,
+	usage map[string]any,
 	consumedTransientJSON string,
 ) (string, error) {
 	trailingDelta, err := canonicalRuntimeContextDelta(request.GetTrailingContextDelta())
@@ -185,13 +185,13 @@ func writeRequestEndDeclarationDigest(
 			"runtime_input_id": value.GetRuntimeInputId(),
 		}
 	}
-	var providerContextRetention any
-	if value := request.GetProviderContextRetention(); value != nil {
-		providerContextRetention = map[string]any{
-			"disposition":                value.GetDisposition(),
-			"assistant_message_sequence": value.AssistantMessageSequence,
-			"tool_use_event_ids":         value.GetToolUseEventIds(),
-			"repair_event_ids":           value.GetRepairEventIds(),
+	var turnError any
+	if value := request.GetTurnError(); value != nil {
+		turnError = map[string]any{
+			"error_type":   value.GetErrorType(),
+			"message":      value.GetMessage(),
+			"retry_status": value.GetRetryStatus(),
+			"stop_reason":  value.GetStopReason(),
 		}
 	}
 	raw, err := marshalRuntimeDeclarationObject(map[string]any{
@@ -206,12 +206,12 @@ func writeRequestEndDeclarationDigest(
 		"model_request_id":                   request.GetModelRequestId(),
 		"operation_kind":                     bridgeOpWriteRequestEnd,
 		"prefix_consumption":                 prefixConsumption,
-		"provider_context_retention":         providerContextRetention,
 		"request_kind":                       requestKind,
 		"reschedule":                         reschedule,
 		"session_thread_id":                  request.GetScope().GetSessionThreadId(),
 		"trailing_context_delta":             trailingDelta,
-		"usage":                              json.RawMessage(usageJSON),
+		"turn_error":                         turnError,
+		"usage":                              usage,
 	})
 	if err != nil {
 		return "", err
@@ -226,7 +226,7 @@ func writeRequestEndDeclarationDigest(
 func finishIdleDeclarationDigest(request *bridgev1.FinishIdleRequest, stopReasonJSON string) (string, error) {
 	raw, err := marshalRuntimeDeclarationObject(map[string]any{
 		"completion_mail_text": nullableDeclarationString(request.GetCompletionMailText()),
-		"durable_turn_id":      request.GetDurableTurnId(),
+		"run_id":               request.GetRunId(),
 		"operation_kind":       bridgeOpFinishIdle,
 		"session_thread_id":    request.GetScope().GetSessionThreadId(),
 		"stop_reason":          json.RawMessage(stopReasonJSON),
@@ -286,46 +286,6 @@ func childLifecycleDeclarationDigest(
 	if settlementKind != "" || settlementEventID != "" {
 		declaration["settlement_kind"] = settlementKind
 		declaration["settlement_event_id"] = settlementEventID
-	}
-	raw, err := marshalRuntimeDeclarationObject(declaration)
-	if err != nil {
-		return "", err
-	}
-	canonical, err := runtimecontrol.CanonicalRunToolJSON(string(raw))
-	if err != nil {
-		return "", err
-	}
-	return runtimecontrol.Sha256Hex(canonical), nil
-}
-
-func internalToolRepairDeclarationDigest(
-	request *bridgev1.CommitInternalToolRepairRequest,
-	repairKey string,
-) (string, error) {
-	input, err := canonicalRuntimeDeclarationJSON(request.GetCanonicalInputJson())
-	if err != nil {
-		return "", status.Error(codes.InvalidArgument, "internal Tool repair input is invalid")
-	}
-	errorValue, err := runtimecontrol.DecodeRuntimeToolErrorJSON(request.GetError().GetErrorJson())
-	if err != nil {
-		return "", status.Error(codes.InvalidArgument, "internal Tool repair error is invalid")
-	}
-	declaration := map[string]any{
-		"canonical_input":    json.RawMessage(input),
-		"error":              errorValue,
-		"model_request_id":   request.GetModelRequestId(),
-		"model_tool_call_id": request.GetModelToolCallId(),
-		"operation_kind":     bridgeOpCommitInternalToolRepair,
-		"repair_key":         repairKey,
-		"session_thread_id":  request.GetScope().GetSessionThreadId(),
-		"tool_name":          request.GetToolName(),
-	}
-	prefix, err := canonicalInternalToolRepairPrefix(request.GetReasoningPrefixContextDelta())
-	if err != nil {
-		return "", err
-	}
-	if prefix != nil {
-		declaration["reasoning_prefix_context_delta"] = prefix
 	}
 	raw, err := marshalRuntimeDeclarationObject(declaration)
 	if err != nil {
@@ -621,8 +581,6 @@ func commitWriteRequestEndContextTx(
 		ctx,
 		tx,
 		request.GetScope(),
-		compactionEventID,
-		nil,
 		request.GetCompactionContext(),
 		now,
 	)
@@ -818,21 +776,11 @@ func appendPreparedRuntimeAssistantContextTx(
 		if toolCount != 0 || textCount != 0 {
 			return durableContextWrite{}, status.Error(codes.InvalidArgument, "request-end append may contain only reasoning context")
 		}
-	case "internal_tool_repair":
-		pairStart := len(declaredParts) - 2
-		if toolCount != 1 || pairStart < 0 || declaredParts[pairStart]["type"] != "tool_call" || declaredParts[pairStart+1]["type"] != "tool_result" {
-			return durableContextWrite{}, status.Error(codes.InvalidArgument, "internal Tool repair must end with one Tool Call and one Tool result")
-		}
-		for _, part := range declaredParts[:pairStart] {
-			if part["type"] != "reasoning" {
-				return durableContextWrite{}, status.Error(codes.InvalidArgument, "internal Tool repair prefix must contain only reasoning")
-			}
-		}
 	}
 	// Every declaration charges its new reasoning against the request's
 	// stored counters; earlier parts are neither read nor re-serialized.
 	request := runtimecontrol.AssistantPartsAppend{
-		Scope: scope, ModelRequestID: modelRequestID, SourceEventID: eventID, Parts: parts, Now: now,
+		Scope: scope, ModelRequestID: modelRequestID, Parts: parts, Now: now,
 		ReasoningBudget: &runtimecontrol.ReasoningBudget{
 			Parts: MaxStableReasoningPartsPerRequest,
 			Bytes: MaxStableReasoningBytesPerRequest,
@@ -852,18 +800,12 @@ func insertCompactionContextEntryTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
 	scope *bridgev1.RuntimeScope,
-	sourceEventID string,
-	modelRequestID *string,
 	delta *bridgev1.RuntimeContextDelta,
 	now time.Time,
 ) (durableContextWrite, error) {
 	if delta == nil {
 		return durableContextWrite{}, status.Error(codes.InvalidArgument, "runtime context create identity is invalid")
 	}
-	const contextKind = "compaction"
-	// A compaction summary is text only. Its parts never carry reasoning,
-	// provider metadata or Tool identity, so no Tool relation is admitted from
-	// compaction and the historical identity events stay authoritative.
 	for _, part := range delta.GetParts() {
 		if part.GetText() == nil {
 			return durableContextWrite{}, status.Error(codes.InvalidArgument, "compaction context must contain only text")
@@ -873,75 +815,21 @@ func insertCompactionContextEntryTx(
 	if err != nil {
 		return durableContextWrite{}, err
 	}
-	var messageSequence int64
+	sequence, _, err := runtimecontrol.InsertHistoryEntryTx(ctx, tx, runtimecontrol.HistoryEntry{
+		Scope: scope, Kind: "compaction", Parts: parts, Now: now,
+	})
+	if err != nil {
+		return durableContextWrite{}, err
+	}
+	var messageID string
 	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(MAX(sequence), 0) + 1
-		   FROM session_messages
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-	).Scan(&messageSequence); err != nil {
+		`SELECT message_id FROM session_messages
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND sequence = $4`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), sequence,
+	).Scan(&messageID); err != nil {
 		return durableContextWrite{}, err
 	}
-	messageID := id.New("msg_")
-	dataJSON, err := runtimecontrol.RuntimeContextDataJSON(parts)
-	if err != nil {
-		return durableContextWrite{}, err
-	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO session_messages (
-			workspace_id, session_id, session_thread_id, message_id, sequence, kind,
-			data_json, source_event_id, model_request_id, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-		messageID, messageSequence, contextKind, dataJSON, sourceEventID, modelRequestID, now,
-	); err != nil {
-		return durableContextWrite{}, err
-	}
-	return durableContextWrite{MessageID: messageID, MessageSequence: messageSequence}, nil
-}
-
-type internalToolRepairDurableFacts struct {
-	RepairEventID           string `json:"repairEventId"`
-	AssignedMessageSequence int64  `json:"assignedMessageSequence"`
-}
-
-func commitInternalToolRepairContextTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-	eventID string,
-	modelRequestID string,
-	modelToolCallID string,
-	toolName string,
-	canonicalInputJSON string,
-	toolError *bridgev1.RuntimeToolError,
-	reasoningPrefix *bridgev1.RuntimeContextDelta,
-	now time.Time,
-) (internalToolRepairDurableFacts, error) {
-	if toolError == nil {
-		return internalToolRepairDurableFacts{}, status.Error(codes.InvalidArgument, "internal Tool repair error is missing")
-	}
-	delta := &bridgev1.RuntimeContextDelta{Parts: []*bridgev1.RuntimeContextPart{
-		{Content: &bridgev1.RuntimeContextPart_ToolCall{ToolCall: &bridgev1.RuntimeContextToolCall{
-			ModelToolCallId: modelToolCallID, ToolName: toolName, ProviderInputJson: canonicalInputJSON,
-		}}},
-		{Content: &bridgev1.RuntimeContextPart_ToolResult{ToolResult: &bridgev1.RuntimeContextToolResult{
-			ModelToolCallId: modelToolCallID,
-			Outcome: &bridgev1.RuntimeContextToolResult_Error{Error: &bridgev1.RuntimeContextToolError{
-				ErrorJson: toolError.GetErrorJson(),
-			}},
-		}}},
-	}}
-	parts := make([]*bridgev1.RuntimeContextPart, 0, len(reasoningPrefix.GetParts())+len(delta.Parts))
-	parts = append(parts, reasoningPrefix.GetParts()...)
-	delta.Parts = append(parts, delta.Parts...)
-	write, err := appendRuntimeAssistantContextTx(
-		ctx, tx, scope, "internal_tool_repair", eventID, modelRequestID, delta, now,
-	)
-	if err != nil {
-		return internalToolRepairDurableFacts{}, err
-	}
-	return internalToolRepairDurableFacts{RepairEventID: eventID, AssignedMessageSequence: write.MessageSequence}, nil
+	return durableContextWrite{MessageID: messageID, MessageSequence: sequence}, nil
 }
 
 type declarationApplicationObservation struct {

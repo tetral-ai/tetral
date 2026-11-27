@@ -187,17 +187,17 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 			return status.Error(codes.FailedPrecondition, "thread does not accept new Runtime events")
 		}
 		if assistantContextDelta != nil || eventType == "agent.thinking" {
-			if err := verifyModelRequestAcceptsMembersTx(ctx, tx, request.GetScope(), request.GetModelRequestId()); err != nil {
+			if err := runtimecontrol.RequireModelRequestOpenTx(ctx, tx, request.GetScope(), request.GetModelRequestId()); err != nil {
 				return err
 			}
 		}
 		if requestStart != nil {
-			if err := verifyRequestStartUniqueTx(ctx, tx, request.GetScope(), request.GetModelRequestId()); err != nil {
-				return err
-			}
 			if err := verifyRequestStartMessageBoundaryTx(ctx, tx, request.GetScope(), requestStart.ContextThroughMessageSequence); err != nil {
 				return err
 			}
+		}
+		if len(request.GetRunInputIds()) > 0 && request.GetEventType() != "session.status_running" {
+			return status.Error(codes.InvalidArgument, "run inputs require a running event")
 		}
 		durableEventType := eventType
 		if toolDeclaration == nil {
@@ -222,33 +222,18 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 		if err != nil {
 			return err
 		}
-		projectionJSON := `{}`
 		modelToolCallID := ""
-		if requestStart != nil {
-			projectionJSON, err = runtimecontrol.MarshalJSON(map[string]any{
-				"context_through_message_sequence": requestStart.ContextThroughMessageSequence,
-				"request_kind":                     requestStart.RequestKind,
-			})
-			if err != nil {
-				return err
-			}
-		}
 		if toolDeclaration != nil {
-			// The payload, the call-ID column, this complete projection and the
-			// appended Tool Call all come from the one normalized declaration.
-			projectionJSON, err = runtimeToolEventProjectionJSON(toolProjection)
-			if err != nil {
-				return err
-			}
 			modelToolCallID = toolProjection.ModelToolCallID
 		}
-		if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
+		streamPosition, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 			WorkspaceID: request.GetScope().GetWorkspaceId(), SessionID: request.GetScope().GetSessionId(),
 			SessionThreadID: request.GetScope().GetSessionThreadId(), EventID: eventID, Sequence: sequence, Type: durableEventType,
-			PayloadJSON: eventPayloadJSON, ProjectionJSON: projectionJSON, Visibility: visibility, SessionVisible: sessionVisible,
+			PayloadJSON: eventPayloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
 			RuntimeWriteID: key, ModelRequestID: request.GetModelRequestId(), ModelToolCallID: modelToolCallID,
 			CreatedAt: now, ProcessedAt: &now,
-		}); err != nil {
+		})
+		if err != nil {
 			// Event IDs are globally unique, while receipts are scoped. Only an
 			// exact operation replay can return a duplicate; an ID collision
 			// rolls back the whole declaration without revealing its owner. The
@@ -261,6 +246,20 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 				return status.Error(codes.InvalidArgument, "Tool declaration is not storable")
 			}
 			return runtimecontrol.ToolRelationInsertError(err)
+		}
+		if requestStart != nil {
+			if err := runtimecontrol.StartModelRequestTx(ctx, tx, runtimecontrol.ModelRequestStart{
+				Scope: request.GetScope(), ModelRequestID: request.GetModelRequestId(), RequestKind: requestStart.RequestKind,
+				ContextThroughMessageSequence: requestStart.ContextThroughMessageSequence,
+				StartEventID:                  eventID, StartSequence: streamPosition, Now: now,
+			}); err != nil {
+				return err
+			}
+		}
+		if request.GetEventType() == "session.status_running" {
+			if err := runtimecontrol.OpenThreadRunTx(ctx, tx, request.GetScope(), eventID, request.GetRunInputIds(), now); err != nil {
+				return err
+			}
 		}
 		facts, err = commitWriteEventContextTx(
 			ctx,
@@ -282,6 +281,7 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 				tx,
 				request.GetScope(),
 				eventID,
+				request.GetModelRequestId(),
 				toolProjection,
 				now,
 			); err != nil {
@@ -366,97 +366,6 @@ func validatePreallocatedEventIdentity(request *bridgev1.WriteEventRequest) erro
 		if (digit < '0' || digit > '9') && (digit < 'a' || digit > 'f') {
 			return status.Error(codes.InvalidArgument, "model content requires a valid preallocated event identity")
 		}
-	}
-	return nil
-}
-
-func verifyRequestStartUniqueTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-	modelRequestID string,
-) error {
-	var exists bool
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM session_events
-			 WHERE workspace_id = $1
-			   AND session_id = $2
-			   AND session_thread_id = $3
-			   AND model_request_id = $4
-			   AND type = 'span.model_request_start'
-		)`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		modelRequestID,
-	).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		return status.Error(codes.AlreadyExists, "model request already has a durable start")
-	}
-	var anotherOpen bool
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM session_events started
-			 WHERE started.workspace_id = $1
-			   AND started.session_id = $2
-			   AND started.session_thread_id = $3
-			   AND started.type = 'span.model_request_start'
-			   AND NOT EXISTS (
-			     SELECT 1
-			       FROM session_events ended
-			      WHERE ended.workspace_id = started.workspace_id
-			        AND ended.session_id = started.session_id
-			        AND ended.session_thread_id = started.session_thread_id
-			        AND ended.model_request_id = started.model_request_id
-			        AND ended.type = 'span.model_request_end'
-			   )
-		)`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-	).Scan(&anotherOpen); err != nil {
-		return err
-	}
-	if anotherOpen {
-		return status.Error(codes.FailedPrecondition, "another model request is already open")
-	}
-	return nil
-}
-
-func verifyModelRequestAcceptsMembersTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-	modelRequestID string,
-) error {
-	if modelRequestID == "" {
-		return status.Error(codes.InvalidArgument, "model request id is required")
-	}
-	var starts, ends int
-	if err := tx.QueryRow(ctx,
-		`SELECT count(*) FILTER (WHERE type = 'span.model_request_start'),
-		        count(*) FILTER (WHERE type = 'span.model_request_end')
-		   FROM session_events
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		    AND model_request_id = $4
-		    AND type IN ('span.model_request_start', 'span.model_request_end')`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		modelRequestID,
-	).Scan(&starts, &ends); err != nil {
-		return err
-	}
-	if starts != 1 {
-		return status.Error(codes.FailedPrecondition, "model request start is not durable")
-	}
-	if ends != 0 {
-		return runtimecontrol.ModelRequestSealedError(status.Error(codes.FailedPrecondition, "model request is already sealed"))
 	}
 	return nil
 }
@@ -746,35 +655,6 @@ func verifyRequestStartMessageBoundaryTx(
 	return nil
 }
 
-func verifyModelRequestStartTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, startEventID string, modelRequestID string, requestKind string) error {
-	row := tx.QueryRow(ctx,
-		`SELECT event_id, projection_json::jsonb ->> 'request_kind'
-		   FROM session_events
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		    AND event_id = $4
-		    AND type = 'span.model_request_start'
-		    AND model_request_id = $5
-		  FOR UPDATE`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		startEventID,
-		modelRequestID,
-	)
-	var eventID, durableRequestKind string
-	if err := row.Scan(&eventID, &durableRequestKind); dbconnect.IsNoRows(err) {
-		return status.Error(codes.FailedPrecondition, "model request start span is missing")
-	} else if err != nil {
-		return err
-	}
-	if durableRequestKind != requestKind {
-		return status.Error(codes.FailedPrecondition, "model request kind does not match its start span")
-	}
-	return nil
-}
-
 func incrementSessionUsageTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, usage runtimecontrol.Usage, now time.Time) error {
 	var current string
 	if err := tx.QueryRow(ctx,
@@ -877,48 +757,6 @@ func updateRuntimeStatusBindingTx(ctx context.Context, tx *dbconnect.Tx, scope *
 	return err
 }
 
-func markPublicSessionIdleTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, idleSince time.Time, now time.Time) error {
-	result, err := tx.Exec(ctx,
-		`UPDATE sessions
-		    SET status = CASE WHEN status = 'rescheduling' THEN 'idle' ELSE status END,
-		        updated_at = $3
-		  WHERE workspace_id = $1
-		    AND id = $2
-		    AND status <> 'terminated'`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		now,
-	)
-	if err != nil {
-		return err
-	}
-	if !runtimecontrol.RowsAffected(result) {
-		return status.Error(codes.FailedPrecondition, "runtime session is stale")
-	}
-	result, err = tx.Exec(ctx,
-		`UPDATE session_threads
-		    SET status = 'idle',
-		        last_active_at = $4,
-		        updated_at = $5
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND id = $3
-		    AND status NOT IN ('terminated', 'archived')`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		idleSince,
-		now,
-	)
-	if err != nil {
-		return err
-	}
-	if !runtimecontrol.RowsAffected(result) {
-		return status.Error(codes.FailedPrecondition, "runtime thread is stale")
-	}
-	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
-}
-
 func markPublicSessionReschedulingTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) error {
 	result, err := tx.Exec(ctx,
 		`UPDATE sessions
@@ -969,21 +807,6 @@ func runtimeToolEventPayloadJSON(projection runtimecontrol.ToolProjection) (stri
 		payload["mcp_server_name"] = projection.MCPServerName
 	}
 	return runtimecontrol.MarshalJSON(payload)
-}
-
-// runtimeToolEventProjectionJSON is the complete Tool Use projection written
-// by the declaration INSERT; no later statement rewrites it.
-func runtimeToolEventProjectionJSON(projection runtimecontrol.ToolProjection) (string, error) {
-	return runtimecontrol.MarshalJSON(map[string]any{
-		"canonical_execution_input": projection.CanonicalExecutionInput,
-		"evaluated_permission":      projection.EvaluatedPermission,
-		"event_type":                projection.EventType,
-		"mcp_server_name":           projection.MCPServerName,
-		"model_tool_call_id":        projection.ModelToolCallID,
-		"provider_input":            projection.ProviderInput,
-		"route_capability":          projection.RouteCapability,
-		"tool_name":                 projection.ToolName,
-	})
 }
 
 // preparedRuntimeToolDeclaration owns decoded context for one WriteEvent invocation.
@@ -1072,6 +895,7 @@ func applyToolUseBookkeepingTx(
 	tx *dbconnect.Tx,
 	scope *bridgev1.RuntimeScope,
 	eventID string,
+	modelRequestID string,
 	projection runtimecontrol.ToolProjection,
 	now time.Time,
 ) error {
@@ -1080,16 +904,7 @@ func applyToolUseBookkeepingTx(
 	}
 	switch projection.EvaluatedPermission {
 	case "ask", "allow", "deny":
-		return upsertPendingToolRouteTx(
-			ctx,
-			tx,
-			scope,
-			eventID,
-			projection,
-			string(projection.CanonicalExecutionInput),
-			projection.EvaluatedPermission,
-			now,
-		)
+		return insertToolCallRowTx(ctx, tx, scope, eventID, modelRequestID, projection, now)
 	default:
 		return status.Error(codes.FailedPrecondition, "tool use permission is invalid")
 	}
@@ -1115,44 +930,42 @@ func applyToolResultBookkeepingTx(
 	return runtimecontrol.ResolveSettledToolRouteTx(ctx, tx, scope, toolUseEventID, resultEventID, now)
 }
 
-func upsertPendingToolRouteTx(
+func insertToolCallRowTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
 	scope *bridgev1.RuntimeScope,
 	eventID string,
+	modelRequestID string,
 	projection runtimecontrol.ToolProjection,
-	inputJSON string,
-	evaluatedPermission string,
 	now time.Time,
 ) error {
 	statusValue := "pending"
 	var decision any
-	if evaluatedPermission != "ask" {
+	if projection.EvaluatedPermission != "ask" {
 		statusValue = "resolving"
-		decision = evaluatedPermission
+		decision = projection.EvaluatedPermission
 	}
 	_, err := tx.Exec(ctx,
-		`INSERT INTO session_pending_tool_uses (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, model_tool_call_id,
-			tool_name, input_json, status, decision, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
-		ON CONFLICT (workspace_id, session_id, session_thread_id, tool_use_event_id)
-		DO UPDATE SET
-			model_tool_call_id = EXCLUDED.model_tool_call_id,
-			tool_name = EXCLUDED.tool_name,
-			input_json = EXCLUDED.input_json,
-			updated_at = EXCLUDED.updated_at
-		WHERE session_pending_tool_uses.status IN ('pending', 'resolving')`,
+		`INSERT INTO session_tool_calls (
+			workspace_id, session_id, session_thread_id, tool_use_event_id, model_request_id, model_tool_call_id,
+			tool_name, route_capability, evaluated_permission, decision, status,
+			canonical_execution_input, provider_input, mcp_server_name, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, ''), $15, $15)`,
 		scope.GetWorkspaceId(),
 		scope.GetSessionId(),
 		scope.GetSessionThreadId(),
 		eventID,
+		modelRequestID,
 		projection.ModelToolCallID,
 		projection.ToolName,
-		inputJSON,
-		statusValue,
+		projection.RouteCapability,
+		projection.EvaluatedPermission,
 		decision,
+		statusValue,
+		string(projection.CanonicalExecutionInput),
+		string(projection.ProviderInput),
+		projection.MCPServerName,
 		now,
 	)
-	return err
+	return runtimecontrol.ToolRelationInsertError(err)
 }

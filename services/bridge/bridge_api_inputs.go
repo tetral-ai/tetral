@@ -14,8 +14,6 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -208,101 +206,103 @@ func commitInputDeclarationTx(
 	key string,
 	now time.Time,
 ) (*commitInputsTypedResult, error) {
-	inboxStatus := ""
-	eventIDs := []string(nil)
-	contextDrafts := []commitInputContextDraft(nil)
-	if commitInputsKindUsesRuntimeInbox(inputKind) {
-		var err error
-		inboxStatus, eventIDs, contextDrafts, err = lockAndBuildRuntimeInboxCommitTx(ctx, tx, request, inputKind)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if inboxStatus == "committed" {
-		return nil, status.Error(codes.FailedPrecondition, "committed runtime input is missing idempotency state")
-	}
-	if expectedEventType := commitInputEventType(inputKind); expectedEventType != "" {
-		if err := requireCommitInputEventTypesTx(ctx, tx, request.GetScope(), eventIDs, expectedEventType); err != nil {
-			return nil, err
-		}
-	}
-	if inputKind == "approval_review" {
-		if err := requireApprovalReviewerInputTargetTx(ctx, tx, request.GetScope()); err != nil {
-			return nil, err
-		}
-		approvalReviewEventID := id.New("evt_")
-		if err := createApprovalReviewInputEventTx(
-			ctx,
-			tx,
-			request.GetScope(),
-			key,
-			approvalReviewEventID,
-			now,
-		); err != nil {
-			return nil, err
-		}
-		eventIDs = []string{approvalReviewEventID}
-		if len(contextDrafts) != 1 {
-			return nil, status.Error(codes.Internal, "approval review context is incomplete")
-		}
-		contextDrafts[0].sourceEventID = approvalReviewEventID
-	}
-	if inputKind == "agent_mail" {
-		if err := runtimecontrol.RequireAgentMailInputTargetTx(ctx, tx, request.GetScope()); err != nil {
-			return nil, err
-		}
-	}
-	if err := markRuntimeInboxCommittedTx(ctx, tx, request.GetScope(), key, now); err != nil {
-		return nil, err
-	}
-	if inputKind != "approval_review" {
-		if err := markSessionEventsProcessed(ctx, tx, request.GetScope(), eventIDs, now); err != nil {
-			return nil, err
-		}
-	}
-	if inputKind == "tool_confirmation" {
-		if err := settleToolConfirmationEventsTx(ctx, tx, request.GetScope(), eventIDs, now); err != nil {
-			return nil, err
-		}
-	}
-	assignedSequences, err := insertCommitInputContextDraftsTx(
-		ctx,
-		tx,
-		request.GetScope(),
-		contextDrafts,
-		now,
-	)
+	scope := request.GetScope()
+	mailbox, ok, err := runtimecontrol.LockMailboxRowTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), key)
 	if err != nil {
 		return nil, err
 	}
-	result := &commitInputsTypedResult{assignedContextSequences: assignedSequences}
-	if inputKind == "interrupt_control" {
-		if err := cancelAcceptedApprovalReviewInputsTx(ctx, tx, request.GetScope(), now); err != nil {
+	binding := scope.GetBinding()
+	if !ok || mailbox.BindingID.String != binding.GetBindingId() || mailbox.BindingGeneration.Int64 != binding.GetBindingGeneration() ||
+		mailbox.TargetPodUID.String != binding.GetTargetPodUid() || (mailbox.Status != "delivering" && mailbox.Status != "accepted" && mailbox.Status != "committed") {
+		return nil, status.Error(codes.FailedPrecondition, "runtime input is not deliverable")
+	}
+	if mailbox.SessionThreadID != scope.GetSessionThreadId() || mailbox.InputKind != inputKind {
+		return nil, status.Error(codes.AlreadyExists, "commit inputs target conflicts with runtime inbox")
+	}
+	if mailbox.Status == "committed" {
+		return nil, status.Error(codes.FailedPrecondition, "committed runtime input is missing idempotency state")
+	}
+	switch inputKind {
+	case "interrupt_control":
+		return commitInterruptInputTx(ctx, tx, scope, mailbox, now)
+	case "approval_review":
+		if err := requireApprovalReviewerInputTargetTx(ctx, tx, scope); err != nil {
 			return nil, err
 		}
-		scope := request.GetScope()
-		cancelledEventIDs, err := runtimecontrol.CancelInterruptedAcceptedInputsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), eventIDs[0], now)
+		contentJSON, err := approvalReviewContentJSON(request.GetApprovalReviewText())
 		if err != nil {
 			return nil, err
 		}
-		if err := markSessionEventsProcessed(ctx, tx, scope, cancelledEventIDs, now); err != nil {
+		if _, err := tx.Exec(ctx,
+			`UPDATE session_runtime_inbox SET content_json = $4, updated_at = $5
+			  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3`,
+			scope.GetWorkspaceId(), scope.GetSessionId(), key, contentJSON, now,
+		); err != nil {
 			return nil, err
 		}
-		result.interruptToolResults, err = settleInterruptedThreadToolsTx(
-			ctx,
-			tx,
-			request.GetScope(),
-			eventIDs[0],
-			now,
-		)
+		mailbox.ContentJSON = sql.NullString{String: contentJSON, Valid: true}
+	case "agent_mail":
+		if err := runtimecontrol.RequireAgentMailInputTargetTx(ctx, tx, scope); err != nil {
+			return nil, err
+		}
+	case "tool_confirmation":
+		items, err := runtimecontrol.InputContentItems(mailbox.ContentJSON.String)
 		if err != nil {
 			return nil, err
 		}
-		if err := runtimecontrol.EnsureIdleCleanupScheduledTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now); err != nil {
+		if len(items) != 1 {
+			return nil, status.Error(codes.FailedPrecondition, "tool confirmation source is malformed")
+		}
+		if err := recordToolConfirmationDecisionTx(ctx, tx, scope, string(items[0]), now); err != nil {
 			return nil, err
 		}
 	}
+	committed, err := runtimecontrol.CommitInputTx(ctx, tx, scope, mailbox, now)
+	if err != nil {
+		return nil, err
+	}
+	return &commitInputsTypedResult{assignedContextSequences: committed.Sequences}, nil
+}
+
+func commitInterruptInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, mailbox runtimecontrol.MailboxRow, now time.Time) (*commitInputsTypedResult, error) {
+	if err := cancelAcceptedApprovalReviewInputsTx(ctx, tx, scope, now); err != nil {
+		return nil, err
+	}
+	result := &commitInputsTypedResult{}
+	commit, err := runtimecontrol.CommitInterruptTx(ctx, tx, scope, mailbox, func(waiting bool) error {
+		var err error
+		result.interruptToolResults, err = settleInterruptedThreadToolsTx(ctx, tx, scope, mailbox.RuntimeInputID, waiting, now)
+		return err
+	}, now)
+	if err != nil {
+		return nil, err
+	}
+	result.cancelledRuntimeInputIDs = commit.CancelledRuntimeInputIDs
+	sequences := make([]int64, 0)
+	for _, input := range commit.CommittedInputs {
+		sequences = append(sequences, input.Sequences...)
+	}
+	if len(sequences) != 0 {
+		if result.committedEntries, err = loadThreadEntriesTx(ctx, tx, scope, sequences); err != nil {
+			return nil, err
+		}
+	}
+	if err := runtimecontrol.EnsureIdleCleanupScheduledTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+func approvalReviewContentJSON(texts []string) (string, error) {
+	items := make([]json.RawMessage, 0, len(texts))
+	for _, text := range texts {
+		encoded, err := json.Marshal(text)
+		if err != nil {
+			return "", err
+		}
+		items = append(items, encoded)
+	}
+	return runtimecontrol.InputContentJSON(items...)
 }
 
 // An interrupt that wins after Reviewer admission takes over the accepted
@@ -331,38 +331,6 @@ func cancelAcceptedApprovalReviewInputsTx(
 		  )`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), now)
 	return err
-}
-
-func createApprovalReviewInputEventTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-	runtimeInputID string,
-	eventID string,
-	now time.Time,
-) error {
-	if eventID == "" {
-		return status.Error(codes.InvalidArgument, "approval review event id is invalid")
-	}
-	sequence, err := runtimecontrol.NextSessionEventSequenceTx(ctx, tx, scope)
-	if err != nil {
-		return err
-	}
-	payloadJSON, err := runtimecontrol.MarshalJSON(map[string]any{
-		"type":             "approval_review.input",
-		"runtime_input_id": runtimeInputID,
-	})
-	if err != nil {
-		return err
-	}
-	if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
-		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), SessionThreadID: scope.GetSessionThreadId(),
-		EventID: eventID, Sequence: sequence, Type: "approval_review.input", PayloadJSON: payloadJSON,
-		Visibility: "internal", SessionVisible: false, RuntimeWriteID: runtimeInputID, CreatedAt: now, ProcessedAt: &now,
-	}); err != nil {
-		return err
-	}
-	return nil
 }
 
 func commitInputsKindUsesRuntimeInbox(inputKind string) bool {
@@ -399,244 +367,11 @@ func commitInputKindTx(ctx context.Context, tx *dbconnect.Tx, request *bridgev1.
 	return inputKind, nil
 }
 
-type commitInputContextDraft struct {
-	contextKind   string
-	sourceEventID string
-	parts         []map[string]any
-}
-
-func lockAndBuildRuntimeInboxCommitTx(ctx context.Context, tx *dbconnect.Tx, request *bridgev1.CommitInputsRequest, inputKind string) (string, []string, []commitInputContextDraft, error) {
-	scope := request.GetScope()
-	runtimeInputID := request.GetRuntimeInputId()
-	row := tx.QueryRow(ctx,
-		`SELECT session_id, session_thread_id, input_kind, event_ids_json,
-		        sequence_from, sequence_to, status, binding_id, binding_generation, target_pod_uid
-		   FROM session_runtime_inbox
-		  WHERE workspace_id = $1
-		    AND runtime_input_id = $2
-		  FOR UPDATE`,
-		scope.GetWorkspaceId(),
-		runtimeInputID,
-	)
-	var inboxSessionID string
-	var inboxThreadID string
-	var inboxKind string
-	var inboxEventIDsJSON string
-	var inboxSequenceFrom sql.NullInt64
-	var inboxSequenceTo sql.NullInt64
-	var inboxStatus string
-	var inboxBindingID string
-	var inboxBindingGeneration int64
-	var inboxTargetPodUID string
-	if err := row.Scan(
-		&inboxSessionID,
-		&inboxThreadID,
-		&inboxKind,
-		&inboxEventIDsJSON,
-		&inboxSequenceFrom,
-		&inboxSequenceTo,
-		&inboxStatus,
-		&inboxBindingID,
-		&inboxBindingGeneration,
-		&inboxTargetPodUID,
-	); dbconnect.IsNoRows(err) {
-		return "", nil, nil, status.Error(codes.FailedPrecondition, "runtime input is not deliverable")
-	} else if err != nil {
-		return "", nil, nil, err
-	}
-	if inboxBindingID != scope.GetBinding().GetBindingId() ||
-		inboxBindingGeneration != scope.GetBinding().GetBindingGeneration() ||
-		inboxTargetPodUID != scope.GetBinding().GetTargetPodUid() ||
-		(inboxStatus != "delivering" && inboxStatus != "accepted" && inboxStatus != "committed") {
-		return "", nil, nil, status.Error(codes.FailedPrecondition, "runtime input is not deliverable")
-	}
-	var inboxEventIDs []string
-	if err := json.Unmarshal([]byte(inboxEventIDsJSON), &inboxEventIDs); err != nil {
-		return "", nil, nil, status.Error(codes.FailedPrecondition, "runtime inbox payload is invalid")
-	}
-	if inboxSessionID != scope.GetSessionId() ||
-		inboxThreadID != scope.GetSessionThreadId() ||
-		inboxKind != inputKind {
-		return "", nil, nil, status.Error(codes.AlreadyExists, "commit inputs target conflicts with runtime inbox")
-	}
-	_ = inboxSequenceFrom
-	_ = inboxSequenceTo
-	if inputKind == "approval_review" {
-		return inboxStatus, inboxEventIDs, []commitInputContextDraft{runtimeTextContextDraft("user", request.GetApprovalReviewText())}, nil
-	}
-	creates, err := buildRuntimeInboxContextDraftsTx(ctx, tx, scope, inputKind, inboxEventIDs)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	return inboxStatus, inboxEventIDs, creates, nil
-}
-
-func buildRuntimeInboxContextDraftsTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-	inputKind string,
-	eventIDs []string,
-) ([]commitInputContextDraft, error) {
-	if inputKind == "interrupt_control" {
-		return nil, nil
-	}
-	if inputKind == "rejection" && len(eventIDs) == 0 {
-		return nil, status.Error(codes.FailedPrecondition, "rejection input source is missing")
-	}
-	creates := make([]commitInputContextDraft, 0, len(eventIDs))
-	for _, eventID := range eventIDs {
-		var eventType string
-		var payloadJSON string
-		if err := tx.QueryRow(ctx, `SELECT type,payload_json FROM session_events
-			WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND event_id=$4 FOR UPDATE`,
-			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), eventID,
-		).Scan(&eventType, &payloadJSON); err != nil {
-			return nil, err
-		}
-		switch inputKind {
-		case "messages":
-			if eventType != "user.message" {
-				return nil, status.Error(codes.FailedPrecondition, "message input source is invalid")
-			}
-			var payload struct {
-				Content []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				} `json:"content"`
-			}
-			if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
-				return nil, status.Error(codes.FailedPrecondition, "message input source is malformed")
-			}
-			texts := make([]string, 0, len(payload.Content))
-			for _, content := range payload.Content {
-				if content.Type == "text" {
-					texts = append(texts, content.Text)
-				}
-			}
-			if len(texts) != 0 {
-				draft := runtimeTextContextDraft("user", texts)
-				draft.sourceEventID = eventID
-				creates = append(creates, draft)
-			}
-		case "rejection":
-			if len(creates) == 0 {
-				draft := runtimeTextContextDraft(
-					"assistant", []string{"The session runtime could not accept this input."},
-				)
-				draft.sourceEventID = eventID
-				creates = append(creates, draft)
-			}
-		case "tool_confirmation":
-			if eventType != "user.tool_confirmation" {
-				return nil, status.Error(codes.FailedPrecondition, "tool confirmation source is invalid")
-			}
-			var payload struct {
-				Result      string  `json:"result"`
-				DenyMessage *string `json:"deny_message"`
-			}
-			if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil || (payload.Result != "allow" && payload.Result != "deny") {
-				return nil, status.Error(codes.FailedPrecondition, "tool confirmation source is malformed")
-			}
-			text := "Approval allowed"
-			if payload.Result == "deny" {
-				text = "Approval denied"
-				if payload.DenyMessage != nil && *payload.DenyMessage != "" {
-					text += ": " + *payload.DenyMessage
-				}
-			}
-			draft := runtimeTextContextDraft("user", []string{text})
-			draft.sourceEventID = eventID
-			creates = append(creates, draft)
-		case "agent_mail":
-			if eventType != "agent.thread_message_received" {
-				return nil, status.Error(codes.FailedPrecondition, "agent mail source is invalid")
-			}
-			storedMessage, err := runtimecontrol.AgentMailMessageFromEventPayload(payloadJSON)
-			if err != nil {
-				return nil, err
-			}
-			publicMessage, err := runtimecontrol.ValidatedPublicInterAgentMessageJSON(storedMessage)
-			if err != nil {
-				return nil, err
-			}
-			content, err := runtimecontrol.AgentMailContentFromPublicMessage(publicMessage)
-			if err != nil {
-				return nil, err
-			}
-			draft := runtimeTextContextDraft("user", []string{content})
-			draft.sourceEventID = eventID
-			creates = append(creates, draft)
-		default:
-			return nil, status.Error(codes.FailedPrecondition, "runtime input kind is not committable")
-		}
-	}
-	return creates, nil
-}
-
-func runtimeTextContextDraft(contextKind string, texts []string) commitInputContextDraft {
-	parts := make([]map[string]any, 0, len(texts))
-	for _, text := range texts {
-		parts = append(parts, map[string]any{"type": "text", "text": text})
-	}
-	return commitInputContextDraft{contextKind: contextKind, parts: parts}
-}
-
-func insertCommitInputContextDraftsTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-	drafts []commitInputContextDraft,
-	now time.Time,
-) ([]int64, error) {
-	assigned := make([]int64, 0, len(drafts))
-	for _, draft := range drafts {
-		if draft.contextKind != "user" && draft.contextKind != "assistant" && draft.contextKind != "runtime_notification" {
-			return nil, status.Error(codes.Internal, "runtime input context kind is invalid")
-		}
-		if len(draft.parts) == 0 {
-			return nil, status.Error(codes.FailedPrecondition, "runtime input context is empty")
-		}
-		for _, part := range draft.parts {
-			if err := runtimecontrol.ValidateStoredRuntimeContextPart(part); err != nil {
-				return nil, status.Error(codes.FailedPrecondition, "runtime input context is malformed")
-			}
-		}
-		var sequence int64
-		if err := tx.QueryRow(ctx,
-			`SELECT COALESCE(MAX(sequence), 0) + 1 FROM session_messages
-			  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3`,
-			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-		).Scan(&sequence); err != nil {
-			return nil, err
-		}
-		dataJSON, err := runtimecontrol.RuntimeContextDataJSON(draft.parts)
-		if err != nil {
-			return nil, err
-		}
-		var sourceEventID any
-		if draft.sourceEventID != "" {
-			sourceEventID = draft.sourceEventID
-		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO session_messages (
-				workspace_id,session_id,session_thread_id,message_id,sequence,kind,
-				data_json,source_event_id,created_at,updated_at
-			 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`,
-			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-			id.New("msg_"), sequence, draft.contextKind, dataJSON, sourceEventID, now,
-		); err != nil {
-			return nil, err
-		}
-		assigned = append(assigned, sequence)
-	}
-	return assigned, nil
-}
-
 type commitInputsTypedResult struct {
 	assignedContextSequences []int64
 	interruptToolResults     []*bridgev1.RuntimeInterruptToolResult
-	pendingAttachmentJSON    []string
+	cancelledRuntimeInputIDs []string
+	committedEntries         []*bridgev1.LoadedEntry
 }
 
 func marshalCommitInputsReplay(inputKind string, result *commitInputsTypedResult) (string, error) {
@@ -664,7 +399,6 @@ func unmarshalCommitInputsReplay(inputKind string, raw string) (*commitInputsTyp
 			}
 		}
 		result.assignedContextSequences = append([]int64(nil), application.Context.GetAssignedContextSequences()...)
-		result.pendingAttachmentJSON = append([]string(nil), application.Context.GetPendingAttachmentJson()...)
 	case *bridgev1.CommitInputsCommitted_Interrupt:
 		if inputKind != "interrupt_control" || application.Interrupt == nil {
 			return nil, status.Error(codes.FailedPrecondition, "commit inputs replay facts are invalid")
@@ -687,6 +421,8 @@ func unmarshalCommitInputsReplay(inputKind string, raw string) (*commitInputsTyp
 			}
 		}
 		result.interruptToolResults = append([]*bridgev1.RuntimeInterruptToolResult(nil), application.Interrupt.GetInterruptToolResults()...)
+		result.cancelledRuntimeInputIDs = append([]string(nil), application.Interrupt.GetCancelledRuntimeInputIds()...)
+		result.committedEntries = append([]*bridgev1.LoadedEntry(nil), application.Interrupt.GetCommittedEntries()...)
 	default:
 		return nil, status.Error(codes.FailedPrecondition, "commit inputs replay facts are invalid")
 	}
@@ -696,170 +432,18 @@ func unmarshalCommitInputsReplay(inputKind string, raw string) (*commitInputsTyp
 func commitInputsCommittedResult(inputKind string, result *commitInputsTypedResult) *bridgev1.CommitInputsCommitted {
 	if inputKind == "interrupt_control" {
 		return &bridgev1.CommitInputsCommitted{Application: &bridgev1.CommitInputsCommitted_Interrupt{
-			Interrupt: &bridgev1.CommitInputsInterruptApplication{InterruptToolResults: result.interruptToolResults},
+			Interrupt: &bridgev1.CommitInputsInterruptApplication{
+				InterruptToolResults:     result.interruptToolResults,
+				CancelledRuntimeInputIds: result.cancelledRuntimeInputIDs,
+				CommittedEntries:         result.committedEntries,
+			},
 		}}
 	}
 	return &bridgev1.CommitInputsCommitted{Application: &bridgev1.CommitInputsCommitted_Context{
 		Context: &bridgev1.CommitInputsContextApplication{
 			AssignedContextSequences: result.assignedContextSequences,
-			PendingAttachmentJson:    result.pendingAttachmentJSON,
 		},
 	}}
-}
-
-func markRuntimeInboxCommittedTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID string, now time.Time) error {
-	result, err := tx.Exec(ctx,
-		`UPDATE session_runtime_inbox
-		    SET status = 'committed',
-		        committed_at = COALESCE(committed_at, $5),
-		        updated_at = $5
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND runtime_input_id = $3
-		    AND binding_id = $4
-		    AND binding_generation = $6
-		    AND target_pod_uid = $7
-		    AND status IN ('delivering', 'accepted')`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		runtimeInputID,
-		scope.GetBinding().GetBindingId(),
-		now,
-		scope.GetBinding().GetBindingGeneration(),
-		scope.GetBinding().GetTargetPodUid(),
-	)
-	if err != nil {
-		return err
-	}
-	if !runtimecontrol.RowsAffected(result) {
-		return status.Error(codes.FailedPrecondition, "runtime input is not deliverable")
-	}
-	return nil
-}
-
-func markSessionEventsProcessed(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, eventIDs []string, now time.Time) error {
-	for _, eventID := range eventIDs {
-		_, revised, err := sessioneventwrite.RecordProcessedRevisionTx(ctx, tx, sessioneventwrite.ProcessedRevision{
-			WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), SessionThreadID: scope.GetSessionThreadId(),
-			EventID: eventID, ProcessedAt: now,
-		})
-		if err != nil {
-			return err
-		}
-		if !revised {
-			alreadyProcessed, exists, err := sessionEventProcessedState(ctx, tx, scope, eventID)
-			if err != nil {
-				return err
-			}
-			if !exists {
-				return status.Error(codes.FailedPrecondition, "runtime input event is not committable")
-			}
-			if alreadyProcessed {
-				continue
-			}
-			return status.Error(codes.FailedPrecondition, "runtime input event is not committable")
-		}
-	}
-	return nil
-}
-
-func sessionEventProcessedState(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, eventID string) (bool, bool, error) {
-	var processedAt sql.NullTime
-	err := tx.QueryRow(ctx,
-		`SELECT processed_at
-		   FROM session_events
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		    AND event_id = $4`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		eventID,
-	).Scan(&processedAt)
-	if dbconnect.IsNoRows(err) {
-		return false, false, nil
-	}
-	if err != nil {
-		return false, false, err
-	}
-	return processedAt.Valid, true, nil
-}
-
-func requireCommitInputEventTypesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, eventIDs []string, expectedType string) error {
-	for _, eventID := range eventIDs {
-		var eventType string
-		err := tx.QueryRow(ctx,
-			`SELECT type
-			   FROM session_events
-			  WHERE workspace_id = $1
-			    AND session_id = $2
-			    AND session_thread_id = $3
-			    AND event_id = $4
-			  FOR UPDATE`,
-			scope.GetWorkspaceId(),
-			scope.GetSessionId(),
-			scope.GetSessionThreadId(),
-			eventID,
-		).Scan(&eventType)
-		if dbconnect.IsNoRows(err) {
-			return status.Error(codes.FailedPrecondition, "runtime input event is not committable")
-		}
-		if err != nil {
-			return err
-		}
-		if eventType != expectedType && (expectedType != "user.interrupt" || eventType != runtimecontrol.ChildInterruptRequestedEventType) {
-			return status.Error(codes.FailedPrecondition, "runtime input event type is not committable")
-		}
-	}
-	return nil
-}
-
-func settleToolConfirmationEventsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, eventIDs []string, now time.Time) error {
-	for _, eventID := range eventIDs {
-		row := tx.QueryRow(ctx,
-			`SELECT type, payload_json
-			   FROM session_events
-			  WHERE workspace_id = $1
-			    AND session_id = $2
-			    AND session_thread_id = $3
-			    AND event_id = $4
-			  FOR UPDATE`,
-			scope.GetWorkspaceId(),
-			scope.GetSessionId(),
-			scope.GetSessionThreadId(),
-			eventID,
-		)
-		var eventType string
-		var payloadJSON string
-		if err := row.Scan(&eventType, &payloadJSON); dbconnect.IsNoRows(err) {
-			return status.Error(codes.FailedPrecondition, "runtime input event is not committable")
-		} else if err != nil {
-			return err
-		}
-		if eventType != "user.tool_confirmation" {
-			return status.Error(codes.FailedPrecondition, "runtime input event type is not committable")
-		}
-		if err := recordPendingToolConfirmationDecisionTx(ctx, tx, scope, payloadJSON, now); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func commitInputEventType(inputKind string) string {
-	switch inputKind {
-	case "messages":
-		return "user.message"
-	case "interrupt_control":
-		return "user.interrupt"
-	case "tool_confirmation":
-		return "user.tool_confirmation"
-	case "agent_mail":
-		return "agent.thread_message_received"
-	default:
-		return ""
-	}
 }
 
 func requireApprovalReviewerInputTargetTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
@@ -873,51 +457,49 @@ func requireApprovalReviewerInputTargetTx(ctx context.Context, tx *dbconnect.Tx,
 	return nil
 }
 
-func recordPendingToolConfirmationDecisionTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, payloadJSON string, now time.Time) error {
-	var payload struct {
-		ToolUseID      string `json:"tool_use_id"`
-		ToolUseEventID string `json:"tool_use_event_id"`
-		Result         string `json:"result"`
-		Decision       string `json:"decision"`
-		DenyMessage    string `json:"deny_message"`
+func recordToolConfirmationDecisionTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, contentJSON string, now time.Time) error {
+	var content struct {
+		ToolUseID   string `json:"tool_use_id"`
+		Result      string `json:"result"`
+		DenyMessage string `json:"deny_message"`
 	}
-	if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
-		return status.Error(codes.FailedPrecondition, "tool confirmation event is not committable")
+	if err := json.Unmarshal([]byte(contentJSON), &content); err != nil {
+		return status.Error(codes.FailedPrecondition, "tool confirmation source is malformed")
 	}
-	toolUseID := runtimecontrol.DefaultString(payload.ToolUseEventID, payload.ToolUseID)
-	decision := runtimecontrol.DefaultString(payload.Decision, payload.Result)
-	if toolUseID == "" || (decision != "allow" && decision != "deny") || (decision == "allow" && payload.DenyMessage != "") {
-		return status.Error(codes.FailedPrecondition, "tool confirmation event is not committable")
+	if content.ToolUseID == "" || (content.Result != "allow" && content.Result != "deny") || (content.Result == "allow" && content.DenyMessage != "") {
+		return status.Error(codes.FailedPrecondition, "tool confirmation source is malformed")
 	}
 	var denyMessage any
-	if decision == "deny" && payload.DenyMessage != "" {
-		denyMessage = payload.DenyMessage
+	if content.Result == "deny" && content.DenyMessage != "" {
+		denyMessage = content.DenyMessage
 	}
-	result, err := tx.Exec(ctx,
-		`UPDATE session_pending_tool_uses
-		    SET decision = $5,
-		        deny_message = $6,
-		        status = 'resolving',
-		        updated_at = $7
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3
-		    AND tool_use_event_id = $4
-		    AND status = 'resolving'
-		    AND (decision IS NULL OR (decision = $5 AND deny_message IS NOT DISTINCT FROM $6))`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-		toolUseID,
-		decision,
-		denyMessage,
-		now,
-	)
+	var callStatus string
+	var decision, storedDenyMessage sql.NullString
+	err := tx.QueryRow(ctx,
+		`SELECT status, decision, deny_message FROM session_tool_calls
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4
+		  FOR UPDATE`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), content.ToolUseID,
+	).Scan(&callStatus, &decision, &storedDenyMessage)
+	if dbconnect.IsNoRows(err) {
+		return status.Error(codes.FailedPrecondition, "tool confirmation call is not committable")
+	}
 	if err != nil {
 		return err
 	}
-	if runtimecontrol.RowsAffected(result) {
+	switch callStatus {
+	case "resolved", "cancelled":
 		return nil
+	case "resolving":
+		if decision.String == content.Result && storedDenyMessage.String == content.DenyMessage {
+			return nil
+		}
+		return status.Error(codes.FailedPrecondition, "tool confirmation call is not committable")
 	}
-	return status.Error(codes.FailedPrecondition, "tool confirmation pending row is not committable")
+	_, err = tx.Exec(ctx,
+		`UPDATE session_tool_calls SET decision = $5, deny_message = $6, status = 'resolving', updated_at = $7
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4 AND status = 'pending'`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), content.ToolUseID, content.Result, denyMessage, now,
+	)
+	return err
 }
