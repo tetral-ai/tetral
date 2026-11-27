@@ -164,7 +164,7 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 		    AND inbox.binding_id = $3
 		    AND inbox.binding_generation = $4
 		    AND inbox.target_pod_uid = $5
-		  ORDER BY inbox.created_at, inbox.runtime_input_id
+		  ORDER BY inbox.accept_order
 		  FOR UPDATE OF inbox`,
 		workspaceID,
 		sessionID,

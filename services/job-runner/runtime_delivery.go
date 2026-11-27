@@ -1096,7 +1096,7 @@ func enqueueQueuedNonStartingInputsTx(ctx context.Context, tx *dbconnect.Tx, wor
 		        WHERE job.workspace_id = inbox.workspace_id AND job.kind = 'runtime_input'
 		          AND job.dedupe_key = 'runtime_input:' || inbox.workspace_id || ':' || inbox.session_id || ':' || inbox.runtime_input_id
 		          AND job.status IN ('pending', 'leased'))
-		 ORDER BY inbox.created_at, inbox.runtime_input_id
+		 ORDER BY inbox.accept_order
 		 FOR UPDATE OF inbox`, workspaceID, sessionID, queue.NonStartingRuntimeInputKinds())
 	if err != nil {
 		return err
