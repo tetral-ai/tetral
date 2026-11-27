@@ -16,6 +16,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -512,28 +513,28 @@ func (t *postgresqlTransaction) CreatePrimaryThread(ctx context.Context, thread 
 	if thread.UpdatedAt.IsZero() {
 		thread.UpdatedAt = thread.CreatedAt
 	}
-	if _, err := t.tx.Exec(ctx,
-		`INSERT INTO session_threads (
-				workspace_id, id, session_id, parent_thread_id, role, visibility, status,
-				agent_type, title, task_name, is_trunk, created_at, last_active_at, closed_at, archived_at, updated_at
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
-		string(t.workspaceID),
-		thread.ID,
-		thread.SessionID,
-		nullablePointerString(thread.ParentThreadID),
-		string(thread.Role),
-		string(thread.Visibility),
-		string(thread.Status),
-		thread.AgentType,
-		nullablePointerString(thread.Title),
-		nullablePointerString(thread.TaskName),
-		thread.IsTrunk,
-		thread.CreatedAt,
-		thread.LastActiveAt,
-		thread.ClosedAt,
-		thread.ArchivedAt,
-		thread.UpdatedAt,
-	); err != nil {
+	rawTx, err := t.rawDBTx()
+	if err != nil {
+		return err
+	}
+	if err := runtimecontrol.InsertSessionThreadTx(ctx, rawTx, runtimecontrol.SessionThreadRow{
+		WorkspaceID:    string(t.workspaceID),
+		ID:             thread.ID,
+		SessionID:      thread.SessionID,
+		ParentThreadID: thread.ParentThreadID,
+		Role:           string(thread.Role),
+		Visibility:     string(thread.Visibility),
+		Status:         string(thread.Status),
+		AgentType:      thread.AgentType,
+		Title:          thread.Title,
+		TaskName:       thread.TaskName,
+		IsTrunk:        thread.IsTrunk,
+		CreatedAt:      thread.CreatedAt,
+		LastActiveAt:   thread.LastActiveAt,
+		ClosedAt:       thread.ClosedAt,
+		ArchivedAt:     thread.ArchivedAt,
+		UpdatedAt:      thread.UpdatedAt,
+	}); err != nil {
 		return mapPostgreSQLSessionError(err)
 	}
 	result, err := t.tx.Exec(ctx,
@@ -1192,29 +1193,10 @@ func cancelSessionRuntimeCustodyForDelete(ctx context.Context, tx *dbconnect.Tx,
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE queue_jobs
-		    SET status='cancelled', cancelled_at=$3,
-		        lease_token=NULL, leased_by=NULL, leased_at=NULL, leased_until=NULL,
-		        lease_previous_attempt_count=NULL, updated_at=$3
-		  WHERE workspace_id=$1
-		    AND causal_session_id=$2
-		    AND kind IN ($4, $5, $6, $7)
-		    AND status IN ('pending', 'leased')`,
-		string(workspaceID), sessionID, now,
-		queue.KindRuntimeInput, queue.KindRuntimeRecovery, queue.KindRuntimeConfigUpdate, queue.KindCleanupSession,
-	); err != nil {
+	if err := queue.CancelSessionRuntimeJobsTx(ctx, tx, workspaceID, sessionID, now); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx,
-		`UPDATE session_runtime_inbox
-		    SET status='cancelled', updated_at=$3
-		  WHERE workspace_id=$1
-		    AND session_id=$2
-		    AND status IN ('queued', 'delivering', 'accepted', 'parked')`,
-		string(workspaceID), sessionID, now,
-	)
-	return err
+	return runtimecontrol.CancelDeletedSessionInputsTx(ctx, tx, string(workspaceID), sessionID, now)
 }
 
 func (t *postgresqlTransaction) enqueueSessionDeleteCleanup(ctx context.Context, sessionID string, deleteCleanupID string, timestamp time.Time) error {
@@ -1422,24 +1404,12 @@ func (t *postgresqlTransaction) ArchiveThread(ctx context.Context, sessionID str
 	if err := t.rejectUnresolvedThreadWait(ctx, sessionID, threadID); err != nil {
 		return nil, err
 	}
-	result, err := t.tx.Exec(ctx,
-		`UPDATE session_threads
-		    SET archived_at = $4,
-		        updated_at = $4
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND id = $3
-		    AND archived_at IS NULL`,
-		string(t.workspaceID),
-		sessionID,
-		threadID,
-		archivedAt,
-	)
+	rawTx, err := t.rawDBTx()
 	if err != nil {
 		return nil, err
 	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return t.GetThread(ctx, sessionID, threadID)
+	if _, err := runtimecontrol.ArchiveThreadTx(ctx, rawTx, string(t.workspaceID), sessionID, threadID, archivedAt); err != nil {
+		return nil, err
 	}
 	return t.GetThread(ctx, sessionID, threadID)
 }

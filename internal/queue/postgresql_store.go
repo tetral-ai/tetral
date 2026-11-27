@@ -820,12 +820,198 @@ func AssertExactLeaseTx(ctx context.Context, tx *dbconnect.Tx, request ExactLeas
 }
 
 func CancelRuntimeInputJobsTx(ctx context.Context, tx queueMutationTransaction, workspaceID, sessionID, runtimeInputID string, now time.Time) error {
+	return CancelActiveRuntimeInputJobsTx(ctx, tx, workspaceID, sessionID, []string{runtimeInputID}, now)
+}
+
+func CancelActiveRuntimeInputJobsTx(ctx context.Context, tx queueMutationTransaction, workspaceID, sessionID string, runtimeInputIDs []string, now time.Time) error {
+	if len(runtimeInputIDs) == 0 {
+		return nil
+	}
 	_, err := tx.Exec(ctx, `UPDATE queue_jobs
 		SET status='cancelled',cancelled_at=$4,lease_token=NULL,leased_by=NULL,leased_at=NULL,leased_until=NULL,lease_previous_attempt_count=NULL,updated_at=$4
 		WHERE workspace_id=$1 AND status IN ('pending','leased')
-		 AND dedupe_key='runtime_input:' || $1 || ':' || $2 || ':' || $3`,
-		workspaceID, sessionID, runtimeInputID, now)
+		 AND dedupe_key IN (SELECT 'runtime_input:' || $1 || ':' || $2 || ':' || input_id FROM unnest($3::text[]) AS input_id)`,
+		workspaceID, sessionID, runtimeInputIDs, now)
 	return err
+}
+
+func CancelPendingRuntimeInputJobsTx(ctx context.Context, tx queueMutationTransaction, workspaceID, sessionID string, runtimeInputIDs []string, now time.Time) error {
+	if len(runtimeInputIDs) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE queue_jobs
+		SET status='cancelled', cancelled_at=$4, updated_at=$4
+		WHERE workspace_id=$1 AND kind='runtime_input' AND status='pending'
+		 AND dedupe_key IN (SELECT 'runtime_input:' || $1 || ':' || $2 || ':' || input_id FROM unnest($3::text[]) AS input_id)`,
+		workspaceID, sessionID, runtimeInputIDs, now)
+	return err
+}
+
+func CancelSessionRuntimeJobsTx(ctx context.Context, tx queueMutationTransaction, workspaceID workspace.ID, sessionID string, now time.Time) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE queue_jobs
+		    SET status='cancelled', cancelled_at=$4,
+		        lease_token=NULL, leased_by=NULL, leased_at=NULL, leased_until=NULL,
+		        lease_previous_attempt_count=NULL, updated_at=$4
+		  WHERE workspace_id=$1 AND causal_session_id=$2 AND partition_key=$3
+		    AND kind IN ($5, $6, $7, $8)
+		    AND status IN ('pending','leased')`,
+		string(workspaceID), sessionID, FormatSessionPartitionKey(workspaceID, sessionID), now,
+		KindRuntimeInput, KindRuntimeRecovery, KindRuntimeConfigUpdate, KindCleanupSession,
+	)
+	return err
+}
+
+func MakePendingJobAvailableTx(ctx context.Context, tx queueMutationTransaction, workspaceID, jobID string, now time.Time) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE queue_jobs
+		    SET available_at = $3, ready_at = clock_timestamp(), updated_at = $3
+		  WHERE workspace_id = $1 AND id = $2 AND status = 'pending'`,
+		workspaceID, jobID, now,
+	)
+	return err
+}
+
+func ReturnJobToPendingTx(ctx context.Context, tx queueMutationTransaction, workspaceID, jobID string, now time.Time) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE queue_jobs
+		    SET status = 'pending', available_at = $3, ready_at = clock_timestamp(),
+		        lease_token = NULL, leased_by = NULL, leased_at = NULL, leased_until = NULL,
+		        lease_previous_attempt_count = NULL, updated_at = $3
+		  WHERE workspace_id = $1 AND id = $2 AND status IN ('pending', 'leased')`,
+		workspaceID, jobID, now,
+	)
+	return err
+}
+
+func CancelExactLeasedJobTx(ctx context.Context, tx queueMutationTransaction, lease ExactLeaseRequest, now time.Time) (bool, error) {
+	result, err := tx.Exec(ctx,
+		`UPDATE queue_jobs
+		    SET status='cancelled', cancelled_at=$4,
+		        lease_token=NULL, leased_by=NULL, leased_at=NULL, leased_until=NULL,
+		        lease_previous_attempt_count=NULL, updated_at=$4
+		  WHERE workspace_id=$1 AND id=$2 AND lease_token=$3
+		    AND kind=$5 AND partition_key=$6 AND dedupe_key=$7 AND status='leased'`,
+		string(lease.WorkspaceID), lease.JobID, lease.LeaseToken, now, lease.Kind, lease.PartitionKey, lease.DedupeKey,
+	)
+	if err != nil {
+		return false, err
+	}
+	return rowsAffected(result), nil
+}
+
+func CancelLeasedJobTx(ctx context.Context, tx queueMutationTransaction, workspaceID workspace.ID, jobID, leaseToken string, now time.Time) (bool, error) {
+	result, err := tx.Exec(ctx,
+		`UPDATE queue_jobs
+		    SET status='cancelled', cancelled_at=$4,
+		        lease_token=NULL, leased_by=NULL, leased_at=NULL, leased_until=NULL,
+		        lease_previous_attempt_count=NULL, updated_at=$4
+		  WHERE workspace_id=$1 AND id=$2 AND lease_token=$3
+		    AND status='leased' AND leased_until > clock_timestamp()`,
+		string(workspaceID), jobID, leaseToken, now,
+	)
+	if err != nil {
+		return false, err
+	}
+	return rowsAffected(result), nil
+}
+
+func ReturnLeasedJobUnattemptedTx(ctx context.Context, tx queueMutationTransaction, workspaceID workspace.ID, jobID, leaseToken string, now time.Time) (bool, error) {
+	result, err := tx.Exec(ctx,
+		`UPDATE queue_jobs
+		    SET status='pending', available_at=$4, ready_at=clock_timestamp(), attempt_count=attempt_count-1,
+		        lease_token=NULL, leased_by=NULL, leased_at=NULL, leased_until=NULL,
+		        lease_previous_attempt_count=NULL,
+		        last_error_kind=NULL, last_error_message=NULL, updated_at=$4
+		  WHERE workspace_id=$1 AND id=$2 AND lease_token=$3
+		    AND status='leased' AND leased_until > clock_timestamp()
+		    AND attempt_count > 0`,
+		string(workspaceID), jobID, leaseToken, now,
+	)
+	if err != nil {
+		return false, err
+	}
+	return rowsAffected(result), nil
+}
+
+func DeadLetterExactLeaseTx(ctx context.Context, tx queueMutationTransaction, lease ExactLeaseRequest, errorKind, errorMessage string, now time.Time) (bool, error) {
+	result, err := tx.Exec(ctx, `UPDATE queue_jobs
+		SET status='dead_lettered',dead_lettered_at=$4,last_error_kind=$8,
+		    last_error_message=$9,
+		    lease_token=NULL,leased_by=NULL,leased_at=NULL,leased_until=NULL,lease_previous_attempt_count=NULL,updated_at=$4
+		WHERE workspace_id=$1 AND id=$2 AND kind=$5 AND partition_key=$6 AND dedupe_key=$7
+		  AND status='leased' AND lease_token=$3 AND leased_until > clock_timestamp()`,
+		string(lease.WorkspaceID), lease.JobID, lease.LeaseToken, now, lease.Kind, lease.PartitionKey, lease.DedupeKey, errorKind, errorMessage)
+	if err != nil {
+		return false, err
+	}
+	return rowsAffected(result), nil
+}
+
+func DeadLetterExactLeaseAtAttemptTx(ctx context.Context, tx queueMutationTransaction, lease ExactLeaseRequest, attemptCount int32, errorKind, errorMessage string, now time.Time) (bool, error) {
+	result, err := tx.Exec(ctx,
+		`UPDATE queue_jobs
+		    SET status = 'dead_lettered', dead_lettered_at = $8,
+		        lease_token = NULL, leased_by = NULL, leased_at = NULL, leased_until = NULL,
+		        lease_previous_attempt_count = NULL,
+		        last_error_kind = $9, last_error_message = $10, updated_at = $8
+		  WHERE workspace_id = $1 AND id = $2 AND lease_token = $3
+		    AND kind = $4 AND partition_key = $5 AND dedupe_key = $6
+		    AND status = 'leased' AND leased_until > clock_timestamp()
+		    AND attempt_count = $7`,
+		string(lease.WorkspaceID), lease.JobID, lease.LeaseToken, lease.Kind, lease.PartitionKey, lease.DedupeKey,
+		attemptCount, now, errorKind, errorMessage,
+	)
+	if err != nil {
+		return false, err
+	}
+	return rowsAffected(result), nil
+}
+
+func ReplaceLeasedJobPayloadTx(ctx context.Context, tx queueMutationTransaction, workspaceID workspace.ID, jobID, leaseToken string, payloadJSON []byte, now time.Time) (bool, error) {
+	result, err := tx.Exec(ctx, `UPDATE queue_jobs
+		SET payload_json=$4, payload_version=1, updated_at=$5
+		WHERE workspace_id=$1 AND id=$2 AND lease_token=$3
+		  AND status='leased' AND leased_until > clock_timestamp()`,
+		string(workspaceID), jobID, leaseToken, string(payloadJSON), now)
+	if err != nil {
+		return false, err
+	}
+	return rowsAffected(result), nil
+}
+
+func RuntimeInputJobPayloadIdentityTx(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, jobID string) (sessionID, runtimeInputID, inputKind string, err error) {
+	err = tx.QueryRow(ctx,
+		`SELECT payload_json::jsonb ->> 'session_id',
+		        payload_json::jsonb ->> 'runtime_input_id',
+		        payload_json::jsonb ->> 'input_kind'
+		   FROM queue_jobs
+		  WHERE workspace_id=$1 AND id=$2`,
+		string(workspaceID), jobID,
+	).Scan(&sessionID, &runtimeInputID, &inputKind)
+	return sessionID, runtimeInputID, inputKind, err
+}
+
+type CausalJobLease struct {
+	Kind         string
+	Status       string
+	LeaseToken   string
+	LeaseCurrent bool
+}
+
+func LockCausalJobTx(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, jobID, sessionID string) (CausalJobLease, bool, error) {
+	var lease CausalJobLease
+	err := tx.QueryRow(ctx,
+		`SELECT kind, status, COALESCE(lease_token, ''), COALESCE(leased_until > clock_timestamp(), false)
+		   FROM queue_jobs
+		  WHERE workspace_id = $1 AND id = $2 AND causal_session_id = $3
+		  FOR UPDATE`,
+		string(workspaceID), jobID, sessionID,
+	).Scan(&lease.Kind, &lease.Status, &lease.LeaseToken, &lease.LeaseCurrent)
+	if dbconnect.IsNoRows(err) {
+		return CausalJobLease{}, false, nil
+	}
+	return lease, err == nil, err
 }
 
 func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, request InterruptFenceRequest) (bool, []string, error) {
@@ -923,121 +1109,6 @@ func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, requ
 		return false, nil, err
 	}
 	return true, eventIDs, nil
-}
-
-func CancelLeasedRuntimeInputCustodyTx(ctx context.Context, tx *dbconnect.Tx, request CancelLeasedRuntimeInputRequest) (bool, error) {
-	if request.Lease.Kind != KindRuntimeInput || request.SessionID == "" || request.RuntimeInputID == "" || request.InputKind == "" {
-		return false, &ValidationError{Message: "complete barrier-stale runtime input identity is required"}
-	}
-	if request.Now.IsZero() {
-		request.Now = storage.Now()
-	}
-	active, err := AssertExactLeaseTx(ctx, tx, request.Lease)
-	if err != nil || !active {
-		return active, err
-	}
-	var payloadSessionID, payloadRuntimeInputID, payloadInputKind string
-	if err := tx.QueryRow(ctx,
-		`SELECT payload_json::jsonb ->> 'session_id',
-		        payload_json::jsonb ->> 'runtime_input_id',
-		        payload_json::jsonb ->> 'input_kind'
-		   FROM queue_jobs
-		  WHERE workspace_id=$1 AND id=$2`,
-		string(request.Lease.WorkspaceID), request.Lease.JobID,
-	).Scan(&payloadSessionID, &payloadRuntimeInputID, &payloadInputKind); err != nil {
-		return false, err
-	}
-	if payloadSessionID != request.SessionID || payloadRuntimeInputID != request.RuntimeInputID || payloadInputKind != request.InputKind {
-		return false, &IntegrityError{Message: "barrier-stale Queue payload does not match Inbox custody"}
-	}
-	result, err := tx.Exec(ctx,
-		`UPDATE session_runtime_inbox
-		    SET status='cancelled', updated_at=$4
-		  WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3
-		    AND input_kind=$5 AND status IN ('queued','delivering','accepted')`,
-		string(request.Lease.WorkspaceID), request.SessionID, request.RuntimeInputID, request.Now.UTC(), request.InputKind,
-	)
-	if err != nil {
-		return false, err
-	}
-	if !rowsAffected(result) {
-		return false, &IntegrityError{Message: "barrier-stale Inbox custody is not active"}
-	}
-	result, err = tx.Exec(ctx,
-		`UPDATE queue_jobs
-		    SET status='cancelled', cancelled_at=$4,
-		        lease_token=NULL, leased_by=NULL, leased_at=NULL, leased_until=NULL,
-		        lease_previous_attempt_count=NULL, updated_at=$4
-		  WHERE workspace_id=$1 AND id=$2 AND lease_token=$3
-		    AND status='leased' AND leased_until > clock_timestamp()`,
-		string(request.Lease.WorkspaceID), request.Lease.JobID, request.Lease.LeaseToken, request.Now.UTC(),
-	)
-	if err != nil {
-		return false, err
-	}
-	if !rowsAffected(result) {
-		return false, &IntegrityError{Message: "barrier-stale Queue lease changed during cancellation"}
-	}
-	return true, nil
-}
-
-func DeferLeasedRuntimeInputCustodyTx(ctx context.Context, tx *dbconnect.Tx, request DeferLeasedRuntimeInputRequest) (bool, error) {
-	if request.Lease.Kind != KindRuntimeInput || request.SessionID == "" || request.RuntimeInputID == "" || request.InputKind == "" {
-		return false, &ValidationError{Message: "complete barrier deferral runtime input identity is required"}
-	}
-	if request.Now.IsZero() {
-		request.Now = storage.Now()
-	}
-	active, err := AssertExactLeaseTx(ctx, tx, request.Lease)
-	if err != nil || !active {
-		return active, err
-	}
-	var payloadSessionID, payloadRuntimeInputID, payloadInputKind string
-	if err := tx.QueryRow(ctx,
-		`SELECT payload_json::jsonb ->> 'session_id',
-		        payload_json::jsonb ->> 'runtime_input_id',
-		        payload_json::jsonb ->> 'input_kind'
-		   FROM queue_jobs
-		  WHERE workspace_id=$1 AND id=$2`,
-		string(request.Lease.WorkspaceID), request.Lease.JobID,
-	).Scan(&payloadSessionID, &payloadRuntimeInputID, &payloadInputKind); err != nil {
-		return false, err
-	}
-	if payloadSessionID != request.SessionID || payloadRuntimeInputID != request.RuntimeInputID || payloadInputKind != request.InputKind {
-		return false, &IntegrityError{Message: "barrier deferral Queue payload does not match Inbox custody"}
-	}
-	var inboxRows, queueRows int
-	err = tx.QueryRow(ctx,
-		`WITH deferred_inbox AS (
-		   UPDATE session_runtime_inbox
-		      SET status='queued', binding_id=NULL, binding_generation=NULL,
-		          target_pod_uid=NULL, updated_at=$4
-		    WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3
-		      AND input_kind=$5 AND status IN ('queued','delivering')
-		  RETURNING runtime_input_id
-		), deferred_queue AS (
-		   UPDATE queue_jobs
-		      SET status='pending', available_at=$4, ready_at=clock_timestamp(), attempt_count=attempt_count-1,
-		          lease_token=NULL, leased_by=NULL, leased_at=NULL, leased_until=NULL,
-		          lease_previous_attempt_count=NULL,
-		          last_error_kind=NULL, last_error_message=NULL, updated_at=$4
-		    WHERE workspace_id=$1 AND id=$6 AND lease_token=$7
-		      AND status='leased' AND leased_until > clock_timestamp()
-		      AND attempt_count > 0
-		  RETURNING id
-		)
-		SELECT (SELECT count(*) FROM deferred_inbox),
-		       (SELECT count(*) FROM deferred_queue)`,
-		string(request.Lease.WorkspaceID), request.SessionID, request.RuntimeInputID,
-		request.Now.UTC(), request.InputKind, request.Lease.JobID, request.Lease.LeaseToken,
-	).Scan(&inboxRows, &queueRows)
-	if err != nil {
-		return false, err
-	}
-	if inboxRows != 1 || queueRows != 1 {
-		return false, &IntegrityError{Message: "barrier deferral Queue and Inbox custody diverged"}
-	}
-	return true, nil
 }
 
 func (s *PostgreSQLQueueStore) Ack(ctx context.Context, request AckRequest) (bool, error) {
@@ -1488,117 +1559,7 @@ func DeadLetterTx(ctx context.Context, tx queueMutationTransaction, request Dead
 	return rowsAffected(result), nil
 }
 
-func (s *PostgreSQLQueueStore) ReplaceMalformedRuntimeInputCustody(
-	ctx context.Context,
-	request ReplaceMalformedRuntimeInputCustodyRequest,
-) (ReplaceMalformedRuntimeInputCustodyResult, error) {
-	if request.WorkspaceID == "" || request.SessionID == "" || request.RuntimeInputID == "" || request.JobID == "" || request.LeaseToken == "" {
-		return ReplaceMalformedRuntimeInputCustodyResult{}, &ValidationError{Message: "complete malformed runtime-input custody identity is required"}
-	}
-	if s == nil || s.client == nil {
-		return ReplaceMalformedRuntimeInputCustodyResult{}, &ValidationError{Message: "queue store is required"}
-	}
-	if request.Now.IsZero() {
-		request.Now = storage.Now()
-	}
-	request.Now = request.Now.UTC()
-	var outcome ReplaceMalformedRuntimeInputCustodyResult
-	err := s.client.WithWorkspaceTx(ctx, string(request.WorkspaceID), "queue.replace_malformed_runtime_input_custody", func(tx *dbconnect.Tx) error {
-		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(request.WorkspaceID), request.SessionID); err != nil {
-			return err
-		}
-		var kind, queueStatus, leaseToken string
-		var leaseCurrent bool
-		if err := tx.QueryRow(ctx,
-			`SELECT kind, status, COALESCE(lease_token, ''), COALESCE(leased_until > clock_timestamp(), false)
-			   FROM queue_jobs
-			  WHERE workspace_id = $1 AND id = $2 AND causal_session_id = $3
-			  FOR UPDATE`,
-			string(request.WorkspaceID), request.JobID, request.SessionID,
-		).Scan(&kind, &queueStatus, &leaseToken, &leaseCurrent); dbconnect.IsNoRows(err) {
-			return nil
-		} else if err != nil {
-			return err
-		}
-		if kind != KindRuntimeInput || queueStatus != StatusLeased || leaseToken != request.LeaseToken || !leaseCurrent {
-			return nil
-		}
-
-		var (
-			threadID, inputKind, eventIDsJSON, inboxStatus string
-			sequenceFrom, sequenceTo                       sql.NullInt64
-		)
-		inboxErr := tx.QueryRow(ctx,
-			`SELECT session_thread_id, input_kind, event_ids_json, sequence_from, sequence_to, status
-			   FROM session_runtime_inbox
-			  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3
-			  FOR UPDATE`,
-			string(request.WorkspaceID), request.SessionID, request.RuntimeInputID,
-		).Scan(&threadID, &inputKind, &eventIDsJSON, &sequenceFrom, &sequenceTo, &inboxStatus)
-		if inboxErr != nil && !dbconnect.IsNoRows(inboxErr) {
-			return inboxErr
-		}
-
-		result, err := tx.Exec(ctx,
-			`UPDATE queue_jobs
-			    SET status = 'dead_lettered', dead_lettered_at = $4,
-			        lease_token = NULL, leased_by = NULL, leased_at = NULL, leased_until = NULL,
-			        lease_previous_attempt_count = NULL,
-			        last_error_kind = 'invalid_runtime_job_payload',
-			        last_error_message = 'runtime queue payload conflicts with durable custody',
-			        updated_at = $4
-			  WHERE workspace_id = $1 AND id = $2 AND lease_token = $3
-			    AND status = 'leased' AND leased_until > clock_timestamp()`,
-			string(request.WorkspaceID), request.JobID, request.LeaseToken, request.Now,
-		)
-		if err != nil {
-			return err
-		}
-		if !rowsAffected(result) {
-			return nil
-		}
-		outcome.DeadLettered = true
-		if dbconnect.IsNoRows(inboxErr) {
-			return nil
-		}
-		if inboxStatus == "delivering" || inboxStatus == "accepted" {
-			result, err := tx.Exec(ctx,
-				`UPDATE session_runtime_inbox
-				    SET status = 'dead_lettered', updated_at = $4
-				  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3
-				    AND status IN ('delivering', 'accepted')`,
-				string(request.WorkspaceID), request.SessionID, request.RuntimeInputID, request.Now,
-			)
-			if err != nil {
-				return err
-			}
-			if !rowsAffected(result) {
-				return &IntegrityError{Message: "active runtime Inbox custody changed during malformed Queue settlement"}
-			}
-			return nil
-		}
-		if inboxStatus != "queued" {
-			return nil
-		}
-
-		enqueue, err := canonicalRuntimeInputReplacement(
-			request.WorkspaceID, request.SessionID, request.RuntimeInputID,
-			threadID, inputKind, eventIDsJSON, sequenceFrom, sequenceTo, request.Now,
-		)
-		if err != nil {
-			return err
-		}
-		job, err := EnqueueTx(ctx, tx, enqueue)
-		if err != nil {
-			return err
-		}
-		outcome.Replaced = job != nil
-		return nil
-	})
-	return outcome, err
-}
-
-func canonicalRuntimeInputReplacement(
+func CanonicalRuntimeInputReplacement(
 	workspaceID workspace.ID,
 	sessionID string,
 	runtimeInputID string,

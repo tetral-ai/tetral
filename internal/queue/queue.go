@@ -264,22 +264,6 @@ type ExactLeaseRequest struct {
 	DedupeKey    string
 }
 
-type CancelLeasedRuntimeInputRequest struct {
-	Lease          ExactLeaseRequest
-	SessionID      string
-	RuntimeInputID string
-	InputKind      string
-	Now            time.Time
-}
-
-type DeferLeasedRuntimeInputRequest struct {
-	Lease          ExactLeaseRequest
-	SessionID      string
-	RuntimeInputID string
-	InputKind      string
-	Now            time.Time
-}
-
 type InterruptFenceRequest struct {
 	Lease                   ExactLeaseRequest
 	SessionID               string
@@ -318,20 +302,6 @@ type DeadLetterRequest struct {
 	ErrorKind    string
 	ErrorMessage string
 	Now          time.Time
-}
-
-type ReplaceMalformedRuntimeInputCustodyRequest struct {
-	WorkspaceID    workspace.ID
-	SessionID      string
-	RuntimeInputID string
-	JobID          string
-	LeaseToken     string
-	Now            time.Time
-}
-
-type ReplaceMalformedRuntimeInputCustodyResult struct {
-	DeadLettered bool
-	Replaced     bool
 }
 
 type CancelRequest struct {

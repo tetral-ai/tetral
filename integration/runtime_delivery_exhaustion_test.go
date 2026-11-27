@@ -8,6 +8,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
@@ -375,7 +376,7 @@ func (d *postgresFinalizingDeliverer) ReplayRuntimeDeliveryFinalization(ctx cont
 	return d.store.ReplayRuntimeDeliveryFinalization(ctx, job)
 }
 
-func (d *postgresFinalizingDeliverer) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job jobrunner.RuntimeJob) (queue.ReplaceMalformedRuntimeInputCustodyResult, error) {
+func (d *postgresFinalizingDeliverer) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job jobrunner.RuntimeJob) (runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult, error) {
 	return d.store.ReplaceMalformedRuntimeInputCustody(ctx, job)
 }
 

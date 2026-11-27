@@ -21,8 +21,15 @@ each partition's last admission sequence, which orders the jobs admitted to it.
 
 - A producer admits a job in the transaction of the change that needs it
   (`EnqueueTx`, `EnqueueBatchTx`), so a rolled-back change leaves no job.
+- Every write of `queue_jobs` is a function of this package that states the
+  statuses it moves a job from; `internal/runtimecontrol` calls them in its
+  own transaction when it settles a mailbox row with its job.
 - Every write off `leased` matches the row's `lease_token`, except
-  `ReclaimExpiredLeases`, which reclaims an expired lease.
+  `ReclaimExpiredLeases`, which reclaims an expired lease, and the writers
+  that take a job with its mailbox row whoever holds its lease:
+  `ReturnJobToPendingTx` (a hand-back), `CancelRuntimeInputJobsTx`,
+  `CancelActiveRuntimeInputJobsTx` and `CancelSessionRuntimeJobsTx` (a
+  closure, a termination, a deletion).
 - `ready_at` is the time `available_at` names on the database clock, and only
   the queue timing metrics read it, so a wait observed across two processes
   comes from one clock (`Job.ReadyAt`, `ObserveQueueWaitIn`).

@@ -585,7 +585,7 @@ func (d *postgresFinalizingDeliverer) ReplayRuntimeDeliveryFinalization(ctx cont
 	return d.store.ReplayRuntimeDeliveryFinalization(ctx, job)
 }
 
-func (d *postgresFinalizingDeliverer) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job RuntimeJob) (queue.ReplaceMalformedRuntimeInputCustodyResult, error) {
+func (d *postgresFinalizingDeliverer) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job RuntimeJob) (runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult, error) {
 	return d.store.ReplaceMalformedRuntimeInputCustody(ctx, job)
 }
 

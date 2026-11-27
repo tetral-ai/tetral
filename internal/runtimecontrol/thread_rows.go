@@ -358,3 +358,72 @@ func StopReasonJSON(stopReason string, eventIDs []string) (string, error) {
 	}
 	return MarshalJSON(map[string]any{"type": stopReason})
 }
+
+type SessionThreadRow struct {
+	WorkspaceID    string
+	ID             string
+	SessionID      string
+	ParentThreadID *string
+	Role           string
+	Visibility     string
+	Status         string
+	AgentType      string
+	Title          *string
+	TaskName       *string
+	IsTrunk        bool
+	CreatedAt      time.Time
+	LastActiveAt   time.Time
+	ClosedAt       *time.Time
+	ArchivedAt     *time.Time
+	UpdatedAt      time.Time
+}
+
+func InsertSessionThreadTx(ctx context.Context, tx *dbconnect.Tx, thread SessionThreadRow) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO session_threads (
+				workspace_id, id, session_id, parent_thread_id, role, visibility, status,
+				agent_type, title, task_name, is_trunk, created_at, last_active_at, closed_at, archived_at, updated_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+		thread.WorkspaceID,
+		thread.ID,
+		thread.SessionID,
+		optionalText(thread.ParentThreadID),
+		thread.Role,
+		thread.Visibility,
+		thread.Status,
+		thread.AgentType,
+		optionalText(thread.Title),
+		optionalText(thread.TaskName),
+		thread.IsTrunk,
+		thread.CreatedAt,
+		thread.LastActiveAt,
+		thread.ClosedAt,
+		thread.ArchivedAt,
+		thread.UpdatedAt,
+	)
+	return err
+}
+
+func ArchiveThreadTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string, archivedAt time.Time) (bool, error) {
+	result, err := tx.Exec(ctx,
+		`UPDATE session_threads
+		    SET archived_at = $4,
+		        updated_at = $4
+		  WHERE workspace_id = $1
+		    AND session_id = $2
+		    AND id = $3
+		    AND archived_at IS NULL`,
+		workspaceID, sessionID, threadID, archivedAt,
+	)
+	if err != nil {
+		return false, err
+	}
+	return RowsAffected(result), nil
+}
+
+func optionalText(value *string) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}

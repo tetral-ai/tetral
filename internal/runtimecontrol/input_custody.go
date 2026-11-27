@@ -38,40 +38,40 @@ func CancelInterruptedAcceptedInputsTx(ctx context.Context, tx *dbconnect.Tx, wo
 		return nil, err
 	}
 	rows, err := tx.Query(ctx,
-		`WITH cancelled AS (
-		   UPDATE session_runtime_inbox
-		      SET status = 'cancelled', updated_at = $5
-		    WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		      AND status = 'accepted' AND run_id IS NULL
-		      AND input_kind IN ('messages', 'rejection', 'tool_confirmation') AND accept_order < $4
-		   RETURNING runtime_input_id, event_ids_json
-		 ), cancelled_jobs AS (
-		   UPDATE queue_jobs job
-		      SET status = 'cancelled', cancelled_at = $5, updated_at = $5
-		     FROM cancelled
-		    WHERE job.workspace_id = $1 AND job.kind = 'runtime_input' AND job.status = 'pending'
-		      AND job.dedupe_key = 'runtime_input:' || $1 || ':' || $2 || ':' || cancelled.runtime_input_id
-		   RETURNING job.id
-		 ) SELECT jsonb_array_elements_text(event_ids_json::jsonb) FROM cancelled`,
+		`UPDATE session_runtime_inbox
+		    SET status = 'cancelled', updated_at = $5
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		    AND status = 'accepted' AND run_id IS NULL
+		    AND input_kind IN ('messages', 'rejection', 'tool_confirmation') AND accept_order < $4
+		  RETURNING runtime_input_id, event_ids_json`,
 		workspaceID, sessionID, threadID, fence, now,
 	)
 	if err != nil {
 		return nil, err
 	}
-	var eventIDs []string
+	var cancelledInputIDs, eventIDs []string
 	for rows.Next() {
-		var eventID string
-		if err := rows.Scan(&eventID); err != nil {
+		var runtimeInputID, eventIDsJSON string
+		var rowEventIDs []string
+		if err := rows.Scan(&runtimeInputID, &eventIDsJSON); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		eventIDs = append(eventIDs, eventID)
+		if err := json.Unmarshal([]byte(eventIDsJSON), &rowEventIDs); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		cancelledInputIDs = append(cancelledInputIDs, runtimeInputID)
+		eventIDs = append(eventIDs, rowEventIDs...)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
 		return nil, err
 	}
 	_ = rows.Close()
+	if err := queue.CancelPendingRuntimeInputJobsTx(ctx, tx, workspaceID, sessionID, cancelledInputIDs, now); err != nil {
+		return nil, err
+	}
 	if err := MarkEventsProcessedTx(ctx, tx, workspaceID, sessionID, eventIDs, now); err != nil {
 		return nil, err
 	}
@@ -218,40 +218,11 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 		}
 		if input.QueueJobID.Valid {
 			if input.InboxStatus == "delivering" && mode == handBackPodLoss && input.InputKind != "interrupt_control" && input.InputKind != "agent_mail" {
-				if _, err := tx.Exec(ctx,
-					`UPDATE queue_jobs
-					    SET available_at = $3, ready_at = clock_timestamp(), updated_at = $3
-					  WHERE workspace_id = $1 AND id = $2 AND status = 'pending'`,
-					workspaceID,
-					input.QueueJobID.String,
-					now,
-				); err != nil {
+				if err := queue.MakePendingJobAvailableTx(ctx, tx, workspaceID, input.QueueJobID.String, now); err != nil {
 					return 0, err
 				}
-			} else if input.InboxStatus == "delivering" {
-				if _, err := tx.Exec(ctx,
-					`UPDATE queue_jobs
-					    SET status = 'pending', available_at = $3, ready_at = clock_timestamp(),
-					        lease_token = NULL, leased_by = NULL, leased_at = NULL, leased_until = NULL,
-					        lease_previous_attempt_count = NULL, updated_at = $3
-					  WHERE workspace_id = $1 AND id = $2 AND status IN ('pending', 'leased')`,
-					workspaceID,
-					input.QueueJobID.String,
-					now,
-				); err != nil {
-					return 0, err
-				}
-			} else if input.QueueStatus.String == queue.StatusLeased {
-				if _, err := tx.Exec(ctx,
-					`UPDATE queue_jobs
-					    SET status = 'pending', available_at = $3, ready_at = clock_timestamp(),
-					        lease_token = NULL, leased_by = NULL, leased_at = NULL, leased_until = NULL,
-					        lease_previous_attempt_count = NULL, updated_at = $3
-					  WHERE workspace_id = $1 AND id = $2 AND status = 'leased'`,
-					workspaceID,
-					input.QueueJobID.String,
-					now,
-				); err != nil {
+			} else if input.InboxStatus == "delivering" || input.QueueStatus.String == queue.StatusLeased {
+				if err := queue.ReturnJobToPendingTx(ctx, tx, workspaceID, input.QueueJobID.String, now); err != nil {
 					return 0, err
 				}
 			}

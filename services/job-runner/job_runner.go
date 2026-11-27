@@ -84,18 +84,13 @@ type RuntimeCleanupExhaustionFinalizer interface {
 }
 
 type malformedRuntimeInputCustodyReplacer interface {
-	ReplaceMalformedRuntimeInputCustody(context.Context, RuntimeJob) (queue.ReplaceMalformedRuntimeInputCustodyResult, error)
+	ReplaceMalformedRuntimeInputCustody(context.Context, RuntimeJob) (runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult, error)
 }
 
 type malformedRuntimeInputCustodyFinalizer interface {
 	FinalizeMalformedRuntimeInputCustody(context.Context, MalformedRuntimeInputLease) (MalformedRuntimeInputCustodyResult, error)
 }
 
-// JobRunner executes Queue-selected Runtime jobs in at most Config.MaxJobs
-// slots. Queue chooses workspaces; the Runner supplies only free capacity.
-// AcquisitionContext, when set, closes acquisition: no response observed
-// afterwards is dispatched. Repair, when set, is the independent Pod-loss
-// repair owner that RunJobRunnerLoop starts and joins.
 type JobRunner struct {
 	Queue              QueueClient
 	AcquisitionContext context.Context
@@ -104,10 +99,8 @@ type JobRunner struct {
 	Config             JobRunnerConfig
 	Logger             *slog.Logger
 
-	slots *jobRunnerSlots
-	wake  *queue.WakeSignal
-	// waitTimer, when set by in-package tests, replaces the coordinator's wait
-	// timer so delay choices are observable without wall-clock waits.
+	slots     *jobRunnerSlots
+	wake      *queue.WakeSignal
 	waitTimer func(time.Duration) <-chan time.Time
 }
 
@@ -147,15 +140,12 @@ const (
 )
 
 type RuntimeDeliveryResult struct {
-	Status            RuntimeDeliveryStatus
-	Retryable         bool
-	ErrorKind         string
-	ErrorMessage      string
-	QueueLeaseSettled bool
-	CleanupBusy       bool
-	// The command plan carries the binding that actually owned this attempt.
-	// These process-local fields fence Job Runner finalization after a Pod-loss
-	// handoff; they are not Queue payload, RPC result, or durable state.
+	Status                     RuntimeDeliveryStatus
+	Retryable                  bool
+	ErrorKind                  string
+	ErrorMessage               string
+	QueueLeaseSettled          bool
+	CleanupBusy                bool
 	AttemptedBindingID         string
 	AttemptedBindingGeneration int64
 	AttemptedTargetPodUID      string
@@ -232,9 +222,6 @@ func (r *JobRunner) processRuntimeJob(ctx context.Context, queueJob *queuev1.Que
 				if invalidRuntimeJobPayload(finalizeErr) {
 					return r.settleInvalidRuntimeJobPayload(ctx, job)
 				}
-				// This lease exists only to finish the already exhausted input.
-				// Leaving it leased on a transaction failure lets expiry reclaim the
-				// same clamped N+1 marker; generic Queue.Retry must not terminalize it.
 				return finalizeErr
 			}
 			r.logRuntimeJobAttempt(ctx, job, "none", runtimeJobFinalizationDisposition(finalized))
@@ -317,9 +304,6 @@ func (r *JobRunner) processRuntimeJob(ctx context.Context, queueJob *queuev1.Que
 			r.logRuntimeJobAttempt(ctx, job, preparationKind, "deferred")
 			return r.deferRuntimeConfig(ctx, job)
 		}
-		// A cleanup transport failure does not prove whether the idempotent host
-		// effect completed. Keep the same capped Queue identity available for
-		// receipt/effect replay; only a typed Runtime rejection may exhaust it.
 		if job.Kind == queue.KindCleanupSession {
 			r.logRuntimeJobAttempt(ctx, job, preparationKind, "outcome_reconciliation")
 			return transitionUpdated(r.Queue.Retry(ctx, &queuev1.RetryRequest{
@@ -354,9 +338,6 @@ func (r *JobRunner) processRuntimeJob(ctx context.Context, queueJob *queuev1.Que
 		r.logRuntimeJobAttempt(ctx, job, "none", "deferred")
 		return r.deferRuntimeConfig(ctx, job)
 	}
-	// An interrupt without a durable receipt remains an outcome-unknown Session
-	// partition barrier. Queue.Retry preserves that custody even when Runtime
-	// returned a nominally terminal rejection; only receipt replay may ACK it.
 	if job.Kind == queue.KindRuntimeInput && job.InputKind == "interrupt_control" && result.Status == RuntimeDeliveryRejected {
 		result.Retryable = true
 	}
@@ -406,9 +387,6 @@ func runtimeJobFinalizationDisposition(result RuntimeDeliveryResult) string {
 	return string(result.Status)
 }
 
-// Runtime delivery telemetry is emitted only after the owning branch has
-// selected its Queue disposition. It carries bounded identities and kinds;
-// durable Inbox and Queue facts remain the lifecycle authority.
 func (r *JobRunner) logRuntimeJobAttempt(ctx context.Context, job RuntimeJob, preparationKind string, disposition string) {
 	if r == nil || r.Logger == nil {
 		return
@@ -539,10 +517,6 @@ func (r *JobRunner) finalizeRuntimeCleanupExhaustion(ctx context.Context, job Ru
 	return finalizer.FinalizeRuntimeCleanupExhaustion(ctx, job, result)
 }
 
-// Cleanup Queue custody never enters the generic DeadLetter transition. A
-// rejection keeps the same cleanup identity until its bounded attempt ceiling;
-// only the cleanup finalizer may atomically dead-letter that identity and rearm
-// the Session for a future sweep.
 func (r *JobRunner) applyRuntimeCleanupResult(ctx context.Context, job RuntimeJob, result RuntimeDeliveryResult) error {
 	if result.Status != RuntimeDeliveryRejected &&
 		result.Status != RuntimeDeliveryAccepted &&

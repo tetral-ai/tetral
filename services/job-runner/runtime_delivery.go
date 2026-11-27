@@ -410,12 +410,12 @@ type RuntimePodDirectDeliverer struct {
 	Sender RuntimeCommandSender
 }
 
-func (d RuntimePodDirectDeliverer) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job RuntimeJob) (queue.ReplaceMalformedRuntimeInputCustodyResult, error) {
+func (d RuntimePodDirectDeliverer) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job RuntimeJob) (runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult, error) {
 	replacer, ok := d.Store.(interface {
-		ReplaceMalformedRuntimeInputCustody(context.Context, RuntimeJob) (queue.ReplaceMalformedRuntimeInputCustodyResult, error)
+		ReplaceMalformedRuntimeInputCustody(context.Context, RuntimeJob) (runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult, error)
 	})
 	if !ok || replacer == nil {
-		return queue.ReplaceMalformedRuntimeInputCustodyResult{}, errors.New("runtime delivery store is unavailable")
+		return runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult{}, errors.New("runtime delivery store is unavailable")
 	}
 	return replacer.ReplaceMalformedRuntimeInputCustody(ctx, job)
 }
@@ -1050,14 +1050,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareNonStartingInputTx(ctx context.C
 		return RuntimeCommandPlan{}, err
 	}
 	if !found {
-		status, from := "queued", []string{"delivering"}
+		unbound := runtimecontrol.ReturnUnboundInputToQueueTx
 		if change == computer.ChangeAdded || change == computer.ChangeRemoved {
-			status, from = "accepted", []string{"queued", "delivering"}
+			unbound = runtimecontrol.AcceptUnboundComputerChangeTx
 		}
-		if _, err := tx.Exec(ctx, `UPDATE session_runtime_inbox
-			SET status=$4, binding_id=NULL, binding_generation=NULL, target_pod_uid=NULL, updated_at=$5
-			WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3 AND status=ANY($6)`,
-			job.WorkspaceID, job.SessionID, job.RuntimeInputID, status, now, from); err != nil {
+		if err := unbound(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, now); err != nil {
 			return RuntimeCommandPlan{}, err
 		}
 		acked, err := queue.AckTx(ctx, tx, queue.AckRequest{WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken, Now: now})
@@ -1179,7 +1176,7 @@ func interruptDeliveryAuthorityTx(ctx context.Context, tx *dbconnect.Tx, job Run
 		if pendingCloseout {
 			return RuntimeInterruptDeliveryAuthority{Active: true}, nil
 		}
-		settled, err := queue.CancelLeasedRuntimeInputCustodyTx(ctx, tx, queue.CancelLeasedRuntimeInputRequest{
+		settled, err := runtimecontrol.CancelLeasedRuntimeInputCustodyTx(ctx, tx, runtimecontrol.CancelLeasedRuntimeInputRequest{
 			Lease: queue.ExactLeaseRequest{
 				WorkspaceID: workspaceID, JobID: job.JobID, LeaseToken: job.LeaseToken, Kind: job.Kind,
 				PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey,
@@ -1352,29 +1349,12 @@ func (s *PostgreSQLRuntimeDeliveryStore) MarkRuntimeInputAccepted(ctx context.Co
 				return nil
 			}
 		}
-		result, err := tx.Exec(ctx,
-			`UPDATE session_runtime_inbox
-			    SET status = CASE WHEN status <> 'committed' THEN 'accepted' ELSE status END,
-			        updated_at = $4
-			  WHERE workspace_id = $1
-			    AND session_id = $2
-			    AND runtime_input_id = $3
-			    AND binding_id = $5
-			    AND binding_generation = $6
-			    AND target_pod_uid = $7
-			    AND status IN ('delivering', 'accepted', 'committed')`,
-			job.WorkspaceID,
-			job.SessionID,
-			job.RuntimeInputID,
-			now,
-			attempt.BindingID,
-			attempt.Generation,
-			attempt.TargetPodUID,
-		)
+		accepted, err := runtimecontrol.AcceptDeliveredInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID,
+			runtimecontrol.Binding{BindingID: attempt.BindingID, BindingGeneration: attempt.Generation, PodUID: attempt.TargetPodUID}, now)
 		if err != nil {
 			return err
 		}
-		if !runtimecontrol.RowsAffected(result) {
+		if !accepted {
 			if job.InputKind == "task_notification" {
 				replayed, found, replayErr := replayTaskNotificationDeliveryFinalizationTx(ctx, tx, job)
 				if replayErr != nil {
@@ -1438,27 +1418,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) PrepareRuntimeInputRejection(ctx contex
 		if inboxKind != job.InputKind {
 			return runtimecontrol.PreparationError{Kind: "runtime_inbox_payload_conflict", Message: "runtime input rejection conflicts with the durable inbox row", Retryable: false}
 		}
-		updateResult, err := tx.Exec(ctx,
-			`UPDATE session_runtime_inbox
-			    SET input_kind = 'rejection',
-			        rejection_reason_code = $4,
-			        updated_at = $5
-			  WHERE workspace_id = $1
-			    AND session_id = $2
-			    AND runtime_input_id = $3
-			    AND status = 'delivering'
-			    AND input_kind = $6`,
-			job.WorkspaceID,
-			job.SessionID,
-			job.RuntimeInputID,
-			reasonCode,
-			now,
-			job.InputKind,
-		)
+		rejected, err := runtimecontrol.RejectDeliveringInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, job.InputKind, reasonCode, now)
 		if err != nil {
 			return err
 		}
-		if !runtimecontrol.RowsAffected(updateResult) {
+		if !rejected {
 			return runtimecontrol.PreparationError{Kind: "runtime_inbox_rejection_missing", Message: "runtime inbox row is missing for rejected input", Retryable: true}
 		}
 		converted = true
@@ -1511,7 +1475,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Con
 			return nil
 		}
 		if result.Status == RuntimeDeliveryBarrierStale {
-			active, err := queue.DeferLeasedRuntimeInputCustodyTx(ctx, tx, queue.DeferLeasedRuntimeInputRequest{
+			active, err := runtimecontrol.DeferLeasedRuntimeInputCustodyTx(ctx, tx, runtimecontrol.DeferLeasedRuntimeInputRequest{
 				Lease: queue.ExactLeaseRequest{
 					WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken,
 					Kind: job.Kind, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey,
@@ -1635,20 +1599,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Con
 		if err := insertRuntimeDeliveryExhaustionEventWithThreadScopeTx(ctx, tx, job, threadScope, now); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx,
-			`UPDATE session_runtime_inbox
-			    SET status = 'dead_lettered',
-			        updated_at = $4
-			  WHERE workspace_id = $1
-			    AND session_id = $2
-			    AND runtime_input_id = $3
-			    AND status IN ('queued', 'delivering', 'accepted')`,
-			job.WorkspaceID,
-			job.SessionID,
-			job.RuntimeInputID,
-			now,
-		)
-		if err != nil {
+		if _, err := runtimecontrol.DeadLetterUndeliveredInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, now); err != nil {
 			return err
 		}
 		if mailbox.InputKind == "tool_confirmation" {
@@ -1722,19 +1673,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeRecoveryDelivery(
 			return err
 		}
 		if sessionStatus == "terminated" {
-			updated, err := tx.Exec(ctx,
-				`UPDATE queue_jobs
-				    SET status='cancelled', cancelled_at=$4,
-				        lease_token=NULL, leased_by=NULL, leased_at=NULL, leased_until=NULL,
-				        lease_previous_attempt_count=NULL, updated_at=$4
-				  WHERE workspace_id=$1 AND id=$2 AND lease_token=$3
-				    AND kind=$5 AND partition_key=$6 AND dedupe_key=$7 AND status='leased'`,
-				job.WorkspaceID, job.JobID, job.LeaseToken, now, job.Kind, job.PartitionKey, job.DedupeKey,
-			)
+			cancelled, err := queue.CancelExactLeasedJobTx(ctx, tx, queue.ExactLeaseRequest{WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken, Kind: job.Kind, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey}, now)
 			if err != nil {
 				return err
 			}
-			if !runtimecontrol.RowsAffected(updated) {
+			if !cancelled {
 				finalized = RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}
 				return nil
 			}
@@ -1803,23 +1746,7 @@ func settleRuntimeRecoveryExactLeaseTx(
 	result RuntimeDeliveryResult,
 	now time.Time,
 ) (bool, error) {
-	updated, err := tx.Exec(ctx,
-		`UPDATE queue_jobs
-		    SET status = 'dead_lettered', dead_lettered_at = $8,
-		        lease_token = NULL, leased_by = NULL, leased_at = NULL, leased_until = NULL,
-		        lease_previous_attempt_count = NULL,
-		        last_error_kind = $9, last_error_message = $10, updated_at = $8
-		  WHERE workspace_id = $1 AND id = $2 AND lease_token = $3
-		    AND kind = $4 AND partition_key = $5 AND dedupe_key = $6
-		    AND status = 'leased' AND leased_until > clock_timestamp()
-		    AND attempt_count = $7`,
-		job.WorkspaceID, job.JobID, job.LeaseToken, job.Kind, job.PartitionKey, job.DedupeKey,
-		job.AttemptCount, now, result.ErrorKind, result.ErrorMessage,
-	)
-	if err != nil {
-		return false, err
-	}
-	return runtimecontrol.RowsAffected(updated), nil
+	return queue.DeadLetterExactLeaseAtAttemptTx(ctx, tx, queue.ExactLeaseRequest{WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken, Kind: job.Kind, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey}, job.AttemptCount, result.ErrorKind, result.ErrorMessage, now)
 }
 
 func finalizeInterruptDeliveryExhaustionTx(
@@ -2014,15 +1941,15 @@ func (s *PostgreSQLRuntimeDeliveryStore) ReplayRuntimeDeliveryFinalization(ctx c
 	return result, found, err
 }
 
-func (s *PostgreSQLRuntimeDeliveryStore) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job RuntimeJob) (queue.ReplaceMalformedRuntimeInputCustodyResult, error) {
+func (s *PostgreSQLRuntimeDeliveryStore) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job RuntimeJob) (runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult, error) {
 	if s == nil || s.Client == nil || job.WorkspaceID == "" || job.SessionID == "" || job.RuntimeInputID == "" {
-		return queue.ReplaceMalformedRuntimeInputCustodyResult{}, nil
+		return runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult{}, nil
 	}
 	now := time.Now().UTC()
 	if s.Clock != nil {
 		now = s.Clock().UTC()
 	}
-	return queue.NewPostgreSQLStore(s.Client).ReplaceMalformedRuntimeInputCustody(ctx, queue.ReplaceMalformedRuntimeInputCustodyRequest{
+	return s.replaceMalformedRuntimeInputCustody(ctx, runtimecontrol.ReplaceMalformedRuntimeInputCustodyRequest{
 		WorkspaceID:    workspace.ID(job.WorkspaceID),
 		SessionID:      job.SessionID,
 		RuntimeInputID: job.RuntimeInputID,
@@ -2030,6 +1957,16 @@ func (s *PostgreSQLRuntimeDeliveryStore) ReplaceMalformedRuntimeInputCustody(ctx
 		LeaseToken:     job.LeaseToken,
 		Now:            now,
 	})
+}
+
+func (s *PostgreSQLRuntimeDeliveryStore) replaceMalformedRuntimeInputCustody(ctx context.Context, request runtimecontrol.ReplaceMalformedRuntimeInputCustodyRequest) (runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult, error) {
+	var outcome runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult
+	err := s.Client.WithWorkspaceTx(ctx, string(request.WorkspaceID), "queue.replace_malformed_runtime_input_custody", func(tx *dbconnect.Tx) error {
+		var err error
+		outcome, err = runtimecontrol.ReplaceMalformedRuntimeInputCustodyTx(ctx, tx, request)
+		return err
+	})
+	return outcome, err
 }
 
 func (s *PostgreSQLRuntimeDeliveryStore) FinalizeMalformedRuntimeInputCustody(
@@ -2130,15 +2067,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeMalformedRuntimeInputCustody(
 			if err != nil {
 				return err
 			}
-			updated, err := tx.Exec(ctx, `UPDATE queue_jobs
-				SET payload_json=$4, payload_version=1, updated_at=$5
-				WHERE workspace_id=$1 AND id=$2 AND lease_token=$3
-				  AND status='leased' AND leased_until > clock_timestamp()`,
-				canonical.WorkspaceID, canonical.JobID, canonical.LeaseToken, string(payload), now)
+			replaced, err := queue.ReplaceLeasedJobPayloadTx(ctx, tx, workspace.ID(canonical.WorkspaceID), canonical.JobID, canonical.LeaseToken, payload, now)
 			if err != nil {
 				return err
 			}
-			if !runtimecontrol.RowsAffected(updated) {
+			if !replaced {
 				return runtimecontrol.InvalidRuntimeFinalizationIdentity("malformed interrupt Queue authority changed during retry preparation")
 			}
 			outcome.Handled = true
@@ -2190,7 +2123,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeMalformedRuntimeInputCustody(
 	if err != nil || outcome.Handled || canonical.SessionID == "" {
 		return outcome, err
 	}
-	replaced, err := queue.NewPostgreSQLStore(s.Client).ReplaceMalformedRuntimeInputCustody(ctx, queue.ReplaceMalformedRuntimeInputCustodyRequest{
+	replaced, err := s.replaceMalformedRuntimeInputCustody(ctx, runtimecontrol.ReplaceMalformedRuntimeInputCustodyRequest{
 		WorkspaceID: workspace.ID(canonical.WorkspaceID), SessionID: canonical.SessionID, RuntimeInputID: canonical.RuntimeInputID,
 		JobID: canonical.JobID, LeaseToken: canonical.LeaseToken, Now: now,
 	})
@@ -2434,30 +2367,21 @@ func finalizeSubagentAgentMailFailureTx(
 		return RuntimeDeliveryResult{}, err
 	}
 	runtimeWriteID := runtimecontrol.StableRuntimeID("subagent_agent_mail_exhausted", job.WorkspaceID, job.SessionID, job.RuntimeInputID)
-	inboxResult, err := tx.Exec(ctx, `UPDATE session_runtime_inbox SET status='dead_lettered',updated_at=$4
-		WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3
-		  AND status IN ('queued','delivering','accepted','committed')`,
-		job.WorkspaceID, job.SessionID, job.RuntimeInputID, now)
+	inboxSettled, err := runtimecontrol.DeadLetterUndeliveredInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, now)
 	if err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
-	if !runtimecontrol.RowsAffected(inboxResult) {
+	if !inboxSettled {
 		return RuntimeDeliveryResult{}, runtimecontrol.PreparationError{Kind: "runtime_inbox_terminal_missing", Message: "sub-agent input finalization lost Inbox custody", Retryable: true}
 	}
 	if _, _, err := runtimecontrol.SettleRuntimeTerminationTx(ctx, tx, scope, threadScope, runtimeWriteID, failure, failureJSON, now); err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
-	deadLettered, err := tx.Exec(ctx, `UPDATE queue_jobs
-		SET status='dead_lettered',dead_lettered_at=$4,last_error_kind='runtime_delivery_exhausted',
-		    last_error_message='sub-agent input exhausted before Runtime admission',
-		    lease_token=NULL,leased_by=NULL,leased_at=NULL,leased_until=NULL,lease_previous_attempt_count=NULL,updated_at=$4
-		WHERE workspace_id=$1 AND id=$2 AND kind=$5 AND partition_key=$6 AND dedupe_key=$7
-		  AND status='leased' AND lease_token=$3 AND leased_until > clock_timestamp()`,
-		job.WorkspaceID, job.JobID, job.LeaseToken, now, job.Kind, job.PartitionKey, job.DedupeKey)
+	deadLettered, err := queue.DeadLetterExactLeaseTx(ctx, tx, queue.ExactLeaseRequest{WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken, Kind: job.Kind, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey}, "runtime_delivery_exhausted", "sub-agent input exhausted before Runtime admission", now)
 	if err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
-	if !runtimecontrol.RowsAffected(deadLettered) {
+	if !deadLettered {
 		return RuntimeDeliveryResult{}, runtimecontrol.PreparationError{Kind: "runtime_queue_lease_stale", Message: "sub-agent input finalization lost Queue custody", Retryable: true}
 	}
 	result := runtimeDeliveryExhaustedResult()
@@ -2474,7 +2398,6 @@ func settleAgentMailDeliveryExhaustionTx(
 	if err := insertRuntimeDeliveryExhaustionEventTx(ctx, tx, job, now); err != nil {
 		return err
 	}
-	finalizationOnly := runtimeJobAgentMailFinalizationOnly(job)
 	deliveryID := strings.TrimPrefix(job.RuntimeInputID, "agent_mail:")
 	if deliveryID == "" || deliveryID == job.RuntimeInputID {
 		return runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "agent mail runtime input id is invalid", Retryable: false}
@@ -2488,21 +2411,7 @@ func settleAgentMailDeliveryExhaustionTx(
 			return err
 		}
 	}
-	_, err = tx.Exec(ctx,
-		`UPDATE session_runtime_inbox
-		    SET status = 'dead_lettered',
-		        updated_at = $4
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND runtime_input_id = $3
-		    AND (status IN ('queued', 'delivering', 'accepted')
-		         OR (status = 'committed' AND $5))`,
-		job.WorkspaceID,
-		job.SessionID,
-		job.RuntimeInputID,
-		now,
-		finalizationOnly,
-	)
+	_, err = runtimecontrol.DeadLetterUndeliveredInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, now)
 	return err
 }
 
@@ -2605,19 +2514,7 @@ func finalizeTaskNotificationDeliveryTx(ctx context.Context, tx *dbconnect.Tx, j
 	if err := insertRuntimeDeliveryExhaustionEventTx(ctx, tx, job, now); err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE session_runtime_inbox
-		    SET status = 'dead_lettered',
-		        updated_at = $4
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND runtime_input_id = $3
-		    AND status IN ('queued', 'delivering', 'accepted')`,
-		job.WorkspaceID,
-		job.SessionID,
-		job.RuntimeInputID,
-		now,
-	); err != nil {
+	if _, err := runtimecontrol.DeadLetterUndeliveredInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, now); err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
 	return runtimeDeliveryExhaustedResult(), nil
@@ -3710,34 +3607,18 @@ func claimRuntimeInboxDeliveryTx(ctx context.Context, tx *dbconnect.Tx, job Runt
 	if err != nil {
 		return err
 	}
-	result, err := tx.Exec(ctx,
-		`UPDATE session_runtime_inbox
-		    SET status='delivering',binding_id=$10,binding_generation=$11,target_pod_uid=$12,updated_at=$13
-		  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND runtime_input_id=$4
-		    AND input_kind=$5 AND rejection_reason_code IS NOT DISTINCT FROM $6
-		    AND event_ids_json=$7 AND sequence_from IS NOT DISTINCT FROM $8 AND sequence_to IS NOT DISTINCT FROM $9
-		    AND (
-		      status='queued'
-		      OR (status='delivering' AND binding_id=$10 AND binding_generation=$11 AND target_pod_uid=$12)
-		    )`,
-		job.WorkspaceID,
-		job.SessionID,
-		job.SessionThreadID,
-		job.RuntimeInputID,
-		job.InputKind,
-		sql.NullString{String: job.RejectionReasonCode, Valid: job.RejectionReasonCode != ""},
-		string(events),
-		sql.NullInt64{Int64: job.SequenceFrom, Valid: job.SequenceFrom > 0},
-		sql.NullInt64{Int64: job.SequenceTo, Valid: job.SequenceTo > 0},
-		binding.BindingID,
-		binding.BindingGeneration,
-		binding.PodUID,
-		now,
-	)
+	claimed, err := runtimecontrol.ClaimInputDeliveryTx(ctx, tx, runtimecontrol.InputDeliveryClaim{
+		WorkspaceID: job.WorkspaceID, SessionID: job.SessionID, SessionThreadID: job.SessionThreadID, RuntimeInputID: job.RuntimeInputID,
+		InputKind:           job.InputKind,
+		RejectionReasonCode: sql.NullString{String: job.RejectionReasonCode, Valid: job.RejectionReasonCode != ""},
+		EventIDsJSON:        string(events),
+		SequenceFrom:        sql.NullInt64{Int64: job.SequenceFrom, Valid: job.SequenceFrom > 0},
+		SequenceTo:          sql.NullInt64{Int64: job.SequenceTo, Valid: job.SequenceTo > 0},
+	}, binding, now)
 	if err != nil {
 		return err
 	}
-	if !runtimecontrol.RowsAffected(result) {
+	if !claimed {
 		var statusValue string
 		var payloadMatches, bindingMatches bool
 		if err := tx.QueryRow(ctx, `SELECT status,

@@ -21,8 +21,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Trace: a future-only tenant yields after one 32-row window, a ready tenant
-// leases within two turns, and later turns resume the retained cursor.
 func TestJobRunnerLeaseFutureTenantYieldsAndResumesItsWindow(t *testing.T) {
 	store, admin, _ := newJobRunnerTestStore(t, nil)
 	now := time.Now().UTC()
@@ -58,9 +56,6 @@ func TestJobRunnerLeaseFutureTenantYieldsAndResumesItsWindow(t *testing.T) {
 	}
 }
 
-// Trace: a job admitted after its tenant's pass began lies beyond that pass's
-// upper key. The call that ends the retained pass returns no job and the
-// discovery-complete hint; the next call starts a fresh pass and leases it.
 func TestJobRunnerLeaseTakesWorkAdmittedAfterARetainedPassOnTheNextCall(t *testing.T) {
 	store, admin, _ := newJobRunnerTestStore(t, nil)
 	due := time.Now().UTC().Add(-time.Hour)
@@ -83,9 +78,6 @@ func TestJobRunnerLeaseTakesWorkAdmittedAfterARetainedPassOnTheNextCall(t *testi
 	assertJobIDs(t, third.Jobs, "qjob_retained_j3")
 }
 
-// Trace: a tenant whose prefix is blocked in one lane crosses the prefix on
-// later opportunities while another tenant keeps leasing; the lease
-// transaction budget advances only the candidates actually examined.
 func TestJobRunnerLeaseBlockedPrefixAdvancesOnlyExaminedCandidates(t *testing.T) {
 	store, admin, _ := newJobRunnerTestStore(t, nil)
 	now := time.Now().UTC()
@@ -130,9 +122,6 @@ func TestJobRunnerLeaseBlockedPrefixAdvancesOnlyExaminedCandidates(t *testing.T)
 	}
 }
 
-// Trace: one call never takes two jobs from a tenant. Wrapping to a visited
-// tenant ends the call, including when another call moves the shared cursor
-// between this call's seek and its cursor commit.
 func TestJobRunnerLeaseVisitedTenantEndsCall(t *testing.T) {
 	store, admin, _ := newJobRunnerTestStore(t, nil)
 	due := time.Now().UTC().Add(-time.Hour)
@@ -146,8 +135,6 @@ func TestJobRunnerLeaseVisitedTenantEndsCall(t *testing.T) {
 	result := leaseJobRunner(t, store, 8)
 	assertJobIDs(t, result.Jobs, "qjob_visit_a1", "qjob_visit_b1", "qjob_visit_c1")
 
-	// Second fixture: another call commits a cursor move while the first call
-	// is between its seek and its commit; the stale proposal is discarded.
 	store, admin, _ = newJobRunnerTestStore(t, nil)
 	insertJobRunnerRows(t, admin,
 		jobRunnerRow{ID: "qjob_visit_a1", Workspace: "ws_jr_visit_a", Kind: KindRuntimeInput, Session: "sesn_va1", Thread: "thrd_v", Sequence: 1, AvailableAt: due},
@@ -171,10 +158,6 @@ func TestJobRunnerLeaseVisitedTenantEndsCall(t *testing.T) {
 	assertJobIDs(t, outer.Jobs, "qjob_visit_a1", "qjob_visit_c1", "qjob_visit_b2")
 }
 
-// Trace: future rows cost no lease transaction, so with five tenants of 40
-// future rows the 128-row budget ends the call after four full 32-row
-// windows, before the turn or transaction caps. The fifth tenant's window is
-// never fetched, and the next call reaches it first.
 func TestJobRunnerLeaseRawCandidateBudgetStopsTheCall(t *testing.T) {
 	store, admin, _ := newJobRunnerTestStore(t, nil)
 	future := time.Now().UTC().Add(time.Hour)
@@ -215,9 +198,6 @@ func TestJobRunnerLeaseRawCandidateBudgetStopsTheCall(t *testing.T) {
 	}
 }
 
-// Trace: seventeen tenants with one future row each cost one turn and one row
-// apiece and no lease transaction, so the 16-turn budget ends the call before
-// the seventeenth tenant; the next call starts there.
 func TestJobRunnerLeaseTurnBudgetStopsTheCall(t *testing.T) {
 	store, admin, _ := newJobRunnerTestStore(t, nil)
 	future := time.Now().UTC().Add(time.Hour)
@@ -246,8 +226,6 @@ func TestJobRunnerLeaseTurnBudgetStopsTheCall(t *testing.T) {
 	}
 }
 
-// Trace: one process alternates tenants across repeated single-job calls;
-// replicas keep separate cursors but exact row custody admits one winner.
 func TestJobRunnerLeaseAlternatesPerProcessAndReplicasShareExactCustody(t *testing.T) {
 	store, admin, workload := newJobRunnerTestStore(t, nil)
 	due := time.Now().UTC().Add(-time.Hour)
@@ -270,8 +248,6 @@ func TestJobRunnerLeaseAlternatesPerProcessAndReplicasShareExactCustody(t *testi
 		t.Fatalf("one process reserved %v; want %v", tenants, want)
 	}
 
-	// Two replicas: replica one pauses just before its exact lease of a2 while
-	// replica two, starting from its own cursor, takes the same candidate.
 	paused, release := make(chan struct{}), make(chan struct{})
 	var pauseOnce sync.Once
 	tracer := &jobRunnerTrace{onStart: func(ctx context.Context, sql string) {
@@ -322,15 +298,10 @@ func TestJobRunnerLeaseAlternatesPerProcessAndReplicasShareExactCustody(t *testi
 	}
 }
 
-// Trace: a failure that is not a local timeout, in a lease or in discovery,
-// stops the call. After one committed lease it returns that lease with the
-// active hint; before any commit it is the call's error. A lease whose response
-// is lost is rediscovered only after the existing reclaim.
 func TestJobRunnerLeaseFailureAfterCommitReturnsCommittedTokens(t *testing.T) {
 	for _, tc := range []struct {
 		name, code string
-		// fail makes the marker tenant's turn fail and returns the repair.
-		fail func(t *testing.T, store *PostgreSQLQueueStore, admin *sql.DB) func()
+		fail       func(t *testing.T, store *PostgreSQLQueueStore, admin *sql.DB) func()
 	}{
 		{name: "lease update", code: "08006", fail: func(t *testing.T, _ *PostgreSQLQueueStore, admin *sql.DB) func() {
 			if _, err := admin.Exec(`CREATE FUNCTION queue_test_fail_marker_lease() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -400,13 +371,6 @@ func TestJobRunnerLeaseFailureAfterCommitReturnsCommittedTokens(t *testing.T) {
 	}
 }
 
-// A statement or lock wait over its local limit never fails the call. A
-// candidate transaction over its limit rolls back with no mutation and the call
-// moves on; a discovery statement over its limit ends the call, which issues no
-// further Queue statement. Either way the call returns what it committed with
-// the active hint and reports the timeout, the other rows are unchanged, and a
-// later call leases them. An unfinished discovery keeps the active hint even in
-// a process that an earlier fruitless rotation made idle.
 func TestJobRunnerLeaseLocalTimeoutDoesNotFailTheCall(t *testing.T) {
 	const jobA, jobB = "qjob_timeout_a", "qjob_timeout_b"
 	slowLeaseOfA := func(wait string) func(*testing.T, *sql.DB, *PostgreSQLQueueStore, func()) {
@@ -421,9 +385,7 @@ func TestJobRunnerLeaseLocalTimeoutDoesNotFailTheCall(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name string
-		// hold arranges the wait; lockQueueJobs takes an ACCESS EXCLUSIVE lock on
-		// queue_jobs, behind which a discovery read waits out its statement limit.
+		name                             string
 		hold                             func(t *testing.T, admin *sql.DB, store *PostgreSQLQueueStore, lockQueueJobs func())
 		want, later                      []string
 		wantStatement, wantLock          int
@@ -510,8 +472,6 @@ func TestJobRunnerLeaseLocalTimeoutDoesNotFailTheCall(t *testing.T) {
 	}
 }
 
-// The exact direct lease applies the lease eligibility predicate and attempt
-// bookkeeping to one candidate per case; blockers of every kind count.
 func TestJobRunnerExactLeaseEligibility(t *testing.T) {
 	type blocker struct {
 		kind, thread, control, status string
@@ -521,7 +481,7 @@ func TestJobRunnerExactLeaseEligibility(t *testing.T) {
 	type eligibilityCase struct {
 		name             string
 		kind, control    string
-		session          string // active, archived, deleted, terminated or missing
+		session          string
 		sequence         int64
 		future           bool
 		attempts, max    int
@@ -624,8 +584,6 @@ func TestJobRunnerExactLeaseEligibility(t *testing.T) {
 	}
 }
 
-// Discovery statements, run under the Queue role exactly as the scheduler
-// issues them, are served in order by the Job Runner partial indexes.
 func TestJobRunnerDiscoveryStatementsUseJobRunnerIndexesUnderQueueRole(t *testing.T) {
 	store, admin, _ := newJobRunnerTestStore(t, nil)
 	now := time.Now().UTC()
@@ -674,7 +632,6 @@ func TestJobRunnerDiscoveryStatementsUseJobRunnerIndexesUnderQueueRole(t *testin
 			if statement.limit > 0 && (evidence.maxQueueRows > float64(statement.limit) || evidence.maxQueueRowsRemoved != 0) {
 				t.Fatalf("%s read beyond its bounded range: %+v\n%s", statement.name, evidence, evidence.raw)
 			}
-			// Window bounds must seek: each row comparison is an index condition.
 			if bounds := strings.Count(statement.sql, ") <= (") + strings.Count(statement.sql, ") > ("); bounds > 0 {
 				conds := strings.Join(evidence.indexConds, " ")
 				if strings.Count(conds, "ROW(negative_priority") != bounds {
@@ -685,10 +642,6 @@ func TestJobRunnerDiscoveryStatementsUseJobRunnerIndexesUnderQueueRole(t *testin
 	}
 }
 
-// The hint stays active after a budget stop while the process is busy, turns
-// to the future-clamped value after a full cycle without a lease, and returns
-// to 100 ms when a lease commits. Lock contention keeps an active process on
-// the fast hint without waiting for the lock.
 func TestJobRunnerLeaseRetryHintTracksIdleCycles(t *testing.T) {
 	store, admin, _ := newJobRunnerTestStore(t, nil)
 	due := time.Now().UTC().Add(-time.Hour)
@@ -735,8 +688,6 @@ func TestJobRunnerLeaseRetryHintTracksIdleCycles(t *testing.T) {
 	assertJobIDs(t, leaseJobRunner(t, contended, 4).Jobs, "qjob_contended")
 }
 
-// A tenant whose turn another call holds is skipped without being scanned or
-// awaited; the cursor still advances past it.
 func TestJobRunnerLeaseSkipsBusyTenantWithoutWaiting(t *testing.T) {
 	paused, release := make(chan struct{}), make(chan struct{})
 	var pauseOnce sync.Once
@@ -782,9 +733,6 @@ func TestJobRunnerLeaseSkipsBusyTenantWithoutWaiting(t *testing.T) {
 	assertJobIDs(t, (<-holder).Jobs, "qjob_busy")
 }
 
-// The single cleanup worker probes at most 128 pass entries per tick, issues
-// no SQL for an empty map, and deletes only unchanged idle entries whose
-// tenant has no pending Job Runner work.
 func TestJobRunnerPassCleanupRemovesOnlyUnchangedAbsentEntries(t *testing.T) {
 	tracer := &jobRunnerTrace{}
 	store, admin, _ := newJobRunnerTestStore(t, tracer)
@@ -803,8 +751,6 @@ func TestJobRunnerPassCleanupRemovesOnlyUnchangedAbsentEntries(t *testing.T) {
 	scheduler.passes["ws_jr_cleanup_replaced"] = &jobRunnerPass{started: true}
 	scheduler.passes["ws_jr_cleanup_updated"] = &jobRunnerPass{started: true}
 	scheduler.mu.Unlock()
-	// While each probe runs, a new pass replaces one absent entry and a turn
-	// updates another; neither may be deleted on the stale observation.
 	var replacement *jobRunnerPass
 	tracer.setOnStart(func(_ context.Context, sql string) {
 		if !strings.Contains(sql, "LEFT JOIN LATERAL") {
@@ -846,9 +792,6 @@ func TestJobRunnerPassCleanupRemovesOnlyUnchangedAbsentEntries(t *testing.T) {
 	}
 }
 
-// Quiesce rejects new direct leases, cancels an admitted call so it returns
-// its committed lease, joins the call and the cleanup worker, and clears the
-// continuation state.
 func TestJobRunnerSchedulerQuiesceJoinsCallsAndWorker(t *testing.T) {
 	paused := make(chan struct{})
 	ended := make(chan error, 1)
@@ -874,8 +817,6 @@ func TestJobRunnerSchedulerQuiesceJoinsCallsAndWorker(t *testing.T) {
 			close(paused)
 			<-ctx.Done()
 			ended <- ctx.Err()
-			// The cancelled call stays in its statement until quiesce begins
-			// joining it; a quiesce that returns first never joined it.
 			select {
 			case <-joining:
 			case <-quiesced:
@@ -933,7 +874,6 @@ func TestJobRunnerSchedulerQuiesceJoinsCallsAndWorker(t *testing.T) {
 	if want := []string{"admitted call finished its last statement", "quiesce returned"}; !reflect.DeepEqual(steps, want) {
 		t.Fatalf("quiesce order = %v; want %v", steps, want)
 	}
-	// Quiesce itself, not the call's own budget, ended the call.
 	if cause := <-ended; !errors.Is(cause, context.Canceled) {
 		t.Fatalf("admitted call ended by %v; want cancellation by quiesce", cause)
 	}
@@ -959,9 +899,6 @@ func TestJobRunnerSchedulerQuiesceJoinsCallsAndWorker(t *testing.T) {
 	}
 }
 
-// Release of an undispatched direct lease restores the saved attempt count of
-// every Runner kind, including clamped finalization attempts, makes the job
-// due at database time, wakes Runners, and keeps every other durable fact.
 func TestReleaseUnstartedJobRestoresSavedAttemptForEveryRunnerKind(t *testing.T) {
 	store, admin, _ := newJobRunnerTestStore(t, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1037,8 +974,6 @@ func TestReleaseUnstartedJobRestoresSavedAttemptForEveryRunnerKind(t *testing.T)
 	}
 }
 
-// A lease that expires while release waits for the row lock is not refunded:
-// expiry is compared with database time sampled after the wait.
 func TestReleaseUnstartedJobComparesExpiryWithTimeAfterRowLock(t *testing.T) {
 	store, admin, _ := newJobRunnerTestStore(t, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1077,8 +1012,6 @@ func TestReleaseUnstartedJobComparesExpiryWithTimeAfterRowLock(t *testing.T) {
 	}
 }
 
-// After Defer a second Runner leases the same job; the deferred token cannot
-// refund that lease, and its holder still can.
 func TestReleaseUnstartedJobDoesNotRefundADeferredToken(t *testing.T) {
 	store, admin, _ := newJobRunnerTestStore(t, nil)
 	ctx := context.Background()
@@ -1124,8 +1057,6 @@ func TestReleaseUnstartedJobDoesNotRefundADeferredToken(t *testing.T) {
 	}
 }
 
-// Every Queue transition out of a direct lease clears its private provenance;
-// the custody CHECK rejects any exit that would leave it behind.
 func TestDirectLeaseProvenanceIsClearedByEveryQueueTransitionOutOfLeased(t *testing.T) {
 	type transition struct {
 		name string
@@ -1173,7 +1104,7 @@ func TestDirectLeaseProvenanceIsClearedByEveryQueueTransitionOutOfLeased(t *test
 			var ok bool
 			err := store.client.WithWorkspaceTx(ctx, job.WorkspaceID.String(), "queue.test_cancel_custody", func(tx *dbconnect.Tx) error {
 				var err error
-				ok, err = CancelLeasedRuntimeInputCustodyTx(ctx, tx, CancelLeasedRuntimeInputRequest{Lease: exactLeaseOf(job), SessionID: "sesn_transition", RuntimeInputID: "rin_transition", InputKind: "messages"})
+				ok, err = CancelLeasedJobTx(ctx, tx, job.WorkspaceID, job.ID, job.LeaseToken, time.Now().UTC())
 				return err
 			})
 			return mustTransition(t, ok, err)
@@ -1182,7 +1113,7 @@ func TestDirectLeaseProvenanceIsClearedByEveryQueueTransitionOutOfLeased(t *test
 			var ok bool
 			err := store.client.WithWorkspaceTx(ctx, job.WorkspaceID.String(), "queue.test_defer_custody", func(tx *dbconnect.Tx) error {
 				var err error
-				ok, err = DeferLeasedRuntimeInputCustodyTx(ctx, tx, DeferLeasedRuntimeInputRequest{Lease: exactLeaseOf(job), SessionID: "sesn_transition", RuntimeInputID: "rin_transition", InputKind: "messages"})
+				ok, err = ReturnLeasedJobUnattemptedTx(ctx, tx, job.WorkspaceID, job.ID, job.LeaseToken, time.Now().UTC())
 				return err
 			})
 			return mustTransition(t, ok, err)
@@ -1243,7 +1174,6 @@ func newJobRunnerTestStore(t *testing.T, tracer pgx.QueryTracer) (*PostgreSQLQue
 func widenJobRunnerLimits(store *PostgreSQLQueueStore) *PostgreSQLQueueStore {
 	store.jobRunner.callBudget = 10 * time.Second
 	store.jobRunner.statementTimeout = 5 * time.Second
-	// Below the statement limit, so a lock wait still reports as a lock timeout.
 	store.jobRunner.lockTimeout = 2 * time.Second
 	return store
 }
@@ -1324,8 +1254,6 @@ func insertJobRunnerRows(t *testing.T, admin *sql.DB, rows ...jobRunnerRow) {
 	}
 }
 
-// insertJobRunnerSeries inserts count pending runtime_input rows of one tenant,
-// each in its own Session, in ascending scan-key order.
 func insertJobRunnerSeries(t *testing.T, admin *sql.DB, tenant string, count int, priority int, availableAt time.Time) {
 	t.Helper()
 	if _, err := admin.Exec(`INSERT INTO queue_jobs (
@@ -1443,8 +1371,6 @@ func sortStrings(values []string) {
 	}
 }
 
-// jobRunnerTrace records statements issued through a traced Queue-role pool
-// and optionally runs a barrier when one starts or an observer when it ends.
 type jobRunnerTrace struct {
 	mu         sync.Mutex
 	statements []string
@@ -1512,9 +1438,6 @@ type jobRunnerPlanEvidence struct {
 	raw                 string
 }
 
-// explainJobRunnerStatement runs one discovery statement under the store's
-// Queue-role pool inside the same read-only queue_maintenance transaction the
-// scheduler uses, with sequential scans and sorts disabled.
 func explainJobRunnerStatement(t *testing.T, store *PostgreSQLQueueStore, query string, args ...any) jobRunnerPlanEvidence {
 	t.Helper()
 	evidence := jobRunnerPlanEvidence{indexes: map[string]bool{}}

@@ -307,7 +307,7 @@ func cancelRuntimeTerminationInputsTx(
 		return RuntimeTerminationCustodyTransitions{}, err
 	}
 	var transitions RuntimeTerminationCustodyTransitions
-	err := tx.QueryRow(ctx,
+	rows, err := tx.Query(ctx,
 		`WITH target_inputs AS MATERIALIZED (
 		    SELECT inbox.runtime_input_id, inbox.status
 		      FROM session_runtime_inbox inbox
@@ -321,53 +321,46 @@ func cancelRuntimeTerminationInputsTx(
 		           OR (inbox.input_kind = 'task_notification' AND inbox.status IN ('queued', 'parked'))
 		       )
 		     FOR UPDATE
-		), cancelled_jobs AS (
-		    UPDATE queue_jobs job
-		       SET status = 'cancelled', cancelled_at = $4,
-		           lease_token = NULL, leased_by = NULL, leased_at = NULL, leased_until = NULL,
-		           lease_previous_attempt_count = NULL, updated_at = $4
-		     WHERE job.workspace_id = $1
-		       AND job.status IN ('pending', 'leased')
-		       AND EXISTS (
-		           SELECT 1 FROM target_inputs input
-		            WHERE job.dedupe_key = 'runtime_input:' || $1 || ':' || $2 || ':' || input.runtime_input_id
-		       )
-		), updated_inputs AS (
-		  UPDATE session_runtime_inbox inbox
-		     SET status = 'cancelled', updated_at = $4
-		    FROM target_inputs input
-		   WHERE inbox.workspace_id = $1
-		     AND inbox.runtime_input_id = input.runtime_input_id
-		  RETURNING input.status
 		)
-		SELECT count(*) FILTER (WHERE status IN ('delivering', 'accepted')),
-		       count(*) FILTER (WHERE status = 'parked')
-		  FROM updated_inputs`,
+		UPDATE session_runtime_inbox inbox
+		   SET status = 'cancelled', updated_at = $4
+		  FROM target_inputs input
+		 WHERE inbox.workspace_id = $1
+		   AND inbox.runtime_input_id = input.runtime_input_id
+		RETURNING input.runtime_input_id, input.status`,
 		scope.GetWorkspaceId(),
 		scope.GetSessionId(),
 		threadID,
 		now,
 		includeQueued,
-	).Scan(&transitions.Accepted, &transitions.Parked)
-	if err != nil || !sessionWide {
+	)
+	if err != nil {
 		return transitions, err
 	}
-	_, err = tx.Exec(ctx,
-		`UPDATE queue_jobs
-			    SET status='cancelled', cancelled_at=$3,
-		        lease_token=NULL, leased_by=NULL, leased_at=NULL, leased_until=NULL,
-		        lease_previous_attempt_count=NULL, updated_at=$3
-			  WHERE workspace_id=$1 AND kind IN ($4, $5, $6, $7) AND partition_key=$2
-		    AND status IN ('pending','leased')`,
-		scope.GetWorkspaceId(),
-		queue.FormatSessionPartitionKey(workspace.ID(scope.GetWorkspaceId()), scope.GetSessionId()),
-		now,
-		queue.KindRuntimeRecovery,
-		queue.KindRuntimeConfigUpdate,
-		queue.KindCleanupSession,
-		queue.KindRuntimeInput,
-	)
-	return transitions, err
+	var cancelledInputIDs []string
+	for rows.Next() {
+		var runtimeInputID, previous string
+		if err := rows.Scan(&runtimeInputID, &previous); err != nil {
+			_ = rows.Close()
+			return transitions, err
+		}
+		cancelledInputIDs = append(cancelledInputIDs, runtimeInputID)
+		switch previous {
+		case "delivering", "accepted":
+			transitions.Accepted++
+		case "parked":
+			transitions.Parked++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return transitions, err
+	}
+	_ = rows.Close()
+	if err := queue.CancelActiveRuntimeInputJobsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), cancelledInputIDs, now); err != nil || !sessionWide {
+		return transitions, err
+	}
+	return transitions, queue.CancelSessionRuntimeJobsTx(ctx, tx, workspace.ID(scope.GetWorkspaceId()), scope.GetSessionId(), now)
 }
 
 func appendRuntimeTerminationErrorTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, threadScope ThreadMutationScope, runtimeWriteID string, failureJSON string, now time.Time) (runtimeTerminationEventFact, error) {

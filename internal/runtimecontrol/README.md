@@ -150,6 +150,8 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 | `session_threads` | `closed_for_runtime` → `idle` | `ReopenClosedChildThreadTx` | Bridge |
 | `session_threads` | reviewer trunk demoted | `DemoteApprovalReviewerTrunkTx` | Bridge |
 | `session_threads` | → `terminated` | termination writers in `termination.go` | runtimecontrol |
+| `session_threads` | thread inserted | `InsertSessionThreadTx` | API (`internal/session`) |
+| `session_threads` | unarchived → archived | `ArchiveThreadTx` | API (`internal/session`) |
 | `session_messages`, `session_message_parts` | history entry inserted | `InsertHistoryEntryTx` | Bridge |
 | `session_messages`, `session_message_parts` | assistant parts appended | `AppendAssistantMessagePartsTx` | Bridge |
 | `session_model_requests` | request started | `StartModelRequestTx` | Bridge |
@@ -176,15 +178,31 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 | `session_runtime_inbox` | review text stored | `StoreApprovalReviewContentTx` | Bridge |
 | `session_runtime_inbox` | drive sync moved to the main thread | `MoveDriveSyncToMainThreadTx` | Bridge |
 | `session_runtime_inbox` | handed back after a pod loss | `handBackRuntimeInputsTx` | runtimecontrol |
+| `session_runtime_inbox` | `queued` → `delivering` under a binding; `delivering` under the same binding stays | `ClaimInputDeliveryTx` | Job Runner |
+| `session_runtime_inbox` | `delivering` → `queued` with no binding when the Session has none | `ReturnUnboundInputToQueueTx` | Job Runner |
+| `session_runtime_inbox` | computer change `queued`/`delivering` → `accepted` with no binding when the Session has none | `AcceptUnboundComputerChangeTx` | Job Runner |
+| `session_runtime_inbox` | `delivering`/`accepted` → `accepted` under its binding; a `committed` row under it stays | `AcceptDeliveredInputTx` | Job Runner |
+| `session_runtime_inbox` | `delivering` → kind `rejection` with its reason | `RejectDeliveringInputTx` | Job Runner |
+| `session_runtime_inbox` | `queued`/`delivering`/`accepted` → `dead_lettered` when delivery is exhausted | `DeadLetterUndeliveredInputTx` | Job Runner |
+| `session_runtime_inbox` | `delivering`/`accepted` → `dead_lettered` beside a malformed job | `DeadLetterDeliveredInputTx`, in `ReplaceMalformedRuntimeInputCustodyTx` | Job Runner |
+| `session_runtime_inbox` | `queued`/`delivering`/`accepted` → `cancelled` under a barrier-stale job | `CancelActiveInputTx`, in `CancelLeasedRuntimeInputCustodyTx` | Job Runner |
+| `session_runtime_inbox` | `queued`/`delivering` → `queued` with no binding under a deferred job | `DeferInputDeliveryTx`, in `DeferLeasedRuntimeInputCustodyTx` | Job Runner |
+| `session_runtime_inbox` | `queued`/`delivering`/`accepted`/`parked` → `cancelled` at the Session's deletion | `CancelDeletedSessionInputsTx` | API (`internal/session`) |
 | `session_runtime_tool_results` | tool admitted | `AdmitToolCallTx`, `AdmitToolControlTx` | Bridge |
 | `session_runtime_tool_results` | tool settled or consumed | `SettleToolCallTx`, `ConsumeToolCallTx` | runtimecontrol |
 | `session_runtime_tool_results` | MCP claim inserted, renewed, stored, relinquished, consumed | `InsertMCPToolResultClaimTx`, `RenewMCPToolResultClaimTx`, `StoreMCPToolResultTx`, `RelinquishMCPToolResultClaimTx`, `ConsumeStoredMCPToolResultTx` | Bridge |
 | `session_thread_context_prefixes` | prefix inserted and consumed | `InsertThreadContextPrefixTx`, `ConsumeThreadContextPrefixTx` | Bridge |
 | `session_bridge_operations` | operation receipt inserted | `InsertOperationTx` | Bridge |
 
-The Job Runner's delivery store (`services/job-runner/runtime_delivery.go`)
-and `internal/session` still write `session_runtime_inbox`, `session_threads`
-and `queue_jobs` rows directly.
+A `committed` row is terminal: no writer above moves it. The writers that
+settle a row with its job (`ReplaceMalformedRuntimeInputCustodyTx`,
+`CancelLeasedRuntimeInputCustodyTx`, `DeferLeasedRuntimeInputCustodyTx`, the
+interrupt's commit, a termination, a hand-back and a drive sync move) write the
+job through `internal/queue`'s transitions in the same transaction. Queue's
+`CancelInterruptFencedMessagesTx` is the one writer of mailbox rows outside
+this package: it cancels the `queued` and `delivering` messages below an
+interrupt with their pending jobs in one statement when Job Runner claims the
+interrupt.
 
 ## Session status (`session_status.go`)
 

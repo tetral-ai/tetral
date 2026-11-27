@@ -8,6 +8,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -513,7 +514,7 @@ func (d invalidFinalizationInterruptDeliverer) ReplayRuntimeDeliveryFinalization
 	return d.direct.ReplayRuntimeDeliveryFinalization(ctx, job)
 }
 
-func (d invalidFinalizationInterruptDeliverer) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job RuntimeJob) (queue.ReplaceMalformedRuntimeInputCustodyResult, error) {
+func (d invalidFinalizationInterruptDeliverer) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job RuntimeJob) (runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult, error) {
 	return d.direct.ReplaceMalformedRuntimeInputCustody(ctx, job)
 }
 
@@ -595,7 +596,7 @@ func (d postPlanInterruptDeliverer) ReplayRuntimeDeliveryFinalization(ctx contex
 	return d.direct.ReplayRuntimeDeliveryFinalization(ctx, job)
 }
 
-func (d postPlanInterruptDeliverer) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job RuntimeJob) (queue.ReplaceMalformedRuntimeInputCustodyResult, error) {
+func (d postPlanInterruptDeliverer) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job RuntimeJob) (runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult, error) {
 	return d.direct.ReplaceMalformedRuntimeInputCustody(ctx, job)
 }
 
