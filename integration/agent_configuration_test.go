@@ -9,13 +9,17 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/kubernetes"
+	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
 type agentConfigurationCase struct {
@@ -184,6 +188,7 @@ func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 	workloads := storagetest.OpenWorkloadDB(t, admin, "auth")
 	base, key := startContentPublicEdge(t, workloads, blob.NewFakeBlobStore())
 	d := newPublicDeveloper(t, base, key)
+	delivery := newConfigDelivery(t, admin, workloads)
 	docs := map[string]any{"type": "url", "name": "docs", "url": "https://api.githubcopilot.com/mcp/"}
 	wiki := map[string]any{"type": "url", "name": "wiki", "url": "https://mcp.slack.com/mcp"}
 	toolset := map[string]any{"type": "tetral_agent_toolset"}
@@ -249,7 +254,7 @@ func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 		t.Fatalf("the update of both fields answers mcp_servers %v; want docs and wiki", servers)
 	}
 
-	deliverSessionConfig(t, admin, sessionID)
+	delivery.deliver(t, sessionID)
 	replaced := d.object(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{"tools": []any{editOff}}})
 	if tools, _ := path(replaced, "agent", "tools").([]any); len(tools) != 1 || path(tools[0].(map[string]any), "type") != "tetral_agent_toolset" {
 		t.Fatalf("the replacement answers tools %v; want the one toolset that was sent", tools)
@@ -258,7 +263,7 @@ func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 	if first <= generation {
 		t.Fatalf("the replacement left the config generation at %d; it was %d", first, generation)
 	}
-	deliverSessionConfig(t, admin, sessionID)
+	delivery.deliver(t, sessionID)
 	d.request(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{"tools": []any{editOff}}})
 	if _, second := sessionCopy(t, admin, sessionID); second != first {
 		t.Fatalf("the same value again moved the config generation from %d to %d", first, second)
@@ -267,8 +272,8 @@ func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 		t.Fatalf("after the Session updates the Session's multiagent is %v; want the pinned version's %v", got, multiagent)
 	}
 
-	deliverSessionConfig(t, admin, sessionID)
-	writeRunningThroughBridge(t, admin, workloads, sessionID)
+	delivery.deliver(t, sessionID)
+	delivery.writeRunningThroughBridge(t, workloads, sessionID)
 	row = sessionRow(t, admin, sessionID)
 	if errorType, message := d.refusal(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", map[string]any{"agent": map[string]any{"tools": []any{toolset}}}, false, http.StatusConflict); errorType != "invalid_request_error" || strings.Contains(message, "pending") {
 		t.Fatalf("a Session update while the Session runs: refused as %s %q; want invalid_request_error for the running Session", errorType, message)
@@ -278,28 +283,89 @@ func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 	}
 }
 
-func writeRunningThroughBridge(t *testing.T, admin *sql.DB, workloads *storagetest.WorkloadDB, sessionID string) {
+type configDelivery struct {
+	admin   *sql.DB
+	queue   *queue.PostgreSQLQueueStore
+	runner  *jobrunner.PostgreSQLRuntimeDeliveryStore
+	binding jobrunner.RuntimeAttemptedBinding
+}
+
+func newConfigDelivery(t *testing.T, admin *sql.DB, workloads *storagetest.WorkloadDB) *configDelivery {
+	t.Helper()
+	const podUID = "pod_uid_config_copy"
+	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "bridge", nil)), "tetral-agent-runtime", podUID)
+	client := dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "job_runner", nil))
+	runner := jobrunner.NewJobRunnerRuntimeDeliveryStore(client, nil, jobrunner.JobRunnerConfig{AgentRuntimeGRPCPort: 9090}, func() kubernetes.BindingVisibilitySnapshot {
+		return kubernetes.NewBindingVisibilitySnapshotForTest(true, []kubernetes.BindingCandidate{{Namespace: "tetral-agent-runtime", PodName: "runtime-config-copy", PodUID: podUID, PodIP: "10.255.0.20"}})
+	})
+	installFixtureRuntimeLoad(t, runner)
+	return &configDelivery{admin: admin, queue: queue.NewPostgreSQLStore(client), runner: runner}
+}
+
+func (c *configDelivery) deliver(t *testing.T, sessionID string) {
+	t.Helper()
+	ctx := context.Background()
+	var pending int
+	if err := c.admin.QueryRowContext(ctx, `SELECT count(*) FROM queue_jobs WHERE kind = 'runtime_config_update' AND status IN ('pending', 'leased') AND partition_key LIKE '%' || $1`, sessionID).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for pending > 0 {
+		result, err := c.queue.LeaseJobRunnerJobs(ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "config-copy", MaxJobs: 10, LeaseDuration: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, job := range result.Jobs {
+			if job.Kind != queue.KindRuntimeConfigUpdate || !strings.HasSuffix(job.PartitionKey, sessionID) {
+				if _, err := c.queue.ReleaseUnstartedJob(ctx, queue.ReleaseUnstartedJobRequest{WorkspaceID: job.WorkspaceID, JobID: job.ID, LeaseToken: job.LeaseToken}); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+			decoded, err := jobrunner.DecodeRuntimeJob(queueJobProto(job))
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := c.runner.PrepareRuntimeCommand(ctx, decoded)
+			if err != nil || plan.RuntimeConfig == nil || plan.AttemptedBinding.BindingID == "" {
+				t.Fatalf("Job Runner's delivery of the Session configuration = %+v, %v", plan, err)
+			}
+			c.binding = plan.AttemptedBinding
+			if acked, err := c.queue.Ack(ctx, queue.AckRequest{WorkspaceID: job.WorkspaceID, JobID: job.ID, LeaseToken: job.LeaseToken, Now: time.Now().UTC()}); err != nil || !acked {
+				t.Fatalf("ACK of the configuration delivery = %t, %v", acked, err)
+			}
+			pending--
+		}
+		if pending > 0 && time.Now().After(deadline) {
+			t.Fatalf("no lease of the %d configuration deliveries of %s", pending, sessionID)
+		}
+		if pending > 0 {
+			time.Sleep(result.RetryAfter)
+		}
+	}
+}
+
+func (c *configDelivery) writeRunningThroughBridge(t *testing.T, workloads *storagetest.WorkloadDB, sessionID string) {
 	t.Helper()
 	ctx := context.Background()
 	var threadID string
-	if err := admin.QueryRowContext(ctx, `SELECT main_thread_id FROM sessions WHERE id = $1`, sessionID).Scan(&threadID); err != nil {
+	if err := c.admin.QueryRowContext(ctx, `SELECT main_thread_id FROM sessions WHERE id = $1`, sessionID).Scan(&threadID); err != nil {
 		t.Fatal(err)
 	}
-	const bindingID, podUID = "bind_config_copy", "pod_uid_config_copy"
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	if _, err := admin.ExecContext(ctx, `UPDATE session_runtime_status SET binding_id = $2, binding_generation = 1 WHERE workspace_id = 'default' AND session_id = $1`, sessionID, bindingID); err != nil {
-		t.Fatal(err)
+	if c.binding.BindingID == "" {
+		t.Fatal("the Session has no binding from a configuration delivery")
 	}
 	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "bridge", nil)))
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, c.binding.BindingID, c.binding.Generation, c.binding.TargetPodUID)
+	scope.Binding.RuntimeProcessId = c.binding.RuntimeProcessID
 	running, err := store.WriteEvent(ctx, &bridgev1.WriteEventRequest{
-		Scope:          sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID),
-		RuntimeWriteId: "rwrite_config_copy_running", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`,
+		Scope: scope, RuntimeWriteId: "rwrite_config_copy_running", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`,
 	})
 	if err != nil || running.GetCommitted() == nil {
 		t.Fatalf("the run's running event through Bridge = %v/%v; want committed", running, err)
 	}
 	var status string
-	if err := admin.QueryRowContext(ctx, `SELECT status FROM session_runtime_status WHERE workspace_id = 'default' AND session_id = $1`, sessionID).Scan(&status); err != nil || status != "running" {
+	if err := c.admin.QueryRowContext(ctx, `SELECT status FROM session_runtime_status WHERE workspace_id = 'default' AND session_id = $1`, sessionID).Scan(&status); err != nil || status != "running" {
 		t.Fatalf("after Bridge's running event the Session status is %q/%v; want running", status, err)
 	}
 }
@@ -320,12 +386,4 @@ func sessionCopy(t *testing.T, admin *sql.DB, sessionID string) (string, int64) 
 		t.Fatal(err)
 	}
 	return copied, generation
-}
-
-func deliverSessionConfig(t *testing.T, admin *sql.DB, sessionID string) {
-	t.Helper()
-	if _, err := admin.ExecContext(context.Background(),
-		`UPDATE queue_jobs SET status = 'cancelled' WHERE kind = 'runtime_config_update' AND status IN ('pending', 'leased') AND partition_key LIKE '%' || $1`, sessionID); err != nil {
-		t.Fatal(err)
-	}
 }
