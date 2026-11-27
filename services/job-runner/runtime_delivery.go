@@ -1336,7 +1336,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) MarkRuntimeInputAccepted(ctx context.Co
 			}
 		}
 		if job.InputKind == "task_notification" {
-			closing, err := childcontrol.ThreadOrAncestorCloseInProgressTx(ctx, tx, job.WorkspaceID, job.SessionID, job.SessionThreadID)
+			closing, err := taskNotificationDeferredByCloseTx(ctx, tx, job)
 			if err != nil {
 				return err
 			}
@@ -2367,6 +2367,13 @@ func finalizeSubagentAgentMailFailureTx(
 		return RuntimeDeliveryResult{}, err
 	}
 	runtimeWriteID := runtimecontrol.StableRuntimeID("subagent_agent_mail_exhausted", job.WorkspaceID, job.SessionID, job.RuntimeInputID)
+	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
+	if err != nil {
+		return RuntimeDeliveryResult{}, err
+	}
+	if found && mailbox.RunID.Valid {
+		return deadLetterExhaustedSubagentMailJobTx(ctx, tx, job, now)
+	}
 	inboxSettled, err := runtimecontrol.DeadLetterUndeliveredInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, now)
 	if err != nil {
 		return RuntimeDeliveryResult{}, err
@@ -2377,6 +2384,10 @@ func finalizeSubagentAgentMailFailureTx(
 	if _, _, err := runtimecontrol.SettleRuntimeTerminationTx(ctx, tx, scope, threadScope, runtimeWriteID, failure, failureJSON, now); err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
+	return deadLetterExhaustedSubagentMailJobTx(ctx, tx, job, now)
+}
+
+func deadLetterExhaustedSubagentMailJobTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (RuntimeDeliveryResult, error) {
 	deadLettered, err := queue.DeadLetterExactLeaseTx(ctx, tx, queue.ExactLeaseRequest{WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken, Kind: job.Kind, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey}, "runtime_delivery_exhausted", "sub-agent input exhausted before Runtime admission", now)
 	if err != nil {
 		return RuntimeDeliveryResult{}, err
@@ -2395,15 +2406,20 @@ func settleAgentMailDeliveryExhaustionTx(
 	job RuntimeJob,
 	now time.Time,
 ) error {
-	if err := insertRuntimeDeliveryExhaustionEventTx(ctx, tx, job, now); err != nil {
-		return err
-	}
 	deliveryID := strings.TrimPrefix(job.RuntimeInputID, "agent_mail:")
 	if deliveryID == "" || deliveryID == job.RuntimeInputID {
 		return runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "agent mail runtime input id is invalid", Retryable: false}
 	}
-	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
+	scope := runtimecontrol.SessionScope(job.WorkspaceID, job.SessionID, job.SessionThreadID)
+	threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, scope)
 	if err != nil {
+		return err
+	}
+	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
+	if err != nil || (found && mailbox.RunID.Valid) {
+		return err
+	}
+	if err := insertRuntimeDeliveryExhaustionEventWithThreadScopeTx(ctx, tx, job, threadScope, now); err != nil {
 		return err
 	}
 	if found {
@@ -2511,13 +2527,27 @@ func agentMailRecipientRoleTx(ctx context.Context, tx *dbconnect.Tx, job Runtime
 }
 
 func finalizeTaskNotificationDeliveryTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (RuntimeDeliveryResult, error) {
-	if err := insertRuntimeDeliveryExhaustionEventTx(ctx, tx, job, now); err != nil {
+	threadScope, claimed, err := lockExhaustedInputTx(ctx, tx, job)
+	if err != nil || claimed {
+		return runtimeDeliveryExhaustedResult(), err
+	}
+	if err := insertRuntimeDeliveryExhaustionEventWithThreadScopeTx(ctx, tx, job, threadScope, now); err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
 	if _, err := runtimecontrol.DeadLetterUndeliveredInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, now); err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
 	return runtimeDeliveryExhaustedResult(), nil
+}
+
+func lockExhaustedInputTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (runtimecontrol.ThreadMutationScope, bool, error) {
+	scope := runtimecontrol.SessionScope(job.WorkspaceID, job.SessionID, job.SessionThreadID)
+	threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, scope)
+	if err != nil {
+		return threadScope, false, err
+	}
+	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
+	return threadScope, found && mailbox.RunID.Valid, err
 }
 
 func insertRuntimeDeliveryExhaustionEventTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) error {
@@ -3194,7 +3224,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareTaskNotificationCommandTx(ctx co
 	if !terminalResultJSON.Valid || terminalResultJSON.String == "" || !json.Valid([]byte(terminalResultJSON.String)) || !runtimecontrol.ValidBackgroundTaskTerminalStatus(taskStatus) {
 		return nil, RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "task_notification_result_invalid", Message: "task notification durable result is invalid", Retryable: false}
 	}
-	closing, err := childcontrol.ThreadOrAncestorCloseInProgressTx(ctx, tx, job.WorkspaceID, job.SessionID, job.SessionThreadID)
+	closing, err := taskNotificationDeferredByCloseTx(ctx, tx, job)
 	if err != nil {
 		return nil, RuntimeCommandPlan{}, err
 	}
@@ -3288,6 +3318,15 @@ func settleCurrentBindingAcceptedRuntimeInputTx(
 		return false, runtimecontrol.PreparationError{Kind: "runtime_queue_lease_stale", Message: "runtime input queue lease is stale", Retryable: true}
 	}
 	return true, nil
+}
+
+func taskNotificationDeferredByCloseTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (bool, error) {
+	closing, err := childcontrol.ThreadOrAncestorCloseInProgressTx(ctx, tx, job.WorkspaceID, job.SessionID, job.SessionThreadID)
+	if err != nil || !closing {
+		return false, err
+	}
+	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
+	return !found || !mailbox.RunID.Valid, err
 }
 
 func deferLeasedTaskNotificationTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (bool, error) {

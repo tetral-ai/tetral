@@ -183,8 +183,8 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 | `session_runtime_inbox` | computer change `queued`/`delivering` → `accepted` with no binding when the Session has none | `AcceptUnboundComputerChangeTx` | Job Runner |
 | `session_runtime_inbox` | `delivering`/`accepted` → `accepted` under its binding; a `committed` row under it stays | `AcceptDeliveredInputTx` | Job Runner |
 | `session_runtime_inbox` | `delivering` → kind `rejection` with its reason | `RejectDeliveringInputTx` | Job Runner |
-| `session_runtime_inbox` | `queued`/`delivering`/`accepted` → `dead_lettered` when delivery is exhausted | `DeadLetterUndeliveredInputTx` | Job Runner |
-| `session_runtime_inbox` | `delivering`/`accepted` → `dead_lettered` beside a malformed job | `DeadLetterDeliveredInputTx`, in `ReplaceMalformedRuntimeInputCustodyTx` | Job Runner |
+| `session_runtime_inbox` | `queued`/`delivering`/`accepted` that no run took → `dead_lettered` when delivery is exhausted | `DeadLetterUndeliveredInputTx` | Job Runner |
+| `session_runtime_inbox` | `delivering`/`accepted` that no run took → `dead_lettered` beside a malformed job; a row that a run took stays, and only the job is dead-lettered | `DeadLetterDeliveredInputTx`, in `ReplaceMalformedRuntimeInputCustodyTx` | Job Runner |
 | `session_runtime_inbox` | `queued`/`delivering`/`accepted` → `cancelled` under a barrier-stale job | `CancelActiveInputTx`, in `CancelLeasedRuntimeInputCustodyTx` | Job Runner |
 | `session_runtime_inbox` | `queued`/`delivering` → `queued` with no binding under a deferred job | `DeferInputDeliveryTx`, in `DeferLeasedRuntimeInputCustodyTx` | Job Runner |
 | `session_runtime_inbox` | `queued`/`delivering`/`accepted`/`parked` → `cancelled` at the Session's deletion | `CancelDeletedSessionInputsTx` | API (`internal/session`) |
@@ -194,7 +194,12 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 | `session_thread_context_prefixes` | prefix inserted and consumed | `InsertThreadContextPrefixTx`, `ConsumeThreadContextPrefixTx` | Bridge |
 | `session_bridge_operations` | operation receipt inserted | `InsertOperationTx` | Bridge |
 
-A `committed` row is terminal: no writer above moves it. The writers that
+A `committed` row is terminal: no writer above moves it. No writer above
+parks or dead-letters a row that a run took (`run_id` set); such a row is its
+run's until the run commits it, or an interrupt or a failed turn's closing
+write commits it for the run
+(`TestAMalformedRuntimeInputJobOfADeliveredParkedOrMissingRowIsNotReplaced`,
+`internal/runtimecontrol`). The writers that
 settle a row with its job (`ReplaceMalformedRuntimeInputCustodyTx`,
 `CancelLeasedRuntimeInputCustodyTx`, `DeferLeasedRuntimeInputCustodyTx`, the
 interrupt's commit, a termination, a hand-back and a drive sync move) write the

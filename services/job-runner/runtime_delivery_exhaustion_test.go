@@ -697,3 +697,91 @@ func assertIndependentQueueExhausted(t *testing.T, queueAdmin *sql.DB, jobID str
 }
 
 var errSyntheticQueueResponseLoss = errors.New("synthetic queue response loss")
+
+func TestAnAgentMailWhoseDeliveriesRunOutStaysWithTheRunThatTookItAndIsDeadLetteredOtherwise(t *testing.T) {
+	for _, recipient := range []string{"main", "subagent"} {
+		for _, claimed := range []bool{false, true} {
+			name := recipient + " mail that no run took"
+			if claimed {
+				name = recipient + " mail that its run took"
+			}
+			t.Run(name, func(t *testing.T) {
+				runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+				suffix := strings.ReplaceAll(name, " ", "_")
+				sessionID := "sesn_mail_exhaustion_" + suffix
+				mainID := "thrd_mail_exhaustion_main_" + suffix
+				childID := "thrd_mail_exhaustion_child_" + suffix
+				deliveryID := "delivery_mail_exhaustion_" + suffix
+				sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
+				sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
+				sender, target := childID, mainID
+				if recipient == "subagent" {
+					sender, target = mainID, childID
+					seedBridgeAPIEvent(t, admin, "default", sessionID, mainID, "sevt_spawn_"+suffix, 2, "agent.tool_use", `{"type":"agent.tool_use","name":"spawn_agent"}`)
+					if _, err := admin.ExecContext(context.Background(), `UPDATE session_threads SET source_tool_use_event_id=$2 WHERE workspace_id='default' AND id=$1`, childID, "sevt_spawn_"+suffix); err != nil {
+						t.Fatal(err)
+					}
+				}
+				messageJSON := sessionfixture.BridgePublicMessageJSONForTest(t, completionMailEnvelope("main", "task_"+sender, "done"))
+				seedBridgeAPIEvent(t, admin, "default", sessionID, sender, "evt_mail_exhaustion_sent_"+suffix, 1, "agent.thread_message_sent",
+					sessionfixture.BridgeInterAgentSentEventJSON(t, deliveryID, sender, target, "", "sevt_mail_exhaustion_"+suffix, messageJSON))
+				sessionfixture.SeedAgentMailCustody(t, admin, sessionID, target, deliveryID, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+				seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_"+suffix, 1, "pod_"+suffix)
+				store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+				store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC) }
+				job := leaseCompletionMailRuntimeJob(t, runtime)
+				plan, err := store.PrepareRuntimeCommand(context.Background(), job)
+				if err != nil || plan.AcceptAgentMail == nil || plan.StaleAccepted {
+					t.Fatalf("prepare the mail = %#v/%v; want a live request", plan, err)
+				}
+				var runID sql.NullString
+				if claimed {
+					runID = sql.NullString{String: "sevt_run_" + suffix, Valid: true}
+					if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox SET run_id=$2 WHERE workspace_id='default' AND runtime_input_id=$1`, job.RuntimeInputID, runID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				threadStatus := func() string {
+					var status string
+					if err := admin.QueryRowContext(context.Background(), `SELECT status FROM session_threads WHERE workspace_id='default' AND id=$1`, target).Scan(&status); err != nil {
+						t.Fatal(err)
+					}
+					return status
+				}
+				before := threadStatus()
+				job.MaxAttempts, job.AttemptCount = 2, 3
+				finalized, err := store.FinalizeRuntimeDelivery(context.Background(), job, runtimeDeliveryResultWithAttemptedBinding(retryableExhaustionResult(), plan.AttemptedBinding))
+				if err != nil {
+					t.Fatalf("finalize the exhausted mail: %v", err)
+				}
+				assertExhaustedRuntimeDeliveryResult(t, finalized)
+				var inboxStatus, jobStatus string
+				var storedRun sql.NullString
+				var errorEvents int
+				if err := admin.QueryRowContext(context.Background(), `SELECT inbox.status, inbox.run_id,
+					(SELECT status FROM queue_jobs WHERE id=$3),
+					(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='session.error')
+					FROM session_runtime_inbox inbox WHERE inbox.workspace_id='default' AND inbox.session_id=$1 AND inbox.runtime_input_id=$2`,
+					sessionID, job.RuntimeInputID, job.JobID).Scan(&inboxStatus, &storedRun, &jobStatus, &errorEvents); err != nil {
+					t.Fatal(err)
+				}
+				after := threadStatus()
+				if claimed {
+					if inboxStatus != "delivering" || storedRun != runID || jobStatus != queue.StatusDeadLettered || errorEvents != 0 || after != before {
+						t.Fatalf("the claimed mail after exhaustion = %s run %v, job %s, %d session.error, recipient %s→%s; want delivering by its run, the job dead-lettered, no error and the recipient unchanged",
+							inboxStatus, storedRun, jobStatus, errorEvents, before, after)
+					}
+					return
+				}
+				wantThread := before
+				if recipient == "subagent" {
+					wantThread = "failed"
+				}
+				if inboxStatus != "dead_lettered" || storedRun.Valid || jobStatus != queue.StatusDeadLettered || errorEvents != 1 || after != wantThread {
+					t.Fatalf("the unclaimed mail after exhaustion = %s run %v, job %s, %d session.error, recipient %s→%s; want dead-lettered with one session.error and the recipient %s",
+						inboxStatus, storedRun, jobStatus, errorEvents, before, after, wantThread)
+				}
+			})
+		}
+	}
+}

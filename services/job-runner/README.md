@@ -404,7 +404,19 @@ rows.
   pod-loss owner returns the same durable input identity to Queue custody. At
   exhaustion, a finalization-only lease performs no Runtime call and atomically
   fails only the target subagent, settles the exact Inbox and Queue custody, and
-  emits one existing completion notification to its parent.
+  emits one existing completion notification to its parent. A mail that the
+  sub-agent's run took is its run's: at exhaustion only the job is
+  dead-lettered, and neither the sub-agent nor its row changes.
+- **Exhaustion of an input that a run took.** Every exhaustion path (the
+  general one, a task notification, mail to the main thread, a sub-agent's
+  mail) leaves a mailbox row that a run took as it is and writes no
+  `session.error` for it; the job ends dead-lettered, and the run commits the
+  input once. A row that no run took is dead-lettered with one
+  `session.error`
+  (`TestATaskNotificationWhoseDeliveriesRunOutStaysWithTheRunThatTookItAndIsDeadLetteredOtherwise`,
+  `integration`;
+  `TestAnAgentMailWhoseDeliveriesRunOutStaysWithTheRunThatTookItAndIsDeadLetteredOtherwise`,
+  `services/job-runner`).
 - **A client's answer at exhaustion** (`endExhaustedAnswerTx` in
   `runtime_delivery.go`). The transaction that writes the input's
   `session.error` and sets the row `dead_lettered` also gives the answered call
@@ -490,7 +502,11 @@ that an input's producer created to the selected Runtime. A
 - A leased task notification of a Thread whose close, or an ancestor's, is in
   progress moves from Queue custody to the dormant Inbox row (`deferLeasedTaskNotificationTx`) under the
   Session mutation lock, so the close fence and the Inbox transition have one
-  winner with the notification's commit and resume.
+  winner with the notification's commit and resume. A notification that a run
+  took is not deferred: its acceptance is recorded, or its delivery prepared,
+  as without a close, and the close's interrupt commits it once
+  (`TestAChildCloseAdmittedBeforeTheAcceptanceOfATaskNotificationLeavesAClaimedOneToItsRunAndParksAnUnclaimedOne`,
+  `integration`).
 - An interrupt passes the same authority check twice: in preparation, before any
   binding or Inbox work, and in a last transaction just before the send
   (`InterruptDeliveryAuthority`), so a lease lost after planning never reaches

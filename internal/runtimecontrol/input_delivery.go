@@ -104,7 +104,8 @@ func DeadLetterUndeliveredInputTx(ctx context.Context, tx *dbconnect.Tx, workspa
 		`UPDATE session_runtime_inbox
 		    SET status = 'dead_lettered', updated_at = $4
 		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3
-		    AND status IN ('queued', 'delivering', 'accepted')`,
+		    AND status IN ('queued', 'delivering', 'accepted')
+		    AND run_id IS NULL`,
 		workspaceID, sessionID, runtimeInputID, now,
 	)
 	if err != nil {
@@ -118,7 +119,8 @@ func DeadLetterDeliveredInputTx(ctx context.Context, tx *dbconnect.Tx, workspace
 		`UPDATE session_runtime_inbox
 		    SET status = 'dead_lettered', updated_at = $4
 		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3
-		    AND status IN ('delivering', 'accepted')`,
+		    AND status IN ('delivering', 'accepted')
+		    AND run_id IS NULL`,
 		workspaceID, sessionID, runtimeInputID, now,
 	)
 	if err != nil {
@@ -290,14 +292,15 @@ func ReplaceMalformedRuntimeInputCustodyTx(ctx context.Context, tx *dbconnect.Tx
 	var (
 		threadID, inputKind, eventIDsJSON, inboxStatus string
 		sequenceFrom, sequenceTo                       sql.NullInt64
+		runID                                          sql.NullString
 	)
 	inboxErr := tx.QueryRow(ctx,
-		`SELECT session_thread_id, input_kind, event_ids_json, sequence_from, sequence_to, status
+		`SELECT session_thread_id, input_kind, event_ids_json, sequence_from, sequence_to, status, run_id
 		   FROM session_runtime_inbox
 		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3
 		  FOR UPDATE`,
 		string(request.WorkspaceID), request.SessionID, request.RuntimeInputID,
-	).Scan(&threadID, &inputKind, &eventIDsJSON, &sequenceFrom, &sequenceTo, &inboxStatus)
+	).Scan(&threadID, &inputKind, &eventIDsJSON, &sequenceFrom, &sequenceTo, &inboxStatus, &runID)
 	if inboxErr != nil && !dbconnect.IsNoRows(inboxErr) {
 		return outcome, inboxErr
 	}
@@ -310,6 +313,9 @@ func ReplaceMalformedRuntimeInputCustodyTx(ctx context.Context, tx *dbconnect.Tx
 	}
 	outcome.DeadLettered = true
 	if dbconnect.IsNoRows(inboxErr) {
+		return outcome, nil
+	}
+	if (inboxStatus == "delivering" || inboxStatus == "accepted") && runID.Valid {
 		return outcome, nil
 	}
 	if inboxStatus == "delivering" || inboxStatus == "accepted" {

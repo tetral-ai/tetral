@@ -211,23 +211,29 @@ func TestAMalformedEventlessRuntimeInputJobIsReplacedInItsCanonicalShape(t *test
 }
 
 func TestAMalformedRuntimeInputJobOfADeliveredParkedOrMissingRowIsNotReplaced(t *testing.T) {
-	for _, inboxStatus := range []string{"delivering", "accepted", "parked", "missing"} {
-		t.Run(inboxStatus, func(t *testing.T) {
+	for _, row := range []string{"delivering", "accepted", "delivering taken by a run", "accepted taken by a run", "parked", "missing"} {
+		inboxStatus, claimed := strings.CutSuffix(row, " taken by a run")
+		t.Run(row, func(t *testing.T) {
 			runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			client := dbconnect.NewClientForTesting(runtime)
 			store := queue.NewPostgreSQLStore(client)
 			now := time.Now().UTC()
-			sessionID := "sesn_queue_no_replace_" + inboxStatus
-			threadID := "thr_queue_no_replace_" + inboxStatus
-			runtimeInputID := "rin_queue_no_replace_" + inboxStatus
+			suffix := strings.ReplaceAll(row, " ", "_")
+			sessionID := "sesn_queue_no_replace_" + suffix
+			threadID := "thr_queue_no_replace_" + suffix
+			runtimeInputID := "rin_queue_no_replace_" + suffix
+			var runID sql.NullString
+			if claimed {
+				runID = sql.NullString{String: "evt_run_" + suffix, Valid: true}
+			}
 			seedQueueRuntimeInbox(t, admin, sessionID, threadID, runtimeInputID, "messages", `["evt_1"]`, 1, 1)
 			if inboxStatus == "missing" {
 				if _, err := admin.ExecContext(context.Background(), `DELETE FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id=$1`, runtimeInputID); err != nil {
 					t.Fatalf("delete Inbox: %v", err)
 				}
 			} else if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox
-				SET status=$2,binding_id='bind_1',binding_generation=1,target_pod_uid='pod_1'
-				WHERE workspace_id='default' AND runtime_input_id=$1`, runtimeInputID, inboxStatus); err != nil {
+				SET status=$2,binding_id='bind_1',binding_generation=1,target_pod_uid='pod_1',run_id=$3
+				WHERE workspace_id='default' AND runtime_input_id=$1`, runtimeInputID, inboxStatus, runID); err != nil {
 				t.Fatalf("set Inbox status %s: %v", inboxStatus, err)
 			}
 			mustEnqueue(t, store, queue.EnqueueRequest{
@@ -245,15 +251,16 @@ func TestAMalformedRuntimeInputJobOfADeliveredParkedOrMissingRowIsNotReplaced(t 
 			}
 			if inboxStatus != "missing" {
 				var current string
-				if err := admin.QueryRowContext(context.Background(), `SELECT status FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id=$1`, runtimeInputID).Scan(&current); err != nil {
+				var currentRun sql.NullString
+				if err := admin.QueryRowContext(context.Background(), `SELECT status, run_id FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id=$1`, runtimeInputID).Scan(&current, &currentRun); err != nil {
 					t.Fatalf("read Inbox status: %v", err)
 				}
 				want := inboxStatus
-				if inboxStatus == "delivering" || inboxStatus == "accepted" {
+				if !claimed && (inboxStatus == "delivering" || inboxStatus == "accepted") {
 					want = "dead_lettered"
 				}
-				if current != want {
-					t.Fatalf("Inbox status = %s; want %s", current, want)
+				if current != want || currentRun != runID {
+					t.Fatalf("Inbox = %s run %v; want %s run %v", current, currentRun, want, runID)
 				}
 			}
 		})
