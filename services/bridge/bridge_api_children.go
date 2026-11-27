@@ -284,18 +284,16 @@ func (s *PostgreSQLBridgeAPIStore) AdmitApprovalReviewInput(ctx context.Context,
 				return status.Error(codes.FailedPrecondition, "approval reviewer sidecar admission authority is invalid")
 			}
 		}
-		result, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
-			workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,
-			status,binding_id,binding_generation,target_pod_uid,created_at,updated_at
-		) VALUES ($1,$2,$3,$4,'approval_review','[]','accepted',$5,$6,$7,$8,$8)
-		ON CONFLICT (workspace_id,runtime_input_id) DO NOTHING`,
-			request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetReviewerThreadId(), runtimeInputID,
-			request.GetScope().GetBinding().GetBindingId(), request.GetScope().GetBinding().GetBindingGeneration(), request.GetScope().GetBinding().GetTargetPodUid(), now,
-		)
+		inserted, err := runtimecontrol.InsertApprovalReviewInputTx(ctx, tx, runtimecontrol.ApprovalReviewInput{
+			WorkspaceID: request.GetScope().GetWorkspaceId(), SessionID: request.GetScope().GetSessionId(),
+			ReviewerThreadID: request.GetReviewerThreadId(), RuntimeInputID: runtimeInputID,
+			BindingID: request.GetScope().GetBinding().GetBindingId(), BindingGeneration: request.GetScope().GetBinding().GetBindingGeneration(),
+			TargetPodUID: request.GetScope().GetBinding().GetTargetPodUid(), Now: now,
+		})
 		if err != nil {
 			return err
 		}
-		if runtimecontrol.RowsAffected(result) {
+		if inserted {
 			committed = true
 			return nil
 		}

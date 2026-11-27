@@ -14,6 +14,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/imagestore"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -279,14 +280,11 @@ func (s *PostgreSQLSessionEventStore) enqueueRuntimeInputJobs(ctx context.Contex
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
-				workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,
-				event_ids_json,content_json,sequence_from,sequence_to,status,created_at,updated_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$10)`,
-				string(workspaceID), sessionID, chunk[0].ThreadID, runtimeInputID,
-				segment.inputKind, string(eventIDsJSON), string(contentJSON), chunk[0].Sequence,
-				chunk[len(chunk)-1].Sequence, now,
-			); err != nil {
+			if err := runtimecontrol.InsertAcceptedClientInputTx(ctx, tx, runtimecontrol.AcceptedClientInput{
+				WorkspaceID: string(workspaceID), SessionID: sessionID, SessionThreadID: chunk[0].ThreadID,
+				RuntimeInputID: runtimeInputID, InputKind: segment.inputKind, EventIDsJSON: string(eventIDsJSON),
+				ContentJSON: string(contentJSON), SequenceFrom: chunk[0].Sequence, SequenceTo: chunk[len(chunk)-1].Sequence, Now: now,
+			}); err != nil {
 				return err
 			}
 			if s.beforeQueueJobInsert != nil {

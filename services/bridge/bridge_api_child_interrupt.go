@@ -468,15 +468,13 @@ func insertChildInterruptTargetTx(ctx context.Context, tx *dbconnect.Tx, command
 	}
 	target := &bridgev1.ChildInterruptTarget{ChildThreadId: targetID, Disposition: disposition}
 	eventIDs, _ := json.Marshal([]string{eventID})
-	inputStatus, committedAt := "queued", (*time.Time)(nil)
-	if disposition != bridgev1.ChildInterruptDisposition_CHILD_INTERRUPT_DISPOSITION_PENDING_CONTROL {
-		inputStatus, committedAt = "committed", &now
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,sequence_from,sequence_to,
-		control_operation_id,control_action,control_disposition,control_source_tool_use_event_id,status,created_at,updated_at,committed_at)
-		VALUES ($1,$2,$3,$4,'interrupt_control',$5,$6,$6,$7,$8,$9,$10,$11,$12,$12,$13)`,
-		command.scope.GetWorkspaceId(), command.scope.GetSessionId(), targetID, runtimeInputID, string(eventIDs), sequence,
-		command.controlOperationID, childControlActionName(command.action), dispositionName, command.sourceToolUseEventID, inputStatus, now, committedAt); err != nil {
+	if err := runtimecontrol.InsertChildControlInputTx(ctx, tx, runtimecontrol.ChildControlInput{
+		WorkspaceID: command.scope.GetWorkspaceId(), SessionID: command.scope.GetSessionId(), TargetThreadID: targetID,
+		RuntimeInputID: runtimeInputID, EventIDsJSON: string(eventIDs), Sequence: sequence,
+		ControlOperationID: command.controlOperationID, ControlAction: childControlActionName(command.action),
+		ControlDisposition: dispositionName, SourceToolUseEventID: command.sourceToolUseEventID,
+		Committed: disposition != bridgev1.ChildInterruptDisposition_CHILD_INTERRUPT_DISPOSITION_PENDING_CONTROL, Now: now,
+	}); err != nil {
 		return nil, err
 	}
 	if disposition != bridgev1.ChildInterruptDisposition_CHILD_INTERRUPT_DISPOSITION_PENDING_CONTROL {
