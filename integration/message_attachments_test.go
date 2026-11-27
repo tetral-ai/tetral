@@ -606,6 +606,9 @@ func TestALiveAttachmentWhoseBytesCannotBeReadIsAReadFailureAndNeverExpired(t *t
 					t.Fatalf("list page %d = %d %s; want no expiry note and no unreadable message", pages, status, body)
 				}
 				if status != http.StatusOK {
+					if pages == 0 || status != http.StatusInternalServerError {
+						t.Fatalf("list page %d = %d %s; want the pages before the unreadable message answered and its own page failed", pages, status, body)
+					}
 					break
 				}
 				var listed publicProjectionPage
@@ -622,6 +625,10 @@ func TestALiveAttachmentWhoseBytesCannotBeReadIsAReadFailureAndNeverExpired(t *t
 				if err := e.objects.Put(context.Background(), key, bytes.NewReader(picture), int64(len(picture))); err != nil {
 					t.Fatal(err)
 				}
+			}
+			status, body := e.d.raw(t, http.MethodGet, page, nil, nil)
+			if status != http.StatusOK || !strings.Contains(string(body), `"type":"user.message"`) {
+				t.Fatalf("the failed page asked again once the bytes are readable = %d %s; want the message", status, body)
 			}
 			e.assertListed(t, "the message once its bytes are readable again", []any{textBlock("look"),
 				map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(picture)}}})

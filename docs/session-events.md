@@ -33,9 +33,11 @@ To miss nothing, open the stream before you read the list.
 An event can arrive on the stream again when its stored state changes, and it
 can arrive on both the stream and the list. It is the same event every time.
 Keep one copy per event `id` and replace it with the newer one. For example, a
-`user.message` arrives first with `processed_at: null`. When the agent has
-processed the message, the same `id` arrives again with `processed_at` set.
-The list shows only the latest state of each event.
+`user.message` that the agent has not processed yet holds `processed_at: null`;
+when the agent has processed it, the same `id` arrives again with
+`processed_at` set. The first copy a client reads can already hold
+`processed_at`, when the agent processed the message before the client read
+it. The list shows only the latest state of each event.
 
 ## Images and documents
 
@@ -50,9 +52,19 @@ was stored.
 - After the lifetime, the message is still in the list, and each such block is
   replaced by the text block `[image expired]` or `[document expired]`.
 - If the store cannot be read for a while, for example because it is
-  unreachable, the result is a read failure, not an expiry. The list request
-  fails, and the stream closes before it reaches that event. Once the store is
+  unreachable, the result is a read failure, not an expiry. A list page answers
+  `200` with the events before the unreadable one and a `next_page` cursor that
+  names it; the request that starts at the unreadable event fails with `500`,
+  and the stream closes before it reaches that event. Once the store is
   readable again, a block within its lifetime comes back with its bytes.
+
+A client tells the two apart by the answer: an expiry is a `200` answer whose
+block holds the expiry note, and the note stays; a read failure is a failed
+request, and no note is served for it. After a failed request, the client keeps
+the events it has and asks the same request again later, from the same
+`next_page` cursor; a closed stream is opened again, and the client reads the
+list as it does after a reload. Each event read again is the same `id`, and
+the client keeps one copy of it.
 
 A product that promises to show an attachment for longer than the lifetime must
 save the attachment's content itself within the lifetime. Saving the event ID
@@ -64,10 +76,11 @@ ID.
 1. The client opens the stream and sends a `user.message` with a text block and
    a PNG block (`POST /v1/sessions/{session_id}/events`). The answer holds the
    admitted event with its `id`.
-2. The stream sends that `user.message` with the image and `processed_at:
-   null`. The client shows it.
-3. The agent processes the message, and the stream sends the same `id` again
-   with `processed_at` set. The client replaces its copy. Then the agent's
+2. The stream sends that `user.message` with the image. The client shows it.
+   Its `processed_at` is `null` if the agent has not processed it yet.
+3. If that copy holds `processed_at: null`, the stream sends the same `id`
+   again with `processed_at` set once the agent has processed the message, and
+   the client replaces its copy. Then the agent's
    events arrive.
 4. The user reloads the page. The client opens a new stream and reads the list
    from its first page. Live previews from before the reload are gone. An
