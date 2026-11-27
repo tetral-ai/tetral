@@ -65,7 +65,6 @@ traffic.sidecar.istio.io/excludeOutboundPorts: "4222"
 {{- end }}
 {{- end -}}
 
-{{/* Resolve a Deployment's absolute or percentage surge against its bound. */}}
 {{- define "tetral.surge" -}}
 {{- $value := toString .root.Values.rollout.maxSurge -}}
 {{- if hasSuffix "%" $value -}}
@@ -73,25 +72,18 @@ traffic.sidecar.istio.io/excludeOutboundPorts: "4222"
 {{- else -}}{{ int $value }}{{- end -}}
 {{- end -}}
 
-{{/* Go updates credentials on new connections in one pool; Bun serializes
-replacement with at most two generations per process, including candidates. */}}
 {{- define "tetral.databasePoolSlots" -}}
 {{- $provider := int .Values.replicas.providerGateway -}}
-{{/* The HPA limit does not cap the separately declared initial Deployment. */}}
 {{- if .Values.autoscaling.providerGateway.enabled -}}{{- $provider = max $provider (int .Values.autoscaling.providerGateway.maxReplicas) -}}{{- end -}}
-{{/* Each named consumer owns one Go pool. Event Stream uses an alternative
-DSN environment name; it cannot be inferred from DATABASE_URL. */}}
-{{- $goProcesses := 2 -}}{{/* the two Cleanup CronJobs, each nonoverlapping with itself */}}
+{{- $goProcesses := 2 -}}
 {{- range $key := list "bridge" "jobRunner" "api" "auth" -}}
 {{- $replicas := int (get $.Values.replicas $key) -}}
 {{- $goProcesses = add $goProcesses $replicas (int (include "tetral.surge" (dict "root" $ "replicas" $replicas))) -}}
 {{- end -}}
-{{/* The hub autoscaler's limit bounds its Pods. */}}
 {{- $computerHub := int .Values.computerHub.autoscaling.maxReplicas -}}
 {{- $goProcesses = add $goProcesses $computerHub (int (include "tetral.surge" (dict "root" . "replicas" $computerHub))) -}}
 {{- $eventStream := int .Values.replicas.eventStream -}}
 {{- $goProcesses = add $goProcesses $eventStream (int (include "tetral.surge" (dict "root" . "replicas" $eventStream))) -}}
-{{/* Queue remains fixed at one replica. */}}
 {{- range list "queue" -}}
 {{- $goProcesses = add $goProcesses 1 (int (include "tetral.surge" (dict "root" $ "replicas" 1))) -}}
 {{- end -}}
@@ -102,17 +94,12 @@ DSN environment name; it cannot be inferred from DATABASE_URL. */}}
 {{- add (mul $goProcesses (int .Values.transport.goPoolMax)) (mul $bunProcesses 2 (int .Values.transport.bunPoolMax)) -}}
 {{- end -}}
 
-{{/* Existing Git Proxy HPA bound, shared by the workload and SQL ledger. */}}
 {{- define "tetral.gitProxyMaxReplicas" -}}10{{- end -}}
 
-{{/* Fixed scheduling/signal margin after Runtime's four application/proxy phases. */}}
 {{- define "tetral.runtimeShutdownMarginMs" -}}5000{{- end -}}
 
-{{/* Existing Provider HPA floor, shared by its resource and validation. */}}
 {{- define "tetral.providerGatewayMinReplicas" -}}2{{- end -}}
 
-{{/* Seconds of a Go duration that already matched the duration syntax, such
-as 1m30s; the template functions have no duration parser. */}}
 {{- define "tetral.durationSeconds" -}}
 {{- $units := dict "h" 3600.0 "m" 60.0 "s" 1.0 "ms" 0.001 "us" 0.000001 "ns" 0.000000001 -}}
 {{- $seconds := 0.0 -}}
@@ -123,7 +110,6 @@ as 1m30s; the template functions have no duration parser. */}}
 {{- $seconds -}}
 {{- end -}}
 
-{{/* Fixed finite complement of the exact Git ticket header. */}}
 {{- define "tetral.gitPrivateHeadersPattern" -}}
 (?i)^x-tetral-(|[^g].*|g[^i].*|g|gi[^t].*|gi|git[^\-].*|git|git-[^t].*|git-|git-t[^i].*|git-t|git-ti[^c].*|git-ti|git-tic[^k].*|git-tic|git-tick[^e].*|git-tick|git-ticke[^t].*|git-ticke|git-ticket.+)$
 {{- end -}}
@@ -176,7 +162,6 @@ as 1m30s; the template functions have no duration parser. */}}
 {{- $found -}}
 {{- end -}}
 
-{{/* Portable diagnostics are boot controls, never credentials or request content. */}}
 {{- define "tetral.diagnosticEnv" -}}
 {{- if not (has .Values.observability.logLevel (list "debug" "info" "warn" "error")) }}{{ fail "observability.logLevel must be debug, info, warn, or error" }}{{ end -}}
 {{- range $setting := list (dict "name" "logMaxRecordBytes" "min" 1024 "max" 65536) (dict "name" "logSummaryIntervalMs" "min" 100 "max" 3600000) (dict "name" "logBurst" "min" 1 "max" 1000) -}}
@@ -187,15 +172,12 @@ as 1m30s; the template functions have no duration parser. */}}
 {{- end -}}
 {{- $ratio := printf "%v" .Values.observability.traceSampleRatio -}}
 {{- if or (not (regexMatch "^(0|1)(\\.[0-9]+)?$" $ratio)) (gt (float64 $ratio) 1.0) }}{{ fail "observability.traceSampleRatio must be a decimal from 0 to 1" }}{{ end -}}
-{{/* JSON keeps integral YAML numbers in this range decimal; printf may use an exponent. */}}
 {{- $slowQuery := toJson .Values.observability.slowQueryMs -}}
 {{- if kindIs "string" .Values.observability.slowQueryMs }}{{ $slowQuery = .Values.observability.slowQueryMs }}{{ end -}}
 {{- if or (not (regexMatch "^[1-9][0-9]*$" $slowQuery)) (gt (float64 $slowQuery) 9223372036854.0) }}{{ fail "observability.slowQueryMs must be a positive integer of milliseconds at most 9223372036854" }}{{ end -}}
 {{- $endpoint := .Values.observability.otlpEndpoint -}}
 {{- if not (kindIs "string" $endpoint) }}{{ fail "observability.otlpEndpoint must be a string" }}{{ end -}}
 {{- if $endpoint -}}
-{{/* Check address structure without parser errors that echo the configured value.
-     Each workload still owns complete URL validation. */}}
 {{- if not (regexMatch `(?i)^https?://([^/?#@[:space:]]*@)?(\[[^\[\]/?#@[:space:]]+\]|[^\[\]/?#:@[:space:]]+)(:[0-9]*)?([/?#][^[:space:]]*)?$` $endpoint) }}{{ fail "observability.otlpEndpoint must be an http or https URL with a host" }}{{ end -}}
 {{- end -}}
 {{- $env := dict "TETRAL_LOG_LEVEL" .Values.observability.logLevel "TETRAL_LOG_MAX_RECORD_BYTES" .Values.observability.logMaxRecordBytes "TETRAL_LOG_SUMMARY_INTERVAL_MS" .Values.observability.logSummaryIntervalMs "TETRAL_LOG_BURST" .Values.observability.logBurst "TETRAL_TRACE_SAMPLE_RATIO" $ratio "TETRAL_DB_SLOW_QUERY_MS" $slowQuery -}}
@@ -207,7 +189,6 @@ as 1m30s; the template functions have no duration parser. */}}
 {{- end }}
 {{- end -}}
 
-{{/* Egress to the trace collector. */}}
 {{- define "tetral.otlpEgress" -}}
 {{- if .Values.observability.otlpEndpoint }}
     - to:
@@ -228,7 +209,6 @@ as 1m30s; the template functions have no duration parser. */}}
 {{- end }}
 {{- end -}}
 
-{{/* Keep Queue retry and Runner lease validation at their own semantic boundary. */}}
 {{- define "tetral.workerOperationalValidation" -}}
 {{- range $owner := list "queue" "jobRunner" -}}
 {{- range $key, $value := index $.Values $owner -}}

@@ -400,6 +400,23 @@ milliseconds.
   egress alone.
 - With the preview enabled, the Provider Gateway sidecar excludes outbound port
   `4222`: the official NATS client owns its security and reconnect.
+- The database connection ledger counts one Go pool for each named consumer,
+  and two for the two Cleanup `CronJob`s, each never overlapping itself. Go
+  replaces credentials on new connections in one pool; Bun keeps at most two
+  generations of a pool per process, candidates included. Event Stream reads
+  its DSN from its own environment name, not `DATABASE_URL`. The HPA limit
+  bounds the Pods of an autoscaled workload and does not cap its separately
+  declared initial Deployment; Queue stays at one replica.
+- A Deployment's surge, absolute or a percentage, resolves against its replica
+  bound. A duration value is read as the seconds of a Go duration that already
+  passed the duration syntax, such as `1m30s`, since the template functions
+  have no duration parser. JSON renders integral numbers in decimal where
+  `printf` could use an exponent.
+- The chart checks only the structure of a configured address, with no parser
+  error that would echo the value; each workload validates the full URL. Queue
+  retry and Runner lease settings are validated by their own workloads.
+- Portable diagnostics settings are boot controls and never carry credentials
+  or request content.
 
 ## Database preparation and compatible rollout
 
