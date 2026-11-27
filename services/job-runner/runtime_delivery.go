@@ -2550,15 +2550,6 @@ func lockExhaustedInputTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob)
 	return threadScope, found && mailbox.RunID.Valid, err
 }
 
-func insertRuntimeDeliveryExhaustionEventTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) error {
-	scope := runtimecontrol.SessionScope(job.WorkspaceID, job.SessionID, job.SessionThreadID)
-	threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, scope)
-	if err != nil {
-		return err
-	}
-	return insertRuntimeDeliveryExhaustionEventWithThreadScopeTx(ctx, tx, job, threadScope, now)
-}
-
 func insertRuntimeDeliveryExhaustionEventWithThreadScopeTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, threadScope runtimecontrol.ThreadMutationScope, now time.Time) error {
 	scope := runtimecontrol.SessionScope(job.WorkspaceID, job.SessionID, job.SessionThreadID)
 	visibility, sessionVisible := threadScope.PublicProjection("session.error")
