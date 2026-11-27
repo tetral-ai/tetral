@@ -158,13 +158,13 @@ func TestACommittedMessageIsServedAgainWithItsProcessingTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	count := 0
+	var copies []*string
 	for _, event := range listed.Data {
 		if event.ID == eventID {
-			count++
+			copies = append(copies, event.ProcessedAt)
 		}
 	}
-	if count != 1 {
-		t.Fatalf("the list holds the message %d times; want once", count)
+	if len(copies) != 1 || copies[0] == nil || *copies[0] != *processed.ProcessedAt {
+		t.Fatalf("the list read after the processing holds the message's processing times %v; want one copy, first read with the processing time %s", copies, *processed.ProcessedAt)
 	}
 }
