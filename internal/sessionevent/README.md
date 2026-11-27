@@ -1,5 +1,15 @@
 # internal/sessionevent
 
+Admits public Session events and appends them to the durable event ledger. The
+admission transaction validates the Session and target Thread, allocates ledger
+sequences, records idempotency, settles approval decisions, writes each
+mailbox row and enqueues its `runtime_input` job. The job's payload names the
+Workspace, Session, Thread, source event IDs, ledger sequence range and input
+kind; it is admitted in the same transaction as the events, so the Runtime never
+receives an input without durable custody and a replayable source. The package
+also owns the public bound on the event count of one request; invalid input is
+refused before any ledger, idempotency or Queue row is written.
+
 ## Runtime input custody
 
 A Queue row of an admitted event keeps the Session's causal order but is leased

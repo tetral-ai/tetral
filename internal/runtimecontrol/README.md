@@ -5,7 +5,7 @@ binding and mutation fences, request and Tool closeout, context projections,
 interrupt custody, input receipts and completion mail. Bridge calls these rules
 from Runtime RPC transactions. Job Runner calls them from reconciliation,
 repair, delivery finalization and cleanup transactions.
-Ownership of a Session's running and idle status is described in [doc.go](doc.go).
+Ownership of a Session's running and idle status is under Session status below.
 
 Every Session-scoped database helper receives the caller's transaction. Queue
 birth, exact lease ACK/NACK, receipt and context mutations therefore retain the
@@ -56,7 +56,7 @@ string content reach the CLI unchanged and no encoding grows past the
 measured size; metadata is measured with the longest identities it can carry.
 Admission and each transition lock the computer row before rows and records,
 which serialises them with computer removal and with each other; the writers
-and their callers are listed in [doc.go](doc.go). A tool report from the CLI is stored once under its message identity and
+and their callers are listed under Machine-bound tool calls below. A tool report from the CLI is stored once under its message identity and
 applied by `StoreToolReportTx` (`tool_reports.go`): it settles a pending call
 at most once, a `running` report also starts the task's background task, and
 a `terminal` one moves its record to `reported` and ends a running background
@@ -128,3 +128,103 @@ Shared pure vector tests cover deterministic delivery identities.
 `message_parts_test.go` runs the append primitive under the real Bridge and
 Job Runner roles and proves parts are insert-only, workspace-isolated and bound
 to their message's scope and parts mode.
+
+## Session status (`session_status.go`)
+
+This package is the one writer of `session_runtime_status.status` and of the
+Session's `session.status_running` and `session.status_idle`; the main thread's
+own status events carry its thread and stay off the primary stream.
+`TestSessionStatusHasOneWriter` in `integration/static` enforces it. A Session
+is running while at least one of its threads, of any role, is running or
+rescheduling, and idle when none is; a thread idle with `requires_action` counts
+as idle. A terminated Session's status never changes.
+
+| From | To | Writer |
+| --- | --- | --- |
+| none | `idle` or `running` | Session creation's first row (`CreateSession` in `internal/session`) |
+| `idle` | `running` | `RefreshSessionStatusTx`, writing `session.status_running` |
+| `running` | `idle` | `RefreshSessionStatusTx`, writing `session.status_idle` and arming `cleanup_after` |
+| any | `idle` | `appendRuntimeTerminatedStatusTx` when the main thread terminates the Session |
+
+`RefreshSessionStatusTx` runs after its caller changed a thread's status, under
+the Session's runtime mutation lock. Its callers are Bridge (`WriteEvent` of a
+running event, `FinishIdle`, a request's reschedule in `WriteRequestEnd`, a
+child's close), Job Runner (the pod-loss settlement, a failed delivery, the
+recovery that sets a thread running again, an MCP discovery input) and this
+package (a child's termination). A change here also changes
+`internal/session`'s idle check of the operations allowed only while the
+Session is idle.
+
+## Idle cleanup (`idle_cleanup.go`)
+
+`EnsureIdleCleanupScheduledTx` restores a missing cleanup timer after terminal
+input settlement without changing the Session's status. Job Runner's discovery
+and delivery finalizers and Bridge's interrupt input commit call it; it keeps
+the current idle event and binding as the fence. When no status event was ever
+published, it writes the first idle only after every cleanup guard holds, and
+keeps the original `idle_since`.
+
+## Inputs that never start a run (`non_starting_input.go`)
+
+`AppendNonStartingInputTx` is the one writer of a new mailbox row of a kind
+that never starts a run (`queue.IsNonStartingRuntimeInputKind`): queued,
+unbound, without events, with its `runtime_input` job. Its callers are
+`internal/computer.WriteMachineMessageTx` (api) and `StoreDriveSyncReportTx`
+(computer-hub). A `machine_message` row may be accepted with no binding.
+`HandBackQuiescedRuntimeInputsTx` (a Runtime's release) and
+`HandBackCleanedRuntimeInputsTx` (an idle cleanup the Runtime accepted) leave an
+accepted row as it is and return a delivering one to queued with its job;
+`HandBackRuntimeInputsTx` (pod loss) hands an accepted one back with a new job
+built by `RuntimeInputEnqueueRequest` and a delivering one with its own job.
+
+## Drive sync reports (`drive_sync_reports.go`)
+
+`StoreDriveSyncReportTx`, called by computer-hub's `POST /v1/client/drive-sync`,
+is the one writer of `session_drive_sync_reports`; it delivers each report as
+one `drive_sync` input of the thread `DriveSyncThreadTx` chooses.
+`MoveDriveSyncToMainThreadTx` moves a thread's live `drive_sync` inputs to the
+main thread when the thread's inputs leave it: at Bridge's child close and at a
+child's termination (`cancelRuntimeTerminationInputsTx`, for Bridge's
+Runtime-declared terminal failure and Job Runner's exhausted interrupt fence
+and delivery exhaustion). `DriveSyncPayloadTx` is Job Runner's reader of the
+delivered payload.
+
+## Machine-bound tool calls (`tool_dispatch.go`, `tool_settlement.go`, `tool_reports.go`)
+
+A call of `exec_command`, `edit` or `view_image` has a
+`session_runtime_tool_results` row of tool kind `machine_tool`, a `write_stdin`
+one of `machine_control`. The row is `pending` until settled, then
+`terminal_unconsumed` with its settlement record, then `consumed` once a result
+event of the call commits. Each downstream instruction of a call has a
+`session_tool_dispatches` record (`tool.execute`, `tool.stdin` or
+`tool.cancel`), issued under its `message_id` once it is ready.
+
+| Transition | Writer |
+| --- | --- |
+| row `pending` to `terminal_unconsumed` | `SettleToolCallTx`, inside every writer below that settles; it issues the call's result notice in the same transaction |
+| execute, stdin or cancel `ready` to `reported`; a report stored; a background task started or ended with its `task_notification` | `StoreToolReportTx`: computer-hub `POST /v1/client/tool-status` |
+| row `terminal_unconsumed` to `consumed` | `ConsumeToolCallTx`: Bridge's interrupt closeout and a termination's terminal result (`closeTerminatedMachineCallTx`) |
+| none to execute `waiting_instance`, `waiting_preparation` or `ready`, or the row settled at once | `AdmitToolCallTx`: Bridge `AdmitToolCall` |
+| execute `waiting_instance` to `waiting_preparation` | `AwaitPreparationTx`: `internal/computer.FulfilRequests` (computer-hub ready) |
+| execute `waiting_preparation` to `ready`, or ended when the CLI lacks the capability | `ReleasePreparedTx`: `internal/computer.StoreReport` of a prepared report |
+| execute `waiting_preparation` to ended | `EndPreparationWaitersTx`: `internal/computer.StoreReport` of a failed report |
+| execute `waiting_instance` to ended | `EndRequestWaitersTx`: `internal/computer.Fail` and `Expire` |
+| execute, stdin or cancel `ready` to ended with the call settled "computer offline, result unknown"; `waiting_preparation` to ended; a running background task to `unknown_outcome` with its `task_notification` | `EndConnectionCallsTx`: `hubflow.EndConnection`, under the locks of the Sessions `ConnectionCallSessionsTx` returns |
+| execute `waiting_*` to ended | `CancelToolCallTx`: Bridge `CancelToolCall` (turn end), interrupt closeout and termination |
+| none to stdin `ready` | `AdmitToolControlTx`: Bridge `AdmitToolControl` |
+| none to cancel `ready`, or ended when its route is gone | `CancelToolCallTx`, and `CancelRunningTaskTx` for a stored running report at Bridge's interrupt closeout and termination; at most one per task |
+
+Every writer that moves or issues a record locks the computer row first
+(`FOR NO KEY UPDATE`), then the row and the record: in Bridge after its thread,
+route and Session locks; in a termination, which Bridge or Job Runner writes,
+after its Session and thread locks; in computer-hub after its connection locks;
+and at a connection's end after the connection and Session locks. Connection
+reads under that lock take no lock (`instance.ReadOnlineConnection`,
+`instance.ReadLiveConnection`).
+
+Two seams lead to `internal/computer`, which imports this package. Admission
+reaches a computer's request and preparation writers through `ComputerRouting`,
+and Bridge passes `internal/computer.AdmissionRouting`. `StoreToolReportTx`
+returns the Session errors a report names in its `StoredReport`, and
+computer-hub writes them through `internal/computer.WriteSessionErrors` in the
+same transaction.

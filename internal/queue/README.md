@@ -1,0 +1,33 @@
+# internal/queue
+
+Engine's durable work queue: the `queue_jobs` rows that services admit in their
+own transactions and that the Queue service and Job Runner lease, and the
+`LISTEN` wakeups that tell consumers to look.
+
+## Files
+
+| File | Holds |
+| --- | --- |
+| `queue.go` | types, limits, the status machine of `queue_jobs`, the writer of each transition, the delivery-scope rules and their errors |
+| `postgresql_store.go` | `PostgreSQLQueueStore`: admission, leases, acks, retries, reclaim, metrics and retention maintenance |
+| `job_runner_lease.go` | direct Job Runner leasing across Workspaces |
+| `recovery.go` | the Runtime recovery payload |
+| `wakeup.go` | wake signals and the `LISTEN` loops |
+
+`queue_jobs` holds one row per admitted job. `queue_partition_counters` holds
+each partition's last admission sequence, which orders the jobs admitted to it.
+
+## Rules
+
+- A producer admits a job in the transaction of the change that needs it
+  (`EnqueueTx`, `EnqueueBatchTx`), so a rolled-back change leaves no job.
+- Every write off `leased` matches the row's `lease_token`, except
+  `ReclaimExpiredLeases`, which reclaims an expired lease.
+- `ready_at` is the time `available_at` names on the database clock, and only
+  the queue timing metrics read it, so a wait observed across two processes
+  comes from one clock (`Job.ReadyAt`, `ObserveQueueWaitIn`).
+- `trace_context` holds the producer's `traceparent` at enqueue, or nothing when
+  it had no trace, and the consumer continues that trace (`Job.TraceContext`).
+- A notification is only a hint: a consumer catches up after the first `LISTEN`
+  and after every reconnect (`RunListener`; `RunChannelsListener` for several
+  channels on one connection, delivered in commit order).
