@@ -434,6 +434,8 @@ with `next_page`: the bytes while the row is younger than
 `imageStore.lifetimeSeconds`), else `[image expired]` or `[document expired]`;
 a live row whose bytes cannot be read answers a read failure, never an expiry
 note (`services/event-stream/README.md`).
+The client's view of the list, the stream and the attachment lifetime is in
+[the Session events guide](../../docs/session-events.md).
 
 Batch order is preserved in per-thread `session_events.sequence` and the
 session-global `insert_stream_position`, both allocated in batch order inside

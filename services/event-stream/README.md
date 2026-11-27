@@ -441,6 +441,9 @@ emits only change rows written after it opened; an event's blocks are rendered
 when it is read, so a list read after the lifetime shows the note in place of
 bytes that a stream emitted earlier.
 
+What a client sees of these rules, with an example, is written once for API
+integrators in [the Session events guide](../../docs/session-events.md).
+
 - **Conformance**: `TestListedAndStreamedMessagesCarryLiveBytesAndExpiryNotes`
   and `TestAStoredMessageHoldsAttachmentReferencesAndNoBytes` in
   `integration/message_attachments_test.go`;

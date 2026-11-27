@@ -110,6 +110,11 @@ Configure client API keys or explicit OIDC federation with the
 [authentication guide](docs/authentication.md); Auth's operator contract covers
 registered issuers, Engine workspace grants and administrative provisioning.
 
+A client that shows a Session's conversation reads its events as the
+[Session events guide](docs/session-events.md) describes: the list after a
+reload, the stream while connected, one copy per event ID, and the attachment
+lifetime.
+
 Each service's contract — responsibilities, lifecycle, seams, testing —
 lives in `services/<name>/README.md`.
 
