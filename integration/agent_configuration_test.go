@@ -288,8 +288,22 @@ func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 		t.Fatalf("the custom tool: %d %s", status, answer)
 	}
 	_, customGeneration := sessionCopy(t, admin, sessionID)
+	shorter := strings.Replace(lookup, "10.50", "10.5", 1)
+	if status, answer := d.raw(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", []byte(shorter), nil); status != http.StatusOK {
+		t.Fatalf("the custom tool with its maximum written 10.5 while its own delivery is pending: %d %s", status, answer)
+	}
+	if _, again := sessionCopy(t, admin, sessionID); again != customGeneration {
+		t.Fatalf("the custom tool with its maximum written 10.5 moved the config generation from %d to %d", customGeneration, again)
+	}
+	var pendingCustom int
+	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM queue_jobs WHERE kind='runtime_config_update' AND status IN ('pending','leased') AND partition_key LIKE '%' || $1`, sessionID).Scan(&pendingCustom); err != nil {
+		t.Fatal(err)
+	}
+	if pendingCustom != 1 {
+		t.Fatalf("the custom tool and its maximum written 10.5 left %d config deliveries; want its own one", pendingCustom)
+	}
 	delivery.deliver(t, sessionID)
-	for _, body := range []string{lookup, reordered} {
+	for _, body := range []string{lookup, reordered, shorter, strings.Replace(lookup, "10.50", "1.05e1", 1)} {
 		if status, answer := d.raw(t, http.MethodPost, "/v1/sessions/"+sessionID+"?beta=true", []byte(body), nil); status != http.StatusOK {
 			t.Fatalf("the custom tool again as %s: %d %s", body, status, answer)
 		}

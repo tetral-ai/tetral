@@ -3,7 +3,10 @@ package session
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"math/big"
 	"reflect"
+	"strings"
 )
 
 type RuntimeAgentConfig struct {
@@ -52,6 +55,8 @@ func jsonListsEqual(a, b []json.RawMessage) bool {
 	return true
 }
 
+type jsonNumberValue string
+
 func decodeJSONValue(raw json.RawMessage) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
@@ -59,7 +64,56 @@ func decodeJSONValue(raw json.RawMessage) (any, error) {
 	if err := decoder.Decode(&value); err != nil {
 		return nil, err
 	}
+	return exactJSONNumbers(value)
+}
+
+func exactJSONNumbers(value any) (any, error) {
+	switch typed := value.(type) {
+	case json.Number:
+		return exactJSONNumber(string(typed))
+	case map[string]any:
+		for key, item := range typed {
+			exact, err := exactJSONNumbers(item)
+			if err != nil {
+				return nil, err
+			}
+			typed[key] = exact
+		}
+	case []any:
+		for index, item := range typed {
+			exact, err := exactJSONNumbers(item)
+			if err != nil {
+				return nil, err
+			}
+			typed[index] = exact
+		}
+	}
 	return value, nil
+}
+
+func exactJSONNumber(text string) (jsonNumberValue, error) {
+	mantissa, exponentText, _ := strings.Cut(strings.ToLower(text), "e")
+	negative := strings.HasPrefix(mantissa, "-")
+	mantissa = strings.TrimPrefix(mantissa, "-")
+	integer, fraction, _ := strings.Cut(mantissa, ".")
+	exponent := new(big.Int)
+	if exponentText != "" {
+		if _, ok := exponent.SetString(strings.TrimPrefix(exponentText, "+"), 10); !ok {
+			return "", errors.New("invalid JSON number")
+		}
+	}
+	exponent.Sub(exponent, big.NewInt(int64(len(fraction))))
+	digits := strings.TrimLeft(integer+fraction, "0")
+	if digits == "" {
+		return "0", nil
+	}
+	trimmed := strings.TrimRight(digits, "0")
+	exponent.Add(exponent, big.NewInt(int64(len(digits)-len(trimmed))))
+	sign := ""
+	if negative {
+		sign = "-"
+	}
+	return jsonNumberValue(sign + trimmed + "e" + exponent.String()), nil
 }
 
 func cloneRawMessages(values []json.RawMessage) []json.RawMessage {
