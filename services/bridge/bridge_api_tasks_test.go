@@ -337,6 +337,10 @@ func TestPostgreSQLBridgeAPIStoreCommitTaskNotificationRequiresSettlementFences(
 					WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`, sessionID, inboxID); err != nil {
 					t.Fatal(err)
 				}
+				if _, err := admin.ExecContext(context.Background(), `UPDATE session_threads SET run_id='sevt_run_invalid_result'
+					WHERE workspace_id='default' AND session_id=$1 AND id=$2`, sessionID, threadID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 			response, err := store.CommitTaskNotificationResult(context.Background(), &bridgev1.CommitTaskNotificationResultRequest{

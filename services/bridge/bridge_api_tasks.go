@@ -87,48 +87,70 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 		if err != nil {
 			return err
 		}
-		if facts.InboxStatus == "queued" || facts.InboxStatus == "parked" {
-			closing, err := childcontrol.ThreadOrAncestorCloseInProgressTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId())
-			if err != nil {
-				return err
-			}
-			if closing || facts.ThreadStatus == "closed_for_runtime" {
-				if err := deferTaskNotificationResultTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), now); err != nil {
-					return err
-				}
-				outcome = "parked"
-				return nil
-			}
-		}
-		if facts.TerminalEventID.Valid {
-			if facts.InboxStatus != "committed" {
-				if facts.InboxStatus != "delivering" && facts.InboxStatus != "accepted" {
-					return status.Error(codes.FailedPrecondition, "task notification input is not deliverable")
-				}
-				settled, err := runtimecontrol.CommitInputRowTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), "", now)
-				if err != nil {
-					return err
-				}
-				if !settled {
-					return status.Error(codes.Aborted, "task notification Inbox authority changed during its settlement")
-				}
-			}
-			sequence, err := runtimecontrol.TaskNotificationEntrySequenceTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId())
-			if err != nil {
-				return err
-			}
-			assignedContextSequences = []int64{sequence}
-			receiptJSON, err := marshalTaskNotificationReplay(assignedContextSequences)
+		storeCommitted := func(sequences []int64) error {
+			assignedContextSequences = sequences
+			receiptJSON, err := marshalTaskNotificationReplay(sequences)
 			if err != nil {
 				return err
 			}
 			return insertTaskNotificationDeclarationOperationTx(ctx, tx, request.GetScope(), sourceID, request.GetRuntimeInputId(), declarationDigest, receiptJSON, now)
 		}
-		if facts.InboxStatus != "delivering" && facts.InboxStatus != "accepted" {
-			return status.Error(codes.FailedPrecondition, "task notification input is not deliverable")
+		enteredSequence := func() error {
+			sequence, err := runtimecontrol.TaskNotificationEntrySequenceTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId())
+			if err != nil {
+				return err
+			}
+			return storeCommitted([]int64{sequence})
 		}
-		if !runtimecontrol.ValidBackgroundTaskTerminalStatus(facts.TaskStatus) || facts.StoredResultJSON == "" {
-			if facts.InboxRunID.Valid {
+		if facts.InboxStatus == "committed" {
+			return enteredSequence()
+		}
+		claimed := facts.InboxRunID.Valid
+		if claimed {
+			if facts.InboxRunID.String != facts.ThreadRunID.String {
+				return status.Error(codes.FailedPrecondition, "task notification input is held by a run that is not the thread's open run")
+			}
+			if facts.InboxStatus != "queued" && facts.InboxStatus != "delivering" && facts.InboxStatus != "accepted" {
+				return status.Error(codes.FailedPrecondition, "task notification input is not deliverable")
+			}
+		} else {
+			if facts.InboxStatus == "queued" || facts.InboxStatus == "parked" {
+				closing, err := childcontrol.ThreadOrAncestorCloseInProgressTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId())
+				if err != nil {
+					return err
+				}
+				if closing || facts.ThreadStatus == "closed_for_runtime" {
+					if err := deferTaskNotificationResultTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), now); err != nil {
+						return err
+					}
+					outcome = "parked"
+					return nil
+				}
+			}
+			if !facts.DeliveredUnderScope {
+				return status.Error(codes.FailedPrecondition, "task notification input is not delivered under this binding")
+			}
+			if facts.InboxStatus != "delivering" && facts.InboxStatus != "accepted" {
+				return status.Error(codes.FailedPrecondition, "task notification input is not deliverable")
+			}
+		}
+		if facts.TerminalEventID.Valid {
+			moved, err := runtimecontrol.CommitInputRowTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), facts.ThreadRunID.String, now)
+			if err != nil {
+				return err
+			}
+			if !moved {
+				return status.Error(codes.Aborted, "task notification Inbox authority changed during its settlement")
+			}
+			return enteredSequence()
+		}
+		validResult := runtimecontrol.ValidBackgroundTaskTerminalStatus(facts.TaskStatus) && facts.StoredResultJSON != ""
+		if validResult {
+			_, err := runtimecontrol.CanonicalTaskNotificationPayloadJSON(taskID, facts.SourceToolUseEventID, facts.TaskStatus, facts.StoredResultJSON)
+			validResult = err == nil
+		}
+		if !validResult {
+			if claimed {
 				return status.Error(codes.FailedPrecondition, "task notification input is held by its run")
 			}
 			if err := rejectTaskNotificationDeclarationTx(ctx, tx, request, key, declarationDigest,
@@ -138,53 +160,18 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 			outcome = "rejected"
 			return nil
 		}
-		expectedResultJSON, err := runtimecontrol.CanonicalTaskNotificationPayloadJSON(
-			taskID, facts.SourceToolUseEventID, facts.TaskStatus, facts.StoredResultJSON,
-		)
-		if err != nil {
-			if facts.InboxRunID.Valid {
-				return status.Error(codes.FailedPrecondition, "task notification input is held by its run")
-			}
-			if rejectErr := rejectTaskNotificationDeclarationTx(ctx, tx, request, key, declarationDigest,
-				"task_notification.durable_result", "task_notification_result_invalid", now); rejectErr != nil {
-				return rejectErr
-			}
-			outcome = "rejected"
-			return nil
-		}
-		assignedContextSequence, err := runtimecontrol.AppendTaskNotificationEntryTx(ctx, tx, request.GetScope(), runtimecontrol.TaskNotificationEntry{
-			RuntimeInputID: request.GetRuntimeInputId(), TaskID: taskID, SourceToolUseEventID: facts.SourceToolUseEventID,
-			TerminalStatus: facts.TaskStatus, ResultJSON: expectedResultJSON,
-		}, now)
+		mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetRuntimeInputId())
 		if err != nil {
 			return err
 		}
-		runID, err := runtimecontrol.ThreadRunIDTx(ctx, tx, request.GetScope())
+		if !found {
+			return status.Error(codes.FailedPrecondition, "task notification Inbox custody is missing")
+		}
+		committed, err := runtimecontrol.CommitInputTx(ctx, tx, request.GetScope(), mailbox, now)
 		if err != nil {
 			return err
 		}
-		committed, err := runtimecontrol.CommitInputRowTx(ctx, tx, request.GetScope(), request.GetRuntimeInputId(), runID, now)
-		if err != nil {
-			return err
-		}
-		if !committed {
-			return status.Error(codes.Aborted, "task notification Inbox authority changed during commit")
-		}
-		assignedContextSequences = []int64{assignedContextSequence}
-		receiptJSON, err := marshalTaskNotificationReplay(assignedContextSequences)
-		if err != nil {
-			return err
-		}
-		return insertTaskNotificationDeclarationOperationTx(
-			ctx,
-			tx,
-			request.GetScope(),
-			sourceID,
-			request.GetRuntimeInputId(),
-			declarationDigest,
-			receiptJSON,
-			now,
-		)
+		return storeCommitted(committed.Sequences)
 	}); err != nil {
 		if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
 			return &bridgev1.CommitTaskNotificationResultResponse{Outcome: &bridgev1.CommitTaskNotificationResultResponse_BarrierStale{BarrierStale: &bridgev1.CommitTaskNotificationResultBarrierStale{}}}, nil
@@ -218,7 +205,9 @@ func (s *PostgreSQLBridgeAPIStore) CommitTaskNotificationResult(ctx context.Cont
 type taskNotificationSettlementFacts struct {
 	InboxStatus          string
 	InboxRunID           sql.NullString
+	DeliveredUnderScope  bool
 	ThreadStatus         string
+	ThreadRunID          sql.NullString
 	TaskStatus           string
 	SourceToolUseEventID string
 	StoredResultJSON     string
@@ -235,7 +224,7 @@ func lockTaskNotificationSettlementFactsTx(
 	var facts taskNotificationSettlementFacts
 	var inboxBindingID, inboxPodUID sql.NullString
 	var inboxBindingGeneration sql.NullInt64
-	err := tx.QueryRow(ctx, `SELECT inbox.status, inbox.run_id, thread.status, inbox.binding_id, inbox.binding_generation, inbox.target_pod_uid
+	err := tx.QueryRow(ctx, `SELECT inbox.status, inbox.run_id, thread.status, thread.run_id, inbox.binding_id, inbox.binding_generation, inbox.target_pod_uid
 		FROM session_runtime_inbox inbox
 		JOIN session_threads thread
 		  ON thread.workspace_id=inbox.workspace_id AND thread.session_id=inbox.session_id AND thread.id=inbox.session_thread_id
@@ -243,18 +232,16 @@ func lockTaskNotificationSettlementFactsTx(
 		  AND inbox.runtime_input_id=$4 AND inbox.input_kind='task_notification'
 		FOR UPDATE OF inbox,thread`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), request.GetRuntimeInputId(),
-	).Scan(&facts.InboxStatus, &facts.InboxRunID, &facts.ThreadStatus, &inboxBindingID, &inboxBindingGeneration, &inboxPodUID)
+	).Scan(&facts.InboxStatus, &facts.InboxRunID, &facts.ThreadStatus, &facts.ThreadRunID, &inboxBindingID, &inboxBindingGeneration, &inboxPodUID)
 	if dbconnect.IsNoRows(err) {
 		return taskNotificationSettlementFacts{}, status.Error(codes.FailedPrecondition, "task notification Inbox custody is missing")
 	}
 	if err != nil {
 		return taskNotificationSettlementFacts{}, err
 	}
-	if !inboxBindingID.Valid || inboxBindingID.String != scope.GetBinding().GetBindingId() ||
-		!inboxBindingGeneration.Valid || inboxBindingGeneration.Int64 != scope.GetBinding().GetBindingGeneration() ||
-		!inboxPodUID.Valid || inboxPodUID.String != scope.GetBinding().GetTargetPodUid() {
-		return taskNotificationSettlementFacts{}, status.Error(codes.FailedPrecondition, "task notification input is not delivered under this binding")
-	}
+	facts.DeliveredUnderScope = inboxBindingID.Valid && inboxBindingID.String == scope.GetBinding().GetBindingId() &&
+		inboxBindingGeneration.Valid && inboxBindingGeneration.Int64 == scope.GetBinding().GetBindingGeneration() &&
+		inboxPodUID.Valid && inboxPodUID.String == scope.GetBinding().GetTargetPodUid()
 	var storedResultJSON sql.NullString
 	err = tx.QueryRow(ctx, `SELECT status, source_tool_use_event_id, terminal_result_json, terminal_event_id
 		FROM session_background_tasks
