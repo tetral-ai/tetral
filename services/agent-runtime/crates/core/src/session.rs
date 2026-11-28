@@ -18,7 +18,6 @@ use crate::machine_table::{MachineRow, parse_machine_table};
 use crate::ports::BridgeCalls;
 use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_config};
 
-const REPLY_BOUND: usize = 1;
 const COMPONENT: &str = "agent-runtime";
 const TASK_DEFECT: &str = "task.defect";
 const ACTIVE_SESSIONS: (&str, &str) = (
@@ -256,9 +255,7 @@ enum RegistryMessage {
 
 impl SessionHandle {
     pub async fn thread_context(&self, signal: &StopSignal) -> Result<ThreadContext, SessionGone> {
-        let (reply, answer) = bounded_queue(REPLY_BOUND);
-        self.ask(SessionCommand::ThreadContext(reply), answer, signal)
-            .await
+        self.ask(SessionCommand::ThreadContext, signal).await
     }
 
     async fn apply(
@@ -266,30 +263,23 @@ impl SessionHandle {
         config: Arc<SessionConfig>,
         signal: &StopSignal,
     ) -> Result<Installed, SessionGone> {
-        let (reply, answer) = bounded_queue(REPLY_BOUND);
-        self.ask(SessionCommand::Apply { config, reply }, answer, signal)
+        self.ask(|reply| SessionCommand::Apply { config, reply }, signal)
             .await
     }
 
     async fn leave(&self, signal: &StopSignal) -> Result<(), SessionGone> {
-        let (reply, answer) = bounded_queue(REPLY_BOUND);
-        self.ask(SessionCommand::Leave(reply), answer, signal).await
+        self.ask(SessionCommand::Leave, signal).await
     }
 
     async fn ask<T>(
         &self,
-        command: SessionCommand,
-        mut answer: QueueReceiver<T>,
+        command: impl FnOnce(QueueSender<T>) -> SessionCommand,
         signal: &StopSignal,
     ) -> Result<T, SessionGone> {
         self.commands
-            .send(command, signal, None)
+            .ask(command, signal)
             .await
-            .map_err(|_| SessionGone)?;
-        match answer.receive(signal).await {
-            Ok(Some(value)) => Ok(value),
-            Ok(None) | Err(Stopped) => Err(SessionGone),
-        }
+            .map_err(|_| SessionGone)
     }
 }
 
@@ -311,9 +301,8 @@ impl SessionRegistry {
         load: bridge::LoadContextRequest,
         signal: &StopSignal,
     ) -> Result<SessionHandle, ReadinessFailure> {
-        let (reply, answer) = bounded_queue(REPLY_BOUND);
         match self
-            .ask(RegistryMessage::Ready { key, load, reply }, answer, signal)
+            .ask(|reply| RegistryMessage::Ready { key, load, reply }, signal)
             .await
         {
             Ok(ready) => ready,
@@ -327,10 +316,8 @@ impl SessionRegistry {
         fence: BindingFence,
         signal: &StopSignal,
     ) -> Result<FenceCheck, Stopped> {
-        let (reply, answer) = bounded_queue(REPLY_BOUND);
         self.ask(
-            RegistryMessage::CheckFence { key, fence, reply },
-            answer,
+            |reply| RegistryMessage::CheckFence { key, fence, reply },
             signal,
         )
         .await
@@ -341,8 +328,7 @@ impl SessionRegistry {
         request: ConfigRequest,
         signal: &StopSignal,
     ) -> Result<ConfigAnswer, Stopped> {
-        let (reply, answer) = bounded_queue(REPLY_BOUND);
-        self.ask(RegistryMessage::Config { request, reply }, answer, signal)
+        self.ask(|reply| RegistryMessage::Config { request, reply }, signal)
             .await
     }
 
@@ -351,25 +337,19 @@ impl SessionRegistry {
         request: CleanupRequest,
         signal: &StopSignal,
     ) -> Result<CleanupAnswer, Stopped> {
-        let (reply, answer) = bounded_queue(REPLY_BOUND);
-        self.ask(RegistryMessage::Cleanup { request, reply }, answer, signal)
+        self.ask(|reply| RegistryMessage::Cleanup { request, reply }, signal)
             .await
     }
 
     async fn ask<T>(
         &self,
-        message: RegistryMessage,
-        mut answer: QueueReceiver<T>,
+        message: impl FnOnce(QueueSender<T>) -> RegistryMessage,
         signal: &StopSignal,
     ) -> Result<T, Stopped> {
         self.messages
-            .send(message, signal, None)
+            .ask(message, signal)
             .await
-            .map_err(|_| Stopped)?;
-        match answer.receive(signal).await {
-            Ok(Some(value)) => Ok(value),
-            Ok(None) | Err(Stopped) => Err(Stopped),
-        }
+            .map_err(|_| Stopped)
     }
 }
 
@@ -963,14 +943,12 @@ async fn leave_session(
     signal: &StopSignal,
 ) -> CleanupAnswer {
     let _ = handle.leave(signal).await;
-    let (reply, mut released) = bounded_queue(REPLY_BOUND);
-    let release = RegistryMessage::Release {
+    let release = |reply| RegistryMessage::Release {
         key,
         residency,
         reply,
     };
-    drop(registry.send(release, signal, None).await);
-    if let Ok(Some(scope)) = released.receive(signal).await {
+    if let Ok(scope) = registry.ask(release, signal).await {
         scope.close().await;
     }
     CleanupAnswer::Completed

@@ -10,6 +10,7 @@ use super::*;
 use crate::bridge_methods::BridgeMethod;
 
 const ANSWER_WAIT: Duration = Duration::from_secs(1);
+const REPLY_BOUND: usize = 1;
 
 #[derive(Clone)]
 struct CannedBridge {
@@ -437,4 +438,74 @@ fn a_panic_of_a_resident_sessions_task_ends_its_residency_and_the_session_loads_
         );
         h.close().await;
     });
+}
+
+#[derive(Clone, Copy, Debug)]
+enum SessionEnd {
+    ByLeave,
+    ByPanic,
+}
+
+#[test]
+fn a_config_whose_ask_outlives_the_task_of_its_session_settles_as_no_residency() {
+    for end in [SessionEnd::ByLeave, SessionEnd::ByPanic] {
+        run(async {
+            let mut h = Harness::new();
+            let _ready = h.ready().await;
+            let RegistryMessage::Loaded { key, residency, .. } = h.take(Kind::Loaded).await else {
+                panic!("the harness takes a Loaded message");
+            };
+            let (commands, mut session_task) = bounded_queue(DEFAULT_QUEUE_BOUND);
+            let loaded = RegistryMessage::Loaded {
+                key: key.clone(),
+                residency,
+                outcome: Ok(SessionHandle { commands }),
+            };
+            h.hand(loaded).await;
+            let mut update = h.config(1, 3).await;
+            let unanswered: SessionCommand = received(&mut session_task, &h.signal).await;
+            let cleanup = match end {
+                SessionEnd::ByLeave => {
+                    let mut cleanup = h.cleanup(1, "cleanup_1").await;
+                    let SessionCommand::Leave(reply) = received(&mut session_task, &h.signal).await
+                    else {
+                        panic!("the cleanup asks the session to leave");
+                    };
+                    answer(&reply, (), &h.signal).await;
+                    drop(session_task);
+                    h.settle_all(Kind::Release, 1).await;
+                    h.settle_all(Kind::CleanupSettled, 1).await;
+                    Some(h.answer(&mut cleanup).await)
+                }
+                SessionEnd::ByPanic => {
+                    drop(session_task);
+                    let ended = RegistryMessage::Ended {
+                        key,
+                        residency,
+                        defect: Defect { location: None },
+                    };
+                    h.hand(ended).await;
+                    None
+                }
+            };
+            h.settle_all(Kind::ConfigSettled, 1).await;
+            let update = h.answer(&mut update).await;
+            let mut later = h.config(1, 3).await;
+            let later = h.answer(&mut later).await;
+            assert_eq!(
+                (cleanup, update, later),
+                (
+                    match end {
+                        SessionEnd::ByLeave => Some(CleanupAnswer::Completed),
+                        SessionEnd::ByPanic => None,
+                    },
+                    ConfigAnswer::NoResidency,
+                    ConfigAnswer::NoResidency,
+                ),
+                "the session's task ended {end:?}",
+            );
+            drop(unanswered);
+            h.close().await;
+        });
+    }
 }

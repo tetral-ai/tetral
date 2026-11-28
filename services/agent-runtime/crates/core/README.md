@@ -96,4 +96,7 @@ machine table and the two retry budgets of its cold load, which no update
 changes. It takes its messages in order: the installation of a generation, the
 end of the Session, and `thread_context`, which answers the installed config,
 the machine table and the retry budgets that a thread loads with.
-`runtimepod_active_sessions` counts the Sessions in memory.
+Every message that waits for an answer, to the registry or to a Session's
+task, is sent with the kernel's `ask`, so an operation whose Session's task has
+ended, by its end or by a panic, settles `no_residency` and does not hold its
+flight. `runtimepod_active_sessions` counts the Sessions in memory.
