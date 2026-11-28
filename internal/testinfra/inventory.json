@@ -353,6 +353,21 @@
       "dependencies": ["postgresql"]
     },
     {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestTransportProbeBridgeCallsHoldTheirDeadlinesSizesAndConnectionAgainstBridgesServer",
+      "dependencies": ["transport-probe"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestTransportProbePodServerAnswersJobRunnersClientAndTakesTheLargestRequest",
+      "dependencies": ["transport-probe"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestRuntimeSettingsAreNamedByTheInventorysRuntimeFamiliesWithTheirDefaults",
+      "dependencies": ["transport-probe"]
+    },
+    {
       "package": "github.com/tetral-ai/tetral/internal/testinfra",
       "name": "TestRuntimeProgramFromTheRunnerEndsWithTheFailureOfItsConfiguration",
       "dependencies": ["runtime-program"]
