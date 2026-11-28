@@ -1,26 +1,11 @@
 package sessionrpc
 
-// MaxRuntimeCommandGRPCMessageBytes bounds one gRPC message on the Runtime Pod
-// command channel (Job Runner dials the Pod to deliver a runtime input
-// command). It is a fuse sized above the largest admission-legal payload plus
-// protobuf/envelope overhead, never a gate below legal traffic: the command
-// payload carrier is separately fused at 2 MiB (a 1 MiB admission-legal text
-// block plus JSON envelope headroom), and this 4 MiB value clears that 2 MiB
-// payload fuse with protobuf headroom.
-// UPDATE-WITH: internal/internalgrpc/session_rpc_options.go;
-// services/job-runner/runtime_delivery.go;
-// internal/sessionrpc/bounds_test.go
 const (
 	MaxInboundGRPCMessageBytes        = 64 * 1024
 	MaxOutboundGRPCMessageBytes       = 64 * 1024
 	MaxRuntimeCommandGRPCMessageBytes = 4 * 1024 * 1024
 	MaxQueueLeaseGRPCMessageBytes     = 4 * 1024 * 1024
-	// A helper task result can carry two independently bounded 1 MiB process
-	// streams plus its JSON envelope.
-	MaxTaskResultGRPCMessageBytes = 4 * 1024 * 1024
-	MaxAttachmentGRPCMessageBytes = 32 * 1024 * 1024
-	// MaxBridgeAPIGRPCMessageBytes carries complete durable declarations and
-	// cold context. Attachment clients retain their narrower semantic fuse.
-	// UPDATE-WITH: services/bridge/cmd/bridge-api/main.go.
-	MaxBridgeAPIGRPCMessageBytes = 64 * 1024 * 1024
+	MaxTaskResultGRPCMessageBytes     = 4 * 1024 * 1024
+	MaxAttachmentGRPCMessageBytes     = 32 * 1024 * 1024
+	MaxBridgeAPIGRPCMessageBytes      = 64 * 1024 * 1024
 )
