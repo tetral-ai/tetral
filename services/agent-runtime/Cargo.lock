@@ -1121,6 +1121,8 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "prost",
+ "ring",
  "tetral-observability",
  "tetral-runtime-core",
  "tetral-runtime-grpc",

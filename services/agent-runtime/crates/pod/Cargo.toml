@@ -19,6 +19,8 @@ http = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
+prost = { workspace = true }
+ring = { workspace = true }
 tetral-observability = { workspace = true }
 tetral-runtime-core = { workspace = true }
 tetral-runtime-grpc = { workspace = true }

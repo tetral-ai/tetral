@@ -54,7 +54,20 @@ message size, 4 MiB each way, and keepalive pings every 30 seconds with a
 | Handler | The handler runs as one task of a Scope of its own, a child of the pod Scope, which the request carries as a `RequestScope`. A client that cancels gives that Scope's stop signal. A panic answers `INTERNAL` with `runtime pod command failed`, writes one `ERROR` record `rpc.defect` with `error.code` `panic` and the panic's source file and line, never its message, and ends no other call of the connection. |
 | Record | The end of the call writes `internal.grpc.request` at `DEBUG` with the method, the status's name, the caller's service account (empty before authentication) and the duration; a failure adds its error fields with `retryable` for `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED` and `UNAVAILABLE`. It observes `grpc_server_request_duration_seconds` and sets the span's `rpc.grpc.status_name`. The status is read from the response's headers or its trailers, and a number that gRPC does not define is `Unknown`. |
 
-`UnservedCommands` answers every method with `UNIMPLEMENTED`; the entry serves it.
+`PodCommands` serves the nine methods. It is built after the process ID
+exists, with the Session registry of `crates/core`, the pod's UID and the
+process ID. Each request passes these checks in order:
+
+| Check | Answer |
+| --- | --- |
+| Validation | Each ID is 1 to 128 bytes, the pod UID 1 to 253, `binding_generation` 1 to 4,294,967,295. `ApplyRuntimeConfig` holds a session config with a positive `generation` and a `content_json` of 1 byte to 2 MiB. `CleanupSession` holds a `cleanup_operation_id` and the reason `EXPIRED` or `OPERATOR_REQUESTED`. Any other request answers `INVALID_ARGUMENT` with `invalid internal request`. |
+| Selected pod | Another `target_pod_uid` answers `rejected` with the method's `SELECTED_POD_MISMATCH`, retryable. |
+| Process | Another `runtime_process_id` answers `FAILED_PRECONDITION` with `runtime process is stale`. |
+| Binding fence | A scope that names another binding than the fence the registry holds for the Session answers `rejected` with the method's `BINDING_MISMATCH`, retryable. |
+| Handler | The seven methods whose handlers a later unit builds answer `UNIMPLEMENTED` with `unimplemented`. `ApplyRuntimeConfig` and `CleanupSession` go to the registry. |
+
+The identity of a request is the SHA-256 digest of its encoding. The digest of
+a config is that of its `content_json`.
 
 The HTTP server answers `GET /health` with 200 and `{"ok":true}`, `/ready`
 with `{"ready":true}` and 200 while the pod is ready and `{"ready":false}` and

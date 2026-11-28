@@ -14,7 +14,6 @@ use tetral_runtime_kernel::{
 use tetral_runtime_pod::config::{
     ConfigError, ConfigProblem, RuntimeConfig, bridge_method_policies,
 };
-use tetral_runtime_pod::handlers::UnservedCommands;
 use tetral_runtime_pod::http_server::PodHttp;
 use tetral_runtime_pod::lifecycle::LifecycleFailure;
 use tetral_runtime_pod::placement::Placement;
@@ -112,7 +111,6 @@ fn start_with<T: TokenPort>(
         process_start(&recorded.telemetry),
         config,
         level,
-        UnservedCommands,
     ));
     Pod {
         root,
@@ -911,7 +909,7 @@ fn an_authorized_call_is_refused_while_the_pod_is_not_fresh_and_reaches_the_hand
         ));
         pod.root.close().await;
         let not_ready = (Code::FailedPrecondition, "runtime pod not ready".to_owned());
-        let unimplemented = (Code::Unimplemented, "unimplemented".to_owned());
+        let invalid = (Code::InvalidArgument, "invalid internal request".to_owned());
         let first_records: Vec<(Value, Value)> = recorded
             .lines
             .records()
@@ -934,9 +932,9 @@ fn an_authorized_call_is_refused_while_the_pod_is_not_fresh_and_reaches_the_hand
                         (Code::Unauthenticated, "unauthenticated".to_owned())
                     ),
                     ("before the first report commits", not_ready.clone()),
-                    ("after the first report commits", unimplemented.clone()),
+                    ("after the first report commits", invalid.clone()),
                     ("after the freshness passes without a commit", not_ready),
-                    ("after the next commit", unimplemented),
+                    ("after the next commit", invalid),
                 ],
                 vec![
                     (json!("Unauthenticated"), json!("")),

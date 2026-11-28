@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use tetral_observability::{Cause, FieldValue, Metrics, write_failure};
 use tetral_runtime_core::ids::RuntimeProcessId;
 use tetral_runtime_core::ports::{BridgeCalls, RoutingProxyPort, TokenPort};
-use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
+use tetral_runtime_core::session::SessionRegistry;
 use tetral_runtime_kernel::{
     ColdStartFailure, ColdStartPhase, CommandFailure, ProcessPhase, ProcessStart, Scope, race,
 };
@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 use crate::SERVICE;
 use crate::config::{ConfigError, RuntimeConfig};
 use crate::grpc_server::{pod_grpc, pod_handlers, serve_pod_grpc};
+use crate::handlers::PodCommands;
 use crate::http_server::{PodHttp, serve_pod_http};
 use crate::lifecycle::{Lifecycle, LifecycleFailure, wait_for_routing_proxy};
 use crate::placement::Placement;
@@ -89,18 +90,16 @@ impl<B, T, R> PodLevel<B, T, R> {
     }
 }
 
-pub async fn start_pod<B, T, R, H, L>(
+pub async fn start_pod<B, T, R, L>(
     scope: Scope,
     mut start: ProcessStart,
     parsed: Result<RuntimeConfig, ConfigError>,
     level: L,
-    handlers: H,
 ) -> Result<(), CommandFailure>
 where
     B: BridgeCalls,
     T: TokenPort + Send + Sync + 'static,
     R: RoutingProxyPort,
-    H: AgentRuntimePodService,
     L: FnOnce(RuntimeConfig, &Metrics) -> Result<PodLevel<B, T, R>, StartFailure>,
 {
     let config = match parsed {
@@ -109,22 +108,20 @@ where
     };
     start.cold_start.end_phase(ColdStartPhase::Config);
     match level(config, &start.metrics) {
-        Ok(level) => run_pod(scope, start, level, handlers).await,
+        Ok(level) => run_pod(scope, start, level).await,
         Err(failure) => Err(start_failed(&mut start, failure)),
     }
 }
 
-async fn run_pod<B, T, R, H>(
+async fn run_pod<B, T, R>(
     scope: Scope,
     mut start: ProcessStart,
     level: PodLevel<B, T, R>,
-    handlers: H,
 ) -> Result<(), CommandFailure>
 where
     B: BridgeCalls,
     T: TokenPort + Send + Sync + 'static,
     R: RoutingProxyPort,
-    H: AgentRuntimePodService,
 {
     let PodLevel {
         config,
@@ -174,6 +171,8 @@ where
         }
     };
     let pod = scope.spawner();
+    let registry = SessionRegistry::start(&pod, ports.calls.clone(), &start.metrics);
+    let handlers = PodCommands::new(registry, config.pod.uid.clone(), process.clone());
     let grpc = pod_grpc(
         pod_handlers(handlers),
         ports.tokens,

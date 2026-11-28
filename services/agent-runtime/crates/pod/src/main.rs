@@ -8,7 +8,6 @@ use tetral_runtime_pod::SERVICE;
 use tetral_runtime_pod::config::{
     RuntimeConfig, environment_keys, parse_config, resource_identity,
 };
-use tetral_runtime_pod::handlers::UnservedCommands;
 use tetral_runtime_pod::pod::{
     CauseCategory, PodLevel, PodPorts, StartFailure, UNKNOWN_CAUSE, start_pod,
 };
@@ -33,7 +32,7 @@ fn main() -> ExitCode {
             environment: identity.deployment_environment,
             version: identity.service_version,
         },
-        move |scope, start| start_pod(scope, start, parsed, production_level, UnservedCommands),
+        move |scope, start| start_pod(scope, start, parsed, production_level),
     )
 }
 

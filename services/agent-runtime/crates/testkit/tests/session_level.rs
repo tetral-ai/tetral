@@ -1,0 +1,579 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use tetral_observability::Metrics;
+use tetral_runtime_core::ids::{RuntimeProcessId, SessionId, WorkspaceId};
+use tetral_runtime_core::machine_table::{MachineRow, parse_machine_table};
+use tetral_runtime_core::session::{SessionGone, SessionHandle, SessionKey, SessionRegistry};
+use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
+use tetral_runtime_kernel::{Scope, Task};
+use tetral_runtime_pod::config::bridge_method_policies;
+use tetral_runtime_pod::grpc_server::RequestScope;
+use tetral_runtime_pod::handlers::PodCommands;
+use tetral_runtime_pod::placement::Placement;
+use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
+use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_testkit::fake_bridge::{FakeBridge, fake_bridge};
+use tetral_runtime_testkit::pod_harness::{FLUSH_BUDGET, Recorded, recorded_telemetry, shaped};
+use tetral_runtime_testkit::{TestClock, run};
+use tonic::{Response, Status};
+
+const WORKSPACE: &str = "default";
+const POD_UID: &str = "pod-uid-1";
+const PROCESS: &str = "process-1";
+const MODEL: &str = "anthropic/claude-opus-5-5";
+
+type Answer<T> = Result<T, (tonic::Code, String)>;
+
+struct Pod {
+    root: Scope,
+    registry: SessionRegistry,
+    commands: Arc<PodCommands>,
+    bridge: FakeBridge,
+    metrics: Metrics,
+}
+
+struct Call<T> {
+    scope: Scope,
+    task: Task<Result<Response<T>, Status>>,
+}
+
+impl<T: Send + 'static> Call<T> {
+    async fn answer(self) -> Answer<T> {
+        let joined = self.task.join().await;
+        self.scope.close().await;
+        match joined.expect("a handler runs to its answer") {
+            Ok(response) => Ok(response.into_inner()),
+            Err(status) => Err((status.code(), status.message().to_owned())),
+        }
+    }
+}
+
+fn start(recorded: &Recorded) -> Pod {
+    let root = Scope::root();
+    let (calls, bridge) = fake_bridge(bridge_method_policies());
+    let metrics = recorded.telemetry.metrics();
+    let registry = SessionRegistry::start(&root.spawner(), calls, &metrics);
+    let commands = Arc::new(PodCommands::new(
+        registry.clone(),
+        POD_UID.to_owned(),
+        RuntimeProcessId(PROCESS.to_owned()),
+    ));
+    Pod {
+        root,
+        registry,
+        commands,
+        bridge,
+        metrics,
+    }
+}
+
+impl Pod {
+    fn served<R: Send + 'static, T: Send + 'static, F>(
+        &self,
+        message: R,
+        handler: impl FnOnce(Arc<PodCommands>, tonic::Request<R>) -> F,
+    ) -> Call<T>
+    where
+        F: Future<Output = Result<Response<T>, Status>> + Send + 'static,
+    {
+        let scope = self.root.child();
+        let mut request = tonic::Request::new(message);
+        request.extensions_mut().insert(RequestScope {
+            spawner: scope.spawner(),
+        });
+        let task = scope.spawn(handler(Arc::clone(&self.commands), request));
+        Call { scope, task }
+    }
+
+    fn apply(
+        &self,
+        message: pod::ApplyRuntimeConfigRequest,
+    ) -> Call<pod::ApplyRuntimeConfigResponse> {
+        self.served(message, |commands, request| async move {
+            commands.apply_runtime_config(request).await
+        })
+    }
+
+    fn cleanup(&self, message: pod::CleanupSessionRequest) -> Call<pod::CleanupSessionResponse> {
+        self.served(message, |commands, request| async move {
+            commands.cleanup_session(request).await
+        })
+    }
+
+    fn wait_ready(&self, scope: &Scope, session: &str) -> Task<Option<SessionHandle>> {
+        let registry = self.registry.clone();
+        let signal = scope.signal();
+        let session = session.to_owned();
+        scope.spawn(async move {
+            registry
+                .ready(key(&session), load(&session), &signal)
+                .await
+                .ok()
+        })
+    }
+
+    async fn resident(&mut self, session: &str, config: &str, machines: &str) -> SessionHandle {
+        let waiting = self.wait_ready(&self.root, session);
+        let held = self.bridge.next().await;
+        assert_eq!(held.method, "LoadContext");
+        held.answer(&loaded(config, machines));
+        waiting
+            .join()
+            .await
+            .expect("the readiness waiter runs to its end")
+            .expect("the session's cold load installs it")
+    }
+
+    async fn active_sessions(&self) -> String {
+        let page = Placement::new(PathBuf::from("/nonexistent-cgroup"), self.metrics.clone())
+            .placement_text()
+            .await;
+        page.lines()
+            .find(|line| line.starts_with("runtimepod_active_sessions "))
+            .unwrap_or("runtimepod_active_sessions missing")
+            .to_owned()
+    }
+}
+
+fn key(session: &str) -> SessionKey {
+    SessionKey {
+        workspace: WorkspaceId(WORKSPACE.to_owned()),
+        session: SessionId(session.to_owned()),
+    }
+}
+
+fn load(session: &str) -> bridge::LoadContextRequest {
+    bridge::LoadContextRequest {
+        scope: Some(bridge::RuntimeScope {
+            workspace_id: WORKSPACE.to_owned(),
+            session_id: session.to_owned(),
+            session_thread_id: format!("sthr_{session}"),
+            ..bridge::RuntimeScope::default()
+        }),
+        ..bridge::LoadContextRequest::default()
+    }
+}
+
+fn loaded(config: &str, machines: &str) -> bridge::LoadContextResponse {
+    bridge::LoadContextResponse {
+        runtime_config_json: config.to_owned(),
+        machine_table_json: machines.to_owned(),
+        ..bridge::LoadContextResponse::default()
+    }
+}
+
+fn config(generation: i64, system: &str, web: bool) -> String {
+    json!({
+        "generation": generation,
+        "model": MODEL,
+        "system": system,
+        "drives": [],
+        "tools": [{"type": "tetral_agent_toolset", "configs": [{"name": "web_fetch", "enabled": web}]}],
+        "mcpServers": [],
+        "agents": [],
+        "inlineAgents": false,
+    })
+    .to_string()
+}
+
+fn machines(computer: &str) -> String {
+    json!([{
+        "computerId": computer,
+        "kind": "cloud",
+        "workingDirectory": "/workspace",
+        "networking": null,
+        "repositories": [],
+        "driveExclude": [],
+    }])
+    .to_string()
+}
+
+fn resident_values(config: &str, machines: &str) -> (SessionConfig, Vec<MachineRow>) {
+    (
+        parse_session_config(config).expect("the test's config parses"),
+        parse_machine_table(machines).expect("the test's machine table parses"),
+    )
+}
+
+async fn read(
+    handle: &SessionHandle,
+    pod: &Pod,
+) -> Result<(SessionConfig, Vec<MachineRow>), SessionGone> {
+    let context = handle.thread_context(&pod.root.signal()).await?;
+    Ok(((*context.config).clone(), context.machine_table.to_vec()))
+}
+
+fn apply_request(
+    session: &str,
+    binding_generation: i64,
+    generation: i64,
+    content: &str,
+) -> pod::ApplyRuntimeConfigRequest {
+    pod::ApplyRuntimeConfigRequest {
+        workspace_id: WORKSPACE.to_owned(),
+        session_id: session.to_owned(),
+        binding_id: format!("bind_{session}"),
+        binding_generation,
+        target_pod_uid: POD_UID.to_owned(),
+        runtime_process_id: PROCESS.to_owned(),
+        config: Some(pod::apply_runtime_config_request::Config::SessionConfig(
+            pod::RuntimeSessionConfig {
+                generation,
+                content_json: content.to_owned(),
+            },
+        )),
+    }
+}
+
+fn cleanup_request(
+    session: &str,
+    binding_generation: i64,
+    operation: &str,
+) -> pod::CleanupSessionRequest {
+    pod::CleanupSessionRequest {
+        workspace_id: WORKSPACE.to_owned(),
+        session_id: session.to_owned(),
+        binding_id: format!("bind_{session}"),
+        binding_generation,
+        target_pod_uid: POD_UID.to_owned(),
+        cleanup_operation_id: operation.to_owned(),
+        reason: pod::CleanupSessionReason::Expired as i32,
+        runtime_process_id: PROCESS.to_owned(),
+    }
+}
+
+fn applied() -> Answer<pod::ApplyRuntimeConfigResponse> {
+    config_outcome(pod::apply_runtime_config_response::Outcome::Applied(
+        pod::ApplyRuntimeConfigApplied {},
+    ))
+}
+
+fn config_duplicate() -> Answer<pod::ApplyRuntimeConfigResponse> {
+    config_outcome(pod::apply_runtime_config_response::Outcome::Duplicate(
+        pod::ApplyRuntimeConfigDuplicate {},
+    ))
+}
+
+fn no_residency() -> Answer<pod::ApplyRuntimeConfigResponse> {
+    config_outcome(pod::apply_runtime_config_response::Outcome::NoResidency(
+        pod::ApplyRuntimeConfigNoResidency {},
+    ))
+}
+
+fn config_rejected(
+    reason: pod::ApplyRuntimeConfigFailure,
+    retryable: bool,
+) -> Answer<pod::ApplyRuntimeConfigResponse> {
+    config_outcome(pod::apply_runtime_config_response::Outcome::Rejected(
+        pod::ApplyRuntimeConfigRejected {
+            reason: reason as i32,
+            retryable,
+        },
+    ))
+}
+
+fn config_outcome(
+    outcome: pod::apply_runtime_config_response::Outcome,
+) -> Answer<pod::ApplyRuntimeConfigResponse> {
+    Ok(pod::ApplyRuntimeConfigResponse {
+        outcome: Some(outcome),
+    })
+}
+
+fn completed() -> Answer<pod::CleanupSessionResponse> {
+    cleanup_outcome(pod::cleanup_session_response::Outcome::Completed(
+        pod::CleanupSessionCompleted {},
+    ))
+}
+
+fn cleanup_duplicate() -> Answer<pod::CleanupSessionResponse> {
+    cleanup_outcome(pod::cleanup_session_response::Outcome::Duplicate(
+        pod::CleanupSessionDuplicate {},
+    ))
+}
+
+fn cleanup_rejected(
+    reason: pod::CleanupSessionFailure,
+    retryable: bool,
+) -> Answer<pod::CleanupSessionResponse> {
+    cleanup_outcome(pod::cleanup_session_response::Outcome::Rejected(
+        pod::CleanupSessionRejected {
+            reason: reason as i32,
+            retryable,
+        },
+    ))
+}
+
+fn cleanup_outcome(
+    outcome: pod::cleanup_session_response::Outcome,
+) -> Answer<pod::CleanupSessionResponse> {
+    Ok(pod::CleanupSessionResponse {
+        outcome: Some(outcome),
+    })
+}
+
+fn config_records(recorded: &Recorded) -> Vec<Value> {
+    recorded.telemetry.flush_records(FLUSH_BUDGET);
+    recorded
+        .lines
+        .records()
+        .into_iter()
+        .filter(|record| {
+            record["msg"] == "config.parse_failed" || record["msg"] == "config.identity_conflict"
+        })
+        .map(shaped)
+        .collect()
+}
+
+#[test]
+fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_more_for_it() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let (s_config, t_config) = (
+            config(4, "Review the pull request.", true),
+            config(4, "Write the release notes.", false),
+        );
+        let (s_machines, t_machines) = (machines("comp_s_cloud"), machines("comp_t_laptop"));
+        let s = pod.resident("sesn_s", &s_config, &s_machines).await;
+        let t = pod.resident("sesn_t", &t_config, &t_machines).await;
+        let s_next = config(5, "Review the pull request and its tests.", false);
+        let t_next = config(5, "Write the release notes in French.", true);
+        let both_resident = (read(&s, &pod).await, read(&t, &pod).await);
+        let s_applied = pod
+            .apply(apply_request("sesn_s", 1, 5, &s_next))
+            .answer()
+            .await;
+        let after_s_update = (read(&s, &pod).await, read(&t, &pod).await);
+        let t_applied = pod
+            .apply(apply_request("sesn_t", 1, 5, &t_next))
+            .answer()
+            .await;
+        assert_eq!(
+            (both_resident, s_applied, after_s_update, t_applied),
+            (
+                (
+                    Ok(resident_values(&s_config, &s_machines)),
+                    Ok(resident_values(&t_config, &t_machines))
+                ),
+                applied(),
+                (
+                    Ok(resident_values(&s_next, &s_machines)),
+                    Ok(resident_values(&t_config, &t_machines))
+                ),
+                applied(),
+            ),
+        );
+
+        let first_waiter = pod.root.child();
+        let first = pod.wait_ready(&first_waiter, "sesn_u");
+        let second = pod.wait_ready(&pod.root, "sesn_u");
+        let held = pod.bridge.next().await;
+        first_waiter.close().await;
+        let first_outcome = first.join().await.map(|handle| handle.is_some());
+        held.answer(&loaded(
+            &config(1, "Triage the issues.", true),
+            &machines("comp_u_cloud"),
+        ));
+        let u = second
+            .join()
+            .await
+            .expect("the second waiter runs to its end");
+        assert_eq!(
+            (
+                first_outcome,
+                u.is_some(),
+                pod.bridge.try_next().map(|call| call.method),
+                pod.active_sessions().await,
+            ),
+            (
+                Ok(false),
+                true,
+                None,
+                "runtimepod_active_sessions 3".to_owned()
+            ),
+        );
+
+        let other_binding = pod
+            .cleanup(cleanup_request("sesn_s", 2, "cleanup_s_1"))
+            .answer()
+            .await;
+        let count_after_mismatch = pod.active_sessions().await;
+        let tasks_before = pod.root.running_tasks();
+        let held_cleanup = pod.cleanup(cleanup_request("sesn_s", 1, "cleanup_s_1"));
+        let waiting_cleanup = pod.cleanup(cleanup_request("sesn_s", 1, "cleanup_s_1"));
+        let held_answer = held_cleanup.answer().await;
+        let count_after_cleanup = pod.active_sessions().await;
+        let tasks_after = pod.root.running_tasks();
+        let waiting_answer = waiting_cleanup.answer().await;
+        let third_answer = pod
+            .cleanup(cleanup_request("sesn_s", 1, "cleanup_s_1"))
+            .answer()
+            .await;
+        let after_cleanup = (read(&s, &pod).await, read(&t, &pod).await);
+        let s_again = pod
+            .apply(apply_request("sesn_s", 3, 5, &s_next))
+            .answer()
+            .await;
+        let t_later = config(6, "Write the release notes in German.", false);
+        let t_update = pod
+            .apply(apply_request("sesn_t", 1, 6, &t_later))
+            .answer()
+            .await;
+        let t_after_update = read(&t, &pod).await;
+        assert_eq!(
+            (
+                other_binding,
+                count_after_mismatch,
+                tasks_before,
+                held_answer,
+                waiting_answer,
+                third_answer,
+                count_after_cleanup,
+                tasks_after,
+                after_cleanup,
+                s_again,
+                t_update,
+                t_after_update,
+            ),
+            (
+                cleanup_rejected(pod::CleanupSessionFailure::BindingMismatch, true),
+                "runtimepod_active_sessions 3".to_owned(),
+                4,
+                completed(),
+                cleanup_duplicate(),
+                completed(),
+                "runtimepod_active_sessions 2".to_owned(),
+                3,
+                (Err(SessionGone), Ok(resident_values(&t_next, &t_machines))),
+                no_residency(),
+                applied(),
+                Ok(resident_values(&t_later, &t_machines)),
+            ),
+        );
+        pod.root.close().await;
+    });
+}
+
+#[test]
+fn each_delivery_of_a_config_is_answered_by_the_cell_of_its_session() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let installed = config(3, "Operate.", true);
+        let table = machines("comp_cloud");
+        let session = pod.resident("sesn_cells", &installed, &table).await;
+        let other_digest = config(3, "Operate differently.", true);
+        let next = config(4, "Operate.", false);
+        let golden = include_str!("../../../../../internal/runtimeconfig/testdata/toolsets.json")
+            .trim_end()
+            .replacen("\"generation\":1", "\"generation\":5", 1);
+        let answers = (
+            pod.apply(apply_request("sesn_cells", 1, 3, &installed))
+                .answer()
+                .await,
+            pod.apply(apply_request("sesn_cells", 1, 3, &other_digest))
+                .answer()
+                .await,
+            pod.apply(apply_request("sesn_cells", 1, 3, &installed))
+                .answer()
+                .await,
+            pod.apply(apply_request(
+                "sesn_cells",
+                1,
+                2,
+                &config(2, "Operate.", true),
+            ))
+            .answer()
+            .await,
+            pod.apply(apply_request("sesn_cells", 1, 4, &next))
+                .answer()
+                .await,
+            read(&session, &pod).await,
+            pod.apply(apply_request("sesn_absent", 1, 4, &next))
+                .answer()
+                .await,
+            pod.apply(apply_request("sesn_cells", 1, 5, &golden))
+                .answer()
+                .await,
+            read(&session, &pod).await,
+        );
+        assert_eq!(
+            answers,
+            (
+                config_duplicate(),
+                config_rejected(pod::ApplyRuntimeConfigFailure::IdentityConflict, false),
+                config_duplicate(),
+                config_duplicate(),
+                applied(),
+                Ok(resident_values(&next, &table)),
+                no_residency(),
+                applied(),
+                Ok(resident_values(&golden, &table)),
+            ),
+        );
+        assert_eq!(
+            config_records(&recorded),
+            vec![json!({
+                "event": "config.identity_conflict",
+                "operation": "config",
+                "component": "agent-runtime",
+                "session.id": "sesn_cells",
+                "workspace.id": WORKSPACE,
+                "config.generation": 3,
+                "message": "session config identity conflict",
+                "error.class": "identity_conflict",
+                "error.code": "identity_conflict",
+                "error.message_safe": "session config identity conflict",
+                "error.message": "a session config of the same generation arrived with other content",
+            })],
+        );
+        pod.root.close().await;
+    });
+}
+
+#[test]
+fn a_hot_update_that_does_not_parse_is_refused_for_good_and_leaves_the_installed_generation() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let installed = config(8, "Operate.", true);
+        let table = machines("comp_cloud");
+        let session = pod.resident("sesn_invalid", &installed, &table).await;
+        let refused = pod
+            .apply(apply_request("sesn_invalid", 1, 9, "not json"))
+            .answer()
+            .await;
+        assert_eq!(
+            (
+                refused,
+                read(&session, &pod).await,
+                config_records(&recorded)
+            ),
+            (
+                config_rejected(pod::ApplyRuntimeConfigFailure::ConfigInvalid, false),
+                Ok(resident_values(&installed, &table)),
+                vec![json!({
+                    "event": "config.parse_failed",
+                    "operation": "config",
+                    "component": "agent-runtime",
+                    "session.id": "sesn_invalid",
+                    "workspace.id": WORKSPACE,
+                    "config.generation": 9,
+                    "message": "session config does not parse",
+                    "error.class": "config_invalid",
+                    "error.code": "config_invalid",
+                    "error.message_safe": "session config does not parse",
+                    "error.message": "session config does not parse",
+                })],
+            ),
+        );
+        pod.root.close().await;
+    });
+}

@@ -19,8 +19,10 @@ the binary `tetral-agent-runtime` of the Rust workspace (`Cargo.toml`,
 `crates/`). The binary starts the pod: it reads its settings, serves the pod's
 gRPC and HTTP servers, waits for the routing proxy, registers its process with
 Bridge and reports it; each command method of the pod answers
-`FAILED_PRECONDITION` while the pod is not ready and `UNIMPLEMENTED` while it
-is, until the unit that builds its handler. Kubernetes manifests live under
+`FAILED_PRECONDITION` while the pod is not ready. `ApplyRuntimeConfig` and
+`CleanupSession` are served; every other command method passes the checks of
+its request and then answers `UNIMPLEMENTED`, until the unit that builds its
+handler. Kubernetes manifests live under
 `k8s/`. The files other services read stand beside the workspace: the
 observability table `observability.json`, the Bridge method policy
 `bridge-method-policy.json`, the names of the routing proxy's SDS resources
