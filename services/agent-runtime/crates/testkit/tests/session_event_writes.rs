@@ -15,7 +15,10 @@ use tetral_runtime_ports::context_loader::BridgeContextLoader;
 use tetral_runtime_ports::session_event_writer::BridgeSessionEventWriter;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::bridge::v1::{
-    commit_inputs_response, commit_task_notification_result_response, write_event_response,
+    commit_inputs_response, commit_runtime_termination_response,
+    commit_task_notification_result_response, finish_idle_response, runtime_interrupt_tool_result,
+    write_event_response, write_request_end_committed, write_request_end_duplicate,
+    write_request_end_response,
 };
 use tetral_runtime_testkit::fake_bridge::{
     CallEnd, FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge, panic_site,
@@ -622,5 +625,396 @@ fn a_request_end_answered_already_exists_is_superseded_while_its_other_statuses_
                 (Some(error(WriterErrorCode::Unknown, false)), true),
             ]
         );
+    });
+}
+
+async fn answered<T, F, Fut, R>(
+    ask: F,
+    response: R,
+) -> Result<WriteAnswer<T>, SessionEventWriterError>
+where
+    T: Send + 'static,
+    F: FnOnce(BridgeSessionEventWriter<FakeBridgeCalls>, tetral_runtime_kernel::Spawner) -> Fut,
+    Fut: std::future::Future<Output = Result<WriteAnswer<T>, SessionEventWriterError>>
+        + Send
+        + 'static,
+    R: Message,
+{
+    let (writer, mut bridge) = writer();
+    let thread = Scope::root();
+    let asking = thread.spawn(ask(writer, thread.spawner()));
+    let _ = bridge.next().await.answer(&response);
+    let end = asking.join().await.expect("the asking task ends");
+    sleep(Duration::from_secs(1)).await;
+    let again = bridge.try_next().map(|call| call.method);
+    thread.close().await;
+    assert_eq!(again, None, "a refused answer is not sent again");
+    end
+}
+
+fn request_end(
+    committed: bool,
+    event_id: &str,
+    disposition: Option<write_request_end_committed::Disposition>,
+    interrupt_tool_results: Vec<bridge::RuntimeInterruptToolResult>,
+) -> bridge::WriteRequestEndResponse {
+    let outcome = if committed {
+        write_request_end_response::Outcome::Committed(bridge::WriteRequestEndCommitted {
+            request_end_event_id: event_id.to_owned(),
+            disposition,
+            interrupt_tool_results,
+        })
+    } else {
+        write_request_end_response::Outcome::Duplicate(bridge::WriteRequestEndDuplicate {
+            request_end_event_id: event_id.to_owned(),
+            disposition: disposition.map(|disposition| match disposition {
+                write_request_end_committed::Disposition::Ordinary(ordinary) => {
+                    write_request_end_duplicate::Disposition::Ordinary(ordinary)
+                }
+                write_request_end_committed::Disposition::Rescheduled(rescheduled) => {
+                    write_request_end_duplicate::Disposition::Rescheduled(rescheduled)
+                }
+                write_request_end_committed::Disposition::Compacted(compacted) => {
+                    write_request_end_duplicate::Disposition::Compacted(compacted)
+                }
+            }),
+            interrupt_tool_results,
+        })
+    };
+    bridge::WriteRequestEndResponse {
+        outcome: Some(outcome),
+    }
+}
+
+fn ordinary(sealed: Option<i64>) -> Option<write_request_end_committed::Disposition> {
+    Some(write_request_end_committed::Disposition::Ordinary(
+        bridge::RequestEndOrdinary {
+            sealed_message_sequence: sealed,
+        },
+    ))
+}
+
+fn rescheduled(deadline: &str) -> Option<write_request_end_committed::Disposition> {
+    Some(write_request_end_committed::Disposition::Rescheduled(
+        bridge::RequestEndRescheduled {
+            effective_deadline: deadline.to_owned(),
+        },
+    ))
+}
+
+fn compacted(event_id: &str, checkpoint: i64) -> Option<write_request_end_committed::Disposition> {
+    Some(write_request_end_committed::Disposition::Compacted(
+        bridge::RequestEndCompacted {
+            compaction_event_id: event_id.to_owned(),
+            checkpoint_message_sequence: checkpoint,
+        },
+    ))
+}
+
+fn cancelled_tool(tool_use_event_id: &str) -> bridge::RuntimeInterruptToolResult {
+    bridge::RuntimeInterruptToolResult {
+        tool_use_event_id: tool_use_event_id.to_owned(),
+        outcome: Some(runtime_interrupt_tool_result::Outcome::Cancelled(
+            bridge::RuntimeInterruptToolCancelled { error_json: None },
+        )),
+    }
+}
+
+fn ordinary_end() -> bridge::WriteRequestEndRequest {
+    bridge::WriteRequestEndRequest::default()
+}
+
+fn rescheduled_end() -> bridge::WriteRequestEndRequest {
+    bridge::WriteRequestEndRequest {
+        reschedule: Some(bridge::RequestEndReschedule {
+            attempt: 1,
+            deadline: "2026-11-28T12:00:00Z".to_owned(),
+            backoff_ms: 1_000,
+        }),
+        ..Default::default()
+    }
+}
+
+fn compacting_end() -> bridge::WriteRequestEndRequest {
+    bridge::WriteRequestEndRequest {
+        compaction_context: Some(bridge::RuntimeContextDelta::default()),
+        ..Default::default()
+    }
+}
+
+async fn request_end_answer(
+    request: bridge::WriteRequestEndRequest,
+    response: bridge::WriteRequestEndResponse,
+) -> Result<&'static str, SessionEventWriterError> {
+    answered(
+        |writer, owner| async move { writer.write_request_end(&owner, request).await },
+        response,
+    )
+    .await
+    .map(|answer| match answer {
+        WriteAnswer::Committed(_) => "committed",
+        WriteAnswer::Duplicate(_) => "duplicate",
+        WriteAnswer::Stale => "stale",
+    })
+}
+
+#[test]
+fn a_request_end_answer_without_its_event_id_or_the_disposition_its_request_needs_ends_the_write_with_schema_mismatch()
+ {
+    run(TestClock::Paused, async {
+        let schema = Err(error(WriterErrorCode::SchemaMismatch, false));
+        let mut seen = Vec::new();
+        for committed in [true, false] {
+            seen.push(vec![
+                request_end_answer(
+                    ordinary_end(),
+                    request_end(committed, "", ordinary(None), vec![]),
+                )
+                .await,
+                request_end_answer(
+                    ordinary_end(),
+                    request_end(committed, "evt-end", None, vec![]),
+                )
+                .await,
+                request_end_answer(
+                    ordinary_end(),
+                    request_end(committed, "evt-end", ordinary(Some(0)), vec![]),
+                )
+                .await,
+                request_end_answer(
+                    ordinary_end(),
+                    request_end(
+                        committed,
+                        "evt-end",
+                        rescheduled("2026-11-28T12:00:01Z"),
+                        vec![],
+                    ),
+                )
+                .await,
+                request_end_answer(
+                    rescheduled_end(),
+                    request_end(committed, "evt-end", rescheduled("tomorrow"), vec![]),
+                )
+                .await,
+                request_end_answer(
+                    rescheduled_end(),
+                    request_end(committed, "evt-end", ordinary(None), vec![]),
+                )
+                .await,
+                request_end_answer(
+                    compacting_end(),
+                    request_end(committed, "evt-end", compacted("", 4), vec![]),
+                )
+                .await,
+                request_end_answer(
+                    compacting_end(),
+                    request_end(committed, "evt-end", compacted("evt-compaction", 0), vec![]),
+                )
+                .await,
+                request_end_answer(
+                    ordinary_end(),
+                    request_end(
+                        committed,
+                        "evt-end",
+                        ordinary(None),
+                        vec![cancelled_tool("")],
+                    ),
+                )
+                .await,
+                request_end_answer(
+                    ordinary_end(),
+                    request_end(
+                        committed,
+                        "evt-end",
+                        ordinary(None),
+                        vec![cancelled_tool("evt-tool"), cancelled_tool("evt-tool")],
+                    ),
+                )
+                .await,
+                request_end_answer(
+                    ordinary_end(),
+                    request_end(
+                        committed,
+                        "evt-end",
+                        ordinary(Some(7)),
+                        vec![cancelled_tool("evt-tool")],
+                    ),
+                )
+                .await,
+                request_end_answer(
+                    rescheduled_end(),
+                    request_end(
+                        committed,
+                        "evt-end",
+                        rescheduled("2026-11-28T12:00:01.5Z"),
+                        vec![],
+                    ),
+                )
+                .await,
+                request_end_answer(
+                    compacting_end(),
+                    request_end(committed, "evt-end", compacted("evt-compaction", 4), vec![]),
+                )
+                .await,
+            ]);
+        }
+        let expected = |shape: &'static str| {
+            vec![
+                schema,
+                schema,
+                schema,
+                schema,
+                schema,
+                schema,
+                schema,
+                schema,
+                schema,
+                schema,
+                Ok(shape),
+                Ok(shape),
+                Ok(shape),
+            ]
+        };
+        assert_eq!(seen, vec![expected("committed"), expected("duplicate")]);
+    });
+}
+
+fn shaped_as<T>(committed: bool, answer: &WriteAnswer<T>) -> bool {
+    matches!(answer, WriteAnswer::Committed(_)) == committed
+}
+
+#[test]
+fn an_idle_a_termination_or_an_event_answered_without_its_event_ids_ends_the_write_with_schema_mismatch()
+ {
+    run(TestClock::Paused, async {
+        let idle = |committed: bool, id: &str| bridge::FinishIdleResponse {
+            outcome: Some(if committed {
+                finish_idle_response::Outcome::Committed(bridge::FinishIdleCommitted {
+                    idle_event_id: id.to_owned(),
+                })
+            } else {
+                finish_idle_response::Outcome::Duplicate(bridge::FinishIdleDuplicate {
+                    idle_event_id: id.to_owned(),
+                })
+            }),
+        };
+        let termination = |committed: bool, failure: &str, closeout: &str| {
+            bridge::CommitRuntimeTerminationResponse {
+                outcome: Some(if committed {
+                    commit_runtime_termination_response::Outcome::Committed(
+                        bridge::RuntimeTerminationCommitted {
+                            failure_event_id: failure.to_owned(),
+                            closeout_event_id: closeout.to_owned(),
+                        },
+                    )
+                } else {
+                    commit_runtime_termination_response::Outcome::Duplicate(
+                        bridge::RuntimeTerminationDuplicate {
+                            failure_event_id: failure.to_owned(),
+                            closeout_event_id: closeout.to_owned(),
+                        },
+                    )
+                }),
+            }
+        };
+        let event = |committed: bool, id: &str, sequence: Option<i64>| bridge::WriteEventResponse {
+            outcome: Some(if committed {
+                write_event_response::Outcome::Committed(bridge::WriteEventCommitted {
+                    event_id: id.to_owned(),
+                    assigned_message_sequence: sequence,
+                })
+            } else {
+                write_event_response::Outcome::Duplicate(bridge::WriteEventDuplicate {
+                    event_id: id.to_owned(),
+                    assigned_message_sequence: sequence,
+                })
+            }),
+        };
+        let with_context = || bridge::WriteEventRequest {
+            assistant_context_delta: Some(bridge::RuntimeContextDelta::default()),
+            ..write(None)
+        };
+        let mut seen = Vec::new();
+        for committed in [true, false] {
+            let finish = |response| {
+                answered(
+                    |writer, owner| async move {
+                        writer
+                            .finish_idle(&owner, bridge::FinishIdleRequest::default())
+                            .await
+                    },
+                    response,
+                )
+            };
+            let terminate = |response| {
+                answered(
+                    |writer, owner| async move {
+                        writer
+                            .commit_runtime_termination(
+                                &owner,
+                                bridge::CommitRuntimeTerminationRequest::default(),
+                            )
+                            .await
+                    },
+                    response,
+                )
+            };
+            let append = |request: bridge::WriteEventRequest, response| {
+                answered(
+                    |writer, owner| async move { writer.append(&owner, request).await },
+                    response,
+                )
+            };
+            seen.push(vec![
+                finish(idle(committed, ""))
+                    .await
+                    .map(|answer| shaped_as(committed, &answer)),
+                terminate(termination(committed, "", "evt-closeout"))
+                    .await
+                    .map(|answer| shaped_as(committed, &answer)),
+                terminate(termination(committed, "evt-failure", ""))
+                    .await
+                    .map(|answer| shaped_as(committed, &answer)),
+                append(write(None), event(committed, "", None))
+                    .await
+                    .map(|answer| shaped_as(committed, &answer)),
+                append(write(None), event(committed, EVENT_ID, Some(3)))
+                    .await
+                    .map(|answer| shaped_as(committed, &answer)),
+                append(with_context(), event(committed, EVENT_ID, None))
+                    .await
+                    .map(|answer| shaped_as(committed, &answer)),
+                append(with_context(), event(committed, EVENT_ID, Some(0)))
+                    .await
+                    .map(|answer| shaped_as(committed, &answer)),
+                finish(idle(committed, "evt-idle"))
+                    .await
+                    .map(|answer| shaped_as(committed, &answer)),
+                terminate(termination(committed, "evt-failure", "evt-closeout"))
+                    .await
+                    .map(|answer| shaped_as(committed, &answer)),
+                append(write(None), event(committed, EVENT_ID, None))
+                    .await
+                    .map(|answer| shaped_as(committed, &answer)),
+                append(with_context(), event(committed, EVENT_ID, Some(3)))
+                    .await
+                    .map(|answer| shaped_as(committed, &answer)),
+            ]);
+        }
+        let schema = Err(error(WriterErrorCode::SchemaMismatch, false));
+        let expected = vec![
+            schema,
+            schema,
+            schema,
+            schema,
+            schema,
+            schema,
+            schema,
+            Ok(true),
+            Ok(true),
+            Ok(true),
+            Ok(true),
+        ];
+        assert_eq!(seen, vec![expected.clone(), expected]);
     });
 }
