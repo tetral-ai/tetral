@@ -508,10 +508,10 @@ fn failure_record(method: &str, code: &str, error_code: &str, message: &str) -> 
 }
 
 fn panic_line() -> Option<u32> {
-    let site = format!("=> panic!(\"{{PANIC_MARKER}}\")");
+    let site = "=> panic!(\"{PANIC_MARKER}\"),";
     include_str!("pod_grpc_server.rs")
         .lines()
-        .position(|line| line.trim_end().ends_with(&format!("{site},")))
+        .position(|line| line.trim_end().ends_with(site))
         .and_then(|index| u32::try_from(index + 1).ok())
 }
 

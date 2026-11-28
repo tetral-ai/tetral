@@ -150,10 +150,10 @@ fn a_main_task_that_fails_ends_the_process_with_status_one() {
 }
 
 fn panic_line() -> Option<u32> {
-    let site = format!("panic!(\"{{PANIC_MESSAGE}}\")");
+    let site = "panic!(\"{PANIC_MESSAGE}\")";
     include_str!("process_runner.rs")
         .lines()
-        .position(|line| line.trim_start().starts_with(&site))
+        .position(|line| line.trim_start().starts_with(site))
         .and_then(|index| u32::try_from(index + 1).ok())
 }
 
