@@ -48,6 +48,15 @@ fn start(
     config: Result<RuntimeConfig, ConfigError>,
     proxy: FakeRoutingProxy,
 ) -> Pod {
+    start_on(recorded, config, proxy, LOCAL)
+}
+
+fn start_on(
+    recorded: &Recorded,
+    config: Result<RuntimeConfig, ConfigError>,
+    proxy: FakeRoutingProxy,
+    grpc_listen: SocketAddr,
+) -> Pod {
     let (calls, bridge) = fake_bridge(bridge_method_policies());
     let (state_sender, state) = oneshot::channel();
     let level =
@@ -61,7 +70,7 @@ fn start(
                 },
                 metrics,
             );
-            level.grpc_listen = LOCAL;
+            level.grpc_listen = grpc_listen;
             level.http_listen = LOCAL;
             level.cgroup = std::env::temp_dir().join("tetral-pod-start-no-cgroup");
             let _ = state_sender.send((level.state(), metrics.clone()));
@@ -393,6 +402,82 @@ fn report_answer(call: HeldCall) {
         runtime_process_id: request.runtime_process_id,
         phase: request.phase,
         current: true,
+    });
+}
+
+fn start_failure(
+    end: Result<Result<(), CommandFailure>, TaskFailure>,
+    recorded: &Recorded,
+) -> (Option<ProcessPhase>, Vec<(Value, Value, Value)>) {
+    let phase = match end {
+        Ok(Err(failure)) => Some(failure.phase),
+        _ => None,
+    };
+    let records = start_records(recorded)
+        .into_iter()
+        .filter(|record| record["event"] == "startup_failed")
+        .map(|record| {
+            (
+                record["error.code"].clone(),
+                record["startup.cause_category"].clone(),
+                record["startup.cause_class"].clone(),
+            )
+        })
+        .collect();
+    (phase, records)
+}
+
+#[test]
+fn a_grpc_address_in_use_ends_the_start_in_the_listener_phase_with_the_listener_code() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let taken = tokio::net::TcpListener::bind(LOCAL)
+            .await
+            .expect("the test binds a port of its own");
+        let address = taken.local_addr().expect("the bound port has an address");
+        let pod = start_on(
+            &recorded,
+            Ok(pod_config(&[])),
+            FakeRoutingProxy::ready(),
+            address,
+        );
+        let end = pod.started.join().await;
+        pod.root.close().await;
+        drop(taken);
+        assert_eq!(
+            start_failure(end, &recorded),
+            (
+                Some(ProcessPhase::Listener),
+                vec![(json!("startup_error"), json!("listener"), json!("listener"))]
+            )
+        );
+    });
+}
+
+#[test]
+fn a_first_report_that_bridge_rejects_as_stale_ends_the_start_with_the_code_of_that_status() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
+        committed_registration(pod.bridge.next().await);
+        let report = pod.bridge.next().await;
+        assert_eq!(report.method, REPORT);
+        let _ = report.fail(GrpcCode::FailedPrecondition);
+        let end = pod.started.join().await;
+        pod.root.close().await;
+        assert_eq!(
+            start_failure(end, &recorded),
+            (
+                Some(ProcessPhase::Dependency),
+                vec![(
+                    json!("startup_error"),
+                    json!("dependency_readiness"),
+                    json!("failed_precondition")
+                )]
+            )
+        );
     });
 }
 
