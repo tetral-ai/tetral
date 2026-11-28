@@ -33,7 +33,7 @@ const MaxProviderRequestAttachments = ContentLimits.MaxProviderRequestAttachment
 export const MaxBindingGeneration = 0xffffffff;
 export const MaxStableReasoningPartsPerRequest = ContentLimits.MaxStableReasoningPartsPerRequest;
 export const MaxStableReasoningBytesPerRequest = ContentLimits.MaxStableReasoningBytesPerRequest;
-export const MaxProviderRequestMessageBytes = 64 * 1024 * 1024;
+export const MaxProviderRequestMessageBytes = ContentLimits.MaxProviderRequestMessageBytes;
 export const MaxProviderResponseFrameBytes = ContentLimits.MaxProviderResponseFrameBytes;
 const ProviderOutputContractVersion = 2;
 export function validProviderEventId(value: string): boolean {
