@@ -1,0 +1,437 @@
+use std::time::Duration;
+
+use prost::Message;
+
+use tetral_runtime_core::answers::{
+    AcceptedInputAnswer, AcceptedInputCommit, EventAck, WriteAnswer,
+};
+use tetral_runtime_core::failures::{SessionEventWriterError, WriterErrorCode};
+use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_core::ids::EventId;
+use tetral_runtime_core::ports::{ContextLoader, SessionEventWriter};
+use tetral_runtime_kernel::{Instant, Scope, now, sleep};
+use tetral_runtime_pod::config::bridge_method_policies;
+use tetral_runtime_ports::context_loader::BridgeContextLoader;
+use tetral_runtime_ports::session_event_writer::BridgeSessionEventWriter;
+use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_protocol::tetral::bridge::v1::{
+    commit_inputs_response, commit_task_notification_result_response, write_event_response,
+};
+use tetral_runtime_testkit::fake_bridge::{
+    CallEnd, FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge,
+};
+use tetral_runtime_testkit::{TestClock, run};
+
+const WRITE_ID: &str = "write-0001";
+const EVENT_ID: &str = "evt-0001";
+
+fn write(preallocated: Option<&str>) -> bridge::WriteEventRequest {
+    bridge::WriteEventRequest {
+        runtime_write_id: WRITE_ID.to_owned(),
+        event_type: "agent.message".to_owned(),
+        payload_json: "{}".to_owned(),
+        preallocated_event_id: preallocated.map(str::to_owned),
+        ..Default::default()
+    }
+}
+
+fn committed(event_id: &str) -> bridge::WriteEventResponse {
+    bridge::WriteEventResponse {
+        outcome: Some(write_event_response::Outcome::Committed(
+            bridge::WriteEventCommitted {
+                event_id: event_id.to_owned(),
+                assigned_message_sequence: None,
+            },
+        )),
+    }
+}
+
+fn duplicate(event_id: &str) -> bridge::WriteEventResponse {
+    bridge::WriteEventResponse {
+        outcome: Some(write_event_response::Outcome::Duplicate(
+            bridge::WriteEventDuplicate {
+                event_id: event_id.to_owned(),
+                assigned_message_sequence: None,
+            },
+        )),
+    }
+}
+
+fn ack(event_id: &str) -> EventAck {
+    EventAck {
+        event_id: EventId(event_id.to_owned()),
+        assigned_message_sequence: None,
+    }
+}
+
+fn write_event_deadline_ms(request: &bridge::WriteEventRequest) -> u128 {
+    let bytes = u128::try_from(request.encoded_len()).unwrap();
+    3_000 + (2_000 * bytes).div_ceil(1024 * 1024)
+}
+
+fn writer() -> (BridgeSessionEventWriter<FakeBridgeCalls>, FakeBridge) {
+    let (calls, bridge) = fake_bridge(bridge_method_policies());
+    (BridgeSessionEventWriter::new(calls), bridge)
+}
+
+fn loader() -> (BridgeContextLoader<FakeBridgeCalls>, FakeBridge) {
+    let (calls, bridge) = fake_bridge(bridge_method_policies());
+    (BridgeContextLoader::new(calls), bridge)
+}
+
+fn error(code: WriterErrorCode, retryable: bool) -> SessionEventWriterError {
+    SessionEventWriterError { code, retryable }
+}
+
+struct Seen {
+    offsets_ms: Vec<u128>,
+    write_ids: Vec<String>,
+}
+
+fn seen(start: Instant, calls: &[&HeldCall]) -> Seen {
+    Seen {
+        offsets_ms: calls
+            .iter()
+            .map(|call| (call.at - start).as_millis())
+            .collect(),
+        write_ids: calls
+            .iter()
+            .map(|call| call.request::<bridge::WriteEventRequest>().runtime_write_id)
+            .collect(),
+    }
+}
+
+#[test]
+fn a_write_that_bridge_fails_twice_with_unavailable_lands_on_the_third_attempt_at_0_100_and_400_ms()
+{
+    run(TestClock::Paused, async {
+        let (writer, mut bridge) = writer();
+        let thread = Scope::root();
+        let owner = thread.spawner();
+        let start = now();
+        let asking = thread.spawn(async move { writer.append(&owner, write(None)).await });
+        let first = bridge.next().await;
+        let first_at = (
+            first.at,
+            first
+                .request::<bridge::WriteEventRequest>()
+                .runtime_write_id,
+        );
+        assert_eq!(first.fail(GrpcCode::Unavailable), CallEnd::RanToItsAnswer);
+        let second = bridge.next().await;
+        let second_at = (
+            second.at,
+            second
+                .request::<bridge::WriteEventRequest>()
+                .runtime_write_id,
+        );
+        assert_eq!(second.fail(GrpcCode::Unavailable), CallEnd::RanToItsAnswer);
+        let third = bridge.next().await;
+        let observed = seen(start, &[&third]);
+        assert_eq!(third.answer(&committed(EVENT_ID)), CallEnd::RanToItsAnswer);
+        assert_eq!(
+            asking.join().await,
+            Ok(Ok(WriteAnswer::Committed(ack(EVENT_ID))))
+        );
+        assert_eq!(
+            (
+                vec![
+                    (first_at.0 - start).as_millis(),
+                    (second_at.0 - start).as_millis(),
+                    observed.offsets_ms[0]
+                ],
+                vec![first_at.1, second_at.1, observed.write_ids[0].clone()]
+            ),
+            (vec![0, 100, 400], vec![WRITE_ID.to_owned(); 3])
+        );
+        assert!(bridge.try_next().is_none());
+        thread.close().await;
+    });
+}
+
+#[test]
+fn a_write_that_bridge_fails_with_invalid_argument_is_sent_once() {
+    run(TestClock::Paused, async {
+        let (writer, mut bridge) = writer();
+        let thread = Scope::root();
+        let owner = thread.spawner();
+        let asking = thread.spawn(async move { writer.append(&owner, write(None)).await });
+        bridge.next().await.fail(GrpcCode::InvalidArgument);
+        assert_eq!(
+            asking.join().await,
+            Ok(Err(error(WriterErrorCode::Unknown, false)))
+        );
+        sleep(Duration::from_millis(10_000)).await;
+        assert!(bridge.try_next().is_none());
+        thread.close().await;
+    });
+}
+
+#[test]
+fn each_answer_of_unknown_outcome_is_sent_a_second_time() {
+    for code in [
+        GrpcCode::DeadlineExceeded,
+        GrpcCode::Internal,
+        GrpcCode::Unknown,
+    ] {
+        run(TestClock::Paused, async {
+            let (writer, mut bridge) = writer();
+            let thread = Scope::root();
+            let owner = thread.spawner();
+            let start = now();
+            let asking = thread.spawn(async move { writer.append(&owner, write(None)).await });
+            bridge.next().await.fail(code);
+            let second = bridge.next().await;
+            let offset = (second.at - start).as_millis();
+            second.answer(&committed(EVENT_ID));
+            assert_eq!(
+                (offset, asking.join().await),
+                (100, Ok(Ok(WriteAnswer::Committed(ack(EVENT_ID)))))
+            );
+            assert!(bridge.try_next().is_none());
+            thread.close().await;
+        });
+    }
+}
+
+#[test]
+fn a_first_attempt_that_passes_its_deadline_with_no_answer_is_sent_a_second_time() {
+    run(TestClock::Paused, async {
+        let (writer, mut bridge) = writer();
+        let thread = Scope::root();
+        let owner = thread.spawner();
+        let start = now();
+        let asking = thread.spawn(async move { writer.append(&owner, write(None)).await });
+        let mut first = bridge.next().await;
+        first.dropped().await;
+        let dropped_at = (now() - start).as_millis();
+        let second = bridge.next().await;
+        let offset = (second.at - start).as_millis();
+        second.answer(&committed(EVENT_ID));
+        assert_eq!(
+            (dropped_at, offset, asking.join().await),
+            (
+                write_event_deadline_ms(&write(None)),
+                write_event_deadline_ms(&write(None)) + 100,
+                Ok(Ok(WriteAnswer::Committed(ack(EVENT_ID))))
+            )
+        );
+        thread.close().await;
+    });
+}
+
+#[test]
+fn an_answer_under_another_event_id_ends_the_write_with_ack_mismatch_after_one_attempt() {
+    for answer in [committed("evt-other"), duplicate("evt-other")] {
+        run(TestClock::Paused, async {
+            let (writer, mut bridge) = writer();
+            let thread = Scope::root();
+            let owner = thread.spawner();
+            let asking =
+                thread.spawn(async move { writer.append(&owner, write(Some(EVENT_ID))).await });
+            bridge.next().await.answer(&answer);
+            assert_eq!(
+                asking.join().await,
+                Ok(Err(error(WriterErrorCode::AckMismatch, false)))
+            );
+            sleep(Duration::from_millis(10_000)).await;
+            assert!(bridge.try_next().is_none());
+            thread.close().await;
+        });
+    }
+}
+
+#[test]
+fn an_answer_under_the_preallocated_event_id_is_the_writes_own() {
+    for (answer, expected) in [
+        (committed(EVENT_ID), WriteAnswer::Committed(ack(EVENT_ID))),
+        (duplicate(EVENT_ID), WriteAnswer::Duplicate(ack(EVENT_ID))),
+    ] {
+        run(TestClock::Paused, async {
+            let (writer, mut bridge) = writer();
+            let thread = Scope::root();
+            let owner = thread.spawner();
+            let asking =
+                thread.spawn(async move { writer.append(&owner, write(Some(EVENT_ID))).await });
+            bridge.next().await.answer(&answer);
+            assert_eq!(asking.join().await, Ok(Ok(expected)));
+            thread.close().await;
+        });
+    }
+}
+
+#[test]
+fn a_write_whose_scope_stops_between_two_attempts_ends_with_the_first_error_and_no_second_attempt()
+{
+    run(TestClock::Paused, async {
+        let (writer, mut bridge) = writer();
+        let thread = Scope::root();
+        let owner = thread.spawner();
+        let asking = thread.spawn(async move { writer.append(&owner, write(None)).await });
+        bridge.next().await.fail(GrpcCode::Unavailable);
+        thread.close().await;
+        assert_eq!(
+            asking.join().await,
+            Ok(Err(error(WriterErrorCode::Unavailable, true)))
+        );
+        sleep(Duration::from_millis(10_000)).await;
+        assert!(bridge.try_next().is_none());
+    });
+}
+
+#[test]
+fn a_dropped_asker_does_not_drop_the_held_attempt_and_the_close_returns_only_after_its_answer() {
+    run(TestClock::Paused, async {
+        let (writer, mut bridge) = writer();
+        let thread = Scope::root();
+        let owner = thread.spawner();
+        let asker = thread.child();
+        let asked = asker.spawn(async move { writer.append(&owner, write(None)).await });
+        let held = bridge.next().await;
+        drop(asker);
+        assert!(asked.join().await.is_err());
+        let close = thread.close();
+        tokio::pin!(close);
+        let closed_early = tokio::select! {
+            () = &mut close => true,
+            () = sleep(Duration::from_millis(2_000)) => false,
+        };
+        assert!(!closed_early);
+        assert_eq!(held.answer(&committed(EVENT_ID)), CallEnd::RanToItsAnswer);
+        close.await;
+        assert!(bridge.try_next().is_none());
+    });
+}
+
+#[test]
+fn a_close_of_a_write_held_past_its_deadline_ends_at_the_deadline_with_the_timeout_error() {
+    run(TestClock::Paused, async {
+        let (writer, mut bridge) = writer();
+        let thread = Scope::root();
+        let owner = thread.spawner();
+        let start = now();
+        let asking = thread.spawn(async move { writer.append(&owner, write(None)).await });
+        let held = bridge.next().await;
+        thread.close().await;
+        let closed_at = (now() - start).as_millis();
+        assert_eq!(
+            (closed_at, held.is_dropped(), asking.join().await),
+            (
+                write_event_deadline_ms(&write(None)),
+                true,
+                Ok(Err(error(WriterErrorCode::Timeout, true)))
+            )
+        );
+        assert!(bridge.try_next().is_none());
+    });
+}
+
+#[test]
+fn a_thread_scope_dropped_without_a_close_does_not_drop_the_attempt_in_flight() {
+    run(TestClock::Paused, async {
+        let (writer, mut bridge) = writer();
+        let thread = Scope::root();
+        let owner = thread.spawner();
+        let asked = thread.spawn(async move { writer.append(&owner, write(None)).await });
+        let held = bridge.next().await;
+        drop(thread);
+        assert!(asked.join().await.is_err());
+        sleep(Duration::from_millis(1_000)).await;
+        assert_eq!(held.answer(&committed(EVENT_ID)), CallEnd::RanToItsAnswer);
+    });
+}
+
+fn barrier_stale_message() -> bridge::CommitInputsResponse {
+    bridge::CommitInputsResponse {
+        outcome: Some(commit_inputs_response::Outcome::BarrierStale(
+            bridge::CommitInputsBarrierStale {},
+        )),
+    }
+}
+
+fn stale_message() -> bridge::CommitInputsResponse {
+    bridge::CommitInputsResponse {
+        outcome: Some(commit_inputs_response::Outcome::Stale(
+            bridge::CommitInputsStale {},
+        )),
+    }
+}
+
+fn barrier_stale_notification() -> bridge::CommitTaskNotificationResultResponse {
+    bridge::CommitTaskNotificationResultResponse {
+        outcome: Some(
+            commit_task_notification_result_response::Outcome::BarrierStale(
+                bridge::CommitTaskNotificationResultBarrierStale {},
+            ),
+        ),
+    }
+}
+
+fn stale_notification() -> bridge::CommitTaskNotificationResultResponse {
+    bridge::CommitTaskNotificationResultResponse {
+        outcome: Some(commit_task_notification_result_response::Outcome::Stale(
+            bridge::CommitTaskNotificationResultStale {},
+        )),
+    }
+}
+
+enum Answer {
+    Message(bridge::CommitInputsResponse),
+    Notification(bridge::CommitTaskNotificationResultResponse),
+}
+
+#[test]
+fn an_accepted_input_commit_answered_barrier_stale_returns_it_and_answered_stale_returns_stale() {
+    let cases = [
+        (
+            AcceptedInputCommit::Message(bridge::CommitInputsRequest::default()),
+            Answer::Message(barrier_stale_message()),
+            AcceptedInputAnswer::BarrierStale,
+        ),
+        (
+            AcceptedInputCommit::TaskNotification(
+                bridge::CommitTaskNotificationResultRequest::default(),
+            ),
+            Answer::Notification(barrier_stale_notification()),
+            AcceptedInputAnswer::BarrierStale,
+        ),
+        (
+            AcceptedInputCommit::Message(bridge::CommitInputsRequest::default()),
+            Answer::Message(stale_message()),
+            AcceptedInputAnswer::Stale,
+        ),
+        (
+            AcceptedInputCommit::TaskNotification(
+                bridge::CommitTaskNotificationResultRequest::default(),
+            ),
+            Answer::Notification(stale_notification()),
+            AcceptedInputAnswer::Stale,
+        ),
+    ];
+    for (commit, answer, expected) in cases {
+        run(TestClock::Paused, async {
+            let (loader, mut bridge) = loader();
+            let thread = Scope::root();
+            let signal = thread.signal();
+            let asking =
+                thread.spawn(async move { loader.commit_accepted_input(&signal, commit).await });
+            let held = bridge.next().await;
+            let method = held.method;
+            match answer {
+                Answer::Message(response) => held.answer(&response),
+                Answer::Notification(response) => held.answer(&response),
+            };
+            let expected_method = match expected {
+                _ if matches!(method, "CommitInputs") => "CommitInputs",
+                _ => "CommitTaskNotificationResult",
+            };
+            assert_eq!(
+                (method, asking.join().await),
+                (expected_method, Ok(Ok(expected)))
+            );
+            sleep(Duration::from_millis(10_000)).await;
+            assert!(bridge.try_next().is_none());
+            thread.close().await;
+        });
+    }
+}

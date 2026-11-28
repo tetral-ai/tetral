@@ -1,3 +1,5 @@
+use tetral_observability::Cause;
+
 use crate::grpc_code::GrpcCode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,16 +20,18 @@ pub struct SessionEventWriterError {
     pub retryable: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RuntimeFailure {
     #[error("a Bridge call ended with the gRPC status {}", .0.metric_name())]
     BridgeCall(GrpcCode),
+    #[error("Bridge answered with a message that has no outcome")]
+    MalformedBridgeAnswer,
     #[error("the routing proxy did not report ready")]
-    RoutingProxyNotReady,
+    RoutingProxyNotReady(Cause),
     #[error("the outbound service-account token cannot be read")]
-    OutboundTokenUnreadable,
+    OutboundTokenUnreadable(Cause),
     #[error("the token review could not be made")]
-    TokenReviewUnavailable,
+    TokenReviewUnavailable(Cause),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -78,6 +82,19 @@ impl SessionEventWriterError {
         }
     }
 
+    pub fn of_runtime_failure(failure: &RuntimeFailure) -> SessionEventWriterError {
+        match failure {
+            RuntimeFailure::BridgeCall(code) => SessionEventWriterError::of_transport(*code),
+            RuntimeFailure::MalformedBridgeAnswer => SessionEventWriterError::of_malformed_answer(),
+            RuntimeFailure::RoutingProxyNotReady(_)
+            | RuntimeFailure::OutboundTokenUnreadable(_)
+            | RuntimeFailure::TokenReviewUnavailable(_) => SessionEventWriterError {
+                code: WriterErrorCode::Unavailable,
+                retryable: false,
+            },
+        }
+    }
+
     pub fn of_malformed_answer() -> SessionEventWriterError {
         SessionEventWriterError {
             code: WriterErrorCode::SchemaMismatch,
@@ -87,19 +104,29 @@ impl SessionEventWriterError {
 }
 
 impl RuntimeFailure {
-    pub fn code(self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             RuntimeFailure::BridgeCall(code) => code.error_code(),
-            RuntimeFailure::RoutingProxyNotReady => "routing_proxy_not_ready",
-            RuntimeFailure::OutboundTokenUnreadable => "outbound_token_unreadable",
-            RuntimeFailure::TokenReviewUnavailable => "token_review_unavailable",
+            RuntimeFailure::MalformedBridgeAnswer => "schema_mismatch",
+            RuntimeFailure::RoutingProxyNotReady(_) => "routing_proxy_not_ready",
+            RuntimeFailure::OutboundTokenUnreadable(_) => "outbound_token_unreadable",
+            RuntimeFailure::TokenReviewUnavailable(_) => "token_review_unavailable",
         }
     }
 
-    pub fn grpc_code(self) -> Option<GrpcCode> {
+    pub fn grpc_code(&self) -> Option<GrpcCode> {
         match self {
-            RuntimeFailure::BridgeCall(code) => Some(code),
+            RuntimeFailure::BridgeCall(code) => Some(*code),
             _ => None,
+        }
+    }
+
+    pub fn cause(&self) -> Option<&Cause> {
+        match self {
+            RuntimeFailure::RoutingProxyNotReady(cause)
+            | RuntimeFailure::OutboundTokenUnreadable(cause)
+            | RuntimeFailure::TokenReviewUnavailable(cause) => Some(cause),
+            RuntimeFailure::BridgeCall(_) | RuntimeFailure::MalformedBridgeAnswer => None,
         }
     }
 }

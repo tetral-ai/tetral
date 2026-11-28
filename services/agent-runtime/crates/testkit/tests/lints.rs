@@ -962,13 +962,16 @@ impl ProbeCopy {
             &repository.join("internal/rs-observability"),
             &root.join("internal/rs-observability"),
         );
-        fs::create_dir_all(root.join("internal/ts-observability/src"))
-            .expect("the probe directory is created");
-        fs::copy(
-            repository.join("internal/ts-observability/src/fields.json"),
-            root.join("internal/ts-observability/src/fields.json"),
-        )
-        .expect("the shared field table is copied");
+        for shared in [
+            "internal/ts-observability/src/fields.json",
+            "internal/sessionrpc/transport-bounds.json",
+            "services/gateway/packages/protocol/src/content-limits.json",
+        ] {
+            let target = root.join(shared);
+            fs::create_dir_all(target.parent().expect("a shared file has a directory"))
+                .expect("the probe directory is created");
+            fs::copy(repository.join(shared), target).expect("the shared file is copied");
+        }
         for probed in PROBED_CRATES {
             let source = root.join(probed.directory).join("src");
             fs::write(source.join(PROBE_FILE), "").expect("the probe module is written");

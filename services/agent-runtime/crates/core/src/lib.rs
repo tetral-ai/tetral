@@ -8,5 +8,3 @@ pub mod grpc_code;
 pub mod ids;
 pub mod ports;
 pub mod retry_policies;
-
-use tetral_observability as _;

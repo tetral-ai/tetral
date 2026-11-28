@@ -1,0 +1,163 @@
+use std::future::Future;
+
+use tetral_runtime_core::answers::{
+    AcceptedInputAnswer, AcceptedInputCommit, AgentMail, ControlInputAnswer,
+};
+use tetral_runtime_core::bridge_methods::{
+    BridgeMethod, CommitInputs, CommitTaskNotificationResult, ReadAgentMail,
+    RefreshRuntimeBindingToken,
+};
+use tetral_runtime_core::failures::RuntimeFailure;
+use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_core::ids::{ContextSequence, DeliveryId, RuntimeBindingToken};
+use tetral_runtime_core::ports::{BridgeCalls, ContextLoader};
+use tetral_runtime_core::retry_policies::input_commit_retry_policy;
+use tetral_runtime_kernel::{StopSignal, race, retry};
+use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_protocol::tetral::bridge::v1::{
+    commit_inputs_response, commit_task_notification_result_response, read_agent_mail_response,
+};
+
+#[derive(Clone)]
+pub struct BridgeContextLoader<B: BridgeCalls> {
+    calls: B,
+}
+
+impl<B: BridgeCalls> BridgeContextLoader<B> {
+    pub fn new(calls: B) -> BridgeContextLoader<B> {
+        BridgeContextLoader { calls }
+    }
+
+    fn once<M: BridgeMethod>(
+        &self,
+        signal: &StopSignal,
+        request: M::Request,
+    ) -> impl Future<Output = Result<M::Response, RuntimeFailure>> + Send {
+        let call = self.calls.call::<M>(request, None);
+        let signal = signal.clone();
+        async move {
+            race(&signal, call)
+                .await
+                .unwrap_or(Err(RuntimeFailure::BridgeCall(GrpcCode::Cancelled)))
+        }
+    }
+
+    async fn commit<M: BridgeMethod>(
+        &self,
+        signal: &StopSignal,
+        request: M::Request,
+    ) -> Result<M::Response, RuntimeFailure> {
+        let policy = input_commit_retry_policy();
+        retry(signal, &policy, |_| self.once::<M>(signal, request.clone())).await
+    }
+}
+
+fn message_answer(
+    response: bridge::CommitInputsResponse,
+) -> Result<AcceptedInputAnswer, RuntimeFailure> {
+    match response.outcome {
+        Some(commit_inputs_response::Outcome::Committed(committed)) => {
+            Ok(AcceptedInputAnswer::MessageCommitted(committed))
+        }
+        Some(commit_inputs_response::Outcome::Stale(_)) => Ok(AcceptedInputAnswer::Stale),
+        Some(commit_inputs_response::Outcome::BarrierStale(_)) => {
+            Ok(AcceptedInputAnswer::BarrierStale)
+        }
+        None => Err(RuntimeFailure::MalformedBridgeAnswer),
+    }
+}
+
+fn task_notification_answer(
+    response: bridge::CommitTaskNotificationResultResponse,
+) -> Result<AcceptedInputAnswer, RuntimeFailure> {
+    match response.outcome {
+        Some(commit_task_notification_result_response::Outcome::Committed(committed)) => {
+            Ok(AcceptedInputAnswer::TaskNotificationCommitted {
+                assigned_context_sequences: committed
+                    .assigned_context_sequences
+                    .into_iter()
+                    .map(ContextSequence)
+                    .collect(),
+            })
+        }
+        Some(commit_task_notification_result_response::Outcome::Stale(_)) => {
+            Ok(AcceptedInputAnswer::Stale)
+        }
+        Some(commit_task_notification_result_response::Outcome::Parked(_)) => {
+            Ok(AcceptedInputAnswer::TaskNotificationParked)
+        }
+        Some(commit_task_notification_result_response::Outcome::Rejected(rejected)) => Ok(
+            AcceptedInputAnswer::TaskNotificationRejected(rejected.reason()),
+        ),
+        Some(commit_task_notification_result_response::Outcome::BarrierStale(_)) => {
+            Ok(AcceptedInputAnswer::BarrierStale)
+        }
+        None => Err(RuntimeFailure::MalformedBridgeAnswer),
+    }
+}
+
+impl<B: BridgeCalls> ContextLoader for BridgeContextLoader<B> {
+    async fn refresh_runtime_binding_token(
+        &self,
+        signal: &StopSignal,
+        request: bridge::RefreshRuntimeBindingTokenRequest,
+    ) -> Result<RuntimeBindingToken, RuntimeFailure> {
+        let response = self
+            .once::<RefreshRuntimeBindingToken>(signal, request)
+            .await?;
+        if response.runtime_binding_token.is_empty() {
+            return Err(RuntimeFailure::MalformedBridgeAnswer);
+        }
+        Ok(RuntimeBindingToken(response.runtime_binding_token))
+    }
+
+    async fn commit_accepted_input(
+        &self,
+        signal: &StopSignal,
+        commit: AcceptedInputCommit,
+    ) -> Result<AcceptedInputAnswer, RuntimeFailure> {
+        match commit {
+            AcceptedInputCommit::Message(request) => {
+                message_answer(self.commit::<CommitInputs>(signal, request).await?)
+            }
+            AcceptedInputCommit::TaskNotification(request) => task_notification_answer(
+                self.commit::<CommitTaskNotificationResult>(signal, request)
+                    .await?,
+            ),
+        }
+    }
+
+    async fn commit_control_input(
+        &self,
+        signal: &StopSignal,
+        request: bridge::CommitInputsRequest,
+    ) -> Result<ControlInputAnswer, RuntimeFailure> {
+        let response = self.commit::<CommitInputs>(signal, request).await?;
+        match response.outcome {
+            Some(commit_inputs_response::Outcome::Committed(committed)) => {
+                Ok(ControlInputAnswer::Committed(committed))
+            }
+            Some(commit_inputs_response::Outcome::Stale(_)) => Ok(ControlInputAnswer::Stale),
+            Some(commit_inputs_response::Outcome::BarrierStale(_)) => {
+                Ok(ControlInputAnswer::BarrierStale)
+            }
+            None => Err(RuntimeFailure::MalformedBridgeAnswer),
+        }
+    }
+
+    async fn read_agent_mail(
+        &self,
+        signal: &StopSignal,
+        request: bridge::ReadAgentMailRequest,
+    ) -> Result<AgentMail, RuntimeFailure> {
+        let response = self.once::<ReadAgentMail>(signal, request).await?;
+        match response.outcome {
+            Some(read_agent_mail_response::Outcome::Found(found)) => Ok(AgentMail::Found {
+                delivery_id: DeliveryId(found.delivery_id),
+                content: found.content,
+            }),
+            Some(read_agent_mail_response::Outcome::Empty(_)) => Ok(AgentMail::Empty),
+            None => Err(RuntimeFailure::MalformedBridgeAnswer),
+        }
+    }
+}

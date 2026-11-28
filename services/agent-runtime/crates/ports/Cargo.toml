@@ -6,11 +6,26 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytes = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+prost = { workspace = true }
+rustls = { workspace = true }
+rustls-pki-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
 tetral-observability = { workspace = true }
 tetral-runtime-core = { workspace = true }
 tetral-runtime-grpc = { workspace = true }
 tetral-runtime-kernel = { workspace = true }
 tetral-runtime-protocol = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "time"] }
+tokio-rustls = { workspace = true }
+tonic = { workspace = true }
+tonic-prost = { workspace = true }
 
 [lints.rust]
 unsafe_code = "forbid"

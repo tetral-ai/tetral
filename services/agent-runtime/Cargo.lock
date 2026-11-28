@@ -1127,11 +1127,26 @@ dependencies = [
 name = "tetral-runtime-ports"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "prost",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
  "tetral-observability",
  "tetral-runtime-core",
  "tetral-runtime-grpc",
  "tetral-runtime-kernel",
  "tetral-runtime-protocol",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tonic",
+ "tonic-prost",
 ]
 
 [[package]]
@@ -1145,7 +1160,13 @@ dependencies = [
 name = "tetral-runtime-testkit"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "opentelemetry-proto",
+ "prost",
  "rcgen",
  "serde_json",
  "tetral-observability",
