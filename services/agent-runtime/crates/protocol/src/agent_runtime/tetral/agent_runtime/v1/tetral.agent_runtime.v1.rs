@@ -926,6 +926,7 @@ pub enum ApplyRuntimeConfigFailure {
     ControlBusy = 4,
     ControlConflict = 5,
     ContextLoadFailed = 6,
+    ConfigInvalid = 7,
 }
 impl ApplyRuntimeConfigFailure {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -941,6 +942,7 @@ impl ApplyRuntimeConfigFailure {
             Self::ControlBusy => "APPLY_RUNTIME_CONFIG_FAILURE_CONTROL_BUSY",
             Self::ControlConflict => "APPLY_RUNTIME_CONFIG_FAILURE_CONTROL_CONFLICT",
             Self::ContextLoadFailed => "APPLY_RUNTIME_CONFIG_FAILURE_CONTEXT_LOAD_FAILED",
+            Self::ConfigInvalid => "APPLY_RUNTIME_CONFIG_FAILURE_CONFIG_INVALID",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -953,6 +955,7 @@ impl ApplyRuntimeConfigFailure {
             "APPLY_RUNTIME_CONFIG_FAILURE_CONTROL_BUSY" => Some(Self::ControlBusy),
             "APPLY_RUNTIME_CONFIG_FAILURE_CONTROL_CONFLICT" => Some(Self::ControlConflict),
             "APPLY_RUNTIME_CONFIG_FAILURE_CONTEXT_LOAD_FAILED" => Some(Self::ContextLoadFailed),
+            "APPLY_RUNTIME_CONFIG_FAILURE_CONFIG_INVALID" => Some(Self::ConfigInvalid),
             _ => None,
         }
     }

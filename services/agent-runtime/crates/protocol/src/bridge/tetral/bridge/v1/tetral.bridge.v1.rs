@@ -203,6 +203,8 @@ pub struct LoadContextResponse {
     pub runtime_config_json: ::prost::alloc::string::String,
     #[prost(message, optional, tag="14")]
     pub retry_budgets: ::core::option::Option<RetryBudgets>,
+    #[prost(string, tag="15")]
+    pub machine_table_json: ::prost::alloc::string::String,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RetryBudgets {

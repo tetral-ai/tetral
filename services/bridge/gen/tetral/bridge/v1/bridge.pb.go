@@ -1700,6 +1700,7 @@ type LoadContextResponse struct {
 	Continuation           string                 `protobuf:"bytes,12,opt,name=continuation,proto3" json:"continuation,omitempty"`
 	RuntimeConfigJson      string                 `protobuf:"bytes,13,opt,name=runtime_config_json,json=runtimeConfigJson,proto3" json:"runtime_config_json,omitempty"`
 	RetryBudgets           *RetryBudgets          `protobuf:"bytes,14,opt,name=retry_budgets,json=retryBudgets,proto3" json:"retry_budgets,omitempty"`
+	MachineTableJson       string                 `protobuf:"bytes,15,opt,name=machine_table_json,json=machineTableJson,proto3" json:"machine_table_json,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -1823,6 +1824,13 @@ func (x *LoadContextResponse) GetRetryBudgets() *RetryBudgets {
 		return x.RetryBudgets
 	}
 	return nil
+}
+
+func (x *LoadContextResponse) GetMachineTableJson() string {
+	if x != nil {
+		return x.MachineTableJson
+	}
+	return ""
 }
 
 type RetryBudgets struct {
@@ -13208,7 +13216,7 @@ const file_tetral_bridge_v1_bridge_proto_rawDesc = "" +
 	"leaseToken\x12#\n" +
 	"\rpartition_key\x18\x03 \x01(\tR\fpartitionKey\x12\x1d\n" +
 	"\n" +
-	"dedupe_key\x18\x04 \x01(\tR\tdedupeKey\"\xf1\x06\n" +
+	"dedupe_key\x18\x04 \x01(\tR\tdedupeKey\"\x9f\a\n" +
 	"\x13LoadContextResponse\x122\n" +
 	"\x15runtime_binding_token\x18\x02 \x01(\tR\x13runtimeBindingToken\x126\n" +
 	"\x06thread\x18\x03 \x01(\v2\x1e.tetral.bridge.v1.LoadedThreadR\x06thread\x12I\n" +
@@ -13223,7 +13231,8 @@ const file_tetral_bridge_v1_bridge_proto_rawDesc = "" +
 	"\x06inputs\x18\v \x03(\v2\x1d.tetral.bridge.v1.LoadedInputR\x06inputs\x12\"\n" +
 	"\fcontinuation\x18\f \x01(\tR\fcontinuation\x12.\n" +
 	"\x13runtime_config_json\x18\r \x01(\tR\x11runtimeConfigJson\x12C\n" +
-	"\rretry_budgets\x18\x0e \x01(\v2\x1e.tetral.bridge.v1.RetryBudgetsR\fretryBudgetsJ\x04\b\x01\x10\x02R\fcontext_json\"t\n" +
+	"\rretry_budgets\x18\x0e \x01(\v2\x1e.tetral.bridge.v1.RetryBudgetsR\fretryBudgets\x12,\n" +
+	"\x12machine_table_json\x18\x0f \x01(\tR\x10machineTableJsonJ\x04\b\x01\x10\x02R\fcontext_json\"t\n" +
 	"\fRetryBudgets\x12/\n" +
 	"\x13provider_reschedule\x18\x01 \x01(\x03R\x12providerReschedule\x123\n" +
 	"\x15compaction_reschedule\x18\x02 \x01(\x03R\x14compactionReschedule\"\xb7\x05\n" +

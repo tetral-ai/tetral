@@ -202,6 +202,7 @@ message LoadContextResponse {
   string continuation = 12;
   string runtime_config_json = 13;
   RetryBudgets retry_budgets = 14;
+  string machine_table_json = 15;
 }
 
 message RetryBudgets {

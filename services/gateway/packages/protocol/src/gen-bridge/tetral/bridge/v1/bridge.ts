@@ -556,6 +556,7 @@ export interface LoadContextResponse {
   continuation: string;
   runtimeConfigJson: string;
   retryBudgets: RetryBudgets | undefined;
+  machineTableJson: string;
 }
 
 export interface RetryBudgets {
@@ -3309,6 +3310,7 @@ function createBaseLoadContextResponse(): LoadContextResponse {
     continuation: "",
     runtimeConfigJson: "",
     retryBudgets: undefined,
+    machineTableJson: "",
   };
 }
 
@@ -3352,6 +3354,9 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     }
     if (message.retryBudgets !== undefined) {
       RetryBudgets.encode(message.retryBudgets, writer.uint32(114).fork()).join();
+    }
+    if (message.machineTableJson !== "") {
+      writer.uint32(122).string(message.machineTableJson);
     }
     return writer;
   },
@@ -3467,6 +3472,14 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
           message.retryBudgets = RetryBudgets.decode(reader, reader.uint32());
           continue;
         }
+        case 15: {
+          if (tag !== 122) {
+            break;
+          }
+
+          message.machineTableJson = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3531,6 +3544,11 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
         : isSet(object.retry_budgets)
         ? RetryBudgets.fromJSON(object.retry_budgets)
         : undefined,
+      machineTableJson: isSet(object.machineTableJson)
+        ? globalThis.String(object.machineTableJson)
+        : isSet(object.machine_table_json)
+        ? globalThis.String(object.machine_table_json)
+        : "",
     };
   },
 
@@ -3575,6 +3593,9 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     if (message.retryBudgets !== undefined) {
       obj.retryBudgets = RetryBudgets.toJSON(message.retryBudgets);
     }
+    if (message.machineTableJson !== "") {
+      obj.machineTableJson = message.machineTableJson;
+    }
     return obj;
   },
 
@@ -3607,6 +3628,7 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     message.retryBudgets = (object.retryBudgets !== undefined && object.retryBudgets !== null)
       ? RetryBudgets.fromPartial(object.retryBudgets)
       : undefined;
+    message.machineTableJson = object.machineTableJson ?? "";
     return message;
   },
 };
