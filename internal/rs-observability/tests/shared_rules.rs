@@ -2,19 +2,16 @@
 
 mod support;
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TryRecvError, sync_channel};
-use std::sync::{Arc, Mutex, PoisonError};
 
-use opentelemetry::trace::SpanId;
 use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::trace::{SpanData, SpanExporter};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use support::{BUDGET, FAILURE_TABLE, TestError, config_from, options, recording};
-use tetral_observability::{
-    Cause, SpanExport, Telemetry, Traceparent, UndeclaredPolicy, observe_continuing, write_failure,
-};
+use tetral_observability::{Cause, SpanExport, Telemetry, UndeclaredPolicy, write_failure};
 
 #[derive(Deserialize)]
 struct RuleTable {
@@ -25,8 +22,6 @@ struct RuleTable {
 struct RuleRow {
     rule: String,
     want: Value,
-    #[serde(default)]
-    traceparents: Vec<String>,
 }
 
 type Probe = fn(&RuleRow) -> Value;
@@ -44,21 +39,6 @@ impl SpanExporter for BlockingExporter {
         let _ = self.entered.try_send(());
         let mut release = self.release.clone();
         let _ = release.wait_for(|released| *released).await;
-        Ok(())
-    }
-}
-
-#[derive(Debug, Default, Clone)]
-struct KeptSpans {
-    spans: Arc<Mutex<Vec<SpanData>>>,
-}
-
-impl SpanExporter for KeptSpans {
-    async fn export(&self, batch: Vec<SpanData>) -> OTelSdkResult {
-        self.spans
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend(batch);
         Ok(())
     }
 }
@@ -96,42 +76,6 @@ fn probe_debug_failure_rate_limit(_row: &RuleRow) -> Value {
         }
     }
     got
-}
-
-fn probe_repeated_traceparent(row: &RuleRow) -> Value {
-    let kept = KeptSpans::default();
-    let mut options = options("failure-test", FAILURE_TABLE, UndeclaredPolicy::Panic);
-    options.span_export = Some(SpanExport::exporter(kept.clone()));
-    let (telemetry, _lines) = recording(options);
-    {
-        let _installed = telemetry.install_scoped();
-        let caller = Traceparent::from_header_values(row.traceparents.iter().map(String::as_str));
-        observe_continuing("lease.renew", &[], caller).end(None);
-    }
-    telemetry.shutdown(BUDGET);
-    let sent: Vec<String> = row
-        .traceparents
-        .iter()
-        .filter_map(|value| Traceparent::parse(value))
-        .map(|parent| parent.trace_id())
-        .collect();
-    let spans = kept
-        .spans
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    let [span] = spans.as_slice() else {
-        return json!({"exported_spans": spans.len()});
-    };
-    let parent = if span.parent_span_id == SpanId::INVALID {
-        String::new()
-    } else {
-        span.parent_span_id.to_string()
-    };
-    json!({
-        "continues_a_sent_trace": sent.contains(&span.span_context.trace_id().to_string()),
-        "parent_span_id": parent,
-    })
 }
 
 fn probe_force_flush(_row: &RuleRow) -> Value {
@@ -174,12 +118,11 @@ fn probe_force_flush(_row: &RuleRow) -> Value {
 
 #[test]
 fn each_rule_shared_by_the_go_and_typescript_libraries_holds_for_rust() {
-    let probes: [(&str, Probe); 3] = [
+    let probes: [(&str, Probe); 2] = [
         ("debug_failure_rate_limit", probe_debug_failure_rate_limit),
-        ("repeated_traceparent", probe_repeated_traceparent),
         ("force_flush", probe_force_flush),
     ];
-    let elsewhere = ["unknown_grpc_status"];
+    let elsewhere = ["repeated_traceparent", "unknown_grpc_status"];
     let table: RuleTable = serde_json::from_str(include_str!(
         "../../ts-observability/test-support/go-typescript-rules.json"
     ))
