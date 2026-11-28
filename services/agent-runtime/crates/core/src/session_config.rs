@@ -120,9 +120,7 @@ pub fn parse_session_config(text: &str) -> Result<SessionConfig, ConfigParseFail
         .get("generation")
         .and_then(Value::as_i64)
         .map(ConfigGeneration);
-    let failed = || ConfigParseFailure {
-        generation: generation.clone(),
-    };
+    let failed = || ConfigParseFailure { generation };
     let wire: Wire = serde_json::from_value(value).map_err(|_| failed())?;
     let tool_policy = tool_policy_of(&wire.tools).ok_or_else(failed)?;
     let mut agents = Vec::with_capacity(wire.agents.len());

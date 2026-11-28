@@ -1,6 +1,7 @@
 use tetral_observability::Cause;
 
 use crate::grpc_code::GrpcCode;
+use crate::session_config::ConfigParseFailure;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriterErrorCode {
@@ -40,6 +41,8 @@ pub enum RuntimeFailure {
     TokenReviewUnavailable(Cause),
     #[error("Bridge no longer holds the thread's binding for this process")]
     CustodyLost,
+    #[error("the session config does not parse")]
+    ConfigInvalid(ConfigParseFailure),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -160,7 +163,9 @@ impl SessionEventWriterError {
             RuntimeFailure::BridgeCall(code) => {
                 SessionEventWriterError::of_transport(*code, unknown)
             }
-            RuntimeFailure::MalformedBridgeAnswer => SessionEventWriterError::of_malformed_answer(),
+            RuntimeFailure::MalformedBridgeAnswer | RuntimeFailure::ConfigInvalid(_) => {
+                SessionEventWriterError::of_malformed_answer()
+            }
             RuntimeFailure::CustodyLost => SessionEventWriterError::of_superseded_write(),
             RuntimeFailure::RoutingProxyNotReady(_)
             | RuntimeFailure::OutboundTokenUnreadable(_)
@@ -188,6 +193,7 @@ impl RuntimeFailure {
             RuntimeFailure::OutboundTokenUnreadable(_) => "outbound_token_unreadable",
             RuntimeFailure::TokenReviewUnavailable(_) => "token_review_unavailable",
             RuntimeFailure::CustodyLost => "custody_lost",
+            RuntimeFailure::ConfigInvalid(_) => "config_invalid",
         }
     }
 
@@ -205,7 +211,8 @@ impl RuntimeFailure {
             | RuntimeFailure::TokenReviewUnavailable(cause) => Some(cause),
             RuntimeFailure::BridgeCall(_)
             | RuntimeFailure::MalformedBridgeAnswer
-            | RuntimeFailure::CustodyLost => None,
+            | RuntimeFailure::CustodyLost
+            | RuntimeFailure::ConfigInvalid(_) => None,
         }
     }
 }

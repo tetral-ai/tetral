@@ -65,3 +65,22 @@ and the same for each listed Agent. An entry that no code of the Runtime reads
 that fails names its `generation` in `ConfigParseFailure` when the text holds
 one. `parse_machine_table` parses the cold load's `machineTable` into one
 `MachineRow` per computer. The tests parse the builder's golden files.
+
+## Session level
+
+`SessionRegistry` is the pod's registry task. It owns the Session registry,
+the binding fence of each Session, the config memo of each Session and the
+table of the control requests in flight, and it is reached only by messages to
+its queue.
+
+| Operation | What the registry does |
+| --- | --- |
+| `ready` | The first request opens the Session Scope, a child of the pod Scope, and runs the cold load there as shared work. Every request waits for that work, so a request that is cancelled loses nothing for the others. The load parses the config and the machine table once and starts the Session's task. A load that fails closes the Scope; a config that does not parse writes `config.parse_failed`. |
+| `apply_config` | It checks the fence and then the table in flight: the same identity waits for the request in flight, another identity is refused `IDENTITY_CONFLICT`. Then the memo, before the Session is looked up: the same generation with the same digest is `duplicate`, with another digest `IDENTITY_CONFLICT` and one `config.identity_conflict` record. A Session that is not in memory is `no_residency`. Otherwise the text is parsed; a text that does not parse, or names another generation, is refused `CONFIG_INVALID` with one `config.parse_failed` record. A newer generation replaces the installed config whole and is `applied`; an older or equal one is `duplicate`. `applied` and `duplicate` set the memo and the fence; `no_residency` deletes them. |
+| `cleanup` | It checks the fence and the table in flight in the same order. A Session that is not in memory is `completed` and its fence and memo are deleted. A Session that is still loading is `SESSION_BUSY`. Otherwise the Session's task ends, the registry removes that Session and deletes its fence and memo, the Session Scope is closed, and the answer is `completed`. A request that waited in flight gets `duplicate` when the first was `completed`, and the first's rejection otherwise. |
+
+The Session's task holds the parsed config of the installed generation and the
+machine table. It takes its messages in order: the installation of a
+generation, the end of the Session, and `thread_context`, which answers the
+installed config and the machine table that a thread loads with.
+`runtimepod_active_sessions` counts the Sessions in memory.

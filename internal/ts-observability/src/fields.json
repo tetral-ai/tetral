@@ -42,6 +42,7 @@
   "cold_start.start_kind",
   "component",
   "computer.id",
+  "config.generation",
   "config_ms",
   "connect_ms",
   "connection.id",

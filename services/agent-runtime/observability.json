@@ -142,6 +142,52 @@
       "level": "ERROR",
       "log_type": "app"
     },
+    "config.identity_conflict": {
+      "audience": "operators",
+      "errors": {
+        "identity_conflict": {
+          "class": "identity_conflict",
+          "message_safe": "session config identity conflict",
+          "cause": true
+        }
+      },
+      "fields": {
+        "component": "string",
+        "config.generation": "integer",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "message": "string",
+        "session.id": "string",
+        "workspace.id": "string"
+      },
+      "level": "ERROR",
+      "log_type": "app"
+    },
+    "config.parse_failed": {
+      "audience": "operators",
+      "errors": {
+        "config_invalid": {
+          "class": "config_invalid",
+          "message_safe": "session config does not parse",
+          "cause": true
+        }
+      },
+      "fields": {
+        "component": "string",
+        "config.generation": "integer",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "message": "string",
+        "session.id": "string",
+        "workspace.id": "string"
+      },
+      "level": "ERROR",
+      "log_type": "app"
+    },
     "internal.grpc.request": {
       "audience": "operators",
       "errors": {

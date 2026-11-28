@@ -44,6 +44,7 @@ var approvedDiagnosticFields = map[string]bool{
 	"cold_start.start_kind":               true,
 	"component":                           true,
 	"computer.id":                         true,
+	"config.generation":                   true,
 	"config_ms":                           true,
 	"connect_ms":                          true,
 	"connection.id":                       true,

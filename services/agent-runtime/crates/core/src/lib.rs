@@ -9,4 +9,5 @@ pub mod ids;
 pub mod machine_table;
 pub mod ports;
 pub mod retry_policies;
+pub mod session;
 pub mod session_config;
