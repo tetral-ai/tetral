@@ -802,8 +802,7 @@ func lockExactLeaseTx(ctx context.Context, tx *dbconnect.Tx, request ExactLeaseR
 	if request.Kind == "" || request.PartitionKey == "" || request.DedupeKey == "" {
 		return false, 0, &ValidationError{Message: "complete queue lease identity is required"}
 	}
-	return lockLeaseTx(ctx, tx, leaseFence{WorkspaceID: request.WorkspaceID, JobID: request.JobID, LeaseToken: request.LeaseToken,
-		Kind: request.Kind, PartitionKey: request.PartitionKey, DedupeKey: request.DedupeKey})
+	return lockLeaseTx(ctx, tx, leaseFence(request))
 }
 
 type leaseFence struct {
