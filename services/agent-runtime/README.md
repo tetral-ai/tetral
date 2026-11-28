@@ -16,10 +16,14 @@ durable state on the next cold load or settled by Job Runner repair.
 
 The image `ghcr.io/tetral-ai/agent-runtime`, built from `Dockerfile`, ships
 the binary `tetral-agent-runtime` of the Rust workspace (`Cargo.toml`,
-`crates/`); the binary does nothing yet. Kubernetes manifests live under
+`crates/`). The binary starts the pod: it reads its settings, serves the pod's
+gRPC and HTTP servers, waits for the routing proxy, registers its process with
+Bridge and reports it; each command method of the pod answers `UNIMPLEMENTED`
+until the unit that builds its handler. Kubernetes manifests live under
 `k8s/`. The files other services read stand beside the workspace: the
 observability table `observability.json`, the Bridge method policy
-`bridge-method-policy.json`, the shared test vectors under `testdata/` and the
+`bridge-method-policy.json`, the names of the routing proxy's SDS resources
+`routing-proxy.json`, the shared test vectors under `testdata/` and the
 reviewer's prompt assets under `assets/`.
 
 What a crate of the Rust workspace may reach is what it depends on, so the
