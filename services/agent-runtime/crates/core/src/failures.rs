@@ -38,6 +38,8 @@ pub enum RuntimeFailure {
     OutboundTokenUnreadable(Cause),
     #[error("the token review could not be made")]
     TokenReviewUnavailable(Cause),
+    #[error("Bridge no longer holds the thread's binding for this process")]
+    CustodyLost,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -110,6 +112,7 @@ impl SessionEventWriterError {
                 SessionEventWriterError::of_transport(*code, unknown)
             }
             RuntimeFailure::MalformedBridgeAnswer => SessionEventWriterError::of_malformed_answer(),
+            RuntimeFailure::CustodyLost => SessionEventWriterError::of_superseded_write(),
             RuntimeFailure::RoutingProxyNotReady(_)
             | RuntimeFailure::OutboundTokenUnreadable(_)
             | RuntimeFailure::TokenReviewUnavailable(_) => SessionEventWriterError {
@@ -135,6 +138,7 @@ impl RuntimeFailure {
             RuntimeFailure::RoutingProxyNotReady(_) => "routing_proxy_not_ready",
             RuntimeFailure::OutboundTokenUnreadable(_) => "outbound_token_unreadable",
             RuntimeFailure::TokenReviewUnavailable(_) => "token_review_unavailable",
+            RuntimeFailure::CustodyLost => "custody_lost",
         }
     }
 
@@ -150,7 +154,9 @@ impl RuntimeFailure {
             RuntimeFailure::RoutingProxyNotReady(cause)
             | RuntimeFailure::OutboundTokenUnreadable(cause)
             | RuntimeFailure::TokenReviewUnavailable(cause) => Some(cause),
-            RuntimeFailure::BridgeCall(_) | RuntimeFailure::MalformedBridgeAnswer => None,
+            RuntimeFailure::BridgeCall(_)
+            | RuntimeFailure::MalformedBridgeAnswer
+            | RuntimeFailure::CustodyLost => None,
         }
     }
 }

@@ -5,9 +5,9 @@ use prost::Message;
 use tetral_runtime_core::answers::{
     AcceptedInputAnswer, AcceptedInputCommit, EventAck, WriteAnswer,
 };
-use tetral_runtime_core::failures::{SessionEventWriterError, WriterErrorCode};
+use tetral_runtime_core::failures::{RuntimeFailure, SessionEventWriterError, WriterErrorCode};
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ids::EventId;
+use tetral_runtime_core::ids::{EventId, RuntimeBindingToken};
 use tetral_runtime_core::ports::{ContextLoader, SessionEventWriter};
 use tetral_runtime_kernel::{Instant, Scope, now, sleep};
 use tetral_runtime_pod::config::bridge_method_policies;
@@ -1016,5 +1016,47 @@ fn an_idle_a_termination_or_an_event_answered_without_its_event_ids_ends_the_wri
             Ok(true),
         ];
         assert_eq!(seen, vec![expected.clone(), expected]);
+    });
+}
+
+#[test]
+fn a_refresh_answered_failed_precondition_is_custody_lost_and_a_good_or_unavailable_one_stays_as_it_was()
+ {
+    run(TestClock::Paused, async {
+        let mut ends = Vec::new();
+        for answer in [
+            None,
+            Some(GrpcCode::FailedPrecondition),
+            Some(GrpcCode::Unavailable),
+        ] {
+            let (loader, mut bridge) = loader();
+            let thread = Scope::root();
+            let signal = thread.signal();
+            let asking = thread.spawn(async move {
+                loader
+                    .refresh_runtime_binding_token(
+                        &signal,
+                        bridge::RefreshRuntimeBindingTokenRequest::default(),
+                    )
+                    .await
+            });
+            let call = bridge.next().await;
+            let _ = match answer {
+                None => call.answer(&bridge::RefreshRuntimeBindingTokenResponse {
+                    runtime_binding_token: "binding-token-2".to_owned(),
+                }),
+                Some(code) => call.fail(code),
+            };
+            ends.push(asking.join().await.expect("the refresh's task ends"));
+            thread.close().await;
+        }
+        assert_eq!(
+            ends,
+            vec![
+                Ok(RuntimeBindingToken("binding-token-2".to_owned())),
+                Err(RuntimeFailure::CustodyLost),
+                Err(RuntimeFailure::BridgeCall(GrpcCode::Unavailable)),
+            ]
+        );
     });
 }

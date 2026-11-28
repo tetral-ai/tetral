@@ -104,7 +104,13 @@ impl<B: BridgeCalls> ContextLoader for BridgeContextLoader<B> {
     ) -> Result<RuntimeBindingToken, RuntimeFailure> {
         let response = self
             .once::<RefreshRuntimeBindingToken>(signal, request)
-            .await?;
+            .await
+            .map_err(|failure| match failure {
+                RuntimeFailure::BridgeCall(GrpcCode::FailedPrecondition) => {
+                    RuntimeFailure::CustodyLost
+                }
+                failure => failure,
+            })?;
         if response.runtime_binding_token.is_empty() {
             return Err(RuntimeFailure::MalformedBridgeAnswer);
         }
