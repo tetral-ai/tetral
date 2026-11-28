@@ -44,3 +44,63 @@ func TestARequestsInputContentIsCutIntoRowsByCountAndByTheStoredBytesOfOneRow(t 
 		})
 	}
 }
+
+func TestEveryBoundaryOfTheCutByCountAloneIsABoundaryOfTheCutByCountAndBytes(t *testing.T) {
+	const maxItems = 512
+	third := InputContentRowTargetBytes / 3
+	for _, c := range []struct {
+		name  string
+		count int
+		large []int
+	}{
+		{"large items before the first multiple of the count", 1030, []int{0, 1, 2, 3, 4}},
+		{"large items across a multiple of the count", 1030, []int{509, 510, 511, 512, 513, 514, 515}},
+		{"large items after a multiple of the count", 1030, []int{512, 513, 514, 515, 1024, 1025, 1026}},
+		{"large items before, across and after", 1537, []int{3, 4, 5, 6, 1022, 1023, 1024, 1025, 1530, 1531, 1532}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			large := map[int]bool{}
+			for _, index := range c.large {
+				large[index] = true
+			}
+			small := inputContentItem(10)
+			big := inputContentItem(third)
+			items := make([]json.RawMessage, c.count)
+			for index := range items {
+				items[index] = small
+				if large[index] {
+					items[index] = big
+				}
+			}
+			ends, err := InputContentRowEnds(items, maxItems)
+			if err != nil {
+				t.Fatal(err)
+			}
+			boundaries := map[int]bool{}
+			start := 0
+			for _, end := range ends {
+				if end <= start || end-start > maxItems {
+					t.Fatalf("the cut %v holds a row of items %d..%d", ends, start, end)
+				}
+				row, err := InputContentJSON(items[start:end]...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if end-start > 1 && len(row) > InputContentRowTargetBytes {
+					t.Fatalf("the row of items %d..%d stores %d bytes; want at most %d", start, end, len(row), InputContentRowTargetBytes)
+				}
+				boundaries[end] = true
+				start = end
+			}
+			if start != len(items) {
+				t.Fatalf("the cut %v ends at %d of %d items", ends, start, len(items))
+			}
+			for end := maxItems; end < len(items)+maxItems; end += maxItems {
+				if !boundaries[min(end, len(items))] {
+					t.Fatalf("the cut %v has no boundary at %d, a boundary of the cut by %d alone", ends, min(end, len(items)), maxItems)
+				}
+			}
+			t.Logf("the cut of %d items: %v", len(items), ends)
+		})
+	}
+}

@@ -6,10 +6,13 @@ sequences, records idempotency, settles approval decisions, writes each
 mailbox row, its `content_json` the events' payloads in the stored form of
 `runtimecontrol.InputContentJSON`, and enqueues its `runtime_input` job. The
 consecutive events of one kind and thread in a request become rows cut between
-events by `runtimecontrol.InputContentRowEnds`, in accept order: a row holds at
-most 512 events and at most `InputContentRowTargetBytes` (32 MiB, half of one
-Bridge answer) of stored content, except that an event larger than that stands
-alone in its row. Each row has its own runtime input ID, sequence range and
+events by `runtimecontrol.InputContentRowEnds`, in accept order. The events are
+first cut into windows of 512 from the start of the segment, as before the cut
+by bytes, and every window's end stays a boundary. Bytes only add boundaries
+inside a window: a row holds at most `InputContentRowTargetBytes` (32 MiB, half
+of one Bridge answer) of stored content, except that an event larger than that
+stands alone in its row. So the cut by bytes never moves a boundary of the cut
+by 512 alone. Each row has its own runtime input ID, sequence range and
 job, so an interrupt, a commit, a hand-back or a dead letter acts on each row
 of a request as on its own input. The job's payload names the
 Workspace, Session, Thread, source event IDs, ledger sequence range and input

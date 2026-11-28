@@ -133,7 +133,9 @@ func (s *rowsSession) requireRowsOfOneRequest(rows []requestRow, eventIDs, texts
 	s.t.Helper()
 	var counts, sizes []int
 	var gotEvents, gotTexts []string
+	offset := 0
 	for index, row := range rows {
+		offset += len(row.texts)
 		counts = append(counts, len(row.texts))
 		sizes = append(sizes, row.bytes)
 		if len(row.eventIDs) != len(row.texts) {
@@ -147,7 +149,7 @@ func (s *rowsSession) requireRowsOfOneRequest(rows []requestRow, eventIDs, texts
 			if err != nil {
 				s.t.Fatal(err)
 			}
-			if row.bytes+1+len(next) <= runtimecontrol.InputContentRowTargetBytes {
+			if offset%queue.MaxRuntimeInputEventRefsPerJob != 0 && row.bytes+1+len(next) <= runtimecontrol.InputContentRowTargetBytes {
 				s.t.Fatalf("the row %s ends at %d bytes though the next message of %d bytes fits it", row.inputID, row.bytes, len(next))
 			}
 		}
@@ -388,6 +390,65 @@ func TestARequestOfMessagesLargerThanOneAnswerIsStoredInRowsThatLoadWholeThrough
 			}
 			t.Logf("the history holds the messages of the events %v and a rejection for the rows %v", last.eventIDs, rejected)
 		})
+	}
+}
+
+func TestTheMessagesAfterThe512thOfARequestStartTheirOwnRowAndReachTheHistoryWhenJobRunnerDeliversThem(t *testing.T) {
+	const large, messages = 38, 513
+	s := newRowsSession(t)
+	s.configure()
+	limits := s.raisedLimits(messages)
+	texts := largeTexts(large)
+	for index := large; index < messages-1; index++ {
+		texts = append(texts, fmt.Sprintf("small message %03d", index))
+	}
+	texts = append(texts, "last-item")
+	eventIDs := s.postMessages(limits, texts)
+	rows := s.rowsOfEvents(eventIDs)
+	var counts []int
+	rowOf := map[string]requestRow{}
+	startsAfterTheWindow := false
+	for _, row := range rows {
+		counts = append(counts, len(row.texts))
+		rowOf[row.inputID] = row
+		startsAfterTheWindow = startsAfterTheWindow || row.eventIDs[0] == eventIDs[queue.MaxRuntimeInputEventRefsPerJob]
+	}
+	t.Logf("the request of %d messages makes %d rows of %v messages", messages, len(rows), counts)
+	if !startsAfterTheWindow {
+		t.Fatalf("no row of the request starts at its event %d; the rows hold %v messages", queue.MaxRuntimeInputEventRefsPerJob+1, counts)
+	}
+
+	pod, deliverer := s.podBehindTheCommandClient()
+	var inputIDs []string
+	for _, row := range rows {
+		s.deliver(deliverer, row.inputID)
+		inputIDs = append(inputIDs, row.inputID)
+	}
+	var kinds []string
+	for _, command := range pod.received() {
+		kinds = append(kinds, fmt.Sprintf("%s %d", command.kind, command.bytes))
+	}
+	t.Logf("the pod received the commands %v", kinds)
+	s.running(s.mainID, inputIDs...)
+	for _, inputID := range inputIDs {
+		if committed := s.commit(s.mainID, inputID); committed.GetCommitted() == nil {
+			t.Fatalf("the commit of %s = %v", inputID, committed)
+		}
+	}
+	keys, stored := s.userInputEntries(s.mainID)
+	var reached []string
+	for index, key := range keys {
+		inputID, position, found := strings.Cut(key, ":")
+		row, known := rowOf[inputID]
+		var at int
+		if _, err := fmt.Sscan(position, &at); err != nil || !found || !known || at >= len(row.eventIDs) || row.texts[at] != stored[index] {
+			t.Fatalf("the user entry %s holds %d bytes that no message of the request's rows holds there", key, len(stored[index]))
+		}
+		reached = append(reached, row.eventIDs[at])
+	}
+	t.Logf("the events %v reach the history as user entries; rejection entries %v", reached, s.rejectionEntries(s.mainID))
+	if fmt.Sprint(reached) != fmt.Sprint(eventIDs[messages-1:]) || fmt.Sprint(stored) != "[last-item]" {
+		t.Fatalf("the events %v reach the history as user entries; want the last message's event %s once", reached, eventIDs[messages-1])
 	}
 }
 

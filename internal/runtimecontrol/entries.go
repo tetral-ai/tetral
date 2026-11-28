@@ -266,25 +266,24 @@ const InputContentRowTargetBytes = sessionrpc.MaxBridgeAPIGRPCMessageBytes / 2
 
 func InputContentRowEnds(items []json.RawMessage, maxItems int) ([]int, error) {
 	var ends []int
-	size, count := 0, 0
+	size := 0
 	for index, item := range items {
 		stored, err := StoredJSON(item)
 		if err != nil {
 			return nil, err
 		}
-		if count > 0 && (count == maxItems || size+1+len(stored) > InputContentRowTargetBytes) {
+		if size > 0 && (index%maxItems == 0 || size+1+len(stored) > InputContentRowTargetBytes) {
 			ends = append(ends, index)
-			size, count = 0, 0
+			size = 0
 		}
-		if count == 0 {
+		if size == 0 {
 			size = 2
 		} else {
 			size++
 		}
 		size += len(stored)
-		count++
 	}
-	if count > 0 {
+	if size > 0 {
 		ends = append(ends, len(items))
 	}
 	return ends, nil
