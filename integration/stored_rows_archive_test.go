@@ -682,18 +682,6 @@ func TestTheArchiveAndTheDeletionAnswerEachStateOfTheSession(t *testing.T) {
 			t.Fatalf("the answer = %v; want 409 %s", err, want)
 		}
 	}
-	messageRefused := func(t *testing.T, s *rowsSession, want string) {
-		t.Helper()
-		inbox, jobs := s.count(`SELECT count(*) FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1`), s.count(`SELECT count(*) FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1`)
-		_, err := s.api.AppendClientEvents(s.ctx, workspace.DefaultID, s.sessionID, id.New("refused_"), sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{
-			Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "anyone there"}}}}})
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("a message to the Session = %v; want it refused with %s", err, want)
-		}
-		if s.count(`SELECT count(*) FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1`) != inbox || s.count(`SELECT count(*) FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1`) != jobs {
-			t.Fatal("the refused message left a mailbox row or a job")
-		}
-	}
 	for _, c := range []struct {
 		name string
 		set  func(s *rowsSession)
@@ -725,12 +713,12 @@ func TestTheArchiveAndTheDeletionAnswerEachStateOfTheSession(t *testing.T) {
 			Failure: &bridgev1.RuntimeFailure{Type: "provider", Code: "provider_error", Message: "The provider failed."}}); err != nil || terminated.GetCommitted() == nil {
 			t.Fatalf("the main thread's termination = %v, %v", terminated, err)
 		}
-		messageRefused(t, s, "session is terminated")
+		s.messageRefused("session is terminated")
 		archived := s.archiveByTheAPI()
 		if archived.ArchivedAt == nil || s.queryString(`SELECT status FROM sessions WHERE workspace_id='default' AND id=$1`) != "terminated" || s.cleanupAfter().Valid || s.bindings() != 0 {
 			t.Fatalf("the archived terminated Session = %+v, due %v, %d bindings; want archived, still terminated, with no due time and no binding", archived, s.cleanupAfter(), s.bindings())
 		}
-		messageRefused(t, s, "session is archived")
+		s.messageRefused("session is archived")
 	})
 
 	t.Run("input_owed: the deletion deletes it and cancels its inputs", func(t *testing.T) {
@@ -751,4 +739,117 @@ func TestTheArchiveAndTheDeletionAnswerEachStateOfTheSession(t *testing.T) {
 			t.Fatalf("the Session after the deletion is %s; want deleted", got)
 		}
 	})
+}
+
+func (s *rowsSession) messageRefused(want string) {
+	s.t.Helper()
+	inbox, jobs := s.count(`SELECT count(*) FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1`), s.count(`SELECT count(*) FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1`)
+	_, err := s.api.AppendClientEvents(s.ctx, workspace.DefaultID, s.sessionID, id.New("refused_"), sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{
+		Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "anyone there"}}}}})
+	if err == nil || !strings.Contains(err.Error(), want) {
+		s.t.Fatalf("a message to the Session = %v; want it refused with %s", err, want)
+	}
+	if s.count(`SELECT count(*) FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1`) != inbox || s.count(`SELECT count(*) FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1`) != jobs {
+		s.t.Fatal("the refused message left a mailbox row or a job")
+	}
+}
+
+func (s *rowsSession) state() string {
+	s.t.Helper()
+	return s.queryString(`SELECT s.lifecycle_state || ',' || st.status || ',' || (SELECT count(*) FROM session_runtime_bindings b WHERE b.workspace_id = s.workspace_id AND b.session_id = s.id)::text || ',' ||
+		CASE WHEN st.cleanup_after IS NULL THEN 'no due time' WHEN st.cleanup_after = s.archived_at THEN 'due at the archive' ELSE 'due' END || ',' ||
+		(SELECT count(*) FROM session_runtime_inbox i WHERE i.workspace_id = s.workspace_id AND i.session_id = s.id AND i.status IN ('queued', 'delivering', 'accepted'))::text
+		FROM sessions s JOIN session_runtime_status st ON st.workspace_id = s.workspace_id AND st.session_id = s.id WHERE s.workspace_id = 'default' AND s.id = $1`)
+}
+
+func TestEachEventOfTheDeveloperAnswersTheIdleArchivedAndDeletedStates(t *testing.T) {
+	idleBound := func(s *rowsSession) {
+		runID, _ := s.openRun(s.mainID, "work")
+		if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
+			s.t.Fatalf("the idle of the run = %v", response)
+		}
+	}
+	archive := func(s *rowsSession) { s.archiveByTheAPI() }
+	remove := func(s *rowsSession) {
+		if _, err := s.sessions.Delete(s.ctx, workspace.DefaultID, s.sessionID); err != nil {
+			s.t.Fatalf("the deletion: %v", err)
+		}
+	}
+	states := []struct {
+		name, holds string
+		set         func(s *rowsSession)
+	}{
+		{"idle_unbound", "active,idle,0,no due time,0", func(*rowsSession) {}},
+		{"idle_bound", "active,idle,1,due,0", idleBound},
+		{"archived_released", "archived,idle,0,no due time,0", archive},
+		{"archived_bound", "archived,idle,1,due at the archive,0", func(s *rowsSession) { idleBound(s); archive(s) }},
+		{"deleted", "deleted,idle,0,no due time,0", remove},
+	}
+	for _, state := range states {
+		t.Run(state.name, func(t *testing.T) {
+			setUp := func(t *testing.T) *rowsSession {
+				s := newRowsSession(t)
+				state.set(s)
+				if got := s.state(); got != state.holds {
+					t.Fatalf("the Session in %s holds %s; want %s", state.name, got, state.holds)
+				}
+				return s
+			}
+			t.Run("an input is accepted", func(t *testing.T) {
+				s := setUp(t)
+				switch state.name {
+				case "idle_unbound", "idle_bound":
+					s.message("next")
+					want := map[string]string{"idle_unbound": "active,idle,0,no due time,1", "idle_bound": "active,idle,1,no due time,1"}[state.name]
+					if got := s.state(); got != want {
+						t.Fatalf("after the input the Session holds %s; want input_owed: %s", got, want)
+					}
+				case "archived_released", "archived_bound":
+					s.messageRefused("session is archived")
+				case "deleted":
+					s.messageRefused("session not found")
+				}
+			})
+			t.Run("the developer archives", func(t *testing.T) {
+				s := setUp(t)
+				before := s.everything()
+				archived, err := s.sessions.Archive(s.ctx, workspace.DefaultID, s.sessionID)
+				switch state.name {
+				case "idle_unbound":
+					if err != nil || s.state() != "archived,idle,0,no due time,0" {
+						t.Fatalf("the archive = %v; the Session holds %s; want archived_released", err, s.state())
+					}
+				case "idle_bound":
+					if err != nil || s.state() != "archived,idle,1,due at the archive,0" {
+						t.Fatalf("the archive = %v; the Session holds %s; want archived_bound, due at the archive", err, s.state())
+					}
+				case "archived_released", "archived_bound":
+					if err != nil || archived.ArchivedAt == nil || s.everything() != before {
+						t.Fatalf("the archive again = %+v, %v; want the Session unchanged", archived, err)
+					}
+				case "deleted":
+					var missing *session.NotFoundError
+					if !errors.As(err, &missing) || s.everything() != before {
+						t.Fatalf("the archive of the deleted Session = %v; want it refused and nothing changed", err)
+					}
+				}
+			})
+			t.Run("the developer deletes", func(t *testing.T) {
+				s := setUp(t)
+				before := s.everything()
+				_, err := s.sessions.Delete(s.ctx, workspace.DefaultID, s.sessionID)
+				if state.name == "deleted" {
+					if s.everything() != before {
+						t.Fatalf("the deletion of the deleted Session = %v and changed the rows", err)
+					}
+					return
+				}
+				lifecycle := s.queryString(`SELECT lifecycle_state FROM sessions WHERE workspace_id='default' AND id=$1`)
+				cleanups := s.count(`SELECT count(*) FROM queue_jobs WHERE kind='session_delete_cleanup' AND payload_json::jsonb->>'session_id'=$1`)
+				if err != nil || lifecycle != "deleted" || cleanups != 1 {
+					t.Fatalf("the deletion = %v; the Session is %s with %d delete cleanup jobs; want deleted with one job that drops it from its pod", err, lifecycle, cleanups)
+				}
+			})
+		})
+	}
 }
