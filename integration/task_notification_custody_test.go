@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -11,8 +12,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
@@ -281,4 +284,36 @@ func TestEachWriterOfTheDueTimeAddsTheOneSessionIdleTimeWhileAParkedRowWaits(t *
 		time.Sleep(50 * time.Millisecond)
 	}
 	parked()
+}
+
+func TestTheArchiveRefusesASessionThatOwesATaskNotificationAndChangesNothing(t *testing.T) {
+	b := childWithBackgroundTask(t)
+	f, s := b.f, b.s
+	b.terminal()
+	b.c.finishIdle()
+	if ended, err := f.runtime.Bridge.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{Scope: s.scope, RuntimeWriteId: "rwrite_end_" + s.request,
+		ModelRequestId: s.request, FinishReason: "stop"}); err != nil || ended.GetCommitted() == nil {
+		t.Fatalf("end the main thread's request = %v, %v", ended, err)
+	}
+	s.finishIdle()
+	b.deliverNotification(t)
+	if got := b.notificationState(t); got.status != "accepted" {
+		t.Fatalf("the notification = %+v; want it accepted and owed", got)
+	}
+	if status := f.row(`SELECT status FROM session_runtime_status WHERE session_id=$1`, s.id)["status"]; status != "idle" {
+		t.Fatalf("the Session is %v; want idle", status)
+	}
+	before := f.row(`SELECT lifecycle_state, archived_at IS NULL AS open, (SELECT count(*) FROM session_events e WHERE e.session_id=$1) AS events,
+		(SELECT count(*) FROM queue_jobs q WHERE q.payload_json::jsonb->>'session_id'=$1) AS jobs FROM sessions WHERE id=$1`, s.id)
+	client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
+	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client), nil)
+	_, err := sessions.Archive(f.ctx, f.ws, s.id)
+	var conflict *session.ConflictError
+	if !errors.As(err, &conflict) || conflict.Message != "sessions with unprocessed input cannot be archived" {
+		t.Fatalf("the archive of a Session that owes a task notification = %v; want 409 sessions with unprocessed input cannot be archived", err)
+	}
+	if after := f.row(`SELECT lifecycle_state, archived_at IS NULL AS open, (SELECT count(*) FROM session_events e WHERE e.session_id=$1) AS events,
+		(SELECT count(*) FROM queue_jobs q WHERE q.payload_json::jsonb->>'session_id'=$1) AS jobs FROM sessions WHERE id=$1`, s.id); !reflect.DeepEqual(after, before) {
+		t.Fatalf("the refused archive changed the Session from %v to %v", before, after)
+	}
 }
