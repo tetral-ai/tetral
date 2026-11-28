@@ -1080,9 +1080,13 @@ dependencies = [
 name = "tetral-runtime-core"
 version = "0.1.0"
 dependencies = [
+ "prost",
+ "serde",
+ "serde_json",
  "tetral-observability",
  "tetral-runtime-kernel",
  "tetral-runtime-protocol",
+ "thiserror",
 ]
 
 [[package]]

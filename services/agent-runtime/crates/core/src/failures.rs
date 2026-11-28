@@ -1,0 +1,105 @@
+use crate::grpc_code::GrpcCode;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriterErrorCode {
+    Unavailable,
+    Timeout,
+    Unknown,
+    SchemaMismatch,
+    AckMismatch,
+    Superseded,
+    Unrepairable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a session event write failed with {}", .code.name())]
+pub struct SessionEventWriterError {
+    pub code: WriterErrorCode,
+    pub retryable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RuntimeFailure {
+    #[error("a Bridge call ended with the gRPC status {}", .0.metric_name())]
+    BridgeCall(GrpcCode),
+    #[error("the routing proxy did not report ready")]
+    RoutingProxyNotReady,
+    #[error("the outbound service-account token cannot be read")]
+    OutboundTokenUnreadable,
+    #[error("the token review could not be made")]
+    TokenReviewUnavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GatewayClientError {
+    #[error("the provider stream ended with the gRPC status {}", .0.metric_name())]
+    Transport(GrpcCode),
+}
+
+impl WriterErrorCode {
+    pub fn name(self) -> &'static str {
+        match self {
+            WriterErrorCode::Unavailable => "unavailable",
+            WriterErrorCode::Timeout => "timeout",
+            WriterErrorCode::Unknown => "unknown",
+            WriterErrorCode::SchemaMismatch => "schema_mismatch",
+            WriterErrorCode::AckMismatch => "ack_mismatch",
+            WriterErrorCode::Superseded => "superseded",
+            WriterErrorCode::Unrepairable => "unrepairable",
+        }
+    }
+}
+
+impl SessionEventWriterError {
+    pub fn of_attempt_past_its_deadline() -> SessionEventWriterError {
+        SessionEventWriterError {
+            code: WriterErrorCode::Timeout,
+            retryable: true,
+        }
+    }
+
+    pub fn of_transport(code: GrpcCode) -> SessionEventWriterError {
+        let (code, retryable) = match code {
+            GrpcCode::Unavailable => (WriterErrorCode::Unavailable, true),
+            GrpcCode::DeadlineExceeded => (WriterErrorCode::Timeout, true),
+            GrpcCode::Internal | GrpcCode::Unknown => (WriterErrorCode::Unknown, true),
+            GrpcCode::Aborted | GrpcCode::ResourceExhausted => {
+                (WriterErrorCode::Unavailable, false)
+            }
+            _ => (WriterErrorCode::Unknown, false),
+        };
+        SessionEventWriterError { code, retryable }
+    }
+
+    pub fn of_answer_for_another_event() -> SessionEventWriterError {
+        SessionEventWriterError {
+            code: WriterErrorCode::AckMismatch,
+            retryable: false,
+        }
+    }
+
+    pub fn of_malformed_answer() -> SessionEventWriterError {
+        SessionEventWriterError {
+            code: WriterErrorCode::SchemaMismatch,
+            retryable: false,
+        }
+    }
+}
+
+impl RuntimeFailure {
+    pub fn code(self) -> &'static str {
+        match self {
+            RuntimeFailure::BridgeCall(code) => code.error_code(),
+            RuntimeFailure::RoutingProxyNotReady => "routing_proxy_not_ready",
+            RuntimeFailure::OutboundTokenUnreadable => "outbound_token_unreadable",
+            RuntimeFailure::TokenReviewUnavailable => "token_review_unavailable",
+        }
+    }
+
+    pub fn grpc_code(self) -> Option<GrpcCode> {
+        match self {
+            RuntimeFailure::BridgeCall(code) => Some(code),
+            _ => None,
+        }
+    }
+}
