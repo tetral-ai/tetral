@@ -89,6 +89,20 @@ pub enum ConfigError {
     TraceEndpoint,
 }
 
+impl ConfigError {
+    pub fn variable(self) -> &'static str {
+        match self {
+            ConfigError::LogLevel => "TETRAL_LOG_LEVEL",
+            ConfigError::MaxRecordBytes => "TETRAL_LOG_MAX_RECORD_BYTES",
+            ConfigError::Burst => "TETRAL_LOG_BURST",
+            ConfigError::SummaryInterval => "TETRAL_LOG_SUMMARY_INTERVAL_MS",
+            ConfigError::TraceSampleRatio => "TETRAL_TRACE_SAMPLE_RATIO",
+            ConfigError::SlowQuery => "TETRAL_DB_SLOW_QUERY_MS",
+            ConfigError::TraceEndpoint => "OTEL_EXPORTER_OTLP_ENDPOINT",
+        }
+    }
+}
+
 impl DiagnosticConfig {
     pub fn from_process_env() -> Result<DiagnosticConfig, ConfigError> {
         DiagnosticConfig::from_env(|key| std::env::var(key).ok())

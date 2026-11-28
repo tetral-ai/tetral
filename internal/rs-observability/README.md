@@ -20,7 +20,7 @@ other logger.
 | `TelemetryOptions::new(service)` | Options: service, environment, version, `DiagnosticConfig`, the service's `Declarations`, the `UndeclaredPolicy`, the `RecordSink`, a `SpanExport` and the owned `tracing` target prefixes |
 | `Telemetry::new(options)` | Starts the record writer and, when a span export is set, the span exporter; returns `InstallError::SpanExport` when the exporter cannot be built or started, as it returns an error for a malformed table |
 | `Telemetry::install_global` / `install_scoped` | Makes the subscriber the process default, or the current thread's default until the guard drops |
-| `DiagnosticConfig::from_process_env` / `from_env` | Reads the shared diagnostic variables, `DIAGNOSTIC_VARIABLES` |
+| `DiagnosticConfig::from_process_env` / `from_env` | Reads the shared diagnostic variables, `DIAGNOSTIC_VARIABLES`; a `ConfigError` names its variable through `variable` |
 | `Declarations::parse` / `Declarations::library` | A service's `observability.json`, and this library's own table |
 | `observe(operation, fields)` / `observe_continuing(operation, fields, caller)` | Starts an `Observation`: one span, one duration sample and, on `end_handled`, one failure record |
 | `Observation::end` / `end_handled` | Ends the observation with an outcome; `end_handled` also writes `<operation>.failed`, except for a rejection |
