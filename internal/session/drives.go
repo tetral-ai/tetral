@@ -6,14 +6,11 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Drive accesses of a Session drive binding.
 const (
 	DriveAccessReadOnly  = "read_only"
 	DriveAccessReadWrite = "read_write"
 )
 
-// validateDriveBindings checks the drives of a creation: each one valid
-// (validateDriveBinding) and no drive_id listed twice.
 func validateDriveBindings(bindings []DriveBinding) error {
 	seen := make(map[string]bool, len(bindings))
 	for _, binding := range bindings {
@@ -28,8 +25,6 @@ func validateDriveBindings(bindings []DriveBinding) error {
 	return nil
 }
 
-// validateDriveBinding checks one binding: a drive_id and an access of
-// read_only or read_write.
 func validateDriveBinding(binding DriveBinding) error {
 	if binding.DriveID == "" {
 		return &ValidationError{Message: "drive_id is required"}
@@ -44,9 +39,6 @@ func validateDriveAccess(access string) error {
 	return nil
 }
 
-// AddDrive runs POST /v1/sessions/{session_id}/drives: it binds a live drive
-// that the idle Session does not bind yet and sends the new bindings to the
-// Session's prepared machines (setDriveTx).
 func (s *Service) AddDrive(ctx context.Context, ws workspace.ID, sessionID string, binding DriveBinding) (*DriveBinding, error) {
 	if err := validateDriveBinding(binding); err != nil {
 		return nil, err
@@ -67,9 +59,6 @@ func (s *Service) AddDrive(ctx context.Context, ws workspace.ID, sessionID strin
 	return &binding, nil
 }
 
-// UpdateDrive runs POST /v1/sessions/{session_id}/drives/{drive_id}: it
-// changes the access of a binding of the idle Session. The same access
-// changes and sends nothing.
 func (s *Service) UpdateDrive(ctx context.Context, ws workspace.ID, sessionID, driveID, access string) (*DriveBinding, error) {
 	if err := validateDriveAccess(access); err != nil {
 		return nil, err
@@ -95,8 +84,6 @@ func (s *Service) UpdateDrive(ctx context.Context, ws workspace.ID, sessionID, d
 	return &binding, nil
 }
 
-// RemoveDrive runs DELETE /v1/sessions/{session_id}/drives/{drive_id}: it
-// removes a binding of the idle Session, the last one included.
 func (s *Service) RemoveDrive(ctx context.Context, ws workspace.ID, sessionID, driveID string) error {
 	return s.store.WithRuntimeMutationTx(ctx, ws, sessionID, func(tx Transaction) error {
 		current, err := s.lockDriveBindings(ctx, tx, sessionID)
@@ -114,9 +101,6 @@ func (s *Service) RemoveDrive(ctx context.Context, ws workspace.ID, sessionID, d
 	})
 }
 
-// lockDriveBindings reads the bindings of a Session that may change them:
-// visible, usable for mutation and idle, under the runtime mutation lock its
-// caller holds.
 func (s *Service) lockDriveBindings(ctx context.Context, tx Transaction, sessionID string) ([]DriveBinding, error) {
 	if _, err := tx.GetSession(ctx, sessionID); err != nil {
 		return nil, err
@@ -127,10 +111,6 @@ func (s *Service) lockDriveBindings(ctx context.Context, tx Transaction, session
 	return tx.DriveBindings(ctx, sessionID)
 }
 
-// setDriveTx stores binding, an addition or an access change after which the
-// Session's bindings are next, refuses next when an attached computer's
-// session.prepare would exceed its limit with it, and sends next to the
-// Session's prepared machines, all in the caller's transaction.
 func setDriveTx(ctx context.Context, tx Transaction, sessionID string, binding DriveBinding, next []DriveBinding) error {
 	if err := tx.SetDriveBinding(ctx, sessionID, binding); err != nil {
 		return err
@@ -141,7 +121,6 @@ func setDriveTx(ctx context.Context, tx Transaction, sessionID string, binding D
 	return tx.SendDriveBindings(ctx, sessionID, next)
 }
 
-// driveIndex is the index of driveID in bindings, or -1.
 func driveIndex(bindings []DriveBinding, driveID string) int {
 	for i, binding := range bindings {
 		if binding.DriveID == driveID {
@@ -151,8 +130,6 @@ func driveIndex(bindings []DriveBinding, driveID string) int {
 	return -1
 }
 
-// withDrive is bindings with binding set, kept in UTF-8 byte order of
-// drive_id.
 func withDrive(bindings []DriveBinding, binding DriveBinding) []DriveBinding {
 	next := make([]DriveBinding, 0, len(bindings)+1)
 	added := false
@@ -171,7 +148,6 @@ func withDrive(bindings []DriveBinding, binding DriveBinding) []DriveBinding {
 	return next
 }
 
-// driveBindings is a Session's drives as the Session object lists them.
 func driveBindings(bindings []DriveBinding) []DriveBinding {
 	if bindings == nil {
 		return []DriveBinding{}

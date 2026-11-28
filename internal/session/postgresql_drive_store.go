@@ -13,8 +13,6 @@ func (t *postgresqlTransaction) DriveBindings(ctx context.Context, sessionID str
 	return listed[sessionID], err
 }
 
-// CreateDriveBindings stores the drive bindings of a new Session, each drive
-// locked FOR SHARE as a live drive of the workspace.
 func (t *postgresqlTransaction) CreateDriveBindings(ctx context.Context, sessionID string, bindings []DriveBinding) error {
 	for _, binding := range bindings {
 		if err := t.insertDriveBinding(ctx, sessionID, binding); err != nil {
@@ -24,8 +22,6 @@ func (t *postgresqlTransaction) CreateDriveBindings(ctx context.Context, session
 	return nil
 }
 
-// SetDriveBinding stores binding, a new binding of a live drive or a new
-// access of a bound one, after the idle check of resource mutations.
 func (t *postgresqlTransaction) SetDriveBinding(ctx context.Context, sessionID string, binding DriveBinding) error {
 	if err := t.requireIdleRuntimeStatusForResourceMutation(ctx, sessionID); err != nil {
 		return err
@@ -47,8 +43,6 @@ func (t *postgresqlTransaction) insertDriveBinding(ctx context.Context, sessionI
 	return err
 }
 
-// DeleteDriveBinding removes the binding of driveID after the idle check of
-// resource mutations.
 func (t *postgresqlTransaction) DeleteDriveBinding(ctx context.Context, sessionID string, driveID string) error {
 	if err := t.requireIdleRuntimeStatusForResourceMutation(ctx, sessionID); err != nil {
 		return err
@@ -78,7 +72,6 @@ func (t *postgresqlTransaction) SendDriveBindings(ctx context.Context, sessionID
 	return computer.SendDrives(ctx, tx, t.workspaceID, sessionID, protocolDrives(bindings))
 }
 
-// attachDrives fills the drive bindings of sessions with one read.
 func (t *postgresqlTransaction) attachDrives(ctx context.Context, sessions []*Session) error {
 	ids := make([]string, len(sessions))
 	for i, sess := range sessions {
@@ -94,8 +87,6 @@ func (t *postgresqlTransaction) attachDrives(ctx context.Context, sessions []*Se
 	return nil
 }
 
-// listDriveBindings reads the drive bindings of sessionIDs, each Session's
-// in UTF-8 byte order of drive_id; a Session without any has an empty list.
 func (t *postgresqlTransaction) listDriveBindings(ctx context.Context, sessionIDs []string) (map[string][]DriveBinding, error) {
 	tx, err := t.rawDBTx()
 	if err != nil {
@@ -125,8 +116,6 @@ func (t *postgresqlTransaction) listDriveBindings(ctx context.Context, sessionID
 	return listed, rows.Err()
 }
 
-// protocolDrives is bindings as a session.prepare or session.drives carries
-// them.
 func protocolDrives(bindings []DriveBinding) []protocol.DriveBinding {
 	drives := make([]protocol.DriveBinding, len(bindings))
 	for i, binding := range bindings {

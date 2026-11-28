@@ -81,6 +81,19 @@ only a change of the copy advances it.
 The Job Runner delivers the change from `config_generation` and
 `installed_tools_json` (`services/job-runner/runtime_delivery.go`).
 
+## Drive bindings
+
+A creation's drives are each valid and name no drive_id twice; an access is
+`read_only` or `read_write`. Each stored binding locks its drive `FOR SHARE`
+as a live drive of the workspace. The add, access-change and remove routes
+change the bindings of an idle Session only, under the runtime mutation lock,
+after the idle check of resource mutations; an access change to the access
+already bound changes and sends nothing, and the last binding can be removed.
+An addition or an access change is refused when an attached computer's
+`session.prepare` would exceed its limit with the new bindings. Each change
+sends the Session's bindings, in UTF-8 byte order of drive_id, to its prepared
+machines in the same transaction.
+
 ## Where each concern lives
 
 | Concern | File |
