@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"strconv"
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
@@ -192,13 +194,67 @@ func decodeVersionConfig(raw string) (versionConfig, error) {
 func compactAll(entries []json.RawMessage) ([]json.RawMessage, error) {
 	compacted := make([]json.RawMessage, 0, len(entries))
 	for _, entry := range entries {
-		var buffer bytes.Buffer
-		if err := json.Compact(&buffer, entry); err != nil {
+		written, err := compactWithoutHTMLEscapes(entry)
+		if err != nil {
 			return nil, err
 		}
-		compacted = append(compacted, buffer.Bytes())
+		compacted = append(compacted, written)
 	}
 	return compacted, nil
+}
+
+func compactWithoutHTMLEscapes(raw json.RawMessage) (json.RawMessage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var out bytes.Buffer
+	strings := json.NewEncoder(&out)
+	strings.SetEscapeHTML(false)
+	type level struct {
+		object  bool
+		entries int
+	}
+	var stack []level
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("tool entry is invalid: %w", err)
+		}
+		if delim, ok := token.(json.Delim); ok && (delim == '}' || delim == ']') {
+			stack = stack[:len(stack)-1]
+			out.WriteByte(byte(delim))
+			continue
+		}
+		if len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			switch {
+			case top.object && top.entries%2 == 1:
+				out.WriteByte(':')
+			case top.entries > 0:
+				out.WriteByte(',')
+			}
+			top.entries++
+		}
+		switch value := token.(type) {
+		case json.Delim:
+			out.WriteByte(byte(value))
+			stack = append(stack, level{object: value == '{'})
+		case string:
+			if err := strings.Encode(value); err != nil {
+				return nil, err
+			}
+			out.Truncate(out.Len() - 1)
+		case json.Number:
+			out.WriteString(value.String())
+		case bool:
+			out.WriteString(strconv.FormatBool(value))
+		case nil:
+			out.WriteString("null")
+		}
+	}
+	return out.Bytes(), nil
 }
 
 func serverEntries(servers []json.RawMessage) ([]serverEntry, error) {

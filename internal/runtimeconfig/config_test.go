@@ -52,6 +52,11 @@ func TestBuildSessionConfigMatchesItsGoldenTextOnEveryBuild(t *testing.T) {
 				`"mcp_servers":[{"type":"url","name":"github","url":"https://mcp.github.example/sse","authorization_token":"secret"},{"type":"local","name":"cua","command":"cua-driver"}]}`,
 		},
 		{
+			name:      "stored_escapes",
+			mainAgent: `{"name":"escaper","model":"anthropic/claude-opus-5-5","system":"Keep \u003cb\u003e & go.","tools":[]}`,
+			installed: `{"tools":[{"type":"custom","name":"lookup","description":"a \u0026 b \u003c c, a backslash-u \\u0026 stays","input_schema":{"type":"object","properties":{"n":{"type":"number","maximum":10.50}}}}],"mcp_servers":[]}`,
+		},
+		{
 			name:      "system_null",
 			mainAgent: `{"name":"plain","model":"anthropic/claude-haiku-5-5","system":null,"tools":[]}`,
 			installed: `{"tools":[]}`,

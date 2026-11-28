@@ -17,7 +17,7 @@ order:
 | `model` | `model` of the Session's pinned `agent_versions.config_json` |
 | `system` | `system` of the pinned version, `null` when it has none |
 | `drives` | `session_drive_bindings`, `{drive_id, access}` in UTF-8 byte order of drive_id |
-| `tools` | `tools` of `sessions.installed_tools_json`, the Session's own copy, each entry as stored |
+| `tools` | `tools` of `sessions.installed_tools_json`, the Session's own copy, each entry with its keys, order and numbers as stored and its strings written without the HTML escapes (`\u003c`, `\u003e`, `\u0026`) of the API's encoder |
 | `mcpServers` | `mcp_servers` of the copy, each reduced to `{type, name}` |
 | `agents` | each entry of the pinned version's `multiagent.subagents.predefined_agents`, in order: a listed Agent as `{name, description, model, system, tools, mcpServers}` from its pinned version, and `self` as `{name, self: true}` with the main Agent's name |
 | `inlineAgents` | whether the pinned version enables inline sub-agents |
