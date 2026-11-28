@@ -182,6 +182,12 @@ report budgets share the Runtime contract:
 | `TETRAL_BRIDGE_ADMISSION_TIMEOUT_MS` | 3000 |
 | `TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS` | 5000 |
 
+`TETRAL_BRIDGE_SESSION_IDLE_CLEANUP_MS` (milliseconds, default 1800000, the
+chart's `runtime.sessionIdleCleanupMs`) is the Session idle time: the due time
+that Bridge sets when a Session goes idle, and when an input settles and starts
+no run, is that transaction's time plus it. Job Runner reads the same Helm
+value.
+
 `TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS` (whole seconds, default 3600, the
 chart's `imageStore.lifetimeSeconds`) is how long an image store attachment
 stays live after it is stored. Every 60 seconds the image store collection

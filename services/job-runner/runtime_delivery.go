@@ -754,15 +754,17 @@ type PostgreSQLRuntimeDeliveryStore struct {
 	AttachmentBlobStore blob.BlobStore
 	Clock               func() time.Time
 	RetryBudgets        runtimeRetryBudgets
+	SessionIdleCleanup  time.Duration
 }
 
 func NewPostgreSQLRuntimeDeliveryStore(client *dbconnect.Client, runtimeGRPCPort int, resolver RuntimeTargetResolver) *PostgreSQLRuntimeDeliveryStore {
 	return &PostgreSQLRuntimeDeliveryStore{
-		Client:          client,
-		RuntimeGRPCPort: runtimeGRPCPort,
-		TargetResolver:  resolver,
-		Clock:           func() time.Time { return storage.Now() },
-		RetryBudgets:    runtimeRetryBudgets{ProviderReschedule: runtimecontrol.DefaultProviderRescheduleBudget, CompactionReschedule: runtimecontrol.DefaultCompactionRescheduleBudget},
+		Client:             client,
+		RuntimeGRPCPort:    runtimeGRPCPort,
+		TargetResolver:     resolver,
+		Clock:              func() time.Time { return storage.Now() },
+		RetryBudgets:       runtimeRetryBudgets{ProviderReschedule: runtimecontrol.DefaultProviderRescheduleBudget, CompactionReschedule: runtimecontrol.DefaultCompactionRescheduleBudget},
+		SessionIdleCleanup: runtimecontrol.DefaultSessionIdleCleanup,
 	}
 }
 
@@ -777,6 +779,7 @@ func NewJobRunnerRuntimeDeliveryStore(
 	store.Logger = logger
 	store.PlacementMetrics = metrics
 	store.RetryBudgets = runtimeRetryBudgets{ProviderReschedule: cfg.ProviderRescheduleBudget, CompactionReschedule: cfg.CompactionRescheduleBudget}
+	store.SessionIdleCleanup = cfg.SessionIdleCleanup
 	return store
 }
 
@@ -943,7 +946,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 				return nil
 			}
 			if job.InputKind == "interrupt_control" {
-				settled, err := settleUnboundIdleInterruptTx(ctx, tx, job, now)
+				settled, err := settleUnboundIdleInterruptTx(ctx, tx, job, s.SessionIdleCleanup, now)
 				if err != nil {
 					return err
 				}
@@ -1191,7 +1194,7 @@ func interruptDeliveryAuthorityTx(ctx context.Context, tx *dbconnect.Tx, job Run
 	return RuntimeInterruptDeliveryAuthority{Active: true}, nil
 }
 
-func settleUnboundIdleInterruptTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (bool, error) {
+func settleUnboundIdleInterruptTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, sessionIdle time.Duration, now time.Time) (bool, error) {
 	var unbound bool
 	if err := tx.QueryRow(ctx,
 		`SELECT NOT EXISTS (SELECT 1 FROM session_runtime_bindings binding WHERE binding.workspace_id = $1 AND binding.session_id = $2)`,
@@ -1210,10 +1213,10 @@ func settleUnboundIdleInterruptTx(ctx context.Context, tx *dbconnect.Tx, job Run
 	commitCtx := runtimecontrol.WithInterruptCloseout(ctx, job.WorkspaceID, job.SessionID, job.SessionThreadID, job.RuntimeInputID)
 	if _, err := runtimecontrol.CommitInterruptTx(commitCtx, tx, scope, mailbox, func(waiting bool) error {
 		return closeOutThreadCallsTx(commitCtx, tx, scope, nil, runtimecontrol.CancelInterrupt, waiting, job.RuntimeInputID, now)
-	}, now); err != nil {
+	}, sessionIdle, now); err != nil {
 		return false, err
 	}
-	if err := runtimecontrol.EnsureIdleCleanupScheduledTx(ctx, tx, job.WorkspaceID, job.SessionID, now); err != nil {
+	if err := runtimecontrol.EnsureIdleCleanupScheduledTx(ctx, tx, job.WorkspaceID, job.SessionID, sessionIdle, now); err != nil {
 		return false, err
 	}
 	return queue.AckTx(ctx, tx, queue.AckRequest{
@@ -1238,7 +1241,7 @@ func closeOutThreadCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev
 	return nil
 }
 
-func endExhaustedAnswerTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, mailbox runtimecontrol.MailboxRow, now time.Time) error {
+func endExhaustedAnswerTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, mailbox runtimecontrol.MailboxRow, sessionIdle time.Duration, now time.Time) error {
 	scope := runtimecontrol.SessionScope(job.WorkspaceID, job.SessionID, job.SessionThreadID)
 	items, err := runtimecontrol.InputContentItems(runtimecontrol.DefaultString(mailbox.ContentJSON.String, "[]"))
 	if err != nil {
@@ -1278,21 +1281,21 @@ func endExhaustedAnswerTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob,
 		}
 		if _, err := runtimecontrol.WriteThreadIdleTx(ctx, tx, runtimecontrol.ThreadIdle{
 			Scope: scope, Thread: thread, StopReason: runtimecontrol.StopReasonRequiresAction, EventIDs: eventIDs,
-			RuntimeWriteID: job.RuntimeInputID, Now: now,
+			RuntimeWriteID: job.RuntimeInputID, SessionIdle: sessionIdle, Now: now,
 		}); err != nil {
 			return err
 		}
 		return runtimecontrol.WriteFurtherSessionIdleTx(ctx, tx, job.WorkspaceID, job.SessionID, now)
 	}
 	if thread.HasTurnError() {
-		if _, err := runtimecontrol.WriteTurnClosingTx(ctx, tx, scope, job.RuntimeInputID, now); err != nil {
+		if _, err := runtimecontrol.WriteTurnClosingTx(ctx, tx, scope, job.RuntimeInputID, sessionIdle, now); err != nil {
 			return err
 		}
 		return runtimecontrol.WriteFurtherSessionIdleTx(ctx, tx, job.WorkspaceID, job.SessionID, now)
 	}
 	if _, err := runtimecontrol.WriteThreadIdleTx(ctx, tx, runtimecontrol.ThreadIdle{
 		Scope: scope, Thread: thread, StopReason: runtimecontrol.StopReasonRetriesExhausted,
-		RuntimeWriteID: job.RuntimeInputID, Now: now,
+		RuntimeWriteID: job.RuntimeInputID, SessionIdle: sessionIdle, Now: now,
 	}); err != nil {
 		return err
 	}
@@ -1504,7 +1507,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Con
 				finalized = RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}
 				return nil
 			}
-			finalized, err = finalizeInterruptDeliveryExhaustionTx(runtimecontrol.WithInterruptCloseout(ctx, job.WorkspaceID, job.SessionID, job.SessionThreadID, job.RuntimeInputID), tx, job, now)
+			finalized, err = finalizeInterruptDeliveryExhaustionTx(runtimecontrol.WithInterruptCloseout(ctx, job.WorkspaceID, job.SessionID, job.SessionThreadID, job.RuntimeInputID), tx, job, s.SessionIdleCleanup, now)
 			return err
 		}
 		if err := validateRuntimeFinalizationBindingTx(ctx, tx, job, result); err != nil {
@@ -1537,7 +1540,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Con
 					finalized.Retryable = true
 					return nil
 				}
-				finalized, err = finalizeSubagentAgentMailFailureTx(ctx, tx, job, now)
+				finalized, err = finalizeSubagentAgentMailFailureTx(ctx, tx, job, s.SessionIdleCleanup, now)
 				return err
 			}
 			active, err := queue.AssertExactLeaseTx(ctx, tx, queue.ExactLeaseRequest{
@@ -1603,11 +1606,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Con
 			return err
 		}
 		if mailbox.InputKind == "tool_confirmation" {
-			if err := endExhaustedAnswerTx(ctx, tx, job, mailbox, now); err != nil {
+			if err := endExhaustedAnswerTx(ctx, tx, job, mailbox, s.SessionIdleCleanup, now); err != nil {
 				return err
 			}
 		}
-		return runtimecontrol.EnsureIdleCleanupScheduledTx(ctx, tx, job.WorkspaceID, job.SessionID, now)
+		return runtimecontrol.EnsureIdleCleanupScheduledTx(ctx, tx, job.WorkspaceID, job.SessionID, s.SessionIdleCleanup, now)
 	})
 	if err != nil {
 		return RuntimeDeliveryResult{}, err
@@ -1717,7 +1720,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeRecoveryDelivery(
 			return err
 		}
 		runtimeWriteID := runtimecontrol.StableRuntimeID("runtime_recovery_exhausted", job.WorkspaceID, job.SessionID, job.SessionThreadID, job.RecoverySourceEventID, job.RecoveryHandoffID)
-		if _, _, err := runtimecontrol.SettleRuntimeTerminationTx(ctx, tx, scope, threadScope, runtimeWriteID, failure, failureJSON, now); err != nil {
+		if _, _, err := runtimecontrol.SettleRuntimeTerminationTx(ctx, tx, scope, threadScope, runtimeWriteID, failure, failureJSON, s.SessionIdleCleanup, now); err != nil {
 			return err
 		}
 		if threadScope.Role != "main" {
@@ -1759,6 +1762,7 @@ func finalizeInterruptDeliveryExhaustionTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
 	job RuntimeJob,
+	sessionIdle time.Duration,
 	now time.Time,
 ) (RuntimeDeliveryResult, error) {
 	if !runtimeJobFinalAttempt(job) {
@@ -1766,13 +1770,14 @@ func finalizeInterruptDeliveryExhaustionTx(
 			Kind: "runtime_inbox_status_invalid", Message: "interrupt delivery attempts remain", Retryable: true,
 		}
 	}
-	return finalizeInterruptDeliveryTerminalTx(ctx, tx, job, now)
+	return finalizeInterruptDeliveryTerminalTx(ctx, tx, job, sessionIdle, now)
 }
 
 func finalizeInterruptDeliveryTerminalTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
 	job RuntimeJob,
+	sessionIdle time.Duration,
 	now time.Time,
 ) (RuntimeDeliveryResult, error) {
 	var inboxStatus string
@@ -1854,7 +1859,7 @@ func finalizeInterruptDeliveryTerminalTx(
 		return RuntimeDeliveryResult{}, err
 	}
 	if _, _, err := runtimecontrol.SettleRuntimeTerminationTx(
-		ctx, tx, scope, threadScope, runtimeWriteID, failure, failureJSON, now,
+		ctx, tx, scope, threadScope, runtimeWriteID, failure, failureJSON, sessionIdle, now,
 	); err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
@@ -2117,7 +2122,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeMalformedRuntimeInputCustody(
 			canonical.SequenceTo = sequenceTo.Int64
 		}
 		if _, err := finalizeInterruptDeliveryTerminalTx(
-			runtimecontrol.WithInterruptCloseout(ctx, canonical.WorkspaceID, canonical.SessionID, canonical.SessionThreadID, canonical.RuntimeInputID), tx, canonical, now,
+			runtimecontrol.WithInterruptCloseout(ctx, canonical.WorkspaceID, canonical.SessionID, canonical.SessionThreadID, canonical.RuntimeInputID), tx, canonical, s.SessionIdleCleanup, now,
 		); err != nil {
 			return err
 		}
@@ -2345,6 +2350,7 @@ func finalizeSubagentAgentMailFailureTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
 	job RuntimeJob,
+	sessionIdle time.Duration,
 	now time.Time,
 ) (RuntimeDeliveryResult, error) {
 	active, err := queue.AssertExactLeaseTx(ctx, tx, queue.ExactLeaseRequest{
@@ -2387,7 +2393,7 @@ func finalizeSubagentAgentMailFailureTx(
 	if !inboxSettled {
 		return RuntimeDeliveryResult{}, runtimecontrol.PreparationError{Kind: "runtime_inbox_terminal_missing", Message: "sub-agent input finalization lost Inbox custody", Retryable: true}
 	}
-	if _, _, err := runtimecontrol.SettleRuntimeTerminationTx(ctx, tx, scope, threadScope, runtimeWriteID, failure, failureJSON, now); err != nil {
+	if _, _, err := runtimecontrol.SettleRuntimeTerminationTx(ctx, tx, scope, threadScope, runtimeWriteID, failure, failureJSON, sessionIdle, now); err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
 	return deadLetterExhaustedSubagentMailJobTx(ctx, tx, job, now)
@@ -2837,7 +2843,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) activateRuntimeRecovery(ctx context.Con
 		if !runtimecontrol.RowsAffected(result) {
 			return runtimecontrol.PreparationError{Kind: "runtime_binding_unavailable", Message: "runtime residency is unavailable", Retryable: true}
 		}
-		if err := runtimecontrol.RefreshSessionStatusTx(ctx, tx, job.WorkspaceID, job.SessionID, now); err != nil {
+		if err := runtimecontrol.RefreshSessionStatusTx(ctx, tx, job.WorkspaceID, job.SessionID, s.SessionIdleCleanup, now); err != nil {
 			return err
 		}
 		plan = RuntimeCommandPlan{
@@ -3251,25 +3257,25 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareTaskNotificationCommandTx(ctx co
 		return nil, RuntimeCommandPlan{}, err
 	}
 	return &RuntimeTaskNotificationPlan{
-			TaskID:               taskID,
-			SourceToolUseEventID: sourceToolUseEventID,
-			ResultJSON:           payloadJSON,
-		}, RuntimeCommandPlan{
-			Target: RuntimePodTarget{
-				Namespace:        binding.Namespace,
-				PodName:          binding.PodName,
-				PodUID:           binding.PodUID,
-				RuntimeProcessID: binding.RuntimeProcessID,
-				PodIP:            binding.PodIP,
-				Port:             port,
-			},
-			AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetPodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID},
-			AcceptTask: &agentruntimev1.AcceptTaskNotificationRequest{
-				WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
-				BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: binding.PodUID,
-				RuntimeInputId: job.RuntimeInputID, InputOrder: job.SequenceTo, NotificationJson: payloadJSON,
-			},
-		}, nil
+		TaskID:               taskID,
+		SourceToolUseEventID: sourceToolUseEventID,
+		ResultJSON:           payloadJSON,
+	}, RuntimeCommandPlan{
+		Target: RuntimePodTarget{
+			Namespace:        binding.Namespace,
+			PodName:          binding.PodName,
+			PodUID:           binding.PodUID,
+			RuntimeProcessID: binding.RuntimeProcessID,
+			PodIP:            binding.PodIP,
+			Port:             port,
+		},
+		AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetPodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID},
+		AcceptTask: &agentruntimev1.AcceptTaskNotificationRequest{
+			WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
+			BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: binding.PodUID,
+			RuntimeInputId: job.RuntimeInputID, InputOrder: job.SequenceTo, NotificationJson: payloadJSON,
+		},
+	}, nil
 }
 
 func settleCurrentBindingAcceptedRuntimeInputTx(

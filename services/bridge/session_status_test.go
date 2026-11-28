@@ -54,6 +54,7 @@ func newSessionStatusFixture(t *testing.T, sessionID, mainID string) *sessionSta
 	client := dbconnect.NewClientForTesting(runtimeDB)
 	f.store = NewPostgreSQLBridgeAPIStore(client)
 	f.store.Clock = func() time.Time { return f.now }
+	f.store.SessionIdleCleanup = 1000 * time.Millisecond
 	service := session.NewService(nil, nil,
 		session.NewPostgreSQLSessionStore(client, session.WithPageTokenSecret([]byte("session-status-secret-123456789"))), nil)
 	authenticator := auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
@@ -215,8 +216,8 @@ func TestSessionStatusFollowsEveryThread(t *testing.T) {
 		t.Fatalf("Session idle = %+v (%s); want a Session event with requires_action listing the child's call", events[3], events[3].StopReason)
 	}
 	status, idleSince, cleanupAfter := f.runtimeStatus()
-	if status != "idle" || !idleSince.Valid || !idleSince.Time.Equal(idleAt) || !cleanupAfter.Valid || !cleanupAfter.Time.Equal(idleAt.Add(runtimecontrol.IdleCleanupDelay)) {
-		t.Fatalf("runtime status = %s idle_since %v cleanup_after %v; want idle at %v with cleanup after the idle delay", status, idleSince, cleanupAfter, idleAt)
+	if status != "idle" || !idleSince.Valid || !idleSince.Time.Equal(idleAt) || !cleanupAfter.Valid || !cleanupAfter.Time.Equal(idleAt.Add(1000*time.Millisecond)) {
+		t.Fatalf("runtime status = %s idle_since %v cleanup_after %v; want idle at %v with cleanup 1000 ms after it", status, idleSince, cleanupAfter, idleAt)
 	}
 
 	childTurn = f.start(childID, "child-running-again")

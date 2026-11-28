@@ -117,7 +117,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) RescheduleBusyRuntimeCleanup(ctx contex
 		if err != nil || !active {
 			return err
 		}
-		if err := rescheduleBusyCleanupSessionTx(ctx, tx, job, now); err != nil {
+		if err := rescheduleBusyCleanupSessionTx(ctx, tx, job, s.SessionIdleCleanup, now); err != nil {
 			return err
 		}
 		settled, err = queue.AckTx(ctx, tx, queue.AckRequest{
@@ -195,7 +195,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeCleanupExhaustion(ctx co
 			    SET cleanup_after=$4, cleanup_enqueued_at=NULL, cleanup_claimed_at=NULL,
 			        cleanup_job_id=NULL, updated_at=$5
 			  WHERE workspace_id=$1 AND session_id=$2 AND cleanup_job_id=$3`,
-			job.WorkspaceID, job.SessionID, job.CleanupJobID, now.Add(runtimecontrol.IdleCleanupDelay), now,
+			job.WorkspaceID, job.SessionID, job.CleanupJobID, now.Add(s.SessionIdleCleanup), now,
 		)
 		if err != nil {
 			return err
@@ -295,7 +295,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareCleanupSessionCommandTx(ctx cont
 	if err != nil {
 		return RuntimeCommandPlan{}, err
 	}
-	claim, stale, err := claimCleanupSessionTx(ctx, tx, job, now, cleanupClaimOptions{
+	claim, stale, err := claimCleanupSessionTx(ctx, tx, job, s.SessionIdleCleanup, now, cleanupClaimOptions{
 		RejectNewerInput: !claimed,
 		SetClaimed:       true,
 	})
@@ -345,7 +345,7 @@ func cleanupSessionAlreadyClaimedTx(ctx context.Context, tx *dbconnect.Tx, job R
 	return claimed, err
 }
 
-func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time, options cleanupClaimOptions) (cleanupSessionClaim, bool, error) {
+func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, sessionIdle time.Duration, now time.Time, options cleanupClaimOptions) (cleanupSessionClaim, bool, error) {
 	if job.CleanupJobID == "" {
 		return cleanupSessionClaim{}, false, runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "cleanup job id is required", Retryable: false}
 	}
@@ -412,7 +412,7 @@ func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob
 		return cleanupSessionClaim{}, false, err
 	}
 	if treeBusy {
-		if err := rescheduleBusyCleanupSessionTx(ctx, tx, job, now); err != nil {
+		if err := rescheduleBusyCleanupSessionTx(ctx, tx, job, sessionIdle, now); err != nil {
 			return cleanupSessionClaim{}, false, err
 		}
 		return cleanupSessionClaim{}, true, nil
@@ -476,7 +476,7 @@ func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob
 	}, false, nil
 }
 
-func rescheduleBusyCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) error {
+func rescheduleBusyCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, sessionIdle time.Duration, now time.Time) error {
 	result, err := tx.Exec(ctx,
 		`UPDATE session_runtime_status
 		    SET cleanup_after = $4,
@@ -490,7 +490,7 @@ func rescheduleBusyCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job R
 		job.WorkspaceID,
 		job.SessionID,
 		job.CleanupJobID,
-		now.Add(runtimecontrol.IdleCleanupDelay),
+		now.Add(sessionIdle),
 		now,
 	)
 	if err != nil {
@@ -556,7 +556,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeCleanup(ctx context.Cont
 		if err != nil || !active {
 			return err
 		}
-		loaded, stale, err := loadClaimedCleanupSessionTx(ctx, tx, job, now)
+		loaded, stale, err := loadClaimedCleanupSessionTx(ctx, tx, job, s.SessionIdleCleanup, now)
 		if err != nil {
 			return err
 		}
@@ -650,8 +650,8 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeSessionDeleteCleanup(ctx contex
 	return RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}, nil
 }
 
-func loadClaimedCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (cleanupSessionClaim, bool, error) {
-	return claimCleanupSessionTx(ctx, tx, job, now, cleanupClaimOptions{
+func loadClaimedCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, sessionIdle time.Duration, now time.Time) (cleanupSessionClaim, bool, error) {
+	return claimCleanupSessionTx(ctx, tx, job, sessionIdle, now, cleanupClaimOptions{
 		RequireClaimed: true,
 	})
 }

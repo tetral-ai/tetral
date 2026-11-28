@@ -26,6 +26,7 @@ func SettleRuntimeTerminationTx(
 	runtimeWriteID string,
 	failure RuntimeTerminationFailure,
 	failureJSON string,
+	sessionIdle time.Duration,
 	now time.Time,
 ) (RuntimeTerminationResult, RuntimeTerminationCustodyTransitions, error) {
 	if threadScope.Status == "failed" || threadScope.Status == "terminated" {
@@ -60,7 +61,7 @@ func SettleRuntimeTerminationTx(
 	if err != nil {
 		return RuntimeTerminationResult{}, RuntimeTerminationCustodyTransitions{}, err
 	}
-	statusStamp, err := appendRuntimeTerminatedStatusTx(ctx, tx, scope, threadScope, runtimeWriteID, now)
+	statusStamp, err := appendRuntimeTerminatedStatusTx(ctx, tx, scope, threadScope, runtimeWriteID, sessionIdle, now)
 	if err != nil {
 		return RuntimeTerminationResult{}, RuntimeTerminationCustodyTransitions{}, err
 	}

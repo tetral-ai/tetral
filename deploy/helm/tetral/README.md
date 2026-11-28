@@ -326,6 +326,10 @@ milliseconds.
   admitted to every workload's metrics port; empty adds no rule.
 - `jobRunner.acceptNonStartingInputTimeoutMs` bounds one
   `AcceptNonStartingInput` call to a Runtime Pod.
+- `runtime.sessionIdleCleanupMs` is the Session idle time: how long an idle
+  Session keeps its Runtime Pod before it is released. Bridge and Job Runner
+  read the same value, as `TETRAL_BRIDGE_SESSION_IDLE_CLEANUP_MS` and
+  `TETRAL_BRIDGE_JOB_RUNNER_SESSION_IDLE_CLEANUP_MS`.
 - `computerHub.autoscaling`: the HorizontalPodAutoscaler keeps between
   `minReplicas` and `maxReplicas` hub Pods at an average of
   `targetOpenStreamsPerPod` open client streams (`computerhub_open_streams`

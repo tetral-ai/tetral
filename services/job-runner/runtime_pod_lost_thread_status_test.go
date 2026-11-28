@@ -55,7 +55,7 @@ func TestPodLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
 					if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, "default", sessionID); err != nil {
 						return err
 					}
-					return runtimecontrol.RefreshSessionStatusTx(ctx, tx, "default", sessionID, time.Now().UTC())
+					return runtimecontrol.RefreshSessionStatusTx(ctx, tx, "default", sessionID, time.Hour, time.Now().UTC())
 				}); err != nil {
 					t.Fatalf("refresh: %v", err)
 				}

@@ -37,6 +37,8 @@ const EnvAgentRuntimeLabelSelector = "TETRAL_AGENT_RUNTIME_LABEL_SELECTOR"
 
 const EnvAgentRuntimeGRPCPort = "TETRAL_AGENT_RUNTIME_GRPC_PORT"
 
+const EnvSessionIdleCleanupMS = "TETRAL_BRIDGE_JOB_RUNNER_SESSION_IDLE_CLEANUP_MS"
+
 const EnvRuntimePodServiceTokenPath = "TETRAL_BRIDGE_RUNTIME_POD_TOKEN_PATH" //nolint:gosec // Env-var name, not a token value.
 
 const defaultJobRunnerLeaseDuration = 30 * time.Second
@@ -75,6 +77,7 @@ type JobRunnerConfig struct {
 	RuntimePodTokenPath        string
 	ProviderRescheduleBudget   int64
 	CompactionRescheduleBudget int64
+	SessionIdleCleanup         time.Duration
 }
 
 const ()
@@ -136,6 +139,9 @@ func JobRunnerConfigFromEnv(env Env) (JobRunnerConfig, error) {
 	}
 	var err error
 	if cfg.ProviderRescheduleBudget, cfg.CompactionRescheduleBudget, err = runtimecontrol.RescheduleBudgetsFromEnv(env.Getenv); err != nil {
+		return JobRunnerConfig{}, err
+	}
+	if cfg.SessionIdleCleanup, err = runtimecontrol.SessionIdleCleanupFromEnv(env.Getenv, EnvSessionIdleCleanupMS); err != nil {
 		return JobRunnerConfig{}, err
 	}
 	if raw := env.Getenv(EnvJobRunnerLeaseDurationMS); raw != "" {

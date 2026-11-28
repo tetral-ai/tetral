@@ -42,6 +42,7 @@ func CommitInterruptTx(
 	scope *bridgev1.RuntimeScope,
 	interrupt MailboxRow,
 	closeCalls InterruptCallCloseout,
+	sessionIdle time.Duration,
 	now time.Time,
 ) (InterruptCommit, error) {
 	if interrupt.InputKind != "interrupt_control" || interrupt.SessionThreadID != scope.GetSessionThreadId() {
@@ -92,7 +93,7 @@ func CommitInterruptTx(
 			return InterruptCommit{}, err
 		}
 		if commit.IdleEventID, err = WriteThreadIdleTx(ctx, tx, ThreadIdle{
-			Scope: scope, Thread: thread, StopReason: StopReasonEndTurn, RuntimeWriteID: interrupt.RuntimeInputID, Now: now,
+			Scope: scope, Thread: thread, StopReason: StopReasonEndTurn, RuntimeWriteID: interrupt.RuntimeInputID, SessionIdle: sessionIdle, Now: now,
 		}); err != nil {
 			return InterruptCommit{}, err
 		}

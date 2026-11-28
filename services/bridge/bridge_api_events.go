@@ -219,7 +219,7 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 			if err := runtimecontrol.OpenThreadRunTx(ctx, tx, request.GetScope(), eventID, request.GetRunInputIds(), now); err != nil {
 				return err
 			}
-			if err := runtimecontrol.RefreshSessionStatusTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), now); err != nil {
+			if err := runtimecontrol.RefreshSessionStatusTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), s.SessionIdleCleanup, now); err != nil {
 				return err
 			}
 			runOpened = true
@@ -289,7 +289,7 @@ func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *brid
 			}
 		}
 		if threadScope.Role == "main" && durableEventType == "session.status_running" {
-			if err := markPublicSessionRunningTx(ctx, tx, request.GetScope(), now); err != nil {
+			if err := markPublicSessionRunningTx(ctx, tx, request.GetScope(), s.SessionIdleCleanup, now); err != nil {
 				return err
 			}
 		}
@@ -665,7 +665,7 @@ func incrementSessionUsageTx(ctx context.Context, tx *dbconnect.Tx, scope *bridg
 	return nil
 }
 
-func markPublicSessionRunningTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) error {
+func markPublicSessionRunningTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, sessionIdle time.Duration, now time.Time) error {
 	result, err := tx.Exec(ctx,
 		`UPDATE sessions
 		    SET status = CASE WHEN status = 'rescheduling' THEN 'running' ELSE status END,
@@ -686,7 +686,7 @@ func markPublicSessionRunningTx(ctx context.Context, tx *dbconnect.Tx, scope *br
 	if err := updateRuntimeStatusBindingTx(ctx, tx, scope, now); err != nil {
 		return err
 	}
-	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
+	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), sessionIdle, now)
 }
 
 func updateRuntimeStatusBindingTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) error {
@@ -706,7 +706,7 @@ func updateRuntimeStatusBindingTx(ctx context.Context, tx *dbconnect.Tx, scope *
 	return err
 }
 
-func markPublicSessionReschedulingTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) error {
+func markPublicSessionReschedulingTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, sessionIdle time.Duration, now time.Time) error {
 	result, err := tx.Exec(ctx,
 		`UPDATE sessions
 		    SET status = 'rescheduling',
@@ -723,7 +723,7 @@ func markPublicSessionReschedulingTx(ctx context.Context, tx *dbconnect.Tx, scop
 	if !runtimecontrol.RowsAffected(result) {
 		return status.Error(codes.FailedPrecondition, "runtime session is stale")
 	}
-	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
+	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), sessionIdle, now)
 }
 
 func runtimeToolEventPayloadJSON(projection runtimecontrol.ToolProjection) (string, error) {

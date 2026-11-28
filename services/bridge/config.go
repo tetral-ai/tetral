@@ -24,6 +24,8 @@ const EnvAttachmentLifetimeSeconds = "TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS"
 
 const DefaultAttachmentLifetime = time.Hour
 
+const EnvSessionIdleCleanupMS = "TETRAL_BRIDGE_SESSION_IDLE_CLEANUP_MS"
+
 type Env interface {
 	Getenv(string) string
 }
@@ -34,6 +36,7 @@ type BridgeAPIConfig struct {
 	ProviderRescheduleBudget   int64
 	CompactionRescheduleBudget int64
 	AttachmentLifetime         time.Duration
+	SessionIdleCleanup         time.Duration
 }
 
 func BridgeAPIConfigFromEnv(env Env) (BridgeAPIConfig, error) {
@@ -54,6 +57,9 @@ func BridgeAPIConfigFromEnv(env Env) (BridgeAPIConfig, error) {
 	}
 	var err error
 	if cfg.ProviderRescheduleBudget, cfg.CompactionRescheduleBudget, err = runtimecontrol.RescheduleBudgetsFromEnv(env.Getenv); err != nil {
+		return BridgeAPIConfig{}, err
+	}
+	if cfg.SessionIdleCleanup, err = runtimecontrol.SessionIdleCleanupFromEnv(env.Getenv, EnvSessionIdleCleanupMS); err != nil {
 		return BridgeAPIConfig{}, err
 	}
 	if raw := strings.TrimSpace(env.Getenv(EnvAttachmentLifetimeSeconds)); raw != "" {

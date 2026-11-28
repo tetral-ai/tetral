@@ -112,7 +112,7 @@ func (s *PostgreSQLBridgeAPIStore) CommitInputs(ctx context.Context, request *br
 		if inputKind == "approval_review" && (threadScope.Role != "approval_reviewer" || threadScope.Visibility != "internal") {
 			evidence.Kind = "lineage"
 		}
-		typedResult, err = commitInputDeclarationTx(mutationCtx, tx, request, inputKind, key, now)
+		typedResult, err = commitInputDeclarationTx(mutationCtx, tx, request, inputKind, key, s.SessionIdleCleanup, now)
 		if err != nil {
 			return err
 		}
@@ -195,6 +195,7 @@ func commitInputDeclarationTx(
 	request *bridgev1.CommitInputsRequest,
 	inputKind string,
 	key string,
+	sessionIdle time.Duration,
 	now time.Time,
 ) (*commitInputsTypedResult, error) {
 	scope := request.GetScope()
@@ -215,7 +216,7 @@ func commitInputDeclarationTx(
 	}
 	switch inputKind {
 	case "interrupt_control":
-		return commitInterruptInputTx(ctx, tx, scope, mailbox, now)
+		return commitInterruptInputTx(ctx, tx, scope, mailbox, sessionIdle, now)
 	case "approval_review":
 		if err := requireApprovalReviewerInputTargetTx(ctx, tx, scope); err != nil {
 			return nil, err
@@ -240,7 +241,7 @@ func commitInputDeclarationTx(
 	return &commitInputsTypedResult{assignedContextSequences: committed.Sequences}, nil
 }
 
-func commitInterruptInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, mailbox runtimecontrol.MailboxRow, now time.Time) (*commitInputsTypedResult, error) {
+func commitInterruptInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, mailbox runtimecontrol.MailboxRow, sessionIdle time.Duration, now time.Time) (*commitInputsTypedResult, error) {
 	if err := cancelAcceptedApprovalReviewInputsTx(ctx, tx, scope, now); err != nil {
 		return nil, err
 	}
@@ -249,7 +250,7 @@ func commitInterruptInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridge
 		var err error
 		result.interruptToolResults, err = settleInterruptedThreadToolsTx(ctx, tx, scope, mailbox.RuntimeInputID, waiting, now)
 		return err
-	}, now)
+	}, sessionIdle, now)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +264,7 @@ func commitInterruptInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridge
 			return nil, err
 		}
 	}
-	if err := runtimecontrol.EnsureIdleCleanupScheduledTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now); err != nil {
+	if err := runtimecontrol.EnsureIdleCleanupScheduledTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), sessionIdle, now); err != nil {
 		return nil, err
 	}
 	return result, nil

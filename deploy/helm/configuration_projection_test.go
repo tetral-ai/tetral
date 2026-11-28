@@ -152,7 +152,7 @@ func TestConfigurationOperationalProjectionUsesOwningParsers(t *testing.T) {
 				rwant := map[string]int64{"lease_ms": 30000, "heartbeat_ms": 10000, "jobs": 8}
 				dwant := workload.DefaultDiagnosticConfig()
 				if configured {
-					values = append(values, "queue.leaseReclaimIntervalSeconds=17", "queue.leaseReclaimLimit=23", "queue.retryBaseMs=700", "queue.retryCapMs=9000", "queue.retryMaxAttempts=4", "jobRunner.leaseDurationMs=24000", "jobRunner.heartbeatIntervalMs=6000", "jobRunner.maxJobs=3", "jobRunner.acceptNonStartingInputTimeoutMs=12000", "observability.logLevel=warn", "observability.logMaxRecordBytes=8192", "observability.logSummaryIntervalMs=7000", "observability.logBurst=3", "observability.traceSampleRatio=0.25", "observability.slowQueryMs=900", "observability.otlpEndpoint=http://otel-collector.observability:4317", `observability.otlpPeers[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=observability`, "observability.deploymentEnvironment=projection-test", "observability.serviceVersion=projection-version", "lifecycle.providerDrainMs=200", "lifecycle.providerJoinMs=1000", "lifecycle.mcpDrainMs=250", "lifecycle.mcpJoinMs=1200", "cleanup.requestClaimTimeout=7m", "cleanup.requestPendingExpiry=20m")
+					values = append(values, "queue.leaseReclaimIntervalSeconds=17", "queue.leaseReclaimLimit=23", "queue.retryBaseMs=700", "queue.retryCapMs=9000", "queue.retryMaxAttempts=4", "jobRunner.leaseDurationMs=24000", "jobRunner.heartbeatIntervalMs=6000", "jobRunner.maxJobs=3", "jobRunner.acceptNonStartingInputTimeoutMs=12000", "observability.logLevel=warn", "observability.logMaxRecordBytes=8192", "observability.logSummaryIntervalMs=7000", "observability.logBurst=3", "observability.traceSampleRatio=0.25", "observability.slowQueryMs=900", "observability.otlpEndpoint=http://otel-collector.observability:4317", `observability.otlpPeers[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=observability`, "observability.deploymentEnvironment=projection-test", "observability.serviceVersion=projection-version", "lifecycle.providerDrainMs=200", "lifecycle.providerJoinMs=1000", "lifecycle.mcpDrainMs=250", "lifecycle.mcpJoinMs=1200", "cleanup.requestClaimTimeout=7m", "cleanup.requestPendingExpiry=20m", "runtime.sessionIdleCleanupMs=1000")
 					qwant = map[string]int64{"reclaim_seconds": 17, "reclaim_limit": 23, "base_ms": 700, "cap_ms": 9000, "attempts": 4}
 					rwant = map[string]int64{"lease_ms": 24000, "heartbeat_ms": 6000, "jobs": 3, "accept_non_starting_ms": 12000}
 					dwant.Level = 4
@@ -182,6 +182,16 @@ func TestConfigurationOperationalProjectionUsesOwningParsers(t *testing.T) {
 				}
 				if err := requireProjection(rgot, rwant); err != nil {
 					t.Fatal(err)
+				}
+				if configured {
+					b, err := bridge.BridgeAPIConfigFromEnv(envs["bridge"])
+					if err != nil {
+						t.Fatal(err)
+					}
+					if bridgeRaw, runnerRaw := envs["bridge"][bridge.EnvSessionIdleCleanupMS], envs["job-runner"][runner.EnvSessionIdleCleanupMS]; bridgeRaw != "1000" || runnerRaw != "1000" ||
+						b.SessionIdleCleanup != time.Second || r.SessionIdleCleanup != time.Second {
+						t.Fatalf("Session idle time: bridge %q parsed %v, job-runner %q parsed %v; want 1000 and 1s for both", bridgeRaw, b.SessionIdleCleanup, runnerRaw, r.SessionIdleCleanup)
+					}
 				}
 				for role, env := range envs {
 					d, err := workload.DiagnosticConfigFromEnv(env.Getenv)

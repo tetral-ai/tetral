@@ -100,6 +100,8 @@ spec:
                 configMapKeyRef:
                   name: bridge-config
                   key: TETRAL_COMPACTION_RESCHEDULE_BUDGET
+            - name: TETRAL_BRIDGE_SESSION_IDLE_CLEANUP_MS
+              value: "1800000"
             - name: TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS
               valueFrom:
                 configMapKeyRef:

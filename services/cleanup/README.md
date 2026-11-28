@@ -40,16 +40,17 @@ transition is split between shared Runtime control (arm), Job Runner
 
 | Column | Set by | Cleared / advanced by |
 |--------|--------|-----------------------|
-| `cleanup_after` | `runtimecontrol.RefreshSessionStatusTx` when the last running/rescheduling thread settles, or `EnsureIdleCleanupScheduledTx` after terminal input settlement, with a fixed 30-minute delay | Job Runner finalize and terminal Session closeout set it `NULL`; a busy reschedule pushes it forward by 30 minutes |
+| `cleanup_after` | `runtimecontrol.RefreshSessionStatusTx` when the last running/rescheduling thread settles, or `EnsureIdleCleanupScheduledTx` after terminal input settlement, at the transaction's time plus the Session idle time | Job Runner finalize and terminal Session closeout set it `NULL`; a busy reschedule sets it to the transaction's time plus the Session idle time |
 | `cleanup_job_id` | this scheduler, when it claims a due row | Job Runner finalize and busy reschedule set it `NULL` |
 | `cleanup_enqueued_at` | this scheduler, at claim | Job Runner finalize and busy reschedule set it `NULL`; new-input admission clears it when no claim is active |
 | `cleanup_claimed_at` | Job Runner, at execution claim time | Job Runner finalize and busy reschedule set it `NULL`; this scheduler resets any stale value at re-enqueue |
 | `binding_id` / `binding_generation` | binding creation | Job Runner finalize sets both `NULL` |
 
-The 30-minute delay is owned by shared Runtime control
-(`internal/runtimecontrol.IdleCleanupDelay`); no configuration surface wires it. The same constant
-serves both the initial idle re-arm and the busy reschedule, so the two delays
-cannot drift apart. Its length is the window a bound-but-idle, non-terminal
+The Session idle time is one Helm value, `runtime.sessionIdleCleanupMs`, given
+to Bridge as `TETRAL_BRIDGE_SESSION_IDLE_CLEANUP_MS` and to Job Runner as
+`TETRAL_BRIDGE_JOB_RUNNER_SESSION_IDLE_CLEANUP_MS`; each function of
+`internal/runtimecontrol` and Job Runner that sets the due time takes it from
+its caller, so the idle re-arm and the busy reschedule cannot drift apart. Its length is the window a bound-but-idle, non-terminal
 session stays hot before a due cleanup releases its Runtime Pod binding. A
 terminal Session is the exception: the shared termination owner
 (`runtimecontrol.SettleRuntimeTerminationTx`, used by Bridge and Job Runner)
@@ -286,7 +287,8 @@ A busy result **reschedules, never drops** — dropping would leave
 `cleanup_job_id` set and the scheduler would never re-enqueue the row (an
 unsleepable session). The reschedule (`rescheduleBusyCleanupSessionTx`)
 clears all three cleanup markers — `cleanup_job_id`, `cleanup_claimed_at`,
-`cleanup_enqueued_at` — and pushes `cleanup_after` forward by 30 minutes.
+`cleanup_enqueued_at` — and sets `cleanup_after` to its transaction's time plus
+the Session idle time.
 
 | Enforcement point | Owner (`runtime_session_cleanup.go`) | On busy |
 |-------------------|--------------------------------------|---------|
@@ -510,8 +512,8 @@ The tick schedule lives in `k8s/cronjob.yaml` (every minute,
 The drive mode also reads internal/blob's `TETRAL_BLOB_*` variables
 (`DriveBlobConfig`), production-ready, and its pods alone get blob egress
 (`k8s/networkpolicy-drives.yaml`). The page size is config; the phase limits are
-the internal constants above; the TTL delay is
-`runtimecontrol.IdleCleanupDelay`. Invalid positive-integer / URL /
+the internal constants above; the TTL delay is the Session idle time of Bridge
+and Job Runner, which this CronJob does not read. Invalid positive-integer / URL /
 duration settings are startup errors (`workload.NewConfigError`).
 Conformance: `TestConfigFromEnvValidatesMetricsExporter`.
 

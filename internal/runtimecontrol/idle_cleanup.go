@@ -9,7 +9,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/queue"
 )
 
-func EnsureIdleCleanupScheduledTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {
+func EnsureIdleCleanupScheduledTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, sessionIdle time.Duration, now time.Time) error {
 	var idleEventID sql.NullString
 	var bindingID string
 	var bindingGeneration int64
@@ -27,7 +27,7 @@ func EnsureIdleCleanupScheduledTx(ctx context.Context, tx *dbconnect.Tx, workspa
 		  WHERE thread.workspace_id=$1 AND thread.session_id=$2 AND thread.status IN ('running','rescheduling'))
 		AND NOT EXISTS (SELECT 1 FROM session_runtime_inbox inbox
 		  WHERE inbox.workspace_id=$1 AND inbox.session_id=$2
-		  AND inbox.status IN ('queued','delivering','accepted','parked') AND inbox.input_kind<>ALL($3)
+		  AND inbox.status IN ('queued','delivering','accepted') AND inbox.input_kind<>ALL($3)
 		  AND NOT (inbox.input_kind='agent_mail' AND inbox.status='accepted' AND inbox.committed_at IS NOT NULL))`,
 		workspaceID, sessionID, queue.NonStartingRuntimeInputKinds()).Scan(&idleEventID, &bindingID, &bindingGeneration)
 	if dbconnect.IsNoRows(err) {
@@ -44,8 +44,6 @@ func EnsureIdleCleanupScheduledTx(ctx context.Context, tx *dbconnect.Tx, workspa
 		idleEventID = sql.NullString{String: eventID, Valid: true}
 	}
 	_, err = tx.Exec(ctx, `UPDATE session_runtime_status SET status_event_id=$3,cleanup_after=$4,updated_at=$5,binding_id=$6,binding_generation=$7
-		WHERE workspace_id=$1 AND session_id=$2`, workspaceID, sessionID, idleEventID.String, now.Add(IdleCleanupDelay), now, bindingID, bindingGeneration)
+		WHERE workspace_id=$1 AND session_id=$2`, workspaceID, sessionID, idleEventID.String, now.Add(sessionIdle), now, bindingID, bindingGeneration)
 	return err
 }
-
-const IdleCleanupDelay = 30 * time.Minute

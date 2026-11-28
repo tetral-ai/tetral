@@ -564,7 +564,12 @@ AcceptTaskNotification, AcceptNonStartingInput, Interrupt, ResolveToolConfirmati
 ApplyRuntimeConfig and CleanupSession. Each initial attempt bound is 30000ms and can
 be configured with `TETRAL_RUNTIME_<METHOD_IN_SNAKE_CASE>_TIMEOUT_MS`; Helm sets
 `TETRAL_RUNTIME_ACCEPT_NON_STARTING_INPUT_TIMEOUT_MS` from
-`jobRunner.acceptNonStartingInputTimeoutMs`. Caller and lease deadlines remain
+`jobRunner.acceptNonStartingInputTimeoutMs`.
+`TETRAL_BRIDGE_JOB_RUNNER_SESSION_IDLE_CLEANUP_MS` (milliseconds, default
+1800000, the chart's `runtime.sessionIdleCleanupMs`, which Bridge reads too) is
+the Session idle time: each due time that Job Runner sets, after an input
+that starts no run, at a busy cleanup and at a dead-lettered cleanup, is its
+transaction's time plus it. Caller and lease deadlines remain
 shorter where applicable. The interrupt plan and native client consume
 that same typed policy rather than separate fixed limits.
 

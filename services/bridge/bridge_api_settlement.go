@@ -373,6 +373,7 @@ func (s *PostgreSQLBridgeAPIStore) WriteRequestEnd(ctx context.Context, request 
 					interruptRequest,
 					"interrupt_control",
 					interruptRequest.GetRuntimeInputId(),
+					s.SessionIdleCleanup,
 					now,
 				)
 				if err != nil {
@@ -590,7 +591,7 @@ func (s *PostgreSQLBridgeAPIStore) applyRequestEndRescheduleTx(
 		Attempt:           reschedule.Attempt,
 		EffectiveDeadline: attempt.RetryAt.UTC().Format(time.RFC3339Nano),
 	}
-	if err := appendRequestRescheduledStatusTx(ctx, tx, request, threadScope, now); err != nil {
+	if err := appendRequestRescheduledStatusTx(ctx, tx, request, threadScope, s.SessionIdleCleanup, now); err != nil {
 		return nil, err
 	}
 	return accepted, nil
@@ -605,6 +606,7 @@ func appendRequestRescheduledStatusTx(
 	tx *dbconnect.Tx,
 	request *bridgev1.WriteRequestEndRequest,
 	threadScope runtimecontrol.ThreadMutationScope,
+	sessionIdle time.Duration,
 	now time.Time,
 ) error {
 	eventType := "session.status_rescheduled"
@@ -624,9 +626,9 @@ func appendRequestRescheduledStatusTx(
 		return err
 	}
 	if threadScope.Role == "main" {
-		return markPublicSessionReschedulingTx(ctx, tx, request.GetScope(), now)
+		return markPublicSessionReschedulingTx(ctx, tx, request.GetScope(), sessionIdle, now)
 	}
-	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), now)
+	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), sessionIdle, now)
 }
 
 func requestEndState(request *bridgev1.WriteRequestEndRequest) string {
@@ -813,7 +815,7 @@ func (s *PostgreSQLBridgeAPIStore) FinishIdle(ctx context.Context, request *brid
 		}
 		var eventID string
 		if thread.HasTurnError() && stopReason != runtimecontrol.StopReasonRequiresAction {
-			closing, err := runtimecontrol.WriteTurnClosingTx(ctx, tx, request.GetScope(), key, now)
+			closing, err := runtimecontrol.WriteTurnClosingTx(ctx, tx, request.GetScope(), key, s.SessionIdleCleanup, now)
 			if err != nil {
 				return err
 			}
@@ -821,7 +823,7 @@ func (s *PostgreSQLBridgeAPIStore) FinishIdle(ctx context.Context, request *brid
 		} else {
 			eventID, err = runtimecontrol.WriteThreadIdleTx(ctx, tx, runtimecontrol.ThreadIdle{
 				Scope: request.GetScope(), Thread: thread, StopReason: stopReason, EventIDs: stopReasonEventIDs,
-				RuntimeWriteID: key, Now: now,
+				RuntimeWriteID: key, SessionIdle: s.SessionIdleCleanup, Now: now,
 			})
 			if err != nil {
 				return err
@@ -954,7 +956,7 @@ func (s *PostgreSQLBridgeAPIStore) CommitRuntimeTermination(ctx context.Context,
 			return status.Error(codes.FailedPrecondition, "runtime termination Thread role changed during arbitration")
 		}
 		result, custodyTransitions, err = runtimecontrol.SettleRuntimeTerminationTx(
-			ctx, tx, request.GetScope(), threadScope, request.GetRuntimeWriteId(), failure, failureJSON, now,
+			ctx, tx, request.GetScope(), threadScope, request.GetRuntimeWriteId(), failure, failureJSON, s.SessionIdleCleanup, now,
 		)
 		if err != nil {
 			return err

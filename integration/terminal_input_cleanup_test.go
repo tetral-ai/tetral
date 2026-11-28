@@ -121,7 +121,7 @@ func TestTerminalInputSettlementRestoresIdleCleanup(t *testing.T) {
 				if err := runtimecontrol.LockRuntimeMutationSessionTx(f.ctx, tx, "default", f.sessionID); err != nil {
 					return err
 				}
-				return runtimecontrol.EnsureIdleCleanupScheduledTx(f.ctx, tx, "default", f.sessionID, time.Now().Add(time.Minute))
+				return runtimecontrol.EnsureIdleCleanupScheduledTx(f.ctx, tx, "default", f.sessionID, time.Hour, time.Now().Add(time.Minute))
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -164,7 +164,7 @@ func setInputSessionIdle(t *testing.T, f *inputRedeliveryFixture) {
 			if _, err := tx.Exec(f.ctx, `UPDATE session_threads SET status=$3 WHERE workspace_id='default' AND session_id=$1 AND id=$2`, f.sessionID, f.mainID, state); err != nil {
 				return err
 			}
-			return runtimecontrol.RefreshSessionStatusTx(f.ctx, tx, "default", f.sessionID, time.Now().Add(-time.Hour))
+			return runtimecontrol.RefreshSessionStatusTx(f.ctx, tx, "default", f.sessionID, time.Hour, time.Now().Add(-time.Hour))
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -203,7 +203,7 @@ func TestIdleCleanupSchedulingPreservesExistingOwnership(t *testing.T) {
 				if err := runtimecontrol.LockRuntimeMutationSessionTx(f.ctx, tx, "default", f.sessionID); err != nil {
 					return err
 				}
-				return runtimecontrol.EnsureIdleCleanupScheduledTx(f.ctx, tx, "default", f.sessionID, time.Now())
+				return runtimecontrol.EnsureIdleCleanupScheduledTx(f.ctx, tx, "default", f.sessionID, time.Hour, time.Now())
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -329,7 +329,7 @@ func TestFirstIdleCleanupWaitsForOpenInput(t *testing.T) {
 		if err := runtimecontrol.LockRuntimeMutationSessionTx(f.ctx, tx, "default", f.sessionID); err != nil {
 			return err
 		}
-		return runtimecontrol.EnsureIdleCleanupScheduledTx(f.ctx, tx, "default", f.sessionID, time.Now())
+		return runtimecontrol.EnsureIdleCleanupScheduledTx(f.ctx, tx, "default", f.sessionID, time.Hour, time.Now())
 	}); err != nil {
 		t.Fatal(err)
 	}

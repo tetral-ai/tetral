@@ -11,7 +11,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 )
 
-func RefreshSessionStatusTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {
+func RefreshSessionStatusTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, sessionIdle time.Duration, now time.Time) error {
 	var stored, sessionStatus string
 	if err := tx.QueryRow(ctx, `SELECT srs.status,s.status FROM session_runtime_status srs
 		JOIN sessions s ON s.workspace_id=srs.workspace_id AND s.id=srs.session_id
@@ -37,6 +37,9 @@ func RefreshSessionStatusTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, 
 			WHERE workspace_id=$1 AND session_id=$2`, workspaceID, sessionID, eventID, now)
 		return err
 	case stored == "running" && !active:
+		if sessionIdle <= 0 {
+			return errSessionIdleTimeMissing
+		}
 		eventID, err := insertSessionIdleEventTx(ctx, tx, workspaceID, sessionID, now)
 		if err != nil {
 			return err
@@ -44,7 +47,7 @@ func RefreshSessionStatusTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, 
 		_, err = tx.Exec(ctx, `UPDATE session_runtime_status SET status='idle',status_event_id=$3,idle_since=$4,
 			active_seconds_total=active_seconds_total+CASE WHEN running_since IS NULL THEN 0 ELSE GREATEST(0,EXTRACT(EPOCH FROM ($4-running_since))) END,
 			running_since=NULL,cleanup_after=$5,cleanup_enqueued_at=NULL,cleanup_claimed_at=NULL,cleanup_job_id=NULL,updated_at=$4
-			WHERE workspace_id=$1 AND session_id=$2`, workspaceID, sessionID, eventID, now, now.Add(IdleCleanupDelay))
+			WHERE workspace_id=$1 AND session_id=$2`, workspaceID, sessionID, eventID, now, now.Add(sessionIdle))
 		return err
 	}
 	return nil

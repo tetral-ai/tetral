@@ -256,6 +256,7 @@
         "TETRAL_BRIDGE_JOB_RUNNER_LEASE_DURATION_MS",
         "TETRAL_BRIDGE_JOB_RUNNER_LEASE_OWNER",
         "TETRAL_BRIDGE_JOB_RUNNER_MAX_JOBS",
+        "TETRAL_BRIDGE_JOB_RUNNER_SESSION_IDLE_CLEANUP_MS",
         "TETRAL_BRIDGE_RUNTIME_POD_TOKEN_PATH",
         "TETRAL_CANCEL_JOIN_TIMEOUT_MS",
         "TETRAL_COMPACTION_RESCHEDULE_BUDGET",
@@ -290,12 +291,13 @@
         "load_response_bytes": 262144,
         "memory_cutoff": 0.8,
         "provider_reschedule_budget": 3,
-        "compaction_reschedule_budget": 2
+        "compaction_reschedule_budget": 2,
+        "session_idle_cleanup_ms": 1800000
       },
       "units": "milliseconds, jobs, attempt counts",
       "unset_zero": "Exact empty defaults; absent heartbeat derives lease/3; zero invalid, except that a whitespace-empty reschedule budget defaults and a zero budget is valid.",
       "constraints": "Lease 5000..300000 ms; heartbeat < lease; Queue direct Job Runner lease transport caps batch; pool>=2; drain+join<=35000; direct port matches transport profile. Runtime command method timeout names are derived from the nine fixed Runtime methods; placement uses bounded probes, rounds, response bytes and memory threshold, distinct from lease policy.",
-      "projection": "jobRunner operational values and lifecycle.runnerDrainMs/cancelJoinMs; fixed dependency addresses/identity refs remain domain/deployment policy. Runtime command and placement controls intentionally use owning defaults, except the AcceptNonStartingInput attempt bound from jobRunner.acceptNonStartingInputTimeoutMs; process env overrides stay with their owner. The two reschedule budgets come from the bridge-config entries that Bridge reads, so the pod-loss repair counts against the number that Bridge's request end uses; no Helm value.",
+      "projection": "jobRunner operational values and lifecycle.runnerDrainMs/cancelJoinMs; fixed dependency addresses/identity refs remain domain/deployment policy. Runtime command and placement controls intentionally use owning defaults, except the AcceptNonStartingInput attempt bound from jobRunner.acceptNonStartingInputTimeoutMs; process env overrides stay with their owner. runtime.sessionIdleCleanupMs gives the Session idle time to Job Runner and to Bridge alike. The two reschedule budgets come from the bridge-config entries that Bridge reads, so the pod-loss repair counts against the number that Bridge's request end uses; no Helm value.",
       "proofs": [
         "services/job-runner/config_test.go",
         "deploy/helm/configuration_projection_test.go",
@@ -327,6 +329,7 @@
         "TETRAL_BRIDGE_API_HTTP_ADDR",
         "TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS",
         "TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS",
+        "TETRAL_BRIDGE_SESSION_IDLE_CLEANUP_MS",
         "TETRAL_CANCEL_JOIN_TIMEOUT_MS",
         "TETRAL_COMPACTION_RESCHEDULE_BUDGET",
         "TETRAL_DATABASE_TLS_CA_PATH",
@@ -345,12 +348,13 @@
         "cancel_join_ms": 5000,
         "admission_ms": 3000,
         "release_ms": 5000,
-        "attachment_lifetime_seconds": 3600
+        "attachment_lifetime_seconds": 3600,
+        "session_idle_cleanup_ms": 1800000
       },
       "units": "attempt counts, milliseconds; attachment lifetime in seconds",
       "unset_zero": "Whitespace empty reschedule defaults; zero budget valid.",
       "constraints": "Budgets 0..10; pool>=2 reserves notification connection; lifecycle application allocation. Attachment lifetime is a positive integer number of seconds representable by the owner duration parser.",
-      "projection": "lifecycle.bridgeDrainMs; retry counts intentionally retain service defaults; HMAC/token refs only. imageStore.lifetimeSeconds projects the attachment lifetime; blob.deleteTimeoutMs separately bounds object DELETE calls.",
+      "projection": "lifecycle.bridgeDrainMs; retry counts intentionally retain service defaults; HMAC/token refs only. imageStore.lifetimeSeconds projects the attachment lifetime; runtime.sessionIdleCleanupMs projects the Session idle time, which Job Runner reads from the same value; blob.deleteTimeoutMs separately bounds object DELETE calls.",
       "proofs": [
         "services/bridge/config_test.go",
         "deploy/helm/transport_test.go"

@@ -397,7 +397,7 @@ func publicRuntimeTerminationError(failure RuntimeTerminationFailure) SessionErr
 	return SessionError{Type: errorType, Message: message, RetryStatus: RetryStatusTerminal}
 }
 
-func appendRuntimeTerminatedStatusTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, threadScope ThreadMutationScope, runtimeWriteID string, now time.Time) (runtimeTerminationEventFact, error) {
+func appendRuntimeTerminatedStatusTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, threadScope ThreadMutationScope, runtimeWriteID string, sessionIdle time.Duration, now time.Time) (runtimeTerminationEventFact, error) {
 	eventType := "session.thread_status_terminated"
 	payloadJSON, err := ThreadStatusPayloadJSON(eventType, scope, threadScope, "")
 	if err != nil {
@@ -450,7 +450,7 @@ func appendRuntimeTerminatedStatusTx(ctx context.Context, tx *dbconnect.Tx, scop
 		return runtimeTerminationEventFact{}, err
 	}
 	if threadScope.Role != "main" {
-		return statusStamp, RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
+		return statusStamp, RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), sessionIdle, now)
 	}
 	runtimeStatusResult, err := tx.Exec(ctx,
 		`UPDATE session_runtime_status

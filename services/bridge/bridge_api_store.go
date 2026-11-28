@@ -78,6 +78,7 @@ type PostgreSQLBridgeAPIStore struct {
 	RuntimeBindingTokenTTL     time.Duration
 	ProviderRescheduleBudget   int64
 	CompactionRescheduleBudget int64
+	SessionIdleCleanup         time.Duration
 
 	executionResultHubOnce sync.Once
 	executionResultHub     *executionResultWakeHub
@@ -106,6 +107,7 @@ func NewPostgreSQLBridgeAPIStore(client *dbconnect.Client) *PostgreSQLBridgeAPIS
 		RuntimeBindingTokenTTL:     defaultRuntimeBindingTokenTTL,
 		ProviderRescheduleBudget:   runtimecontrol.DefaultProviderRescheduleBudget,
 		CompactionRescheduleBudget: runtimecontrol.DefaultCompactionRescheduleBudget,
+		SessionIdleCleanup:         runtimecontrol.DefaultSessionIdleCleanup,
 	}
 }
 
@@ -125,6 +127,7 @@ func NewServingStore(dependencies ServingStoreDependencies) *PostgreSQLBridgeAPI
 	store.LifecyclePolicy = dependencies.Config.LifecyclePolicy
 	store.ProviderRescheduleBudget = dependencies.Config.ProviderRescheduleBudget
 	store.CompactionRescheduleBudget = dependencies.Config.CompactionRescheduleBudget
+	store.SessionIdleCleanup = dependencies.Config.SessionIdleCleanup
 	store.AttachmentBlobStore = dependencies.Blobs
 	store.AttachmentLifetime = dependencies.Config.AttachmentLifetime
 	return store

@@ -51,6 +51,7 @@ type ThreadIdle struct {
 	StopReason     string
 	EventIDs       []string
 	RuntimeWriteID string
+	SessionIdle    time.Duration
 	Now            time.Time
 }
 
@@ -95,7 +96,7 @@ func WriteThreadIdleTx(ctx context.Context, tx *dbconnect.Tx, idle ThreadIdle) (
 			return "", err
 		}
 	}
-	if err := RefreshSessionStatusTx(ctx, tx, idle.Scope.GetWorkspaceId(), idle.Scope.GetSessionId(), idle.Now); err != nil {
+	if err := RefreshSessionStatusTx(ctx, tx, idle.Scope.GetWorkspaceId(), idle.Scope.GetSessionId(), idle.SessionIdle, idle.Now); err != nil {
 		return "", err
 	}
 	return eventID, nil
@@ -106,7 +107,7 @@ type TurnClosing struct {
 	IdleEventID  string
 }
 
-func WriteTurnClosingTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeWriteID string, now time.Time) (TurnClosing, error) {
+func WriteTurnClosingTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeWriteID string, sessionIdle time.Duration, now time.Time) (TurnClosing, error) {
 	thread, err := LockThreadRowTx(ctx, tx, scope)
 	if err != nil {
 		return TurnClosing{}, err
@@ -127,7 +128,7 @@ func WriteTurnClosingTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 		return TurnClosing{}, err
 	}
 	idleEventID, err := WriteThreadIdleTx(ctx, tx, ThreadIdle{
-		Scope: scope, Thread: thread, StopReason: thread.TurnErrorStopReason, RuntimeWriteID: runtimeWriteID, Now: now,
+		Scope: scope, Thread: thread, StopReason: thread.TurnErrorStopReason, RuntimeWriteID: runtimeWriteID, SessionIdle: sessionIdle, Now: now,
 	})
 	if err != nil {
 		return TurnClosing{}, err

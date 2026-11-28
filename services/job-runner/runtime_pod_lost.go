@@ -28,7 +28,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) retryBudgets() runtimeRetryBudgets {
 
 const runtimePodLostErrorMessage = "The session runtime was lost before the request turn settled."
 
-func repairLostRuntimeBindingDetailedTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, binding runtimecontrol.Binding, budgets runtimeRetryBudgets, now time.Time) (int, int, error) {
+func repairLostRuntimeBindingDetailedTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, binding runtimecontrol.Binding, budgets runtimeRetryBudgets, sessionIdle time.Duration, now time.Time) (int, int, error) {
 	handedOff, err := runtimecontrol.HandBackRuntimeInputsTx(ctx, tx, workspaceID, sessionID, binding, now)
 	if err != nil {
 		return 0, 0, err
@@ -40,7 +40,7 @@ func repairLostRuntimeBindingDetailedTx(ctx context.Context, tx *dbconnect.Tx, w
 	repaired := handedOff
 	for _, threadID := range threadIDs {
 		scope := runtimePodLostRepairScope(workspaceID, sessionID, threadID, binding)
-		recover, err := repairLostThreadTx(ctx, tx, scope, budgets, now)
+		recover, err := repairLostThreadTx(ctx, tx, scope, budgets, sessionIdle, now)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -93,7 +93,7 @@ func runtimePodLostSessionThreadsTx(ctx context.Context, tx *dbconnect.Tx, works
 	return threadIDs, rows.Err()
 }
 
-func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, budgets runtimeRetryBudgets, now time.Time) (bool, error) {
+func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, budgets runtimeRetryBudgets, sessionIdle time.Duration, now time.Time) (bool, error) {
 	thread, err := runtimecontrol.LockThreadRowTx(ctx, tx, scope)
 	if err != nil {
 		return false, err
@@ -108,22 +108,22 @@ func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 	}
 	switch state {
 	case runtimecontrol.ThreadRunRequestOpen:
-		return true, repairLostOpenRequestTx(ctx, tx, scope, thread, facts, budgets, now)
+		return true, repairLostOpenRequestTx(ctx, tx, scope, thread, facts, budgets, sessionIdle, now)
 	case runtimecontrol.ThreadRunErrorOwed:
 		if !facts.RunCallWithoutResult {
-			if _, err := runtimecontrol.WriteTurnClosingTx(ctx, tx, scope, "", now); err != nil {
+			if _, err := runtimecontrol.WriteTurnClosingTx(ctx, tx, scope, "", sessionIdle, now); err != nil {
 				return false, err
 			}
 		}
 		return true, nil
 	case runtimecontrol.ThreadClosingDue:
-		if _, err := runtimecontrol.WriteTurnClosingTx(ctx, tx, scope, "", now); err != nil {
+		if _, err := runtimecontrol.WriteTurnClosingTx(ctx, tx, scope, "", sessionIdle, now); err != nil {
 			return false, err
 		}
 		return true, nil
 	case runtimecontrol.ThreadRunInterrupted:
 		if _, err := runtimecontrol.WriteThreadIdleTx(ctx, tx, runtimecontrol.ThreadIdle{
-			Scope: scope, Thread: thread, StopReason: runtimecontrol.StopReasonEndTurn, Now: now,
+			Scope: scope, Thread: thread, StopReason: runtimecontrol.StopReasonEndTurn, SessionIdle: sessionIdle, Now: now,
 		}); err != nil {
 			return false, err
 		}
@@ -144,6 +144,7 @@ func repairLostOpenRequestTx(
 	thread runtimecontrol.ThreadRow,
 	facts runtimecontrol.ThreadFacts,
 	budgets runtimeRetryBudgets,
+	sessionIdle time.Duration,
 	now time.Time,
 ) error {
 	requests, err := runtimecontrol.ThreadModelRequestsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), []string{scope.GetSessionThreadId()}, runtimecontrol.ModelRequestOpen, true)
@@ -169,7 +170,7 @@ func repairLostOpenRequestTx(
 		return err
 	}
 	if attempt.Admitted {
-		return writeRuntimePodLostRescheduledTx(ctx, tx, scope, thread, now)
+		return writeRuntimePodLostRescheduledTx(ctx, tx, scope, thread, sessionIdle, now)
 	}
 	if err := runtimecontrol.StoreTurnErrorTx(ctx, tx, scope, runtimecontrol.SessionError{
 		Type: "unknown_error", Message: runtimePodLostErrorMessage, RetryStatus: runtimecontrol.RetryStatusExhausted,
@@ -179,11 +180,11 @@ func repairLostOpenRequestTx(
 	if facts.RunCallWithoutResult {
 		return nil
 	}
-	_, err = runtimecontrol.WriteTurnClosingTx(ctx, tx, scope, "", now)
+	_, err = runtimecontrol.WriteTurnClosingTx(ctx, tx, scope, "", sessionIdle, now)
 	return err
 }
 
-func writeRuntimePodLostRescheduledTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, thread runtimecontrol.ThreadRow, now time.Time) error {
+func writeRuntimePodLostRescheduledTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, thread runtimecontrol.ThreadRow, sessionIdle time.Duration, now time.Time) error {
 	eventType := "session.status_rescheduled"
 	payloadJSON := `{"type":"session.status_rescheduled"}`
 	if thread.Role != "main" {
@@ -208,7 +209,7 @@ func writeRuntimePodLostRescheduledTx(ctx context.Context, tx *dbconnect.Tx, sco
 			return err
 		}
 	}
-	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
+	return runtimecontrol.RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), sessionIdle, now)
 }
 
 func repairLostReviewerThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, thread runtimecontrol.ThreadRow, state string, now time.Time) error {
@@ -354,7 +355,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) mutateLostRuntimeBinding(
 		} else {
 			return runtimecontrol.PreparationError{Kind: "runtime_visibility_unavailable", Message: "process-aware Runtime loss classification is unavailable", Retryable: true}
 		}
-		_, count, err := repairLostRuntimeBindingDetailedTx(ctx, tx, workspaceID, sessionID, binding, s.retryBudgets(), now)
+		_, count, err := repairLostRuntimeBindingDetailedTx(ctx, tx, workspaceID, sessionID, binding, s.retryBudgets(), s.SessionIdleCleanup, now)
 		if err != nil {
 			return err
 		}

@@ -108,6 +108,9 @@ queue:
   retryCapMs: 60000
   retryMaxAttempts: 10
 
+runtime:
+  sessionIdleCleanupMs: 1800000
+
 jobRunner:
   leaseDurationMs: 30000
   heartbeatIntervalMs: 10000

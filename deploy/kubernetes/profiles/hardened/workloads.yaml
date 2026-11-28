@@ -2551,6 +2551,8 @@ spec:
                 configMapKeyRef:
                   name: bridge-config
                   key: TETRAL_COMPACTION_RESCHEDULE_BUDGET
+            - name: TETRAL_BRIDGE_SESSION_IDLE_CLEANUP_MS
+              value: "1800000"
             - name: TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS
               valueFrom:
                 configMapKeyRef:
@@ -3311,6 +3313,8 @@ spec:
               value: "8"
             - name: TETRAL_RUNTIME_ACCEPT_NON_STARTING_INPUT_TIMEOUT_MS
               value: "30000"
+            - name: TETRAL_BRIDGE_JOB_RUNNER_SESSION_IDLE_CLEANUP_MS
+              value: "1800000"
             - name: TETRAL_KUBERNETES_NAMESPACE
               value: tetral-agent-runtime
             - name: TETRAL_AGENT_RUNTIME_LABEL_SELECTOR

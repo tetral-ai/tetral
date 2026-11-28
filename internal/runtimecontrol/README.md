@@ -321,8 +321,12 @@ the current idle event and binding as the fence. When no status event was ever
 published, it writes the first idle only after every cleanup guard holds, and
 keeps the original `idle_since`. Delivered agent mail may stay `accepted` once
 its `committed_at` records that a run consumed it; it does not hold the timer.
-`IdleCleanupDelay` is the one delay that the closeout and delivery schedules
-share.
+A `parked` row holds no timer: nothing delivers it while its thread stays
+closed. The due time is the transaction's time plus the Session idle time,
+which every writer of `cleanup_after` takes from its caller
+(`SessionIdleCleanupFromEnv` in `session_idle.go` parses it for Bridge and Job
+Runner). `RefreshSessionStatusTx` refuses a running-to-idle change without one:
+the API's archive, which never makes a running Session idle, passes none.
 
 ## Reschedule budgets (`reschedule_budget.go`)
 
