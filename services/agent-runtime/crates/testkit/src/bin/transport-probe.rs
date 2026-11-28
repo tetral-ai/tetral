@@ -1,0 +1,465 @@
+use std::collections::HashMap;
+use std::io::Write as _;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use prost::Message;
+use serde_json::{Value, json};
+use tetral_observability::{
+    Declarations, Metrics, RecordSink, Telemetry, TelemetryOptions, UndeclaredPolicy,
+    start_server_span,
+};
+use tetral_runtime_core::answers::TokenReviewAnswer;
+use tetral_runtime_core::bridge_methods::{
+    BridgeMethod, ListChildThreads, LoadContext, ReadInputContent, RegisterRuntimeProcess,
+    WriteEvent,
+};
+use tetral_runtime_core::failures::{GatewayClientError, RuntimeFailure};
+use tetral_runtime_core::ports::{BridgeCalls, GatewayClient, ProviderEvents, SessionEventWriter};
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
+use tetral_runtime_kernel::{Instant, Scope, Spawner, now, race, sleep};
+use tetral_runtime_pod::SERVICE;
+use tetral_runtime_pod::config::{ServiceAccount, bridge_method_policies, settings};
+use tetral_runtime_pod::grpc_server::{pod_grpc, pod_handlers, serve_pod_grpc};
+use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
+use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
+use tetral_runtime_ports::session_event_writer::BridgeSessionEventWriter;
+use tetral_runtime_ports::transport::internal_channel;
+use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
+use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
+use tetral_runtime_testkit::fake_tokens::FixedTokens;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+use tonic::{Request, Response, Status};
+
+const RUNTIME_TABLE: &str = include_str!("../../../../observability.json");
+
+type Output = mpsc::UnboundedSender<Value>;
+
+struct Probe {
+    root: Scope,
+    scopes: HashMap<String, Scope>,
+    bridge: Option<GrpcBridgeCalls<FixedTokens>>,
+    gateway: Option<GrpcGatewayClient<FixedTokens>>,
+    metrics: Metrics,
+    output: Output,
+}
+
+fn text(step: &Value, key: &str) -> String {
+    step[key].as_str().unwrap_or_default().to_owned()
+}
+
+fn padding(target: usize) -> String {
+    let length = (1..=5)
+        .filter_map(|prefix| target.checked_sub(1 + prefix))
+        .find(|length| prost::encoding::encoded_len_varint(*length as u64) + 1 + length == target);
+    match length {
+        Some(length) => "p".repeat(length),
+        None => panic!("no one-field message encodes to {target} bytes"),
+    }
+}
+
+fn failure(started: Instant, failure: &RuntimeFailure) -> Value {
+    json!({
+        "outcome": "failure",
+        "code": failure.code(),
+        "grpc_code": failure.grpc_code().map(|code| code.metric_name()),
+        "elapsed_ms": ms(started, now()),
+    })
+}
+
+fn ms(from: Instant, to: Instant) -> u128 {
+    to.saturating_duration_since(from).as_millis()
+}
+
+fn reply(output: &Output, id: &str, mut body: Value) {
+    if let Some(object) = body.as_object_mut() {
+        object.insert("id".to_owned(), json!(id));
+    }
+    let _ = output.send(body);
+}
+
+async fn call<M: BridgeMethod>(
+    calls: GrpcBridgeCalls<FixedTokens>,
+    request: M::Request,
+    view: fn(&M::Response) -> Value,
+) -> Value {
+    let span = start_server_span("transport-probe", None);
+    let _entered = span.span().enter();
+    let deadline = calls.deadline::<M>(&request, None);
+    let started = now();
+    let request_bytes = request.encoded_len();
+    let pending = calls.call::<M>(request, None);
+    drop(_entered);
+    let answer = pending.await;
+    let mut body = match answer {
+        Ok(response) => json!({
+            "outcome": "answer",
+            "answer": view(&response),
+            "elapsed_ms": ms(started, now()),
+        }),
+        Err(error) => failure(started, &error),
+    };
+    body["request_bytes"] = json!(request_bytes);
+    body["traceparent"] = json!(span.traceparent().map(|parent| parent.trace_id()));
+    body["deadline_ms"] = json!(deadline.map(|deadline| ms(started, deadline)));
+    body
+}
+
+fn size_view<R: Message>(response: &R) -> Value {
+    json!({"bytes": response.encoded_len()})
+}
+
+fn content_view(response: &bridge::ReadInputContentResponse) -> Value {
+    match &response.outcome {
+        Some(bridge::read_input_content_response::Outcome::Page(page)) => json!({
+            "contents": page
+                .contents
+                .iter()
+                .map(|content| json!({
+                    "runtime_input_id": content.runtime_input_id,
+                    "content_bytes": content.content_json.len(),
+                    "offset": content.content_offset,
+                }))
+                .collect::<Vec<_>>(),
+            "bytes": response.encoded_len(),
+        }),
+        _ => json!({"bytes": response.encoded_len()}),
+    }
+}
+
+fn agent_message(id: &str, text_bytes: usize) -> bridge::WriteEventRequest {
+    let text = "t".repeat(text_bytes.saturating_sub(2));
+    bridge::WriteEventRequest {
+        scope: Some(bridge::RuntimeScope {
+            workspace_id: "workspace-probe".to_owned(),
+            session_id: "session-probe".to_owned(),
+            session_thread_id: "thread-probe".to_owned(),
+            binding: None,
+        }),
+        runtime_write_id: format!("write-{id}"),
+        model_request_id: format!("model-request-{id}"),
+        event_type: "agent.message".to_owned(),
+        payload_json: json!({"content": [{"type": "text", "text": text}]}).to_string(),
+        request_kind: "turn".to_owned(),
+        ..bridge::WriteEventRequest::default()
+    }
+}
+
+struct Answering;
+
+macro_rules! answering {
+    ($( $method:ident : $request:ident => $response:ident ),* $(,)?) => {
+        #[tonic::async_trait]
+        impl AgentRuntimePodService for Answering {
+            $(
+                async fn $method(&self, request: Request<pod::$request>) -> Result<Response<pod::$response>, Status> {
+                    drop(request);
+                    Ok(Response::new(pod::$response::default()))
+                }
+            )*
+        }
+    };
+}
+
+answering!(
+    recover_thread: RecoverThreadRequest => RecoverThreadResponse,
+    accept_input: AcceptInputRequest => AcceptInputResponse,
+    accept_agent_mail: AcceptAgentMailRequest => AcceptAgentMailResponse,
+    accept_task_notification: AcceptTaskNotificationRequest => AcceptTaskNotificationResponse,
+    accept_non_starting_input: AcceptNonStartingInputRequest => AcceptNonStartingInputResponse,
+    interrupt: InterruptRequest => InterruptResponse,
+    resolve_tool_confirmation: ResolveToolConfirmationRequest => ResolveToolConfirmationResponse,
+    apply_runtime_config: ApplyRuntimeConfigRequest => ApplyRuntimeConfigResponse,
+    cleanup_session: CleanupSessionRequest => CleanupSessionResponse,
+);
+
+impl Probe {
+    fn spawner(&mut self, step: &Value) -> Spawner {
+        let name = text(step, "scope");
+        let root = &self.root;
+        self.scopes
+            .entry(name)
+            .or_insert_with(|| root.child())
+            .spawner()
+    }
+
+    async fn step(&mut self, step: Value) -> bool {
+        let id = text(&step, "id");
+        match step["step"].as_str().unwrap_or_default() {
+            "settings" => {
+                let rows: Vec<Value> = settings()
+                    .into_iter()
+                    .map(|setting| json!({"name": setting.name, "default": setting.default}))
+                    .collect();
+                reply(&self.output, &id, json!({"settings": rows}));
+            }
+            "bridge" => {
+                let mut policies = bridge_method_policies();
+                if let Some(overrides) = step["overrides"].as_object() {
+                    for (method, timeout) in overrides {
+                        let timeout = Duration::from_millis(timeout.as_u64().unwrap_or_default());
+                        policies = match policies.with_override(method, timeout) {
+                            Ok(policies) => policies,
+                            Err(error) => panic!("the probe's override is refused: {error}"),
+                        };
+                    }
+                }
+                let channel = match internal_channel(&text(&step, "address")) {
+                    Ok(channel) => channel,
+                    Err(error) => panic!("the probe's Bridge address is refused: {error}"),
+                };
+                self.bridge = Some(GrpcBridgeCalls::new(
+                    channel,
+                    policies,
+                    FixedTokens::outbound_only(),
+                ));
+                reply(&self.output, &id, json!({}));
+            }
+            "call" => self.call(&id, &step),
+            "write_event" => {
+                let calls = self.bridge();
+                let spawner = self.spawner(&step);
+                let output = self.output.clone();
+                let request =
+                    agent_message(&id, step["text_bytes"].as_u64().unwrap_or(16) as usize);
+                let writer_spawner = spawner.clone();
+                drop(spawner.spawn(async move {
+                    let deadline = calls.deadline::<WriteEvent>(&request, None);
+                    let request_bytes = request.encoded_len();
+                    let writer = BridgeSessionEventWriter::new(calls);
+                    let started = now();
+                    let body = match writer.append(&writer_spawner, request).await {
+                        Ok(_) => json!({"outcome": "answer"}),
+                        Err(error) => json!({"outcome": "failure", "code": error.code.name()}),
+                    };
+                    let mut body = body;
+                    body["elapsed_ms"] = json!(ms(started, now()));
+                    body["deadline_ms"] = json!(deadline.map(|deadline| ms(started, deadline)));
+                    body["request_bytes"] = json!(request_bytes);
+                    reply(&output, &id, body);
+                }));
+            }
+            "close" => {
+                let started = now();
+                if let Some(scope) = self.scopes.remove(&text(&step, "scope")) {
+                    scope.close().await;
+                }
+                reply(
+                    &self.output,
+                    &id,
+                    json!({"closed_after_ms": ms(started, now())}),
+                );
+            }
+            "sleep" => {
+                sleep(Duration::from_millis(
+                    step["ms"].as_u64().unwrap_or_default(),
+                ))
+                .await;
+                reply(&self.output, &id, json!({}));
+            }
+            "gateway" => {
+                let channel = match internal_channel(&text(&step, "address")) {
+                    Ok(channel) => channel,
+                    Err(error) => panic!("the probe's Gateway address is refused: {error}"),
+                };
+                self.gateway = Some(GrpcGatewayClient::new(
+                    channel,
+                    FixedTokens::outbound_only(),
+                ));
+                reply(&self.output, &id, json!({}));
+            }
+            "stream" => self.stream(&id, &step),
+            "serve_pod" => {
+                let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await {
+                    Ok(listener) => listener,
+                    Err(error) => panic!("the probe binds no local port: {error}"),
+                };
+                let address: Option<SocketAddr> = listener.local_addr().ok();
+                let tokens = FixedTokens::answering(Ok(TokenReviewAnswer::Authenticated {
+                    username: "system:serviceaccount:tetral-system:job-runner".to_owned(),
+                    audiences: vec!["tetral-internal-grpc".to_owned()],
+                }));
+                let job_runner = ServiceAccount {
+                    namespace: "tetral-system".to_owned(),
+                    name: "job-runner".to_owned(),
+                };
+                let service = pod_grpc(
+                    pod_handlers(Answering),
+                    tokens,
+                    job_runner,
+                    self.root.spawner(),
+                    SERVICE,
+                    &self.metrics,
+                );
+                let signal = self.root.signal();
+                drop(
+                    self.root
+                        .spawn(serve_pod_grpc(listener, service, async move {
+                            let _ = race(&signal, std::future::pending::<()>()).await;
+                        })),
+                );
+                reply(
+                    &self.output,
+                    &id,
+                    json!({"address": address.map(|address| address.to_string())}),
+                );
+            }
+            "exit" => return false,
+            other => panic!("the probe has no step {other}"),
+        }
+        true
+    }
+
+    fn bridge(&self) -> GrpcBridgeCalls<FixedTokens> {
+        match &self.bridge {
+            Some(calls) => calls.clone(),
+            None => panic!("a Bridge step follows the step bridge"),
+        }
+    }
+
+    fn call(&mut self, id: &str, step: &Value) {
+        let calls = self.bridge();
+        let spawner = self.spawner(step);
+        let output = self.output.clone();
+        let id = id.to_owned();
+        let pad = step["pad"].as_u64().map(|pad| pad as usize);
+        let method = text(step, "method");
+        drop(spawner.spawn(async move {
+            let body = match method.as_str() {
+                "LoadContext" => {
+                    call::<LoadContext>(calls, bridge::LoadContextRequest::default(), size_view)
+                        .await
+                }
+                "RegisterRuntimeProcess" => {
+                    let request = bridge::RegisterRuntimeProcessRequest {
+                        runtime_process_id: pad.map(padding).unwrap_or_default(),
+                    };
+                    call::<RegisterRuntimeProcess>(calls, request, size_view).await
+                }
+                "ListChildThreads" => {
+                    let request = bridge::ListChildThreadsRequest {
+                        scope: None,
+                        parent_thread_id: pad.map(padding).unwrap_or_default(),
+                    };
+                    call::<ListChildThreads>(calls, request, size_view).await
+                }
+                "ReadInputContent" => {
+                    let request = bridge::ReadInputContentRequest {
+                        scope: None,
+                        continuation: pad.map(padding).unwrap_or_default(),
+                    };
+                    call::<ReadInputContent>(calls, request, content_view).await
+                }
+                other => panic!("the probe calls no method {other}"),
+            };
+            reply(&output, &id, body);
+        }));
+    }
+
+    fn stream(&mut self, id: &str, step: &Value) {
+        let client = match &self.gateway {
+            Some(client) => client.clone(),
+            None => panic!("a stream step follows the step gateway"),
+        };
+        let spawner = self.spawner(step);
+        let output = self.output.clone();
+        let id = id.to_owned();
+        let take = step["take"].as_u64().map(|take| take as usize);
+        let request = gateway::ProviderRequest {
+            request_id: format!("request-{id}"),
+            model_request_id: format!("model-request-{id}"),
+            ..gateway::ProviderRequest::default()
+        };
+        let signal = spawner.signal();
+        drop(spawner.spawn(async move {
+            let started = now();
+            let mut sizes = Vec::new();
+            let end = match client.stream_provider_request(request).await {
+                Err(GatewayClientError::Transport(code)) => json!(code.metric_name()),
+                Ok(mut events) => loop {
+                    if take.is_some_and(|take| sizes.len() >= take) {
+                        break json!("stopped");
+                    }
+                    match race(&signal, events.next()).await {
+                        Err(_) => break json!("stopped"),
+                        Ok(Some(Ok(event))) => sizes.push(event.encoded_len()),
+                        Ok(None) => break json!("clean"),
+                        Ok(Some(Err(GatewayClientError::Transport(code)))) => {
+                            break json!(code.metric_name());
+                        }
+                    }
+                },
+            };
+            reply(
+                &output,
+                &id,
+                json!({"events": sizes, "end": end, "elapsed_ms": ms(started, now())}),
+            );
+        }));
+    }
+}
+
+fn main() -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(_) => return ExitCode::FAILURE,
+    };
+    let mut options = TelemetryOptions::new(SERVICE);
+    options.table = Declarations::parse(RUNTIME_TABLE).ok();
+    options.undeclared = UndeclaredPolicy::Record;
+    options.sink = RecordSink::stderr();
+    let Ok(telemetry) = Telemetry::new(options) else {
+        return ExitCode::FAILURE;
+    };
+    if telemetry.install_global().is_err() {
+        return ExitCode::FAILURE;
+    }
+    runtime.block_on(async {
+        let (output, mut lines) = mpsc::unbounded_channel::<Value>();
+        let writer = tokio::spawn(async move {
+            while let Some(line) = lines.recv().await {
+                let mut stdout = std::io::stdout().lock();
+                let _ = writeln!(stdout, "{line}");
+                let _ = stdout.flush();
+            }
+        });
+        let mut probe = Probe {
+            root: Scope::root(),
+            scopes: HashMap::new(),
+            bridge: None,
+            gateway: None,
+            metrics: telemetry.metrics(),
+            output,
+        };
+        let mut input = BufReader::new(tokio::io::stdin()).lines();
+        while let Ok(Some(line)) = input.next_line().await {
+            let Ok(step) = serde_json::from_str::<Value>(&line) else {
+                panic!("the probe's step is one JSON object");
+            };
+            if !probe.step(step).await {
+                break;
+            }
+        }
+        let Probe {
+            root,
+            scopes,
+            output,
+            ..
+        } = probe;
+        for (_, scope) in scopes {
+            scope.close().await;
+        }
+        root.close().await;
+        drop(output);
+        let _ = writer.await;
+    });
+    telemetry.shutdown(Duration::from_secs(1));
+    ExitCode::SUCCESS
+}

@@ -35,4 +35,5 @@ bridge_methods! {
     CommitRuntimeTermination: CommitRuntimeTerminationRequest => CommitRuntimeTerminationResponse;
     RegisterRuntimeProcess: RegisterRuntimeProcessRequest => RegisterRuntimeProcessResponse;
     ReportRuntimeProcess: ReportRuntimeProcessRequest => ReportRuntimeProcessResponse;
+    ListChildThreads: ListChildThreadsRequest => ListChildThreadsResponse;
 }
