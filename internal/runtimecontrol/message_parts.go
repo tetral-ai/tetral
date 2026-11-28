@@ -3,7 +3,6 @@ package runtimecontrol
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -211,11 +210,11 @@ func encodeAssistantParts(parts []AssistantPart) ([]encodedAssistantPart, int64,
 		} else if part.ReasoningBytes != 0 {
 			return nil, 0, 0, status.Error(codes.InvalidArgument, "runtime context part is invalid")
 		}
-		dataJSON, err := json.Marshal(part.Value)
+		dataJSON, err := StoredJSON(part.Value)
 		if err != nil {
 			return nil, 0, 0, status.Error(codes.InvalidArgument, "runtime context part is invalid")
 		}
-		encoded = append(encoded, encodedAssistantPart{kind: kind, modelToolCallID: modelToolCallID, dataJSON: string(dataJSON)})
+		encoded = append(encoded, encodedAssistantPart{kind: kind, modelToolCallID: modelToolCallID, dataJSON: dataJSON})
 	}
 	return encoded, reasoningParts, reasoningBytes, nil
 }

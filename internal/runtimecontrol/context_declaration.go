@@ -1,7 +1,6 @@
 package runtimecontrol
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -368,12 +367,9 @@ func runtimeAlreadyCanonicalText(value any) bool {
 }
 
 func RuntimeJSONBytes(value any) int {
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
+	encoded, err := StoredJSON(value)
+	if err != nil {
 		return math.MaxInt
 	}
-	encoded := bytes.TrimSuffix(buffer.Bytes(), []byte{'\n'})
-	return len(RestoreJSONStringifySeparatorEscapes(encoded))
+	return len(encoded)
 }

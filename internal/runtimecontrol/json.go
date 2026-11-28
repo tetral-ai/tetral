@@ -22,3 +22,11 @@ func MarshalDataJSON(value any) (string, error) {
 	}
 	return strings.TrimSuffix(body.String(), "\n"), nil
 }
+
+func StoredJSON(value any) (string, error) {
+	encoded, err := MarshalDataJSON(value)
+	if err != nil {
+		return "", err
+	}
+	return string(restoreEncoderEscapes([]byte(encoded), storedFormEscapes)), nil
+}

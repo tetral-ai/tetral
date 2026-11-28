@@ -116,7 +116,13 @@ identity in the delta, checks cumulative reasoning against the caller's budget
 when one is given, allocates the next contiguous indexes, writes the header
 once (creating it with its final counters, or advancing the locked counters)
 and inserts every new part with one statement. It never reads, re-encodes or
-updates an existing part, and it never commits. `StoredMessageContentSQL` and
+updates an existing part, and it never commits. Both writers of parts,
+`AppendAssistantMessagePartsTx` and `InsertHistoryEntryTx`, and
+`InputContentJSON`, the form of every mailbox row's `content_json`, encode with
+`StoredJSON`: the `JSON.stringify` form that `RuntimeJSONBytes` measures, with
+no HTML escaping and the Go encoder's escapes of `<`, `>`, `&`, U+2028 and
+U+2029 restored in raw items, so the stored bytes of a part are the bytes its
+bound measured. `StoredMessageContentSQL` and
 `StoredMessagePartsJoinSQL` are the read side: a selected parts-mode message's
 rows are joined in index order only when they are exactly `0..next-1`, and
 `StoredMessageContentJSON` turns any other shape into the durable-context

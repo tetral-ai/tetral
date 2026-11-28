@@ -322,14 +322,14 @@ func (s *PostgreSQLSessionEventStore) enqueueRuntimeInputJobs(ctx context.Contex
 			for _, event := range chunk {
 				contents = append(contents, event.Payload)
 			}
-			contentJSON, err := json.Marshal(contents)
+			contentJSON, err := runtimecontrol.InputContentJSON(contents...)
 			if err != nil {
 				return err
 			}
 			if err := runtimecontrol.InsertAcceptedClientInputTx(ctx, tx, runtimecontrol.AcceptedClientInput{
 				WorkspaceID: string(workspaceID), SessionID: sessionID, SessionThreadID: chunk[0].ThreadID,
 				RuntimeInputID: runtimeInputID, InputKind: segment.inputKind, EventIDsJSON: string(eventIDsJSON),
-				ContentJSON: string(contentJSON), SequenceFrom: chunk[0].Sequence, SequenceTo: chunk[len(chunk)-1].Sequence, Now: now,
+				ContentJSON: contentJSON, SequenceFrom: chunk[0].Sequence, SequenceTo: chunk[len(chunk)-1].Sequence, Now: now,
 			}); err != nil {
 				return err
 			}

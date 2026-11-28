@@ -98,13 +98,13 @@ func insertEntryPartsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 		if kind == "tool_call" || kind == "tool_result" {
 			modelToolCallID, _ = part["modelToolCallId"].(string)
 		}
-		dataJSON, err := json.Marshal(part)
+		dataJSON, err := StoredJSON(part)
 		if err != nil {
 			return status.Error(codes.InvalidArgument, "runtime context part is invalid")
 		}
 		base := len(args)
 		values = append(values, fmt.Sprintf("($1, $2, $3, $4, $%d, $%d, $%d, $%d)", base+1, base+2, base+3, base+4))
-		args = append(args, firstIndex+int64(offset), kind, modelToolCallID, string(dataJSON))
+		args = append(args, firstIndex+int64(offset), kind, modelToolCallID, dataJSON)
 	}
 	_, err := tx.Exec(ctx,
 		`INSERT INTO session_message_parts (
@@ -258,6 +258,5 @@ func InputContentJSON(items ...json.RawMessage) (string, error) {
 	if items == nil {
 		items = []json.RawMessage{}
 	}
-	encoded, err := json.Marshal(items)
-	return string(encoded), err
+	return StoredJSON(items)
 }
