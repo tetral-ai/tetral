@@ -392,7 +392,9 @@ impl Probe {
                     }
                     match race(&signal, events.next()).await {
                         Err(_) => break json!("stopped"),
-                        Ok(Some(Ok(event))) => sizes.push(event.encoded_len()),
+                        Ok(Some(Ok(event))) => {
+                            sizes.push(json!([event.frame_sequence, event.encoded_len()]));
+                        }
                         Ok(None) => break json!("clean"),
                         Ok(Some(Err(GatewayClientError::Transport(code)))) => {
                             break json!(code.metric_name());
