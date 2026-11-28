@@ -265,6 +265,13 @@ func (p *fakeRuntimePod) ResolveToolConfirmation(_ context.Context, request *age
 	return &agentruntimev1.ResolveToolConfirmationResponse{Outcome: &agentruntimev1.ResolveToolConfirmationResponse_Accepted{Accepted: &agentruntimev1.ResolveToolConfirmationAccepted{}}}, nil
 }
 
+func (p *fakeRuntimePod) RecoverThread(_ context.Context, request *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error) {
+	p.mu.Lock()
+	p.commands = append(p.commands, podCommand{inputID: request.GetSessionThreadId(), kind: "recovery", bytes: proto.Size(request), request: request})
+	p.mu.Unlock()
+	return &agentruntimev1.RecoverThreadResponse{Outcome: &agentruntimev1.RecoverThreadResponse_Accepted{Accepted: &agentruntimev1.RecoverThreadAccepted{}}}, nil
+}
+
 func (p *fakeRuntimePod) received() []podCommand {
 	p.mu.Lock()
 	defer p.mu.Unlock()

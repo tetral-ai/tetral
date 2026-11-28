@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -282,5 +283,56 @@ func TestAPodLossReleasesAnIdleSessionAndRecoversOnlyAThreadThatOwesWork(t *test
 				t.Fatalf("the next message went to binding %s on %s; want a new binding on %s", plan.AttemptedBinding.BindingID, plan.AttemptedBinding.TargetPodUID, s.nextPod)
 			}
 		})
+	}
+}
+
+func TestTwoReplicasThatDeliverAMessageAndAChildsRecoveryAtOnceBindTheSessionOnce(t *testing.T) {
+	s := newRowsSession(t)
+	mainRun, _ := s.openRun(s.mainID, "delegate")
+	childID := s.child()
+	s.openRun(childID, "")
+	if response := s.idle(s.mainID, mainRun, "end_turn"); response.GetCommitted() == nil {
+		t.Fatalf("the main thread's idle = %v", response)
+	}
+	s.repairThePod()
+	recoveries := s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND status='pending' AND payload_json::jsonb->>'session_id'=$1 AND payload_json::jsonb->>'session_thread_id'=$2`, childID)
+	if recoveries != 1 || s.bindings() != 0 {
+		t.Fatalf("after the loss the child has %d recoveries and the Session %d bindings; want one recovery and no binding", recoveries, s.bindings())
+	}
+	message := s.message("are you there")
+	s.startNewPod()
+	leasedMessage := s.leaseInput(message)
+	leasedRecovery := s.leaseRecovery()
+	pod, replicaA := s.podBehindTheCommandClient()
+	secondStore := *s.runner
+	replicaB := jobrunner.RuntimePodDirectDeliverer{Store: &secondStore, Sender: replicaA.Sender}
+	var results [2]jobrunner.RuntimeDeliveryResult
+	var errs [2]error
+	var both sync.WaitGroup
+	for i, delivery := range []struct {
+		replica jobrunner.RuntimePodDirectDeliverer
+		job     *queue.Job
+	}{{replicaA, leasedMessage}, {replicaB, leasedRecovery}} {
+		both.Add(1)
+		go func() {
+			defer both.Done()
+			results[i], errs[i] = delivery.replica.DeliverRuntimeJob(s.ctx, s.runtimeJob(delivery.job))
+		}()
+	}
+	both.Wait()
+	kinds := map[string]string{}
+	targets := map[string]bool{}
+	for _, command := range pod.received() {
+		kinds[command.kind] = command.inputID
+		if scoped, ok := command.request.(interface{ GetBindingId() string }); ok {
+			targets[scoped.GetBindingId()] = true
+		}
+	}
+	if errs[0] != nil || errs[1] != nil || results[0].Status != jobrunner.RuntimeDeliveryAccepted || results[1].Status != jobrunner.RuntimeDeliveryAccepted ||
+		results[0].AttemptedBindingID == "" || results[0].AttemptedBindingID != results[1].AttemptedBindingID {
+		t.Fatalf("the two replicas' deliveries = %+v, %v and %+v, %v; want both accepted under one binding", results[0], errs[0], results[1], errs[1])
+	}
+	if s.bindings() != 1 || kinds["messages"] != message || kinds["recovery"] != childID || len(targets) != 1 || !targets[results[0].AttemptedBindingID] {
+		t.Fatalf("the Session has %d bindings and its pod received %v under the bindings %v; want one binding and both deliveries under it", s.bindings(), kinds, targets)
 	}
 }
