@@ -35,6 +35,8 @@
   "closed.count",
   "closeout.active_count",
   "closeout.error_code",
+  "code.file.path",
+  "code.line.number",
   "cold_start.kind",
   "cold_start.phase",
   "cold_start.start_kind",

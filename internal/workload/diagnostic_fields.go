@@ -37,6 +37,8 @@ var approvedDiagnosticFields = map[string]bool{
 	"closed.count":                        true,
 	"closeout.active_count":               true,
 	"closeout.error_code":                 true,
+	"code.file.path":                      true,
+	"code.line.number":                    true,
 	"cold_start.kind":                     true,
 	"cold_start.phase":                    true,
 	"cold_start.start_kind":               true,

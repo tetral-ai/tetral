@@ -7942,6 +7942,11 @@
               "message_safe": "workload command failed",
               "cause": true
             },
+            "panic": {
+              "class": "defect",
+              "message_safe": "internal defect",
+              "no_cause": "panic_message"
+            },
             "runtime_core": {
               "class": "process_error",
               "message_safe": "workload command failed",
@@ -7954,6 +7959,8 @@
             }
           },
           "fields": {
+            "code.file.path": "string",
+            "code.line.number": "integer",
             "component": "string",
             "error.class": "string",
             "error.code": "string",

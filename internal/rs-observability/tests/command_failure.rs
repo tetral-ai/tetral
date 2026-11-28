@@ -5,7 +5,8 @@ mod support;
 use serde_json::{Value, json};
 use support::{BUDGET, options, recording};
 use tetral_observability::{
-    Cause, CommandFailure, ProcessPhase, UndeclaredPolicy, write_command_failure,
+    Cause, CodeLocation, CommandDefect, CommandFailure, ProcessPhase, UndeclaredPolicy,
+    write_command_defect, write_command_failure,
 };
 
 const EMPTY_TABLE: &str =
@@ -93,4 +94,86 @@ fn each_phase_has_the_code_that_the_typescript_library_declares() {
     .collect();
     codes.sort();
     assert_eq!(codes, declared);
+}
+
+fn defect_records(defect: CommandDefect) -> Vec<Value> {
+    let (telemetry, lines) = recording(options(
+        "command-test",
+        EMPTY_TABLE,
+        UndeclaredPolicy::Panic,
+    ));
+    {
+        let _installed = telemetry.install_scoped();
+        write_command_defect(&defect);
+    }
+    telemetry.shutdown(BUDGET);
+    lines
+        .records()
+        .into_iter()
+        .map(|mut record| {
+            for identity in ["time", "service.instance.id", "process.pid"] {
+                if let Some(object) = record.as_object_mut() {
+                    object.remove(identity);
+                }
+            }
+            record
+        })
+        .collect()
+}
+
+#[test]
+fn a_command_that_a_panic_ended_writes_one_defect_record_with_the_panics_file_and_line() {
+    assert_eq!(
+        defect_records(CommandDefect {
+            phase: ProcessPhase::App,
+            location: Some(CodeLocation {
+                file: "crates/pod/src/main.rs".to_owned(),
+                line: 42,
+            }),
+        }),
+        vec![json!({
+            "level": "ERROR",
+            "event": "workload.command_failed",
+            "msg": "workload.command_failed",
+            "event.kind": "workload.command_failed",
+            "operation": "workload.lifecycle",
+            "component": "workload",
+            "phase": "app",
+            "error.class": "defect",
+            "error.code": "panic",
+            "error.message_safe": "internal defect",
+            "code.file.path": "crates/pod/src/main.rs",
+            "code.line.number": 42,
+            "log.type": "app",
+            "service.name": "command-test",
+            "deployment.environment": "local",
+            "service.version": "unknown",
+        })]
+    );
+}
+
+#[test]
+fn a_defect_without_a_location_writes_the_record_without_the_code_fields() {
+    assert_eq!(
+        defect_records(CommandDefect {
+            phase: ProcessPhase::App,
+            location: None,
+        }),
+        vec![json!({
+            "level": "ERROR",
+            "event": "workload.command_failed",
+            "msg": "workload.command_failed",
+            "event.kind": "workload.command_failed",
+            "operation": "workload.lifecycle",
+            "component": "workload",
+            "phase": "app",
+            "error.class": "defect",
+            "error.code": "panic",
+            "error.message_safe": "internal defect",
+            "log.type": "app",
+            "service.name": "command-test",
+            "deployment.environment": "local",
+            "service.version": "unknown",
+        })]
+    );
 }

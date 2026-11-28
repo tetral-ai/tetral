@@ -33,7 +33,10 @@ pub use observe::{
     CodedError, Observation, Rejection, current_traceparent, observe, observe_continuing,
     write_failure,
 };
-pub use process::{CommandFailure, ProcessPhase, write_command_failure};
+pub use process::{
+    CodeLocation, CommandDefect, CommandFailure, ProcessPhase, write_command_defect,
+    write_command_failure,
+};
 pub use record::DiagnosticStats;
 pub use server_span::{ServerSpan, start_server_span};
 pub use sink::{RecordSink, RecordedLines};
