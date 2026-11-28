@@ -10,6 +10,7 @@ mod metrics;
 mod observe;
 mod process;
 mod record;
+mod server_span;
 mod sink;
 mod spans;
 mod telemetry;
@@ -34,6 +35,7 @@ pub use observe::{
 };
 pub use process::{CommandFailure, ProcessPhase, write_command_failure};
 pub use record::DiagnosticStats;
+pub use server_span::{ServerSpan, start_server_span};
 pub use sink::{RecordSink, RecordedLines};
 pub use spans::{SpanExport, Traceparent};
 pub use telemetry::{InstallError, Metrics, Telemetry, TelemetryOptions};
