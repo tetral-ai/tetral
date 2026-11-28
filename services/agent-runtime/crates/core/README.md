@@ -54,3 +54,14 @@ unknown in the same sense.
 
 Each kind of ID and each quantity with a unit is a type of its own in `ids.rs`.
 A token's `Debug` form does not print the token.
+
+## Session config and machine table
+
+`parse_session_config` parses the text that the builder of
+`internal/runtimeconfig` writes into one immutable `SessionConfig`:
+`generation`, `model`, `system`, `drives`, the policy of the built-in toolset
+and the same for each listed Agent. An entry that no code of the Runtime reads
+(MCP toolsets, custom tools, `mcpServers`) does not make the text fail. A text
+that fails names its `generation` in `ConfigParseFailure` when the text holds
+one. `parse_machine_table` parses the cold load's `machineTable` into one
+`MachineRow` per computer. The tests parse the builder's golden files.

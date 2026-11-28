@@ -1,0 +1,178 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde_json::json;
+use tetral_runtime_core::ids::{ComputerId, ConfigGeneration, DriveId};
+use tetral_runtime_core::machine_table::{
+    DriveExclude, MachineKind, MachineRow, MachineTableParseFailure, Repository,
+    parse_machine_table,
+};
+use tetral_runtime_core::session_config::{
+    ConfigParseFailure, DriveAccess, ListedAgent, SessionConfig, ToolConfig, ToolPolicy,
+    ToolsetPolicy, parse_session_config,
+};
+
+fn golden(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../internal/runtimeconfig/testdata")
+        .join(name);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => text.trim_end().to_owned(),
+        Err(error) => panic!(
+            "the builder's golden file {} cannot be read: {error}",
+            path.display()
+        ),
+    }
+}
+
+#[test]
+fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
+    let toolsets = SessionConfig {
+        generation: ConfigGeneration(1),
+        model: "anthropic/claude-sonnet-5-5".to_owned(),
+        system: Some("Operate.".to_owned()),
+        drives: vec![],
+        tool_policy: ToolPolicy {
+            builtin: Some(ToolsetPolicy {
+                default_config: ToolConfig {
+                    enabled: Some(true),
+                    permission_policy: Some(json!({"type": "always_ask"})),
+                },
+                configs: BTreeMap::from([
+                    (
+                        "web_fetch".to_owned(),
+                        ToolConfig {
+                            enabled: Some(false),
+                            permission_policy: None,
+                        },
+                    ),
+                    (
+                        "bash".to_owned(),
+                        ToolConfig {
+                            enabled: None,
+                            permission_policy: Some(json!({"type": "always_allow"})),
+                        },
+                    ),
+                ]),
+            }),
+        },
+        agents: vec![],
+        inline_agents: false,
+    };
+    let listed = SessionConfig {
+        generation: ConfigGeneration(1),
+        model: "anthropic/claude-opus-5-5".to_owned(),
+        system: Some("Lead the team.".to_owned()),
+        drives: vec![],
+        tool_policy: ToolPolicy::default(),
+        agents: vec![
+            ListedAgent::Version {
+                name: "scout".to_owned(),
+                description: Some("Finds the code.".to_owned()),
+                model: "anthropic/claude-haiku-5-5".to_owned(),
+                system: Some("Search.".to_owned()),
+                tool_policy: ToolPolicy {
+                    builtin: Some(ToolsetPolicy::default()),
+                },
+            },
+            ListedAgent::Main {
+                name: "lead".to_owned(),
+            },
+            ListedAgent::Version {
+                name: "fixer".to_owned(),
+                description: None,
+                model: "openai/gpt-6.2-astra".to_owned(),
+                system: None,
+                tool_policy: ToolPolicy::default(),
+            },
+        ],
+        inline_agents: true,
+    };
+    let drives = vec![
+        DriveAccess {
+            drive_id: DriveId("drive_ar".to_owned()),
+            access: "read_only".to_owned(),
+        },
+        DriveAccess {
+            drive_id: DriveId("drive_xw".to_owned()),
+            access: "read_write".to_owned(),
+        },
+    ];
+    assert_eq!(
+        [
+            parse_session_config(&golden("toolsets.json")),
+            parse_session_config(&golden("listed_agents.json")),
+            parse_session_config(&golden("two_drives.json")).map(|config| SessionConfig {
+                drives: config.drives,
+                ..listed.clone()
+            }),
+        ],
+        [
+            Ok(toolsets),
+            Ok(listed.clone()),
+            Ok(SessionConfig { drives, ..listed })
+        ],
+    );
+    for name in ["empty.json", "system_null.json", "stored_escapes.json"] {
+        assert!(
+            parse_session_config(&golden(name)).is_ok(),
+            "the builder's golden object {name} must parse"
+        );
+    }
+}
+
+#[test]
+fn a_config_that_does_not_parse_names_its_generation_where_the_text_holds_one() {
+    assert_eq!(
+        [
+            parse_session_config("not json"),
+            parse_session_config(
+                r#"{"generation":7,"system":null,"drives":[],"tools":[],"mcpServers":[],"agents":[],"inlineAgents":false}"#
+            ),
+        ],
+        [
+            Err(ConfigParseFailure { generation: None }),
+            Err(ConfigParseFailure {
+                generation: Some(ConfigGeneration(7))
+            }),
+        ],
+    );
+}
+
+#[test]
+fn the_machine_table_parses_into_its_rows() {
+    let text = r#"[{"computerId":"comp_laptop","kind":"user","workingDirectory":"/home/dev","networking":{"type":"unrestricted"},"repositories":[],"driveExclude":[{"driveId":"drive_team","paths":["/secret"]}]},{"computerId":"comp_cloud","kind":"cloud","workingDirectory":"/workspace","networking":null,"repositories":[{"url":"https://git.example/repo","path":"/workspace/repo"}],"driveExclude":[]}]"#;
+    assert_eq!(
+        [
+            parse_machine_table(text),
+            parse_machine_table(r#"[{"computerId":"comp_x","kind":"desk"}]"#)
+        ],
+        [
+            Ok(vec![
+                MachineRow {
+                    computer_id: ComputerId("comp_laptop".to_owned()),
+                    kind: MachineKind::User,
+                    working_directory: "/home/dev".to_owned(),
+                    networking: json!({"type": "unrestricted"}),
+                    repositories: vec![],
+                    drive_exclude: vec![DriveExclude {
+                        drive_id: DriveId("drive_team".to_owned()),
+                        paths: vec!["/secret".to_owned()],
+                    }],
+                },
+                MachineRow {
+                    computer_id: ComputerId("comp_cloud".to_owned()),
+                    kind: MachineKind::Cloud,
+                    working_directory: "/workspace".to_owned(),
+                    networking: json!(null),
+                    repositories: vec![Repository {
+                        url: "https://git.example/repo".to_owned(),
+                        path: "/workspace/repo".to_owned(),
+                    }],
+                    drive_exclude: vec![],
+                },
+            ]),
+            Err(MachineTableParseFailure),
+        ],
+    );
+}
