@@ -492,6 +492,9 @@ func loadThreadForkCopyTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1
 		if entry.InputKey != "" {
 			loaded.InputKey = &entry.InputKey
 		}
+		if entry.ModelRequestID != "" {
+			loaded.ModelRequestId = &entry.ModelRequestID
+		}
 		for _, part := range entry.Parts {
 			loaded.PartsJson = append(loaded.PartsJson, string(part))
 		}
@@ -1106,6 +1109,7 @@ type bridgeRuntimeContextEntry struct {
 	ContextKind     string            `json:"contextKind"`
 	Source          string            `json:"source,omitempty"`
 	InputKey        string            `json:"inputKey,omitempty"`
+	ModelRequestID  string            `json:"modelRequestId,omitempty"`
 	Parts           []json.RawMessage `json:"parts"`
 }
 
