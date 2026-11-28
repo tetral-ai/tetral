@@ -23,7 +23,7 @@ export interface ErrorDeclaration {
   readonly cause?: true;
   readonly no_cause?: NoCauseSource;
 }
-export const noCauseSources = ["command_output", "tool_output", "mcp_server_response", "model_response", "web_backend_response", "remote_git_output", "cli_report"] as const;
+export const noCauseSources = ["command_output", "tool_output", "mcp_server_response", "model_response", "web_backend_response", "remote_git_output", "cli_report", "panic_message"] as const;
 export type NoCauseSource = (typeof noCauseSources)[number];
 export interface OperationDeclaration {
   readonly long: boolean;
