@@ -187,14 +187,20 @@ from the event's declaration of the code, never from the caller.
   words; `errors.Is` and `errors.As` still see the error.
 - **No cause.** The output of a command, a tool, an MCP server, a model, a web
   backend or a remote Git server, and the message of a CLI report, are never
-  a cause. A failure whose only text is of that kind is written with
-  `NoCause` and its record names the tool, the size or the exit code instead.
+  a cause: they are what the work of a Session or a peer product returned. A
+  failure whose only text is of that kind is written with `NoCause` and its
+  record names the tool, the size or the exit code instead. A panic's message
+  is text Engine's own code produced, and it may hold content of a Session. A
+  code declared with the source `panic_message` never records it and names
+  the panic's source file and line instead; this library's panic records
+  (`internal.grpc.recovered`, `http.panic`, `workload.http.panic`) declare a
+  cause and carry it.
 - **Declaration.** Each code of an event declares exactly one of
   `"cause": true` and `"no_cause": "<source>"`, the source being
   `command_output`, `tool_output`, `mcp_server_response`, `model_response`,
-  `web_backend_response`, `remote_git_output` or `cli_report`. A table whose
-  code declares neither, both or another source is refused when it is
-  registered.
+  `web_backend_response`, `remote_git_output`, `cli_report` or
+  `panic_message`. A table whose code declares neither, both or another
+  source is refused when it is registered.
 - **Shaping.** The entry keeps of each URL in a cause its scheme, host and
   path, and drops its userinfo and query; turns each control character into a
   space; and keeps the first 1,024 UTF-8 bytes, cut at a character boundary
