@@ -2,9 +2,12 @@ FROM docker.io/library/rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e25903
 
 WORKDIR /app/services/agent-runtime
 COPY services/agent-runtime/Cargo.toml services/agent-runtime/Cargo.lock ./
+COPY services/agent-runtime/bridge-method-policy.json services/agent-runtime/observability.json ./
 COPY services/agent-runtime/crates ./crates
 COPY internal/rs-observability /app/internal/rs-observability
 COPY internal/ts-observability/src/fields.json /app/internal/ts-observability/src/fields.json
+COPY internal/sessionrpc/transport-bounds.json /app/internal/sessionrpc/transport-bounds.json
+COPY services/gateway/packages/protocol/src/content-limits.json /app/services/gateway/packages/protocol/src/content-limits.json
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --locked --release --bin tetral-agent-runtime \
     && install -D -m 0755 target/release/tetral-agent-runtime /out/tetral-agent-runtime
