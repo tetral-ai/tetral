@@ -1,6 +1,6 @@
 use tokio::sync::mpsc;
 
-use crate::clock::Instant;
+use crate::clock::{Instant, now};
 use crate::stop::{StopSignal, Stopped, race};
 
 pub const DEFAULT_QUEUE_BOUND: usize = 64;
@@ -40,6 +40,9 @@ impl<T> QueueSender<T> {
         signal: &StopSignal,
         deadline: Option<Instant>,
     ) -> Result<(), (SendEnd, T)> {
+        if deadline.is_some_and(|deadline| now() >= deadline) {
+            return Err((SendEnd::DeadlinePassed, message));
+        }
         let reserve = async {
             match deadline {
                 Some(deadline) => tokio::time::timeout_at(deadline, self.sender.reserve())

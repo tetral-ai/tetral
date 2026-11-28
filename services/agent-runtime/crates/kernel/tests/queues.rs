@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use tetral_runtime_kernel::{Scope, SendEnd, Stopped, bounded_queue, now};
+use tetral_runtime_kernel::{Scope, SendEnd, Stopped, bounded_queue, now, sleep};
 use tetral_runtime_testkit::{TestClock, run};
 
 #[test]
@@ -33,5 +33,40 @@ fn a_receive_ends_as_stopped_when_its_scope_closes() {
         let waiting = scope.spawn(async move { receiver.receive(&signal).await });
         scope.close().await;
         assert_eq!(waiting.join().await, Ok(Err(Stopped)));
+    });
+}
+
+#[test]
+fn a_send_whose_deadline_has_passed_queues_nothing_and_one_with_time_left_is_queued() {
+    run(TestClock::Paused, async {
+        let scope = Scope::root();
+        let signal = scope.signal();
+        let (sender, mut receiver) = bounded_queue(4);
+        sleep(Duration::from_millis(10)).await;
+        let at_deadline = sender.send("at the deadline", &signal, Some(now())).await;
+        let past = sender
+            .send(
+                "past the deadline",
+                &signal,
+                Some(now() - Duration::from_millis(1)),
+            )
+            .await;
+        let in_time = sender
+            .send("in time", &signal, Some(now() + Duration::from_millis(1)))
+            .await;
+        drop(sender);
+        let first = receiver.receive(&signal).await;
+        let second = receiver.receive(&signal).await;
+        assert_eq!(
+            (at_deadline, past, in_time, first, second),
+            (
+                Err((SendEnd::DeadlinePassed, "at the deadline")),
+                Err((SendEnd::DeadlinePassed, "past the deadline")),
+                Ok(()),
+                Ok(Some("in time")),
+                Ok(None),
+            )
+        );
+        scope.close().await;
     });
 }
