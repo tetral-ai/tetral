@@ -36,4 +36,4 @@ pub use process::{CommandFailure, ProcessPhase, write_command_failure};
 pub use record::DiagnosticStats;
 pub use sink::{RecordSink, RecordedLines};
 pub use spans::{SpanExport, Traceparent};
-pub use telemetry::{InstallError, Telemetry, TelemetryOptions};
+pub use telemetry::{InstallError, Metrics, Telemetry, TelemetryOptions};

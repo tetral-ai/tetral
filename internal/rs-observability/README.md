@@ -30,7 +30,7 @@ other logger.
 | `ServiceColdStart::begin(telemetry, started)` / `end_phase` / `fail` | The process's `service_pod` cold start, with the TypeScript library's phases `config`, `dependencies` and `ready`: `cold_start.phase_started` and `cold_start.phase_completed` for each phase, one `cold_start.completed` with its outcome, and, when it completes, one sample of `cold_start_phase_seconds` for each phase and one `total` and one `engine` sample of `cold_start_seconds`. A failure records its code once; nothing changes the cold start after it ends |
 | `Cause::of(error)` / `NO_CAUSE` | A failure's shaped cause text |
 | `Traceparent::parse` / `from_header_values` / `current_traceparent` | W3C trace context in and out |
-| `Telemetry::registry` / `metrics_text` | The declared metric families and their Prometheus text |
+| `Telemetry::registry` / `metrics_text` / `metrics` | The declared metric families and their Prometheus text; `metrics` gives a `Metrics` handle with the same `registry`, `samples` and `text`, which a task of the service may hold |
 | `Telemetry::flush_records` / `flush_spans` / `shutdown` | Waits, within a budget, for queued records and spans |
 | `redact_fields` | The shared field rules, applied to a list of fields |
 | `RecordSink::stderr` / `writer` / `lines` | Where records go: standard error by default, any writer, or memory for tests |

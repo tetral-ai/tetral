@@ -93,6 +93,84 @@ pub(crate) fn current_shared() -> Option<Arc<Shared>> {
     })
 }
 
+#[derive(Clone)]
+pub struct Metrics {
+    shared: Arc<Shared>,
+}
+
+impl Metrics {
+    pub fn registry(&self) -> &MetricRegistry {
+        &self.shared.registry
+    }
+
+    pub fn samples(&self) -> Vec<MetricSample> {
+        let stats = self.shared.recorder.stats();
+        let mut samples = self.shared.registry.samples();
+        let diagnostic = [
+            (
+                "tetral_diagnostic_emitted_total",
+                MetricKind::Counter,
+                stats.emitted as f64,
+            ),
+            (
+                "tetral_diagnostic_dropped_total",
+                MetricKind::Counter,
+                stats.dropped as f64,
+            ),
+            (
+                "tetral_diagnostic_sink_failures_total",
+                MetricKind::Counter,
+                stats.sink_failures as f64,
+            ),
+            (
+                "tetral_diagnostic_suppressed_total",
+                MetricKind::Counter,
+                stats.suppressed as f64,
+            ),
+            (
+                "tetral_diagnostic_filtered_total",
+                MetricKind::Counter,
+                stats.filtered as f64,
+            ),
+            (
+                "tetral_diagnostic_queue_records",
+                MetricKind::Gauge,
+                stats.queued as f64,
+            ),
+            (
+                "tetral_diagnostic_limiter_entries",
+                MetricKind::Gauge,
+                stats.limiter_entries as f64,
+            ),
+            (
+                "tetral_diagnostic_spans_dropped_total",
+                MetricKind::Counter,
+                self.shared
+                    .span_queue
+                    .as_ref()
+                    .map_or(0, |queue| queue.dropped()) as f64,
+            ),
+        ];
+        samples.extend(
+            diagnostic
+                .into_iter()
+                .map(|(name, kind, value)| MetricSample {
+                    name: name.to_owned(),
+                    family: name.to_owned(),
+                    help: String::new(),
+                    kind,
+                    labels: Vec::new(),
+                    value,
+                }),
+        );
+        samples
+    }
+
+    pub fn text(&self) -> String {
+        render_metrics(&self.samples())
+    }
+}
+
 pub struct Telemetry {
     shared: Arc<Shared>,
     dispatch: Dispatch,
@@ -189,63 +267,13 @@ impl Telemetry {
     }
 
     pub fn metrics_text(&self) -> String {
-        let stats = self.stats();
-        let mut samples = self.shared.registry.samples();
-        let diagnostic = [
-            (
-                "tetral_diagnostic_emitted_total",
-                MetricKind::Counter,
-                stats.emitted as f64,
-            ),
-            (
-                "tetral_diagnostic_dropped_total",
-                MetricKind::Counter,
-                stats.dropped as f64,
-            ),
-            (
-                "tetral_diagnostic_sink_failures_total",
-                MetricKind::Counter,
-                stats.sink_failures as f64,
-            ),
-            (
-                "tetral_diagnostic_suppressed_total",
-                MetricKind::Counter,
-                stats.suppressed as f64,
-            ),
-            (
-                "tetral_diagnostic_filtered_total",
-                MetricKind::Counter,
-                stats.filtered as f64,
-            ),
-            (
-                "tetral_diagnostic_queue_records",
-                MetricKind::Gauge,
-                stats.queued as f64,
-            ),
-            (
-                "tetral_diagnostic_limiter_entries",
-                MetricKind::Gauge,
-                stats.limiter_entries as f64,
-            ),
-            (
-                "tetral_diagnostic_spans_dropped_total",
-                MetricKind::Counter,
-                self.spans_dropped() as f64,
-            ),
-        ];
-        samples.extend(
-            diagnostic
-                .into_iter()
-                .map(|(name, kind, value)| MetricSample {
-                    name: name.to_owned(),
-                    family: name.to_owned(),
-                    help: String::new(),
-                    kind,
-                    labels: Vec::new(),
-                    value,
-                }),
-        );
-        render_metrics(&samples)
+        self.metrics().text()
+    }
+
+    pub fn metrics(&self) -> Metrics {
+        Metrics {
+            shared: Arc::clone(&self.shared),
+        }
     }
 
     pub fn flush_records(&self, budget: Duration) -> bool {
