@@ -214,7 +214,7 @@ func TestSessionIntegrationArchiveDeleteRunningSessionUsesPublicConflictEnvelope
 			name:    "delete",
 			method:  http.MethodDelete,
 			pathFor: func(sessionID string) string { return "/v1/sessions/" + sessionID + "?beta=true" },
-			message: "running sessions cannot be deleted",
+			message: "running or rescheduling sessions cannot be deleted",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

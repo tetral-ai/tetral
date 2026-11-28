@@ -17,8 +17,9 @@ a runtime-visible configuration change.
 | not deleted and not archiving → `deleted` | `DeleteSession`, which sets `delete_cleanup_id` |
 
 An archiving Session cannot be deleted (409, a transition is already in
-progress), and neither can a running or rescheduling one. `admitted` is also a
-defined value.
+progress), and neither can a running or rescheduling one (`409
+invalid_request_error` `running or rescheduling sessions cannot be deleted`).
+`admitted` is also a defined value.
 
 ## Archive
 

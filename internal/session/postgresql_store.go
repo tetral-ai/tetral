@@ -586,8 +586,8 @@ func (t *postgresqlTransaction) LockSessionForDelete(ctx context.Context, sessio
 	if sess.LifecycleState == LifecycleStateArchiving {
 		return nil, &ConflictError{Message: "session lifecycle transition is already in progress", InvalidRequest: true}
 	}
-	if sess.Status == StatusRunning {
-		return nil, &ConflictError{Message: "running sessions cannot be deleted", InvalidRequest: true}
+	if sess.Status == StatusRunning || sess.Status == StatusRescheduling {
+		return nil, &ConflictError{Message: "running or rescheduling sessions cannot be deleted", InvalidRequest: true}
 	}
 	resources, err := t.loadActiveResources(ctx, sessionID)
 	if err != nil {
