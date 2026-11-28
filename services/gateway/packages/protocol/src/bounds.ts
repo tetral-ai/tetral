@@ -1,22 +1,3 @@
-/**
- * @packageDocumentation
- *
- * Defines pure wire-shape validation for Runtime-to-Gateway provider requests and Gateway-to-
- * Runtime provider stream events, plus byte ceilings shared by provider, MCP, Web, and Runtime
- * callers. The provider-gateway service validates
- * requests after caller authorization and readiness checks but before binding-token verification,
- * admission, attachment and credential resolution, or provider lowering. It also validates complete
- * provider frames before forwarding them; private adapter records have their own validator. Runtime Core applies the stream validator before its
- * stateful ordering checks and hot-state updates. Provider-gateway and MCP/Web validators consume
- * the shared limits and validation result; Runtime Core consumes the canonical completed-content
- * validators and request limits while constructing provider requests.
- *
- * Validation operates on generated protocol types and enums, measures bounded strings as UTF-8,
- * parses serialized JSON where payload shape matters, and returns one redacted failure message.
- * Each call validates one request or event in isolation; authentication, tenant authorization,
- * cross-event ordering, terminal-state tracking, and provider behavior remain caller responsibilities.
- */
-
 import ContentLimits from "./content-limits.json";
 
 import type {
@@ -36,88 +17,34 @@ import {
 	SystemSegmentKind,
 } from "./gen/tetral/provider_gateway/v1/provider_gateway.js";
 
-/**
- * Maximum UTF-8 size of required identifier-like fields and short labels,
- * including filenames and MCP attachment MIME strings.
- */
 export const MaxIdBytes = 128;
-/** Maximum UTF-8 size of a required Runtime binding token accepted at Gateway boundaries. */
 export const MaxTokenBytes = 1024;
-// MaxTextBytes: field-sanity ceiling for the shorter free-text fields carried in a
-// provider request or stream event — system-segment text (validateProviderRequest),
-// tool descriptions, transient-attachment source paths, provider-error messages, and
-// short operational fields. It does NOT bound
-// message text or reasoning parts; those ride the request fuse under
-// MaxProviderContextTextJsonBytes. The 64 KiB value is a fixed sanity ceiling, not
-// sized to any payload.
-// UPDATE-WITH: validateProviderRequest, validateProviderStreamEvent,
-//   validAttachmentRejections (all in this file).
-/** Maximum UTF-8 size of short free-text fields . */
 export const MaxTextBytes = 64 * 1024;
-// MaxProviderContextTextJsonBytes: per-item semantic bound for provider text and
-// reasoning in a ProviderRequest. Runtime accumulation and Gateway
-// validation both measure JSON.stringify(text), so escape-dense content has one contract.
-// UPDATE-WITH: validProviderContextItem in this file.
-/** Maximum canonical JSON-string size of one provider context text or reasoning item. */
 export const MaxProviderContextTextJsonBytes = ContentLimits.MaxProviderContextTextJsonBytes;
-// 512 KiB carries the MCP formatter's 50 KiB raw result under worst-case JSON
-// escaping without truncation.
-// UPDATE-WITH: validProviderContextItem below;
-//   services/web-connector/types.go
-//   (maxModelVisibleToolOutputJSONBytes, maxVisibleResultBytes).
-/** Maximum UTF-8 size of provider-request tool output/error JSON. */
 export const MaxProviderRequestToolOutputJsonBytes = ContentLimits.MaxProviderRequestToolOutputJsonBytes;
-/** Maximum UTF-8 size of one provider-produced tool-call input JSON value. */
 const MaxProviderToolCallInputJsonBytes = ContentLimits.MaxProviderToolCallInputJsonBytes;
-/** Maximum UTF-8 size of provider-native usage JSON. */
 const MaxProviderUsageJsonBytes = 16 * 1024;
-/** Maximum UTF-8 size of MCP tool input JSON. */
 export const MaxMcpToolInputJsonBytes = 64 * 1024;
-/** Maximum UTF-8 size of a safe provider error message. */
 export const MaxProviderErrorMessageBytes = 8 * 1024;
-/**
- * Maximum UTF-8 size of a serialized JSON schema accepted on provider requests
- * and MCP tool-list responses.
- */
 export const MaxSchemaBytes = 32 * 1024;
-/** Maximum UTF-8 size of serialized reasoning and provider stream metadata. */
 export const MaxMetadataBytes = ContentLimits.MaxMetadataBytes;
-/** Maximum UTF-8 size of descriptive attachment page-range and detail hints. */
 export const MaxAttachmentHintBytes = 128;
-// MaxProviderRequestAttachments: bound on the number of attachments in one provider
-// request (validateProviderRequest). The same cap also bounds the attachment-rejection
-// list carried on a stream event (validAttachmentRejections). This is a count bound
-// only. Transient byte limits are enforced separately by the resolver path, so
-// resident-byte bounds must not be inferred from this constant alone.
-// UPDATE-WITH: validateProviderRequest (request.attachments), validAttachmentRejections
-//   (both in this file).
-/** Maximum attachment count on one provider request or attachment-rejections event. */
 const MaxProviderRequestAttachments = ContentLimits.MaxProviderRequestAttachments;
-/** Largest positive Runtime binding generation representable by the protocol validators. */
 export const MaxBindingGeneration = 0xffffffff;
-/** Request-wide stable reasoning budget, including completed parts already handed off. */
 export const MaxStableReasoningPartsPerRequest = ContentLimits.MaxStableReasoningPartsPerRequest;
 export const MaxStableReasoningBytesPerRequest = ContentLimits.MaxStableReasoningBytesPerRequest;
-/** Encoded ProviderRequest fuse shared by Runtime send and Gateway receive. It
- * carries the catalog's largest full-context request with its envelope. */
 export const MaxProviderRequestMessageBytes = 64 * 1024 * 1024;
-/** Encoded complete-frame fuse shared by Gateway send and Runtime receive. */
 export const MaxProviderResponseFrameBytes = ContentLimits.MaxProviderResponseFrameBytes;
-/** Version 2 carries complete provider blocks with consecutive frame sequences. */
 const ProviderOutputContractVersion = 2;
-/** Recognizes cryptographically allocated durable content identities. */
 export function validProviderEventId(value: string): boolean {
   return /^evt_[0-9a-f]{32}$/.test(value);
 }
-/** Completed content contains Unicode scalars and fits the canonical JSON-string budget. */
 export function validProviderCompleteText(value: string): boolean {
   return hasOnlyUnicodeScalars(value) && validJsonString(value, MaxProviderContextTextJsonBytes);
 }
-/** Validates scalar JSON using the shared provider tool-call input budget. */
 export function validProviderToolCallInputJson(value: string): boolean {
   return validJson(value, MaxProviderToolCallInputJsonBytes);
 }
-/** Validates bounded scalar provider metadata objects. */
 export function validProviderMetadataJson(value: string): boolean {
   return validMetadata(value);
 }
@@ -130,44 +57,24 @@ const AllowedProviderRequestAttachmentMimes = new Set([
 	"image/webp",
 ]);
 
-/**
- * Result returned by Gateway wire validators.
- *
- * The `ok` discriminant lets callers continue with the typed message or reject it with the fixed,
- * non-diagnostic failure text without exposing malformed internal data.
- */
 export type ValidationResult =
 	| { readonly ok: true }
 	| {
 			readonly ok: false;
 			readonly message: "invalid internal request";
-			/** Fixed, non-payload diagnostic category safe for structured logs. */
 			readonly code?: string;
-			/** Fixed protocol member path safe for structured logs. */
 			readonly member?: string;
 	  };
 
-/**
- * Validates the bounded shape of one complete provider request before Gateway performs provider work.
- *
- * The check covers request and tenancy identities, the Runtime binding token and generation,
- * request-kind and model fields, segmented system input, provider context calls/results, tool definitions,
- * attachment origin shape and file-origin uniqueness, request limits, and reviewer output-schema use.
- * It does not authenticate the caller or verify that the binding token belongs to the request.
- */
 export function validateProviderRequest(
 	request: ProviderRequest,
 ): ValidationResult {
   if (request.outputContractVersion !== ProviderOutputContractVersion) {
     return invalidRequest("unsupported_output_contract", "output_contract_version");
   }
-  // Start is a Bridge ACK identity with the established bounded-identifier contract.
-  // Only newly Gateway-allocated content identities require the 32-hex shape.
   if (invalidBytes(request.modelRequestStartEventId, MaxIdBytes) || !hasOnlyUnicodeScalars(request.modelRequestStartEventId)) {
     return invalidRequest("invalid_start_event_id", "model_request_start_event_id");
   }
-  // Unknown or missing thread identity never enables previews. Normal complete
-  // delivery remains valid: admission is a separate frozen request decision.
 	for (const [member, value] of [
 		["request_id", request.requestId],
 		["model_request_id", request.modelRequestId],
@@ -311,8 +218,6 @@ export function validateProviderRequest(
 			return invalidRequest("invalid_attachment", "attachments.transient");
 		}
 	}
-	// maxOutputTokens zero is "unset": the provider's documented model output
-	// limit governs at lowering. Only negative values are malformed.
 	if (
 		request.limits === undefined ||
 		request.limits.maxOutputTokens < 0 ||
@@ -323,14 +228,6 @@ export function validateProviderRequest(
 	return { ok: true };
 }
 
-/**
- * Validates one normalized provider stream event carried by its originating gRPC stream.
- *
- * The event must carry exactly one payload matching a supported event type. Payload-specific checks
- * enforce bounded identifiers and text, JSON and metadata shape, non-negative usage and error values,
- * finish limits, and unique attachment-rejection origins. Complete-block ordering and terminal-event
- * sequencing require stream state and are checked by Gateway assembly and Runtime consumption.
- */
 export function validateProviderStreamEvent(
 	event: ProviderStreamEvent,
 ): ValidationResult {
@@ -530,7 +427,6 @@ function validRequestUsage(usage: RequestUsage): boolean {
 	);
 }
 
-/** Returns the longest valid-Unicode prefix whose UTF-8 encoding fits the byte budget. */
 export function truncateUtf8Bytes(value: string, maxBytes: number): string {
 	const encoder = new TextEncoder();
 	if (encoder.encode(value).byteLength <= maxBytes) {

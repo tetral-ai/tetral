@@ -324,6 +324,28 @@ it preserves the stated invariants and passes the named suites.
   `packages/protocol/src/binding-token.ts`.
 - **Lifecycle.** `ProviderRequest` is a complete snapshot for one turn; there is
   no cross-turn protocol state.
+- **Validation.** `validateProviderRequest` runs after the caller's authorization
+  and readiness and before binding-token verification, admission, attachment and
+  credential resolution and lowering; it checks one request alone and
+  authenticates nothing. `validateProviderStreamEvent` checks one complete frame
+  alone; the order of frames and the terminal event are checked by Gateway
+  assembly and by the Runtime. A failure returns the fixed message
+  `invalid internal request`, with a fixed `code` and protocol `member` that are
+  safe to log and hold no payload. Output contract version 2 carries complete
+  provider blocks with consecutive frame sequences. The request's start event ID
+  is an identity that Bridge acknowledged and is bounded like any identifier;
+  only a content identity that Gateway allocates has the `evt_` and 32-hex form.
+  A `maxOutputTokens` of zero leaves the model's own output limit in force; only
+  a negative value is malformed.
+- **Field bounds.** Short free text (system segments, tool descriptions, source
+  paths, provider-error messages) has a fixed 64 KiB sanity bound that is sized
+  to no payload; message text and reasoning are bounded by
+  `MaxProviderContextTextJsonBytes` instead, measured, as the Runtime measures
+  it, on the text's JSON string form so that escape-dense content meets one
+  limit. Tool output in a request is bounded at 512 KiB, which carries the MCP
+  formatter's 50 KiB raw result under the worst JSON escaping. The attachment
+  bound counts attachments, on a request and on a rejection event; the bytes of
+  a transient attachment are bounded on the resolver's path.
 - **Invariants.** `ProviderRequest` has no credential field, by design. The
   request channel is pinned at 64 MiB at both ends and is exercised with the
   1,050,000-token catalog-capacity vectors, including escape-dense tool-result
