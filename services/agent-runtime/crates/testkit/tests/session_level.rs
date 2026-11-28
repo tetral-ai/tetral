@@ -3,9 +3,11 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tetral_observability::Metrics;
-use tetral_runtime_core::ids::{RuntimeProcessId, SessionId, WorkspaceId};
+use tetral_runtime_core::ids::{RescheduleBudget, RuntimeProcessId, SessionId, WorkspaceId};
 use tetral_runtime_core::machine_table::{MachineRow, parse_machine_table};
-use tetral_runtime_core::session::{SessionGone, SessionHandle, SessionKey, SessionRegistry};
+use tetral_runtime_core::session::{
+    RetryBudgets, SessionGone, SessionHandle, SessionKey, SessionRegistry,
+};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 use tetral_runtime_kernel::{Scope, Task};
@@ -15,7 +17,7 @@ use tetral_runtime_pod::handlers::PodCommands;
 use tetral_runtime_pod::placement::Placement;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
-use tetral_runtime_testkit::fake_bridge::{FakeBridge, fake_bridge};
+use tetral_runtime_testkit::fake_bridge::{FakeBridge, fake_bridge, panic_site};
 use tetral_runtime_testkit::pod_harness::{FLUSH_BUDGET, Recorded, recorded_telemetry, shaped};
 use tetral_runtime_testkit::{TestClock, run};
 use tonic::{Response, Status};
@@ -24,6 +26,16 @@ const WORKSPACE: &str = "default";
 const POD_UID: &str = "pod-uid-1";
 const PROCESS: &str = "process-1";
 const MODEL: &str = "anthropic/claude-opus-5-5";
+const REGISTRY_TASKS: usize = 1;
+const TASKS_OF_A_RESIDENT_SESSION: usize = 2;
+const S_BUDGETS: RetryBudgets = RetryBudgets {
+    provider_reschedule: RescheduleBudget(5),
+    compaction_reschedule: RescheduleBudget(7),
+};
+const T_BUDGETS: RetryBudgets = RetryBudgets {
+    provider_reschedule: RescheduleBudget(11),
+    compaction_reschedule: RescheduleBudget(13),
+};
 
 type Answer<T> = Result<T, (tonic::Code, String)>;
 
@@ -115,11 +127,17 @@ impl Pod {
         })
     }
 
-    async fn resident(&mut self, session: &str, config: &str, machines: &str) -> SessionHandle {
+    async fn resident(
+        &mut self,
+        session: &str,
+        config: &str,
+        machines: &str,
+        budgets: RetryBudgets,
+    ) -> SessionHandle {
         let waiting = self.wait_ready(&self.root, session);
         let held = self.bridge.next().await;
         assert_eq!(held.method, "LoadContext");
-        held.answer(&loaded(config, machines));
+        held.answer(&loaded(config, machines, budgets));
         waiting
             .join()
             .await
@@ -157,10 +175,21 @@ fn load(session: &str) -> bridge::LoadContextRequest {
     }
 }
 
-fn loaded(config: &str, machines: &str) -> bridge::LoadContextResponse {
+fn budgets(provider: i64, compaction: i64) -> RetryBudgets {
+    RetryBudgets {
+        provider_reschedule: RescheduleBudget(provider),
+        compaction_reschedule: RescheduleBudget(compaction),
+    }
+}
+
+fn loaded(config: &str, machines: &str, budgets: RetryBudgets) -> bridge::LoadContextResponse {
     bridge::LoadContextResponse {
         runtime_config_json: config.to_owned(),
         machine_table_json: machines.to_owned(),
+        retry_budgets: Some(bridge::RetryBudgets {
+            provider_reschedule: budgets.provider_reschedule.0,
+            compaction_reschedule: budgets.compaction_reschedule.0,
+        }),
         ..bridge::LoadContextResponse::default()
     }
 }
@@ -191,19 +220,23 @@ fn machines(computer: &str) -> String {
     .to_string()
 }
 
-fn resident_values(config: &str, machines: &str) -> (SessionConfig, Vec<MachineRow>) {
+type Resident = (SessionConfig, Vec<MachineRow>, RetryBudgets);
+
+fn resident_values(config: &str, machines: &str, budgets: RetryBudgets) -> Resident {
     (
         parse_session_config(config).expect("the test's config parses"),
         parse_machine_table(machines).expect("the test's machine table parses"),
+        budgets,
     )
 }
 
-async fn read(
-    handle: &SessionHandle,
-    pod: &Pod,
-) -> Result<(SessionConfig, Vec<MachineRow>), SessionGone> {
+async fn read(handle: &SessionHandle, pod: &Pod) -> Result<Resident, SessionGone> {
     let context = handle.thread_context(&pod.root.signal()).await?;
-    Ok(((*context.config).clone(), context.machine_table.to_vec()))
+    Ok((
+        (*context.config).clone(),
+        context.machine_table.to_vec(),
+        context.retry_budgets,
+    ))
 }
 
 fn apply_request(
@@ -322,7 +355,9 @@ fn config_records(recorded: &Recorded) -> Vec<Value> {
         .records()
         .into_iter()
         .filter(|record| {
-            record["msg"] == "config.parse_failed" || record["msg"] == "config.identity_conflict"
+            record["msg"] == "config.parse_failed"
+                || record["msg"] == "config.identity_conflict"
+                || record["msg"] == "task.defect"
         })
         .map(shaped)
         .collect()
@@ -339,8 +374,12 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
             config(4, "Write the release notes.", false),
         );
         let (s_machines, t_machines) = (machines("comp_s_cloud"), machines("comp_t_laptop"));
-        let s = pod.resident("sesn_s", &s_config, &s_machines).await;
-        let t = pod.resident("sesn_t", &t_config, &t_machines).await;
+        let s = pod
+            .resident("sesn_s", &s_config, &s_machines, S_BUDGETS)
+            .await;
+        let t = pod
+            .resident("sesn_t", &t_config, &t_machines, T_BUDGETS)
+            .await;
         let s_next = config(5, "Review the pull request and its tests.", false);
         let t_next = config(5, "Write the release notes in French.", true);
         let both_resident = (read(&s, &pod).await, read(&t, &pod).await);
@@ -357,13 +396,13 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
             (both_resident, s_applied, after_s_update, t_applied),
             (
                 (
-                    Ok(resident_values(&s_config, &s_machines)),
-                    Ok(resident_values(&t_config, &t_machines))
+                    Ok(resident_values(&s_config, &s_machines, S_BUDGETS)),
+                    Ok(resident_values(&t_config, &t_machines, T_BUDGETS))
                 ),
                 applied(),
                 (
-                    Ok(resident_values(&s_next, &s_machines)),
-                    Ok(resident_values(&t_config, &t_machines))
+                    Ok(resident_values(&s_next, &s_machines, S_BUDGETS)),
+                    Ok(resident_values(&t_config, &t_machines, T_BUDGETS))
                 ),
                 applied(),
             ),
@@ -378,6 +417,7 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
         held.answer(&loaded(
             &config(1, "Triage the issues.", true),
             &machines("comp_u_cloud"),
+            budgets(3, 2),
         ));
         let u = second
             .join()
@@ -460,11 +500,14 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
             ),
             (
                 "runtimepod_active_sessions 3".to_owned(),
-                4,
+                REGISTRY_TASKS + 3 * TASKS_OF_A_RESIDENT_SESSION,
                 "runtimepod_active_sessions 2".to_owned(),
-                3,
-                (Err(SessionGone), Ok(resident_values(&t_next, &t_machines))),
-                Ok(resident_values(&t_later, &t_machines)),
+                REGISTRY_TASKS + 2 * TASKS_OF_A_RESIDENT_SESSION,
+                (
+                    Err(SessionGone),
+                    Ok(resident_values(&t_next, &t_machines, T_BUDGETS))
+                ),
+                Ok(resident_values(&t_later, &t_machines, T_BUDGETS)),
             ),
         );
         pod.root.close().await;
@@ -479,7 +522,9 @@ fn each_delivery_of_a_config_is_answered_by_the_cell_of_its_session() {
         let mut pod = start(&recorded);
         let installed = config(3, "Operate.", true);
         let table = machines("comp_cloud");
-        let session = pod.resident("sesn_cells", &installed, &table).await;
+        let session = pod
+            .resident("sesn_cells", &installed, &table, budgets(3, 2))
+            .await;
         let other_digest = config(3, "Operate differently.", true);
         let next = config(4, "Operate.", false);
         let golden = include_str!("../../../../../internal/runtimeconfig/testdata/toolsets.json")
@@ -523,10 +568,10 @@ fn each_delivery_of_a_config_is_answered_by_the_cell_of_its_session() {
                 config_duplicate(),
                 config_duplicate(),
                 applied(),
-                Ok(resident_values(&next, &table)),
+                Ok(resident_values(&next, &table, budgets(3, 2))),
                 no_residency(),
                 applied(),
-                Ok(resident_values(&golden, &table)),
+                Ok(resident_values(&golden, &table, budgets(3, 2))),
             ),
         );
         assert_eq!(
@@ -557,7 +602,9 @@ fn a_hot_update_that_does_not_parse_is_refused_for_good_and_leaves_the_installed
         let mut pod = start(&recorded);
         let installed = config(8, "Operate.", true);
         let table = machines("comp_cloud");
-        let session = pod.resident("sesn_invalid", &installed, &table).await;
+        let session = pod
+            .resident("sesn_invalid", &installed, &table, budgets(3, 2))
+            .await;
         let refused = pod
             .apply(apply_request("sesn_invalid", 1, 9, "not json"))
             .answer()
@@ -570,7 +617,7 @@ fn a_hot_update_that_does_not_parse_is_refused_for_good_and_leaves_the_installed
             ),
             (
                 config_rejected(pod::ApplyRuntimeConfigFailure::ConfigInvalid, false),
-                Ok(resident_values(&installed, &table)),
+                Ok(resident_values(&installed, &table, budgets(3, 2))),
                 vec![json!({
                     "event": "config.parse_failed",
                     "operation": "config",
@@ -584,6 +631,155 @@ fn a_hot_update_that_does_not_parse_is_refused_for_good_and_leaves_the_installed
                     "error.message_safe": "session config does not parse",
                     "error.message": "session config does not parse",
                 })],
+            ),
+        );
+        pod.root.close().await;
+    });
+}
+
+#[test]
+fn a_hot_update_of_a_generation_not_above_the_installed_one_is_a_duplicate_without_a_parse() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let installed = config(6, "Operate.", true);
+        let table = machines("comp_cloud");
+        let session = pod
+            .resident("sesn_stale", &installed, &table, budgets(3, 2))
+            .await;
+        let stale = pod
+            .apply(apply_request("sesn_stale", 1, 5, "not json"))
+            .answer()
+            .await;
+        let stale_records = config_records(&recorded);
+        let newer = pod
+            .apply(apply_request("sesn_stale", 1, 7, "not json"))
+            .answer()
+            .await;
+        assert_eq!(
+            (
+                stale,
+                stale_records,
+                newer,
+                read(&session, &pod).await,
+                config_records(&recorded)
+            ),
+            (
+                config_duplicate(),
+                Vec::new(),
+                config_rejected(pod::ApplyRuntimeConfigFailure::ConfigInvalid, false),
+                Ok(resident_values(&installed, &table, budgets(3, 2))),
+                vec![json!({
+                    "event": "config.parse_failed",
+                    "operation": "config",
+                    "component": "agent-runtime",
+                    "session.id": "sesn_stale",
+                    "workspace.id": WORKSPACE,
+                    "config.generation": 7,
+                    "message": "session config does not parse",
+                    "error.class": "config_invalid",
+                    "error.code": "config_invalid",
+                    "error.message_safe": "session config does not parse",
+                    "error.message": "session config does not parse",
+                })],
+            ),
+        );
+        pod.root.close().await;
+    });
+}
+
+#[test]
+fn a_panic_in_the_load_of_a_session_is_recorded_once_and_the_session_loads_again_at_its_next_use() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let (t_config, t_machines) = (config(2, "Write the notes.", true), machines("comp_t"));
+        let t = pod
+            .resident("sesn_t", &t_config, &t_machines, T_BUDGETS)
+            .await;
+        let t_before = read(&t, &pod).await;
+
+        let panicking = pod.wait_ready(&pod.root, "sesn_s");
+        let held = pod.bridge.next().await;
+        let _ = held.panic();
+        let after_panic = panicking.join().await.map(|handle| handle.is_some());
+        let cleanup_after_panic = pod
+            .cleanup(cleanup_request("sesn_s", 1, "cleanup_s"))
+            .answer()
+            .await;
+        assert_eq!((after_panic, cleanup_after_panic), (Ok(false), completed()));
+        let (s_config, s_machines) = (config(3, "Review.", false), machines("comp_s"));
+        let s = pod
+            .resident("sesn_s", &s_config, &s_machines, S_BUDGETS)
+            .await;
+
+        let unparsed = pod.wait_ready(&pod.root, "sesn_p");
+        let held = pod.bridge.next().await;
+        let _ = held.answer(&loaded("not json", &machines("comp_p"), budgets(3, 2)));
+        let after_parse_failure = unparsed.join().await.map(|handle| handle.is_some());
+
+        let cancelled_scope = pod.root.child();
+        let cancelled = pod.wait_ready(&cancelled_scope, "sesn_c");
+        let held = pod.bridge.next().await;
+        cancelled_scope.close().await;
+        let after_cancel = cancelled.join().await.map(|handle| handle.is_some());
+        let _ = held.answer(&loaded(
+            &config(1, "Wait.", true),
+            &machines("comp_c"),
+            budgets(3, 2),
+        ));
+
+        let (file, line) = panic_site();
+        assert_eq!(
+            (
+                read(&s, &pod).await,
+                read(&t, &pod).await,
+                t_before,
+                after_parse_failure,
+                after_cancel,
+            ),
+            (
+                Ok(resident_values(&s_config, &s_machines, S_BUDGETS)),
+                Ok(resident_values(&t_config, &t_machines, T_BUDGETS)),
+                Ok(resident_values(&t_config, &t_machines, T_BUDGETS)),
+                Ok(false),
+                Ok(false),
+            ),
+        );
+        let resident_count = pod.active_sessions().await;
+        assert_eq!(
+            (resident_count, config_records(&recorded)),
+            (
+                "runtimepod_active_sessions 3".to_owned(),
+                vec![
+                    json!({
+                        "event": "task.defect",
+                        "event.kind": "task.defect",
+                        "operation": "task",
+                        "component": "agent-runtime",
+                        "session.id": "sesn_s",
+                        "workspace.id": WORKSPACE,
+                        "error.class": "defect",
+                        "error.code": "panic",
+                        "error.message_safe": "internal defect",
+                        "code.file.path": file,
+                        "code.line.number": line,
+                    }),
+                    json!({
+                        "event": "config.parse_failed",
+                        "operation": "config",
+                        "component": "agent-runtime",
+                        "session.id": "sesn_p",
+                        "workspace.id": WORKSPACE,
+                        "message": "session config does not parse",
+                        "error.class": "config_invalid",
+                        "error.code": "config_invalid",
+                        "error.message_safe": "session config does not parse",
+                        "error.message": "session config does not parse",
+                    }),
+                ],
             ),
         );
         pod.root.close().await;

@@ -1087,6 +1087,7 @@ dependencies = [
  "tetral-runtime-kernel",
  "tetral-runtime-protocol",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]

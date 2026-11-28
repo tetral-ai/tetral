@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use tetral_observability::{Cause, FieldValue, Gauge, write_failure};
+use tetral_observability::{Cause, FieldValue, Gauge, NO_CAUSE, write_failure};
 use tetral_runtime_kernel::{
-    DEFAULT_QUEUE_BOUND, QueueReceiver, QueueSender, Scope, SharedWork, Spawner, StopSignal,
-    Stopped, bounded_queue, race,
+    DEFAULT_QUEUE_BOUND, Defect, QueueReceiver, QueueSender, Scope, Spawner, StopSignal, Stopped,
+    Task, TaskFailure, bounded_queue, race,
 };
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
@@ -12,7 +12,7 @@ use crate::bridge_methods::LoadContext;
 use crate::failures::RuntimeFailure;
 use crate::ids::{
     BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest,
-    RequestIdentity, SessionId, WorkspaceId,
+    RequestIdentity, RescheduleBudget, SessionId, WorkspaceId,
 };
 use crate::machine_table::{MachineRow, parse_machine_table};
 use crate::ports::BridgeCalls;
@@ -20,6 +20,7 @@ use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_con
 
 const REPLY_BOUND: usize = 1;
 const COMPONENT: &str = "agent-runtime";
+const TASK_DEFECT: &str = "task.defect";
 const ACTIVE_SESSIONS: (&str, &str) = (
     "runtimepod_active_sessions",
     "Runtime Pod hot-state sessions currently resident.",
@@ -37,10 +38,17 @@ pub struct BindingFence {
     pub generation: BindingGeneration,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetryBudgets {
+    pub provider_reschedule: RescheduleBudget,
+    pub compaction_reschedule: RescheduleBudget,
+}
+
 #[derive(Clone, Debug)]
 pub struct ThreadContext {
     pub config: Arc<SessionConfig>,
     pub machine_table: Arc<[MachineRow]>,
+    pub retry_budgets: RetryBudgets,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -128,20 +136,19 @@ enum SessionCommand {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Installed {
     Replaced,
-    AlreadyCurrent,
+    Current,
+    Stale,
 }
 
-type Readiness = SharedWork<Result<SessionHandle, ReadinessFailure>>;
+type ReadyReply = Result<SessionHandle, ReadinessFailure>;
 
-enum ReadyReply {
-    Resident(SessionHandle),
-    Loading(Readiness),
-}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Residency(u64);
 
-enum Target {
-    Absent,
-    Loading(Readiness),
-    Resident(SessionHandle),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Memo {
+    generation: ConfigGeneration,
+    digest: ContentDigest,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -167,9 +174,39 @@ struct Flight {
     waiters: Vec<Waiter>,
 }
 
-enum Entry {
-    Loading { scope: Scope, ready: Readiness },
-    Resident { scope: Scope, handle: SessionHandle },
+struct Entry {
+    residency: Residency,
+    scope: Scope,
+    fence: Option<BindingFence>,
+    memo: Option<Memo>,
+    state: EntryState,
+}
+
+enum EntryState {
+    Loading {
+        waiters: Vec<QueueSender<ReadyReply>>,
+        configs: Vec<ConfigRequest>,
+    },
+    Resident(SessionHandle),
+}
+
+struct LoadedSession {
+    handle: SessionHandle,
+    task: Task<()>,
+}
+
+enum LoadEnd {
+    Failed(ReadinessFailure),
+    Defect(Defect),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConfigOutcome {
+    Applied,
+    Current,
+    Stale,
+    NoResidency,
+    Rejected(ConfigRejection),
 }
 
 enum RegistryMessage {
@@ -193,15 +230,23 @@ enum RegistryMessage {
     },
     Loaded {
         key: SessionKey,
-        handle: Option<SessionHandle>,
+        residency: Residency,
+        outcome: Result<SessionHandle, LoadEnd>,
+    },
+    Ended {
+        key: SessionKey,
+        residency: Residency,
+        defect: Defect,
     },
     Release {
         key: SessionKey,
+        residency: Residency,
         reply: QueueSender<Scope>,
     },
     ConfigSettled {
         request: ConfigRequest,
-        answer: ConfigAnswer,
+        residency: Residency,
+        outcome: ConfigOutcome,
     },
     CleanupSettled {
         flight: FlightKey,
@@ -255,18 +300,7 @@ impl SessionRegistry {
         metrics: &tetral_observability::Metrics,
     ) -> SessionRegistry {
         let (messages, receiver) = bounded_queue(DEFAULT_QUEUE_BOUND);
-        let registry = Registry {
-            calls,
-            pod: pod.clone(),
-            messages: messages.clone(),
-            active: metrics
-                .registry()
-                .gauge(ACTIVE_SESSIONS.0, ACTIVE_SESSIONS.1, &[]),
-            sessions: BTreeMap::new(),
-            fences: BTreeMap::new(),
-            memo: BTreeMap::new(),
-            flights: BTreeMap::new(),
-        };
+        let registry = Registry::new(pod, calls, metrics, messages.clone());
         drop(pod.spawn(registry.run(receiver)));
         SessionRegistry { messages }
     }
@@ -278,16 +312,12 @@ impl SessionRegistry {
         signal: &StopSignal,
     ) -> Result<SessionHandle, ReadinessFailure> {
         let (reply, answer) = bounded_queue(REPLY_BOUND);
-        let ready = self
+        match self
             .ask(RegistryMessage::Ready { key, load, reply }, answer, signal)
             .await
-            .map_err(|Stopped| ReadinessFailure::Aborted)?;
-        match ready {
-            ReadyReply::Resident(handle) => Ok(handle),
-            ReadyReply::Loading(ready) => match ready.wait(signal).await {
-                Ok(Ok(outcome)) => outcome,
-                Ok(Err(_)) | Err(Stopped) => Err(ReadinessFailure::Aborted),
-            },
+        {
+            Ok(ready) => ready,
+            Err(Stopped) => Err(ReadinessFailure::Aborted),
         }
     }
 
@@ -348,13 +378,31 @@ struct Registry<B> {
     pod: Spawner,
     messages: QueueSender<RegistryMessage>,
     active: Gauge,
+    next_residency: u64,
     sessions: BTreeMap<SessionKey, Entry>,
-    fences: BTreeMap<SessionKey, BindingFence>,
-    memo: BTreeMap<SessionKey, (ConfigGeneration, ContentDigest)>,
     flights: BTreeMap<FlightKey, Flight>,
 }
 
 impl<B: BridgeCalls> Registry<B> {
+    fn new(
+        pod: &Spawner,
+        calls: B,
+        metrics: &tetral_observability::Metrics,
+        messages: QueueSender<RegistryMessage>,
+    ) -> Registry<B> {
+        Registry {
+            calls,
+            pod: pod.clone(),
+            messages,
+            active: metrics
+                .registry()
+                .gauge(ACTIVE_SESSIONS.0, ACTIVE_SESSIONS.1, &[]),
+            next_residency: 0,
+            sessions: BTreeMap::new(),
+            flights: BTreeMap::new(),
+        }
+    }
+
     async fn run(mut self, mut messages: QueueReceiver<RegistryMessage>) {
         let signal = self.pod.signal();
         while let Ok(Some(message)) = messages.receive(&signal).await {
@@ -365,8 +413,7 @@ impl<B: BridgeCalls> Registry<B> {
     async fn handle(&mut self, message: RegistryMessage, signal: &StopSignal) {
         match message {
             RegistryMessage::Ready { key, load, reply } => {
-                let ready = self.ready(key, load);
-                answer(&reply, ready, signal).await;
+                self.ready(key, load, reply, signal).await
             }
             RegistryMessage::CheckFence { key, fence, reply } => {
                 let check = if self.fence_holds(&key, &fence) {
@@ -380,39 +427,51 @@ impl<B: BridgeCalls> Registry<B> {
             RegistryMessage::Cleanup { request, reply } => {
                 self.cleanup(request, reply, signal).await
             }
-            RegistryMessage::Loaded { key, handle } => self.loaded(key, handle),
-            RegistryMessage::Release { key, reply } => {
-                self.fences.remove(&key);
-                self.memo.remove(&key);
-                let scope = match self.sessions.remove(&key) {
-                    Some(Entry::Resident { scope, .. }) => {
-                        self.active.add(-1.0, &[]);
-                        scope
-                    }
-                    Some(Entry::Loading { scope, .. }) => scope,
-                    None => return,
-                };
-                answer(&reply, scope, signal).await;
-            }
-            RegistryMessage::ConfigSettled { request, answer } => {
-                match answer {
-                    ConfigAnswer::Applied | ConfigAnswer::Duplicate => {
-                        self.memo
-                            .insert(request.key.clone(), (request.generation, request.digest));
-                        self.fences
-                            .insert(request.key.clone(), request.fence.clone());
-                    }
-                    ConfigAnswer::NoResidency => {
-                        self.memo.remove(&request.key);
-                        self.fences.remove(&request.key);
-                    }
-                    ConfigAnswer::Rejected(_) => {}
+            RegistryMessage::Loaded {
+                key,
+                residency,
+                outcome,
+            } => self.loaded(key, residency, outcome, signal).await,
+            RegistryMessage::Ended {
+                key,
+                residency,
+                defect,
+            } => {
+                record_session_defect(&key, &defect);
+                if let Some(scope) = self.evict(&key, residency) {
+                    drop(self.pod.spawn(scope.close()));
                 }
-                let flight = FlightKey {
-                    key: request.key,
-                    operation: Operation::Config(request.generation),
-                };
-                self.settle(&flight, Settled::Config(answer), signal).await;
+            }
+            RegistryMessage::Release {
+                key,
+                residency,
+                reply,
+            } => {
+                if let Some(scope) = self.evict(&key, residency) {
+                    answer(&reply, scope, signal).await;
+                }
+            }
+            RegistryMessage::ConfigSettled {
+                request,
+                residency,
+                outcome,
+            } => {
+                if let Some(entry) = self.entry_of(&request.key, residency) {
+                    match outcome {
+                        ConfigOutcome::Applied | ConfigOutcome::Current => {
+                            entry.memo = Some(Memo {
+                                generation: request.generation,
+                                digest: request.digest,
+                            });
+                            entry.fence = Some(request.fence.clone());
+                        }
+                        ConfigOutcome::Stale => entry.fence = Some(request.fence.clone()),
+                        ConfigOutcome::NoResidency | ConfigOutcome::Rejected(_) => {}
+                    }
+                }
+                let flight = config_flight(&request);
+                self.settle(&flight, Settled::Config(outcome.answer()), signal)
+                    .await;
             }
             RegistryMessage::CleanupSettled { flight, answer } => {
                 self.settle(&flight, Settled::Cleanup(answer), signal).await;
@@ -420,57 +479,136 @@ impl<B: BridgeCalls> Registry<B> {
         }
     }
 
+    fn entry_of(&mut self, key: &SessionKey, residency: Residency) -> Option<&mut Entry> {
+        self.sessions
+            .get_mut(key)
+            .filter(|entry| entry.residency == residency)
+    }
+
+    fn evict(&mut self, key: &SessionKey, residency: Residency) -> Option<Scope> {
+        let resident = self.sessions.get(key).is_some_and(|entry| {
+            entry.residency == residency && matches!(entry.state, EntryState::Resident(_))
+        });
+        if !resident {
+            return None;
+        }
+        let entry = self.sessions.remove(key)?;
+        self.active.add(-1.0, &[]);
+        Some(entry.scope)
+    }
+
     fn fence_holds(&self, key: &SessionKey, fence: &BindingFence) -> bool {
-        self.fences.get(key).is_none_or(|held| held == fence)
+        self.sessions
+            .get(key)
+            .and_then(|entry| entry.fence.as_ref())
+            .is_none_or(|held| held == fence)
     }
 
-    fn target(&self, key: &SessionKey) -> Target {
-        match self.sessions.get(key) {
-            None => Target::Absent,
-            Some(Entry::Loading { ready, .. }) => Target::Loading(ready.clone()),
-            Some(Entry::Resident { handle, .. }) => Target::Resident(handle.clone()),
+    async fn ready(
+        &mut self,
+        key: SessionKey,
+        load: bridge::LoadContextRequest,
+        reply: QueueSender<ReadyReply>,
+        signal: &StopSignal,
+    ) {
+        match self.sessions.get_mut(&key).map(|entry| &mut entry.state) {
+            Some(EntryState::Resident(handle)) => {
+                let handle = handle.clone();
+                answer(&reply, Ok(handle), signal).await;
+            }
+            Some(EntryState::Loading { waiters, .. }) => waiters.push(reply),
+            None => self.start_load(key, load, reply),
         }
     }
 
-    fn ready(&mut self, key: SessionKey, load: bridge::LoadContextRequest) -> ReadyReply {
-        match self.target(&key) {
-            Target::Resident(handle) => return ReadyReply::Resident(handle),
-            Target::Loading(ready) => return ReadyReply::Loading(ready),
-            Target::Absent => {}
-        }
+    fn start_load(
+        &mut self,
+        key: SessionKey,
+        load: bridge::LoadContextRequest,
+        reply: QueueSender<ReadyReply>,
+    ) {
+        self.next_residency += 1;
+        let residency = Residency(self.next_residency);
         let scope = self.pod.child();
-        let ready = SharedWork::start(
-            &scope,
-            load_session(
-                self.calls.clone(),
-                key.clone(),
-                load,
-                scope.spawner(),
-                self.messages.clone(),
-            ),
-        );
+        let task = scope.spawn(load_session(
+            self.calls.clone(),
+            key.clone(),
+            load,
+            scope.spawner(),
+        ));
+        drop(self.pod.spawn(watch_session(
+            key.clone(),
+            residency,
+            task,
+            self.messages.clone(),
+            self.pod.signal(),
+        )));
         self.sessions.insert(
             key,
-            Entry::Loading {
+            Entry {
+                residency,
                 scope,
-                ready: ready.clone(),
+                fence: None,
+                memo: None,
+                state: EntryState::Loading {
+                    waiters: vec![reply],
+                    configs: Vec::new(),
+                },
             },
         );
-        ReadyReply::Loading(ready)
     }
 
-    fn loaded(&mut self, key: SessionKey, handle: Option<SessionHandle>) {
-        let Some(Entry::Loading { scope, ready }) = self.sessions.remove(&key) else {
-            panic!("a session's load ends only while the registry holds its loading entry");
+    async fn loaded(
+        &mut self,
+        key: SessionKey,
+        residency: Residency,
+        outcome: Result<SessionHandle, LoadEnd>,
+        signal: &StopSignal,
+    ) {
+        let loading = self.sessions.get(&key).is_some_and(|entry| {
+            entry.residency == residency && matches!(entry.state, EntryState::Loading { .. })
+        });
+        let entry = match self.sessions.remove(&key) {
+            Some(entry) if loading => entry,
+            _ => panic!("a session's load ends only while the registry holds its loading entry"),
         };
-        match handle {
-            Some(handle) => {
+        let EntryState::Loading { waiters, configs } = entry.state else {
+            panic!("a loading entry holds the waiters of its load");
+        };
+        match outcome {
+            Ok(handle) => {
                 self.active.add(1.0, &[]);
-                self.sessions.insert(key, Entry::Resident { scope, handle });
+                self.sessions.insert(
+                    key,
+                    Entry {
+                        state: EntryState::Resident(handle.clone()),
+                        ..entry
+                    },
+                );
+                for waiter in waiters {
+                    answer(&waiter, Ok(handle.clone()), signal).await;
+                }
+                for request in configs {
+                    self.start_config(handle.clone(), residency, request);
+                }
             }
-            None => {
-                drop(ready);
-                drop(self.pod.spawn(scope.close()));
+            Err(end) => {
+                drop(self.pod.spawn(entry.scope.close()));
+                let failure = match end {
+                    LoadEnd::Failed(failure) => failure,
+                    LoadEnd::Defect(defect) => {
+                        record_session_defect(&key, &defect);
+                        ReadinessFailure::Aborted
+                    }
+                };
+                for waiter in waiters {
+                    answer(&waiter, Err(failure.clone()), signal).await;
+                }
+                for request in configs {
+                    let flight = config_flight(&request);
+                    let settled = Settled::Config(ConfigAnswer::NoResidency);
+                    self.settle(&flight, settled, signal).await;
+                }
             }
         }
     }
@@ -485,10 +623,7 @@ impl<B: BridgeCalls> Registry<B> {
             let rejected = ConfigAnswer::Rejected(ConfigRejection::BindingMismatch);
             return answer(&reply, rejected, signal).await;
         }
-        let flight = FlightKey {
-            key: request.key.clone(),
-            operation: Operation::Config(request.generation),
-        };
+        let flight = config_flight(&request);
         if let Some(held) = self.flights.get_mut(&flight) {
             if held.identity == request.identity {
                 held.waiters.push(Waiter::Config(reply));
@@ -497,19 +632,28 @@ impl<B: BridgeCalls> Registry<B> {
             let rejected = ConfigAnswer::Rejected(ConfigRejection::IdentityConflict);
             return answer(&reply, rejected, signal).await;
         }
-        if let Some((generation, digest)) = self.memo.get(&request.key)
-            && *generation == request.generation
+        let Some(entry) = self.sessions.get_mut(&request.key) else {
+            return answer(&reply, ConfigAnswer::NoResidency, signal).await;
+        };
+        if let Some(memo) = entry.memo
+            && memo.generation == request.generation
         {
-            if *digest == request.digest {
-                self.fences
-                    .insert(request.key.clone(), request.fence.clone());
+            if memo.digest == request.digest {
+                entry.fence = Some(request.fence.clone());
                 return answer(&reply, ConfigAnswer::Duplicate, signal).await;
             }
             record_identity_conflict(&request.key, request.generation);
             let rejected = ConfigAnswer::Rejected(ConfigRejection::IdentityConflict);
             return answer(&reply, rejected, signal).await;
         }
-        let target = self.target(&request.key);
+        let residency = entry.residency;
+        let resident = match &mut entry.state {
+            EntryState::Loading { configs, .. } => {
+                configs.push(request.clone());
+                None
+            }
+            EntryState::Resident(handle) => Some(handle.clone()),
+        };
         self.flights.insert(
             flight,
             Flight {
@@ -518,11 +662,21 @@ impl<B: BridgeCalls> Registry<B> {
                 waiters: Vec::new(),
             },
         );
+        if let Some(handle) = resident {
+            self.start_config(handle, residency, request);
+        }
+    }
+
+    fn start_config(&self, handle: SessionHandle, residency: Residency, request: ConfigRequest) {
         let registry = self.messages.clone();
         let pod_signal = self.pod.signal();
         drop(self.pod.spawn(async move {
-            let answer = apply_config(target, &request, &pod_signal).await;
-            let settled = RegistryMessage::ConfigSettled { request, answer };
+            let outcome = apply_config(&handle, &request, &pod_signal).await;
+            let settled = RegistryMessage::ConfigSettled {
+                request,
+                residency,
+                outcome,
+            };
             drop(registry.send(settled, &pod_signal, None).await);
         }));
     }
@@ -549,17 +703,20 @@ impl<B: BridgeCalls> Registry<B> {
             let rejected = CleanupAnswer::Rejected(CleanupRejection::IdentityConflict);
             return answer(&reply, rejected, signal).await;
         }
-        let handle = match self.target(&request.key) {
-            Target::Absent => {
-                self.fences.remove(&request.key);
-                self.memo.remove(&request.key);
-                return answer(&reply, CleanupAnswer::Completed, signal).await;
-            }
-            Target::Loading(_) => {
+        let (handle, residency) = match self.sessions.get(&request.key) {
+            None => return answer(&reply, CleanupAnswer::Completed, signal).await,
+            Some(Entry {
+                state: EntryState::Loading { .. },
+                ..
+            }) => {
                 let rejected = CleanupAnswer::Rejected(CleanupRejection::SessionBusy);
                 return answer(&reply, rejected, signal).await;
             }
-            Target::Resident(handle) => handle,
+            Some(Entry {
+                state: EntryState::Resident(handle),
+                residency,
+                ..
+            }) => (handle.clone(), *residency),
         };
         self.flights.insert(
             flight.clone(),
@@ -572,7 +729,8 @@ impl<B: BridgeCalls> Registry<B> {
         let registry = self.messages.clone();
         let pod_signal = self.pod.signal();
         drop(self.pod.spawn(async move {
-            let answer = leave_session(handle, request.key, &registry, &pod_signal).await;
+            let answer =
+                leave_session(handle, request.key, residency, &registry, &pod_signal).await;
             let settled = RegistryMessage::CleanupSettled { flight, answer };
             drop(registry.send(settled, &pod_signal, None).await);
         }));
@@ -585,6 +743,24 @@ impl<B: BridgeCalls> Registry<B> {
         settled.answer_first(held.first, signal).await;
         for waiter in held.waiters {
             settled.answer_waiter(waiter, signal).await;
+        }
+    }
+}
+
+fn config_flight(request: &ConfigRequest) -> FlightKey {
+    FlightKey {
+        key: request.key.clone(),
+        operation: Operation::Config(request.generation),
+    }
+}
+
+impl ConfigOutcome {
+    fn answer(self) -> ConfigAnswer {
+        match self {
+            ConfigOutcome::Applied => ConfigAnswer::Applied,
+            ConfigOutcome::Current | ConfigOutcome::Stale => ConfigAnswer::Duplicate,
+            ConfigOutcome::NoResidency => ConfigAnswer::NoResidency,
+            ConfigOutcome::Rejected(rejection) => ConfigAnswer::Rejected(rejection),
         }
     }
 }
@@ -625,73 +801,117 @@ async fn answer<T>(reply: &QueueSender<T>, value: T, signal: &StopSignal) {
     drop(reply.send(value, signal, None).await);
 }
 
+async fn watch_session(
+    key: SessionKey,
+    residency: Residency,
+    load: Task<Result<LoadedSession, ReadinessFailure>>,
+    registry: QueueSender<RegistryMessage>,
+    signal: StopSignal,
+) {
+    let loaded = match race(&signal, load.join()).await {
+        Err(Stopped) => return,
+        Ok(Ok(Ok(loaded))) => Ok(loaded),
+        Ok(Ok(Err(failure))) => Err(LoadEnd::Failed(failure)),
+        Ok(Err(TaskFailure::Defect(defect))) => Err(LoadEnd::Defect(defect)),
+        Ok(Err(TaskFailure::Aborted)) => Err(LoadEnd::Failed(ReadinessFailure::Aborted)),
+    };
+    let (outcome, task) = match loaded {
+        Ok(loaded) => (Ok(loaded.handle), Some(loaded.task)),
+        Err(end) => (Err(end), None),
+    };
+    let message = RegistryMessage::Loaded {
+        key: key.clone(),
+        residency,
+        outcome,
+    };
+    drop(registry.send(message, &signal, None).await);
+    let Some(task) = task else {
+        return;
+    };
+    if let Ok(Err(TaskFailure::Defect(defect))) = race(&signal, task.join()).await {
+        let message = RegistryMessage::Ended {
+            key,
+            residency,
+            defect,
+        };
+        drop(registry.send(message, &signal, None).await);
+    }
+}
+
 async fn load_session<B: BridgeCalls>(
     calls: B,
     key: SessionKey,
     load: bridge::LoadContextRequest,
     session: Spawner,
-    registry: QueueSender<RegistryMessage>,
-) -> Result<SessionHandle, ReadinessFailure> {
+) -> Result<LoadedSession, ReadinessFailure> {
     let signal = session.signal();
-    let outcome = match race(&signal, calls.call::<LoadContext>(load, None)).await {
+    match race(&signal, calls.call::<LoadContext>(load, None)).await {
         Ok(Ok(response)) => install(&session, &key, response).map_err(ReadinessFailure::Failed),
         Ok(Err(failure)) => Err(ReadinessFailure::Failed(failure)),
         Err(Stopped) => Err(ReadinessFailure::Aborted),
-    };
-    let handle = outcome.as_ref().ok().cloned();
-    drop(
-        registry
-            .send(RegistryMessage::Loaded { key, handle }, &signal, None)
-            .await,
-    );
-    outcome
+    }
 }
 
 fn install(
     session: &Spawner,
     key: &SessionKey,
     response: bridge::LoadContextResponse,
-) -> Result<SessionHandle, RuntimeFailure> {
+) -> Result<LoadedSession, RuntimeFailure> {
     let config = parse_session_config(&response.runtime_config_json).map_err(|failure| {
         record_parse_failed(key, &failure);
         RuntimeFailure::ConfigInvalid(failure)
     })?;
     let machine_table = parse_machine_table(&response.machine_table_json)
         .map_err(|_| RuntimeFailure::MalformedBridgeAnswer)?;
+    let budgets = response
+        .retry_budgets
+        .ok_or(RuntimeFailure::MalformedBridgeAnswer)?;
+    let retry_budgets = RetryBudgets {
+        provider_reschedule: RescheduleBudget(budgets.provider_reschedule),
+        compaction_reschedule: RescheduleBudget(budgets.compaction_reschedule),
+    };
     let (commands, receiver) = bounded_queue(DEFAULT_QUEUE_BOUND);
-    drop(session.spawn(run_session(
-        receiver,
-        session.signal(),
-        Arc::new(config),
-        machine_table.into(),
-    )));
-    Ok(SessionHandle { commands })
+    let held = Held {
+        config: Arc::new(config),
+        machine_table: machine_table.into(),
+        retry_budgets,
+    };
+    let task = session.spawn(run_session(receiver, session.signal(), held));
+    Ok(LoadedSession {
+        handle: SessionHandle { commands },
+        task,
+    })
+}
+
+struct Held {
+    config: Arc<SessionConfig>,
+    machine_table: Arc<[MachineRow]>,
+    retry_budgets: RetryBudgets,
 }
 
 async fn run_session(
     mut commands: QueueReceiver<SessionCommand>,
     signal: StopSignal,
-    mut config: Arc<SessionConfig>,
-    machine_table: Arc<[MachineRow]>,
+    mut held: Held,
 ) {
     while let Ok(Some(command)) = commands.receive(&signal).await {
         match command {
-            SessionCommand::Apply {
-                config: next,
-                reply,
-            } => {
-                let installed = if next.generation <= config.generation {
-                    Installed::AlreadyCurrent
-                } else {
-                    config = next;
-                    Installed::Replaced
+            SessionCommand::Apply { config, reply } => {
+                let installed = match config.generation.cmp(&held.config.generation) {
+                    std::cmp::Ordering::Greater => {
+                        held.config = config;
+                        Installed::Replaced
+                    }
+                    std::cmp::Ordering::Equal => Installed::Current,
+                    std::cmp::Ordering::Less => Installed::Stale,
                 };
                 answer(&reply, installed, &signal).await;
             }
             SessionCommand::ThreadContext(reply) => {
                 let context = ThreadContext {
-                    config: Arc::clone(&config),
-                    machine_table: Arc::clone(&machine_table),
+                    config: Arc::clone(&held.config),
+                    machine_table: Arc::clone(&held.machine_table),
+                    retry_budgets: held.retry_budgets,
                 };
                 answer(&reply, context, &signal).await;
             }
@@ -704,18 +924,19 @@ async fn run_session(
 }
 
 async fn apply_config(
-    target: Target,
+    handle: &SessionHandle,
     request: &ConfigRequest,
     signal: &StopSignal,
-) -> ConfigAnswer {
-    let handle = match target {
-        Target::Absent => return ConfigAnswer::NoResidency,
-        Target::Resident(handle) => handle,
-        Target::Loading(ready) => match ready.wait(signal).await {
-            Ok(Ok(Ok(handle))) => handle,
-            Ok(Ok(Err(_)) | Err(_)) | Err(Stopped) => return ConfigAnswer::NoResidency,
-        },
+) -> ConfigOutcome {
+    let installed = match handle.thread_context(signal).await {
+        Ok(context) => context.config.generation,
+        Err(SessionGone) => return ConfigOutcome::NoResidency,
     };
+    match request.generation.cmp(&installed) {
+        std::cmp::Ordering::Equal => return ConfigOutcome::Current,
+        std::cmp::Ordering::Less => return ConfigOutcome::Stale,
+        std::cmp::Ordering::Greater => {}
+    }
     let config = match parse_session_config(&request.content) {
         Ok(config) if config.generation == request.generation => config,
         Ok(_) | Err(_) => {
@@ -723,33 +944,46 @@ async fn apply_config(
                 generation: Some(request.generation),
             };
             record_parse_failed(&request.key, &failure);
-            return ConfigAnswer::Rejected(ConfigRejection::ConfigInvalid);
+            return ConfigOutcome::Rejected(ConfigRejection::ConfigInvalid);
         }
     };
     match handle.apply(Arc::new(config), signal).await {
-        Ok(Installed::Replaced) => ConfigAnswer::Applied,
-        Ok(Installed::AlreadyCurrent) => ConfigAnswer::Duplicate,
-        Err(SessionGone) => ConfigAnswer::NoResidency,
+        Ok(Installed::Replaced) => ConfigOutcome::Applied,
+        Ok(Installed::Current) => ConfigOutcome::Current,
+        Ok(Installed::Stale) => ConfigOutcome::Stale,
+        Err(SessionGone) => ConfigOutcome::NoResidency,
     }
 }
 
 async fn leave_session(
     handle: SessionHandle,
     key: SessionKey,
+    residency: Residency,
     registry: &QueueSender<RegistryMessage>,
     signal: &StopSignal,
 ) -> CleanupAnswer {
     let _ = handle.leave(signal).await;
     let (reply, mut released) = bounded_queue(REPLY_BOUND);
-    drop(
-        registry
-            .send(RegistryMessage::Release { key, reply }, signal, None)
-            .await,
-    );
+    let release = RegistryMessage::Release {
+        key,
+        residency,
+        reply,
+    };
+    drop(registry.send(release, signal, None).await);
     if let Ok(Some(scope)) = released.receive(signal).await {
         scope.close().await;
     }
     CleanupAnswer::Completed
+}
+
+fn record_session_defect(key: &SessionKey, defect: &Defect) {
+    let mut fields = session_fields(key);
+    fields.push(("event.kind", FieldValue::from(TASK_DEFECT)));
+    if let Some(location) = &defect.location {
+        fields.push(("code.file.path", FieldValue::from(location.file.as_str())));
+        fields.push(("code.line.number", FieldValue::from(location.line)));
+    }
+    write_failure(TASK_DEFECT, "panic", NO_CAUSE, &fields);
 }
 
 fn session_fields(key: &SessionKey) -> Vec<(&'static str, FieldValue)> {
@@ -796,3 +1030,6 @@ fn record_identity_conflict(key: &SessionKey, generation: ConfigGeneration) {
 #[derive(Debug, thiserror::Error)]
 #[error("a session config of the same generation arrived with other content")]
 struct ConfigIdentityConflict;
+
+#[cfg(test)]
+mod tests;

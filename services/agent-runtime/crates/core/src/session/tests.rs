@@ -1,0 +1,440 @@
+use std::future::Future;
+use std::time::Duration;
+
+use prost::Message;
+use serde_json::json;
+use tetral_observability::{Telemetry, TelemetryOptions};
+use tetral_runtime_kernel::{Instant, now, within};
+
+use super::*;
+use crate::bridge_methods::BridgeMethod;
+
+const ANSWER_WAIT: Duration = Duration::from_secs(1);
+
+#[derive(Clone)]
+struct CannedBridge {
+    response: bridge::LoadContextResponse,
+}
+
+impl BridgeCalls for CannedBridge {
+    fn deadline<M: BridgeMethod>(
+        &self,
+        _request: &M::Request,
+        remaining: Option<Instant>,
+    ) -> Option<Instant> {
+        remaining
+    }
+
+    fn call<M: BridgeMethod>(
+        &self,
+        _request: M::Request,
+        _remaining: Option<Instant>,
+    ) -> impl Future<Output = Result<M::Response, RuntimeFailure>> + Send + 'static {
+        let bytes = self.response.encode_to_vec();
+        async move {
+            match M::Response::decode(bytes.as_slice()) {
+                Ok(response) => Ok(response),
+                Err(_) => panic!("the registry's tests answer only the cold load"),
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Loaded,
+    Ended,
+    Release,
+    ConfigSettled,
+    CleanupSettled,
+}
+
+fn kind(message: &RegistryMessage) -> Kind {
+    match message {
+        RegistryMessage::Loaded { .. } => Kind::Loaded,
+        RegistryMessage::Ended { .. } => Kind::Ended,
+        RegistryMessage::Release { .. } => Kind::Release,
+        RegistryMessage::ConfigSettled { .. } => Kind::ConfigSettled,
+        RegistryMessage::CleanupSettled { .. } => Kind::CleanupSettled,
+        RegistryMessage::Ready { .. }
+        | RegistryMessage::CheckFence { .. }
+        | RegistryMessage::Config { .. }
+        | RegistryMessage::Cleanup { .. } => {
+            panic!("only the registry's own tasks write to its queue in these tests")
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Readiness {
+    Resident,
+    Failed,
+}
+
+struct Harness {
+    root: Scope,
+    registry: Registry<CannedBridge>,
+    inbox: QueueReceiver<RegistryMessage>,
+    held: Vec<RegistryMessage>,
+    signal: StopSignal,
+    _telemetry: Telemetry,
+}
+
+fn session() -> SessionKey {
+    SessionKey {
+        workspace: WorkspaceId("default".to_owned()),
+        session: SessionId("sesn_s".to_owned()),
+    }
+}
+
+fn config_text(generation: i64) -> String {
+    json!({
+        "generation": generation,
+        "model": "anthropic/claude-opus-5-5",
+        "system": "Operate.",
+        "drives": [],
+        "tools": [{"type": "tetral_agent_toolset"}],
+        "mcpServers": [],
+        "agents": [],
+        "inlineAgents": false,
+    })
+    .to_string()
+}
+
+fn fence(binding_generation: i64) -> BindingFence {
+    BindingFence {
+        binding: BindingId("bind_s".to_owned()),
+        generation: BindingGeneration(binding_generation),
+    }
+}
+
+fn run<F: Future>(future: F) -> F::Output {
+    match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+    {
+        Ok(runtime) => runtime.block_on(future),
+        Err(_) => panic!("the registry's tests build their runtime"),
+    }
+}
+
+async fn received<T>(answer: &mut QueueReceiver<T>, signal: &StopSignal) -> T {
+    match within(now() + ANSWER_WAIT, answer.receive(signal)).await {
+        Ok(Ok(Some(value))) => value,
+        _ => panic!("the registry answers every request of these tests"),
+    }
+}
+
+impl Harness {
+    fn new() -> Harness {
+        let telemetry = match Telemetry::new(TelemetryOptions::new("agent-runtime")) {
+            Ok(telemetry) => telemetry,
+            Err(_) => panic!("the registry's tests build their telemetry"),
+        };
+        let root = Scope::root();
+        let (messages, inbox) = bounded_queue(DEFAULT_QUEUE_BOUND);
+        let calls = CannedBridge {
+            response: bridge::LoadContextResponse {
+                runtime_config_json: config_text(2),
+                machine_table_json: "[]".to_owned(),
+                retry_budgets: Some(bridge::RetryBudgets {
+                    provider_reschedule: 3,
+                    compaction_reschedule: 2,
+                }),
+                ..bridge::LoadContextResponse::default()
+            },
+        };
+        let registry = Registry::new(&root.spawner(), calls, &telemetry.metrics(), messages);
+        let signal = root.signal();
+        Harness {
+            root,
+            registry,
+            inbox,
+            held: Vec::new(),
+            signal,
+            _telemetry: telemetry,
+        }
+    }
+
+    async fn hand(&mut self, message: RegistryMessage) {
+        let signal = self.signal.clone();
+        self.registry.handle(message, &signal).await;
+    }
+
+    async fn take(&mut self, wanted: Kind) -> RegistryMessage {
+        if let Some(index) = self.held.iter().position(|held| kind(held) == wanted) {
+            return self.held.remove(index);
+        }
+        loop {
+            let message = received(&mut self.inbox, &self.signal).await;
+            if kind(&message) == wanted {
+                return message;
+            }
+            self.held.push(message);
+        }
+    }
+
+    async fn settle_all(&mut self, wanted: Kind, count: usize) {
+        for _ in 0..count {
+            let message = self.take(wanted).await;
+            self.hand(message).await;
+        }
+    }
+
+    async fn ready(&mut self) -> QueueReceiver<ReadyReply> {
+        let (reply, answer) = bounded_queue(REPLY_BOUND);
+        let ready = RegistryMessage::Ready {
+            key: session(),
+            load: bridge::LoadContextRequest::default(),
+            reply,
+        };
+        self.hand(ready).await;
+        answer
+    }
+
+    async fn readiness(&mut self, answer: &mut QueueReceiver<ReadyReply>) -> Readiness {
+        match received(answer, &self.signal).await {
+            Ok(handle) => match handle.thread_context(&self.signal).await {
+                Ok(_) => Readiness::Resident,
+                Err(SessionGone) => Readiness::Failed,
+            },
+            Err(_) => Readiness::Failed,
+        }
+    }
+
+    async fn resident(&mut self) {
+        let mut answer = self.ready().await;
+        self.settle_all(Kind::Loaded, 1).await;
+        assert_eq!(self.readiness(&mut answer).await, Readiness::Resident);
+    }
+
+    async fn config(
+        &mut self,
+        binding_generation: i64,
+        generation: i64,
+    ) -> QueueReceiver<ConfigAnswer> {
+        let content = config_text(generation);
+        let byte = u8::try_from(generation).unwrap_or(u8::MAX);
+        let request = ConfigRequest {
+            key: session(),
+            fence: fence(binding_generation),
+            generation: ConfigGeneration(generation),
+            content,
+            digest: ContentDigest([byte; 32]),
+            identity: RequestIdentity([byte; 32]),
+        };
+        let (reply, answer) = bounded_queue(REPLY_BOUND);
+        self.hand(RegistryMessage::Config { request, reply }).await;
+        answer
+    }
+
+    async fn cleanup(
+        &mut self,
+        binding_generation: i64,
+        operation: &str,
+    ) -> QueueReceiver<CleanupAnswer> {
+        let request = CleanupRequest {
+            key: session(),
+            fence: fence(binding_generation),
+            operation: CleanupOperationId(operation.to_owned()),
+            identity: RequestIdentity([0; 32]),
+        };
+        let (reply, answer) = bounded_queue(REPLY_BOUND);
+        self.hand(RegistryMessage::Cleanup { request, reply }).await;
+        answer
+    }
+
+    async fn check_fence(&mut self, binding_generation: i64) -> FenceCheck {
+        let (reply, mut answer) = bounded_queue(REPLY_BOUND);
+        let check = RegistryMessage::CheckFence {
+            key: session(),
+            fence: fence(binding_generation),
+            reply,
+        };
+        self.hand(check).await;
+        received(&mut answer, &self.signal).await
+    }
+
+    async fn answer<T>(&self, answer: &mut QueueReceiver<T>) -> T {
+        received(answer, &self.signal).await
+    }
+
+    async fn close(self) {
+        drop(self.registry);
+        self.root.close().await;
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LateSettle {
+    WhileTheSessionIsGone,
+    AfterTheSessionLoadedAgain,
+}
+
+#[test]
+fn a_config_that_outlives_the_cleanup_of_its_residency_leaves_no_fence_and_no_memo() {
+    for late_settle in [
+        LateSettle::WhileTheSessionIsGone,
+        LateSettle::AfterTheSessionLoadedAgain,
+    ] {
+        run(async {
+            let mut h = Harness::new();
+            h.resident().await;
+            let mut fenced = h.config(1, 3).await;
+            h.settle_all(Kind::ConfigSettled, 1).await;
+            let mut update = h.config(1, 4).await;
+            let late = h.take(Kind::ConfigSettled).await;
+            let mut cleanup = h.cleanup(1, "cleanup_1").await;
+            h.settle_all(Kind::Release, 1).await;
+            h.settle_all(Kind::CleanupSettled, 1).await;
+            let mut late = Some(late);
+            if let LateSettle::WhileTheSessionIsGone = late_settle
+                && let Some(message) = late.take()
+            {
+                h.hand(message).await;
+            }
+            let earlier = (h.answer(&mut fenced).await, h.answer(&mut cleanup).await);
+
+            let mut gone = h.config(2, 5).await;
+            let gone_for_good = (h.answer(&mut gone).await, h.check_fence(2).await);
+
+            let mut again = h.ready().await;
+            h.settle_all(Kind::Loaded, 1).await;
+            let loaded_again = h.readiness(&mut again).await;
+            if let Some(message) = late.take() {
+                h.hand(message).await;
+            }
+            let late_answer = h.answer(&mut update).await;
+            let mut next = h.config(2, 5).await;
+            h.settle_all(Kind::ConfigSettled, 1).await;
+            let next_binding = h.answer(&mut next).await;
+            assert_eq!(
+                (
+                    earlier,
+                    late_answer,
+                    gone_for_good,
+                    loaded_again,
+                    next_binding
+                ),
+                (
+                    (ConfigAnswer::Applied, CleanupAnswer::Completed),
+                    ConfigAnswer::Applied,
+                    (ConfigAnswer::NoResidency, FenceCheck::Holds),
+                    Readiness::Resident,
+                    ConfigAnswer::Applied,
+                ),
+                "the late settle came {late_settle:?}",
+            );
+            h.close().await;
+        });
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum SecondRelease {
+    BeforeTheNewLoadEnds,
+    AfterTheNewLoadEnds,
+}
+
+#[test]
+fn a_second_release_of_an_old_residency_leaves_the_new_load_of_its_session() {
+    for second in [
+        SecondRelease::BeforeTheNewLoadEnds,
+        SecondRelease::AfterTheNewLoadEnds,
+    ] {
+        run(async {
+            let mut h = Harness::new();
+            h.resident().await;
+            let mut first = h.cleanup(1, "cleanup_1").await;
+            let mut other = h.cleanup(1, "cleanup_2").await;
+            let release = h.take(Kind::Release).await;
+            let old_release = h.take(Kind::Release).await;
+            h.hand(release).await;
+            let mut again = h.ready().await;
+            match second {
+                SecondRelease::BeforeTheNewLoadEnds => {
+                    h.hand(old_release).await;
+                    h.settle_all(Kind::Loaded, 1).await;
+                }
+                SecondRelease::AfterTheNewLoadEnds => {
+                    h.settle_all(Kind::Loaded, 1).await;
+                    h.hand(old_release).await;
+                }
+            }
+            let loaded_again = h.readiness(&mut again).await;
+            h.settle_all(Kind::CleanupSettled, 2).await;
+            let cleanups = (h.answer(&mut first).await, h.answer(&mut other).await);
+            let mut resident = h.ready().await;
+            let still_resident = h.readiness(&mut resident).await;
+            let mut update = h.config(2, 3).await;
+            h.settle_all(Kind::ConfigSettled, 1).await;
+            let update = h.answer(&mut update).await;
+            assert_eq!(
+                (loaded_again, cleanups, still_resident, update),
+                (
+                    Readiness::Resident,
+                    (CleanupAnswer::Completed, CleanupAnswer::Completed),
+                    Readiness::Resident,
+                    ConfigAnswer::Applied,
+                ),
+                "the second release came {second:?}",
+            );
+            h.close().await;
+        });
+    }
+}
+
+#[test]
+fn a_panic_of_a_resident_sessions_task_ends_its_residency_and_the_session_loads_again() {
+    run(async {
+        let mut h = Harness::new();
+        let session_scope = h.root.child();
+        let spawner = session_scope.spawner();
+        let (commands, _receiver) = bounded_queue(DEFAULT_QUEUE_BOUND);
+        let load = session_scope.spawn(async move {
+            Ok(LoadedSession {
+                handle: SessionHandle { commands },
+                task: spawner.spawn(async { panic!("the test's session task panics") }),
+            })
+        });
+        drop(h.root.spawn(watch_session(
+            session(),
+            Residency(1),
+            load,
+            h.registry.messages.clone(),
+            h.signal.clone(),
+        )));
+        let watched = (
+            kind(&h.take(Kind::Loaded).await),
+            kind(&h.take(Kind::Ended).await),
+        );
+        drop(session_scope);
+
+        h.resident().await;
+        let mut fenced = h.config(1, 3).await;
+        h.settle_all(Kind::ConfigSettled, 1).await;
+        let fenced = h.answer(&mut fenced).await;
+        let ended = RegistryMessage::Ended {
+            key: session(),
+            residency: Residency(1),
+            defect: Defect { location: None },
+        };
+        h.hand(ended).await;
+        let mut after = h.cleanup(2, "cleanup_after_the_panic").await;
+        let cleanup_after = h.answer(&mut after).await;
+        let mut again = h.ready().await;
+        h.settle_all(Kind::Loaded, 1).await;
+        let loaded_again = h.readiness(&mut again).await;
+        assert_eq!(
+            (watched, fenced, cleanup_after, loaded_again),
+            (
+                (Kind::Loaded, Kind::Ended),
+                ConfigAnswer::Applied,
+                CleanupAnswer::Completed,
+                Readiness::Resident,
+            ),
+        );
+        h.close().await;
+    });
+}

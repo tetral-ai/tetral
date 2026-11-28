@@ -14,6 +14,9 @@ tetral-runtime-kernel = { workspace = true }
 tetral-runtime-protocol = { workspace = true }
 thiserror = { workspace = true }
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "time", "macros", "test-util"] }
+
 [lints.rust]
 unsafe_code = "forbid"
 unused_must_use = "forbid"

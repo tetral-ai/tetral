@@ -1113,7 +1113,9 @@
         "error.code": "string",
         "error.message_safe": "string",
         "event.kind": "string",
-        "operation": "string"
+        "operation": "string",
+        "session.id": "string",
+        "workspace.id": "string"
       },
       "level": "ERROR",
       "log_type": "app"
