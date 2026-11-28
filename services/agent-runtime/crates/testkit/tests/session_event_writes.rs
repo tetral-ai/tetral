@@ -3,11 +3,12 @@ use std::time::Duration;
 use prost::Message;
 
 use tetral_runtime_core::answers::{
-    AcceptedInputAnswer, AcceptedInputCommit, EventAck, TaskNotificationRejection, WriteAnswer,
+    AcceptedInputAnswer, AcceptedInputCommit, AgentMail, ControlInputAnswer, EventAck,
+    TaskNotificationRejection, WriteAnswer,
 };
 use tetral_runtime_core::failures::{RuntimeFailure, SessionEventWriterError, WriterErrorCode};
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ids::{EventId, RuntimeBindingToken};
+use tetral_runtime_core::ids::{ContextSequence, DeliveryId, EventId, RuntimeBindingToken};
 use tetral_runtime_core::ports::{ContextLoader, SessionEventWriter};
 use tetral_runtime_kernel::{Instant, Scope, now, sleep};
 use tetral_runtime_pod::config::bridge_method_policies;
@@ -15,10 +16,10 @@ use tetral_runtime_ports::context_loader::BridgeContextLoader;
 use tetral_runtime_ports::session_event_writer::BridgeSessionEventWriter;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::bridge::v1::{
-    commit_inputs_response, commit_runtime_termination_response,
-    commit_task_notification_result_response, finish_idle_response, runtime_interrupt_tool_result,
-    write_event_response, write_request_end_committed, write_request_end_duplicate,
-    write_request_end_response,
+    commit_inputs_committed, commit_inputs_response, commit_runtime_termination_response,
+    commit_task_notification_result_response, finish_idle_response, read_agent_mail_response,
+    runtime_interrupt_tool_result, write_event_response, write_request_end_committed,
+    write_request_end_duplicate, write_request_end_response,
 };
 use tetral_runtime_testkit::fake_bridge::{
     CallEnd, FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge, panic_site,
@@ -540,6 +541,243 @@ fn a_task_notification_answered_already_exists_is_rejected_for_a_payload_mismatc
                     vec!["CommitInputs"],
                 ),
             ]
+        );
+    });
+}
+
+async fn loader_answered<T, F, Fut, R>(ask: F, response: R) -> Result<T, RuntimeFailure>
+where
+    T: Send + 'static,
+    F: FnOnce(BridgeContextLoader<FakeBridgeCalls>, tetral_runtime_kernel::StopSignal) -> Fut,
+    Fut: std::future::Future<Output = Result<T, RuntimeFailure>> + Send + 'static,
+    R: Message,
+{
+    let (loader, mut bridge) = loader();
+    let thread = Scope::root();
+    let asking = thread.spawn(ask(loader, thread.signal()));
+    let _ = bridge.next().await.answer(&response);
+    let end = asking.join().await.expect("the asking task ends");
+    sleep(Duration::from_secs(10)).await;
+    let again = bridge.try_next().map(|call| call.method);
+    thread.close().await;
+    assert_eq!(again, None, "an answer is not asked again");
+    end
+}
+
+fn inputs_committed(
+    application: Option<commit_inputs_committed::Application>,
+) -> bridge::CommitInputsResponse {
+    bridge::CommitInputsResponse {
+        outcome: Some(commit_inputs_response::Outcome::Committed(
+            bridge::CommitInputsCommitted { application },
+        )),
+    }
+}
+
+fn context_application() -> Option<commit_inputs_committed::Application> {
+    Some(commit_inputs_committed::Application::Context(
+        bridge::CommitInputsContextApplication {
+            assigned_context_sequences: vec![3],
+            ..Default::default()
+        },
+    ))
+}
+
+fn interrupt_application(
+    interrupt_tool_results: Vec<bridge::RuntimeInterruptToolResult>,
+) -> Option<commit_inputs_committed::Application> {
+    Some(commit_inputs_committed::Application::Interrupt(
+        bridge::CommitInputsInterruptApplication {
+            interrupt_tool_results,
+            ..Default::default()
+        },
+    ))
+}
+
+fn control_request(interrupt: bool) -> bridge::CommitInputsRequest {
+    bridge::CommitInputsRequest {
+        interrupt_lease_ref: interrupt.then(|| bridge::InterruptLeaseRef {
+            job_id: "job-1".to_owned(),
+            lease_token: "lease-1".to_owned(),
+            partition_key: "partition-1".to_owned(),
+            dedupe_key: "dedupe-1".to_owned(),
+        }),
+        ..Default::default()
+    }
+}
+
+fn notification_committed(sequences: Vec<i64>) -> bridge::CommitTaskNotificationResultResponse {
+    bridge::CommitTaskNotificationResultResponse {
+        outcome: Some(
+            commit_task_notification_result_response::Outcome::Committed(
+                bridge::CommitTaskNotificationResultCommitted {
+                    assigned_context_sequences: sequences,
+                },
+            ),
+        ),
+    }
+}
+
+fn mail_found(delivery_id: &str, content: &str) -> bridge::ReadAgentMailResponse {
+    bridge::ReadAgentMailResponse {
+        outcome: Some(read_agent_mail_response::Outcome::Found(
+            bridge::ReadAgentMailFound {
+                delivery_id: delivery_id.to_owned(),
+                content: content.to_owned(),
+            },
+        )),
+    }
+}
+
+fn malformed<T>() -> Result<T, RuntimeFailure> {
+    Err(RuntimeFailure::MalformedBridgeAnswer)
+}
+
+#[test]
+fn a_commit_or_mail_answer_that_lacks_what_its_request_needs_is_a_malformed_bridge_answer() {
+    run(TestClock::Paused, async {
+        let message = |application| {
+            loader_answered(
+                |loader, signal| async move {
+                    loader
+                        .commit_accepted_input(
+                            &signal,
+                            AcceptedInputCommit::Message(bridge::CommitInputsRequest::default()),
+                        )
+                        .await
+                        .map(|answer| matches!(answer, AcceptedInputAnswer::MessageCommitted(_)))
+                },
+                inputs_committed(application),
+            )
+        };
+        let messages = vec![
+            message(None).await,
+            message(interrupt_application(vec![])).await,
+            message(context_application()).await,
+        ];
+        let control = |interrupt: bool, application| {
+            loader_answered(
+                move |loader, signal| async move {
+                    loader
+                        .commit_control_input(&signal, control_request(interrupt))
+                        .await
+                        .map(|answer| matches!(answer, ControlInputAnswer::Committed(_)))
+                },
+                inputs_committed(application),
+            )
+        };
+        let controls = vec![
+            control(false, None).await,
+            control(true, None).await,
+            control(false, interrupt_application(vec![])).await,
+            control(true, context_application()).await,
+            control(
+                true,
+                interrupt_application(vec![tool_with_error("evt-tool", true, "{}")]),
+            )
+            .await,
+            control(
+                true,
+                interrupt_application(vec![cancelled_tool("evt-tool"), cancelled_tool("evt-tool")]),
+            )
+            .await,
+            control(false, context_application()).await,
+            control(
+                true,
+                interrupt_application(vec![
+                    tool_with_error(
+                        "evt-tool",
+                        true,
+                        r#"{"type":"tool_failed","message":"the tool failed"}"#,
+                    ),
+                    cancelled_tool("evt-other-tool"),
+                ]),
+            )
+            .await,
+        ];
+        let notification = |sequences| {
+            loader_answered(
+                |loader, signal| async move {
+                    loader
+                        .commit_accepted_input(
+                            &signal,
+                            AcceptedInputCommit::TaskNotification(
+                                bridge::CommitTaskNotificationResultRequest::default(),
+                            ),
+                        )
+                        .await
+                },
+                notification_committed(sequences),
+            )
+        };
+        let committed_at = |sequence| {
+            Ok(AcceptedInputAnswer::TaskNotificationCommitted {
+                assigned_context_sequences: vec![ContextSequence(sequence)],
+            })
+        };
+        let notifications = vec![
+            notification(vec![]).await,
+            notification(vec![5, 6]).await,
+            notification(vec![0]).await,
+            notification(vec![-5]).await,
+            notification(vec![9_007_199_254_740_992]).await,
+            notification(vec![5]).await,
+            notification(vec![9_007_199_254_740_991]).await,
+        ];
+        let mail = |response| {
+            loader_answered(
+                |loader, signal| async move {
+                    loader
+                        .read_agent_mail(&signal, bridge::ReadAgentMailRequest::default())
+                        .await
+                },
+                response,
+            )
+        };
+        let mails = vec![
+            mail(mail_found("", "the mail")).await,
+            mail(mail_found("delivery-1", "")).await,
+            mail(mail_found("delivery-1", "the mail")).await,
+            mail(bridge::ReadAgentMailResponse {
+                outcome: Some(read_agent_mail_response::Outcome::Empty(
+                    bridge::ReadAgentMailEmpty {},
+                )),
+            })
+            .await,
+        ];
+        assert_eq!(
+            (messages, controls, notifications, mails),
+            (
+                vec![malformed(), malformed(), Ok(true)],
+                vec![
+                    malformed(),
+                    malformed(),
+                    malformed(),
+                    malformed(),
+                    malformed(),
+                    malformed(),
+                    Ok(true),
+                    Ok(true),
+                ],
+                vec![
+                    malformed(),
+                    malformed(),
+                    malformed(),
+                    malformed(),
+                    malformed(),
+                    committed_at(5),
+                    committed_at(9_007_199_254_740_991),
+                ],
+                vec![
+                    malformed(),
+                    malformed(),
+                    Ok(AgentMail::Found {
+                        delivery_id: DeliveryId("delivery-1".to_owned()),
+                        content: "the mail".to_owned(),
+                    }),
+                    Ok(AgentMail::Empty),
+                ],
+            )
         );
     });
 }

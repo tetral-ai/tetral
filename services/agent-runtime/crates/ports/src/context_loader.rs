@@ -16,8 +16,12 @@ use tetral_runtime_core::retry_policies::input_commit_retry_policy;
 use tetral_runtime_kernel::{StopSignal, race, retry};
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::bridge::v1::{
-    commit_inputs_response, commit_task_notification_result_response, read_agent_mail_response,
+    commit_inputs_committed, commit_inputs_response, commit_task_notification_result_response,
+    read_agent_mail_response,
 };
+
+use crate::session_event_writer::is_sequence;
+use crate::tool_results::are_well_formed;
 
 #[derive(Clone)]
 pub struct BridgeContextLoader<B: BridgeCalls> {
@@ -57,14 +61,21 @@ fn message_answer(
     response: bridge::CommitInputsResponse,
 ) -> Result<AcceptedInputAnswer, RuntimeFailure> {
     match response.outcome {
-        Some(commit_inputs_response::Outcome::Committed(committed)) => {
+        Some(commit_inputs_response::Outcome::Committed(committed))
+            if matches!(
+                committed.application,
+                Some(commit_inputs_committed::Application::Context(_))
+            ) =>
+        {
             Ok(AcceptedInputAnswer::MessageCommitted(committed))
         }
         Some(commit_inputs_response::Outcome::Stale(_)) => Ok(AcceptedInputAnswer::Stale),
         Some(commit_inputs_response::Outcome::BarrierStale(_)) => {
             Ok(AcceptedInputAnswer::BarrierStale)
         }
-        None => Err(RuntimeFailure::MalformedBridgeAnswer),
+        Some(commit_inputs_response::Outcome::Committed(_)) | None => {
+            Err(RuntimeFailure::MalformedBridgeAnswer)
+        }
     }
 }
 
@@ -72,7 +83,7 @@ fn task_notification_answer(
     response: bridge::CommitTaskNotificationResultResponse,
 ) -> Result<AcceptedInputAnswer, RuntimeFailure> {
     match response.outcome {
-        Some(commit_task_notification_result_response::Outcome::Committed(committed)) => {
+        Some(commit_task_notification_result_response::Outcome::Committed(committed)) if matches!(committed.assigned_context_sequences.as_slice(), [sequence] if is_sequence(*sequence)) => {
             Ok(AcceptedInputAnswer::TaskNotificationCommitted {
                 assigned_context_sequences: committed
                     .assigned_context_sequences
@@ -95,7 +106,22 @@ fn task_notification_answer(
         Some(commit_task_notification_result_response::Outcome::BarrierStale(_)) => {
             Ok(AcceptedInputAnswer::BarrierStale)
         }
-        None => Err(RuntimeFailure::MalformedBridgeAnswer),
+        Some(commit_task_notification_result_response::Outcome::Committed(_)) | None => {
+            Err(RuntimeFailure::MalformedBridgeAnswer)
+        }
+    }
+}
+
+fn fits_its_request(
+    interrupt: bool,
+    application: Option<&commit_inputs_committed::Application>,
+) -> bool {
+    match application {
+        Some(commit_inputs_committed::Application::Interrupt(applied)) => {
+            interrupt && are_well_formed(&applied.interrupt_tool_results)
+        }
+        Some(commit_inputs_committed::Application::Context(_)) => !interrupt,
+        None => false,
     }
 }
 
@@ -150,16 +176,21 @@ impl<B: BridgeCalls> ContextLoader for BridgeContextLoader<B> {
         signal: &StopSignal,
         request: bridge::CommitInputsRequest,
     ) -> Result<ControlInputAnswer, RuntimeFailure> {
+        let interrupt = request.interrupt_lease_ref.is_some();
         let response = self.commit::<CommitInputs>(signal, request).await?;
         match response.outcome {
-            Some(commit_inputs_response::Outcome::Committed(committed)) => {
+            Some(commit_inputs_response::Outcome::Committed(committed))
+                if fits_its_request(interrupt, committed.application.as_ref()) =>
+            {
                 Ok(ControlInputAnswer::Committed(committed))
             }
             Some(commit_inputs_response::Outcome::Stale(_)) => Ok(ControlInputAnswer::Stale),
             Some(commit_inputs_response::Outcome::BarrierStale(_)) => {
                 Ok(ControlInputAnswer::BarrierStale)
             }
-            None => Err(RuntimeFailure::MalformedBridgeAnswer),
+            Some(commit_inputs_response::Outcome::Committed(_)) | None => {
+                Err(RuntimeFailure::MalformedBridgeAnswer)
+            }
         }
     }
 
@@ -170,12 +201,18 @@ impl<B: BridgeCalls> ContextLoader for BridgeContextLoader<B> {
     ) -> Result<AgentMail, RuntimeFailure> {
         let response = self.once::<ReadAgentMail>(signal, request).await?;
         match response.outcome {
-            Some(read_agent_mail_response::Outcome::Found(found)) => Ok(AgentMail::Found {
-                delivery_id: DeliveryId(found.delivery_id),
-                content: found.content,
-            }),
+            Some(read_agent_mail_response::Outcome::Found(found))
+                if !found.delivery_id.is_empty() && !found.content.is_empty() =>
+            {
+                Ok(AgentMail::Found {
+                    delivery_id: DeliveryId(found.delivery_id),
+                    content: found.content,
+                })
+            }
             Some(read_agent_mail_response::Outcome::Empty(_)) => Ok(AgentMail::Empty),
-            None => Err(RuntimeFailure::MalformedBridgeAnswer),
+            Some(read_agent_mail_response::Outcome::Found(_)) | None => {
+                Err(RuntimeFailure::MalformedBridgeAnswer)
+            }
         }
     }
 }

@@ -100,7 +100,7 @@ fn persisted(id: String) -> Result<EventId, SessionEventWriterError> {
     Ok(EventId(id))
 }
 
-fn is_sequence(sequence: i64) -> bool {
+pub(crate) fn is_sequence(sequence: i64) -> bool {
     (1..=LARGEST_SAFE_INTEGER).contains(&sequence)
 }
 
