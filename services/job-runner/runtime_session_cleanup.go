@@ -113,8 +113,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) RescheduleBusyRuntimeCleanup(ctx contex
 			return err
 		}
 		active, err := queue.AssertExactLeaseTx(ctx, tx, lease)
-		if err != nil || !active {
+		if err != nil {
 			return err
+		}
+		if !active {
+			return errCleanupAuthorityLost
 		}
 		if err := rescheduleBusyCleanupSessionTx(ctx, tx, job, s.SessionIdleCleanup, now); err != nil {
 			return err
@@ -528,8 +531,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeCleanup(ctx context.Cont
 			return err
 		}
 		active, err := queue.AssertExactLeaseTx(ctx, tx, lease)
-		if err != nil || !active {
+		if err != nil {
 			return err
+		}
+		if !active {
+			return errCleanupAuthorityLost
 		}
 		loaded, stale, err := loadClaimedCleanupSessionTx(ctx, tx, job, s.SessionIdleCleanup, now)
 		if err != nil {

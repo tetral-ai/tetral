@@ -240,3 +240,61 @@ func TestEveryWriteOfAClosingCleanupCommitsOnlyWithItsJobsAcknowledgment(t *test
 		})
 	}
 }
+
+func TestAClosingCleanupWhoseLeaseIsAlreadyAnotherWorkersSettlesNothing(t *testing.T) {
+	exhausted := func(job jobrunner.RuntimeJob) jobrunner.RuntimeJob {
+		job.MaxAttempts = job.AttemptCount
+		return job
+	}
+	for _, c := range []struct {
+		answer string
+		close  func(s *rowsSession, job jobrunner.RuntimeJob) (jobrunner.RuntimeDeliveryResult, error)
+		want   jobrunner.RuntimeDeliveryResult
+		after  string
+	}{
+		{"completed", func(s *rowsSession, job jobrunner.RuntimeJob) (jobrunner.RuntimeDeliveryResult, error) {
+			return s.runner.FinalizeRuntimeCleanup(s.ctx, job)
+		}, jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted, QueueLeaseSettled: true}, "acknowledged,no binding,unclaimed"},
+		{"SESSION_BUSY", func(s *rowsSession, job jobrunner.RuntimeJob) (jobrunner.RuntimeDeliveryResult, error) {
+			return s.runner.RescheduleBusyRuntimeCleanup(s.ctx, job)
+		}, jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted, QueueLeaseSettled: true}, "acknowledged,bound,unclaimed"},
+		{"attempts exhausted", func(s *rowsSession, job jobrunner.RuntimeJob) (jobrunner.RuntimeDeliveryResult, error) {
+			return s.runner.FinalizeRuntimeCleanupExhaustion(s.ctx, exhausted(job), jobrunner.RuntimeDeliveryResult{})
+		}, jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryRejected, ErrorKind: "runtime_cleanup_exhausted", ErrorMessage: "runtime cleanup attempts are exhausted", QueueLeaseSettled: true}, "dead_lettered,bound,unclaimed"},
+	} {
+		t.Run(c.answer, func(t *testing.T) {
+			s := newRowsSession(t)
+			runID, _ := s.openRun(s.mainID, "hello")
+			if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
+				t.Fatalf("the idle of the run = %v", response)
+			}
+			_, jobID := s.claimForCleanup()
+			old := s.leaseJob("the cleanup job", func(job *queue.Job) bool { return job.ID == jobID })
+			if plan, err := s.runner.PrepareRuntimeCommand(s.ctx, s.runtimeJob(old)); err != nil || plan.CleanupSession == nil {
+				t.Fatalf("the first owner's claim = %+v, %v", plan, err)
+			}
+			s.exec(`UPDATE queue_jobs SET leased_until=clock_timestamp()-interval '1 second' WHERE id=$1`, old.ID)
+			if reclaimed, err := s.queue.ReclaimExpiredLeases(s.ctx, queue.ReclaimExpiredLeasesRequest{WorkspaceID: workspace.DefaultID, Kind: queue.KindCleanupSession}); err != nil || reclaimed != 1 {
+				t.Fatalf("the Queue's sweep = %+v, %v", reclaimed, err)
+			}
+			next := s.leaseJob("the cleanup job again", func(job *queue.Job) bool { return job.ID == old.ID })
+			if plan, err := s.runner.PrepareRuntimeCommand(s.ctx, s.runtimeJob(next)); err != nil || plan.CleanupSession == nil {
+				t.Fatalf("the next owner's claim = %+v, %v", plan, err)
+			}
+			before := s.cleanupCustody(old.ID)
+			result, err := c.close(s, s.runtimeJob(old))
+			after := s.cleanupCustody(old.ID)
+			if err != nil || result != (jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAuthorityLost}) || after != before {
+				t.Fatalf("the first owner's %s after the next owner leased the job = %+v, %v, rows\n%s\nto\n%s; want authority lost with nothing settled and the rows unchanged", c.answer, result, err, before, after)
+			}
+			result, err = c.close(s, s.runtimeJob(next))
+			state := s.queryString(`SELECT (SELECT status FROM queue_jobs WHERE id=$2) || ',' ||
+				CASE WHEN EXISTS (SELECT 1 FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1) THEN 'bound' ELSE 'no binding' END || ',' ||
+				COALESCE(st.cleanup_claimed_at::text,'unclaimed')
+				FROM session_runtime_status st WHERE st.workspace_id='default' AND st.session_id=$1`, old.ID)
+			if err != nil || result != c.want || state != c.after {
+				t.Fatalf("the next owner's own %s = %+v, %v, rows %s; want %+v, rows %s", c.answer, result, err, state, c.want, c.after)
+			}
+		})
+	}
+}
