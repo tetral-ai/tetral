@@ -19,6 +19,7 @@ tetral-runtime-grpc = { workspace = true }
 tetral-runtime-kernel = { workspace = true }
 tetral-runtime-ports = { workspace = true }
 tetral-runtime-protocol = { workspace = true }
+thiserror = { workspace = true }
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -1,0 +1,151 @@
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+
+use tetral_runtime_pod::config::{ConfigError, ConfigProblem, parse_config};
+
+fn environment(overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
+    let mut values: BTreeMap<String, String> = [
+        ("TETRAL_RUNTIME_POD_NAMESPACE", "tetral-system"),
+        ("TETRAL_RUNTIME_POD_NAME", "agent-runtime-0"),
+        (
+            "TETRAL_RUNTIME_POD_UID",
+            "6f0c3c1e-0d55-4a43-9d27-8d1c1f8f3a11",
+        ),
+        ("TETRAL_RUNTIME_POD_IP", "10.0.0.7"),
+        ("TETRAL_RUNTIME_POD_GRPC_PORT", "19090"),
+        ("TETRAL_RUNTIME_POD_HTTP_ADDR", "0.0.0.0:8080"),
+        ("TETRAL_DEPLOYMENT_ENVIRONMENT", "local"),
+        ("TETRAL_SERVICE_VERSION", "test"),
+        ("TETRAL_RUNTIME_POD_GRPC_AUDIENCE", "tetral-internal-grpc"),
+        (
+            "TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS",
+            "tetral-system/job-runner",
+        ),
+        (
+            "KUBERNETES_API_SERVER_URL",
+            "https://kubernetes.default.svc",
+        ),
+        (
+            "KUBERNETES_API_CA_CERT_PATH",
+            "/var/run/secrets/tetral-kubernetes-api/ca.crt",
+        ),
+        (
+            "KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH",
+            "/var/run/secrets/tetral-kubernetes-api/runtime-pod-tokenreview/token",
+        ),
+        (
+            "TETRAL_RUNTIME_POD_OUTBOUND_GRPC_TOKEN_PATH",
+            "/var/run/secrets/tetral-internal-grpc/runtime-pod/token",
+        ),
+        (
+            "TETRAL_BRIDGE_API_GRPC_ADDR",
+            "bridge.tetral-system.svc.cluster.local:9090",
+        ),
+        (
+            "TETRAL_GATEWAY_GRPC_ADDR",
+            "dns:///provider-gateway.tetral-system.svc.cluster.local:9090",
+        ),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value.to_owned()))
+    .collect();
+    for (key, value) in overrides {
+        values.insert((*key).to_owned(), (*value).to_owned());
+    }
+    values
+}
+
+fn refusal(key: &str, problem: ConfigProblem) -> Result<SocketAddr, ConfigError> {
+    Err(ConfigError {
+        key: key.to_owned(),
+        problem,
+    })
+}
+
+fn listen(overrides: &[(&str, &str)]) -> Result<SocketAddr, ConfigError> {
+    parse_config(&environment(overrides)).map(|config| config.grpc_listen)
+}
+
+#[test]
+fn a_report_timeout_equal_to_the_report_interval_is_refused_and_one_millisecond_less_passes() {
+    assert_eq!(
+        listen(&[("TETRAL_RUNTIME_REPORT_TIMEOUT_MS", "2000")]),
+        refusal(
+            "TETRAL_RUNTIME_REPORT_TIMEOUT_MS",
+            ConfigProblem::NotShorterThan("TETRAL_RUNTIME_REPORT_INTERVAL_MS")
+        )
+    );
+    assert_eq!(
+        listen(&[("TETRAL_RUNTIME_REPORT_TIMEOUT_MS", "1999")]),
+        Ok("0.0.0.0:19090".parse().unwrap())
+    );
+}
+
+#[test]
+fn a_report_interval_equal_to_the_freshness_time_is_refused_and_one_millisecond_less_passes() {
+    assert_eq!(
+        listen(&[("TETRAL_RUNTIME_REPORT_INTERVAL_MS", "10000")]),
+        refusal(
+            "TETRAL_RUNTIME_REPORT_INTERVAL_MS",
+            ConfigProblem::NotShorterThan("TETRAL_RUNTIME_PROCESS_FRESHNESS_MS")
+        )
+    );
+    assert_eq!(
+        listen(&[("TETRAL_RUNTIME_REPORT_INTERVAL_MS", "9999")]),
+        Ok("0.0.0.0:19090".parse().unwrap())
+    );
+}
+
+#[test]
+fn a_routing_proxy_that_is_not_required_is_refused() {
+    assert_eq!(
+        listen(&[("TETRAL_ROUTING_PROXY_REQUIRED", "false")]),
+        refusal("TETRAL_ROUTING_PROXY_REQUIRED", ConfigProblem::Invalid)
+    );
+}
+
+#[test]
+fn a_grpc_port_that_differs_from_the_profile_port_is_refused() {
+    assert_eq!(
+        listen(&[("TETRAL_RUNTIME_POD_GRPC_PORT", "9090")]),
+        refusal(
+            "TETRAL_RUNTIME_POD_GRPC_PORT",
+            ConfigProblem::NotTheProfilePort
+        )
+    );
+    assert_eq!(
+        listen(&[
+            ("TETRAL_TRANSPORT_PROFILE", "hardened"),
+            ("TETRAL_RUNTIME_POD_GRPC_PORT", "19090")
+        ]),
+        refusal(
+            "TETRAL_RUNTIME_POD_GRPC_PORT",
+            ConfigProblem::NotTheProfilePort
+        )
+    );
+}
+
+#[test]
+fn each_profile_gives_its_listen_address() {
+    assert_eq!(
+        listen(&[("TETRAL_TRANSPORT_PROFILE", "standard-routed")]),
+        Ok("0.0.0.0:19090".parse().unwrap())
+    );
+    assert_eq!(listen(&[]), Ok("0.0.0.0:19090".parse().unwrap()));
+    assert_eq!(
+        listen(&[
+            ("TETRAL_TRANSPORT_PROFILE", "hardened"),
+            ("TETRAL_RUNTIME_POD_GRPC_PORT", "9090")
+        ]),
+        Ok("127.0.0.1:9090".parse().unwrap())
+    );
+}
+
+#[test]
+fn the_refusal_names_the_key_and_none_of_the_supplied_values() {
+    let refused = listen(&[("TETRAL_ROUTING_PROXY_REQUIRED", "a-supplied-value")]);
+    assert_eq!(
+        refused.map_err(|error| error.to_string()),
+        Err("TETRAL_ROUTING_PROXY_REQUIRED is invalid".to_owned())
+    );
+}

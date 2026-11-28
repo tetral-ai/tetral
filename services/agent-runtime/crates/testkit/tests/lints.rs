@@ -946,6 +946,7 @@ impl ProbeCopy {
             "Cargo.lock",
             "clippy.toml",
             "rust-toolchain.toml",
+            "bridge-method-policy.json",
         ] {
             fs::copy(
                 runtime.join(file),
