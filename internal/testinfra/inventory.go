@@ -1,5 +1,3 @@
-// Package testinfra owns evidence selection and execution for local and CI
-// verification. It deliberately has no dependency on Engine service packages.
 package testinfra
 
 import (
@@ -21,14 +19,9 @@ type Inventory struct {
 	Groups            []Group  `json:"groups"`
 	GoTests           []GoTest `json:"go_tests"`
 	FullFallbackPaths []string `json:"full_fallback_paths"`
-	// OtherProductPaths are the trees another product verifies with its own
-	// command: no group here owns them, and a change there selects nothing.
 	OtherProductPaths []string `json:"other_product_paths"`
 }
 
-// GoTest declares the complete dependency contract for a Go test whose
-// composition spans repositories. Its requirements replace source inference.
-// Full and affected package selections run it; Fast compiles it without running.
 type GoTest struct {
 	Package      string   `json:"package"`
 	Name         string   `json:"name"`

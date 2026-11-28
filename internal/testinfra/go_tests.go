@@ -128,9 +128,6 @@ func dependenciesForCapabilities(exclusions []Exclusion) []string {
 	return dependencies
 }
 
-// goPackageListings keeps one package listing per absolute module root for the
-// life of the process. A process plans a tree it does not edit, so the listing
-// stays current; failed listings are not kept, and callers receive copies.
 var goPackageListings = struct {
 	sync.Mutex
 	byRoot map[string][]listedPackage
@@ -216,9 +213,6 @@ func noInfrastructureTests(pkg listedPackage) ([]string, []Exclusion, error) {
 	return classifyGoTests(pkg, inventory.GoTests)
 }
 
-// transportDockerConstructors start containers through testinfra Docker
-// resources, so a test calling one cannot run in the infrastructure-free
-// profile even when its inventory declaration is missing.
 var transportDockerConstructors = map[string]bool{"NewMinIO": true, "NewPostgreSQL": true}
 
 func classifyGoTests(pkg listedPackage, contracts []GoTest) ([]string, []Exclusion, error) {
@@ -232,7 +226,6 @@ func classifyGoTests(pkg listedPackage, contracts []GoTest) ([]string, []Exclusi
 	functions := map[string]*testFunction{}
 	for _, name := range files {
 		path := filepath.Join(pkg.Dir, name)
-		// Paths come from go list for packages inside the repository.
 		//nolint:gosec
 		body, err := os.ReadFile(path)
 		if err != nil {
@@ -366,7 +359,6 @@ func classifyGoTests(pkg listedPackage, contracts []GoTest) ([]string, []Exclusi
 	return tests, excluded, nil
 }
 
-// Capabilities accumulate so one required dependency cannot erase another.
 func (function *testFunction) requireCapability(capability, reason string) bool {
 	if function.capabilities == nil {
 		function.capabilities = map[string]bool{}
@@ -376,7 +368,6 @@ func (function *testFunction) requireCapability(capability, reason string) bool 
 	}
 	function.capabilities[capability] = true
 	function.infrastructure = true
-	// All capabilities contribute dependencies.
 	primary := function.sortedCapabilities()[0]
 	if primary == capability {
 		function.capability = primary
@@ -413,8 +404,6 @@ func isGoRunnable(name string) bool {
 	return strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Example") || strings.HasPrefix(name, "Fuzz")
 }
 
-// TestMain(*testing.M) wraps the test executable and emits no test event.
-// TestMain(*testing.T), however, is an ordinary runnable in Go's test loader.
 func isGoTestMain(function *ast.FuncDecl) bool {
 	if function.Name.Name != "TestMain" || function.Type.Params == nil || len(function.Type.Params.List) != 1 {
 		return false
