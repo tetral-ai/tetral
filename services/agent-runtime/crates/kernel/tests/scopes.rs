@@ -32,10 +32,16 @@ fn the_close_of_a_scope_stops_the_tasks_of_its_child_scopes_and_waits_for_them()
         let scope = Scope::root();
         let child = scope.child();
         let signal = child.signal();
-        let task = child.spawn(async move { race(&signal, sleep(Duration::from_secs(60))).await });
+        let task = child.spawn(async move {
+            let ended = race(&signal, sleep(Duration::from_secs(60))).await;
+            sleep(Duration::from_millis(250)).await;
+            (ended, now())
+        });
         let held = scope.spawn(async move { child });
         scope.close().await;
-        assert_eq!(task.join().await, Ok(Err(Stopped)));
+        let closed = now();
+        let (ended, ended_at) = task.join().await.unwrap();
+        assert_eq!((ended, ended_at <= closed), (Err(Stopped), true));
         drop(held);
     });
 }
