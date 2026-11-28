@@ -340,13 +340,21 @@ API may have accepted after the claim, still has a run to start, whether its
 job waits out a retry or the Runtime already holds it. The cleanup thread is
 the Session's main thread.
 
+**Lease authority.** Every step of a `cleanup_session` job that writes asserts
+the job's exact current lease first, in its own transaction: the preparation
+before it claims, re-arms or resets anything, and the busy, completed, stale
+and exhausted closings before their writes. A holder whose lease is gone, or
+now another worker's, changes nothing and gets `authority_lost`; a closing
+whose acknowledgment does not settle rolls its writes back and gets
+`authority_lost` too.
+
 **Archived Sessions.** The claim takes an archived Session as it takes an
 active one; the archive made it due at once. The transaction that clears the
 binding after a `completed` or `duplicate` answer, or after the pod is proven
 gone, first ends each turn that waits only for its continuation
 (`runtimecontrol.WriteReleaseThreadStepsTx`), and the pod-loss repair of an
-archived Session does only that and clears the binding: it hands back no input
-and queues no recovery. The pod-side eviction refusal (`session_busy`
+archived Session hands back the binding's inputs as the active repair does, then
+ends those turns and clears the binding; it queues no recovery. The pod-side eviction refusal (`session_busy`
 while any run slot is active or any thread's accepted-input queue is non-empty)
 remains the final authority.
 
@@ -354,8 +362,8 @@ remains the final authority.
 custody, then deletes the Session's image store attachments
 (`imagestore.DeleteSession`: every row, and the bytes no other Session's row and
 no upload entry names; a failure retries the job with
-`attachment_cleanup_failed`), and then the Session's `session_background_tasks`
-rows.
+`attachment_cleanup_failed`). It keeps the Session's `session_background_tasks`
+rows, the history of its tasks.
 
 ## Delivery and custody
 
