@@ -84,7 +84,13 @@ and a value above 2^53 − 1 give neither series.
 A failure of a step before the pod is ready fails the cold start and writes
 `startup_failed` with `startup_error` and the cause's category,
 `listener` for the listeners and `dependency_readiness` for the others; the
-task then ends in the phase of that category.
+task then ends in the phase of that category. Its `startup.cause_class` is the
+code of the typed failure that ended the start: the `RuntimeFailure`'s code,
+such as `routing_proxy_not_ready`, `outbound_token_unreadable` or the name of
+a gRPC status, `failed_precondition` for Bridge's rejection of a stale
+process, the phase code `listener` for a listener that did not bind, and
+`unknown` where no typed failure exists (the process ID and the Bridge
+address). A config error writes `startup.config_problem` instead.
 
 ## State owned
 

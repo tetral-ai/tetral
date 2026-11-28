@@ -9,7 +9,9 @@ use tetral_runtime_pod::config::{
     RuntimeConfig, environment_keys, parse_config, resource_identity,
 };
 use tetral_runtime_pod::handlers::UnservedCommands;
-use tetral_runtime_pod::pod::{CauseCategory, PodLevel, PodPorts, StartFailure, start_pod};
+use tetral_runtime_pod::pod::{
+    CauseCategory, PodLevel, PodPorts, StartFailure, UNKNOWN_CAUSE, start_pod,
+};
 use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
 use tetral_runtime_ports::routing_proxy::EnvoyRoutingProxy;
 use tetral_runtime_ports::token::KubernetesTokenPort;
@@ -42,9 +44,9 @@ fn production_level(
     config: RuntimeConfig,
     metrics: &Metrics,
 ) -> Result<ProductionLevel, StartFailure> {
-    let dependency = |class: &'static str, cause| StartFailure {
+    let dependency = |code: &'static str, cause| StartFailure {
         category: CauseCategory::DependencyReadiness,
-        class,
+        code,
         cause,
     };
     let tokens = KubernetesTokenPort::new(
@@ -53,9 +55,9 @@ fn production_level(
         config.kubernetes_api_ca_cert_path.clone(),
         &config.kubernetes_api_server_url,
     )
-    .map_err(|failure: RuntimeFailure| dependency("TokenReview", Cause::of(&failure)))?;
+    .map_err(|failure: RuntimeFailure| dependency(failure.code(), Cause::of(&failure)))?;
     let channel = internal_channel(&config.bridge_address)
-        .map_err(|error| dependency("BridgeAddress", Cause::of(&error)))?;
+        .map_err(|error| dependency(UNKNOWN_CAUSE, Cause::of(&error)))?;
     let calls = GrpcBridgeCalls::new(channel, config.bridge_policies.clone(), tokens.clone());
     Ok(PodLevel::new(
         config,

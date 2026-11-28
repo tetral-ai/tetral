@@ -120,38 +120,41 @@ async fn registration_attempts(
 }
 
 #[test]
-fn a_registration_answered_unavailable_is_sent_every_100_ms_until_4900_ms_and_one_answered_permission_denied_once()
+fn a_registration_answered_unavailable_is_sent_every_100_ms_until_4900_ms_and_one_answered_permission_denied_once_each_ending_the_start_with_its_code()
  {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let mut got = Vec::new();
-        for code in [GrpcCode::Unavailable, GrpcCode::PermissionDenied] {
+    let mut got = Vec::new();
+    for code in [GrpcCode::Unavailable, GrpcCode::PermissionDenied] {
+        let recorded = recorded_telemetry();
+        let _installed = recorded.telemetry.install_scoped();
+        let (times, end) = run(TestClock::Paused, async {
             let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
-            let (times, end) = registration_attempts(&mut pod.bridge, pod.started, code).await;
+            let ended = registration_attempts(&mut pod.bridge, pod.started, code).await;
             pod.root.close().await;
-            got.push((times, end));
-        }
-        assert_eq!(
-            got,
-            vec![
-                (
-                    (0..50).map(|step| step * 100).collect::<Vec<u128>>(),
-                    failed(
-                        ProcessPhase::Dependency,
-                        &RuntimeFailure::BridgeCall(GrpcCode::Unavailable)
-                    ),
+            ended
+        });
+        got.push((times, end, cause_classes(&recorded)));
+    }
+    assert_eq!(
+        got,
+        vec![
+            (
+                (0..50).map(|step| step * 100).collect::<Vec<u128>>(),
+                failed(
+                    ProcessPhase::Dependency,
+                    &RuntimeFailure::BridgeCall(GrpcCode::Unavailable)
                 ),
-                (
-                    vec![0],
-                    failed(
-                        ProcessPhase::Dependency,
-                        &RuntimeFailure::BridgeCall(GrpcCode::PermissionDenied)
-                    ),
+                vec![json!("unavailable")],
+            ),
+            (
+                vec![0],
+                failed(
+                    ProcessPhase::Dependency,
+                    &RuntimeFailure::BridgeCall(GrpcCode::PermissionDenied)
                 ),
-            ]
-        );
-    });
+                vec![json!("permission_denied")],
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -245,7 +248,7 @@ fn a_routing_proxy_that_never_reports_ready_ends_the_start_at_30000_ms_with_no_r
             "kind": "startup_error",
             "message": "runtime pod startup failed",
             "startup.cause_category": "dependency_readiness",
-            "startup.cause_class": "RoutingProxyNotReady",
+            "startup.cause_class": "routing_proxy_not_ready",
             "error.class": "startup_error",
             "error.code": "startup_error",
             "error.message_safe": "runtime pod startup failed",
@@ -364,6 +367,14 @@ fn start_records(recorded: &Recorded) -> Vec<Value> {
             })
         })
         .map(shaped)
+        .collect()
+}
+
+fn cause_classes(recorded: &Recorded) -> Vec<Value> {
+    start_records(recorded)
+        .into_iter()
+        .filter(|record| record["event"] == "startup_failed")
+        .map(|record| record["startup.cause_class"].clone())
         .collect()
 }
 

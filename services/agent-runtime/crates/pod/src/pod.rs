@@ -22,6 +22,7 @@ use crate::state::{PodState, PodStateOwner, Readiness, pod_state};
 pub const PRODUCTION_CGROUP: &str = "/sys/fs/cgroup";
 const COMPONENT: &str = "agent-runtime";
 const STARTUP_MESSAGE: &str = "runtime pod startup failed";
+pub const UNKNOWN_CAUSE: &str = "unknown";
 
 pub struct PodPorts<B, T, R> {
     pub calls: B,
@@ -41,7 +42,7 @@ pub struct PodLevel<B, T, R> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StartFailure {
     pub category: CauseCategory,
-    pub class: &'static str,
+    pub code: &'static str,
     pub cause: Cause,
 }
 
@@ -140,7 +141,7 @@ where
                 &mut start,
                 StartFailure {
                     category: CauseCategory::DependencyReadiness,
-                    class: "ProcessId",
+                    code: UNKNOWN_CAUSE,
                     cause,
                 },
             ));
@@ -153,7 +154,7 @@ where
                 &mut start,
                 StartFailure {
                     category: CauseCategory::Listener,
-                    class: "Listener",
+                    code: ProcessPhase::Listener.code(),
                     cause,
                 },
             ));
@@ -200,7 +201,7 @@ where
                 &mut start,
                 StartFailure {
                     category: CauseCategory::DependencyReadiness,
-                    class: failure.class(),
+                    code: failure.code(),
                     cause: failure.cause(),
                 },
             ));
@@ -299,7 +300,7 @@ fn start_failed(start: &mut ProcessStart, failure: StartFailure) -> CommandFailu
             ),
             (
                 "startup.cause_class",
-                FieldValue::Text(failure.class.to_owned()),
+                FieldValue::Text(failure.code.to_owned()),
             ),
         ],
     );

@@ -51,12 +51,15 @@ impl LifecycleFailure {
         }
     }
 
-    pub fn class(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
-            LifecycleFailure::RoutingProxyNotReady(_) => "RoutingProxyNotReady",
-            LifecycleFailure::Registration(_) => "Registration",
-            LifecycleFailure::Report(_) => "Report",
-            LifecycleFailure::Stale => "Stale",
+            LifecycleFailure::RoutingProxyNotReady(cause) => {
+                RuntimeFailure::RoutingProxyNotReady(cause.clone().unwrap_or_default()).code()
+            }
+            LifecycleFailure::Registration(failure) | LifecycleFailure::Report(failure) => {
+                failure.code()
+            }
+            LifecycleFailure::Stale => GrpcCode::FailedPrecondition.error_code(),
         }
     }
 }
