@@ -1154,6 +1154,7 @@ dependencies = [
  "tetral-runtime-kernel",
  "tetral-runtime-protocol",
  "thiserror",
+ "time",
  "tokio",
  "tokio-rustls",
  "tonic",

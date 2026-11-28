@@ -656,6 +656,64 @@ const LISTED_PROBES: &[Probe] = &[
     },
 ];
 
+struct DependencyProbes {
+    dependency: &'static str,
+    probes: &'static [Probe],
+}
+
+const DEPENDENCY_PROBES: &[DependencyProbes] = &[DependencyProbes {
+    dependency: "time",
+    probes: &[
+        Probe {
+            listed: Some("time::OffsetDateTime::now_utc"),
+            code: "clippy::disallowed_methods",
+            source: "pub fn offset_date_time_now_utc() { let _ = time::OffsetDateTime::now_utc(); }",
+        },
+        Probe {
+            listed: Some("time::UtcDateTime::now"),
+            code: "clippy::disallowed_methods",
+            source: "pub fn utc_date_time_now() { let _ = time::UtcDateTime::now(); }",
+        },
+        Probe {
+            listed: Some("time::Timestamp::now"),
+            code: "clippy::disallowed_methods",
+            source: "pub fn timestamp_now() { let _ = time::Timestamp::now(); }",
+        },
+        Probe {
+            listed: Some("time::Instant::now"),
+            code: "clippy::disallowed_methods",
+            source: "#[expect(deprecated)] pub fn time_instant_now() { let _ = time::Instant::now(); }",
+        },
+        Probe {
+            listed: Some("time::Instant::elapsed"),
+            code: "clippy::disallowed_methods",
+            source: "#[expect(deprecated)] pub fn time_instant_elapsed(start: time::Instant) { let _ = start.elapsed(); }",
+        },
+    ],
+}];
+
+fn names_dependency(probed: &ProbedCrate, dependency: &str) -> bool {
+    fs::read_to_string(
+        workspace()
+            .join("../..")
+            .join(probed.directory)
+            .join("Cargo.toml"),
+    )
+    .expect("the probed crate's manifest is readable")
+    .lines()
+    .any(|line| {
+        line.split_once('=')
+            .is_some_and(|(name, _)| name.trim() == dependency)
+    })
+}
+
+fn dependency_probes(probed: &ProbedCrate) -> impl Iterator<Item = &'static Probe> {
+    DEPENDENCY_PROBES
+        .iter()
+        .filter(|scoped| names_dependency(probed, scoped.dependency))
+        .flat_map(|scoped| scoped.probes)
+}
+
 const LATE_PROBES: &[Probe] = &[
     Probe {
         listed: None,
@@ -818,6 +876,7 @@ fn every_listed_item_has_a_probe() {
         .collect();
     let probed: BTreeSet<String> = LISTED_PROBES
         .iter()
+        .chain(DEPENDENCY_PROBES.iter().flat_map(|scoped| scoped.probes))
         .filter_map(|probe| probe.listed)
         .map(str::to_owned)
         .collect();
@@ -831,15 +890,6 @@ fn every_listed_item_has_a_probe() {
 fn the_lints_refuse_each_forbidden_item_by_name() {
     let copy = ProbeCopy::new();
     copy.assert_clean();
-    let late: Vec<ProbeLine> = LATE_PROBES
-        .iter()
-        .chain(LISTED_PROBES)
-        .map(|probe| ProbeLine {
-            listed: probe.listed,
-            code: probe.code,
-            source: probe.source.to_owned(),
-        })
-        .collect();
     let early: Vec<ProbeLine> = EARLY_PROBES
         .iter()
         .map(|probe| ProbeLine {
@@ -878,6 +928,16 @@ fn the_lints_refuse_each_forbidden_item_by_name() {
                 ));
             }
         }
+        let late: Vec<ProbeLine> = LATE_PROBES
+            .iter()
+            .chain(LISTED_PROBES)
+            .chain(dependency_probes(probed))
+            .map(|probe| ProbeLine {
+                listed: probe.listed,
+                code: probe.code,
+                source: probe.source.to_owned(),
+            })
+            .collect();
         for (pass, probes) in [("late", &late), ("early", &early)] {
             let (expected, accepted) = expectations(probed, probes);
             let diagnostics = copy.probe(probed, probes);

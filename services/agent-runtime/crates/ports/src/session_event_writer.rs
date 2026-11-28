@@ -14,10 +14,14 @@ use tetral_runtime_core::retry_policies::session_event_writer_retry_policy;
 use tetral_runtime_kernel::{AttemptEnd, Spawner, retry};
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::bridge::v1::{
-    commit_runtime_termination_response, finish_idle_response, runtime_interrupt_tool_result,
-    settle_tool_result_response, write_event_response, write_request_end_committed,
-    write_request_end_duplicate, write_request_end_response,
+    commit_runtime_termination_response, finish_idle_response, settle_tool_result_response,
+    write_event_response, write_request_end_committed, write_request_end_duplicate,
+    write_request_end_response,
 };
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+use crate::tool_results::are_well_formed;
 
 const APPROVAL_REVIEW_FAILURE: &str = "approval_review.failure";
 const WRITER_COMPONENT: &str = "session-event-writer";
@@ -165,37 +169,8 @@ fn request_end_kind(request: &bridge::WriteRequestEndRequest) -> RequestEndKind 
     }
 }
 
-fn is_digits(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
-}
-
 fn is_rfc3339(text: &str) -> bool {
-    let Some((date, time)) = text.split_once(['T', 't']) else {
-        return false;
-    };
-    let date: Vec<&str> = date.split('-').collect();
-    let (clock, offset) = match time.strip_suffix(['Z', 'z']) {
-        Some(clock) => (clock, None),
-        None => match time.rfind(['+', '-']) {
-            Some(index) => (&time[..index], Some(&time[index + 1..])),
-            None => return false,
-        },
-    };
-    let (clock, fraction) = clock.split_once('.').unwrap_or((clock, "0"));
-    let clock: Vec<&str> = clock.split(':').collect();
-    let offset_ok = offset.is_none_or(|offset| {
-        let parts: Vec<&str> = offset.split(':').collect();
-        parts.len() == 2 && parts.iter().all(|part| part.len() == 2 && is_digits(part))
-    });
-    date.len() == 3
-        && date[0].len() == 4
-        && date[1].len() == 2
-        && date[2].len() == 2
-        && date.iter().all(|part| is_digits(part))
-        && clock.len() == 3
-        && clock.iter().all(|part| part.len() == 2 && is_digits(part))
-        && is_digits(fraction)
-        && offset_ok
+    OffsetDateTime::parse(text, &Rfc3339).is_ok()
 }
 
 fn checked_disposition(
@@ -224,32 +199,14 @@ fn checked_disposition(
     }
 }
 
-fn is_json_object(text: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|value| value.is_object())
-}
-
 fn checked_interrupt_results(
     results: Vec<bridge::RuntimeInterruptToolResult>,
 ) -> Result<Vec<bridge::RuntimeInterruptToolResult>, SessionEventWriterError> {
-    let mut targets = std::collections::HashSet::new();
-    for result in &results {
-        let outcome_ok = match &result.outcome {
-            Some(runtime_interrupt_tool_result::Outcome::Error(failed)) => {
-                is_json_object(&failed.error_json)
-            }
-            Some(runtime_interrupt_tool_result::Outcome::Cancelled(cancelled)) => {
-                cancelled.error_json.as_deref().is_none_or(is_json_object)
-            }
-            None => false,
-        };
-        if result.tool_use_event_id.is_empty()
-            || !outcome_ok
-            || !targets.insert(result.tool_use_event_id.as_str())
-        {
-            return Err(SessionEventWriterError::of_malformed_answer());
-        }
+    if are_well_formed(&results) {
+        Ok(results)
+    } else {
+        Err(SessionEventWriterError::of_malformed_answer())
     }
-    Ok(results)
 }
 
 fn request_end_ack(

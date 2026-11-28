@@ -927,6 +927,122 @@ fn a_request_end_answer_without_its_event_id_or_the_disposition_its_request_need
     });
 }
 
+fn tool_with_error(
+    tool_use_event_id: &str,
+    failed: bool,
+    error_json: &str,
+) -> bridge::RuntimeInterruptToolResult {
+    bridge::RuntimeInterruptToolResult {
+        tool_use_event_id: tool_use_event_id.to_owned(),
+        outcome: Some(if failed {
+            runtime_interrupt_tool_result::Outcome::Error(bridge::RuntimeInterruptToolFailed {
+                error_json: error_json.to_owned(),
+            })
+        } else {
+            runtime_interrupt_tool_result::Outcome::Cancelled(
+                bridge::RuntimeInterruptToolCancelled {
+                    error_json: Some(error_json.to_owned()),
+                },
+            )
+        }),
+    }
+}
+
+#[test]
+fn a_reschedule_deadline_is_read_as_an_rfc_3339_time_and_an_interrupt_tool_error_as_a_runtime_tool_error()
+ {
+    run(TestClock::Paused, async {
+        let schema = Err(error(WriterErrorCode::SchemaMismatch, false));
+        let mut seen = Vec::new();
+        for committed in [true, false] {
+            let mut answers = Vec::new();
+            for deadline in [
+                "2026-99-99T99:99:99+99:99",
+                "2026-02-30T12:00:00Z",
+                "2026-11-28T24:00:00Z",
+                "2026-11-28T12:00:00+24:00",
+                "2026-11-28T12:00:01Z",
+                "2026-11-28T12:00:01.123456789+08:00",
+                "2028-02-29T00:00:00-05:30",
+            ] {
+                answers.push(
+                    request_end_answer(
+                        rescheduled_end(),
+                        request_end(committed, "evt-end", rescheduled(deadline), vec![]),
+                    )
+                    .await,
+                );
+            }
+            for (failed, error_json) in [
+                (true, "{}"),
+                (true, r#"{"type":5,"message":null}"#),
+                (true, r#"{"type":"","message":"the tool failed"}"#),
+                (
+                    true,
+                    r#"{"type":"tool_failed","message":"the tool failed","retryable":null}"#,
+                ),
+                (
+                    true,
+                    r#"{"type":"tool_failed","message":"the tool failed","code":7}"#,
+                ),
+                (true, r#"{"type":"tool_failed"}"#),
+                (false, "{}"),
+                (
+                    true,
+                    r#"{"type":"tool_failed","message":"the tool failed"}"#,
+                ),
+                (
+                    true,
+                    r#"{"type":"tool_failed","message":"","retryable":true}"#,
+                ),
+                (
+                    false,
+                    r#"{"type":"cancelled","message":"stopped","retryable":false}"#,
+                ),
+            ] {
+                answers.push(
+                    request_end_answer(
+                        ordinary_end(),
+                        request_end(
+                            committed,
+                            "evt-end",
+                            ordinary(None),
+                            vec![
+                                tool_with_error("evt-tool", failed, error_json),
+                                cancelled_tool("evt-other-tool"),
+                            ],
+                        ),
+                    )
+                    .await,
+                );
+            }
+            seen.push(answers);
+        }
+        let expected = |shape: &'static str| {
+            vec![
+                schema,
+                schema,
+                schema,
+                schema,
+                Ok(shape),
+                Ok(shape),
+                Ok(shape),
+                schema,
+                schema,
+                schema,
+                schema,
+                schema,
+                schema,
+                schema,
+                Ok(shape),
+                Ok(shape),
+                Ok(shape),
+            ]
+        };
+        assert_eq!(seen, vec![expected("committed"), expected("duplicate")]);
+    });
+}
+
 fn shaped_as<T>(committed: bool, answer: &WriteAnswer<T>) -> bool {
     matches!(answer, WriteAnswer::Committed(_)) == committed
 }

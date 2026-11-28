@@ -120,6 +120,11 @@ disallowed-methods = [
     { path = "std::os::unix::net::UnixStream::pair", reason = "reach the network through the asynchronous transports of crates/ports; a blocking call holds a Tokio worker" },
     { path = "std::os::unix::net::UnixDatagram::pair", reason = "reach the network through the asynchronous transports of crates/ports; a blocking call holds a Tokio worker" },
     { path = "std::os::unix::net::UnixDatagram::unbound", reason = "reach the network through the asynchronous transports of crates/ports; a blocking call holds a Tokio worker" },
+    { path = "time::OffsetDateTime::now_utc", reason = "read the time from the kernel's clock" },
+    { path = "time::UtcDateTime::now", reason = "read the time from the kernel's clock" },
+    { path = "time::Timestamp::now", reason = "read the time from the kernel's clock" },
+    { path = "time::Instant::now", reason = "read the time from the kernel's clock" },
+    { path = "time::Instant::elapsed", reason = "read the time from the kernel's clock" },
 ]
 
 disallowed-types = [
