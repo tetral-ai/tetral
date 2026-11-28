@@ -13,11 +13,14 @@ import (
 
 func TestASettlementThatGrowsAnEntryRefusesAContinuationThatLeftItOutAndNotOneThatDeliveredIt(t *testing.T) {
 	for _, c := range []struct {
-		name      string
-		callFirst bool
+		name          string
+		callFirst     bool
+		batches       int
+		answersBefore int
 	}{
-		{"the first answer delivered the entry", true},
-		{"the continuation left the entry out", false},
+		{"the first answer delivered the entry", true, 3, 0},
+		{"the continuation left the entry out", false, 3, 0},
+		{"the continuation left the entry out behind answers of unchanged entries", false, 6, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newRowsSession(t)
@@ -37,7 +40,7 @@ func TestASettlementThatGrowsAnEntryRefusesAContinuationThatLeftItOutAndNotOneTh
 			if c.callFirst {
 				startTheCall()
 			}
-			for batch := range 3 {
+			for batch := range c.batches {
 				events := make([]sessionevent.IncomingEvent, 0, 23)
 				for message := range 23 {
 					events = append(events, sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: "text", Text: largeText(23*batch + message)}}})
@@ -81,8 +84,19 @@ func TestASettlementThatGrowsAnEntryRefusesAContinuationThatLeftItOutAndNotOneTh
 
 			read, err := s.bridge.ReadInputContent(s.ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: loaded.GetContinuation()})
 			if !c.callFirst {
-				if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "names entries that changed") {
-					t.Fatalf("the read after the settlement = %v, %v; want FailedPrecondition naming entries that changed", read, err)
+				assistant := int64(s.count(`SELECT sequence FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$2`, requestID))
+				answered := 0
+				for err == nil && read.GetPage().GetContinuation() != "" {
+					for _, entry := range read.GetPage().GetEntries() {
+						if len(entry.GetPartsJson()) == 0 || entry.GetSequence() == assistant {
+							t.Fatalf("answer %d after the settlement holds the entry %d; want only unchanged user entries", answered+1, entry.GetSequence())
+						}
+					}
+					answered++
+					read, err = s.bridge.ReadInputContent(s.ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: read.GetPage().GetContinuation()})
+				}
+				if answered != c.answersBefore || status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "names entries that changed") {
+					t.Fatalf("the reads after the settlement = %d answers, then %v, %v; want %d answers, then FailedPrecondition naming entries that changed", answered, read, err, c.answersBefore)
 				}
 				return
 			}
