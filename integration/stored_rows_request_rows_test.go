@@ -201,6 +201,7 @@ type podCommand struct {
 	kind    string
 	bytes   int
 	texts   []string
+	request proto.Message
 }
 
 type fakeRuntimePod struct {
@@ -209,8 +210,17 @@ type fakeRuntimePod struct {
 	commands []podCommand
 }
 
+func (p *fakeRuntimePod) record(kind string, request interface {
+	proto.Message
+	GetRuntimeInputId() string
+}) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.commands = append(p.commands, podCommand{inputID: request.GetRuntimeInputId(), kind: kind, bytes: proto.Size(request), request: request})
+}
+
 func (p *fakeRuntimePod) AcceptInput(_ context.Context, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
-	command := podCommand{inputID: request.GetRuntimeInputId(), kind: "rejection", bytes: proto.Size(request)}
+	command := podCommand{inputID: request.GetRuntimeInputId(), kind: "rejection", bytes: proto.Size(request), request: request}
 	if request.GetRejection() == nil {
 		command.kind = "messages"
 		var delivery struct {
@@ -233,6 +243,26 @@ func (p *fakeRuntimePod) AcceptInput(_ context.Context, request *agentruntimev1.
 	p.commands = append(p.commands, command)
 	p.mu.Unlock()
 	return &agentruntimev1.AcceptInputResponse{Outcome: &agentruntimev1.AcceptInputResponse_Accepted{Accepted: &agentruntimev1.AcceptInputAccepted{}}}, nil
+}
+
+func (p *fakeRuntimePod) AcceptAgentMail(_ context.Context, request *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
+	p.record("mail", request)
+	return &agentruntimev1.AcceptAgentMailResponse{Outcome: &agentruntimev1.AcceptAgentMailResponse_Accepted{Accepted: &agentruntimev1.AcceptAgentMailAccepted{}}}, nil
+}
+
+func (p *fakeRuntimePod) AcceptTaskNotification(_ context.Context, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
+	p.record("task_notification", request)
+	return &agentruntimev1.AcceptTaskNotificationResponse{Outcome: &agentruntimev1.AcceptTaskNotificationResponse_Accepted{Accepted: &agentruntimev1.AcceptTaskNotificationAccepted{}}}, nil
+}
+
+func (p *fakeRuntimePod) AcceptNonStartingInput(_ context.Context, request *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error) {
+	p.record("non_starting", request)
+	return &agentruntimev1.AcceptNonStartingInputResponse{Outcome: &agentruntimev1.AcceptNonStartingInputResponse_Accepted{Accepted: &agentruntimev1.AcceptNonStartingInputAccepted{}}}, nil
+}
+
+func (p *fakeRuntimePod) ResolveToolConfirmation(_ context.Context, request *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {
+	p.record("tool_confirmation", request)
+	return &agentruntimev1.ResolveToolConfirmationResponse{Outcome: &agentruntimev1.ResolveToolConfirmationResponse_Accepted{Accepted: &agentruntimev1.ResolveToolConfirmationAccepted{}}}, nil
 }
 
 func (p *fakeRuntimePod) received() []podCommand {

@@ -98,6 +98,7 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsInterAgentMessageExactlyOnc
 	if committedInbox != "committed" || leasedQueue != queue.StatusLeased {
 		t.Fatalf("materialized inter-agent custody = Inbox:%s Queue:%s; want committed/leased", committedInbox, leasedQueue)
 	}
+	requireACommandTheSenderSends(t, plan)
 	if settled, err := deliveryStore.MarkRuntimeInputAccepted(context.Background(), job, plan.AttemptedBinding); err != nil || settled {
 		t.Fatalf("mark inter-agent Runtime admission = settled:%t err:%v", settled, err)
 	}

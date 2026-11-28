@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
@@ -19,9 +22,11 @@ import (
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -47,6 +52,8 @@ type rowsSession struct {
 	children   int
 	generation int64
 	writes     int
+	pod        *fakeRuntimePod
+	sender     *jobrunner.RuntimePodDirectDeliverer
 }
 
 func newRowsSession(t *testing.T) *rowsSession {
@@ -478,28 +485,68 @@ func (s *rowsSession) interrupt(threadID string) string {
 	return s.accept(event)[0]
 }
 
-func (s *rowsSession) acceptByTheRuntime(inputID string) jobrunner.RuntimeCommandPlan {
+type deliveredCommand struct {
+	AcceptInput      *agentruntimev1.AcceptInputRequest
+	ToolConfirmation *agentruntimev1.ResolveToolConfirmationRequest
+	AttemptedBinding jobrunner.RuntimeAttemptedBinding
+}
+
+func (s *rowsSession) acceptByTheRuntime(inputID string) deliveredCommand {
 	s.t.Helper()
-	leased := s.leaseInput(inputID)
-	job := s.runtimeJob(leased)
-	plan, err := s.runner.PrepareRuntimeCommand(s.ctx, job)
-	if err != nil || plan.AttemptedBinding.BindingID == "" {
-		s.t.Fatalf("prepare the delivery of %s = %+v, %v", inputID, plan, err)
+	return s.acceptLeasedByTheRuntime(inputID, s.leaseInput(inputID))
+}
+
+func (s *rowsSession) acceptLeasedByTheRuntime(inputID string, leased *queue.Job) deliveredCommand {
+	s.t.Helper()
+	if s.sender == nil {
+		pod, deliverer := s.podBehindTheCommandClient()
+		s.pod, s.sender = pod, &deliverer
 	}
-	if plan.AttemptedBinding.BindingID != s.bindingID {
-		s.bindingID, s.generation, s.podUID = plan.AttemptedBinding.BindingID, plan.AttemptedBinding.Generation, plan.AttemptedBinding.TargetPodUID
-	}
-	settled, err := s.runner.MarkRuntimeInputAccepted(s.ctx, job, plan.AttemptedBinding)
+	before := len(s.pod.received())
+	result, err := s.sender.DeliverRuntimeJob(s.ctx, s.runtimeJob(leased))
 	if err != nil {
-		s.t.Fatalf("the Runtime's acceptance of %s: %v", inputID, err)
+		s.t.Fatalf("Job Runner's delivery of %s = %+v, %v", inputID, result, err)
 	}
-	if status := s.mailbox(inputID); status != "accepted" {
-		s.t.Fatalf("the row of %s after the acceptance = %s; want accepted", inputID, status)
-	}
-	if !settled {
+	if !result.QueueLeaseSettled {
 		s.ack(leased)
 	}
-	return plan
+	received := s.pod.received()
+	state := s.rowState(inputID)
+	if result.Status != jobrunner.RuntimeDeliveryAccepted || len(received) != before+1 || received[before].inputID != inputID || received[before].kind == "rejection" || !strings.HasSuffix(state, " accepted -") {
+		kinds := make([]string, 0, len(received)-before)
+		for _, command := range received[before:] {
+			kinds = append(kinds, fmt.Sprintf("%s of %s, %d bytes", command.kind, command.inputID, command.bytes))
+		}
+		s.t.Fatalf("Job Runner's delivery of %s = %s, the pod received %v, the row is %s; want its own command accepted by the Runtime", inputID, result.Status, kinds, state)
+	}
+	attempt := jobrunner.RuntimeAttemptedBinding{BindingID: result.AttemptedBindingID, Generation: result.AttemptedBindingGeneration,
+		TargetPodUID: result.AttemptedTargetPodUID, RuntimeProcessID: result.AttemptedRuntimeProcessID}
+	if attempt.BindingID == "" {
+		s.t.Fatalf("Job Runner's delivery of %s names no binding", inputID)
+	}
+	if attempt.BindingID != s.bindingID {
+		s.bindingID, s.generation, s.podUID = attempt.BindingID, attempt.Generation, attempt.TargetPodUID
+	}
+	delivered := deliveredCommand{AttemptedBinding: attempt}
+	switch request := received[before].request.(type) {
+	case *agentruntimev1.AcceptInputRequest:
+		delivered.AcceptInput = request
+	case *agentruntimev1.ResolveToolConfirmationRequest:
+		delivered.ToolConfirmation = request
+	}
+	return delivered
+}
+
+func requireACommandTheSenderSends(t *testing.T, plan jobrunner.RuntimeCommandPlan) {
+	t.Helper()
+	for _, command := range []proto.Message{plan.AcceptInput, plan.AcceptAgentMail, plan.AcceptTask, plan.AcceptNonStarting, plan.ToolConfirmation} {
+		if command == nil || reflect.ValueOf(command).IsNil() {
+			continue
+		}
+		if size := proto.Size(command); size > sessionrpc.MaxRuntimeCommandGRPCMessageBytes {
+			t.Fatalf("the prepared command holds %d bytes; Job Runner's sender refuses a command above %d, so no Runtime accepts it", size, sessionrpc.MaxRuntimeCommandGRPCMessageBytes)
+		}
+	}
 }
 
 func (s *rowsSession) leaseInput(inputID string) *queue.Job {

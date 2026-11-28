@@ -22,6 +22,7 @@ func TestACommittedMailStaysCommittedWhateverItsJobDoesAfterwards(t *testing.T) 
 		if committed := s.commit(child, mail); committed.GetCommitted() == nil {
 			t.Fatalf("the child's commit of its opening mail = %v", committed)
 		}
+		requireACommandTheSenderSends(t, plan)
 		settled, err := s.runner.MarkRuntimeInputAccepted(s.ctx, job, plan.AttemptedBinding)
 		if err != nil {
 			t.Fatalf("Job Runner's record of the acceptance: %v", err)
@@ -45,6 +46,7 @@ func TestACommittedMailStaysCommittedWhateverItsJobDoesAfterwards(t *testing.T) 
 		leased := s.leaseInput(mail)
 		job := s.runtimeJob(leased)
 		plan := s.prepare(leased)
+		requireACommandTheSenderSends(t, plan)
 		if _, err := s.runner.MarkRuntimeInputAccepted(s.ctx, job, plan.AttemptedBinding); err != nil {
 			t.Fatalf("Job Runner's record of the acceptance: %v", err)
 		}

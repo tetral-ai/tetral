@@ -205,22 +205,40 @@ func (s *rowsSession) loadAllThrough(ctx context.Context, reader contextReader, 
 	return out
 }
 
+func (s *rowsSession) acceptInDeliverableRows(texts []string) []string {
+	s.t.Helper()
+	var rows []string
+	for start := 0; start < len(texts); start += 3 {
+		events := make([]sessionevent.IncomingEvent, 0, 3)
+		for _, text := range texts[start:min(start+3, len(texts))] {
+			events = append(events, sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: "text", Text: text}}})
+		}
+		accepted := s.accept(events...)
+		if len(accepted) != 1 {
+			s.t.Fatalf("the request of %d messages made the rows %v; want one", len(events), accepted)
+		}
+		rows = append(rows, accepted...)
+	}
+	return rows
+}
+
 func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 	s := newRowsSession(t)
 	s.configure()
 	var accepted []string
 	var inputIDs []string
-	for request := range 3 {
-		events := make([]sessionevent.IncomingEvent, 0, 23)
-		for message := range 23 {
-			text := largeText(request*23 + message)
+	for request := range 23 {
+		events := make([]sessionevent.IncomingEvent, 0, 3)
+		for message := range 3 {
+			text := largeText(request*3 + message)
 			accepted = append(accepted, text)
 			events = append(events, sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: "text", Text: text}}})
 		}
-		inputIDs = append(inputIDs, s.accept(events...)...)
-	}
-	if len(inputIDs) != 3 {
-		t.Fatalf("the accepted requests' rows = %v; want three", inputIDs)
+		rows := s.accept(events...)
+		if len(rows) != 1 {
+			t.Fatalf("the request %d made the rows %v; want one", request, rows)
+		}
+		inputIDs = append(inputIDs, rows...)
 	}
 	compare := func(name string, got loadedContents, want []string) {
 		t.Helper()
@@ -251,8 +269,10 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 		t.Fatal("the first load had no continuation")
 	}
 	compare("the first load", firstLoad, accepted)
+	t.Logf("the first load answers: %v", firstLoad.sizes)
 
 	all := append(append([]string{}, accepted...), later)
+	allIDs := append(append([]string{}, inputIDs...), laterID)
 	again, err := s.bridge.LoadContext(s.ctx, &bridgev1.LoadContextRequest{Scope: first})
 	if err != nil || again.GetContinuation() == "" {
 		t.Fatalf("the first client's second load = continuation %q, %v; want one", again.GetContinuation(), err)
@@ -264,7 +284,7 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 	s.unbind()
 	s.startNewPod()
 	firstJob := s.leaseInput(inputIDs[0])
-	delivered := s.prepare(firstJob)
+	s.prepare(firstJob)
 	second := s.scope(s.mainID)
 	secondLoad := s.loadAll(second, nil)
 	compare("the second client's load", secondLoad, all)
@@ -274,18 +294,22 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 		t.Fatalf("the first client's next read = %v, %v; want stale", stale, err)
 	}
 
-	settled, err := s.runner.MarkRuntimeInputAccepted(s.ctx, s.runtimeJob(firstJob), delivered.AttemptedBinding)
-	if err != nil {
-		t.Fatalf("the Runtime's acceptance of %s: %v", inputIDs[0], err)
-	}
-	if !settled {
-		s.ack(firstJob)
-	}
-	for _, inputID := range inputIDs[1:] {
+	s.acceptLeasedByTheRuntime(inputIDs[0], firstJob)
+	for _, inputID := range allIDs[1:] {
 		s.acceptByTheRuntime(inputID)
 	}
-	runID := s.running(s.mainID, inputIDs...)
-	for _, inputID := range inputIDs {
+	var delivered []string
+	for _, command := range s.pod.received() {
+		if command.kind != "messages" {
+			t.Fatalf("the pod received a %s command of %s; want the messages of every row", command.kind, command.inputID)
+		}
+		delivered = append(delivered, command.texts...)
+	}
+	if !reflect.DeepEqual(delivered, all) {
+		t.Fatalf("the pod received %d messages; want the %d accepted messages in order", len(delivered), len(all))
+	}
+	runID := s.running(s.mainID, allIDs...)
+	for _, inputID := range allIDs {
 		if committed := s.commit(s.mainID, inputID); committed.GetCommitted() == nil {
 			t.Fatalf("the commit of %s = %v; want committed", inputID, committed)
 		}
@@ -301,31 +325,33 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 
 	s.unbind()
 	s.startNewPod()
-	s.prepare(s.leaseInput(laterID))
+	recovery := s.leaseRecovery()
+	s.prepare(recovery)
+	s.ack(recovery)
 	fresh := s.scope(s.mainID)
 	if fresh.GetBinding().GetBindingId() == second.GetBinding().GetBindingId() {
 		t.Fatalf("the Session is still bound to %s", second.GetBinding().GetBindingId())
 	}
 	compareCommitted := func(name string, got loadedContents) {
 		t.Helper()
-		if len(got.entries) != len(accepted) {
-			t.Fatalf("%s holds %d entries; want the %d committed messages", name, len(got.entries), len(accepted))
+		if len(got.entries) != len(all) {
+			t.Fatalf("%s holds %d entries; want the %d committed messages", name, len(got.entries), len(all))
 		}
-		for index := range accepted {
-			if got.entries[index] != accepted[index] {
+		for index := range all {
+			if got.entries[index] != all[index] {
 				t.Fatalf("%s: the entry %d differs from the committed message", name, index)
 			}
 			if index > 0 && got.sequences[index] <= got.sequences[index-1] {
 				t.Fatalf("%s: the entries arrive in the order %v; want each once in history order", name, got.sequences)
 			}
 		}
-		for _, inputID := range inputIDs {
+		for _, inputID := range allIDs {
 			if got.statuses[inputID] != "committed" || got.runs[inputID] != runID {
 				t.Fatalf("%s: the row of %s is %q in run %q; want committed in %s", name, inputID, got.statuses[inputID], got.runs[inputID], runID)
 			}
 		}
-		if len(got.texts) != len(all) || got.statuses[laterID] != s.mailbox(laterID) {
-			t.Fatalf("%s holds %d row messages and the later row %q; want %d and its stored status %q", name, len(got.texts), got.statuses[laterID], len(all), s.mailbox(laterID))
+		if len(got.texts) != len(all) || !reflect.DeepEqual(got.order, allIDs) {
+			t.Fatalf("%s holds %d row messages of the rows %v; want %d of %v", name, len(got.texts), got.order, len(all), allIDs)
 		}
 	}
 	freshLoad := s.loadAll(fresh, nil)
@@ -341,6 +367,24 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 	lost, err := s.bridge.ReadInputContent(s.ctx, &bridgev1.ReadInputContentRequest{Scope: second, Continuation: held.GetContinuation()})
 	if err != nil || lost.GetStale() == nil {
 		t.Fatalf("the lost binding's next read = %v, %v; want stale", lost, err)
+	}
+
+	childID := s.forkWith(freshLoad.sequences)
+	reader, ctx := s.overGRPC()
+	for attempt := range 2 {
+		child := s.loadAllThrough(ctx, reader, s.scope(childID), nil)
+		var inherited []string
+		var sequences []int64
+		for index, entry := range child.entries {
+			if child.forks[index] {
+				inherited = append(inherited, entry)
+				sequences = append(sequences, child.sequences[index])
+			}
+		}
+		if !reflect.DeepEqual(sequences, freshLoad.sequences) || !reflect.DeepEqual(inherited, all) {
+			t.Fatalf("the child's load %d holds a fork copy of %d entries; want the %d committed messages in their order", attempt+1, len(inherited), len(all))
+		}
+		t.Logf("the child's load %d answers: %v", attempt+1, child.sizes)
 	}
 
 	if idle := s.idle(s.mainID, runID, "end_turn"); idle.GetCommitted() == nil {

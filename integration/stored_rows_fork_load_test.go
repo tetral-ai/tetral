@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/sessionevent"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -102,17 +101,18 @@ func TestAForkCopyLargerThanOneAnswerLoadsEachInheritedEntryOnceBeforeTheChildsO
 			s.configure()
 			var retained []int64
 			for batch := range c.batches {
-				events := make([]sessionevent.IncomingEvent, 0, 23)
+				texts := make([]string, 0, 23)
 				for message := range 23 {
-					events = append(events, sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: "text", Text: largeText(batch*23 + message)}}})
+					texts = append(texts, largeText(batch*23+message))
 				}
-				input := s.accept(events...)[0]
-				s.acceptByTheRuntime(input)
-				if batch == 0 {
-					s.running(s.mainID, input)
-				}
-				if committed := s.commit(s.mainID, input); committed.GetCommitted() == nil {
-					t.Fatalf("the commit of batch %d = %v", batch, committed)
+				for index, input := range s.acceptInDeliverableRows(texts) {
+					s.acceptByTheRuntime(input)
+					if batch == 0 && index == 0 {
+						s.running(s.mainID, input)
+					}
+					if committed := s.commit(s.mainID, input); committed.GetCommitted() == nil {
+						t.Fatalf("the commit of batch %d = %v", batch, committed)
+					}
 				}
 				if batch == 1 {
 					for _, entry := range s.load(s.mainID).GetEntries() {

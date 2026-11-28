@@ -7,7 +7,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/tetral-ai/tetral/internal/sessionevent"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -41,12 +40,15 @@ func TestASettlementThatGrowsAnEntryRefusesAContinuationThatLeftItOutAndNotOneTh
 				startTheCall()
 			}
 			for batch := range c.batches {
-				events := make([]sessionevent.IncomingEvent, 0, 23)
+				texts := make([]string, 0, 23)
 				for message := range 23 {
-					events = append(events, sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: "text", Text: largeText(23*batch + message)}}})
+					texts = append(texts, largeText(23*batch+message))
 				}
-				input := s.accept(events...)[0]
-				if !c.callFirst {
+				if c.callFirst {
+					s.accept(textEvents(texts)...)
+					continue
+				}
+				for _, input := range s.acceptInDeliverableRows(texts) {
 					s.acceptByTheRuntime(input)
 					if committed := s.commit(s.mainID, input); committed.GetCommitted() == nil {
 						t.Fatalf("the commit of batch %d = %v", batch, committed)

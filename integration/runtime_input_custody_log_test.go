@@ -78,6 +78,7 @@ func TestPostgreSQLAcceptanceTimeTaskNotificationParkingLogsCommittedCustody(t *
 	}
 	var output bytes.Buffer
 	deliveryStore.Logger = slog.New(slog.NewJSONHandler(&output, nil))
+	requireACommandTheSenderSends(t, plan)
 	settled, err := deliveryStore.MarkRuntimeInputAccepted(context.Background(), job, plan.AttemptedBinding)
 	if err != nil || !settled {
 		t.Fatalf("accept notification behind close fence = %t, %v; want lease settlement", settled, err)

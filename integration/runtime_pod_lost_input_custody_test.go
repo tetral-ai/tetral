@@ -352,6 +352,7 @@ func TestPostgreSQLRuntimePodLossReplacementCommitsTheSameAcceptedInputOnce(t *t
 	if err != nil || plan.AcceptInput == nil || plan.AcceptInput.GetTargetPodUid() != replacement.PodUID {
 		t.Fatalf("prepare replacement input = %#v, %v; want new Pod", plan, err)
 	}
+	requireACommandTheSenderSends(t, plan)
 	if settled, err := store.MarkRuntimeInputAccepted(context.Background(), job, plan.AttemptedBinding); err != nil || settled {
 		t.Fatalf("mark replacement input accepted = %t, %v; want accepted without deferral", settled, err)
 	}
