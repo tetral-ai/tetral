@@ -316,6 +316,66 @@ fn a_routing_proxy_that_never_reports_ready_ends_the_start_at_30000_ms_with_no_r
 }
 
 #[test]
+fn each_routing_proxy_read_has_its_own_limit_so_two_600_ms_reads_register_at_1200_ms_and_a_read_over_1000_ms_fails_its_round()
+ {
+    let mut got = Vec::new();
+    for (profile, port, readiness_ms, sds_ms) in [
+        ("hardened", "9090", 600, 600),
+        ("standard-routed", "19090", 600, 0),
+        ("hardened", "9090", 1_100, 0),
+        ("hardened", "9090", 600, 1_100),
+    ] {
+        let recorded = recorded_telemetry();
+        let _installed = recorded.telemetry.install_scoped();
+        run(TestClock::Paused, async {
+            let began = now();
+            let config = pod_config(&[
+                ("TETRAL_TRANSPORT_PROFILE", profile),
+                ("TETRAL_RUNTIME_POD_GRPC_PORT", port),
+            ]);
+            let mut pod = start(
+                &recorded,
+                Ok(config),
+                FakeRoutingProxy::ready_after(
+                    Duration::from_millis(readiness_ms),
+                    Duration::from_millis(sds_ms),
+                ),
+            );
+            let seen = tokio::select! {
+                biased;
+                Some(call) = pod.bridge.next_while_open() => (call.method, ms(began, now()), None),
+                end = pod.started.join() => ("", ms(began, now()), Some(end)),
+            };
+            pod.root.close().await;
+            got.push((profile, readiness_ms, sds_ms, seen));
+        });
+    }
+    let not_ready = Some(failed(
+        ProcessPhase::Dependency,
+        &LifecycleFailure::RoutingProxyNotReady(None),
+    ));
+    assert_eq!(
+        got,
+        vec![
+            (
+                "hardened",
+                600,
+                600,
+                ("RegisterRuntimeProcess", 1_200, None)
+            ),
+            (
+                "standard-routed",
+                600,
+                0,
+                ("RegisterRuntimeProcess", 600, None)
+            ),
+            ("hardened", 1_100, 0, ("", 30_000, not_ready.clone())),
+            ("hardened", 600, 1_100, ("", 30_000, not_ready)),
+        ]
+    );
+}
+
+#[test]
 fn a_configuration_error_writes_startup_failed_and_fails_the_cold_start_before_the_command_fails() {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();

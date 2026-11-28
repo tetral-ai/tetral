@@ -86,12 +86,10 @@ pub async fn wait_for_routing_proxy<R: RoutingProxyPort>(
     let signal = pod.signal();
     let mut last = None;
     while now() < deadline {
-        let read_until = deadline.min(now() + ROUTING_PROXY_READ_LIMIT);
-        match within(read_until, proxy_ready(proxy, profile)).await {
-            Ok(Ok(Readiness::Ready)) => return Ok(()),
-            Ok(Ok(Readiness::NotReady)) => {}
-            Ok(Err(failure)) => last = failure.cause().cloned(),
-            Err(_) => {}
+        match proxy_ready(proxy, profile, deadline).await {
+            Some(Ok(Readiness::Ready)) => return Ok(()),
+            Some(Ok(Readiness::NotReady)) | None => {}
+            Some(Err(failure)) => last = failure.cause().cloned(),
         }
         let next = deadline.min(now() + ROUTING_PROXY_SPACING);
         if race(&signal, sleep_until(next)).await.is_err() {
@@ -101,18 +99,32 @@ pub async fn wait_for_routing_proxy<R: RoutingProxyPort>(
     Err(LifecycleFailure::RoutingProxyNotReady(last))
 }
 
+async fn read_by<T, F: Future<Output = Result<T, RuntimeFailure>>>(
+    deadline: Instant,
+    read: F,
+) -> Option<Result<T, RuntimeFailure>> {
+    within(deadline.min(now() + ROUTING_PROXY_READ_LIMIT), read)
+        .await
+        .ok()
+}
+
 async fn proxy_ready<R: RoutingProxyPort>(
     proxy: &R,
     profile: TransportProfile,
-) -> Result<Readiness, RuntimeFailure> {
-    if proxy.readiness().await? == ProxyReadiness::NotReady {
-        return Ok(Readiness::NotReady);
+    deadline: Instant,
+) -> Option<Result<Readiness, RuntimeFailure>> {
+    match read_by(deadline, proxy.readiness()).await? {
+        Ok(ProxyReadiness::Ready) => {}
+        Ok(ProxyReadiness::NotReady) => return Some(Ok(Readiness::NotReady)),
+        Err(failure) => return Some(Err(failure)),
     }
     match profile {
-        TransportProfile::StandardRouted => Ok(Readiness::Ready),
-        TransportProfile::Hardened => Ok(match proxy.sds_state().await? {
-            SdsState::BothUpdated => Readiness::Ready,
-            SdsState::NotUpdated => Readiness::NotReady,
+        TransportProfile::StandardRouted => Some(Ok(Readiness::Ready)),
+        TransportProfile::Hardened => read_by(deadline, proxy.sds_state()).await.map(|state| {
+            state.map(|state| match state {
+                SdsState::BothUpdated => Readiness::Ready,
+                SdsState::NotUpdated => Readiness::NotReady,
+            })
         }),
     }
 }
