@@ -44,8 +44,57 @@ pub enum RuntimeFailure {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum GatewayClientError {
-    #[error("the provider stream ended with the gRPC status {}", .0.metric_name())]
-    Transport(GrpcCode),
+    #[error("the provider stream was cancelled")]
+    Cancelled,
+    #[error("the provider request broke the Gateway's protocol with the gRPC status {}", .0.metric_name())]
+    Protocol(GrpcCode),
+    #[error("the Gateway is unavailable with the gRPC status {}", .0.metric_name())]
+    Unavailable(GrpcCode),
+    #[error("the provider stream failed with the gRPC status {}", .0.metric_name())]
+    Stream(GrpcCode),
+}
+
+impl GatewayClientError {
+    pub fn of_status(code: GrpcCode, size_failure: bool) -> GatewayClientError {
+        match code {
+            GrpcCode::Cancelled => GatewayClientError::Cancelled,
+            _ if size_failure => GatewayClientError::Protocol(code),
+            GrpcCode::InvalidArgument => GatewayClientError::Protocol(code),
+            GrpcCode::Unavailable | GrpcCode::DeadlineExceeded | GrpcCode::ResourceExhausted => {
+                GatewayClientError::Unavailable(code)
+            }
+            _ => GatewayClientError::Stream(code),
+        }
+    }
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            GatewayClientError::Cancelled => "gateway_cancelled",
+            GatewayClientError::Protocol(_) => "gateway_protocol_error",
+            GatewayClientError::Unavailable(_) => "gateway_unavailable",
+            GatewayClientError::Stream(_) => "gateway_stream_error",
+        }
+    }
+
+    pub fn grpc_code(&self) -> GrpcCode {
+        match self {
+            GatewayClientError::Cancelled => GrpcCode::Cancelled,
+            GatewayClientError::Protocol(code)
+            | GatewayClientError::Unavailable(code)
+            | GatewayClientError::Stream(code) => *code,
+        }
+    }
+
+    pub fn retryable(&self) -> bool {
+        matches!(self, GatewayClientError::Unavailable(_))
+    }
+
+    pub fn fatal(&self) -> bool {
+        matches!(
+            self,
+            GatewayClientError::Protocol(_) | GatewayClientError::Stream(GrpcCode::Internal)
+        )
+    }
 }
 
 impl WriterErrorCode {

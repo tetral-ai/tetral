@@ -1,4 +1,5 @@
 use http::uri::PathAndQuery;
+use prost::Message;
 use tetral_observability::current_traceparent;
 use tetral_runtime_core::failures::GatewayClientError;
 use tetral_runtime_core::grpc_code::GrpcCode;
@@ -33,8 +34,12 @@ impl<T: TokenPort> GrpcGatewayClient<T> {
     }
 }
 
+const DECODED_SIZE_FAILURE: &str = "decoded message length too large";
+
 fn transport(status: &tonic::Status) -> GatewayClientError {
-    GatewayClientError::Transport(GrpcCode::from_number(status.code() as i32))
+    let size_failure =
+        status.code() == tonic::Code::OutOfRange && status.message().contains(DECODED_SIZE_FAILURE);
+    GatewayClientError::of_status(GrpcCode::from_number(status.code() as i32), size_failure)
 }
 
 impl ProviderEvents for GrpcProviderEvents {
@@ -54,29 +59,31 @@ impl<T: TokenPort> GatewayClient for GrpcGatewayClient<T> {
         &self,
         request: gateway::ProviderRequest,
     ) -> Result<GrpcProviderEvents, GatewayClientError> {
+        let bounds = gateway_message_bounds();
+        if request.encoded_len() > bounds.send {
+            return Err(GatewayClientError::Protocol(GrpcCode::ResourceExhausted));
+        }
         let traceparent = current_traceparent().map(|traceparent| traceparent.to_string());
         let token = self
             .tokens
             .outbound_token()
             .await
-            .map_err(|_| GatewayClientError::Transport(GrpcCode::Unauthenticated))?;
+            .map_err(|_| GatewayClientError::Stream(GrpcCode::Unauthenticated))?;
         let mut outgoing = tonic::Request::new(request);
         outgoing.metadata_mut().insert(
             AUTHORIZATION,
-            bearer(&token.0)
-                .map_err(|_| GatewayClientError::Transport(GrpcCode::Unauthenticated))?,
+            bearer(&token.0).map_err(|_| GatewayClientError::Stream(GrpcCode::Unauthenticated))?,
         );
         if let Some(value) = traceparent.and_then(|value| value.parse().ok()) {
             outgoing.metadata_mut().insert(TRACEPARENT, value);
         }
-        let bounds = gateway_message_bounds();
         let mut client = Grpc::new(self.channel.clone())
             .max_encoding_message_size(bounds.send)
             .max_decoding_message_size(bounds.receive);
         client
             .ready()
             .await
-            .map_err(|_| GatewayClientError::Transport(GrpcCode::Unavailable))?;
+            .map_err(|_| GatewayClientError::Unavailable(GrpcCode::Unavailable))?;
         let stream = client
             .server_streaming(
                 outgoing,

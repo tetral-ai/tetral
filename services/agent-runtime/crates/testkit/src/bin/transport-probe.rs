@@ -15,7 +15,7 @@ use tetral_runtime_core::bridge_methods::{
     BridgeMethod, ListChildThreads, LoadContext, ReadInputContent, RegisterRuntimeProcess,
     WriteEvent,
 };
-use tetral_runtime_core::failures::{GatewayClientError, RuntimeFailure};
+use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ports::{BridgeCalls, GatewayClient, ProviderEvents, SessionEventWriter};
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 use tetral_runtime_kernel::{Instant, Scope, Spawner, now, race, sleep};
@@ -387,7 +387,7 @@ impl Probe {
             let started = now();
             let mut sizes = Vec::new();
             let end = match client.stream_provider_request(request).await {
-                Err(GatewayClientError::Transport(code)) => json!(code.metric_name()),
+                Err(error) => json!(error.grpc_code().metric_name()),
                 Ok(mut events) => loop {
                     if take.is_some_and(|take| sizes.len() >= take) {
                         break json!("stopped");
@@ -398,8 +398,8 @@ impl Probe {
                             sizes.push(json!([event.frame_sequence, event.encoded_len()]));
                         }
                         Ok(None) => break json!("clean"),
-                        Ok(Some(Err(GatewayClientError::Transport(code)))) => {
-                            break json!(code.metric_name());
+                        Ok(Some(Err(error))) => {
+                            break json!(error.grpc_code().metric_name());
                         }
                     }
                 },
