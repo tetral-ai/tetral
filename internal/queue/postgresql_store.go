@@ -802,28 +802,49 @@ func lockExactLeaseTx(ctx context.Context, tx *dbconnect.Tx, request ExactLeaseR
 	if request.Kind == "" || request.PartitionKey == "" || request.DedupeKey == "" {
 		return false, 0, &ValidationError{Message: "complete queue lease identity is required"}
 	}
-	var active bool
+	return lockLeaseTx(ctx, tx, leaseFence{WorkspaceID: request.WorkspaceID, JobID: request.JobID, LeaseToken: request.LeaseToken,
+		Kind: request.Kind, PartitionKey: request.PartitionKey, DedupeKey: request.DedupeKey})
+}
+
+type leaseFence struct {
+	WorkspaceID  workspace.ID
+	JobID        string
+	LeaseToken   string
+	Kind         string
+	PartitionKey string
+	DedupeKey    string
+}
+
+func lockLeaseTx(ctx context.Context, tx enqueueTransaction, fence leaseFence) (bool, int32, error) {
+	var leasedUntil sql.NullTime
 	var attemptCount int32
-	if err := tx.QueryRow(ctx,
-		`SELECT leased_until > clock_timestamp(), attempt_count
+	if err := tx.QueryRowScanner(ctx,
+		`SELECT leased_until, attempt_count
 		   FROM queue_jobs
 		  WHERE workspace_id = $1
 		    AND id = $2
 		    AND lease_token = $3
 		    AND status = 'leased'
-		    AND kind = $4
-		    AND partition_key = $5
-		    AND dedupe_key = $6
+		    AND ($4::text = '' OR kind = $4::text)
+		    AND ($5::text = '' OR partition_key = $5::text)
+		    AND ($6::text = '' OR dedupe_key = $6::text)
 		  FOR UPDATE`,
-		string(request.WorkspaceID), request.JobID, request.LeaseToken,
-		request.Kind, request.PartitionKey, request.DedupeKey,
-	).Scan(&active, &attemptCount); err != nil {
+		string(fence.WorkspaceID), fence.JobID, fence.LeaseToken,
+		fence.Kind, fence.PartitionKey, fence.DedupeKey,
+	).Scan(&leasedUntil, &attemptCount); err != nil {
 		if dbconnect.IsNoRows(err) {
 			return false, 0, nil
 		}
 		return false, 0, err
 	}
-	return active, attemptCount, nil
+	if !leasedUntil.Valid {
+		return false, attemptCount, nil
+	}
+	var live bool
+	if err := tx.QueryRowScanner(ctx, `SELECT $1::timestamptz > clock_timestamp()`, leasedUntil.Time).Scan(&live); err != nil {
+		return false, 0, err
+	}
+	return live, attemptCount, nil
 }
 
 func CancelRuntimeInputJobsTx(ctx context.Context, tx queueMutationTransaction, workspaceID, sessionID, runtimeInputID string, now time.Time) error {
@@ -1146,6 +1167,10 @@ func (s *PostgreSQLQueueStore) Retry(ctx context.Context, request RetryRequest) 
 		var interruptBarrier bool
 		var agentMailFinalization bool
 		var cleanupOutcomeReconciliation bool
+		live, _, err := lockLeaseTx(ctx, tx, leaseFence{WorkspaceID: request.WorkspaceID, JobID: request.JobID, LeaseToken: request.LeaseToken})
+		if err != nil || !live {
+			return err
+		}
 		if err := tx.QueryRow(ctx,
 			`SELECT attempt_count, max_attempts,
 				        kind = 'runtime_input'
@@ -1158,7 +1183,6 @@ func (s *PostgreSQLQueueStore) Retry(ctx context.Context, request RetryRequest) 
 			    AND id = $2
 			    AND lease_token = $3
 			    AND status = 'leased'
-			    AND leased_until > clock_timestamp()
 			  FOR UPDATE`,
 			string(request.WorkspaceID),
 			request.JobID,
@@ -1450,6 +1474,10 @@ func DeadLetterTx(ctx context.Context, tx queueMutationTransaction, request Dead
 	}
 	if request.Now.IsZero() {
 		request.Now = storage.Now()
+	}
+	live, _, err := lockLeaseTx(ctx, tx, leaseFence{WorkspaceID: request.WorkspaceID, JobID: request.JobID, LeaseToken: request.LeaseToken})
+	if err != nil || !live {
+		return false, err
 	}
 	result, err := tx.Exec(ctx,
 		`UPDATE queue_jobs
