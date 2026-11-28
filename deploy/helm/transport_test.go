@@ -196,20 +196,14 @@ func TestInternalTransportDeploymentContracts(t *testing.T) {
 			for receiver, callers := range receivers {
 				sort.Strings(callers)
 				port := fmt.Sprint(receiverPorts[receiver])
-				// The proxy refuses plaintext and certificate-less callers on the
-				// business port only under STRICT peer authentication.
 				pa := objects["security.istio.io/v1|PeerAuthentication|tetral-system|tetral-"+receiver+"-protected"]
 				requireManifestPathString(t, pa, receiver, "spec", "selector", "matchLabels", "app.kubernetes.io/name")
 				if mtls := transportMap(t, transportAt(t, pa, "spec", "portLevelMtls")); len(mtls) != 1 || fmt.Sprint(transportAt(t, mtls[port], "mode")) != "STRICT" {
 					t.Fatalf("receiver %s peer authentication=%v want STRICT on %s only", receiver, mtls, port)
 				}
-				// ALLOW admits only matching rules: the business port to the exact
-				// callers, every other port to anyone.
 				a := objects["security.istio.io/v1|AuthorizationPolicy|tetral-system|tetral-"+receiver+"-protected"]
 				requireManifestPathString(t, a, receiver, "spec", "selector", "matchLabels", "app.kubernetes.io/name")
 				requireManifestPathString(t, a, "ALLOW", "spec", "action")
-				// Istio admits a request any rule matches, so the rules are
-				// known by the port each names, not by their order.
 				rules := transportList(t, transportAt(t, a, "spec", "rules"))
 				byField := map[string]map[string]any{}
 				for i, rule := range rules {
@@ -251,8 +245,6 @@ func TestInternalTransportDeploymentContracts(t *testing.T) {
 					}
 				}
 			}
-			// The native routing sidecar orders every routed application after
-			// its proxy. Startup keys go only to the processes that read them.
 			startupKeys := map[string]string{"TETRAL_TRANSPORT_PROFILE": profile, "TETRAL_ROUTING_PROXY_REQUIRED": "true"}
 			for role, consumed := range map[string][]string{
 				"agent-runtime":    {"TETRAL_TRANSPORT_PROFILE", "TETRAL_ROUTING_PROXY_REQUIRED"},
@@ -336,14 +328,10 @@ func TestDeploymentLifecycleBudgets(t *testing.T) {
 	for _, owner := range []string{"provider", "mcp"} {
 		renderChart(t, helm, chart, "lifecycle."+owner+"DrainMs=49999")
 	}
-	// Non-default Provider Gateway and MCP drain/join values are checked through
-	// their owning TypeScript parsers in TestConfigurationOperationalProjectionUsesOwningParsers.
 	renderChart(t, helm, chart, "lifecycle.queueDrainMs=20000")
 	renderChart(t, helm, chart, "transport.profile=hardened", "lifecycle.queueDrainMs=20000")
 }
 
-// git-proxy's process deadline equals its drain grace; the Pod grace adds a five-second signal
-// margin so the bounded shutdown diagnostic and database close run before the kubelet kills it.
 func TestGitProxyPodGraceReservesSignalMargin(t *testing.T) {
 	helm := requireHelm(t)
 	chart := filepath.Join(engineRoot(t), "deploy/helm/tetral")
@@ -412,7 +400,6 @@ func TestRuntimeDeploymentPhaseBudget(t *testing.T) {
 			t.Fatalf("%s actual Runtime proxy phase=%v", profile, proxy)
 		}
 	}
-	// Default phases consume85s; exactly5s signal margin fits90s grace.
 	for _, bad := range []string{"lifecycle.runtimeGraceSeconds=89", "lifecycle.runtimeDrainMs=60001", "lifecycle.runtimeDrainMs=65000", "lifecycle.runtimeDrainMs=65001", "lifecycle.runtimeProxyJoinMs=5001", "lifecycle.runtimeLocalJoinMs=0", "lifecycle.runtimeSettlementMs=unbounded", "lifecycle.runtimeGraceSeconds=0"} {
 		requireRenderError(t, helm, chart, []string{bad})
 	}
@@ -434,8 +421,6 @@ func TestRuntimeSettlementAttemptProjection(t *testing.T) {
 				t.Fatal("nested attempt cap changed Runtime phase allocation")
 			}
 		}
-		// An attempt cap may exceed the phase: the application clips it to
-		// the remaining shared deadline rather than allocating another phase.
 		objects := uniqueObjects(t, renderChart(t, helm, chart, "transport.profile="+profile, "lifecycle.runtimeSettlementMs=2000"))
 		env := transportEnv(t, objects["apps/v1|Deployment|tetral-agent-runtime|agent-runtime"])
 		if env["TETRAL_RUNTIME_SETTLEMENT_ATTEMPT_TIMEOUT_MS"] != "5000" || env["TETRAL_RUNTIME_SETTLEMENT_TIMEOUT_MS"] != "2000" {
@@ -459,8 +444,6 @@ func TestQueueAndWebDeploymentJoinBudget(t *testing.T) {
 			}
 		}
 	}
-	// Lower Runner's separate drain so an oversized Queue/Web join is rejected
-	// at its own phase boundary, not masked by Runner's45s reserved margin.
 	base := []string{"lifecycle.runnerDrainMs=29000"}
 	for _, entry := range []struct {
 		values []string
@@ -476,7 +459,6 @@ func TestQueueAndWebDeploymentJoinBudget(t *testing.T) {
 	}
 	renderChart(t, helm, chart, "lifecycle.queueDrainMs=20000", "lifecycle.cancelJoinMs=5000")
 	renderChart(t, helm, chart, "transport.profile=hardened", "lifecycle.queueDrainMs=20000", "lifecycle.cancelJoinMs=5000")
-	// Both profiles' allowance follows the configured join rather than a5s copy.
 	renderChart(t, helm, chart, "lifecycle.queueDrainMs=24000", "lifecycle.cancelJoinMs=1000")
 	renderChart(t, helm, chart, "transport.profile=hardened", "lifecycle.queueDrainMs=24000", "lifecycle.cancelJoinMs=1000")
 	renderChart(t, helm, chart, "lifecycle.webDrainMs=20000", "lifecycle.cancelJoinMs=5000")
