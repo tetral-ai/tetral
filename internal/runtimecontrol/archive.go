@@ -1,0 +1,125 @@
+package runtimecontrol
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/workspace"
+	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+)
+
+var runStartingInputKinds = []string{"messages", "interrupt_control", "tool_confirmation", "rejection", "agent_mail", "task_notification"}
+
+func SessionOwesInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) (bool, error) {
+	var owes bool
+	err := tx.QueryRow(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM session_runtime_inbox
+			 WHERE workspace_id = $1 AND session_id = $2
+			   AND status IN ('queued', 'delivering', 'accepted') AND input_kind = ANY($3)
+			   AND NOT (status = 'accepted' AND committed_at IS NOT NULL)
+		) OR EXISTS (
+			SELECT 1 FROM queue_jobs
+			 WHERE workspace_id = $1 AND partition_key = $4
+			   AND kind = $5 AND status IN ($6, $7)
+		)`,
+		workspaceID, sessionID, runStartingInputKinds, queue.FormatSessionPartitionKey(workspace.ID(workspaceID), sessionID), queue.KindRuntimeRecovery, queue.StatusPending, queue.StatusLeased,
+	).Scan(&owes)
+	return owes, err
+}
+
+func MakeSessionCleanupDueTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE session_runtime_status s
+		    SET cleanup_after = $3, updated_at = $3
+		  WHERE s.workspace_id = $1 AND s.session_id = $2
+		    AND EXISTS (SELECT 1 FROM session_runtime_bindings b WHERE b.workspace_id = s.workspace_id AND b.session_id = s.session_id)`,
+		workspaceID, sessionID, now,
+	)
+	return err
+}
+
+func CloseOutArchivedApprovalsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {
+	rows, err := tx.Query(ctx,
+		`SELECT id FROM session_threads
+		  WHERE workspace_id = $1 AND session_id = $2 AND stop_reason = $3
+		  ORDER BY created_at, id`,
+		workspaceID, sessionID, StopReasonRequiresAction,
+	)
+	if err != nil {
+		return err
+	}
+	threadIDs := []string{}
+	for rows.Next() {
+		var threadID string
+		if err := rows.Scan(&threadID); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		threadIDs = append(threadIDs, threadID)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	ended := false
+	for _, threadID := range threadIDs {
+		closed, err := closeOutThreadApprovalsTx(ctx, tx, &bridgev1.RuntimeScope{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID}, now)
+		if err != nil {
+			return err
+		}
+		ended = ended || closed
+	}
+	if !ended {
+		return nil
+	}
+	return WriteFurtherSessionIdleTx(ctx, tx, workspaceID, sessionID, now)
+}
+
+func closeOutThreadApprovalsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) (bool, error) {
+	thread, err := LockThreadRowTx(ctx, tx, scope)
+	if err != nil {
+		return false, err
+	}
+	if thread.StopReason != StopReasonRequiresAction || len(thread.StopReasonEventIDs) == 0 {
+		return false, nil
+	}
+	var approvals []string
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(array_agg(tool_use_event_id ORDER BY created_at, tool_use_event_id), '{}')
+		   FROM session_tool_calls
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		    AND tool_use_event_id = ANY($4) AND status = 'pending' AND evaluated_permission = 'ask' AND result_event_id IS NULL`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), thread.StopReasonEventIDs,
+	).Scan(pgtype.NewMap().SQLScanner(&approvals)); err != nil {
+		return false, err
+	}
+	if len(approvals) == 0 {
+		return false, nil
+	}
+	calls, err := UnfinishedCallsTx(ctx, tx, scope, approvals)
+	if err != nil {
+		return false, err
+	}
+	writeID := StableRuntimeID("archive", scope.GetSessionId(), scope.GetSessionThreadId())
+	for _, call := range calls {
+		if _, err := CloseOutCallTx(ctx, tx, scope, thread.MutationScope(), call, CancelArchive, true, writeID, now); err != nil {
+			return false, err
+		}
+	}
+	waiting := slices.DeleteFunc(slices.Clone(thread.StopReasonEventIDs), func(eventID string) bool { return slices.Contains(approvals, eventID) })
+	switch {
+	case len(waiting) > 0:
+		_, err = WriteThreadIdleTx(ctx, tx, ThreadIdle{Scope: scope, Thread: thread, StopReason: StopReasonRequiresAction, EventIDs: waiting, RuntimeWriteID: writeID, Now: now})
+	case thread.HasTurnError():
+		_, err = WriteTurnClosingTx(ctx, tx, scope, writeID, 0, now)
+	default:
+		_, err = WriteThreadIdleTx(ctx, tx, ThreadIdle{Scope: scope, Thread: thread, StopReason: StopReasonEndTurn, RuntimeWriteID: writeID, Now: now})
+	}
+	return true, err
+}

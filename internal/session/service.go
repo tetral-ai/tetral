@@ -509,7 +509,14 @@ func (s *Service) Archive(ctx context.Context, ws workspace.ID, sessionID string
 	var archived *Session
 	if err := s.store.WithRuntimeMutationTx(ctx, ws, sessionID, func(tx Transaction) error {
 		now := s.clock().UTC()
-		var err error
+		current, err := tx.GetSession(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		if current.LifecycleState == LifecycleStateArchived {
+			archived = current
+			return nil
+		}
 		if archived, err = tx.ArchiveSession(ctx, sessionID, now); err != nil {
 			return err
 		}

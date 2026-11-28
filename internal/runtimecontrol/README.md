@@ -328,6 +328,22 @@ which every writer of `cleanup_after` takes from its caller
 Runner). `RefreshSessionStatusTx` refuses a running-to-idle change without one:
 the API's archive, which never makes a running Session idle, passes none.
 
+## Archive (`archive.go`)
+
+The API's archive calls three functions in its transaction.
+`SessionOwesInputTx` is the one reading of whether a Session owes an input:
+a mailbox row `queued`, `delivering` or `accepted` of a kind that starts a run,
+but for delivered agent mail whose `committed_at` records that a run consumed
+it, or a `pending` or `leased` `runtime_recovery` job of the Session's
+partition.
+`MakeSessionCleanupDueTx` sets `cleanup_after` to the archive time for a
+Session with a binding and sets nothing for one without.
+`CloseOutArchivedApprovalsTx` closes out, with the cause `archive`, each direct
+call that a thread's `requires_action` names and that waits for the client's
+approval (`pending`, `ask`, no result), writes each such thread's idle anew and
+then one further `session.status_idle`; a call of another kind keeps waiting
+and stays named in the new idle.
+
 ## Reschedule budgets (`reschedule_budget.go`)
 
 `RescheduleBudgetsFromEnv` reads `TETRAL_PROVIDER_RESCHEDULE_BUDGET` (default

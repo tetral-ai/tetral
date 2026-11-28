@@ -16,9 +16,33 @@ a runtime-visible configuration change.
 | `active` → `archiving` → `archived` | `ArchiveSession`; the `archived` step sets `archived_at` once |
 | not deleted and not archiving → `deleted` | `DeleteSession`, which sets `delete_cleanup_id` |
 
-A running Session cannot be archived. An archiving Session cannot be deleted
-(409, a transition is already in progress), and neither can a running or
-rescheduling one. `admitted` is also a defined value.
+An archiving Session cannot be deleted (409, a transition is already in
+progress), and neither can a running or rescheduling one. `admitted` is also a
+defined value.
+
+## Archive
+
+`Archive` answers a running or rescheduling Session `409
+invalid_request_error` `running sessions cannot be archived`, and a Session
+that owes an input `409 invalid_request_error` `sessions with unprocessed input
+cannot be archived`: a mailbox row `queued`, `delivering` or `accepted` of a
+kind that starts a run (a message, an interrupt, a client's answer, a
+rejection, mail between threads or a task notification), or a queued
+`runtime_recovery` job (`runtimecontrol.SessionOwesInputTx`). An archived
+Session answers as it is and nothing is written again. The route resolves the
+Session first, so a deleted one is answered `404 not_found_error`; the store's
+own `409` for a deleted Session is met only when the deletion commits between
+that lookup and the archive's lock.
+
+The archive's transaction sets `archived` and `archived_at`, detaches the
+computers, and for a Session with a binding sets `cleanup_after` to the archive
+time (`runtimecontrol.MakeSessionCleanupDueTx`), so the next `cleanup` run
+releases it. It ends each direct call that waits for the client's approval with
+the no-effect result `Tool execution was cancelled because the session was
+archived; the call took no effect.`, writes the idle of each such thread anew
+(`requires_action` with the calls that still wait, else the stored error and
+its stop reason, else `end_turn`) and then one `session.status_idle`
+(`runtimecontrol.CloseOutArchivedApprovalsTx`).
 
 `Status` reads `sessions.status` when it is `rescheduling` or `terminated`, and
 otherwise `session_runtime_status.status`, the Session's status over all its

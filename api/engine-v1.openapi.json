@@ -9216,7 +9216,7 @@
             }
           },
           "409": {
-            "description": "A lifecycle transition is in progress, or the Session is running.",
+            "description": "A lifecycle transition is in progress, the Session is running or rescheduling, or it holds an input that it has not processed.",
             "content": {
               "application/json": {
                 "schema": {

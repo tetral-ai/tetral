@@ -192,6 +192,9 @@ func TestSessionIntegrationReadUpdateArchiveDeleteAndResourcePolicies(t *testing
 	if got := env.request(http.MethodGet, "/v1/sessions/"+created.ID+"?beta=true", ""); got.Code != http.StatusNotFound {
 		t.Fatalf("GET deleted session status = %d; want 404 body=%s", got.Code, got.Body.String())
 	}
+	if got := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"/archive?beta=true", ""); got.Code != http.StatusNotFound || !strings.Contains(got.Body.String(), `"type":"not_found_error"`) {
+		t.Fatalf("POST archive of the deleted session = %d %s; want 404 not_found_error, as its GET answers", got.Code, got.Body.String())
+	}
 }
 
 func TestSessionIntegrationArchiveDeleteRunningSessionUsesPublicConflictEnvelope(t *testing.T) {

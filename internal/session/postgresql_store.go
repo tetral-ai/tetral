@@ -1063,12 +1063,29 @@ func (t *postgresqlTransaction) ArchiveSession(ctx context.Context, sessionID st
 	if current.LifecycleState == LifecycleStateDeleted {
 		return nil, &ConflictError{Message: "session lifecycle transition is already in progress", InvalidRequest: true}
 	}
+	if current.LifecycleState == LifecycleStateArchived {
+		return current, nil
+	}
 	if err := t.requireIdleRuntimeStatusForResourceMutation(ctx, sessionID); err != nil {
 		var running *ConflictError
 		if errors.As(err, &running) {
 			return nil, &ConflictError{Message: "running sessions cannot be archived", InvalidRequest: true}
 		}
 		return nil, err
+	}
+	if current.Status == StatusRescheduling {
+		return nil, &ConflictError{Message: "running sessions cannot be archived", InvalidRequest: true}
+	}
+	rawTx, err := t.rawDBTx()
+	if err != nil {
+		return nil, err
+	}
+	owes, err := runtimecontrol.SessionOwesInputTx(ctx, rawTx, string(t.workspaceID), sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if owes {
+		return nil, &ConflictError{Message: "sessions with unprocessed input cannot be archived", InvalidRequest: true}
 	}
 	if current.LifecycleState == LifecycleStateActive {
 		result, err := t.tx.Exec(ctx,
@@ -1104,6 +1121,12 @@ func (t *postgresqlTransaction) ArchiveSession(ctx context.Context, sessionID st
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return nil, &NotFoundError{Message: "session not found"}
+	}
+	if err := runtimecontrol.MakeSessionCleanupDueTx(ctx, rawTx, string(t.workspaceID), sessionID, archivedAt); err != nil {
+		return nil, err
+	}
+	if err := runtimecontrol.CloseOutArchivedApprovalsTx(ctx, rawTx, string(t.workspaceID), sessionID, archivedAt); err != nil {
+		return nil, err
 	}
 	return t.loadSession(ctx, sessionID)
 }

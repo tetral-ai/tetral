@@ -1,12 +1,17 @@
 package integration
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/session"
+	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
@@ -73,5 +78,264 @@ func TestAThreadIsNotArchivedWhileAnInterruptOrAnAnswerOfItWaits(t *testing.T) {
 	}
 	if archived, err := s.sessions.ArchiveThread(s.ctx, workspace.DefaultID, s.sessionID, done); err != nil || archived.ArchivedAt == nil {
 		t.Fatalf("the archive of a child with nothing waiting = %+v, %v; want it archived", archived, err)
+	}
+}
+
+func (s *rowsSession) listed(threadID string) []eventstream.Event {
+	s.t.Helper()
+	reader := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "api", nil)), eventstream.WithPageTokenSecret([]byte("stored-rows-archive-page-secret")))
+	var events []eventstream.Event
+	options := eventstream.ListOptions{Limit: 100}
+	for {
+		var page eventstream.ListResult
+		var err error
+		if threadID == "" {
+			page, err = reader.ListSessionEvents(s.ctx, workspace.DefaultID, s.sessionID, options)
+		} else {
+			page, err = reader.ListThreadEvents(s.ctx, workspace.DefaultID, s.sessionID, threadID, options)
+		}
+		if err != nil {
+			s.t.Fatalf("the API's event list of %q: %v", threadID, err)
+		}
+		events = append(events, page.Data...)
+		if page.NextPage == nil {
+			return events
+		}
+		options.Page = *page.NextPage
+	}
+}
+
+type listedEvent struct {
+	Type, Call, StopReason string
+	Waiting                string
+}
+
+func listedAfter(t *testing.T, events []eventstream.Event, after int) []listedEvent {
+	t.Helper()
+	var out []listedEvent
+	for _, event := range events[after:] {
+		var payload struct {
+			ToolUseID  string `json:"tool_use_id"`
+			StopReason struct {
+				Type     string   `json:"type"`
+				EventIDs []string `json:"event_ids"`
+			} `json:"stop_reason"`
+		}
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			t.Fatalf("%s: %v", event.Payload, err)
+		}
+		out = append(out, listedEvent{Type: event.Type, Call: payload.ToolUseID, StopReason: payload.StopReason.Type, Waiting: strings.Join(payload.StopReason.EventIDs, ",")})
+	}
+	return out
+}
+
+func (s *rowsSession) waitForApprovalInOpenRun(threadID, runID string) string {
+	s.t.Helper()
+	requestID := id.New("mreq_")
+	s.start(threadID, requestID, s.through(threadID))
+	call := s.call(threadID, requestID, id.New("call_"), "Read", `{"file_path":"a.txt"}`, "ask")
+	if response := s.end(threadID, &bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "tool_calls"}); response.GetCommitted() == nil {
+		s.t.Fatalf("end of the request of %s that asks = %v", threadID, response)
+	}
+	if response := s.idle(threadID, runID, "requires_action", call); response.GetCommitted() == nil {
+		s.t.Fatalf("the idle of %s that waits for its approval = %v", threadID, response)
+	}
+	return call
+}
+
+func (s *rowsSession) archiveByTheAPI() *session.Response {
+	s.t.Helper()
+	archived, err := s.sessions.Archive(s.ctx, workspace.DefaultID, s.sessionID)
+	if err != nil {
+		s.t.Fatalf("the API's archive: %v", err)
+	}
+	return archived
+}
+
+func (s *rowsSession) refusedAnswer(call, want string) {
+	s.t.Helper()
+	inbox := s.count(`SELECT count(*) FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1`)
+	jobs := s.count(`SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND payload_json::jsonb->>'session_id'=$1`)
+	_, err := s.api.AppendClientEvents(s.ctx, workspace.DefaultID, s.sessionID, id.New("idem_"), sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{
+		Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: call, Result: "allow"}}})
+	if err == nil || !strings.Contains(err.Error(), want) {
+		s.t.Fatalf("the answer to %s after the archive = %v; want %q", call, err, want)
+	}
+	if after := s.count(`SELECT count(*) FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1`); after != inbox {
+		s.t.Fatalf("the refused answer left %d mailbox rows; want %d", after, inbox)
+	}
+	if after := s.count(`SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND payload_json::jsonb->>'session_id'=$1`); after != jobs {
+		s.t.Fatalf("the refused answer left %d jobs; want %d", after, jobs)
+	}
+}
+
+func TestTheArchiveEndsTheDirectApprovalOfEachThreadAndWritesOneSessionIdle(t *testing.T) {
+	for _, bound := range []bool{true, false} {
+		t.Run(map[bool]string{true: "with a binding", false: "without a binding"}[bound], func(t *testing.T) {
+			s := newRowsSession(t)
+			mainRun, _ := s.openRun(s.mainID, "read a file and ask a worker")
+			child := s.child()
+			mainCall := s.waitForApprovalInOpenRun(s.mainID, mainRun)
+			childRun, _ := s.openRun(child, "")
+			childCall := s.waitForApprovalInOpenRun(child, childRun)
+			if !bound {
+				s.unbind()
+			}
+			primary, mainList, childList := s.listed(""), s.listed(s.mainID), s.listed(child)
+			waitingIdles := s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type IN ('session.status_idle','session.thread_status_idle') AND payload_json::jsonb->'stop_reason'->>'type'='requires_action'`)
+
+			archived := s.archiveByTheAPI()
+			if archived.ArchivedAt == nil {
+				t.Fatalf("the archived Session = %+v", archived)
+			}
+			for _, call := range []string{mainCall, childCall} {
+				if row := s.callRow(call); row.Status != "cancelled" || row.Result != "error=true "+runtimecontrol.MessageArchivedNoEffect || row.Decision.Valid {
+					t.Fatalf("the call %s after the archive = %+v; want cancelled with %q and no decision", call, row, runtimecontrol.MessageArchivedNoEffect)
+				}
+			}
+			mainAfter := listedAfter(t, s.listed(s.mainID), len(mainList))
+			if len(mainAfter) != 2 || mainAfter[0] != (listedEvent{Type: "agent.tool_result", Call: mainCall}) || mainAfter[1].Type != "session.status_idle" || mainAfter[1].StopReason != "end_turn" {
+				t.Fatalf("the main thread's list after the archive = %+v; want its call's result, then its idle with end_turn", mainAfter)
+			}
+			childAfter := listedAfter(t, s.listed(child), len(childList))
+			if len(childAfter) != 2 || childAfter[0] != (listedEvent{Type: "agent.tool_result", Call: childCall}) || childAfter[1].Type != "session.thread_status_idle" || childAfter[1].StopReason != "end_turn" {
+				t.Fatalf("the child's list after the archive = %+v; want its call's result, then its idle with end_turn", childAfter)
+			}
+			primaryAfter := listedAfter(t, s.listed(""), len(primary))
+			var sessionIdles, childIdles, childResults int
+			for index, event := range primaryAfter {
+				switch {
+				case event.Type == "session.status_idle":
+					sessionIdles++
+					if event.StopReason != "end_turn" || index != len(primaryAfter)-1 {
+						t.Fatalf("the primary list after the archive = %+v; want one Session idle with end_turn, last", primaryAfter)
+					}
+				case event.Type == "session.thread_status_idle":
+					childIdles++
+				case event.Call == childCall:
+					childResults++
+				}
+			}
+			if sessionIdles != 1 || childIdles != 1 || childResults != 0 {
+				t.Fatalf("the primary list after the archive = %+v; want the child's idle and exactly one Session idle, and the child's result on its own list only", primaryAfter)
+			}
+			if after := s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type IN ('session.status_idle','session.thread_status_idle') AND payload_json::jsonb->'stop_reason'->>'type'='requires_action'`); after != waitingIdles {
+				t.Fatalf("the archive changed the earlier idles: %d waiting idles, want %d", after, waitingIdles)
+			}
+			due := s.queryString(`SELECT COALESCE((r.cleanup_after = s.archived_at)::text, 'none') FROM session_runtime_status r JOIN sessions s ON s.workspace_id=r.workspace_id AND s.id=r.session_id WHERE r.workspace_id='default' AND r.session_id=$1`)
+			if want := map[bool]string{true: "true", false: "none"}[bound]; due != want {
+				t.Fatalf("cleanup_after equals the archive time: %s; want %s", due, want)
+			}
+
+			before := s.everything()
+			s.archiveByTheAPI()
+			if after := s.everything(); after != before {
+				t.Fatalf("the second archive changed the rows:\n%s\nto\n%s", before, after)
+			}
+			s.refusedAnswer(mainCall, "session is archived")
+		})
+	}
+}
+
+func TestTheArchiveEndsBothApprovalsOfAThreadAndRefusesOneBesideAnAcceptedAnswer(t *testing.T) {
+	t.Run("two approvals", func(t *testing.T) {
+		s := newRowsSession(t)
+		first, second := s.waitForTwoApprovals()
+		mainList := s.listed(s.mainID)
+		s.archiveByTheAPI()
+		mainAfter := listedAfter(t, s.listed(s.mainID), len(mainList))
+		if len(mainAfter) != 3 || mainAfter[0] != (listedEvent{Type: "agent.tool_result", Call: first}) || mainAfter[1] != (listedEvent{Type: "agent.tool_result", Call: second}) ||
+			mainAfter[2].Type != "session.status_idle" || mainAfter[2].StopReason != "end_turn" {
+			t.Fatalf("the main thread's list after the archive = %+v; want each call's result, then the idle with end_turn", mainAfter)
+		}
+		for _, call := range []string{first, second} {
+			if row := s.callRow(call); row.Status != "cancelled" || row.Result != "error=true "+runtimecontrol.MessageArchivedNoEffect {
+				t.Fatalf("the call %s after the archive = %+v", call, row)
+			}
+		}
+	})
+	t.Run("an answer accepted and not committed", func(t *testing.T) {
+		s := newRowsSession(t)
+		first, second := s.waitForTwoApprovals()
+		s.answerCall(first, "allow")
+		before := s.everything()
+		_, err := s.sessions.Archive(s.ctx, workspace.DefaultID, s.sessionID)
+		var conflict *session.ConflictError
+		if !errors.As(err, &conflict) || conflict.Message != "sessions with unprocessed input cannot be archived" || !conflict.InvalidRequest {
+			t.Fatalf("the archive beside the accepted answer = %v; want 409 sessions with unprocessed input cannot be archived", err)
+		}
+		if after := s.everything(); after != before {
+			t.Fatalf("the refused archive changed the rows:\n%s\nto\n%s", before, after)
+		}
+		if row := s.callRow(second); row.Status != "pending" || row.Result != "" {
+			t.Fatalf("the unanswered call after the refused archive = %+v; want pending", row)
+		}
+		if state := s.queryString(`SELECT lifecycle_state FROM sessions WHERE workspace_id='default' AND id=$1`); state != "active" {
+			t.Fatalf("the Session after the refused archive is %s; want active", state)
+		}
+	})
+}
+
+func TestTheArchiveRefusesASessionThatOwesAnInputAndChangesNothing(t *testing.T) {
+	for _, owed := range []struct {
+		name string
+		kind string
+		set  func(s *rowsSession)
+	}{
+		{name: "a developer's message", kind: "messages", set: func(s *rowsSession) { s.message("one more thing") }},
+		{name: "a client's answer", kind: "tool_confirmation", set: func(s *rowsSession) {
+			_, call := s.waitForApproval(s.mainID, "read a file")
+			s.answerCall(call, "allow")
+		}},
+		{name: "an interrupt", kind: "interrupt_control", set: func(s *rowsSession) {
+			run, _ := s.openRun(s.mainID, "start")
+			s.idle(s.mainID, run, "end_turn")
+			s.interrupt(s.mainID)
+		}},
+		{name: "mail from another thread", kind: "agent_mail", set: func(s *rowsSession) {
+			run, _ := s.openRun(s.mainID, "ask a worker")
+			s.child()
+			s.idle(s.mainID, run, "end_turn")
+		}},
+		{name: "a queued recovery", kind: "runtime_recovery", set: func(s *rowsSession) {
+			s.openRun(s.mainID, "work through a pod loss")
+			requestID := id.New("mreq_")
+			s.start(s.mainID, requestID, s.through(s.mainID))
+			if response := s.end(s.mainID, &bridgev1.WriteRequestEndRequest{
+				ModelRequestId: requestID, FinishReason: "error", IsError: true, ErrorKind: "provider_error",
+				TurnError: &bridgev1.TurnError{ErrorType: "provider_error", Message: "The provider failed.", RetryStatus: "terminal", StopReason: "retries_exhausted"},
+			}); response.GetCommitted() == nil {
+				s.t.Fatalf("the failed end of the run's request = %v", response)
+			}
+			s.repairThePod()
+		}},
+	} {
+		t.Run(owed.name, func(t *testing.T) {
+			s := newRowsSession(t)
+			owed.set(s)
+			owes := s.count(`SELECT count(*) FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND status IN ('queued','delivering','accepted') AND input_kind=$2`, owed.kind)
+			if owed.kind == "runtime_recovery" {
+				owes = s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND status IN ('pending','leased') AND payload_json::jsonb->>'session_id'=$1`)
+			}
+			if status := s.queryString(`SELECT status FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1`); owes == 0 || status != "idle" {
+				t.Fatalf("the Session owes %d of %s and is %s; want an idle Session that owes one", owes, owed.kind, status)
+			}
+			before := s.everything()
+			jobs := s.queryString(`SELECT COALESCE(string_agg(id || status, ',' ORDER BY id), '') FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1`)
+			_, err := s.sessions.Archive(s.ctx, workspace.DefaultID, s.sessionID)
+			var conflict *session.ConflictError
+			if !errors.As(err, &conflict) || conflict.Message != "sessions with unprocessed input cannot be archived" || !conflict.InvalidRequest {
+				t.Fatalf("the archive of a Session that owes %s = %v; want 409 sessions with unprocessed input cannot be archived", owed.kind, err)
+			}
+			if after := s.everything(); after != before {
+				t.Fatalf("the refused archive changed the rows:\n%s\nto\n%s", before, after)
+			}
+			if after := s.queryString(`SELECT COALESCE(string_agg(id || status, ',' ORDER BY id), '') FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1`); after != jobs {
+				t.Fatalf("the refused archive changed the jobs: %s to %s", jobs, after)
+			}
+			if state := s.queryString(`SELECT lifecycle_state || COALESCE(archived_at::text, '') FROM sessions WHERE workspace_id='default' AND id=$1`); state != "active" {
+				t.Fatalf("the Session after the refused archive is %s; want active", state)
+			}
+		})
 	}
 }

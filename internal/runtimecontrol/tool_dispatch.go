@@ -39,6 +39,7 @@ const (
 const (
 	CancelTurnEnd   = "turn_end"
 	CancelInterrupt = "interrupt"
+	CancelArchive   = "archive"
 
 	MessageOutcomeUnknownTurnEnd   = "Tool execution outcome is unknown because the turn ended."
 	MessageOutcomeUnknownInterrupt = "Tool execution outcome is unknown because the Thread was interrupted."

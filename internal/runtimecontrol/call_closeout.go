@@ -20,6 +20,7 @@ import (
 
 const (
 	MessageNoEffect         = "Tool execution was cancelled; the call took no effect."
+	MessageArchivedNoEffect = "Tool execution was cancelled because the session was archived; the call took no effect."
 	MessageClientDenied     = "The user denied this tool call."
 	messageResultUncommited = "Tool execution may have completed, but its result did not commit before interruption."
 
@@ -182,14 +183,18 @@ func closeoutOutcomeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Ru
 		settlement, err := closeoutErrorSettlement(call.ToolUseEventID, closeoutErrorDenied, message)
 		return settlement, message, false, true, err
 	case call.Status == "pending" || waiting:
-		errorJSON, err := MarshalJSON(map[string]any{"type": closeoutErrorNoEffect, "message": MessageNoEffect})
+		message := MessageNoEffect
+		if cause == CancelArchive {
+			message = MessageArchivedNoEffect
+		}
+		errorJSON, err := MarshalJSON(map[string]any{"type": closeoutErrorNoEffect, "message": message})
 		if err != nil {
 			return nil, "", false, false, err
 		}
 		return &bridgev1.RuntimeToolSettlement{
 			ToolUseEventId: call.ToolUseEventID,
 			Outcome:        &bridgev1.RuntimeToolSettlement_Cancelled{Cancelled: &bridgev1.RuntimeToolCancelled{ErrorJson: &errorJSON}},
-		}, MessageNoEffect, false, false, nil
+		}, message, false, false, nil
 	default:
 		message := MessageOutcomeUnknownTurnEnd
 		if cause == CancelInterrupt {
