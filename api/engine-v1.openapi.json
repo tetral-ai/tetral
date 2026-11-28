@@ -16816,7 +16816,7 @@
         "additionalProperties": false,
         "properties": {
           "data": {
-            "description": "Events for the session, ordered by `processed_at`.",
+            "description": "Events for the session in the order Engine recorded them: the earliest first, or with `order=desc` the latest first. An event's place is set when Engine records it, so the order is the same on every page, and `next_page` continues after the last event of this page. With `order=asc`, Engine records event A and then event B. B finishes processing first. Once both have finished, refreshing the list still returns A, then B. Updating `processed_at` does not move an event in the list.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/BetaManagedAgentsSessionEvent"
@@ -16874,7 +16874,7 @@
         "additionalProperties": false,
         "properties": {
           "data": {
-            "description": "Events for the thread, ordered by `processed_at`.",
+            "description": "Events for the thread in the order Engine recorded them in the thread: the earliest first, or with `order=desc` the latest first. An event's place is set when Engine records it, so the order is the same on every page, and `next_page` continues after the last event of this page. With `order=asc`, Engine records event A and then event B. B finishes processing first. Once both have finished, refreshing the list still returns A, then B. Updating `processed_at` does not move an event in the list.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/BetaManagedAgentsSessionEvent"
