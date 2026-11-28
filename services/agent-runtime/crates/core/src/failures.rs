@@ -87,6 +87,13 @@ impl SessionEventWriterError {
         SessionEventWriterError { code, retryable }
     }
 
+    pub fn of_superseded_write() -> SessionEventWriterError {
+        SessionEventWriterError {
+            code: WriterErrorCode::Superseded,
+            retryable: false,
+        }
+    }
+
     pub fn of_answer_for_another_event() -> SessionEventWriterError {
         SessionEventWriterError {
             code: WriterErrorCode::AckMismatch,

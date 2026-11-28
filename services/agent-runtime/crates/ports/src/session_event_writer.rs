@@ -6,7 +6,8 @@ use tetral_runtime_core::bridge_methods::{
     BridgeMethod, CommitRuntimeTermination, FinishIdle, SettleToolResult, WriteEvent,
     WriteRequestEnd,
 };
-use tetral_runtime_core::failures::{SessionEventWriterError, UnknownStatus};
+use tetral_runtime_core::failures::{RuntimeFailure, SessionEventWriterError, UnknownStatus};
+use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{EventId, MessageSequence};
 use tetral_runtime_core::ports::{BridgeCalls, SessionEventWriter};
 use tetral_runtime_core::retry_policies::session_event_writer_retry_policy;
@@ -35,7 +36,7 @@ impl<B: BridgeCalls> BridgeSessionEventWriter<B> {
         &self,
         owner: &Spawner,
         request: M::Request,
-        unknown: UnknownStatus,
+        failed: impl Fn(&RuntimeFailure) -> SessionEventWriterError,
         answer: impl Fn(M::Response) -> Result<T, SessionEventWriterError>,
     ) -> Result<T, SessionEventWriterError>
     where
@@ -46,6 +47,7 @@ impl<B: BridgeCalls> BridgeSessionEventWriter<B> {
         retry(&signal, &policy, |_| {
             let request = request.clone();
             let answer = &answer;
+            let failed = &failed;
             async move {
                 let Some(deadline) = self.calls.deadline::<M>(&request, None) else {
                     panic!("a session event write has a method whose row gives no deadline");
@@ -53,9 +55,7 @@ impl<B: BridgeCalls> BridgeSessionEventWriter<B> {
                 let attempt = owner.spawn_durable(deadline, self.calls.call::<M>(request, None));
                 match attempt.end().await {
                     AttemptEnd::Answered(Ok(response)) => answer(response),
-                    AttemptEnd::Answered(Err(failure)) => Err(
-                        SessionEventWriterError::of_runtime_failure(&failure, unknown),
-                    ),
+                    AttemptEnd::Answered(Err(failure)) => Err(failed(&failure)),
                     AttemptEnd::DeadlinePassed | AttemptEnd::Cancelled => {
                         Err(SessionEventWriterError::of_attempt_past_its_deadline())
                     }
@@ -67,6 +67,21 @@ impl<B: BridgeCalls> BridgeSessionEventWriter<B> {
             }
         })
         .await
+    }
+}
+
+fn by_the_general_table(
+    unknown: UnknownStatus,
+) -> impl Fn(&RuntimeFailure) -> SessionEventWriterError {
+    move |failure| SessionEventWriterError::of_runtime_failure(failure, unknown)
+}
+
+fn request_end_failure(failure: &RuntimeFailure) -> SessionEventWriterError {
+    match failure {
+        RuntimeFailure::BridgeCall(GrpcCode::AlreadyExists) => {
+            SessionEventWriterError::of_superseded_write()
+        }
+        _ => SessionEventWriterError::of_runtime_failure(failure, UnknownStatus::Unknown),
     }
 }
 
@@ -154,7 +169,7 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
             APPROVAL_REVIEW_FAILURE => UnknownStatus::Unavailable,
             _ => UnknownStatus::Unknown,
         };
-        self.durable::<WriteEvent, _>(owner, request, unknown, |response| {
+        self.durable::<WriteEvent, _>(owner, request, by_the_general_table(unknown), |response| {
             event_answer(preallocated.as_ref(), response)
         })
         .await
@@ -168,7 +183,7 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
         self.durable::<SettleToolResult, _>(
             owner,
             request,
-            UnknownStatus::Unavailable,
+            by_the_general_table(UnknownStatus::Unavailable),
             |response| match response.outcome {
                 Some(settle_tool_result_response::Outcome::Committed(_)) => {
                     Ok(WriteAnswer::Committed(ToolResultAck))
@@ -188,7 +203,7 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
         owner: &Spawner,
         request: bridge::WriteRequestEndRequest,
     ) -> Result<WriteAnswer<RequestEndAck>, SessionEventWriterError> {
-        self.durable::<WriteRequestEnd, _>(owner, request, UnknownStatus::Unknown, |response| {
+        self.durable::<WriteRequestEnd, _>(owner, request, request_end_failure, |response| {
             match response.outcome {
                 Some(write_request_end_response::Outcome::Committed(committed)) => {
                     Ok(WriteAnswer::Committed(RequestEndAck {
@@ -216,8 +231,11 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
         owner: &Spawner,
         request: bridge::FinishIdleRequest,
     ) -> Result<WriteAnswer<IdleAck>, SessionEventWriterError> {
-        self.durable::<FinishIdle, _>(owner, request, UnknownStatus::Unknown, |response| {
-            match response.outcome {
+        self.durable::<FinishIdle, _>(
+            owner,
+            request,
+            by_the_general_table(UnknownStatus::Unknown),
+            |response| match response.outcome {
                 Some(finish_idle_response::Outcome::Committed(committed)) => {
                     Ok(WriteAnswer::Committed(IdleAck {
                         idle_event_id: EventId(committed.idle_event_id),
@@ -230,8 +248,8 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
                 }
                 Some(finish_idle_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
                 None => Err(SessionEventWriterError::of_malformed_answer()),
-            }
-        })
+            },
+        )
         .await
     }
 
@@ -243,7 +261,7 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
         self.durable::<CommitRuntimeTermination, _>(
             owner,
             request,
-            UnknownStatus::Unknown,
+            by_the_general_table(UnknownStatus::Unknown),
             |response| match response.outcome {
                 Some(commit_runtime_termination_response::Outcome::Committed(committed)) => {
                     Ok(WriteAnswer::Committed(TerminationAck {

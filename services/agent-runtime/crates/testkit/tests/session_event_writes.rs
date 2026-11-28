@@ -576,3 +576,51 @@ fn an_attempt_that_panics_is_a_timed_out_attempt_sent_again_with_the_same_write_
         );
     });
 }
+
+async fn ended_after_one_answer<T: Send + 'static>(
+    bridge: &mut FakeBridge,
+    asking: tetral_runtime_kernel::Task<Result<T, SessionEventWriterError>>,
+    code: GrpcCode,
+) -> (Option<SessionEventWriterError>, bool) {
+    let call = bridge.next().await;
+    let _ = call.fail(code);
+    let error = asking.join().await.ok().and_then(Result::err);
+    sleep(Duration::from_secs(1)).await;
+    (error, bridge.try_next().is_none())
+}
+
+#[test]
+fn a_request_end_answered_already_exists_is_superseded_while_its_other_statuses_and_another_methods_keep_the_general_table()
+ {
+    run(TestClock::Paused, async {
+        let thread = Scope::root();
+        let mut ends = Vec::new();
+        for code in [GrpcCode::AlreadyExists, GrpcCode::InvalidArgument] {
+            let (writer, mut bridge) = writer();
+            let owner = thread.spawner();
+            let asking = thread.spawn(async move {
+                writer
+                    .write_request_end(&owner, bridge::WriteRequestEndRequest::default())
+                    .await
+            });
+            ends.push(ended_after_one_answer(&mut bridge, asking, code).await);
+        }
+        let (writer, mut bridge) = writer();
+        let owner = thread.spawner();
+        let asking = thread.spawn(async move {
+            writer
+                .finish_idle(&owner, bridge::FinishIdleRequest::default())
+                .await
+        });
+        ends.push(ended_after_one_answer(&mut bridge, asking, GrpcCode::AlreadyExists).await);
+        thread.close().await;
+        assert_eq!(
+            ends,
+            vec![
+                (Some(error(WriterErrorCode::Superseded, false)), true),
+                (Some(error(WriterErrorCode::Unknown, false)), true),
+                (Some(error(WriterErrorCode::Unknown, false)), true),
+            ]
+        );
+    });
+}
