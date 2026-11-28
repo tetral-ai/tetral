@@ -764,10 +764,12 @@ impl Settled {
 
     async fn answer_waiter(self, waiter: Waiter, signal: &StopSignal) {
         let duplicate = match self {
-            Settled::Config(ConfigAnswer::Rejected(rejection)) => {
-                Settled::Config(ConfigAnswer::Rejected(rejection))
+            Settled::Config(answer @ (ConfigAnswer::Rejected(_) | ConfigAnswer::NoResidency)) => {
+                Settled::Config(answer)
             }
-            Settled::Config(_) => Settled::Config(ConfigAnswer::Duplicate),
+            Settled::Config(ConfigAnswer::Applied | ConfigAnswer::Duplicate) => {
+                Settled::Config(ConfigAnswer::Duplicate)
+            }
             Settled::Cleanup(CleanupAnswer::Rejected(rejection)) => {
                 Settled::Cleanup(CleanupAnswer::Rejected(rejection))
             }

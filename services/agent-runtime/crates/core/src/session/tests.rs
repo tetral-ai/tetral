@@ -257,6 +257,24 @@ impl Harness {
         received(&mut answer, &self.signal).await
     }
 
+    async fn resident_with_its_queue(
+        &mut self,
+    ) -> (SessionKey, Residency, QueueReceiver<SessionCommand>) {
+        let ready = self.ready().await;
+        let RegistryMessage::Loaded { key, residency, .. } = self.take(Kind::Loaded).await else {
+            panic!("the harness takes a Loaded message");
+        };
+        let (commands, session_task) = bounded_queue(DEFAULT_QUEUE_BOUND);
+        let loaded = RegistryMessage::Loaded {
+            key: key.clone(),
+            residency,
+            outcome: Ok(SessionHandle { commands }),
+        };
+        self.hand(loaded).await;
+        drop(ready);
+        (key, residency, session_task)
+    }
+
     async fn answer<T>(&self, answer: &mut QueueReceiver<T>) -> T {
         received(answer, &self.signal).await
     }
@@ -451,17 +469,7 @@ fn a_config_whose_ask_outlives_the_task_of_its_session_settles_as_no_residency()
     for end in [SessionEnd::ByLeave, SessionEnd::ByPanic] {
         run(async {
             let mut h = Harness::new();
-            let _ready = h.ready().await;
-            let RegistryMessage::Loaded { key, residency, .. } = h.take(Kind::Loaded).await else {
-                panic!("the harness takes a Loaded message");
-            };
-            let (commands, mut session_task) = bounded_queue(DEFAULT_QUEUE_BOUND);
-            let loaded = RegistryMessage::Loaded {
-                key: key.clone(),
-                residency,
-                outcome: Ok(SessionHandle { commands }),
-            };
-            h.hand(loaded).await;
+            let (key, residency, mut session_task) = h.resident_with_its_queue().await;
             let mut update = h.config(1, 3).await;
             let unanswered: SessionCommand = received(&mut session_task, &h.signal).await;
             let cleanup = match end {
@@ -508,4 +516,30 @@ fn a_config_whose_ask_outlives_the_task_of_its_session_settles_as_no_residency()
             h.close().await;
         });
     }
+}
+
+#[test]
+fn every_delivery_that_joined_a_config_whose_session_is_gone_is_answered_no_residency() {
+    run(async {
+        let mut h = Harness::new();
+        let (key, residency, mut session_task) = h.resident_with_its_queue().await;
+        let mut first = h.config(1, 3).await;
+        let mut joined = h.config(1, 3).await;
+        let unanswered: SessionCommand = received(&mut session_task, &h.signal).await;
+        drop(session_task);
+        let ended = RegistryMessage::Ended {
+            key,
+            residency,
+            defect: Defect { location: None },
+        };
+        h.hand(ended).await;
+        h.settle_all(Kind::ConfigSettled, 1).await;
+        let answers = (h.answer(&mut first).await, h.answer(&mut joined).await);
+        assert_eq!(
+            answers,
+            (ConfigAnswer::NoResidency, ConfigAnswer::NoResidency)
+        );
+        drop(unanswered);
+        h.close().await;
+    });
 }
