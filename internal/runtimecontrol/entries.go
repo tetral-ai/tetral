@@ -262,7 +262,7 @@ func InputContentJSON(items ...json.RawMessage) (string, error) {
 	return StoredJSON(items)
 }
 
-const InputContentRowTargetBytes = sessionrpc.MaxBridgeAPIGRPCMessageBytes / 2
+var InputContentRowTargetBytes = sessionrpc.MaxBridgeAPIGRPCMessageBytes / 2
 
 func InputContentRowEnds(items []json.RawMessage, maxItems int) ([]int, error) {
 	var ends []int

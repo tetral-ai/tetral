@@ -1,0 +1,7 @@
+{
+  "MaxRuntimeCommandGRPCMessageBytes": 4194304,
+  "MaxAttachmentGRPCMessageBytes": 33554432,
+  "MaxBridgeAPIGRPCMessageBytes": 67108864,
+  "InternalClientKeepaliveTimeMs": 30000,
+  "InternalClientKeepaliveTimeoutMs": 10000
+}

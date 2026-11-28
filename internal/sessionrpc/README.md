@@ -4,6 +4,14 @@ The largest gRPC message of each internal channel, in `bounds.go`. Each
 channel's sender and receiver read the same value from here, so widening one
 channel widens no other.
 
+The bounds that the Runtime's Rust code shares with Go stand in
+`transport-bounds.json`, which `bounds.go` embeds and the Runtime's `crates/ports`
+includes at build time: the Runtime command channel, the attachment and Bridge
+API message sizes, and the keepalive time and timeout of an internal client,
+which `internal/internalgrpc` also uses as the least ping interval its servers
+allow. A file that lacks one of them, or names another, fails the process at
+its start.
+
 ## Why each bound has its size
 
 A bound is a fuse above the largest message that is legal on its channel,

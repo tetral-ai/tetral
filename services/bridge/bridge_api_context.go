@@ -32,10 +32,9 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-const (
-	loadAnswerLimitBytes           = sessionrpc.MaxBridgeAPIGRPCMessageBytes
-	inputContentContinuationPrefix = "ricc_v1."
-)
+const inputContentContinuationPrefix = "ricc_v1."
+
+var loadAnswerLimitBytes = sessionrpc.MaxBridgeAPIGRPCMessageBytes
 
 func (s *PostgreSQLBridgeAPIStore) LoadContext(ctx context.Context, request *bridgev1.LoadContextRequest) (response *bridgev1.LoadContextResponse, resultErr error) {
 	phase := "request_validation"

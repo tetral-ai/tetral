@@ -13,8 +13,11 @@ import (
 const (
 	internalServerMaxConnectionAge      = 5 * time.Minute
 	internalServerMaxConnectionAgeGrace = 30 * time.Minute
-	internalClientKeepaliveTime         = 30 * time.Second
-	internalClientKeepaliveTimeout      = 10 * time.Second
+)
+
+var (
+	internalClientKeepaliveTime    = sessionrpc.InternalClientKeepaliveTime
+	internalClientKeepaliveTimeout = sessionrpc.InternalClientKeepaliveTimeout
 )
 
 func internalServerKeepaliveParameters() keepalive.ServerParameters {
