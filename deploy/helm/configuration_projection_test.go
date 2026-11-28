@@ -42,8 +42,6 @@ type projectionEnv map[string]string
 
 func (e projectionEnv) Getenv(key string) string { return e[key] }
 
-// Resolve actual literal/ConfigMap wiring. Secret and downward API values are
-// supplied separately by this startup-only fixture; no file or network is opened.
 func configurationEnvironments(t *testing.T, objects map[string]map[string]any) map[string]projectionEnv {
 	t.Helper()
 	result := map[string]projectionEnv{}
@@ -97,7 +95,6 @@ func configurationEnvironments(t *testing.T, objects map[string]map[string]any) 
 						t.Fatalf("unhandled downward API field: %v", ref)
 					}
 				} else if configurationMap(source["secretKeyRef"]) != nil {
-					// Valid test material only; actual deployment leaves these unresolved.
 					switch key {
 					case "ENGINE_API_KEY":
 						env[key] = strings.Repeat("x", 32)
@@ -181,7 +178,6 @@ func TestConfigurationOperationalProjectionUsesOwningParsers(t *testing.T) {
 				}
 				rgot := runnerOperational(r)
 				if !configured {
-					// An unconfigured timeout only restates values.yaml.
 					delete(rgot, "accept_non_starting_ms")
 				}
 				if err := requireProjection(rgot, rwant); err != nil {
@@ -193,8 +189,6 @@ func TestConfigurationOperationalProjectionUsesOwningParsers(t *testing.T) {
 						t.Fatalf("%s: %v", role, err)
 					}
 					if !configured {
-						// The unconfigured trace ratio and slow-query threshold
-						// are defaults; no test pins them.
 						d.TraceSampleRatio, d.SlowQuery = dwant.TraceSampleRatio, dwant.SlowQuery
 					}
 					if err := requireProjection(d, dwant); err != nil {
@@ -227,7 +221,6 @@ func TestConfigurationOperationalProjectionUsesOwningParsers(t *testing.T) {
 				if configured && (c.RequestClaimTimeout != 7*time.Minute || c.RequestPendingExpiry != 20*time.Minute) {
 					t.Fatalf("cleanup request limits: %+v; want the configured 7m and 20m", c)
 				}
-				// Every limit the cleanup phases enforce is at most one run late.
 				cronJob := objects["batch/v1|CronJob|tetral-system|cleanup"]
 				if transportAt(t, cronJob, "spec", "schedule") != "*/1 * * * *" || transportAt(t, cronJob, "spec", "concurrencyPolicy") != "Forbid" {
 					t.Fatalf("cleanup CronJob spec = %v", transportAt(t, cronJob, "spec"))
@@ -305,7 +298,6 @@ func checkTypeScriptProjection(t *testing.T, envs map[string]projectionEnv, conf
 			want = diagnostics{"warn", 8192, 7000, 3, 0.25, "http://otel-collector.observability:4317"}
 			environment, version = "projection-test", "projection-version"
 		} else {
-			// The unconfigured trace settings are defaults; no test pins them.
 			got.TraceSampleRatio, got.TraceEndpoint = 0, ""
 		}
 		if err := requireProjection(got, want); err != nil {
@@ -317,8 +309,6 @@ func checkTypeScriptProjection(t *testing.T, envs map[string]projectionEnv, conf
 		if err := requireProjection(result.DatabasePool, map[string]int{"max": 10, "idleTimeout": 30, "maxLifetime": 1800, "connectionTimeout": 30, "statementTimeoutMs": 30000}); err != nil {
 			t.Fatalf("%s: %v", result.Role, err)
 		}
-		// The rendered drain and join reach the owning parser, including
-		// distinct non-default values for each Gateway service.
 		drain, join := 30000, 5000
 		if configured && result.Role == "provider-gateway" {
 			drain, join = 200, 1000
@@ -385,7 +375,6 @@ func TestConfigurationInventoryHasCurrentOwnerSources(t *testing.T) {
 			Sources, Proofs                                      []string
 		}
 	}
-	// Explicit tags retain the public snake_case field contract.
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		t.Fatal(err)
@@ -440,8 +429,6 @@ func TestConfigurationInventoryHasCurrentOwnerSources(t *testing.T) {
 
 }
 
-// Catalog defaults are checked against actual owners. The independent literal
-// oracles and override/constraint tests remain in the owning parser suites.
 func checkedConfigurationDefaults(t *testing.T, families []map[string]json.RawMessage) {
 	t.Helper()
 	empty := projectionEnv{}
@@ -477,7 +464,6 @@ func checkedConfigurationDefaults(t *testing.T, families []map[string]json.RawMe
 		var actual, declared map[string]any
 		_ = json.Unmarshal(actualJSON, &actual)
 		_ = json.Unmarshal(family["defaults"], &declared)
-		// Go duration formatting is canonical; inventory permits conventional minute abbreviations.
 		if id == "go-database-pool" {
 			for _, key := range []string{"max_lifetime", "max_idle_time", "statement_timeout"} {
 				value, err := time.ParseDuration(fmt.Sprint(declared[key]))
@@ -569,9 +555,6 @@ func TestLoggingInventoryMapsSafeFieldsAndDisabledProxy(t *testing.T) {
 	}
 }
 
-// Other service owners retain fixed business defaults. Passing actual rendered
-// environment through those parsers detects a valid-looking deployment mirror
-// that violates the service's required/typed startup contract.
 func checkGoOwningParsers(t *testing.T, envs map[string]projectionEnv) {
 	t.Helper()
 	for _, role := range strings.Fields("api auth bridge job-runner queue cleanup event-stream git-proxy web-connector provider-gateway mcp-connector agent-runtime") {
