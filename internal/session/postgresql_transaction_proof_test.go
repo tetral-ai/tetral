@@ -457,3 +457,92 @@ func loadQueueJobByDedupe(t *testing.T, db *sql.DB, workspaceID workspace.ID, de
 	}
 	return row
 }
+
+func TestPostgreSQLSessionDriveChangesAdvanceTheGenerationAndQueueItsDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		created []DriveBinding
+		change  func(context.Context, *Service, string) error
+	}{
+		{name: "addition", change: func(ctx context.Context, service *Service, sessionID string) error {
+			_, err := service.AddDrive(ctx, workspace.DefaultID, sessionID, DriveBinding{DriveID: "drive_generation", Access: "read_only"})
+			return err
+		}},
+		{name: "access_change", created: []DriveBinding{{DriveID: "drive_generation", Access: "read_only"}}, change: func(ctx context.Context, service *Service, sessionID string) error {
+			_, err := service.UpdateDrive(ctx, workspace.DefaultID, sessionID, "drive_generation", "read_write")
+			return err
+		}},
+		{name: "removal", created: []DriveBinding{{DriveID: "drive_generation", Access: "read_only"}}, change: func(ctx context.Context, service *Service, sessionID string) error {
+			return service.RemoveDrive(ctx, workspace.DefaultID, sessionID, "drive_generation")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			env := newSessionPostgreSQLProofEnv(t)
+			service := env.newService(time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC))
+			sessionID := "sesn_drive_generation_" + tc.name
+			service.sessionIDStrategy = fixedSessionIDs(sessionID)
+			service.threadIDStrategy = fixedSessionIDs("thread_drive_generation_" + tc.name)
+			if _, err := env.admin.ExecContext(ctx, `INSERT INTO drives (workspace_id, drive_id) VALUES ($1, 'drive_generation')`, string(workspace.DefaultID)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := service.Create(ctx, workspace.DefaultID, CreateRequest{Agent: AgentReference{ID: "agent_test"}, EnvironmentID: "env_test", Drives: tc.created}); err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			assertSessionConfigGeneration(t, env.admin, sessionID, 1)
+			if got := pendingConfigJobs(t, env.admin, sessionID); len(got) != 0 {
+				t.Fatalf("pending config jobs after creation = %v; want none", got)
+			}
+
+			if err := tc.change(ctx, service, sessionID); err != nil {
+				t.Fatalf("the drive change: %v", err)
+			}
+			assertSessionConfigGeneration(t, env.admin, sessionID, 2)
+			if got := pendingConfigJobs(t, env.admin, sessionID); len(got) != 1 || got[0] != queue.FormatRuntimeConfigUpdateDedupeKey(workspace.DefaultID, sessionID, "2") {
+				t.Fatalf("pending config jobs after the drive change = %v; want the job of generation 2", got)
+			}
+
+			title := "renamed while the drive change is pending"
+			_, err := service.Update(ctx, workspace.DefaultID, sessionID, UpdateRequest{Title: &title, TitlePresent: true})
+			var conflict *ConflictError
+			if !errors.As(err, &conflict) || conflict.Message != "session has pending runtime config update" || !conflict.InvalidRequest {
+				t.Fatalf("Update while the drive change's job is pending = %v; want 409 invalid_request_error session has pending runtime config update", err)
+			}
+			_, err = service.AddDrive(ctx, workspace.DefaultID, sessionID, DriveBinding{DriveID: "drive_generation_second", Access: "read_only"})
+			if !errors.As(err, &conflict) || conflict.Message != "session has pending runtime config update" {
+				t.Fatalf("a second drive change while the first one's job is pending = %v; want 409 session has pending runtime config update", err)
+			}
+			var storedTitle sql.NullString
+			if err := env.admin.QueryRowContext(ctx, `SELECT title FROM sessions WHERE workspace_id = $1 AND id = $2`, string(workspace.DefaultID), sessionID).Scan(&storedTitle); err != nil {
+				t.Fatal(err)
+			}
+			if storedTitle.Valid {
+				t.Fatalf("the refused update stored title %q", storedTitle.String)
+			}
+			assertSessionConfigGeneration(t, env.admin, sessionID, 2)
+			if got := pendingConfigJobs(t, env.admin, sessionID); len(got) != 1 {
+				t.Fatalf("pending config jobs after the refused changes = %v; want only the first", got)
+			}
+		})
+	}
+}
+
+func pendingConfigJobs(t *testing.T, db *sql.DB, sessionID string) []string {
+	t.Helper()
+	rows, err := db.QueryContext(context.Background(), `SELECT dedupe_key FROM queue_jobs
+		WHERE workspace_id = $1 AND kind = 'runtime_config_update' AND status = 'pending' AND partition_key = $2
+		ORDER BY queue_partition_sequence`, string(workspace.DefaultID), queue.FormatSessionPartitionKey(workspace.DefaultID, sessionID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, key)
+	}
+	return keys
+}

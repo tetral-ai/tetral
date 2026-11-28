@@ -43,21 +43,27 @@ func driveBody(driveID, access string) string {
 
 func (s *toolSession) bind(driveID, access string) {
 	s.f.t.Helper()
+	before := s.configGeneration()
 	status, body := s.f.developer(http.MethodPost, "/v1/sessions/"+s.id+"/drives", driveBody(driveID, access))
 	requireBindingBody(s.f.t, status, body, http.StatusCreated, driveID, access)
+	s.takeConfigAfter(before)
 }
 
 func (s *toolSession) rebind(driveID, access string) {
 	s.f.t.Helper()
+	before := s.configGeneration()
 	status, body := s.f.developer(http.MethodPost, "/v1/sessions/"+s.id+"/drives/"+driveID, `{"access":`+quoteJSON(access)+`}`)
 	requireBindingBody(s.f.t, status, body, http.StatusOK, driveID, access)
+	s.takeConfigAfter(before)
 }
 
 func (s *toolSession) unbind(driveID string) {
 	s.f.t.Helper()
+	before := s.configGeneration()
 	if status, body := s.f.developer(http.MethodDelete, "/v1/sessions/"+s.id+"/drives/"+driveID, ""); status != http.StatusNoContent {
 		s.f.t.Fatalf("DELETE drive %s = %d %s; want 204", driveID, status, body)
 	}
+	s.takeConfigAfter(before)
 }
 
 func requireBindingBody(t testing.TB, status int, body []byte, want int, driveID, access string) {
@@ -561,4 +567,30 @@ func TestAppliedReportsWriteTheirErrorsOnce(t *testing.T) {
 	if len(errs) != 3 || !lost(errs[2], notes, "draft.md") {
 		t.Fatalf("session errors after the ready = %v; want one more lost-changes error, for %s", errs, notes)
 	}
+}
+
+func TestAChangeAfterADriveChangeWaitsUntilItsConfigIsDelivered(t *testing.T) {
+	f := newMachineTools(t)
+	s := f.session()
+	s.idle()
+	team := f.createDrive()
+	status, body := f.developer(http.MethodPost, "/v1/sessions/"+s.id+"/drives", driveBody(team, "read_only"))
+	requireBindingBody(t, status, body, http.StatusCreated, team, "read_only")
+	const pending = `"message":"session has pending runtime config update"`
+	title := `{"title":"named after the drive"}`
+	access := `{"access":"read_write"}`
+	for _, request := range []struct{ path, body string }{{"/v1/sessions/" + s.id, title}, {"/v1/sessions/" + s.id + "/drives/" + team, access}} {
+		got, answer := f.developer(http.MethodPost, request.path, request.body)
+		if got != http.StatusConflict || !strings.Contains(string(answer), `"type":"invalid_request_error"`) || !strings.Contains(string(answer), pending) {
+			t.Fatalf("POST %s while the drive change's config job is pending = %d %s; want 409 invalid_request_error %s", request.path, got, answer, pending)
+		}
+	}
+	if drives := f.sessionDrives(s.id); !reflect.DeepEqual(drives, []protocol.DriveBinding{{DriveID: team, Access: "read_only"}}) {
+		t.Fatalf("drives after the refused change = %v; want team read_only", drives)
+	}
+	s.takeConfigAfter(1)
+	if got, answer := f.developer(http.MethodPost, "/v1/sessions/"+s.id, title); got != http.StatusOK || !strings.Contains(string(answer), `"title":"named after the drive"`) {
+		t.Fatalf("POST /v1/sessions/%s after the config job's delivery = %d %s; want 200 with the title", s.id, got, answer)
+	}
+	s.rebind(team, "read_write")
 }

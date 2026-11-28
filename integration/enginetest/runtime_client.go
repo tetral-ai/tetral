@@ -63,6 +63,10 @@ func NewRuntime(bridge bridgev1.AgentRuntimeBridgeServiceClient, runner *dbconne
 
 func (r *Runtime) Close() { r.placement.Close() }
 
+func (r *Runtime) Deliverer(sender jobrunner.RuntimeCommandSender) jobrunner.RuntimePodDirectDeliverer {
+	return jobrunner.RuntimePodDirectDeliverer{Store: r.delivery, Sender: sender}
+}
+
 func (r *Runtime) Register(ctx context.Context) error {
 	registered, err := r.Bridge.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: r.ProcessID})
 	if err != nil {

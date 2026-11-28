@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,9 +45,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workload/workloadtest"
 	"github.com/tetral-ai/tetral/internal/workspace"
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	computerhub "github.com/tetral-ai/tetral/services/computer-hub"
+	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
+	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 )
 
 type machineTools struct {
@@ -1026,4 +1030,67 @@ func (s *toolSession) hints(uses ...string) []resultnotify.ExecutionResultHint {
 			SessionThreadID: s.scope.GetSessionThreadId(), ToolUseEventID: use})
 	}
 	return hints
+}
+
+func (f *machineTools) deliverThrough(sessionID, dedupe string, sender jobrunner.RuntimeCommandSender) {
+	f.t.Helper()
+	jobs := queue.NewPostgreSQLStore(f.owner)
+	partition := queue.FormatSessionPartitionKey(f.ws, sessionID)
+	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(jobs, nil), Deliverer: f.runtime.Deliverer(sender),
+		Config: jobrunner.JobRunnerConfig{LeaseOwner: "machine-tools-delivery", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		result, err := jobs.LeaseJobRunnerJobs(f.ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "machine-tools-delivery", MaxJobs: 10, LeaseDuration: time.Minute})
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		delivered := false
+		for _, job := range result.Jobs {
+			if job.PartitionKey != partition {
+				if _, err := jobs.ReleaseUnstartedJob(f.ctx, queue.ReleaseUnstartedJobRequest{WorkspaceID: job.WorkspaceID, JobID: job.ID, LeaseToken: job.LeaseToken}); err != nil {
+					f.t.Fatal(err)
+				}
+				continue
+			}
+			if err := runIssuedLeaseThroughRunner(f.ctx, runner, queueJobProto(job), runner.Config); err != nil {
+				f.t.Fatalf("deliver %s: %v", job.DedupeKey, err)
+			}
+			if job.DedupeKey == dedupe {
+				delivered = true
+			}
+		}
+		if delivered {
+			if state := f.row(`SELECT status FROM queue_jobs WHERE dedupe_key=$1`, dedupe)["status"]; state != queue.StatusAcknowledged {
+				f.t.Fatalf("the delivered job %s is %v; want %s", dedupe, state, queue.StatusAcknowledged)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("no lease of the job %s", dedupe)
+		}
+		time.Sleep(result.RetryAfter)
+	}
+}
+
+func (s *toolSession) configGeneration() int64 {
+	s.f.t.Helper()
+	return int64(s.f.row(`SELECT config_generation FROM sessions WHERE id=$1`, s.id)["config_generation"].(float64))
+}
+
+func (s *toolSession) takeConfigAfter(before int64) {
+	s.f.t.Helper()
+	generation := s.configGeneration()
+	if generation == before {
+		return
+	}
+	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	s.f.deliverThrough(s.id, queue.FormatRuntimeConfigUpdateDedupeKey(s.f.ws, s.id, strconv.FormatInt(generation, 10)), runtimePod)
+	var applied []*agentruntimev1.ApplyRuntimeConfigRequest
+	for _, request := range runtimePod.requests {
+		if config, ok := request.(*agentruntimev1.ApplyRuntimeConfigRequest); ok {
+			applied = append(applied, config)
+		}
+	}
+	if len(applied) != 1 || applied[0].GetSessionConfig().GetGeneration() != generation || applied[0].GetBindingId() != s.scope.GetBinding().GetBindingId() {
+		s.f.t.Fatalf("config requests = %#v; want one of generation %d on binding %s", applied, generation, s.scope.GetBinding().GetBindingId())
+	}
 }

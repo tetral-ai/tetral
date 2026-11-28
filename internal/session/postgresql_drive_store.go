@@ -6,6 +6,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/protocol"
+	"github.com/tetral-ai/tetral/internal/storage"
 )
 
 func (t *postgresqlTransaction) DriveBindings(ctx context.Context, sessionID string) ([]DriveBinding, error) {
@@ -26,7 +27,10 @@ func (t *postgresqlTransaction) SetDriveBinding(ctx context.Context, sessionID s
 	if err := t.requireIdleRuntimeStatusForResourceMutation(ctx, sessionID); err != nil {
 		return err
 	}
-	return t.insertDriveBinding(ctx, sessionID, binding)
+	if err := t.insertDriveBinding(ctx, sessionID, binding); err != nil {
+		return err
+	}
+	return t.advanceDriveConfigGeneration(ctx, sessionID)
 }
 
 func (t *postgresqlTransaction) insertDriveBinding(ctx context.Context, sessionID string, binding DriveBinding) error {
@@ -51,9 +55,22 @@ func (t *postgresqlTransaction) DeleteDriveBinding(ctx context.Context, sessionI
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `DELETE FROM session_drive_bindings WHERE workspace_id=$1 AND session_id=$2 AND drive_id=$3`,
-		string(t.workspaceID), sessionID, driveID)
-	return err
+	if _, err := tx.Exec(ctx, `DELETE FROM session_drive_bindings WHERE workspace_id=$1 AND session_id=$2 AND drive_id=$3`,
+		string(t.workspaceID), sessionID, driveID); err != nil {
+		return err
+	}
+	return t.advanceDriveConfigGeneration(ctx, sessionID)
+}
+
+func (t *postgresqlTransaction) advanceDriveConfigGeneration(ctx context.Context, sessionID string) error {
+	var generation int64
+	if err := t.tx.QueryRowScanner(ctx,
+		`UPDATE sessions SET config_generation = config_generation + 1 WHERE workspace_id = $1 AND id = $2 RETURNING config_generation`,
+		string(t.workspaceID), sessionID,
+	).Scan(&generation); err != nil {
+		return err
+	}
+	return t.enqueueRuntimeConfigUpdate(ctx, sessionID, generation, storage.Now())
 }
 
 func (t *postgresqlTransaction) CheckDriveBindingsFit(ctx context.Context, sessionID string, bindings []DriveBinding) error {

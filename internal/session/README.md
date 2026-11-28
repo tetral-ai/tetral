@@ -70,7 +70,11 @@ value means.
 `RuntimeAgentConfig` (`runtime_agent_config.go`) is the Session's copy of its
 Agent's tools and MCP servers, stored as `installed_tools_json`. Creation takes
 the copy from the pinned Agent version; `config_generation` starts at 1, and
-only a change of the copy advances it.
+only a change of the copy or of the drive bindings advances it. A drive change
+queues its `runtime_config_update` job like an update does, and both admit
+through the same check: an update or a drive change that follows it is
+answered 409 `session has pending runtime config update` until that job is
+delivered or completed.
 
 | Stage | Rule | Owner |
 | --- | --- | --- |

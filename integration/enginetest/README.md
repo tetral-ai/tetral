@@ -27,8 +27,10 @@ Runtime's acceptance: Job Runner's preparation, then its record of the
 acceptance, with no sender between them. It refuses any other prepared command,
 and a prepared command above the size that Job Runner's sender sends
 (`sessionrpc.MaxRuntimeCommandGRPCMessageBytes`), since no Runtime accepts what
-the sender refuses. It runs no SQL of its own; the delivery store runs Job
-Runner's.
+the sender refuses. `Deliverer` is Job Runner's direct deliverer over the
+same delivery store, with the sender its test gives it, for a test that runs
+Job Runner over the Queue as the delivery owner. It runs no SQL of its own; the
+delivery store runs Job Runner's.
 
 `Developer` (`developer.go`) is a client of the public API in a developer's
 or a Controller's place, held to Engine's OpenAPI file (`api/`); see "The

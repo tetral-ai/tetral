@@ -31,6 +31,12 @@ The generation is the database's at the build, never a job's own number: two
 changes in a row queue two jobs, and both deliver the latest generation; the
 second is a duplicate of the first at the Runtime.
 
+## Who advances the generation
+
+`internal/session` advances `config_generation` by one and queues one
+`runtime_config_update` job when the Session's copy of its tools changes and
+when a drive binding is added, changes access or is removed.
+
 ## Configuration application
 
 The Job Runner sends the text in `ApplyRuntimeConfig`. Runtime acknowledges
