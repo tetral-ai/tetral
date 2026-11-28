@@ -45,6 +45,7 @@ var bridgeTextFields = map[string]string{
 	"LoadContextResponse.runtime_binding_token":                    "identifier",
 	"LoadContextResponse.continuation":                             "identifier",
 	"LoadContextResponse.runtime_config_json":                      "content:developer",
+	"LoadContextResponse.machine_table_json":                       "content:developer",
 	"LoadedThread.session_thread_id":                               "identifier",
 	"LoadedThread.role":                                            "identifier",
 	"LoadedThread.visibility":                                      "identifier",
