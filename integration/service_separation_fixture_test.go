@@ -123,14 +123,6 @@ func (f *separatedOwners) worker(sender jobrunner.RuntimeCommandSender) *jobrunn
 	return &jobrunner.JobRunner{Queue: tetralqueue.NewServer(f.queue, nil), Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: f.runner, Sender: sender}, Config: jobrunner.JobRunnerConfig{LeaseOwner: "separated-owners", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 }
 
-func separatedJSON(t *testing.T, raw string) any {
-	t.Helper()
-	var value any
-	if err := json.Unmarshal([]byte(raw), &value); err != nil {
-		t.Fatal(err)
-	}
-	return value
-}
 func separatedEqual(t *testing.T, got, want any) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
