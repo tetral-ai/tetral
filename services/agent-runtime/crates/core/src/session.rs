@@ -438,14 +438,13 @@ impl<B: BridgeCalls> Registry<B> {
             } => {
                 if let Some(entry) = self.entry_of(&request.key, residency) {
                     match outcome {
-                        ConfigOutcome::Applied | ConfigOutcome::Current => {
+                        ConfigOutcome::Applied | ConfigOutcome::Current | ConfigOutcome::Stale => {
                             entry.memo = Some(Memo {
                                 generation: request.generation,
                                 digest: request.digest,
                             });
                             entry.fence = Some(request.fence.clone());
                         }
-                        ConfigOutcome::Stale => entry.fence = Some(request.fence.clone()),
                         ConfigOutcome::NoResidency | ConfigOutcome::Rejected(_) => {}
                     }
                 }

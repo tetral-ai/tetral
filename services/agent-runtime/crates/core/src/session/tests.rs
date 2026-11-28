@@ -215,15 +215,24 @@ impl Harness {
         binding_generation: i64,
         generation: i64,
     ) -> QueueReceiver<ConfigAnswer> {
-        let content = config_text(generation);
         let byte = u8::try_from(generation).unwrap_or(u8::MAX);
+        self.config_of_content(binding_generation, generation, byte)
+            .await
+    }
+
+    async fn config_of_content(
+        &mut self,
+        binding_generation: i64,
+        generation: i64,
+        content_byte: u8,
+    ) -> QueueReceiver<ConfigAnswer> {
         let request = ConfigRequest {
             key: session(),
             fence: fence(binding_generation),
             generation: ConfigGeneration(generation),
-            content,
-            digest: ContentDigest([byte; 32]),
-            identity: RequestIdentity([byte; 32]),
+            content: config_text(generation),
+            digest: ContentDigest([content_byte; 32]),
+            identity: RequestIdentity([content_byte; 32]),
         };
         let (reply, answer) = bounded_queue(REPLY_BOUND);
         self.hand(RegistryMessage::Config { request, reply }).await;
@@ -540,6 +549,30 @@ fn every_delivery_that_joined_a_config_whose_session_is_gone_is_answered_no_resi
             (ConfigAnswer::NoResidency, ConfigAnswer::NoResidency)
         );
         drop(unanswered);
+        h.close().await;
+    });
+}
+
+#[test]
+fn a_stale_generation_answered_duplicate_is_held_in_the_memo_against_other_content() {
+    run(async {
+        let mut h = Harness::new();
+        h.resident().await;
+        let mut first = h.config_of_content(1, 1, 0xa).await;
+        h.settle_all(Kind::ConfigSettled, 1).await;
+        let first = h.answer(&mut first).await;
+        let mut again = h.config_of_content(1, 1, 0xa).await;
+        let again = h.answer(&mut again).await;
+        let mut other = h.config_of_content(1, 1, 0xb).await;
+        let other = h.answer(&mut other).await;
+        assert_eq!(
+            (first, again, other),
+            (
+                ConfigAnswer::Duplicate,
+                ConfigAnswer::Duplicate,
+                ConfigAnswer::Rejected(ConfigRejection::IdentityConflict),
+            )
+        );
         h.close().await;
     });
 }

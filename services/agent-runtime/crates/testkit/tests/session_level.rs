@@ -690,6 +690,59 @@ fn a_hot_update_of_a_generation_not_above_the_installed_one_is_a_duplicate_witho
 }
 
 #[test]
+fn a_stale_generation_is_held_in_the_memo_so_that_other_content_of_it_is_an_identity_conflict() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let installed = config(6, "Operate.", true);
+        let table = machines("comp_cloud");
+        let session = pod
+            .resident("sesn_stale_memo", &installed, &table, budgets(3, 2))
+            .await;
+        let stale = config(5, "Operate.", true);
+        let other = config(5, "Operate otherwise.", true);
+        let answers = (
+            pod.apply(apply_request("sesn_stale_memo", 1, 5, &stale))
+                .answer()
+                .await,
+            pod.apply(apply_request("sesn_stale_memo", 1, 5, &stale))
+                .answer()
+                .await,
+            pod.apply(apply_request("sesn_stale_memo", 1, 5, &other))
+                .answer()
+                .await,
+            read(&session, &pod).await,
+        );
+        assert_eq!(
+            (answers, config_records(&recorded)),
+            (
+                (
+                    config_duplicate(),
+                    config_duplicate(),
+                    config_rejected(pod::ApplyRuntimeConfigFailure::IdentityConflict, false),
+                    Ok(resident_values(&installed, &table, budgets(3, 2))),
+                ),
+                vec![json!({
+                    "event": "config.identity_conflict",
+                    "operation": "config",
+                    "component": "agent-runtime",
+                    "session.id": "sesn_stale_memo",
+                    "workspace.id": WORKSPACE,
+                    "config.generation": 5,
+                    "message": "session config identity conflict",
+                    "error.class": "identity_conflict",
+                    "error.code": "identity_conflict",
+                    "error.message_safe": "session config identity conflict",
+                    "error.message": "a session config of the same generation arrived with other content",
+                })],
+            ),
+        );
+        pod.root.close().await;
+    });
+}
+
+#[test]
 fn a_panic_in_the_load_of_a_session_is_recorded_once_and_the_session_loads_again_at_its_next_use() {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
