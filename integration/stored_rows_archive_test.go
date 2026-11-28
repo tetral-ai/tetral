@@ -1,10 +1,17 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/eventstream"
@@ -14,9 +21,11 @@ import (
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/workspace"
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
+	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 )
 
 func (s *rowsSession) archiveRefusal(threadID string) string {
@@ -449,4 +458,206 @@ func TestTheReleaseOfAnArchivedSessionEndsEachTurnThatCannotGoOnAndQueuesNoRecov
 			}
 		})
 	}
+}
+
+type cleanupAnswers struct {
+	*recordingRuntimeCommandSender
+	mu       sync.Mutex
+	cleanups []*agentruntimev1.CleanupSessionRequest
+	answer   func(call int) (*agentruntimev1.CleanupSessionResponse, error)
+}
+
+func (c *cleanupAnswers) CleanupSession(_ context.Context, _ jobrunner.RuntimePodTarget, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
+	c.mu.Lock()
+	c.cleanups = append(c.cleanups, request)
+	call := len(c.cleanups)
+	c.mu.Unlock()
+	return c.answer(call)
+}
+
+func (c *cleanupAnswers) sent() []*agentruntimev1.CleanupSessionRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.cleanups)
+}
+
+func cleanupCompleted() *agentruntimev1.CleanupSessionResponse {
+	return &agentruntimev1.CleanupSessionResponse{Outcome: &agentruntimev1.CleanupSessionResponse_Completed{Completed: &agentruntimev1.CleanupSessionCompleted{}}}
+}
+
+func (s *rowsSession) cleanupRunner(sender jobrunner.RuntimeCommandSender, owner string) *jobrunner.JobRunner {
+	fast := queue.NewPostgreSQLStoreWithRetryPolicy(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "job_runner", nil)),
+		queue.RetryPolicy{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, RandomInt64: func(bound int64) int64 { return bound - 1 }})
+	return &jobrunner.JobRunner{Queue: tetralqueue.NewServer(fast, nil), Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: s.runner, Sender: sender},
+		Config: jobrunner.JobRunnerConfig{LeaseOwner: owner, MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
+}
+
+func (s *rowsSession) claimForCleanup() (cleanupJobID, jobID string) {
+	s.t.Helper()
+	s.exec(`UPDATE session_runtime_status SET cleanup_after=LEAST(cleanup_after, clock_timestamp()-interval '1 millisecond') WHERE workspace_id='default' AND session_id=$1`, s.sessionID)
+	scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "cleanup", nil)), 10).RunSchedulingPhase(s.ctx)
+	if err != nil || scheduled.Claimed != 1 {
+		s.t.Fatalf("the cleanup scheduling = %+v, %v; want one claim", scheduled, err)
+	}
+	cleanupJobID = s.queryString(`SELECT cleanup_job_id FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1`)
+	jobID = s.queryString(`SELECT id FROM queue_jobs WHERE kind='cleanup_session' AND payload_json::jsonb->>'session_id'=$1 AND payload_json::jsonb->>'cleanup_job_id'=$2`, cleanupJobID)
+	return cleanupJobID, jobID
+}
+
+func (s *rowsSession) settleJob(runner *jobrunner.JobRunner, jobID string) {
+	s.t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); s.count(`SELECT count(*) FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1 AND id=$2 AND status IN ('pending','leased')`, jobID) > 0; {
+		if time.Now().After(deadline) {
+			s.t.Fatalf("the job %s was not settled", jobID)
+		}
+		if _, err := acquireAndJoinJobRunnerJobs(s.ctx, runner, 1); err != nil {
+			s.t.Fatalf("Job Runner: %v", err)
+		}
+	}
+}
+
+func (s *rowsSession) bindings() int {
+	return s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`)
+}
+
+func TestEachAnswerToTheReleaseClearsTheBindingOnlyAfterTheRuntimeLetTheSessionGo(t *testing.T) {
+	bound := func(t *testing.T, archived bool) *rowsSession {
+		t.Helper()
+		s := newRowsSession(t)
+		runID, _ := s.openRun(s.mainID, "hello")
+		if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
+			t.Fatalf("the idle of the run = %v", response)
+		}
+		if archived {
+			s.archiveByTheAPI()
+		}
+		return s
+	}
+	requireDueAnew := func(t *testing.T, s *rowsSession, when string) {
+		t.Helper()
+		var due, written time.Time
+		if err := s.admin.QueryRowContext(s.ctx, `SELECT cleanup_after, updated_at FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1`, s.sessionID).Scan(&due, &written); err != nil {
+			t.Fatalf("the due time %s: %v", when, err)
+		}
+		if !due.Equal(written.Add(s.runner.SessionIdleCleanup)) || s.bindings() != 1 {
+			t.Fatalf("%s: due %v written %v, %d bindings; want the transaction's time plus %v and the binding kept", when, due, written, s.bindings(), s.runner.SessionIdleCleanup)
+		}
+	}
+	releasedLater := func(t *testing.T, s *rowsSession) {
+		t.Helper()
+		_, jobID := s.claimForCleanup()
+		s.settleJob(s.cleanupRunner(&cleanupAnswers{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{}, answer: func(int) (*agentruntimev1.CleanupSessionResponse, error) { return cleanupCompleted(), nil }}, "later-claim"), jobID)
+		if s.bindings() != 0 {
+			t.Fatal("the later claim did not release the Session")
+		}
+	}
+
+	t.Run("completed, held before the test lets it through", func(t *testing.T) {
+		s := bound(t, true)
+		cleanupJobID, jobID := s.claimForCleanup()
+		binding, process := s.queryString(`SELECT binding_id FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`), "process_"+s.podUID
+		due := s.cleanupAfter()
+		entered, release := make(chan struct{}), make(chan struct{})
+		runtime := &cleanupAnswers{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{}, answer: func(int) (*agentruntimev1.CleanupSessionResponse, error) {
+			close(entered)
+			<-release
+			return cleanupCompleted(), nil
+		}}
+		done := make(chan error, 1)
+		go func() { _, err := acquireAndJoinJobRunnerJobs(s.ctx, s.cleanupRunner(runtime, "held"), 1); done <- err }()
+		<-entered
+		if s.bindings() != 1 || s.cleanupAfter() != due {
+			t.Fatalf("while the answer is held: %d bindings, due %v; want the binding and the due time %v standing", s.bindings(), s.cleanupAfter(), due)
+		}
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		sent := runtime.sent()
+		if len(sent) != 1 || sent[0].GetSessionId() != s.sessionID || sent[0].GetBindingId() != binding || sent[0].GetRuntimeProcessId() != process || sent[0].GetCleanupOperationId() != cleanupJobID {
+			t.Fatalf("the CleanupSession requests = %v; want one naming the Session, binding %s, process %s and the claim's operation %s", sent, binding, process, cleanupJobID)
+		}
+		if s.bindings() != 0 || s.cleanupAfter().Valid || s.queryString(`SELECT status FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1 AND id=$2`, jobID) != queue.StatusAcknowledged {
+			t.Fatal("after the completed answer the binding and the due time stand, or the job is open")
+		}
+	})
+
+	t.Run("completed, lost on its way back at the job's last attempt, then the job again", func(t *testing.T) {
+		s := bound(t, true)
+		_, jobID := s.claimForCleanup()
+		s.exec(`UPDATE queue_jobs SET max_attempts=1 WHERE id=$1`, jobID)
+		runtime := &cleanupAnswers{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{}, answer: func(call int) (*agentruntimev1.CleanupSessionResponse, error) {
+			if call == 1 {
+				return nil, status.Error(codes.Unavailable, "the answer is lost")
+			}
+			return cleanupCompleted(), nil
+		}}
+		s.settleJob(s.cleanupRunner(runtime, "lost-answer"), jobID)
+		if sent := runtime.sent(); len(sent) != 2 || s.bindings() != 0 || s.queryString(`SELECT status FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1 AND id=$2`, jobID) != queue.StatusAcknowledged {
+			t.Fatalf("after the lost answer: %d CleanupSession sent, %d bindings; want two sent and the binding cleared once by the acknowledged job", len(sent), s.bindings())
+		}
+	})
+
+	t.Run("completed after the Queue gave the job's lease to another Job Runner", func(t *testing.T) {
+		s := bound(t, true)
+		_, jobID := s.claimForCleanup()
+		entered, release := make(chan struct{}), make(chan struct{})
+		first := &cleanupAnswers{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{}, answer: func(int) (*agentruntimev1.CleanupSessionResponse, error) {
+			close(entered)
+			<-release
+			return cleanupCompleted(), nil
+		}}
+		done := make(chan error, 1)
+		go func() { _, err := acquireAndJoinJobRunnerJobs(s.ctx, s.cleanupRunner(first, "first"), 1); done <- err }()
+		<-entered
+		s.exec(`UPDATE queue_jobs SET leased_until=clock_timestamp()-interval '1 second' WHERE id=$1`, jobID)
+		if reclaimed, err := s.queue.ReclaimExpiredLeases(s.ctx, queue.ReclaimExpiredLeasesRequest{WorkspaceID: workspace.DefaultID, Kind: queue.KindCleanupSession}); err != nil || reclaimed != 1 {
+			t.Fatalf("the Queue's sweep of the first lease = %d, %v", reclaimed, err)
+		}
+		second := &cleanupAnswers{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{}, answer: func(int) (*agentruntimev1.CleanupSessionResponse, error) { return cleanupCompleted(), nil }}
+		s.settleJob(s.cleanupRunner(second, "second"), jobID)
+		if s.bindings() != 0 || len(second.sent()) != 1 {
+			t.Fatalf("the holder of the lease: %d bindings, %d sent; want the Session released by one CleanupSession", s.bindings(), len(second.sent()))
+		}
+		events := s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1`)
+		close(release)
+		<-done
+		if s.bindings() != 0 || s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1`) != events || s.queryString(`SELECT status FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1 AND id=$2`, jobID) != queue.StatusAcknowledged {
+			t.Fatal("the answer to the stale lease changed the Session")
+		}
+	})
+
+	t.Run("an answer that holds no valid outcome at every attempt", func(t *testing.T) {
+		s := bound(t, true)
+		_, jobID := s.claimForCleanup()
+		s.exec(`UPDATE queue_jobs SET max_attempts=2 WHERE id=$1`, jobID)
+		runtime := &cleanupAnswers{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{}, answer: func(int) (*agentruntimev1.CleanupSessionResponse, error) {
+			return &agentruntimev1.CleanupSessionResponse{}, nil
+		}}
+		s.settleJob(s.cleanupRunner(runtime, "invalid"), jobID)
+		if got := s.queryString(`SELECT status FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1 AND id=$2`, jobID); got != queue.StatusDeadLettered || len(runtime.sent()) != 2 {
+			t.Fatalf("after the invalid answers the job is %s after %d sends; want dead-lettered after two", got, len(runtime.sent()))
+		}
+		requireDueAnew(t, s, "after the attempts ran out")
+		releasedLater(t, s)
+	})
+
+	t.Run("rejected with SESSION_BUSY in idle_bound", func(t *testing.T) {
+		s := bound(t, false)
+		_, jobID := s.claimForCleanup()
+		runtime := &cleanupAnswers{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{}, answer: func(int) (*agentruntimev1.CleanupSessionResponse, error) {
+			return &agentruntimev1.CleanupSessionResponse{Outcome: &agentruntimev1.CleanupSessionResponse_Rejected{Rejected: &agentruntimev1.CleanupSessionRejected{
+				Reason: agentruntimev1.CleanupSessionFailure_CLEANUP_SESSION_FAILURE_SESSION_BUSY, Retryable: true}}}, nil
+		}}
+		runner := s.cleanupRunner(runtime, "busy")
+		s.settleJob(runner, jobID)
+		if got := s.queryString(`SELECT status FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1 AND id=$2`, jobID); got != queue.StatusAcknowledged || len(runtime.sent()) != 1 {
+			t.Fatalf("after SESSION_BUSY the job is %s after %d sends; want it ended after one", got, len(runtime.sent()))
+		}
+		requireDueAnew(t, s, "after SESSION_BUSY")
+		if _, err := acquireAndJoinJobRunnerJobs(s.ctx, runner, 1); err != nil || len(runtime.sent()) != 1 {
+			t.Fatalf("Job Runner after SESSION_BUSY sent %d CleanupSession, %v; want no second one of that claim", len(runtime.sent()), err)
+		}
+		releasedLater(t, s)
+	})
 }
