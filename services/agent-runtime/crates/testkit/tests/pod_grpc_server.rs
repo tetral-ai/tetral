@@ -860,3 +860,43 @@ fn a_status_number_that_grpc_does_not_define_is_unknown_in_the_record_the_span_a
         );
     });
 }
+
+#[test]
+fn an_authorized_call_that_names_another_caller_in_its_metadata_is_recorded_under_the_reviewed_account()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let scope = Scope::root();
+        let handlers = Recording::default();
+        let ran = handlers.ran.clone();
+        let address = serve(
+            pod_handlers(handlers),
+            reviewed(JOB_RUNNER, AUDIENCE),
+            &recorded,
+            &scope,
+        )
+        .await;
+        let mut client = client(address).await;
+        let mut request = bearer(pod::CleanupSessionRequest::default(), &["token"]);
+        request.metadata_mut().insert(
+            "caller.service_account",
+            MetadataValue::from_static("tetral-system/bridge"),
+        );
+        let answer = client.cleanup_session(request).await.map(|_| ());
+        scope.close().await;
+        recorded.telemetry.flush_records(FLUSH_BUDGET);
+        let callers: Vec<Value> = grpc_records(&recorded)
+            .into_iter()
+            .map(|record| record["caller.service_account"].clone())
+            .collect();
+        assert_eq!(
+            (answer.is_ok(), ran.take(), callers),
+            (
+                true,
+                vec!["cleanup_session"],
+                vec![json!("tetral-system/job-runner")]
+            )
+        );
+    });
+}
