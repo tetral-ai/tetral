@@ -84,7 +84,8 @@ recovery record and resets its window.
 
 The shared boundary normalizes event names and protects resource metadata. It
 admits the scalar field vocabulary in
-[`fields.json`](../ts-observability/src/fields.json), bounds strings to 1024 UTF-8 bytes
+[`fields.json`](../ts-observability/src/fields.json), and a field that a `slog`
+group prefixes when it flattens keeps the vocabulary of its scalar leaf. It bounds strings to 1024 UTF-8 bytes
 and inspects at most 64 caller fields per record, removes controls, redacts credentials,
 content fields and full URLs, and drops records exceeding the byte ceiling.
 Resource values are sanitized once and bounded to 253 UTF-8 bytes for diagnostics;

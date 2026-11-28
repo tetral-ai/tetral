@@ -1,7 +1,5 @@
 package workload
 
-// approvedDiagnosticFields is a checked mirror of the shared scalar vocabulary in
-// internal/ts-observability/src/fields.json. New fields require a safe owning builder.
 var approvedDiagnosticFields = map[string]bool{
 	"alert.family":                        true,
 	"approval.failure_kind":               true,
@@ -269,7 +267,6 @@ var approvedDiagnosticFields = map[string]bool{
 	"writer":                              true,
 }
 
-// Slog groups retain the vocabulary of their scalar leaves after flattening.
 func approvedDiagnosticField(key string) bool {
 	if approvedDiagnosticFields[key] {
 		return true
