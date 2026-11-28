@@ -31,9 +31,6 @@ tonic = { workspace = true }
 tower = { workspace = true }
 tracing = { workspace = true }
 
-[dev-dependencies]
-serde_json = { workspace = true }
-
 [lints.rust]
 unsafe_code = "forbid"
 unused_must_use = "forbid"

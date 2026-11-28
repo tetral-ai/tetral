@@ -1121,7 +1121,6 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "serde_json",
  "tetral-observability",
  "tetral-runtime-core",
  "tetral-runtime-grpc",

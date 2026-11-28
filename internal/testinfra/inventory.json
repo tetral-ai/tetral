@@ -379,6 +379,11 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/internal/testinfra",
+      "name": "TestRuntimeProgramFromTheRunnerWritesItsConfiguredIdentityAndEndsABadDiagnosticSettingAsAConfigurationFailureWithoutItsValue",
+      "dependencies": ["runtime-program"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/internal/testinfra",
       "name": "TestPinnedTransportImagesRunCanonicalRuntimes",
       "dependencies": ["docker", "envoy", "bun-image"]
     },

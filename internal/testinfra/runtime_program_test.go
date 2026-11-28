@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -143,6 +144,62 @@ func TestRuntimeProgramFromTheRunnerEndsWithTheFailureOfItsConfiguration(t *test
 	}
 	if last["event"] != "workload.command_failed" || last["error.code"] != "configuration" {
 		t.Fatalf("last record = %v; want workload.command_failed with the error.code of the configuration phase", last)
+	}
+}
+
+func TestRuntimeProgramFromTheRunnerWritesItsConfiguredIdentityAndEndsABadDiagnosticSettingAsAConfigurationFailureWithoutItsValue(t *testing.T) {
+	program := os.Getenv(EnvTestRuntimeProgram)
+	if program == "" {
+		t.Skip("requires the runner-built Runtime program")
+	}
+	const badLevel = "loud-level-marker"
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, program)
+	command.Env = []string{"TETRAL_SERVICE_VERSION=1.2.3", "TETRAL_DEPLOYMENT_ENVIRONMENT=staging", "TETRAL_LOG_LEVEL=" + badLevel}
+	var stdout, stderr strings.Builder
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	err := command.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("Runtime program %s ended with %v; want the status 1, stderr %q", program, err, stderr.String())
+	}
+	var records []map[string]any
+	for line := range strings.Lines(stderr.String()) {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			continue
+		}
+		for _, identity := range []string{"time", "service.instance.id", "process.pid"} {
+			delete(record, identity)
+		}
+		for _, timing := range []string{"config_ms", "dependencies_ms", "ready_ms"} {
+			if value, ok := record[timing].(float64); ok {
+				record[timing] = value >= 0
+			}
+		}
+		records = append(records, record)
+	}
+	identity := func(event string, fields map[string]any) map[string]any {
+		record := map[string]any{"event": event, "msg": event, "log.type": "app", "service.name": "agent-runtime", "deployment.environment": "staging", "service.version": "1.2.3"}
+		for name, value := range fields {
+			record[name] = value
+		}
+		return record
+	}
+	const problem = "TETRAL_LOG_LEVEL is invalid"
+	want := []map[string]any{
+		identity("cold_start.phase_started", map[string]any{"level": "INFO", "cold_start.kind": "service_pod", "cold_start.phase": "config", "operation": "cold_start"}),
+		identity("startup_failed", map[string]any{"level": "ERROR", "component": "agent-runtime", "event.kind": "startup_failed", "kind": "config_error", "message": problem, "operation": "startup",
+			"startup.cause_category": "configuration", "startup.config_problem": problem, "error.class": "config_error", "error.code": "config_error", "error.message_safe": "configuration invalid", "error.message": problem}),
+		identity("cold_start.completed", map[string]any{"level": "INFO", "cold_start.kind": "service_pod", "cold_start.start_kind": "new", "outcome": "config_error", "config_ms": true, "dependencies_ms": true, "ready_ms": true, "operation": "cold_start"}),
+		identity("workload.command_failed", map[string]any{"level": "ERROR", "event.kind": "workload.command_failed", "operation": "workload.lifecycle", "component": "workload", "phase": "configuration",
+			"error.class": "process_error", "error.code": "configuration", "error.message_safe": "workload command failed", "error.message": problem}),
+	}
+	written := strings.Contains(stderr.String(), badLevel) || strings.Contains(stdout.String(), badLevel)
+	if !reflect.DeepEqual(records, want) || written {
+		t.Fatalf("records = %v, the setting's value written: %t; want %v and the value written nowhere", records, written, want)
 	}
 }
 
