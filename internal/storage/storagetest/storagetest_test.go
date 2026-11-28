@@ -348,30 +348,22 @@ func TestCleanupResumesAfterCapabilityRevocation(t *testing.T) {
 func TestExpiredRunLeaseCannotBeRevivedByLateHeartbeat(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	config, err := parseControlConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	control := openPool(config)
-	defer func() { _ = control.Close() }()
-	if err := ensureRegistry(ctx, control); err != nil {
+	privateRegistry := NewPostgreSQLAdminDB(t)
+	if err := ensureRegistry(ctx, privateRegistry); err != nil {
 		t.Fatal(err)
 	}
 	runID, err := randomHex(16)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := control.ExecContext(ctx, "INSERT INTO "+runRegistryTable+" (run_id, owner_pid, heartbeat_at, expires_at) VALUES ($1,$2,clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute')", runID, os.Getpid()); err != nil {
+	if _, err := privateRegistry.ExecContext(ctx, "INSERT INTO "+runRegistryTable+" (run_id, owner_pid, heartbeat_at, expires_at) VALUES ($1,$2,clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute')", runID, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		_, _ = control.ExecContext(context.Background(), "DELETE FROM "+runRegistryTable+" WHERE run_id=$1", runID)
-	}()
-	if err := refreshRunLease(ctx, control, runID); err == nil {
+	if err := refreshRunLease(ctx, privateRegistry, runID); err == nil {
 		t.Fatal("late heartbeat revived an expired run lease")
 	}
 	var expired bool
-	if err := control.QueryRowContext(ctx, "SELECT expires_at < clock_timestamp() FROM "+runRegistryTable+" WHERE run_id=$1", runID).Scan(&expired); err != nil {
+	if err := privateRegistry.QueryRowContext(ctx, "SELECT expires_at < clock_timestamp() FROM "+runRegistryTable+" WHERE run_id=$1", runID).Scan(&expired); err != nil {
 		t.Fatal(err)
 	}
 	if !expired {
