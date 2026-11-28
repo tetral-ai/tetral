@@ -103,11 +103,11 @@ type loadedContent struct {
 
 func (c *loadedContent) cost() int {
 	if c.entry == nil {
-		return len(c.content) + 16
+		return 1 + protowire.SizeBytes(len(c.content))
 	}
-	cost := 16
+	cost := 0
 	for _, part := range c.parts {
-		cost += len(part) + 8
+		cost += 1 + protowire.SizeBytes(len(part))
 	}
 	return cost
 }
