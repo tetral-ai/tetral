@@ -4,7 +4,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use tetral_runtime_kernel::{
-    Cause, CommandFailure, ProcessIdentity, ProcessPhase, now, run_process, sleep,
+    Cause, ColdStartPhase, CommandFailure, ProcessIdentity, ProcessPhase, now, run_process, sleep,
 };
 
 const TABLE: &str =
@@ -92,6 +92,44 @@ fn a_main_task_that_completes_ends_the_process_with_status_zero_after_its_scope_
     assert_eq!(
         last_event(&end),
         (Some(0), Some("cold_start.phase_started"))
+    );
+}
+
+#[test]
+fn a_main_task_that_completes_writes_its_records_with_the_identity_the_process_was_given() {
+    let end = in_its_own_process(
+        "a_main_task_that_completes_writes_its_records_with_the_identity_the_process_was_given",
+        || {
+            run_process(
+                ProcessIdentity {
+                    environment: Some("staging".to_owned()),
+                    version: Some("1.2.3".to_owned()),
+                    ..identity()
+                },
+                |_pod, mut start| async move {
+                    start.cold_start.end_phase(ColdStartPhase::Config);
+                    Ok(())
+                },
+            )
+        },
+    );
+    assert_eq!(
+        (end.status, end.last_record),
+        (
+            Some(0),
+            Some(json!({
+                "level": "INFO",
+                "event": "cold_start.phase_started",
+                "msg": "cold_start.phase_started",
+                "cold_start.kind": "service_pod",
+                "cold_start.phase": "dependencies",
+                "operation": "cold_start",
+                "log.type": "app",
+                "service.name": "runner-test",
+                "deployment.environment": "staging",
+                "service.version": "1.2.3",
+            }))
+        )
     );
 }
 
