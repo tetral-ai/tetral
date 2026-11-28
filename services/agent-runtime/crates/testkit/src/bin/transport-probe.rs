@@ -89,8 +89,8 @@ async fn call<M: BridgeMethod>(
 ) -> Value {
     let span = start_server_span("transport-probe", None);
     let _entered = span.span().enter();
-    let deadline = calls.deadline::<M>(&request, None);
     let started = now();
+    let deadline = calls.deadline::<M>(&request, None);
     let request_bytes = request.encoded_len();
     let pending = calls.call::<M>(request, None);
     drop(_entered);
@@ -228,10 +228,10 @@ impl Probe {
                     agent_message(&id, step["text_bytes"].as_u64().unwrap_or(16) as usize);
                 let writer_spawner = spawner.clone();
                 drop(spawner.spawn(async move {
+                    let started = now();
                     let deadline = calls.deadline::<WriteEvent>(&request, None);
                     let request_bytes = request.encoded_len();
                     let writer = BridgeSessionEventWriter::new(calls);
-                    let started = now();
                     let body = match writer.append(&writer_spawner, request).await {
                         Ok(_) => json!({"outcome": "answer"}),
                         Err(error) => json!({"outcome": "failure", "code": error.code.name()}),
@@ -328,34 +328,40 @@ impl Probe {
         let id = id.to_owned();
         let pad = step["pad"].as_u64().map(|pad| pad as usize);
         let method = text(step, "method");
+        let signal = spawner.signal();
         drop(spawner.spawn(async move {
-            let body = match method.as_str() {
-                "LoadContext" => {
-                    call::<LoadContext>(calls, bridge::LoadContextRequest::default(), size_view)
-                        .await
+            let work = async move {
+                match method.as_str() {
+                    "LoadContext" => {
+                        call::<LoadContext>(calls, bridge::LoadContextRequest::default(), size_view)
+                            .await
+                    }
+                    "RegisterRuntimeProcess" => {
+                        let request = bridge::RegisterRuntimeProcessRequest {
+                            runtime_process_id: pad.map(padding).unwrap_or_default(),
+                        };
+                        call::<RegisterRuntimeProcess>(calls, request, size_view).await
+                    }
+                    "ListChildThreads" => {
+                        let request = bridge::ListChildThreadsRequest {
+                            scope: None,
+                            parent_thread_id: pad.map(padding).unwrap_or_default(),
+                        };
+                        call::<ListChildThreads>(calls, request, size_view).await
+                    }
+                    "ReadInputContent" => {
+                        let request = bridge::ReadInputContentRequest {
+                            scope: None,
+                            continuation: pad.map(padding).unwrap_or_default(),
+                        };
+                        call::<ReadInputContent>(calls, request, content_view).await
+                    }
+                    other => panic!("the probe calls no method {other}"),
                 }
-                "RegisterRuntimeProcess" => {
-                    let request = bridge::RegisterRuntimeProcessRequest {
-                        runtime_process_id: pad.map(padding).unwrap_or_default(),
-                    };
-                    call::<RegisterRuntimeProcess>(calls, request, size_view).await
-                }
-                "ListChildThreads" => {
-                    let request = bridge::ListChildThreadsRequest {
-                        scope: None,
-                        parent_thread_id: pad.map(padding).unwrap_or_default(),
-                    };
-                    call::<ListChildThreads>(calls, request, size_view).await
-                }
-                "ReadInputContent" => {
-                    let request = bridge::ReadInputContentRequest {
-                        scope: None,
-                        continuation: pad.map(padding).unwrap_or_default(),
-                    };
-                    call::<ReadInputContent>(calls, request, content_view).await
-                }
-                other => panic!("the probe calls no method {other}"),
             };
+            let body = race(&signal, work)
+                .await
+                .unwrap_or_else(|_| json!({"outcome": "stopped"}));
             reply(&output, &id, body);
         }));
     }
