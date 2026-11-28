@@ -1,0 +1,97 @@
+use std::pin::pin;
+use std::task::{Context, Waker};
+
+use super::*;
+use crate::scope::Scope;
+
+struct Request(QueueSender<u32>);
+
+fn run<F: Future>(future: F) -> F::Output {
+    match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+    {
+        Ok(runtime) => runtime.block_on(future),
+        Err(_) => panic!("the queue's tests build their runtime"),
+    }
+}
+
+fn poll_once<F: Future>(future: F) -> Poll<F::Output> {
+    let mut future = pin!(future);
+    future
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+}
+
+#[test]
+fn an_ask_whose_request_is_queued_after_its_receiver_ended_ends_gone_at_its_first_look() {
+    run(async {
+        let scope = Scope::root();
+        let signal = scope.signal();
+        let (sender, receiver) = bounded_queue::<Request>(DEFAULT_QUEUE_BOUND);
+        let (reply, answer) = bounded_queue(REPLY_BOUND);
+        let Ok(permit) = sender.sender.try_reserve() else {
+            panic!("an empty queue gives a free place");
+        };
+        drop(receiver);
+        permit.send(Request(reply));
+        let asked = poll_once(sender.reply(answer, &signal));
+        assert_eq!(asked, Poll::Ready(Err(AskEnd::Gone)));
+        scope.close().await;
+    });
+}
+
+#[test]
+fn a_reply_sent_after_the_ask_looked_for_it_and_before_its_receiver_ended_is_returned() {
+    run(async {
+        let scope = Scope::root();
+        let signal = scope.signal();
+        let (sender, receiver) = bounded_queue::<Request>(DEFAULT_QUEUE_BOUND);
+        let (reply, answer) = bounded_queue(REPLY_BOUND);
+        let Ok(()) = sender.sender.try_send(Request(reply)) else {
+            panic!("an empty queue takes the request");
+        };
+        let mut receiver = Some(receiver);
+        let Some(Ok(Request(reply))) = receiver.as_mut().map(|taken| taken.receiver.try_recv())
+        else {
+            panic!("the receiver takes the request");
+        };
+        let mut reply = Some(reply);
+        let step = move || {
+            if let Some(reply) = reply.take() {
+                let Ok(()) = reply.sender.try_send(7) else {
+                    panic!("the reply queue takes the reply");
+                };
+                drop(receiver.take());
+            }
+        };
+        let asked = poll_once(sender.reply_with_step(answer, &signal, step));
+        assert_eq!(asked, Poll::Ready(Ok(7)));
+        scope.close().await;
+    });
+}
+
+#[test]
+fn an_ask_whose_receiver_replies_and_stays_returns_the_reply() {
+    run(async {
+        let scope = Scope::root();
+        let signal = scope.signal();
+        let (sender, mut receiver) = bounded_queue::<Request>(DEFAULT_QUEUE_BOUND);
+        let responder_signal = signal.clone();
+        let responder = scope.spawn(async move {
+            let Ok(Some(Request(reply))) = receiver.receive(&responder_signal).await else {
+                panic!("the responder takes the ask");
+            };
+            let sent = reply.send(7, &responder_signal, None).await;
+            (sent, receiver)
+        });
+        let asked = sender.ask(Request, &signal).await;
+        let Ok((sent, kept)) = responder.join().await else {
+            panic!("the responder runs to its end");
+        };
+        assert_eq!((sent, asked), (Ok(()), Ok(7)));
+        drop(kept);
+        scope.close().await;
+    });
+}

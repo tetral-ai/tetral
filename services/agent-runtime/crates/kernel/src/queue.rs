@@ -1,3 +1,7 @@
+use std::future::{Future, poll_fn};
+use std::pin::pin;
+use std::task::Poll;
+
 use tokio::sync::mpsc;
 
 use crate::clock::{Instant, within};
@@ -5,12 +9,20 @@ use crate::stop::{StopSignal, Stopped, race};
 
 pub const DEFAULT_QUEUE_BOUND: usize = 64;
 
+const REPLY_BOUND: usize = 1;
+
 pub struct QueueSender<T> {
     sender: mpsc::Sender<T>,
 }
 
 pub struct QueueReceiver<T> {
     receiver: mpsc::Receiver<T>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskEnd {
+    Gone,
+    Stopped,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,8 +72,57 @@ impl<T> QueueSender<T> {
     }
 }
 
+impl<T> QueueSender<T> {
+    pub async fn ask<R>(
+        &self,
+        request: impl FnOnce(QueueSender<R>) -> T,
+        signal: &StopSignal,
+    ) -> Result<R, AskEnd> {
+        let (reply, answer) = bounded_queue(REPLY_BOUND);
+        match self.send(request(reply), signal, None).await {
+            Ok(()) => self.reply(answer, signal).await,
+            Err((SendEnd::Stopped, _)) => Err(AskEnd::Stopped),
+            Err((SendEnd::Closed | SendEnd::DeadlinePassed, _)) => Err(AskEnd::Gone),
+        }
+    }
+
+    async fn reply<R>(&self, answer: QueueReceiver<R>, signal: &StopSignal) -> Result<R, AskEnd> {
+        self.reply_with_step(answer, signal, || {}).await
+    }
+
+    async fn reply_with_step<R>(
+        &self,
+        mut answer: QueueReceiver<R>,
+        signal: &StopSignal,
+        mut between_the_reply_and_the_end: impl FnMut(),
+    ) -> Result<R, AskEnd> {
+        let wait = async {
+            let mut gone = pin!(self.sender.closed());
+            poll_fn(|context| {
+                if let Poll::Ready(reply) = answer.receiver.poll_recv(context) {
+                    return Poll::Ready(reply);
+                }
+                between_the_reply_and_the_end();
+                match gone.as_mut().poll(context) {
+                    Poll::Ready(()) => Poll::Ready(answer.receiver.try_recv().ok()),
+                    Poll::Pending => Poll::Pending,
+                }
+            })
+            .await
+        };
+        match race(signal, wait).await {
+            Ok(Some(reply)) => Ok(reply),
+            Ok(None) => Err(AskEnd::Gone),
+            Err(Stopped) => Err(AskEnd::Stopped),
+        }
+    }
+}
+
 impl<T> QueueReceiver<T> {
     pub async fn receive(&mut self, signal: &StopSignal) -> Result<Option<T>, Stopped> {
         race(signal, self.receiver.recv()).await
     }
 }
+
+#[cfg(test)]
+mod tests;
