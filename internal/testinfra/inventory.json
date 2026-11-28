@@ -354,7 +354,7 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/internal/testinfra",
-      "name": "TestRuntimeProgramFromTheRunnerStartsAndEndsWithoutError",
+      "name": "TestRuntimeProgramFromTheRunnerEndsWithTheFailureOfItsConfiguration",
       "dependencies": ["runtime-program"]
     },
     {

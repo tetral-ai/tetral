@@ -2,6 +2,8 @@ package testinfra
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,16 +113,33 @@ func TestRuntimeProgramBuildRunsTheLockedReleaseBuildInTheImagesRustImage(t *tes
 	}
 }
 
-func TestRuntimeProgramFromTheRunnerStartsAndEndsWithoutError(t *testing.T) {
+func TestRuntimeProgramFromTheRunnerEndsWithTheFailureOfItsConfiguration(t *testing.T) {
 	program := os.Getenv(EnvTestRuntimeProgram)
 	if program == "" {
 		t.Skip("requires the runner-built Runtime program")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, program).CombinedOutput()
-	if err != nil {
-		t.Fatalf("Runtime program %s ended with %v and output %q", program, err, output)
+	command := exec.CommandContext(ctx, program)
+	command.Env = []string{}
+	var stderr strings.Builder
+	command.Stderr = &stderr
+	err := command.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("Runtime program %s ended with %v; want the status 1, stderr %q", program, err, stderr.String())
+	}
+	var last map[string]any
+	for line := range strings.Lines(stderr.String()) {
+		if strings.HasPrefix(line, "{") {
+			last = nil
+			if err := json.Unmarshal([]byte(line), &last); err != nil {
+				t.Fatalf("record %q does not parse: %v", line, err)
+			}
+		}
+	}
+	if last["event"] != "workload.command_failed" || last["error.code"] != "configuration" {
+		t.Fatalf("last record = %v; want workload.command_failed with the error.code of the configuration phase", last)
 	}
 }
 
