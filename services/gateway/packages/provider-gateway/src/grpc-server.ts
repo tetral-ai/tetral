@@ -1,16 +1,5 @@
 import { MaxProviderResponseFrameBytes } from "@tetral/gateway-protocol/src/bounds.js";
 import { ProviderStreamEvent as ProviderStreamFrame } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-/**
- * @packageDocumentation
- *
- * Adapts the generated Provider Gateway service definition to the in-process
- * service shell. Application composition creates and binds this server; the
- * adapter forwards Runtime metadata and requests to the shell, writes provider
- * events with gRPC backpressure, and propagates stream cancellation through an
- * abort signal. The same server registers the unary Web compatibility method.
- * Status-bearing service failures retain their bounded gRPC code and message,
- * while unknown failures and listener errors surface generic diagnostics.
- */
 
 import {
   Metadata,
@@ -39,21 +28,12 @@ import { grpcServerOptions } from "./bounds.js";
 import { GrpcStatusError } from "./errors.js";
 import type { ProviderGatewayServiceShell } from "./service.js";
 
-/** Owns the gRPC server together with asynchronous bind and graceful shutdown controls. */
 export interface GatewayGrpcServer {
   readonly server: Server;
   readonly bind: (address: string) => Promise<number>;
   readonly shutdown: (deadline?: Date) => Promise<void>;
 }
 
-/**
- * Creates an unbound internal Provider Gateway server with process-scoped
- * message and connection bounds.
- *
- * The listener uses insecure transport. Independently, the service shell
- * authenticates workload bearer metadata and verifies Runtime binding tokens
- * before admitting work; those checks do not provide transport security.
- */
 export function createGatewayGrpcServer(service: ProviderGatewayServiceShell): GatewayGrpcServer {
   const server = new Server(grpcServerOptions());
   const handlers = new Set<Promise<void>>();
@@ -126,8 +106,6 @@ async function streamProviderRequest(
     }
   } finally {
     abortController.abort();
-    // Publish the terminal status before joining a callback that grpc-js may
-    // omit on cancellation. Native Writable close is the alternate witness.
     await Promise.all(custody);
     call.off("cancelled", abort);
     call.off("error", abort);
@@ -135,7 +113,6 @@ async function streamProviderRequest(
   }
 }
 
-/** One application frame remains owned until local write callback and any required drain. */
 export async function writeProviderStreamEvents(
   call: ProviderWritableStream,
   events: AsyncIterable<ProviderStreamEvent>,
@@ -147,9 +124,9 @@ export async function writeProviderStreamEvents(
       try { options.onWriteSettled?.(event,"error"); } catch {}
       throw new GrpcStatusError(status.RESOURCE_EXHAUSTED,"gateway response frame exceeds transport bound");
     }
-    try { options.onWriteStarted?.(event); } catch { /* Observer cannot change delivery. */ }
+    try { options.onWriteStarted?.(event); } catch {}
     const pending = writeFrame(call,event,options.onWriteCallback,options.onWriteSettled,options.deadline?.(event),()=>{try{options.onDeadline?.(event);}catch{}},options.clock ?? SystemWriteClock);
-    try { options.registerWriteCustody?.(pending.custody); } catch { /* Observer cannot alter transport. */ }
+    try { options.registerWriteCustody?.(pending.custody); } catch {}
     const written = await pending.result;
     if (!written) return;
   }
@@ -162,7 +139,6 @@ export interface ProviderWritableStream {
   readonly off: (event: "cancelled" | "drain" | "error" | "close", listener: (...args: any[]) => void) => unknown;
 }
 
-/** Outcome stops upstream promptly; custody ends only at callback/drain or close. */
 function writeFrame(
   call: ProviderWritableStream,
   event: ProviderStreamEvent,
@@ -172,8 +148,6 @@ function writeFrame(
   onDeadline: () => void,
   clock: ProviderWriteClock,
 ): { readonly result: Promise<boolean>; readonly custody: Promise<void> } {
-  // grpc-js can omit its callback on cancellation or HTTP/2 write failure.
-  // Its server cancellation path destroys the Writable and emits close.
   const holder = { event: event as ProviderStreamEvent | undefined, onCallback, onReleased };
   let deadlineObserver: (() => void) | undefined = onDeadline;
   let releaseCustody!: () => void;
@@ -189,7 +163,7 @@ function writeFrame(
       const observe = holder.onReleased;
       holder.event = undefined; holder.onCallback = undefined; holder.onReleased = undefined;
       call.off("close", close);
-      try { observe?.(owned, outcome); } catch { /* Observability is fail-open. */ }
+      try { observe?.(owned, outcome); } catch {}
       releaseCustody();
     };
     const cleanupOutcome = (): void => {
@@ -223,7 +197,7 @@ function writeFrame(
         if (!callbackDone) {
           callbackDone = true;
           if (holder.event !== undefined) {
-            try { holder.onCallback?.(holder.event); } catch { /* Observability is fail-open. */ }
+            try { holder.onCallback?.(holder.event); } catch {}
           }
         }
         if (failure != null) error(failure); else complete();
@@ -231,7 +205,6 @@ function writeFrame(
       });
       returned = true; complete();
     } catch (failure) {
-      // A synchronous throw did not hand a frame to the Writable.
       submitted = false; error(failure);
     }
   });
@@ -264,7 +237,6 @@ function toServiceError(error: unknown): ServiceError {
   return serviceError(status.INTERNAL, "gateway service failed");
 }
 
-/** cause stays in this process: the gRPC record reads it, the caller gets only code and message. */
 function serviceError(code: status, message: string, cause?: unknown): ServiceError {
   const error = new Error(message, cause === undefined ? undefined : { cause }) as ServiceError;
   error.code = code;
@@ -273,7 +245,6 @@ function serviceError(code: status, message: string, cause?: unknown): ServiceEr
   return error;
 }
 
-/** Same-process absolute deadlines remain armed while a complete frame is writable-owned. */
 export interface ProviderWriteClock {
   readonly now:()=>number;
   readonly setTimeout:(callback:()=>void,delayMs:number)=>ReturnType<typeof setTimeout>;

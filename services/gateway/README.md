@@ -324,6 +324,12 @@ it preserves the stated invariants and passes the named suites.
   `packages/protocol/src/binding-token.ts`.
 - **Lifecycle.** `ProviderRequest` is a complete snapshot for one turn; there is
   no cross-turn protocol state.
+- **Server.** `createGatewayGrpcServer` binds without transport security; the
+  service's TokenReview of the workload token and its binding-token check
+  authenticate a caller and secure no transport. A service failure that carries
+  a gRPC status keeps its code and message; an unknown failure or a listener
+  error answers a generic one, and its cause stays in the process, where the
+  gRPC record reads it.
 - **Validation.** `validateProviderRequest` runs after the caller's authorization
   and readiness and before binding-token verification, admission, attachment and
   credential resolution and lowering; it checks one request alone and
@@ -494,6 +500,10 @@ it preserves the stated invariants and passes the named suites.
   settles or the actual Writable closes; successful delivery also requires any
   needed drain. Handler and server shutdown join these custody promises. A close
   witness releases application ownership; it does not claim peer consumption.
+  grpc-js can omit a write callback on cancellation or an HTTP/2 write failure;
+  its cancellation path destroys the Writable and emits `close`, which is then
+  the witness, so the handler publishes its terminal status before it joins a
+  callback that may not come.
 - **Provider conversion and retention.** `providers/model-stream.ts` calls the pinned
   official `LanguageModelV3.doStream` adapters directly. It converts resolved
   prompts, declarations, schemas and provider options, safely parses Tool inputs,
