@@ -4,23 +4,19 @@ use std::panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SourceLocation {
-    pub file: String,
-    pub line: u32,
-}
+use tetral_observability::CodeLocation;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Defect {
-    pub location: Option<SourceLocation>,
+    pub location: Option<CodeLocation>,
 }
 
 thread_local! {
-    static PANIC_LOCATION: RefCell<Option<SourceLocation>> = const { RefCell::new(None) };
+    static PANIC_LOCATION: RefCell<Option<CodeLocation>> = const { RefCell::new(None) };
 }
 
 pub fn capture_panic_location(info: &PanicHookInfo<'_>) {
-    let location = info.location().map(|location| SourceLocation {
+    let location = info.location().map(|location| CodeLocation {
         file: location.file().to_owned(),
         line: location.line(),
     });

@@ -3,11 +3,12 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use tetral_observability::{
-    Cause, CommandFailure, Declarations, DiagnosticConfig, Metrics, ProcessPhase, ServiceColdStart,
-    Telemetry, TelemetryOptions, UndeclaredPolicy, write_command_failure,
+    Cause, CommandDefect, CommandFailure, Declarations, DiagnosticConfig, Metrics, ProcessPhase,
+    ServiceColdStart, Telemetry, TelemetryOptions, UndeclaredPolicy, write_command_defect,
+    write_command_failure,
 };
 
-use crate::defect::install_panic_hook;
+use crate::defect::{Defect, install_panic_hook};
 use crate::scope::{Scope, TaskFailure};
 
 const EXIT_FLUSH_BUDGET: Duration = Duration::from_secs(1);
@@ -27,7 +28,7 @@ pub struct ProcessStart {
 enum ProcessEnd {
     Completed,
     Failed(CommandFailure),
-    Defect,
+    Defect(Defect),
 }
 
 pub fn run_process<F, Fut>(identity: ProcessIdentity, main: F) -> ExitCode
@@ -66,7 +67,13 @@ where
             write_command_failure(&failure);
             ExitCode::FAILURE
         }
-        ProcessEnd::Defect => ExitCode::FAILURE,
+        ProcessEnd::Defect(defect) => {
+            write_command_defect(&CommandDefect {
+                phase: ProcessPhase::App,
+                location: defect.location,
+            });
+            ExitCode::FAILURE
+        }
     };
     telemetry.shutdown(EXIT_FLUSH_BUDGET);
     code
@@ -97,7 +104,8 @@ where
         match joined {
             Ok(Ok(())) => ProcessEnd::Completed,
             Ok(Err(failure)) => ProcessEnd::Failed(failure),
-            Err(TaskFailure::Defect(_) | TaskFailure::Aborted) => ProcessEnd::Defect,
+            Err(TaskFailure::Defect(defect)) => ProcessEnd::Defect(defect),
+            Err(TaskFailure::Aborted) => ProcessEnd::Defect(Defect { location: None }),
         }
     });
     runtime.shutdown_timeout(EXIT_FLUSH_BUDGET);
