@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use tetral_observability::{
-    Cause, CommandFailure, Declarations, DiagnosticConfig, ProcessPhase, ServiceColdStart,
+    Cause, CommandFailure, Declarations, DiagnosticConfig, Metrics, ProcessPhase, ServiceColdStart,
     Telemetry, TelemetryOptions, UndeclaredPolicy, write_command_failure,
 };
 
@@ -19,6 +19,11 @@ pub struct ProcessIdentity {
     pub version: Option<String>,
 }
 
+pub struct ProcessStart {
+    pub cold_start: ServiceColdStart,
+    pub metrics: Metrics,
+}
+
 enum ProcessEnd {
     Completed,
     Failed(CommandFailure),
@@ -27,7 +32,7 @@ enum ProcessEnd {
 
 pub fn run_process<F, Fut>(identity: ProcessIdentity, main: F) -> ExitCode
 where
-    F: FnOnce(Scope, ServiceColdStart) -> Fut,
+    F: FnOnce(Scope, ProcessStart) -> Fut,
     Fut: Future<Output = Result<(), CommandFailure>> + Send + 'static,
 {
     let started = std::time::Instant::now();
@@ -51,8 +56,11 @@ where
     if telemetry.install_global().is_err() {
         return ExitCode::FAILURE;
     }
-    let cold_start = ServiceColdStart::begin(&telemetry, started);
-    let code = match run_main(main, cold_start) {
+    let start = ProcessStart {
+        cold_start: ServiceColdStart::begin(&telemetry, started),
+        metrics: telemetry.metrics(),
+    };
+    let code = match run_main(main, start) {
         ProcessEnd::Completed => ExitCode::SUCCESS,
         ProcessEnd::Failed(failure) => {
             write_command_failure(&failure);
@@ -64,9 +72,9 @@ where
     code
 }
 
-fn run_main<F, Fut>(main: F, cold_start: ServiceColdStart) -> ProcessEnd
+fn run_main<F, Fut>(main: F, start: ProcessStart) -> ProcessEnd
 where
-    F: FnOnce(Scope, ServiceColdStart) -> Fut,
+    F: FnOnce(Scope, ProcessStart) -> Fut,
     Fut: Future<Output = Result<(), CommandFailure>> + Send + 'static,
 {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -83,7 +91,7 @@ where
     };
     let end = runtime.block_on(async move {
         let root = Scope::root();
-        let main_task = root.spawn(main(root.child(), cold_start));
+        let main_task = root.spawn(main(root.child(), start));
         let joined = main_task.join().await;
         root.close().await;
         match joined {
