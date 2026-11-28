@@ -134,6 +134,9 @@ fn content_view(response: &bridge::ReadInputContentResponse) -> Value {
 
 fn agent_message(id: &str, text_bytes: usize) -> bridge::WriteEventRequest {
     let text = "t".repeat(text_bytes.saturating_sub(2));
+    let identity = id.bytes().fold(0_u128, |identity, byte| {
+        identity.wrapping_mul(31).wrapping_add(u128::from(byte))
+    });
     bridge::WriteEventRequest {
         scope: Some(bridge::RuntimeScope {
             workspace_id: "workspace-probe".to_owned(),
@@ -142,10 +145,18 @@ fn agent_message(id: &str, text_bytes: usize) -> bridge::WriteEventRequest {
             binding: None,
         }),
         runtime_write_id: format!("write-{id}"),
+        preallocated_event_id: Some(format!("evt_{identity:032x}")),
         model_request_id: format!("model-request-{id}"),
         event_type: "agent.message".to_owned(),
-        payload_json: json!({"content": [{"type": "text", "text": text}]}).to_string(),
-        request_kind: "turn".to_owned(),
+        payload_json: json!({"type": "agent.message", "content": [{"type": "text", "text": text}]})
+            .to_string(),
+        assistant_context_delta: Some(bridge::RuntimeContextDelta {
+            parts: vec![bridge::RuntimeContextPart {
+                content: Some(bridge::runtime_context_part::Content::Text(
+                    bridge::RuntimeContextText { text },
+                )),
+            }],
+        }),
         ..bridge::WriteEventRequest::default()
     }
 }

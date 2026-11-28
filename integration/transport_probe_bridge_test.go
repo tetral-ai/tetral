@@ -2,9 +2,11 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,9 +14,11 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/stats"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
@@ -39,11 +43,12 @@ type bridgeHeldCall struct {
 
 type probedBridge struct {
 	bridgev1.UnimplementedAgentRuntimeBridgeServiceServer
-	hold          atomic.Bool
-	responseBytes atomic.Int64
-	contents      atomic.Pointer[[]*bridgev1.InputContent]
-	seen          chan bridgeCallSeen
-	held          chan bridgeHeldCall
+	hold            atomic.Bool
+	responseBytes   atomic.Int64
+	writeEventBytes atomic.Int64
+	contents        atomic.Pointer[[]*bridgev1.InputContent]
+	seen            chan bridgeCallSeen
+	held            chan bridgeHeldCall
 }
 
 func (b *probedBridge) observe(ctx context.Context, method string) {
@@ -140,13 +145,42 @@ func (b *probedBridge) ReadInputContent(ctx context.Context, _ *bridgev1.ReadInp
 	}).(*bridgev1.ReadInputContentResponse), nil
 }
 
-func (b *probedBridge) WriteEvent(ctx context.Context, _ *bridgev1.WriteEventRequest) (*bridgev1.WriteEventResponse, error) {
+var preallocatedEventIdentity = regexp.MustCompile(`^evt_[0-9a-f]{32}$`)
+
+func agentMessageShapeError(request *bridgev1.WriteEventRequest) error {
+	var payload struct {
+		Type    string `json:"type"`
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	parts := request.GetAssistantContextDelta().GetParts()
+	switch {
+	case !preallocatedEventIdentity.MatchString(request.GetPreallocatedEventId()):
+		return errors.New("the agent.message carries no valid preallocated event identity")
+	case request.GetModelRequestId() == "" || request.GetEventType() != "agent.message" || request.GetRequestKind() != "":
+		return errors.New("the agent.message names no model request, another event type or a request kind")
+	case json.Unmarshal([]byte(request.GetPayloadJson()), &payload) != nil || payload.Type != "agent.message" || len(payload.Content) != 1 || payload.Content[0].Type != "text":
+		return errors.New("the agent.message payload is not one text part of an agent.message")
+	case len(parts) != 1 || parts[0].GetText() == nil || parts[0].GetText().GetText() != payload.Content[0].Text:
+		return errors.New("the assistant context delta is not the payload's text")
+	}
+	return nil
+}
+
+func (b *probedBridge) WriteEvent(ctx context.Context, request *bridgev1.WriteEventRequest) (*bridgev1.WriteEventResponse, error) {
 	b.observe(ctx, "WriteEvent")
+	if err := agentMessageShapeError(request); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	b.writeEventBytes.Store(int64(proto.Size(request)))
 	if err := b.wait(ctx, "WriteEvent"); err != nil {
 		return nil, err
 	}
+	sequence := int64(1)
 	return &bridgev1.WriteEventResponse{Outcome: &bridgev1.WriteEventResponse_Committed{
-		Committed: &bridgev1.WriteEventCommitted{EventId: "event-1"},
+		Committed: &bridgev1.WriteEventCommitted{EventId: request.GetPreallocatedEventId(), AssignedMessageSequence: &sequence},
 	}}, nil
 }
 
@@ -364,8 +398,9 @@ func TestTransportProbeBridgeCallsHoldTheirDeadlinesSizesAndConnectionAgainstBri
 	nextSeen(t, bridge)
 	elapsed, _ := largest["elapsed_ms"].(float64)
 	deadline, _ := largest["deadline_ms"].(float64)
-	if largest["outcome"] != "answer" || deadline <= 0 || elapsed >= deadline {
-		t.Fatalf("the largest agent.message ended %v; want an answer within its row's deadline", largest)
+	sent, _ := largest["request_bytes"].(float64)
+	if received := bridge.writeEventBytes.Load(); largest["outcome"] != "answer" || deadline <= 0 || elapsed >= deadline || int64(sent) != received {
+		t.Fatalf("the largest agent.message ended %v and Bridge received %d bytes; want an answer within the deadline its %v bytes give, as received", largest, received, sent)
 	}
 
 	before := connections.counts()
