@@ -163,3 +163,80 @@ func TestTheDeletedSessionsCleanupJobRunAgainCleansNothingAndRevivesNoWork(t *te
 		})
 	}
 }
+
+func (s *rowsSession) cleanupCustody(jobID string) string {
+	s.t.Helper()
+	return s.everything() + "|" + s.queryString(`SELECT COALESCE((SELECT binding_id FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1),'no binding') || ',' ||
+		COALESCE(st.cleanup_after::text,'no due time') || ',' || COALESCE(st.cleanup_claimed_at::text,'unclaimed') || ',' || COALESCE(st.cleanup_job_id,'no cleanup job') || ',' ||
+		(SELECT status || ',' || COALESCE(lease_token,'') || ',' || attempt_count::text FROM queue_jobs WHERE id=$2)
+		FROM session_runtime_status st WHERE st.workspace_id='default' AND st.session_id=$1`, jobID)
+}
+
+func (s *rowsSession) slowWritesOf(table string) {
+	s.t.Helper()
+	s.exec(`CREATE OR REPLACE FUNCTION test_slow_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.6); RETURN NULL; END $$`)
+	s.exec(`CREATE TRIGGER test_slow_write AFTER UPDATE OR DELETE ON ` + table + ` FOR EACH STATEMENT EXECUTE FUNCTION test_slow_write()`)
+}
+
+func TestEveryWriteOfAClosingCleanupCommitsOnlyWithItsJobsAcknowledgment(t *testing.T) {
+	for _, c := range []struct {
+		answer, slowTable string
+		close             func(s *rowsSession, job jobrunner.RuntimeJob) (jobrunner.RuntimeDeliveryResult, error)
+	}{
+		{"completed", "session_runtime_bindings", func(s *rowsSession, job jobrunner.RuntimeJob) (jobrunner.RuntimeDeliveryResult, error) {
+			return s.runner.FinalizeRuntimeCleanup(s.ctx, job)
+		}},
+		{"SESSION_BUSY", "session_runtime_status", func(s *rowsSession, job jobrunner.RuntimeJob) (jobrunner.RuntimeDeliveryResult, error) {
+			return s.runner.RescheduleBusyRuntimeCleanup(s.ctx, job)
+		}},
+	} {
+		claimed := func(t *testing.T) (*rowsSession, *queue.Job) {
+			s := newRowsSession(t)
+			runID, _ := s.openRun(s.mainID, "hello")
+			if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
+				t.Fatalf("the idle of the run = %v", response)
+			}
+			_, jobID := s.claimForCleanup()
+			leased := s.leaseJob("the cleanup job", func(job *queue.Job) bool { return job.ID == jobID })
+			if plan, err := s.runner.PrepareRuntimeCommand(s.ctx, s.runtimeJob(leased)); err != nil || plan.CleanupSession == nil {
+				t.Fatalf("the cleanup claim = %+v, %v", plan, err)
+			}
+			return s, leased
+		}
+		t.Run(c.answer+": the lease lives through the closing check", func(t *testing.T) {
+			s, leased := claimed(t)
+			result, err := c.close(s, s.runtimeJob(leased))
+			if err != nil || result.Status != jobrunner.RuntimeDeliveryAccepted || !result.QueueLeaseSettled ||
+				s.count(`SELECT count(*) FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1 AND id=$2 AND status='acknowledged'`, leased.ID) != 1 {
+				t.Fatalf("the closing transaction = %+v, %v; want accepted with the job acknowledged", result, err)
+			}
+			if bound := s.bindings(); (c.answer == "completed") != (bound == 0) {
+				t.Fatalf("after %s the Session has %d bindings", c.answer, bound)
+			}
+		})
+		t.Run(c.answer+": the lease expires between the first check and the closing one", func(t *testing.T) {
+			s, leased := claimed(t)
+			s.exec(`UPDATE queue_jobs SET leased_until=clock_timestamp()+interval '300 milliseconds' WHERE id=$1`, leased.ID)
+			s.slowWritesOf(c.slowTable)
+			before := s.cleanupCustody(leased.ID)
+			result, err := c.close(s, s.runtimeJob(leased))
+			if err != nil || result.Status != jobrunner.RuntimeDeliveryAuthorityLost || result.QueueLeaseSettled {
+				t.Fatalf("the closing transaction after the lease expired = %+v, %v; want authority lost", result, err)
+			}
+			if after := s.cleanupCustody(leased.ID); after != before {
+				t.Fatalf("the closing transaction that lost its lease changed the rows:\n%s\nto\n%s", before, after)
+			}
+			s.exec(`DROP TRIGGER test_slow_write ON ` + c.slowTable)
+			if reclaimed, err := s.queue.ReclaimExpiredLeases(s.ctx, queue.ReclaimExpiredLeasesRequest{WorkspaceID: workspace.DefaultID, Kind: queue.KindCleanupSession}); err != nil || reclaimed != 1 {
+				t.Fatalf("the Queue's sweep = %+v, %v", reclaimed, err)
+			}
+			next := s.leaseJob("the cleanup job again", func(job *queue.Job) bool { return job.ID == leased.ID })
+			if plan, err := s.runner.PrepareRuntimeCommand(s.ctx, s.runtimeJob(next)); err != nil || plan.CleanupSession == nil {
+				t.Fatalf("the next owner's claim = %+v, %v", plan, err)
+			}
+			if result, err := c.close(s, s.runtimeJob(next)); err != nil || result.Status != jobrunner.RuntimeDeliveryAccepted {
+				t.Fatalf("the next owner's closing transaction = %+v, %v; want accepted", result, err)
+			}
+		})
+	}
+}

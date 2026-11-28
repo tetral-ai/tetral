@@ -108,7 +108,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) RescheduleBusyRuntimeCleanup(ctx contex
 	if s.Clock != nil {
 		now = s.Clock().UTC()
 	}
-	settled := false
 	err = s.Client.WithWorkspaceTx(ctx, job.WorkspaceID, "jobrunner.reschedule_busy_cleanup", func(tx *dbconnect.Tx) error {
 		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, job.WorkspaceID, job.SessionID); err != nil {
 			return err
@@ -120,16 +119,13 @@ func (s *PostgreSQLRuntimeDeliveryStore) RescheduleBusyRuntimeCleanup(ctx contex
 		if err := rescheduleBusyCleanupSessionTx(ctx, tx, job, s.SessionIdleCleanup, now); err != nil {
 			return err
 		}
-		settled, err = queue.AckTx(ctx, tx, queue.AckRequest{
-			WorkspaceID: lease.WorkspaceID, JobID: lease.JobID, LeaseToken: lease.LeaseToken, Now: now,
-		})
-		return err
+		return ackClosingCleanupTx(ctx, tx, lease, now)
 	})
+	if errors.Is(err, errCleanupAuthorityLost) {
+		return RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}, nil
+	}
 	if err != nil {
 		return runtimeDeliveryResultFromPrepareError(err), nil
-	}
-	if !settled {
-		return RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}, nil
 	}
 	return RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted, QueueLeaseSettled: true}, nil
 }
@@ -211,6 +207,21 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeCleanupExhaustion(ctx co
 		return nil
 	})
 	return outcome, err
+}
+
+var errCleanupAuthorityLost = errors.New("runtime cleanup job lease was lost before its acknowledgment")
+
+func ackClosingCleanupTx(ctx context.Context, tx *dbconnect.Tx, lease queue.ExactLeaseRequest, now time.Time) error {
+	settled, err := queue.AckTx(ctx, tx, queue.AckRequest{
+		WorkspaceID: lease.WorkspaceID, JobID: lease.JobID, LeaseToken: lease.LeaseToken, Now: now,
+	})
+	if err != nil {
+		return err
+	}
+	if !settled {
+		return errCleanupAuthorityLost
+	}
+	return nil
 }
 
 type cleanupClaimOptions struct {
@@ -525,15 +536,10 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeCleanup(ctx context.Cont
 			return err
 		}
 		if stale {
-			settled, err := queue.AckTx(ctx, tx, queue.AckRequest{
-				WorkspaceID: lease.WorkspaceID, JobID: lease.JobID, LeaseToken: lease.LeaseToken, Now: now,
-			})
-			if err != nil {
+			if err := ackClosingCleanupTx(ctx, tx, lease, now); err != nil {
 				return err
 			}
-			if settled {
-				outcome = RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate, QueueLeaseSettled: true}
-			}
+			outcome = RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate, QueueLeaseSettled: true}
 			return nil
 		}
 		if loaded.CleanupJobID != "" {
@@ -551,17 +557,15 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeCleanup(ctx context.Cont
 		if err := finalizeCleanupSessionTx(ctx, tx, loaded, now); err != nil {
 			return err
 		}
-		settled, err := queue.AckTx(ctx, tx, queue.AckRequest{
-			WorkspaceID: lease.WorkspaceID, JobID: lease.JobID, LeaseToken: lease.LeaseToken, Now: now,
-		})
-		if err != nil {
+		if err := ackClosingCleanupTx(ctx, tx, lease, now); err != nil {
 			return err
 		}
-		if settled {
-			outcome = RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted, QueueLeaseSettled: true}
-		}
+		outcome = RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted, QueueLeaseSettled: true}
 		return nil
 	})
+	if errors.Is(err, errCleanupAuthorityLost) {
+		return RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}, nil
+	}
 	if err != nil {
 		return runtimeDeliveryResultFromPrepareError(err), nil
 	}
