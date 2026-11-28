@@ -822,3 +822,189 @@ fn a_config_whose_unread_entries_hold_a_number_beyond_f64_installs_cold_and_hot(
         pod.root.close().await;
     });
 }
+
+macro_rules! thread_scoped {
+    ($request:ident { $($field:ident: $value:expr),* $(,)? }) => {{
+        #[allow(
+            clippy::needless_update,
+            reason = "some requests hold no field beyond the scope and the fields given"
+        )]
+        let request = pod::$request {
+            workspace_id: WORKSPACE.to_owned(),
+            session_id: "sesn_unserved".to_owned(),
+            session_thread_id: "sthr_unserved".to_owned(),
+            binding_id: "bind_sesn_unserved".to_owned(),
+            binding_generation: 1,
+            target_pod_uid: POD_UID.to_owned(),
+            runtime_process_id: PROCESS.to_owned(),
+            $($field: $value,)*
+            ..pod::$request::default()
+        };
+        request
+    }};
+}
+
+fn status_of<T>(answer: Answer<T>) -> Option<(tonic::Code, String)> {
+    answer.err()
+}
+
+fn lease() -> (String, String, String, String) {
+    (
+        "job_1".to_owned(),
+        "lease_1".to_owned(),
+        "partition".to_owned(),
+        "dedupe".to_owned(),
+    )
+}
+
+fn recovery_lease() -> Option<pod::RecoveryLeaseRef> {
+    let (job_id, lease_token, partition_key, dedupe_key) = lease();
+    Some(pod::RecoveryLeaseRef {
+        job_id,
+        lease_token,
+        partition_key,
+        dedupe_key,
+    })
+}
+
+fn interrupt_lease() -> Option<pod::InterruptLeaseRef> {
+    let (job_id, lease_token, partition_key, dedupe_key) = lease();
+    Some(pod::InterruptLeaseRef {
+        job_id,
+        lease_token,
+        partition_key,
+        dedupe_key,
+    })
+}
+
+#[test]
+fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answers_unimplemented()
+{
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let pod = start(&recorded);
+        let messages = || pod::accept_input_request::Content::MessagesJson("[]".to_owned());
+        let recover = |source: &str, handoff: &str, lease| {
+            pod.served(
+                thread_scoped!(RecoverThreadRequest {
+                    source_event_id: source.to_owned(),
+                    handoff_id: handoff.to_owned(),
+                    recovery_lease_ref: lease,
+                }),
+                |commands, request| async move { commands.recover_thread(request).await },
+            )
+        };
+        let input = |thread: &str, content| {
+            let mut request = thread_scoped!(AcceptInputRequest {
+                runtime_input_id: "rin_1".to_owned(),
+                content: content,
+            });
+            request.session_thread_id = thread.to_owned();
+            pod.served(request, |commands, request| async move {
+                commands.accept_input(request).await
+            })
+        };
+        let mail = |delivery: &str| {
+            pod.served(
+                thread_scoped!(AcceptAgentMailRequest {
+                    runtime_input_id: "rin_1".to_owned(),
+                    delivery_id: delivery.to_owned(),
+                    content: "{}".to_owned(),
+                }),
+                |commands, request| async move { commands.accept_agent_mail(request).await },
+            )
+        };
+        let notification = |text: &str| {
+            pod.served(
+                thread_scoped!(AcceptTaskNotificationRequest {
+                    runtime_input_id: "rin_1".to_owned(),
+                    notification_json: text.to_owned(),
+                }),
+                |commands, request| async move { commands.accept_task_notification(request).await },
+            )
+        };
+        let non_starting = |kind: &str| {
+            pod.served(
+                thread_scoped!(AcceptNonStartingInputRequest {
+                    runtime_input_id: "rin_1".to_owned(),
+                    input_kind: kind.to_owned(),
+                    payload_json: "{}".to_owned(),
+                }),
+                |commands, request| async move { commands.accept_non_starting_input(request).await },
+            )
+        };
+        let interrupt = |origin: pod::InterruptOrigin| {
+            pod.served(
+                thread_scoped!(InterruptRequest {
+                    runtime_input_id: "rin_1".to_owned(),
+                    origin: origin as i32,
+                    interrupt_lease_ref: interrupt_lease(),
+                }),
+                |commands, request| async move { commands.interrupt(request).await },
+            )
+        };
+        let confirmation = |tool_use: &str| {
+            pod.served(
+                thread_scoped!(ResolveToolConfirmationRequest {
+                    runtime_input_id: "rin_1".to_owned(),
+                    tool_use_event_id: tool_use.to_owned(),
+                    decision: pod::ToolConfirmationDecision::Deny as i32,
+                    deny_message: Some(String::new()),
+                }),
+                |commands, request| async move { commands.resolve_tool_confirmation(request).await },
+            )
+        };
+        let answers = vec![
+            status_of(recover("evt_1", "", recovery_lease()).answer().await),
+            status_of(recover("evt_1", "", None).answer().await),
+            status_of(
+                recover("evt_1", "handoff_1", recovery_lease())
+                    .answer()
+                    .await,
+            ),
+            status_of(input("sthr_unserved", Some(messages())).answer().await),
+            status_of(input("sthr_unserved", None).answer().await),
+            status_of(input("", Some(messages())).answer().await),
+            status_of(mail("delivery_1").answer().await),
+            status_of(mail("").answer().await),
+            status_of(notification("{}").answer().await),
+            status_of(notification("").answer().await),
+            status_of(non_starting("machine_message").answer().await),
+            status_of(non_starting("drive_sync").answer().await),
+            status_of(non_starting("message").answer().await),
+            status_of(interrupt(pod::InterruptOrigin::User).answer().await),
+            status_of(interrupt(pod::InterruptOrigin::Unspecified).answer().await),
+            status_of(confirmation("evt_tool").answer().await),
+            status_of(confirmation("").answer().await),
+        ];
+        let unimplemented = Some((tonic::Code::Unimplemented, "unimplemented".to_owned()));
+        let invalid = Some((
+            tonic::Code::InvalidArgument,
+            "invalid internal request".to_owned(),
+        ));
+        assert_eq!(
+            answers,
+            vec![
+                unimplemented.clone(),
+                invalid.clone(),
+                invalid.clone(),
+                unimplemented.clone(),
+                invalid.clone(),
+                invalid.clone(),
+                unimplemented.clone(),
+                invalid.clone(),
+                unimplemented.clone(),
+                invalid.clone(),
+                unimplemented.clone(),
+                unimplemented.clone(),
+                invalid.clone(),
+                unimplemented.clone(),
+                invalid.clone(),
+                unimplemented,
+                invalid,
+            ],
+        );
+        pod.root.close().await;
+    });
+}

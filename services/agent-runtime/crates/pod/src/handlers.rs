@@ -19,6 +19,10 @@ const ID_LIMIT_BYTES: usize = 128;
 const POD_UID_LIMIT_BYTES: usize = 253;
 const BINDING_GENERATION_LIMIT: i64 = 0xffff_ffff;
 const CONTENT_LIMIT_BYTES: usize = 2 * 1024 * 1024;
+const INPUT_ORDER_LIMIT: i64 = (1 << 53) - 1;
+const PARTITION_KEY_LIMIT_BYTES: usize = 512;
+const DEDUPE_KEY_LIMIT_BYTES: usize = 1280;
+const NON_STARTING_INPUT_KINDS: [&str; 2] = ["machine_message", "drive_sync"];
 const INVALID_REQUEST: &str = "invalid internal request";
 const STALE_PROCESS: &str = "runtime process is stale";
 const UNIMPLEMENTED: &str = "unimplemented";
@@ -140,10 +144,12 @@ impl PodCommands {
     async fn unserved<R: ControlRequest, T>(
         &self,
         request: Request<R>,
+        valid: fn(&R) -> bool,
         rejected: impl FnOnce(i32) -> T,
     ) -> Result<Response<T>, Status> {
         let signal = request_signal(&request)?;
-        let (key, fence) = match self.check(request.get_ref(), true)? {
+        let message = request.get_ref();
+        let (key, fence) = match self.check(message, valid(message))? {
             Checked::SelectedPodMismatch => {
                 return Ok(Response::new(rejected(SELECTED_POD_MISMATCH)));
             }
@@ -174,6 +180,96 @@ fn valid_scope(scope: &ControlScope<'_>) -> bool {
 
 fn valid_id(value: &str) -> bool {
     valid_bytes(value, ID_LIMIT_BYTES)
+}
+
+fn valid_content(value: &str) -> bool {
+    valid_bytes(value, CONTENT_LIMIT_BYTES)
+}
+
+fn valid_input_order(value: i64) -> bool {
+    (0..=INPUT_ORDER_LIMIT).contains(&value)
+}
+
+fn valid_lease(job_id: &str, lease_token: &str, partition_key: &str, dedupe_key: &str) -> bool {
+    valid_id(job_id)
+        && valid_id(lease_token)
+        && valid_bytes(partition_key, PARTITION_KEY_LIMIT_BYTES)
+        && valid_bytes(dedupe_key, DEDUPE_KEY_LIMIT_BYTES)
+}
+
+fn valid_recover_thread(request: &pod::RecoverThreadRequest) -> bool {
+    valid_id(&request.source_event_id) != valid_id(&request.handoff_id)
+        && request.recovery_lease_ref.as_ref().is_some_and(|lease| {
+            valid_lease(
+                &lease.job_id,
+                &lease.lease_token,
+                &lease.partition_key,
+                &lease.dedupe_key,
+            )
+        })
+}
+
+fn valid_accept_input(request: &pod::AcceptInputRequest) -> bool {
+    use pod::AcceptInputRejectionReason as Reason;
+    use pod::accept_input_request::Content;
+    valid_id(&request.runtime_input_id)
+        && valid_input_order(request.input_order)
+        && match &request.content {
+            Some(Content::MessagesJson(messages)) => valid_content(messages),
+            Some(Content::Rejection(rejection)) => matches!(
+                Reason::try_from(rejection.reason),
+                Ok(Reason::PayloadTooLarge | Reason::RuntimeRejected)
+            ),
+            None => false,
+        }
+}
+
+fn valid_accept_agent_mail(request: &pod::AcceptAgentMailRequest) -> bool {
+    valid_id(&request.runtime_input_id)
+        && valid_id(&request.delivery_id)
+        && valid_content(&request.content)
+}
+
+fn valid_accept_task_notification(request: &pod::AcceptTaskNotificationRequest) -> bool {
+    valid_id(&request.runtime_input_id)
+        && valid_input_order(request.input_order)
+        && valid_content(&request.notification_json)
+}
+
+fn valid_accept_non_starting_input(request: &pod::AcceptNonStartingInputRequest) -> bool {
+    valid_id(&request.runtime_input_id)
+        && valid_input_order(request.input_order)
+        && NON_STARTING_INPUT_KINDS.contains(&request.input_kind.as_str())
+        && valid_content(&request.payload_json)
+}
+
+fn valid_interrupt(request: &pod::InterruptRequest) -> bool {
+    valid_id(&request.runtime_input_id)
+        && request.interrupt_lease_ref.as_ref().is_some_and(|lease| {
+            valid_lease(
+                &lease.job_id,
+                &lease.lease_token,
+                &lease.partition_key,
+                &lease.dedupe_key,
+            )
+        })
+        && matches!(
+            pod::InterruptOrigin::try_from(request.origin),
+            Ok(pod::InterruptOrigin::User | pod::InterruptOrigin::Agent)
+        )
+}
+
+fn valid_resolve_tool_confirmation(request: &pod::ResolveToolConfirmationRequest) -> bool {
+    valid_id(&request.runtime_input_id)
+        && valid_id(&request.tool_use_event_id)
+        && matches!(
+            pod::ToolConfirmationDecision::try_from(request.decision),
+            Ok(pod::ToolConfirmationDecision::Allow | pod::ToolConfirmationDecision::Deny)
+        )
+        && request
+            .deny_message
+            .as_ref()
+            .is_none_or(|message| message.len() <= CONTENT_LIMIT_BYTES)
 }
 
 fn valid_bytes(value: &str, limit: usize) -> bool {
@@ -298,6 +394,7 @@ impl AgentRuntimePodService for PodCommands {
     ) -> Result<Response<pod::RecoverThreadResponse>, Status> {
         self.unserved(
             request,
+            valid_recover_thread,
             rejected_with!(
                 RecoverThreadResponse,
                 recover_thread_response,
@@ -313,6 +410,7 @@ impl AgentRuntimePodService for PodCommands {
     ) -> Result<Response<pod::AcceptInputResponse>, Status> {
         self.unserved(
             request,
+            valid_accept_input,
             rejected_with!(
                 AcceptInputResponse,
                 accept_input_response,
@@ -328,6 +426,7 @@ impl AgentRuntimePodService for PodCommands {
     ) -> Result<Response<pod::AcceptAgentMailResponse>, Status> {
         self.unserved(
             request,
+            valid_accept_agent_mail,
             rejected_with!(
                 AcceptAgentMailResponse,
                 accept_agent_mail_response,
@@ -343,6 +442,7 @@ impl AgentRuntimePodService for PodCommands {
     ) -> Result<Response<pod::AcceptTaskNotificationResponse>, Status> {
         self.unserved(
             request,
+            valid_accept_task_notification,
             rejected_with!(
                 AcceptTaskNotificationResponse,
                 accept_task_notification_response,
@@ -358,6 +458,7 @@ impl AgentRuntimePodService for PodCommands {
     ) -> Result<Response<pod::AcceptNonStartingInputResponse>, Status> {
         self.unserved(
             request,
+            valid_accept_non_starting_input,
             rejected_with!(
                 AcceptNonStartingInputResponse,
                 accept_non_starting_input_response,
@@ -373,6 +474,7 @@ impl AgentRuntimePodService for PodCommands {
     ) -> Result<Response<pod::InterruptResponse>, Status> {
         self.unserved(
             request,
+            valid_interrupt,
             rejected_with!(InterruptResponse, interrupt_response, InterruptRejected),
         )
         .await
@@ -384,6 +486,7 @@ impl AgentRuntimePodService for PodCommands {
     ) -> Result<Response<pod::ResolveToolConfirmationResponse>, Status> {
         self.unserved(
             request,
+            valid_resolve_tool_confirmation,
             rejected_with!(
                 ResolveToolConfirmationResponse,
                 resolve_tool_confirmation_response,
