@@ -38,9 +38,16 @@ each partition's last admission sequence, which orders the jobs admitted to it.
 - A lease is live only while its `leased_until` is ahead of the database
   clock read after the row lock is held: the exact-lease checks
   (`AssertExactLeaseTx`, `AssertExactLeaseAtAttemptTx`), `DeadLetterTx`,
-  `DeadLetter` and `Retry` lock the leased row first and compare the clock
-  in a later statement, so a lease that ends while its check waits for the
-  lock is not live.
+  `DeadLetter`, `Retry`, `AckTx` and `Ack`, `Heartbeat`, `Defer`,
+  `ReplaceLeasedJobPayloadTx` and `LockCausalJobTx` lock the leased row first
+  and compare the clock in a later statement, so a lease that ends while its
+  call waits for the lock is not live: the call changes nothing and answers
+  as for any stale lease (`false`, `Updated = false`, or `LeaseCurrent =
+  false`). `ReleaseUnstartedJob` already read the clock after its row lock.
+  `CancelExactLeasedJobTx`, `CancelLeasedJobTx` and
+  `ReturnLeasedJobUnattemptedTx` run after their caller's `AssertExactLeaseTx`
+  in the same transaction, which holds the lock, and
+  `CancelInterruptFencedMessagesTx` starts with it.
 - `ready_at` is the time `available_at` names on the database clock, and only
   the queue timing metrics read it, so a wait observed across two processes
   comes from one clock (`Job.ReadyAt`, `ObserveQueueWaitIn`).

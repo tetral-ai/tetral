@@ -753,7 +753,11 @@ func (s *PostgreSQLQueueStore) Heartbeat(ctx context.Context, request HeartbeatR
 	}
 	var heartbeat HeartbeatResult
 	if err := s.client.WithWorkspaceTx(ctx, string(request.WorkspaceID), "queue.heartbeat", func(tx *dbconnect.Tx) error {
-		err := tx.QueryRow(ctx,
+		live, _, err := lockLeaseTx(ctx, tx, leaseFence{WorkspaceID: request.WorkspaceID, JobID: request.JobID, LeaseToken: request.LeaseToken})
+		if err != nil || !live {
+			return err
+		}
+		err = tx.QueryRow(ctx,
 			`UPDATE queue_jobs
 			    SET leased_until = clock_timestamp() + ($4::bigint * interval '1 millisecond'),
 			        updated_at = clock_timestamp()
@@ -962,6 +966,10 @@ func ReturnLeasedJobUnattemptedTx(ctx context.Context, tx queueMutationTransacti
 }
 
 func ReplaceLeasedJobPayloadTx(ctx context.Context, tx queueMutationTransaction, workspaceID workspace.ID, jobID, leaseToken string, payloadJSON []byte, now time.Time) (bool, error) {
+	live, _, err := lockLeaseTx(ctx, tx, leaseFence{WorkspaceID: workspaceID, JobID: jobID, LeaseToken: leaseToken})
+	if err != nil || !live {
+		return false, err
+	}
 	result, err := tx.Exec(ctx, `UPDATE queue_jobs
 		SET payload_json=$4, payload_version=1, updated_at=$5
 		WHERE workspace_id=$1 AND id=$2 AND lease_token=$3
@@ -994,17 +1002,26 @@ type CausalJobLease struct {
 
 func LockCausalJobTx(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, jobID, sessionID string) (CausalJobLease, bool, error) {
 	var lease CausalJobLease
+	var leasedUntil sql.NullTime
 	err := tx.QueryRow(ctx,
-		`SELECT kind, status, COALESCE(lease_token, ''), COALESCE(leased_until > clock_timestamp(), false)
+		`SELECT kind, status, COALESCE(lease_token, ''), leased_until
 		   FROM queue_jobs
 		  WHERE workspace_id = $1 AND id = $2 AND causal_session_id = $3
 		  FOR UPDATE`,
 		string(workspaceID), jobID, sessionID,
-	).Scan(&lease.Kind, &lease.Status, &lease.LeaseToken, &lease.LeaseCurrent)
+	).Scan(&lease.Kind, &lease.Status, &lease.LeaseToken, &leasedUntil)
 	if dbconnect.IsNoRows(err) {
 		return CausalJobLease{}, false, nil
 	}
-	return lease, err == nil, err
+	if err != nil {
+		return CausalJobLease{}, false, err
+	}
+	if leasedUntil.Valid {
+		if err := tx.QueryRow(ctx, `SELECT $1::timestamptz > clock_timestamp()`, leasedUntil.Time).Scan(&lease.LeaseCurrent); err != nil {
+			return CausalJobLease{}, false, err
+		}
+	}
+	return lease, true, nil
 }
 
 func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, request InterruptFenceRequest) (bool, []string, error) {
@@ -1132,6 +1149,10 @@ func AckTx(ctx context.Context, tx queueMutationTransaction, request AckRequest)
 	}
 	if request.Now.IsZero() {
 		request.Now = storage.Now()
+	}
+	live, _, err := lockLeaseTx(ctx, tx, leaseFence{WorkspaceID: request.WorkspaceID, JobID: request.JobID, LeaseToken: request.LeaseToken})
+	if err != nil || !live {
+		return false, err
 	}
 	result, err := tx.Exec(ctx,
 		`UPDATE queue_jobs
@@ -1262,19 +1283,23 @@ func (s *PostgreSQLQueueStore) Defer(ctx context.Context, request DeferRequest) 
 		var payloadVersion int
 		var payloadJSON string
 		var attemptCount int
+		var deferCount int
+		live, _, err := lockLeaseTx(ctx, tx, leaseFence{WorkspaceID: request.WorkspaceID, JobID: request.JobID, LeaseToken: request.LeaseToken})
+		if err != nil || !live {
+			return err
+		}
 		if err := tx.QueryRow(ctx,
-			`SELECT kind, partition_key, dedupe_key, payload_version, payload_json, attempt_count
+			`SELECT kind, partition_key, dedupe_key, payload_version, payload_json, attempt_count, defer_count
 			   FROM queue_jobs
 			  WHERE workspace_id = $1
 			    AND id = $2
 			    AND lease_token = $3
 			    AND status = 'leased'
-			    AND leased_until > clock_timestamp()
 			  FOR UPDATE`,
 			string(request.WorkspaceID),
 			request.JobID,
 			request.LeaseToken,
-		).Scan(&kind, &partitionKey, &dedupeKey, &payloadVersion, &payloadJSON, &attemptCount); dbconnect.IsNoRows(err) {
+		).Scan(&kind, &partitionKey, &dedupeKey, &payloadVersion, &payloadJSON, &attemptCount, &deferCount); dbconnect.IsNoRows(err) {
 			return nil
 		} else if err != nil {
 			return err
@@ -1295,21 +1320,6 @@ func (s *PostgreSQLQueueStore) Defer(ctx context.Context, request DeferRequest) 
 			PayloadVersion: payloadVersion,
 			PayloadJSON:    json.RawMessage(payloadJSON),
 		}); err != nil {
-			return err
-		}
-		var deferCount int
-		if err := tx.QueryRow(ctx,
-			`SELECT defer_count
-			   FROM queue_jobs
-			  WHERE workspace_id = $1
-			    AND id = $2
-			    AND lease_token = $3
-			    AND status = 'leased'
-			    AND leased_until > clock_timestamp()`,
-			string(request.WorkspaceID),
-			request.JobID,
-			request.LeaseToken,
-		).Scan(&deferCount); err != nil {
 			return err
 		}
 		deferDelay := queueRetryDelay(s.retryPolicy, deferCount+1)

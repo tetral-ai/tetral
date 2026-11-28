@@ -762,12 +762,69 @@ func TestAssertExactLeaseTxUsesClockAfterWaitingForQueueLock(t *testing.T) {
 	}
 }
 
+type leasedJobRow struct {
+	status      string
+	leaseToken  string
+	payload     string
+	attempts    int
+	leasedUntil sql.NullTime
+	ahead       bool
+}
+
+func readLeasedJobRow(ctx context.Context, t *testing.T, admin *sql.DB, ws workspace.ID, jobID string) leasedJobRow {
+	t.Helper()
+	var row leasedJobRow
+	if err := admin.QueryRowContext(ctx, `SELECT status, COALESCE(lease_token, ''), payload_json, attempt_count, leased_until, COALESCE(leased_until > clock_timestamp(), false)
+		FROM queue_jobs WHERE workspace_id=$1 AND id=$2`, string(ws), jobID).Scan(&row.status, &row.leaseToken, &row.payload, &row.attempts, &row.leasedUntil, &row.ahead); err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+func (row leasedJobRow) unchangedFrom(before leasedJobRow) bool {
+	return row.status == before.status && row.leaseToken == before.leaseToken && row.payload == before.payload && row.attempts == before.attempts &&
+		row.leasedUntil.Valid == before.leasedUntil.Valid && row.leasedUntil.Time.Equal(before.leasedUntil.Time)
+}
+
+func leaseLockWaitSessionJob(t *testing.T, ws workspace.ID, kind, inputKind string) EnqueueRequest {
+	const sessionID = "sesn_lease_lock_wait"
+	request := EnqueueRequest{ID: "qjob_lease_lock_wait", WorkspaceID: ws, Kind: kind, PartitionKey: FormatSessionPartitionKey(ws, sessionID), Now: time.Now().UTC()}
+	switch kind {
+	case KindRuntimeConfigUpdate:
+		request.DedupeKey = FormatRuntimeConfigUpdateDedupeKey(ws, sessionID, "42")
+		request.PayloadJSON = []byte(`{"workspace_id":"` + string(ws) + `","session_id":"` + sessionID + `","config_generation":42}`)
+	default:
+		request.DedupeKey = FormatRuntimeInputDedupeKey(ws, sessionID, "input_lease_lock_wait")
+		request.PayloadJSON = runtimeInputPayload(t, ws, sessionID, "thrd_lease_lock_wait", "input_lease_lock_wait", inputKind, 1, 1)
+	}
+	return request
+}
+
+func withLeaseTx(ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job, then func(tx *dbconnect.Tx) (bool, error)) (bool, error) {
+	var done bool
+	err := store.client.WithWorkspaceTx(ctx, string(ws), "queue.test_lease_lock_wait", func(tx *dbconnect.Tx) error {
+		active, err := AssertExactLeaseTx(ctx, tx, exactLeaseOf(leased))
+		if err != nil || !active {
+			return err
+		}
+		done, err = then(tx)
+		return err
+	})
+	return done, err
+}
+
 func TestALeaseThatExpiresWhileItsCheckWaitsForTheRowLockIsNotLive(t *testing.T) {
+	replacement := func(t *testing.T, ws workspace.ID) []byte {
+		return runtimeInputPayload(t, ws, "sesn_lease_lock_wait", "thrd_lease_lock_wait", "input_lease_lock_wait", "interrupt_control", 1, 2)
+	}
 	checks := []struct {
-		name  string
-		check func(ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error)
+		name   string
+		job    func(t *testing.T, ws workspace.ID) EnqueueRequest
+		check  func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error)
+		status string
+		moves  func(before, after leasedJobRow) bool
 	}{
-		{"the exact lease", func(ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+		{name: "the exact lease", check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
 			var active bool
 			err := store.client.WithWorkspaceTx(ctx, string(ws), "queue.test_lease_lock_wait", func(tx *dbconnect.Tx) error {
 				var err error
@@ -776,7 +833,7 @@ func TestALeaseThatExpiresWhileItsCheckWaitsForTheRowLockIsNotLive(t *testing.T)
 			})
 			return active, err
 		}},
-		{"the exact lease at its attempt", func(ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+		{name: "the exact lease at its attempt", check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
 			var active bool
 			err := store.client.WithWorkspaceTx(ctx, string(ws), "queue.test_lease_lock_wait", func(tx *dbconnect.Tx) error {
 				var err error
@@ -785,11 +842,81 @@ func TestALeaseThatExpiresWhileItsCheckWaitsForTheRowLockIsNotLive(t *testing.T)
 			})
 			return active, err
 		}},
-		{"the dead letter", func(ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+		{name: "the dead letter", status: StatusDeadLettered, check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
 			return store.DeadLetter(ctx, DeadLetterRequest{WorkspaceID: ws, JobID: leased.ID, LeaseToken: leased.LeaseToken, ErrorKind: "test", ErrorMessage: "test"})
 		}},
-		{"the retry", func(ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+		{name: "the retry", status: StatusPending, check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
 			return store.Retry(ctx, RetryRequest{WorkspaceID: ws, JobID: leased.ID, LeaseToken: leased.LeaseToken, ErrorKind: "test", ErrorMessage: "test"})
+		}},
+		{name: "the acknowledgment", status: StatusAcknowledged, check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+			return store.Ack(ctx, AckRequest{WorkspaceID: ws, JobID: leased.ID, LeaseToken: leased.LeaseToken})
+		}},
+		{name: "the heartbeat", check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+			heartbeat, err := store.Heartbeat(ctx, HeartbeatRequest{WorkspaceID: ws, JobID: leased.ID, LeaseToken: leased.LeaseToken, LeaseDuration: time.Minute})
+			return heartbeat.Updated, err
+		}, moves: func(before, after leasedJobRow) bool {
+			return after.status == StatusLeased && after.leaseToken == before.leaseToken && after.leasedUntil.Time.After(before.leasedUntil.Time)
+		}},
+		{name: "the configuration deferral", status: StatusPending, job: func(t *testing.T, ws workspace.ID) EnqueueRequest {
+			return leaseLockWaitSessionJob(t, ws, KindRuntimeConfigUpdate, "")
+		}, check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+			return store.Defer(ctx, DeferRequest{WorkspaceID: ws, JobID: leased.ID, LeaseToken: leased.LeaseToken})
+		}},
+		{name: "the release of an unstarted job", status: StatusPending, check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+			return store.ReleaseUnstartedJob(ctx, ReleaseUnstartedJobRequest{WorkspaceID: ws, JobID: leased.ID, LeaseToken: leased.LeaseToken})
+		}},
+		{name: "the cancellation under the exact lease", status: StatusCancelled, check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+			return withLeaseTx(ctx, store, ws, leased, func(tx *dbconnect.Tx) (bool, error) {
+				return CancelExactLeasedJobTx(ctx, tx, exactLeaseOf(leased), time.Now().UTC())
+			})
+		}},
+		{name: "the cancellation of a barrier-stale job", status: StatusCancelled, check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+			return withLeaseTx(ctx, store, ws, leased, func(tx *dbconnect.Tx) (bool, error) {
+				return CancelLeasedJobTx(ctx, tx, ws, leased.ID, leased.LeaseToken, time.Now().UTC())
+			})
+		}},
+		{name: "the return of a deferred job unattempted", status: StatusPending, check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+			return withLeaseTx(ctx, store, ws, leased, func(tx *dbconnect.Tx) (bool, error) {
+				return ReturnLeasedJobUnattemptedTx(ctx, tx, ws, leased.ID, leased.LeaseToken, time.Now().UTC())
+			})
+		}},
+		{name: "the replacement of a leased job's payload", job: func(t *testing.T, ws workspace.ID) EnqueueRequest {
+			return leaseLockWaitSessionJob(t, ws, KindRuntimeInput, "interrupt_control")
+		}, check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+			var replaced bool
+			err := store.client.WithWorkspaceTx(ctx, string(ws), "queue.test_lease_lock_wait", func(tx *dbconnect.Tx) error {
+				var current bool
+				if err := tx.QueryRow(ctx, `SELECT COALESCE(leased_until > clock_timestamp(), false) FROM queue_jobs WHERE workspace_id=$1 AND id=$2`, string(ws), leased.ID).Scan(&current); err != nil || !current {
+					return err
+				}
+				var err error
+				replaced, err = ReplaceLeasedJobPayloadTx(ctx, tx, ws, leased.ID, leased.LeaseToken, replacement(t, ws), time.Now().UTC())
+				return err
+			})
+			return replaced, err
+		}, moves: func(before, after leasedJobRow) bool {
+			return after.status == StatusLeased && after.leaseToken == before.leaseToken && after.payload != before.payload
+		}},
+		{name: "the lock of a causal job", check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+			var current bool
+			err := store.client.WithWorkspaceTx(ctx, string(ws), "queue.test_lease_lock_wait", func(tx *dbconnect.Tx) error {
+				lease, found, err := LockCausalJobTx(ctx, tx, ws, leased.ID, "sesn_lease_lock_wait")
+				current = found && lease.Status == StatusLeased && lease.LeaseToken == leased.LeaseToken && lease.LeaseCurrent
+				return err
+			})
+			return current, err
+		}},
+		{name: "the interrupt fence", job: func(t *testing.T, ws workspace.ID) EnqueueRequest {
+			return leaseLockWaitSessionJob(t, ws, KindRuntimeInput, "interrupt_control")
+		}, check: func(t *testing.T, ctx context.Context, store *PostgreSQLQueueStore, ws workspace.ID, leased *Job) (bool, error) {
+			var fenced bool
+			err := store.client.WithWorkspaceTx(ctx, string(ws), "queue.test_lease_lock_wait", func(tx *dbconnect.Tx) error {
+				var err error
+				fenced, _, err = CancelInterruptFencedMessagesTx(ctx, tx, InterruptFenceRequest{Lease: exactLeaseOf(leased), SessionID: "sesn_lease_lock_wait",
+					SessionThreadID: "thrd_lease_lock_wait", InterruptRuntimeInputID: "input_lease_lock_wait"})
+				return err
+			})
+			return fenced, err
 		}},
 	}
 	for _, c := range checks {
@@ -803,11 +930,16 @@ func TestALeaseThatExpiresWhileItsCheckWaitsForTheRowLockIsNotLive(t *testing.T)
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
 				ws := workspace.ID("ws_queue_lease_lock_wait")
-				job := mustEnqueue(t, store, cleanupSessionRequest(t, ws, "sesn_lease_lock_wait", "cleanup_lease_lock_wait", "qjob_lease_lock_wait", 5, time.Now().UTC()))
+				request := cleanupSessionRequest(t, ws, "sesn_lease_lock_wait", "cleanup_lease_lock_wait", "qjob_lease_lock_wait", 5, time.Now().UTC())
+				if c.job != nil {
+					request = c.job(t, ws)
+				}
+				job := mustEnqueue(t, store, request)
 				leased := mustLeaseOne(t, store, 1)
 				if _, err := admin.ExecContext(ctx, `UPDATE queue_jobs SET leased_until = clock_timestamp() + interval '1 second' WHERE workspace_id=$1 AND id=$2`, string(ws), job.ID); err != nil {
 					t.Fatal(err)
 				}
+				before := readLeasedJobRow(ctx, t, admin, ws, job.ID)
 
 				blocker, err := admin.BeginTx(ctx, nil)
 				if err != nil {
@@ -824,7 +956,7 @@ func TestALeaseThatExpiresWhileItsCheckWaitsForTheRowLockIsNotLive(t *testing.T)
 				}
 				result := make(chan outcome, 1)
 				go func() {
-					live, err := c.check(ctx, store, ws, leased)
+					live, err := c.check(t, ctx, store, ws, leased)
 					result <- outcome{live, err}
 				}()
 				waitForQueueSessionLockWaiters(t, admin, blockerPID, 1)
@@ -841,15 +973,21 @@ func TestALeaseThatExpiresWhileItsCheckWaitsForTheRowLockIsNotLive(t *testing.T)
 					t.Fatal(err)
 				}
 				got := <-result
+				after := readLeasedJobRow(ctx, t, admin, ws, job.ID)
+				t.Logf("%s answered %t, %v; the job is %s, leased until %v (ahead of the clock %t), was leased until %v",
+					c.name, got.live, got.err, after.status, after.leasedUntil.Time.UTC().Format(time.RFC3339Nano), after.ahead, before.leasedUntil.Time.UTC().Format(time.RFC3339Nano))
 				if got.err != nil || got.live == expires {
-					t.Fatalf("%s after the lock wait = %t, %v; want %t", c.name, got.live, got.err, !expires)
+					t.Fatalf("%s after the lock wait = %t, %v; want %t, <nil>", c.name, got.live, got.err, !expires)
 				}
-				var status string
-				if err := admin.QueryRowContext(ctx, `SELECT status FROM queue_jobs WHERE workspace_id=$1 AND id=$2`, string(ws), job.ID).Scan(&status); err != nil {
-					t.Fatal(err)
-				}
-				if expires && status != StatusLeased {
-					t.Fatalf("the job after %s of an ended lease = %s; want leased, unchanged", c.name, status)
+				switch {
+				case expires && !after.unchangedFrom(before):
+					t.Fatalf("the job after %s of an ended lease = %+v; want it unchanged from %+v", c.name, after, before)
+				case !expires && c.status != "" && after.status != c.status:
+					t.Fatalf("the job after %s = %s; want %s", c.name, after.status, c.status)
+				case !expires && c.moves != nil && !c.moves(before, after):
+					t.Fatalf("the job after %s = %+v; want it moved from %+v", c.name, after, before)
+				case !expires && c.status == "" && c.moves == nil && !after.unchangedFrom(before):
+					t.Fatalf("the job after %s = %+v; want it unchanged from %+v", c.name, after, before)
 				}
 			})
 		}
