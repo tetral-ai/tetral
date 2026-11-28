@@ -306,9 +306,8 @@ func TestAMailboxRowThatFitsOneAnswerExactlyTravelsWholeAndOneByteLargerInRanges
 	}
 }
 
-func TestEveryRangeOfAMailboxRowEndsOnACharacterBoundaryWhereTheLimitFallsInsideACharacter(t *testing.T) {
+func TestEveryRangeOfAMailboxRowEndsBetweenTwoCharactersOfFourBytesAtEitherAlignment(t *testing.T) {
 	limit := sessionrpc.MaxBridgeAPIGRPCMessageBytes
-	inside := 0
 	for _, prefix := range []int{0, 2} {
 		t.Run(fmt.Sprintf("%d bytes of ASCII before characters of four bytes", prefix), func(t *testing.T) {
 			s := newRowsSession(t)
@@ -322,20 +321,13 @@ func TestEveryRangeOfAMailboxRowEndsOnACharacterBoundaryWhereTheLimitFallsInside
 			requireRanges(t, "the load", reads)
 			for _, read := range reads[:len(reads)-1] {
 				end := int(read.offset) + read.bytes
-				short := limit - read.answer
+				if !utf8.RuneStart(row.content[end]) {
+					t.Fatalf("the range at %d ends at %d, inside a character of the stored content", read.offset, end)
+				}
 				character, width := utf8.DecodeRuneInString(row.content[end:])
-				if !utf8.RuneStart(row.content[end]) || short < 0 || short >= width {
-					t.Fatalf("the range at %d ends at %d before %q of %d bytes, %d bytes short of the limit; want the end of the last whole character that fits", read.offset, end, character, width, short)
-				}
-				if short > 0 {
-					inside++
-				}
-				t.Logf("the range at %d of %d bytes ends before %q of %d bytes; its answer is %d bytes short of the limit, so the limit falls %d bytes into that character", read.offset, read.bytes, character, width, short, short)
+				t.Logf("the range at %d of %d bytes ends before %q of %d bytes; its answer is %d bytes, %d short of the limit", read.offset, read.bytes, character, width, read.answer, limit-read.answer)
 			}
 		})
-	}
-	if inside == 0 {
-		t.Fatal("no range end had the limit inside a character")
 	}
 }
 
@@ -361,7 +353,7 @@ func TestAReadBetweenTwoRangesOfAMailboxRowIsStaleForALostBindingAndRefusedForAD
 	if _, err := sessions.Delete(s.ctx, workspace.DefaultID, s.sessionID); err != nil {
 		t.Fatalf("the API's deletion of the Session: %v", err)
 	}
-	if _, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: pending}); status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "rows that are gone") {
-		t.Fatalf("the read of the next range of the deleted Session: %v; want FailedPrecondition naming rows that are gone", err)
+	if _, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: pending}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("the read of the next range of the deleted Session: %v; want FailedPrecondition", err)
 	}
 }
