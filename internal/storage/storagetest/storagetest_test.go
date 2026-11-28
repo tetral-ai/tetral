@@ -89,10 +89,6 @@ func TestNewPostgreSQLDBProvidesIsolatedDatabasesAndRoles(t *testing.T) {
 }
 
 func TestNewPostgreSQLDBHidesRowsAcrossDatabases(t *testing.T) {
-	// Database isolation is independent of RLS. Drive the inserts and
-	// reads through admin connections to bypass FORCE RLS — the
-	// assertion here is that two helper databases have no shared
-	// writable state, not that RLS works.
 	_, adminA := NewPostgreSQLDBWithAdmin(t)
 	_, adminB := NewPostgreSQLDBWithAdmin(t)
 
@@ -118,8 +114,6 @@ func TestNewPostgreSQLDBInitializesCanonicalPublicSchemaInsideClone(t *testing.T
 	if schema != "public" {
 		t.Fatalf("clone must expose the canonical public schema; got %q", schema)
 	}
-	// The clone is a private database, so its canonical schema can use the same
-	// public name as production without polluting the control database.
 	var helperCount int
 	if err := db.QueryRow(
 		`SELECT count(*) FROM information_schema.tables WHERE table_schema = $1 AND table_type='BASE TABLE'`,
@@ -254,8 +248,6 @@ func TestNewPostgreSQLDBLeavesPublicFoundationTablesUnchanged(t *testing.T) {
 }
 
 func TestNewPostgreSQLDBDropsDatabaseAndRoleAfterCleanup(t *testing.T) {
-	// Capture the clone identity from a sub-test, let t.Cleanup run, then
-	// inspect the control catalog and prove both capabilities are gone.
 	var capturedDatabase, capturedRole string
 	t.Run("inner", func(inner *testing.T) {
 		db := NewPostgreSQLDB(inner)
@@ -498,10 +490,6 @@ func TestCleanupRejectsCloneWhoseDurableAuthorityDoesNotMatchRegistry(t *testing
 }
 
 func TestNewPostgreSQLDBSafeUnderParallel(t *testing.T) {
-	// Each subtest inserts a row with the SAME id through its admin
-	// connection. If isolation failed the second insert would
-	// PK-collide. The shared sentinel id makes failure deterministic
-	// rather than statistical.
 	const sharedID = "vlt_parallel_isolation"
 	for i := 0; i < 4; i++ {
 		i := i
@@ -524,10 +512,6 @@ func TestNewPostgreSQLDBSafeUnderParallel(t *testing.T) {
 	}
 }
 
-// TestNewPostgreSQLDBReturnsNonSuperuserRuntimeRole pins the runtime-role split:
-// the *sql.DB returned by NewPostgreSQLDB must
-// authenticate as a non-superuser, NOBYPASSRLS role so RLS proofs
-// running against it actually exercise the policies.
 func TestNewPostgreSQLDBReturnsNonSuperuserRuntimeRole(t *testing.T) {
 	db := NewPostgreSQLDB(t)
 	var role string
@@ -545,11 +529,6 @@ func TestNewPostgreSQLDBReturnsNonSuperuserRuntimeRole(t *testing.T) {
 	}
 }
 
-// TestNewPostgreSQLDBWithAdminPinsBothToSameDatabase pins that the
-// admin and runtime DBs returned by NewPostgreSQLDBWithAdmin are
-// pinned to the same per-test schema; otherwise RLS proofs that
-// seed cross-workspace data through admin would not be visible to
-// the runtime read path.
 func TestNewPostgreSQLDBWithAdminPinsBothToSameDatabase(t *testing.T) {
 	runtime, admin := NewPostgreSQLDBWithAdmin(t)
 	var runtimeDatabase, adminDatabase string
@@ -606,8 +585,6 @@ func TestOpenIsolatedPostgreSQLDBRedactsMalformedDSN(t *testing.T) {
 }
 
 func TestOpenIsolatedPostgreSQLDBNameIsHelperGenerated(t *testing.T) {
-	// Database name must be helper-generated; the env var name and any
-	// test-controllable strings must not flow into it.
 	ctx := context.Background()
 	cleanup, databaseName, err := newDatabaseForInspection(ctx, t)
 	if err != nil {
@@ -626,9 +603,6 @@ func TestOpenIsolatedPostgreSQLDBNameIsHelperGenerated(t *testing.T) {
 	}
 }
 
-// newDatabaseForInspection wraps openIsolatedPostgreSQLDB so the test can
-// observe the generated database name + cleanup hook without
-// going through NewPostgreSQLDB (which would attach to t.Cleanup).
 func newDatabaseForInspection(ctx context.Context, t *testing.T) (func(), string, error) {
 	t.Helper()
 	db, cleanup, err := openIsolatedPostgreSQLDB(ctx)
@@ -647,8 +621,6 @@ func newDatabaseForInspection(ctx context.Context, t *testing.T) (func(), string
 	}, database, nil
 }
 
-// itoa is a tiny test-side strconv.Itoa replacement to keep the import
-// list minimal.
 func itoa(i int) string {
 	if i == 0 {
 		return "0"
@@ -671,8 +643,6 @@ func itoa(i int) string {
 	return string(buf[pos:])
 }
 
-// TestNewPostgreSQLDBPoolSizeIsParallelSafe pins that the helper does
-// not hand out a pool whose connections can drift to another clone.
 func TestNewPostgreSQLDBPoolSizeIsParallelSafe(t *testing.T) {
 	db := NewPostgreSQLDB(t)
 	expected := ""
@@ -680,9 +650,6 @@ func TestNewPostgreSQLDBPoolSizeIsParallelSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Open many concurrent queries to force pool growth. Each must
-	// land on a connection whose runtime search_path includes the
-	// helper schema first.
 	var wg sync.WaitGroup
 	mismatchMu := &sync.Mutex{}
 	var mismatch error
