@@ -253,17 +253,18 @@ cleanup due time. A Session with nothing owed gets no recovery job and no thread
 row change; its next input binds it to another Pod through placement.
 
 The owner keeps one page of nominated candidates and drains them before reading
-another page; a run performs at most 8 candidate mutations (3 seconds each)
+another page; a run attempts at most 8 candidate mutations (3 seconds each)
 and reads at most 8 pages. The cursor moves past a page, including one
 with no candidate, only once its candidates are owner state; a page error or an
 unready watcher keeps it. Reaching the upper key ends the cycle and the run;
 bindings created behind the cursor are reached in the next cycle. The two
 limits bound different things. A run reads at most 8 pages of 128 raw
 bindings, so 1,024 bindings is the most the scan advances in one run; it reads
-the next page only once every candidate of the page before is mutated, so a
+the next page only once every candidate of the page before is attempted, so a
 page with many candidates holds the scan back, and the number of runs that a
-lost Pod's bindings take is not ceil(bindings / 1024). A run mutates at most 8
-candidates, in nomination order, so a page of N candidates takes at least
+lost Pod's bindings take is not ceil(bindings / 1024). A run attempts at most 8
+candidates, in nomination order, and a candidate whose mutation fails or is
+stale takes its turn as well, so a page of N candidates takes at least
 ceil(N / 8) runs and a candidate behind others waits for them: when 129
 bindings of a lost Pod are candidates, 128 idle ones ahead of one running, the
 running one is nominated in the 16th run and released in the 17th. Each candidate converges through the locked
