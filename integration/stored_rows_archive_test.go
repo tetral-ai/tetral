@@ -853,3 +853,25 @@ func TestEachEventOfTheDeveloperAnswersTheIdleArchivedAndDeletedStates(t *testin
 		})
 	}
 }
+
+func TestAnInputAcceptedWhileTheSessionOwesInputOrRunsLeavesItsState(t *testing.T) {
+	t.Run("input_owed", func(t *testing.T) {
+		s := newRowsSession(t)
+		first := s.message("first")
+		if got := s.state(); got != "active,idle,0,no due time,1" {
+			t.Fatalf("the Session that owes one input holds %s", got)
+		}
+		second := s.message("second")
+		if got := s.state(); got != "active,idle,0,no due time,2" || s.mailbox(first) != "queued" || s.mailbox(second) != "queued" {
+			t.Fatalf("after the second input the Session holds %s with the rows %s and %s; want input_owed with both queued", got, s.mailbox(first), s.mailbox(second))
+		}
+	})
+	t.Run("running", func(t *testing.T) {
+		s := newRowsSession(t)
+		s.openRun(s.mainID, "work")
+		waiting := s.message("while you work")
+		if got := s.state(); got != "active,running,1,no due time,1" || s.mailbox(waiting) != "queued" {
+			t.Fatalf("after the input during the run the Session holds %s with the row %s; want running with the input waiting", got, s.mailbox(waiting))
+		}
+	})
+}
