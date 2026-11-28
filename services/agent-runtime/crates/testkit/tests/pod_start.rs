@@ -3,9 +3,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tetral_observability::{Cause, Metrics};
-use tetral_runtime_core::answers::{ProxyReadiness, SdsState};
+use tetral_runtime_core::answers::{ProxyReadiness, SdsState, TokenReviewAnswer};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_client::AgentRuntimePodServiceClient;
 use tetral_runtime_kernel::{
     CommandFailure, Instant, ProcessPhase, Scope, TaskFailure, now, sleep,
 };
@@ -17,7 +18,8 @@ use tetral_runtime_pod::http_server::PodHttp;
 use tetral_runtime_pod::lifecycle::LifecycleFailure;
 use tetral_runtime_pod::placement::Placement;
 use tetral_runtime_pod::pod::{PodLevel, PodPorts, StartFailure, start_pod};
-use tetral_runtime_pod::state::PodState;
+use tetral_runtime_pod::state::{PodState, Readiness};
+use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_testkit::fake_bridge::{FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge};
 use tetral_runtime_testkit::fake_proxy::FakeRoutingProxy;
@@ -27,6 +29,8 @@ use tetral_runtime_testkit::pod_harness::{
 };
 use tetral_runtime_testkit::{TestClock, run};
 use tokio::sync::oneshot;
+use tonic::Code;
+use tonic::metadata::MetadataValue;
 
 type FakeLevel = PodLevel<FakeBridgeCalls, FixedTokens, FakeRoutingProxy>;
 type Started = tetral_runtime_kernel::Task<Result<(), CommandFailure>>;
@@ -57,6 +61,22 @@ fn start_on(
     proxy: FakeRoutingProxy,
     grpc_listen: SocketAddr,
 ) -> Pod {
+    start_with(
+        recorded,
+        config,
+        proxy,
+        grpc_listen,
+        FixedTokens::outbound_only(),
+    )
+}
+
+fn start_with(
+    recorded: &Recorded,
+    config: Result<RuntimeConfig, ConfigError>,
+    proxy: FakeRoutingProxy,
+    grpc_listen: SocketAddr,
+    tokens: FixedTokens,
+) -> Pod {
     let (calls, bridge) = fake_bridge(bridge_method_policies());
     let (state_sender, state) = oneshot::channel();
     let level =
@@ -65,7 +85,7 @@ fn start_on(
                 config,
                 PodPorts {
                     calls,
-                    tokens: FixedTokens::outbound_only(),
+                    tokens,
                     proxy,
                 },
                 metrics,
@@ -723,6 +743,139 @@ fn a_report_answered_unavailable_is_sent_again_100_ms_later_with_the_same_reques
         assert!(
             requests.windows(2).all(|pair| pair[0] == pair[1]),
             "every attempt sends the same request: {requests:?}"
+        );
+    });
+}
+
+const JOB_RUNNER: &str = "system:serviceaccount:tetral-system:job-runner";
+
+async fn cleanup_call(address: SocketAddr, token: Option<&str>) -> (Code, String) {
+    let mut client = AgentRuntimePodServiceClient::connect(format!("http://{address}"))
+        .await
+        .expect("the test client connects");
+    let mut request = tonic::Request::new(pod::CleanupSessionRequest::default());
+    if let Some(token) = token {
+        let value: MetadataValue<_> = format!("Bearer {token}")
+            .parse()
+            .expect("a bearer value is ASCII");
+        request.metadata_mut().append("authorization", value);
+    }
+    match client.cleanup_session(request).await {
+        Ok(_) => (Code::Ok, String::new()),
+        Err(status) => (status.code(), status.message().to_owned()),
+    }
+}
+
+async fn readiness_becomes(state: &PodState, readiness: Readiness) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while state.readiness() != readiness {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the pod's readiness changes");
+}
+
+fn free_address() -> SocketAddr {
+    std::net::TcpListener::bind(LOCAL)
+        .and_then(|listener| listener.local_addr())
+        .expect("the test finds a free local port")
+}
+
+#[test]
+fn an_authorized_call_is_refused_while_the_pod_is_not_fresh_and_reaches_the_handlers_after_a_committed_report()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let address = free_address();
+        let mut pod = start_with(
+            &recorded,
+            Ok(pod_config(&[
+                ("TETRAL_RUNTIME_REPORT_INTERVAL_MS", "1100"),
+                ("TETRAL_RUNTIME_PROCESS_FRESHNESS_MS", "2000"),
+            ])),
+            FakeRoutingProxy::ready(),
+            address,
+            FixedTokens::answering(Ok(TokenReviewAnswer::Authenticated {
+                username: JOB_RUNNER.to_owned(),
+                audiences: vec!["tetral-internal-grpc".to_owned()],
+            })),
+        );
+        let (state, _metrics) = (&mut pod.state)
+            .await
+            .expect("the level hands out the pod's state");
+        committed_registration(next_call(&mut pod.bridge).await);
+        let first = next_call(&mut pod.bridge).await;
+        assert_eq!(first.method, REPORT);
+        let mut answers = vec![
+            (
+                "unauthorized before the first report commits",
+                cleanup_call(address, None).await,
+            ),
+            (
+                "before the first report commits",
+                cleanup_call(address, Some("token")).await,
+            ),
+        ];
+        report_answer(first);
+        readiness_becomes(&state, Readiness::Ready).await;
+        answers.push((
+            "after the first report commits",
+            cleanup_call(address, Some("token")).await,
+        ));
+        readiness_becomes(&state, Readiness::NotReady).await;
+        answers.push((
+            "after the freshness passes without a commit",
+            cleanup_call(address, Some("token")).await,
+        ));
+        let mut next = next_call(&mut pod.bridge).await;
+        while let Some(later) = pod.bridge.try_next() {
+            next = later;
+        }
+        report_answer(next);
+        readiness_becomes(&state, Readiness::Ready).await;
+        answers.push((
+            "after the next commit",
+            cleanup_call(address, Some("token")).await,
+        ));
+        pod.root.close().await;
+        let not_ready = (Code::FailedPrecondition, "runtime pod not ready".to_owned());
+        let unimplemented = (Code::Unimplemented, "unimplemented".to_owned());
+        let first_records: Vec<(Value, Value)> = recorded
+            .lines
+            .records()
+            .into_iter()
+            .filter(|record| record["msg"] == "internal.grpc.request")
+            .take(2)
+            .map(|record| {
+                (
+                    record["grpc.code"].clone(),
+                    record["caller.service_account"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            (answers, first_records),
+            (
+                vec![
+                    (
+                        "unauthorized before the first report commits",
+                        (Code::Unauthenticated, "unauthenticated".to_owned())
+                    ),
+                    ("before the first report commits", not_ready.clone()),
+                    ("after the first report commits", unimplemented.clone()),
+                    ("after the freshness passes without a commit", not_ready),
+                    ("after the next commit", unimplemented),
+                ],
+                vec![
+                    (json!("Unauthenticated"), json!("")),
+                    (
+                        json!("FailedPrecondition"),
+                        json!("tetral-system/job-runner")
+                    ),
+                ],
+            )
         );
     });
 }

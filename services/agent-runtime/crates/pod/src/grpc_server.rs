@@ -27,10 +27,12 @@ use tracing::Instrument;
 
 use crate::authorize::{JOB_RUNNER_METHODS, Refusal, authorize, bearer_token};
 use crate::config::ServiceAccount;
+use crate::state::{PodState, Readiness};
 
 const POD_SERVICE: &str = "tetral.agent_runtime.v1.AgentRuntimePodService";
 const UNKNOWN_METHOD: &str = "unknown_method";
 const DEFECT_MESSAGE: &str = "runtime pod command failed";
+const NOT_READY_MESSAGE: &str = "runtime pod not ready";
 const RPC_DEFECT: &str = "rpc.defect";
 const STATUS_HEADER: &str = "grpc-status";
 
@@ -47,6 +49,7 @@ pub struct PodGrpc<S, T> {
 struct Shared<T> {
     tokens: T,
     job_runner: ServiceAccount,
+    state: PodState,
     pod: Spawner,
     service: &'static str,
     requests: Histogram,
@@ -65,6 +68,7 @@ pub fn pod_grpc<S, T>(
     inner: S,
     tokens: T,
     job_runner: ServiceAccount,
+    state: PodState,
     pod: Spawner,
     service: &'static str,
     metrics: &Metrics,
@@ -79,6 +83,7 @@ pub fn pod_grpc<S, T>(
         shared: Arc::new(Shared {
             tokens,
             job_runner,
+            state,
             pod,
             service,
             requests,
@@ -155,6 +160,10 @@ where
                 };
                 match authorize(&shared.tokens, &shared.job_runner, &call.path, token).await {
                     Err(refusal) => Ok(call.refuse(refusal)),
+                    Ok(account) if shared.state.readiness() == Readiness::NotReady => {
+                        call.caller = account;
+                        Ok(call.status(GrpcCode::FailedPrecondition, NOT_READY_MESSAGE, None))
+                    }
                     Ok(account) => {
                         call.caller = account;
                         let scope = shared.pod.child();

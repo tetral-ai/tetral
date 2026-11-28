@@ -24,7 +24,9 @@ use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_testkit::fake_tokens::FixedTokens;
 use tetral_runtime_testkit::held_server::HeldGrpcServer;
-use tetral_runtime_testkit::pod_harness::{FLUSH_BUDGET, Recorded, recorded_telemetry, shaped};
+use tetral_runtime_testkit::pod_harness::{
+    FLUSH_BUDGET, Recorded, ready_pod_state, recorded_telemetry, shaped,
+};
 use tetral_runtime_testkit::{TestClock, run};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, mpsc};
@@ -76,6 +78,7 @@ where
         inner,
         tokens,
         job_runner(),
+        ready_pod_state(&recorded.telemetry.metrics()),
         scope.spawner(),
         SERVICE,
         &recorded.telemetry.metrics(),

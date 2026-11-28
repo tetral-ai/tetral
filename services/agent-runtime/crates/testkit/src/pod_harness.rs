@@ -6,12 +6,13 @@ use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::trace::{SpanData, SpanExporter};
 use serde_json::{Value, json};
 use tetral_observability::{
-    Declarations, DiagnosticConfig, Level, RecordSink, RecordedLines, ServiceColdStart, SpanExport,
-    Telemetry, TelemetryOptions, UndeclaredPolicy,
+    Declarations, DiagnosticConfig, Level, Metrics, RecordSink, RecordedLines, ServiceColdStart,
+    SpanExport, Telemetry, TelemetryOptions, UndeclaredPolicy,
 };
 use tetral_runtime_kernel::ProcessStart;
 use tetral_runtime_pod::SERVICE;
-use tetral_runtime_pod::config::{RuntimeConfig, parse_config};
+use tetral_runtime_pod::config::{RuntimeConfig, SessionCount, parse_config};
+use tetral_runtime_pod::state::{PodState, Readiness, pod_state};
 
 pub const RUNTIME_TABLE: &str = include_str!("../../../observability.json");
 pub const TEST_ENVIRONMENT: &str = "pod-test";
@@ -169,4 +170,10 @@ pub fn pod_settings(overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 pub fn pod_config(overrides: &[(&str, &str)]) -> RuntimeConfig {
     parse_config(&pod_settings(overrides)).expect("the test settings parse")
+}
+
+pub fn ready_pod_state(metrics: &Metrics) -> PodState {
+    let (state, owner) = pod_state(metrics, SessionCount(1));
+    owner.set(Readiness::Ready);
+    state
 }

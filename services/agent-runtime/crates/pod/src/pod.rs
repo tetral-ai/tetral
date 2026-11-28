@@ -165,6 +165,7 @@ where
         pod_handlers(handlers),
         ports.tokens,
         config.job_runner.clone(),
+        state.clone(),
         pod.clone(),
         SERVICE,
         &start.metrics,

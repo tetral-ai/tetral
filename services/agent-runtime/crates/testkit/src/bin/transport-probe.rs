@@ -30,6 +30,7 @@ use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_testkit::fake_tokens::FixedTokens;
+use tetral_runtime_testkit::pod_harness::ready_pod_state;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -291,6 +292,7 @@ impl Probe {
                     pod_handlers(Answering),
                     tokens,
                     job_runner,
+                    ready_pod_state(&self.metrics),
                     self.root.spawner(),
                     SERVICE,
                     &self.metrics,
