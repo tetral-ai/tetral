@@ -258,13 +258,15 @@ and reads at most 8 pages. The cursor moves past a page, including one
 with no candidate, only once its candidates are owner state; a page error or an
 unready watcher keeps it. Reaching the upper key ends the cycle and the run;
 bindings created behind the cursor are reached in the next cycle. The two
-limits bound different things. The scan reads at most 1,024 raw bindings a run,
-so it reads a lost Pod's bindings within about ceil(bindings / 1024) runs. The
-repairs are at most 8 a run, so the candidates it nominates are repaired within
-about ceil(candidates / 8) runs, in nomination order, and a candidate behind
-others waits for them: when 129 bindings of a lost Pod are candidates, 128 idle
-ones ahead of one running, the running one is nominated in the 16th run and
-released in the 17th. Each candidate converges through the locked
+limits bound different things. A run reads at most 8 pages of 128 raw
+bindings, so 1,024 bindings is the most the scan advances in one run; it reads
+the next page only once every candidate of the page before is mutated, so a
+page with many candidates holds the scan back, and the number of runs that a
+lost Pod's bindings take is not ceil(bindings / 1024). A run mutates at most 8
+candidates, in nomination order, so a page of N candidates takes at least
+ceil(N / 8) runs and a candidate behind others waits for them: when 129
+bindings of a lost Pod are candidates, 128 idle ones ahead of one running, the
+running one is nominated in the 16th run and released in the 17th. Each candidate converges through the locked
 mutation, which re-decides it under Session arbitration, the process lock, the
 current-liveness check, the replacement fence and a fresh confirmation lookup;
 a failed candidate is logged and reconsidered in the next cycle.
@@ -425,11 +427,20 @@ rows.
   mail) leaves a mailbox row that a run took as it is and writes no
   `session.error` for it; the job ends dead-lettered, and the run commits the
   input once. When the Pod is then lost or the Runtime releases the binding,
-  the row goes back to the Queue with a new job and its run's name; the next
-  binding commits it from its cold load, and the new job is acknowledged with
-  no delivery
+  the row goes back to the Queue with a new job and its run's name, since its
+  own job is spent. Beside it, an ordinary input that no run took and whose
+  job is still leased at the hand-back gets no new job: at a pod loss a
+  delivering one keeps the lease, so its holder prepares it against the next
+  binding, and otherwise its job goes back to pending
+  (`TestPostgreSQLRuntimePodLossPreservesActiveQueueCustody`,
+  `services/job-runner`). The next binding commits the handed-back row
+  from its cold load, and the new job may run before or after that commit:
+  when the commit comes first, the new job is acknowledged with no delivery;
+  when the new job runs first, it delivers the input once to the next binding,
+  the row is `accepted` and the job acknowledged, and the commit then commits
+  it, after which no job delivers it again
   (`TestATaskNotificationThatARunTookAndWhoseDeliveriesRanOutIsHandedBackWithItsRunAndCommittedOnceUnderTheNextBinding`,
-  `integration`). A row that no run took is dead-lettered with one
+  `integration`, both orders). A row that no run took is dead-lettered with one
   `session.error`
   (`TestATaskNotificationWhoseDeliveriesRunOutStaysWithTheRunThatTookItAndIsDeadLetteredOtherwise`,
   `integration`;
