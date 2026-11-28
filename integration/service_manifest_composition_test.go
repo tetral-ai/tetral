@@ -16,7 +16,6 @@ func TestPostgreSQLSeparatedOwnersTransactionRollback(t *testing.T) {
 		if _, err := f.bridge.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(t, f.admin, scope, "evt_cleanup_running", `{"type":"end_turn"}`)); err != nil {
 			t.Fatalf("actual Bridge idle fence: %v", err)
 		}
-		// Seed a claimed idle cleanup marker, using the actual declared binding.
 		f.sql(t, `UPDATE session_runtime_status SET status='idle',binding_id=$2,binding_generation=$3,cleanup_after=clock_timestamp()-interval '1 hour',cleanup_job_id='cleanup_separated',cleanup_enqueued_at=clock_timestamp() WHERE workspace_id='default' AND session_id=$1`, f.sessionID, scope.Binding.BindingId, scope.Binding.BindingGeneration)
 		job := jobrunner.RuntimeJob{Kind: queue.KindCleanupSession, WorkspaceID: "default", SessionID: f.sessionID, CleanupJobID: "cleanup_separated", RuntimeInputID: "cleanup_session:cleanup_separated", PayloadJSON: `{"workspace_id":"default","session_id":"` + f.sessionID + `","cleanup_job_id":"cleanup_separated"}`}
 		if _, err := f.queue.Enqueue(f.ctx, queue.EnqueueRequest{ID: "qjob_sep_cleanup", WorkspaceID: "default", Kind: job.Kind, PartitionKey: queue.FormatSessionPartitionKey("default", f.sessionID), DedupeKey: queue.FormatCleanupSessionDedupeKey("default", f.sessionID, job.CleanupJobID), PayloadVersion: 1, PayloadJSON: []byte(job.PayloadJSON), MaxAttempts: 1}); err != nil {
