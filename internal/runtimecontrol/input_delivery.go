@@ -44,11 +44,42 @@ func ClaimInputDeliveryTx(ctx context.Context, tx *dbconnect.Tx, claim InputDeli
 	return RowsAffected(result), nil
 }
 
+type unboundRequeue struct {
+	WorkspaceID    string
+	SessionID      string
+	RuntimeInputID string
+	From           []string
+	InputKind      string
+	Binding        *Binding
+	Now            time.Time
+}
+
+func requeueInputUnboundTx(ctx context.Context, tx *dbconnect.Tx, request unboundRequeue) (bool, error) {
+	var binding Binding
+	if request.Binding != nil {
+		binding = *request.Binding
+	}
+	result, err := tx.Exec(ctx,
+		`UPDATE session_runtime_inbox
+		    SET status = 'queued', binding_id = NULL, binding_generation = NULL,
+		        target_pod_uid = NULL, updated_at = $4
+		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3
+		    AND status = ANY($5::text[])
+		    AND ($6::text = '' OR input_kind = $6::text)
+		    AND (NOT $7::boolean OR (binding_id = $8 AND binding_generation = $9 AND target_pod_uid = $10))`,
+		request.WorkspaceID, request.SessionID, request.RuntimeInputID, request.Now,
+		request.From, request.InputKind,
+		request.Binding != nil, binding.BindingID, binding.BindingGeneration, binding.PodUID,
+	)
+	if err != nil {
+		return false, err
+	}
+	return RowsAffected(result), nil
+}
+
 func ReturnUnboundInputToQueueTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID string, now time.Time) error {
-	_, err := tx.Exec(ctx, `UPDATE session_runtime_inbox
-		SET status='queued', binding_id=NULL, binding_generation=NULL, target_pod_uid=NULL, updated_at=$4
-		WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3 AND status='delivering'`,
-		workspaceID, sessionID, runtimeInputID, now)
+	_, err := requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
+		From: []string{"delivering"}, Now: now})
 	return err
 }
 
@@ -129,18 +160,11 @@ func CancelActiveInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, ses
 }
 
 func DeferInputDeliveryTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID, inputKind string, now time.Time) (bool, error) {
-	result, err := tx.Exec(ctx,
-		`UPDATE session_runtime_inbox
-		    SET status='queued', binding_id=NULL, binding_generation=NULL,
-		        target_pod_uid=NULL, updated_at=$4
-		  WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3
-		    AND input_kind=$5 AND status IN ('queued','delivering')`,
-		workspaceID, sessionID, runtimeInputID, now, inputKind,
-	)
-	if err != nil {
-		return false, err
+	if inputKind == "" {
+		return false, &queue.ValidationError{Message: "deferred runtime input kind is required"}
 	}
-	return RowsAffected(result), nil
+	return requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
+		From: []string{"queued", "delivering"}, InputKind: inputKind, Now: now})
 }
 
 func CancelDeletedSessionInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {

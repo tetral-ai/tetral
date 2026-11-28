@@ -206,6 +206,14 @@ this package: it cancels the `queued` and `delivering` messages below an
 interrupt with their pending jobs in one statement when Job Runner claims the
 interrupt.
 
+A row goes back to `queued` with no binding through one statement,
+`requeueInputUnboundTx`; it leaves `run_id` as it is. Its callers keep their
+own source statuses, fences, transactions and Queue effects:
+`handBackRuntimeInputsTx` moves `delivering`/`accepted` rows under the lost or
+released binding, `ReturnUnboundInputToQueueTx` a `delivering` row when the
+Session has no binding, and `DeferInputDeliveryTx` a `queued`/`delivering` row
+of the deferred job's kind.
+
 ## Session status (`session_status.go`)
 
 This package is the one writer of `session_runtime_status.status` and of the

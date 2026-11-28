@@ -236,20 +236,8 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 				return 0, err
 			}
 		}
-		if _, err := tx.Exec(ctx,
-			`UPDATE session_runtime_inbox
-			    SET status = 'queued', binding_id = NULL, binding_generation = NULL,
-			        target_pod_uid = NULL, updated_at = $3
-			  WHERE workspace_id = $1 AND runtime_input_id = $2
-			    AND status IN ('delivering', 'accepted')
-			    AND binding_id = $4 AND binding_generation = $5 AND target_pod_uid = $6`,
-			workspaceID,
-			input.RuntimeInputID,
-			now,
-			binding.BindingID,
-			binding.BindingGeneration,
-			binding.PodUID,
-		); err != nil {
+		if _, err := requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, RuntimeInputID: input.RuntimeInputID,
+			From: []string{"delivering", "accepted"}, Binding: &binding, Now: now}); err != nil {
 			return 0, err
 		}
 		handedOff++
