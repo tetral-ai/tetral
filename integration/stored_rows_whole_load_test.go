@@ -25,7 +25,7 @@ func (s *rowsSession) wholeLoadSize() int {
 	return proto.Size(loaded)
 }
 
-func TestAColdLoadThatFitsOneAnswerIsReturnedWholeWithNoContinuation(t *testing.T) {
+func TestAColdLoadOfQueuedRowsThatFitsOneAnswerIsReturnedWholeWithNoContinuation(t *testing.T) {
 	limit := sessionrpc.MaxBridgeAPIGRPCMessageBytes
 	for _, c := range []struct {
 		name  string
@@ -50,7 +50,6 @@ func TestAColdLoadThatFitsOneAnswerIsReturnedWholeWithNoContinuation(t *testing.
 				if len(requestRows) != 1 {
 					t.Fatalf("the request of %d messages made the rows %v; want one", count, requestRows)
 				}
-				s.acceptByTheRuntime(requestRows[0])
 				rows = append(rows, requestRows[0])
 			}
 
@@ -86,7 +85,6 @@ func TestAColdLoadThatFitsOneAnswerIsReturnedWholeWithNoContinuation(t *testing.
 			text := strings.Repeat("t", length)
 			accepted = append(accepted, text)
 			tuner := s.message(text)
-			s.acceptByTheRuntime(tuner)
 			rows = append(rows, tuner)
 			if got := s.wholeLoadSize(); got != c.whole {
 				t.Fatalf("the whole load holds %d bytes; want %d", got, c.whole)
@@ -117,6 +115,11 @@ func TestAColdLoadThatFitsOneAnswerIsReturnedWholeWithNoContinuation(t *testing.
 				}
 				loaded := s.loadAllThrough(ctx, reader, s.scope(s.mainID), nil)
 				t.Logf("load %d answers %v", attempt+1, loaded.sizes)
+				for _, inputID := range rows {
+					if loaded.statuses[inputID] != "queued" {
+						t.Fatalf("load %d: the row %s is %q; want queued", attempt+1, inputID, loaded.statuses[inputID])
+					}
+				}
 				if fmt.Sprint(loaded.order) != fmt.Sprint(rows) || strings.Join(loaded.texts, "|") != strings.Join(accepted, "|") {
 					t.Fatalf("load %d holds the rows %v and %d messages; want %v and the %d accepted messages in order", attempt+1, loaded.order, len(loaded.texts), rows, len(accepted))
 				}
