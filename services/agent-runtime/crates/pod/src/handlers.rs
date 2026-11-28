@@ -13,6 +13,8 @@ use tetral_runtime_kernel::{StopSignal, Stopped};
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tonic::{Request, Response, Status};
 
+use tetral_runtime_ports::transport::runtime_config_message_bytes;
+
 use crate::grpc_server::RequestScope;
 
 const ID_LIMIT_BYTES: usize = 128;
@@ -504,8 +506,7 @@ impl AgentRuntimePodService for PodCommands {
         let message = request.get_ref();
         let valid = session_config(message).is_some_and(|config| {
             config.generation > 0
-                && !config.content_json.is_empty()
-                && config.content_json.len() <= CONTENT_LIMIT_BYTES
+                && valid_bytes(&config.content_json, runtime_config_message_bytes())
         });
         let (key, fence) = match self.check(message, valid)? {
             Checked::SelectedPodMismatch => {

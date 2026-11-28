@@ -30,7 +30,9 @@ and a prepared command above the size that Job Runner's sender sends
 the sender refuses. `Deliverer` is Job Runner's direct deliverer over the
 same delivery store, with the sender its test gives it, for a test that runs
 Job Runner over the Queue as the delivery owner. It runs no SQL of its own; the
-delivery store runs Job Runner's.
+delivery store runs Job Runner's. `ServeCommandsOn` sets the port at which the
+delivery store reaches the pod, for a test whose pod serves on a port of its
+own, such as the transport probe's.
 
 `Developer` (`developer.go`) is a client of the public API in a developer's
 or a Controller's place, held to Engine's OpenAPI file (`api/`); see "The

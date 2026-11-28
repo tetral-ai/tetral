@@ -18,7 +18,9 @@ use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_se
     AgentRuntimePodService, AgentRuntimePodServiceServer,
 };
 use tetral_runtime_kernel::{Defect, Instant, Scope, Spawner, TaskFailure, now};
-use tetral_runtime_ports::transport::{keepalive, runtime_command_message_bytes};
+use tetral_runtime_ports::transport::{
+    keepalive, runtime_command_message_bytes, runtime_config_message_bytes,
+};
 use tokio::net::TcpListener;
 use tonic::body::Body as GrpcBody;
 use tonic::transport::server::TcpIncoming;
@@ -30,6 +32,8 @@ use crate::config::ServiceAccount;
 use crate::state::{PodState, Readiness};
 
 const POD_SERVICE: &str = "tetral.agent_runtime.v1.AgentRuntimePodService";
+const APPLY_RUNTIME_CONFIG_PATH: &str =
+    "/tetral.agent_runtime.v1.AgentRuntimePodService/ApplyRuntimeConfig";
 const UNKNOWN_METHOD: &str = "unknown_method";
 const DEFECT_MESSAGE: &str = "runtime pod command failed";
 const NOT_READY_MESSAGE: &str = "runtime pod not ready";
@@ -91,11 +95,49 @@ pub fn pod_grpc<S, T>(
     }
 }
 
-pub fn pod_handlers<H: AgentRuntimePodService>(handlers: H) -> AgentRuntimePodServiceServer<H> {
+pub struct PodHandlers<H> {
+    commands: AgentRuntimePodServiceServer<H>,
+    config: AgentRuntimePodServiceServer<H>,
+}
+
+impl<H> Clone for PodHandlers<H> {
+    fn clone(&self) -> Self {
+        PodHandlers {
+            commands: self.commands.clone(),
+            config: self.config.clone(),
+        }
+    }
+}
+
+pub fn pod_handlers<H: AgentRuntimePodService>(handlers: H) -> PodHandlers<H> {
+    let handlers = Arc::new(handlers);
     let bytes = runtime_command_message_bytes();
-    AgentRuntimePodServiceServer::new(handlers)
-        .max_decoding_message_size(bytes)
-        .max_encoding_message_size(bytes)
+    PodHandlers {
+        commands: AgentRuntimePodServiceServer::from_arc(Arc::clone(&handlers))
+            .max_decoding_message_size(bytes)
+            .max_encoding_message_size(bytes),
+        config: AgentRuntimePodServiceServer::from_arc(handlers)
+            .max_decoding_message_size(runtime_config_message_bytes())
+            .max_encoding_message_size(bytes),
+    }
+}
+
+impl<H: AgentRuntimePodService> Service<Request<GrpcBody>> for PodHandlers<H> {
+    type Response = Response<GrpcBody>;
+    type Error = Infallible;
+    type Future = <AgentRuntimePodServiceServer<H> as Service<Request<GrpcBody>>>::Future;
+
+    fn poll_ready(&mut self, _context: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, request: Request<GrpcBody>) -> Self::Future {
+        if request.uri().path() == APPLY_RUNTIME_CONFIG_PATH {
+            self.config.call(request)
+        } else {
+            self.commands.call(request)
+        }
+    }
 }
 
 pub async fn serve_pod_grpc<S, T, F>(

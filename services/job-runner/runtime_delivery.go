@@ -3781,7 +3781,7 @@ func runtimePodCall[Request proto.Message, Response any](ctx context.Context, c 
 	if c == nil || c.TokenSource == nil {
 		return zero, errors.New("runtime pod command client is required")
 	}
-	if proto.Size(request) > sessionrpc.MaxRuntimeCommandGRPCMessageBytes {
+	if proto.Size(request) > runtimeCommandMessageLimit(request) {
 		return zero, &runtimeCommandPayloadTooLargeError{}
 	}
 	if target.PodIP == "" || target.Port <= 0 {
@@ -3844,8 +3844,15 @@ func (c *RuntimePodCommandClient) ResolveToolConfirmation(ctx context.Context, t
 }
 func (c *RuntimePodCommandClient) ApplyRuntimeConfig(ctx context.Context, target RuntimePodTarget, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
 	return runtimePodCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimePodServiceClient, ctx context.Context, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
-		return client.ApplyRuntimeConfig(ctx, request)
+		return client.ApplyRuntimeConfig(ctx, request, grpc.MaxCallSendMsgSize(sessionrpc.MaxBridgeAPIGRPCMessageBytes))
 	})
+}
+
+func runtimeCommandMessageLimit(request proto.Message) int {
+	if _, config := request.(*agentruntimev1.ApplyRuntimeConfigRequest); config {
+		return sessionrpc.MaxBridgeAPIGRPCMessageBytes
+	}
+	return sessionrpc.MaxRuntimeCommandGRPCMessageBytes
 }
 func (c *RuntimePodCommandClient) CleanupSession(ctx context.Context, target RuntimePodTarget, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
 	return runtimePodCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimePodServiceClient, ctx context.Context, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {

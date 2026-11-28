@@ -62,6 +62,8 @@ func NewRuntime(bridge bridgev1.AgentRuntimeBridgeServiceClient, runner *dbconne
 
 func (r *Runtime) Close() { r.placement.Close() }
 
+func (r *Runtime) ServeCommandsOn(port int) { r.delivery.RuntimeGRPCPort = port }
+
 func (r *Runtime) Deliverer(sender jobrunner.RuntimeCommandSender) jobrunner.RuntimePodDirectDeliverer {
 	return jobrunner.RuntimePodDirectDeliverer{Store: r.delivery, Sender: sender}
 }

@@ -112,6 +112,10 @@ pub fn runtime_command_message_bytes() -> usize {
     transport_bounds().max_runtime_command_message_bytes
 }
 
+pub fn runtime_config_message_bytes() -> usize {
+    transport_bounds().max_bridge_api_message_bytes
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("the peer address is not a host and a port")]
 pub struct AddressError;

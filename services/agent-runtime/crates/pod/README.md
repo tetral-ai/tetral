@@ -44,7 +44,10 @@ so that a healthy process is never taken for a dead one.
 
 The gRPC server serves `AgentRuntimePodService` with the runtime command
 message size, 4 MiB each way, and keepalive pings every 30 seconds with a
-10-second timeout. Every call passes this order:
+10-second timeout. `ApplyRuntimeConfig` alone decodes a request of up to the
+Bridge API's 64 MiB, and its handler takes a `content_json` of that size; a
+request above its method's size is refused by the server before it is decoded.
+Every call passes this order:
 
 | Step | Rule |
 | --- | --- |

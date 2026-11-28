@@ -16,12 +16,17 @@ use tetral_runtime_core::bridge_methods::{
     WriteEvent,
 };
 use tetral_runtime_core::failures::RuntimeFailure;
+use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_core::ids::{RuntimeProcessId, SessionId, WorkspaceId};
 use tetral_runtime_core::ports::{BridgeCalls, GatewayClient, ProviderEvents, SessionEventWriter};
+use tetral_runtime_core::session::{SessionHandle, SessionKey, SessionRegistry};
+use tetral_runtime_core::session_config::parse_session_config;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 use tetral_runtime_kernel::{Instant, Scope, Spawner, now, race, sleep};
 use tetral_runtime_pod::SERVICE;
 use tetral_runtime_pod::config::{ServiceAccount, bridge_method_policies, settings};
-use tetral_runtime_pod::grpc_server::{pod_grpc, pod_handlers, serve_pod_grpc};
+use tetral_runtime_pod::grpc_server::{PodHandlers, pod_grpc, pod_handlers, serve_pod_grpc};
+use tetral_runtime_pod::handlers::PodCommands;
 use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
 use tetral_runtime_ports::session_event_writer::BridgeSessionEventWriter;
@@ -33,7 +38,7 @@ use tetral_runtime_testkit::fake_tokens::FixedTokens;
 use tetral_runtime_testkit::pod_harness::ready_pod_state;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tonic::{Request, Response, Status};
 
 const RUNTIME_TABLE: &str = include_str!("../../../../observability.json");
@@ -45,9 +50,87 @@ struct Probe {
     scopes: HashMap<String, Scope>,
     bridge: Option<GrpcBridgeCalls<FixedTokens>>,
     gateway: Option<GrpcGatewayClient<FixedTokens>>,
+    commands: Option<ServedCommands>,
     metrics: Metrics,
     output: Output,
 }
+
+struct ServedCommands {
+    registry: SessionRegistry,
+    loads: watch::Sender<bridge::LoadContextResponse>,
+    applied: watch::Receiver<String>,
+    sessions: HashMap<String, SessionHandle>,
+}
+
+#[derive(Clone)]
+struct LoadAnswers {
+    loads: watch::Receiver<bridge::LoadContextResponse>,
+}
+
+impl BridgeCalls for LoadAnswers {
+    fn deadline<M: BridgeMethod>(
+        &self,
+        _request: &M::Request,
+        remaining: Option<Instant>,
+    ) -> Option<Instant> {
+        remaining
+    }
+
+    fn call<M: BridgeMethod>(
+        &self,
+        _request: M::Request,
+        _remaining: Option<Instant>,
+    ) -> impl Future<Output = Result<M::Response, RuntimeFailure>> + Send + 'static {
+        let bytes = self.loads.borrow().encode_to_vec();
+        async move {
+            if M::NAME != LoadContext::NAME {
+                return Err(RuntimeFailure::BridgeCall(GrpcCode::Unimplemented));
+            }
+            M::Response::decode(bytes.as_slice()).map_err(|_| RuntimeFailure::MalformedBridgeAnswer)
+        }
+    }
+}
+
+struct RecordingCommands {
+    commands: PodCommands,
+    applied: watch::Sender<String>,
+}
+
+macro_rules! delegating {
+    ($( $method:ident : $request:ident => $response:ident ),* $(,)?) => {
+        #[tonic::async_trait]
+        impl AgentRuntimePodService for RecordingCommands {
+            $(
+                async fn $method(&self, request: Request<pod::$request>) -> Result<Response<pod::$response>, Status> {
+                    self.commands.$method(request).await
+                }
+            )*
+
+            async fn apply_runtime_config(
+                &self,
+                request: Request<pod::ApplyRuntimeConfigRequest>,
+            ) -> Result<Response<pod::ApplyRuntimeConfigResponse>, Status> {
+                if let Some(pod::apply_runtime_config_request::Config::SessionConfig(config)) =
+                    &request.get_ref().config
+                {
+                    self.applied.send_replace(config.content_json.clone());
+                }
+                self.commands.apply_runtime_config(request).await
+            }
+        }
+    };
+}
+
+delegating!(
+    recover_thread: RecoverThreadRequest => RecoverThreadResponse,
+    accept_input: AcceptInputRequest => AcceptInputResponse,
+    accept_agent_mail: AcceptAgentMailRequest => AcceptAgentMailResponse,
+    accept_task_notification: AcceptTaskNotificationRequest => AcceptTaskNotificationResponse,
+    accept_non_starting_input: AcceptNonStartingInputRequest => AcceptNonStartingInputResponse,
+    interrupt: InterruptRequest => InterruptResponse,
+    resolve_tool_confirmation: ResolveToolConfirmationRequest => ResolveToolConfirmationResponse,
+    cleanup_session: CleanupSessionRequest => CleanupSessionResponse,
+);
 
 fn text(step: &Value, key: &str) -> String {
     step[key].as_str().unwrap_or_default().to_owned()
@@ -285,46 +368,125 @@ impl Probe {
                 reply(&self.output, &id, json!({}));
             }
             "stream" => self.stream(&id, &step),
-            "serve_pod" => {
-                let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await {
-                    Ok(listener) => listener,
-                    Err(error) => panic!("the probe binds no local port: {error}"),
-                };
-                let address: Option<SocketAddr> = listener.local_addr().ok();
-                let tokens = FixedTokens::answering(Ok(TokenReviewAnswer::Authenticated {
-                    username: "system:serviceaccount:tetral-system:job-runner".to_owned(),
-                    audiences: vec!["tetral-internal-grpc".to_owned()],
-                }));
-                let job_runner = ServiceAccount {
-                    namespace: "tetral-system".to_owned(),
-                    name: "job-runner".to_owned(),
-                };
-                let service = pod_grpc(
-                    pod_handlers(Answering),
-                    tokens,
-                    job_runner,
-                    ready_pod_state(&self.metrics),
-                    self.root.spawner(),
-                    SERVICE,
+            "serve_pod_commands" => {
+                let (loads, answers) = watch::channel(bridge::LoadContextResponse::default());
+                let (recorded, applied) = watch::channel(String::new());
+                let registry = SessionRegistry::start(
+                    &self.root.spawner(),
+                    LoadAnswers { loads: answers },
                     &self.metrics,
                 );
+                let commands = RecordingCommands {
+                    commands: PodCommands::new(
+                        registry.clone(),
+                        text(&step, "pod_uid"),
+                        RuntimeProcessId(text(&step, "process_id")),
+                    ),
+                    applied: recorded,
+                };
+                let address = self.serve(pod_handlers(commands)).await;
+                self.commands = Some(ServedCommands {
+                    registry,
+                    loads,
+                    applied,
+                    sessions: HashMap::new(),
+                });
+                reply(&self.output, &id, json!({"address": address}));
+            }
+            "ready" => {
                 let signal = self.root.signal();
-                drop(
-                    self.root
-                        .spawn(serve_pod_grpc(listener, service, async move {
-                            let _ = race(&signal, std::future::pending::<()>()).await;
-                        })),
-                );
-                reply(
-                    &self.output,
-                    &id,
-                    json!({"address": address.map(|address| address.to_string())}),
-                );
+                let served = self.served();
+                served.loads.send_replace(bridge::LoadContextResponse {
+                    runtime_config_json: text(&step, "config_json"),
+                    machine_table_json: text(&step, "machine_table_json"),
+                    retry_budgets: Some(bridge::RetryBudgets {
+                        provider_reschedule: 3,
+                        compaction_reschedule: 2,
+                    }),
+                    ..bridge::LoadContextResponse::default()
+                });
+                let session = text(&step, "session");
+                let key = SessionKey {
+                    workspace: WorkspaceId(text(&step, "workspace")),
+                    session: SessionId(session.clone()),
+                };
+                let ready = served
+                    .registry
+                    .ready(key, bridge::LoadContextRequest::default(), &signal)
+                    .await;
+                let resident = ready.is_ok();
+                if let Ok(handle) = ready {
+                    served.sessions.insert(session, handle);
+                }
+                reply(&self.output, &id, json!({"resident": resident}));
+            }
+            "read" => {
+                let signal = self.root.signal();
+                let served = self.served();
+                let cold = text(&step, "cold_json");
+                let applied = served.applied.borrow().clone();
+                let Some(handle) = served.sessions.get(&text(&step, "session")) else {
+                    panic!("a read follows the readiness of its session");
+                };
+                let body = match handle.thread_context(&signal).await {
+                    Ok(context) => json!({
+                        "generation": context.config.generation.0,
+                        "matches_cold": parse_session_config(&cold).ok().as_ref() == Some(&*context.config),
+                        "hot_equals_cold": applied == cold,
+                        "hot_bytes": applied.len(),
+                    }),
+                    Err(_) => json!({"gone": true}),
+                };
+                reply(&self.output, &id, body);
+            }
+            "serve_pod" => {
+                let address = self.serve(pod_handlers(Answering)).await;
+                reply(&self.output, &id, json!({"address": address}));
             }
             "exit" => return false,
             other => panic!("the probe has no step {other}"),
         }
         true
+    }
+
+    fn served(&mut self) -> &mut ServedCommands {
+        match &mut self.commands {
+            Some(served) => served,
+            None => panic!("a step of the served commands follows the step serve_pod_commands"),
+        }
+    }
+
+    async fn serve<H: AgentRuntimePodService>(&self, handlers: PodHandlers<H>) -> Option<String> {
+        let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await {
+            Ok(listener) => listener,
+            Err(error) => panic!("the probe binds no local port: {error}"),
+        };
+        let address: Option<SocketAddr> = listener.local_addr().ok();
+        let tokens = FixedTokens::answering(Ok(TokenReviewAnswer::Authenticated {
+            username: "system:serviceaccount:tetral-system:job-runner".to_owned(),
+            audiences: vec!["tetral-internal-grpc".to_owned()],
+        }));
+        let job_runner = ServiceAccount {
+            namespace: "tetral-system".to_owned(),
+            name: "job-runner".to_owned(),
+        };
+        let service = pod_grpc(
+            handlers,
+            tokens,
+            job_runner,
+            ready_pod_state(&self.metrics),
+            self.root.spawner(),
+            SERVICE,
+            &self.metrics,
+        );
+        let signal = self.root.signal();
+        drop(
+            self.root
+                .spawn(serve_pod_grpc(listener, service, async move {
+                    let _ = race(&signal, std::future::pending::<()>()).await;
+                })),
+        );
+        address.map(|address| address.to_string())
     }
 
     fn bridge(&self) -> GrpcBridgeCalls<FixedTokens> {
@@ -456,6 +618,7 @@ fn main() -> ExitCode {
             scopes: HashMap::new(),
             bridge: None,
             gateway: None,
+            commands: None,
             metrics: telemetry.metrics(),
             output,
         };
