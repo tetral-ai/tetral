@@ -318,7 +318,13 @@ time limit, with `cargo build --locked --release` in a container of the
 Dockerfile's Rust build image, with the checkout mounted at its own path and
 the host's cargo registry mounted, and gives the tests the program's path in
 `TETRAL_TEST_RUNTIME_PROGRAM`. The build's time is the dependency's setup time
-in the run's result.
+in the run's result. A Go test that runs the transport probe of
+`crates/testkit` declares `transport-probe`; the same command in the same
+container run builds the binary `transport-probe` beside the program, once
+for both dependencies, and the tests get its path in
+`TETRAL_TEST_TRANSPORT_PROBE`. The probe reads one JSON step a line from its
+standard input and writes one JSON line of what it observed for each step to
+its standard output.
 
 ## The CLI's tests
 

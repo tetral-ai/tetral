@@ -115,7 +115,7 @@ func dependenciesForCapabilities(exclusions []Exclusion) []string {
 		capabilities := append([]string{exclusion.Capability}, exclusion.Capabilities...)
 		for _, capability := range capabilities {
 			switch capability {
-			case "postgresql", "minio", "nats", "keycloak", "docker", "bun-workspaces", "envoy", "edge-envoy", "egctl", "bun-image", runtimeProgramDependency:
+			case "postgresql", "minio", "nats", "keycloak", "docker", "bun-workspaces", "envoy", "edge-envoy", "egctl", "bun-image", runtimeProgramDependency, transportProbeDependency:
 				set[capability] = true
 			}
 		}

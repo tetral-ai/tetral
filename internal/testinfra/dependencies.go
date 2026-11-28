@@ -47,6 +47,7 @@ type dependencyManager struct {
 	postgresDSN           string
 	runID                 string
 	root                  string
+	programBuilt          bool
 }
 
 type dependencyStarters struct {
@@ -229,13 +230,17 @@ func (m *dependencyManager) startSerialDependency(ctx context.Context, dependenc
 		if err := starters.image(ctx, m, dependency); err != nil {
 			return err
 		}
-	case runtimeProgramDependency:
+	case runtimeProgramDependency, transportProbeDependency:
 		if starters.program == nil {
 			return fmt.Errorf("runtime program dependency starter is unavailable")
+		}
+		if m.programBuilt {
+			return nil
 		}
 		if err := starters.program(ctx, m); err != nil {
 			return err
 		}
+		m.programBuilt = true
 	case "bun-workspaces":
 		if m.root == "" {
 			return fmt.Errorf("bun workspace dependency requires a repository root")

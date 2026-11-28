@@ -20,6 +20,7 @@ func TestRuntimeProgramIsBuiltOnceBeforeTheTestsThatDeclareIt(t *testing.T) {
 	declaring := []Selection{
 		{Group: "go", Packages: []string{"example.com/first"}, Dependencies: []string{"docker", runtimeProgramDependency}},
 		{Group: "go", Packages: []string{"example.com/second"}, Dependencies: []string{runtimeProgramDependency}},
+		{Group: "go", Packages: []string{"example.com/probing"}, Dependencies: []string{transportProbeDependency}},
 		{Group: "go", Packages: []string{"example.com/third"}},
 	}
 	for _, tc := range []struct {
@@ -28,12 +29,14 @@ func TestRuntimeProgramIsBuiltOnceBeforeTheTestsThatDeclareIt(t *testing.T) {
 		builds     int
 	}{
 		{name: "a plan whose tests declare the program holds one build", selections: declaring, builds: 1},
-		{name: "a plan whose tests declare no program holds none", selections: declaring[2:], builds: 0},
+		{name: "a plan whose tests declare the probe alone holds one build", selections: declaring[2:], builds: 1},
+		{name: "a plan whose tests declare no program holds none", selections: declaring[3:], builds: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := Plan{Profile: ProfileFull, Selections: tc.selections, Dependencies: selectedDependencies(tc.selections)}
-			if got := countOf(plan.Dependencies, runtimeProgramDependency); got != tc.builds {
-				t.Fatalf("plan dependencies %v hold %d Runtime program builds; want %d", plan.Dependencies, got, tc.builds)
+			planned := countOf(plan.Dependencies, runtimeProgramDependency) + countOf(plan.Dependencies, transportProbeDependency)
+			if (planned > 0) != (tc.builds == 1) {
+				t.Fatalf("plan dependencies %v hold the program = %t; want %t", plan.Dependencies, planned > 0, tc.builds == 1)
 			}
 			builds := 0
 			starters := dependencyStarters{
@@ -102,7 +105,7 @@ func TestRuntimeProgramBuildRunsTheLockedReleaseBuildInTheImagesRustImage(t *tes
 		"--user " + strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()),
 		"--env RUSTUP_TOOLCHAIN=1.100.0",
 		"--workdir " + filepath.Join(root, "services", "agent-runtime"),
-		build.image + " cargo build --locked --release --bin tetral-agent-runtime",
+		build.image + " cargo build --locked --release --bin tetral-agent-runtime --bin transport-probe",
 	} {
 		if !strings.Contains(command, want) {
 			t.Fatalf("program build command %q lacks %q", command, want)

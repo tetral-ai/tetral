@@ -14,8 +14,11 @@ import (
 
 const (
 	runtimeProgramDependency = "runtime-program"
+	transportProbeDependency = "transport-probe"
 	EnvTestRuntimeProgram    = "TETRAL_TEST_RUNTIME_PROGRAM"
+	EnvTestTransportProbe    = "TETRAL_TEST_TRANSPORT_PROBE"
 	runtimeProgramName       = "tetral-agent-runtime"
+	transportProbeName       = "transport-probe"
 	runtimeProgramCargoHome  = "/cargo-home"
 )
 
@@ -35,6 +38,10 @@ func (build runtimeProgramBuild) program() string {
 	return filepath.Join(build.workspace(), "target", "release", runtimeProgramName)
 }
 
+func (build runtimeProgramBuild) probe() string {
+	return filepath.Join(build.workspace(), "target", "release", transportProbeName)
+}
+
 func (build runtimeProgramBuild) command() []string {
 	return []string{
 		"docker", "run", "--rm", "--platform", "linux/amd64",
@@ -47,7 +54,7 @@ func (build runtimeProgramBuild) command() []string {
 		"--env", "CARGO_HOME=" + runtimeProgramCargoHome,
 		"--env", "RUSTUP_TOOLCHAIN=" + build.toolchain,
 		build.image,
-		"cargo", "build", "--locked", "--release", "--bin", runtimeProgramName,
+		"cargo", "build", "--locked", "--release", "--bin", runtimeProgramName, "--bin", transportProbeName,
 	}
 }
 
@@ -123,10 +130,15 @@ func (m *dependencyManager) buildRuntimeProgram(ctx context.Context) error {
 	if err := runQuiet(ctx, command[0], command[1:]...); err != nil {
 		return fmt.Errorf("build the Runtime program: %w", err)
 	}
-	if _, err := os.Stat(build.program()); err != nil {
-		return fmt.Errorf("the Runtime program build left no program: %w", err)
+	for _, built := range []string{build.program(), build.probe()} {
+		if _, err := os.Stat(built); err != nil {
+			return fmt.Errorf("the Runtime program build left no %s: %w", filepath.Base(built), err)
+		}
 	}
-	m.environment = append(withoutEnvironmentVariable(m.environment, EnvTestRuntimeProgram), EnvTestRuntimeProgram+"="+build.program())
-	m.evidence = append(m.evidence, DependencyEvidence{Name: runtimeProgramDependency, Source: "runner-build", Identity: build.image, Version: build.toolchain})
+	m.environment = append(withoutEnvironmentVariable(withoutEnvironmentVariable(m.environment, EnvTestRuntimeProgram), EnvTestTransportProbe),
+		EnvTestRuntimeProgram+"="+build.program(), EnvTestTransportProbe+"="+build.probe())
+	for _, name := range []string{runtimeProgramDependency, transportProbeDependency} {
+		m.evidence = append(m.evidence, DependencyEvidence{Name: name, Source: "runner-build", Identity: build.image, Version: build.toolchain})
+	}
 	return nil
 }
