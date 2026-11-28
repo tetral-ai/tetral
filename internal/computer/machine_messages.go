@@ -12,14 +12,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Changes a machine message reports.
 const (
 	ChangeAdded    = "added"
 	ChangeRemoved  = "removed"
 	ChangeReplaced = "replaced"
 )
 
-// RuntimeRow is one computer as the Runtime's machine table holds it.
 type RuntimeRow struct {
 	ComputerID       string                `json:"computerId"`
 	Kind             string                `json:"kind"`
@@ -29,8 +27,6 @@ type RuntimeRow struct {
 	DriveExclude     []RuntimeDriveExclude `json:"driveExclude"`
 }
 
-// RuntimeRepository is one repository of a cloud computer at its resolved
-// clone path.
 type RuntimeRepository struct {
 	URL  string `json:"url"`
 	Path string `json:"path"`
@@ -41,8 +37,6 @@ type RuntimeDriveExclude struct {
 	Paths   []string `json:"paths"`
 }
 
-// ReadRuntimeRow projects one computer of the Session as its Runtime row,
-// whatever its association state.
 func ReadRuntimeRow(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID string) (RuntimeRow, error) {
 	objects, err := scanObjects(tx.Query(ctx, `SELECT `+objectColumns+` FROM computers WHERE workspace_id=$1 AND session_id=$2 AND id=$3`,
 		string(ws), sessionID, computerID))
@@ -69,11 +63,6 @@ func ReadRuntimeRow(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sess
 	return row, nil
 }
 
-// WriteMachineMessageTx writes, in the transaction that makes the change, one
-// machine message about a computer: a session_machine_messages row holding the
-// change and the computer's Runtime row at that moment, and the
-// machine_message input of the Session's main thread with the same
-// runtime_input_id.
 func WriteMachineMessageTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID, change string, now time.Time) error {
 	row, err := ReadRuntimeRow(ctx, tx, ws, sessionID, computerID)
 	if err != nil {
