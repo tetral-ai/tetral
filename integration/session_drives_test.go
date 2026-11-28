@@ -17,7 +17,6 @@ import (
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
 )
 
-// createDrive creates a drive through the drive API and returns its ID.
 func (f *machineTools) createDrive() string {
 	f.t.Helper()
 	status, body := f.developer(http.MethodPost, "/v1/drives", `{}`)
@@ -30,8 +29,6 @@ func (f *machineTools) createDrive() string {
 	return object.ID
 }
 
-// requireAnswer checks that a developer request answers status with an
-// error body of errorType.
 func (f *machineTools) requireAnswer(method, path, body string, status int, errorType string) {
 	f.t.Helper()
 	got, response := f.developer(method, path, body)
@@ -44,22 +41,18 @@ func driveBody(driveID, access string) string {
 	return `{"drive_id":` + quoteJSON(driveID) + `,"access":` + quoteJSON(access) + `}`
 }
 
-// bind adds a drive binding, which must answer 201 with exactly the binding.
 func (s *toolSession) bind(driveID, access string) {
 	s.f.t.Helper()
 	status, body := s.f.developer(http.MethodPost, "/v1/sessions/"+s.id+"/drives", driveBody(driveID, access))
 	requireBindingBody(s.f.t, status, body, http.StatusCreated, driveID, access)
 }
 
-// rebind changes a binding's access, which must answer 200 with exactly the
-// binding.
 func (s *toolSession) rebind(driveID, access string) {
 	s.f.t.Helper()
 	status, body := s.f.developer(http.MethodPost, "/v1/sessions/"+s.id+"/drives/"+driveID, `{"access":`+quoteJSON(access)+`}`)
 	requireBindingBody(s.f.t, status, body, http.StatusOK, driveID, access)
 }
 
-// unbind removes a binding, which must answer 204.
 func (s *toolSession) unbind(driveID string) {
 	s.f.t.Helper()
 	if status, body := s.f.developer(http.MethodDelete, "/v1/sessions/"+s.id+"/drives/"+driveID, ""); status != http.StatusNoContent {
@@ -75,7 +68,6 @@ func requireBindingBody(t testing.TB, status int, body []byte, want int, driveID
 	}
 }
 
-// sessionDrives reads the drives of the Session object of sessionID.
 func (f *machineTools) sessionDrives(sessionID string) []protocol.DriveBinding {
 	f.t.Helper()
 	status, body := f.developer(http.MethodGet, "/v1/sessions/"+sessionID, "")
@@ -100,7 +92,6 @@ func decodeSessionDrives(t testing.TB, status int, body []byte) []protocol.Drive
 	return drives
 }
 
-// sorted is drives in UTF-8 byte order of drive_id.
 func sorted(drives ...protocol.DriveBinding) []protocol.DriveBinding {
 	sort.Slice(drives, func(i, j int) bool { return drives[i].DriveID < drives[j].DriveID })
 	return drives
@@ -114,14 +105,12 @@ func ro(driveID string) protocol.DriveBinding {
 	return protocol.DriveBinding{DriveID: driveID, Access: "read_only"}
 }
 
-// drivesSent counts the session.drives instructions sent for sessionID.
 func (f *machineTools) drivesSent(sessionID string) int {
 	f.t.Helper()
 	return f.count(`SELECT count(*) FROM connection_instructions WHERE type='session.drives'
 		AND convert_from(envelope,'UTF8')::jsonb#>>'{payload,session_id}'=$1`, sessionID)
 }
 
-// driveSet reads the drive set of bindingID.
 func (f *machineTools) driveSet(bindingID string) []protocol.DriveBinding {
 	f.t.Helper()
 	var drives []protocol.DriveBinding
@@ -133,20 +122,16 @@ func (f *machineTools) driveSet(bindingID string) []protocol.DriveBinding {
 	return drives
 }
 
-// bindingOf is the binding of computerID.
 func (f *machineTools) bindingOf(computerID string) string {
 	f.t.Helper()
 	return f.computerRow(computerID)["binding_id"].(string)
 }
 
-// running starts s's turn again, so a call can be admitted.
 func (s *toolSession) running() {
 	s.f.t.Helper()
 	s.f.exec(`UPDATE session_runtime_status SET status='running' WHERE workspace_id=$1 AND session_id=$2`, string(s.f.ws), s.id)
 }
 
-// drivesInstruction reads the next event, which must be a session.drives
-// to bindingID with drives.
 func (st *cliStream) drivesInstruction(bindingID string, drives []protocol.DriveBinding) enginetest.Event {
 	st.f.t.Helper()
 	event := st.next()
@@ -157,8 +142,6 @@ func (st *cliStream) drivesInstruction(bindingID string, drives []protocol.Drive
 	return event
 }
 
-// nextPrepare reads the next event, which must be a session.prepare with
-// drives.
 func (st *cliStream) nextPrepare(drives []protocol.DriveBinding) enginetest.Event {
 	st.f.t.Helper()
 	event := st.next()
@@ -169,16 +152,12 @@ func (st *cliStream) nextPrepare(drives []protocol.DriveBinding) enginetest.Even
 	return event
 }
 
-// appliedReport is the applied report of the session.drives event as
-// messageID.
 func (st *cliStream) appliedReport(event enginetest.Event, messageID string) protocol.SessionStatus {
 	payload := event.Envelope.Payload.(protocol.SessionDrivesPayload)
 	return protocol.SessionStatus{ConnectionID: st.connectionID, MessageID: messageID, RequestMessageID: event.Envelope.MessageID,
 		SessionID: payload.SessionID, BindingID: payload.BindingID, Status: "applied"}
 }
 
-// applied posts the applied report of event as messageID, which must be
-// acknowledged.
 func (st *cliStream) applied(event enginetest.Event, messageID string) {
 	st.f.t.Helper()
 	report := st.appliedReport(event, messageID)
@@ -186,7 +165,6 @@ func (st *cliStream) applied(event enginetest.Event, messageID string) {
 	st.post(report)
 }
 
-// refusedReport posts report, which must answer 409 unknown_instruction.
 func (st *cliStream) refusedReport(report protocol.SessionStatus) {
 	st.f.t.Helper()
 	response, err := st.cli.Post(st.f.ctx, "/v1/client/session-status", protocol.Encode(report))
@@ -198,8 +176,6 @@ func (st *cliStream) refusedReport(report protocol.SessionStatus) {
 	}
 }
 
-// padPrepare sets computerID's drive exclusions so that its session.prepare
-// with drives is size bytes, or clears them when size is 0.
 func (s *toolSession) padPrepare(computerID string, drives []protocol.DriveBinding, size int) {
 	s.f.t.Helper()
 	exclude := []computer.DriveExclude{}
@@ -222,8 +198,6 @@ func (s *toolSession) padPrepare(computerID string, drives []protocol.DriveBindi
 	s.f.exec(`UPDATE computers SET drive_exclude=$2 WHERE id=$1`, computerID, string(raw))
 }
 
-// paddingPath is the i-th distinct excluded path of n bytes, its segments
-// within the contract's 255 bytes.
 func paddingPath(i, n int) string {
 	path := []byte(strings.Repeat("a", n))
 	path[0], path[1] = byte('a'+i%26), byte('a'+i/26)
@@ -233,16 +207,6 @@ func paddingPath(i, n int) string {
 	return string(path)
 }
 
-// Creation refuses a drive listed twice, another access and a drive that is
-// missing or deleted, and creates no drive, nor does a creation without
-// drives; the three routes answer their statuses and bodies, refuse a running
-// Session and a drive already bound, bind a removed drive again, and send one
-// session.drives per change to the prepared binding and none for the same
-// access; a bound drive cannot be deleted until its binding is removed; an
-// addition after
-// which the computer's session.prepare would exceed 65,536 bytes, alone or
-// with the binding's unapplied drive set, is refused and writes nothing, and
-// one after which it is exactly 65,536 bytes is accepted.
 func TestSessionDriveRoutesAnswerTheirTable(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -258,10 +222,9 @@ func TestSessionDriveRoutesAnswerTheirTable(t *testing.T) {
 	sessions, drives := f.count(`SELECT count(*) FROM sessions`), f.count(`SELECT count(*) FROM drives`)
 	for _, row := range []struct {
 		name, drives string
-		// send is developerOutside for a body the API's file does not allow.
-		send      func(method, path, body string) (int, []byte)
-		status    int
-		errorType string
+		send         func(method, path, body string) (int, []byte)
+		status       int
+		errorType    string
 	}{
 		{"a drive listed twice", "[" + driveBody(team, "read_only") + "," + driveBody(team, "read_write") + "]", f.developer, http.StatusBadRequest, "invalid_request_error"},
 		{"another access", "[" + driveBody(team, "write") + "]", f.developerOutside, http.StatusBadRequest, "invalid_request_error"},
@@ -338,12 +301,6 @@ func TestSessionDriveRoutesAnswerTheirTable(t *testing.T) {
 	stream.quiet(300 * time.Millisecond)
 }
 
-// While a computer's first session.prepare is unanswered, a binding change
-// is held to the drives that preparation carried as well: once it is
-// prepared it is sent the new bindings, and until it applies them a new
-// connection's session.prepare carries both. A change after which that
-// session.prepare is exactly 65,536 bytes is accepted, one byte more is
-// refused, and the new connection's session.prepare stays within its event.
 func TestADriveChangeDuringTheFirstPreparationKeepsTheNextPrepareWithinItsLimit(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -369,8 +326,6 @@ func TestADriveChangeDuringTheFirstPreparationKeepsTheNextPrepareWithinItsLimit(
 	s.padPrepare(computerID, both, 65536)
 	s.bind(second, "read_only")
 
-	// Prepared with first, the binding is sent second; until it applies
-	// that, the next connection's session.prepare carries both.
 	stream.report(prepare, "")
 	stream.drivesInstruction(prepare.Envelope.Payload.(protocol.SessionPreparePayload).BindingID, []protocol.DriveBinding{ro(second)})
 	f.exec(`UPDATE instance_connections SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`, stream.connectionID)
@@ -381,9 +336,6 @@ func TestADriveChangeDuringTheFirstPreparationKeepsTheNextPrepareWithinItsLimit(
 	}
 }
 
-// A drive bound only by a deleted Session can be deleted, and the drive
-// cleanup, on the installed cleanup role, then removes its row with that
-// Session's binding.
 func TestADriveBoundOnlyByADeletedSessionIsCleanedUp(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -406,14 +358,6 @@ func TestADriveBoundOnlyByADeletedSessionIsCleanedUp(t *testing.T) {
 	}
 }
 
-// After a removal, each prepared binding gets one session.drives, the
-// binding whose close was sent none, and the binding whose preparation is
-// outstanding none until its prepared report, then exactly one; a binding's
-// drive set keeps the removed drive until its applied report and drops it
-// then. A protocol-error report naming a session.drives changes nothing.
-// Removing the last drive sends an empty session.drives, whose applied
-// report empties the drive set. A call admitted after two changes is sent
-// after both.
 func TestDriveChangesReachEachPreparedBinding(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -499,14 +443,6 @@ func TestDriveChangesReachEachPreparedBinding(t *testing.T) {
 	}
 }
 
-// A machine offline while a drive is removed and another set read_only is
-// prepared again, on a new binding and with no close of the ended one, with
-// its last prepared drive set, also after a failed preparation; its prepared report sends exactly one session.drives with the
-// Session's bindings, before the tool.execute of the call that waited for
-// it, and the new binding keeps the old drives and access until its applied
-// report, which only that binding may send. A failed preparation's drives
-// never count as prepared. Of two prepared bindings on the instance, the
-// latest one's drive set prepares the machine again.
 func TestAnOfflineMachineIsPreparedWithItsLastDriveSet(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -541,7 +477,6 @@ func TestAnOfflineMachineIsPreparedWithItsLastDriveSet(t *testing.T) {
 	if _, sent := next.execute(); sent.ToolUseEventID != use {
 		t.Fatalf("tool.execute for %s; want the waiting call %s", sent.ToolUseEventID, use)
 	}
-	// The failed binding on the same connection may not answer it.
 	wrong := next.appliedReport(drives, "applied_failed_binding")
 	wrong.BindingID = failed.Envelope.Payload.(protocol.SessionPreparePayload).BindingID
 	next.refusedReport(wrong)
@@ -556,8 +491,6 @@ func TestAnOfflineMachineIsPreparedWithItsLastDriveSet(t *testing.T) {
 		t.Fatalf("%d session.drives sent; want exactly one", sent)
 	}
 
-	// A computer never prepared: its failed preparation's drives do not
-	// count, so the next one carries the Session's bindings of that moment.
 	freshCLI := f.userInstance("fresh")
 	fresh := f.connect(freshCLI, everyTool)
 	freshComputer := s.userComputer(freshCLI)
@@ -570,21 +503,12 @@ func TestAnOfflineMachineIsPreparedWithItsLastDriveSet(t *testing.T) {
 	s.admitted(freshComputer, "make")
 	fresh.nextPrepare([]protocol.DriveBinding{rw(notes)})
 
-	// The laptop's first binding still holds the old set, its latest only
-	// notes, read_write by the unapplied send.
 	next.expire()
 	last := next.reopen()
 	last.ready(nil)
 	last.nextPrepare([]protocol.DriveBinding{rw(notes)})
 }
 
-// An applied report must name a session.drives on its connection; its
-// mount failures and lost changes write one error each, and
-// neither a replay, a second report of the instruction nor a ready that
-// repeats an entry writes one again; a ready's entry naming another
-// session.drives writes its own, and nothing is written for that instruction
-// before the ready. A lost-changes error names the computer and the entry's
-// paths and is terminal.
 func TestAppliedReportsWriteTheirErrorsOnce(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
