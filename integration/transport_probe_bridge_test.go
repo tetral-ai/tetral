@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -21,6 +24,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tetral-ai/tetral/integration/transporttest"
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
@@ -46,6 +50,7 @@ type probedBridge struct {
 	hold            atomic.Bool
 	responseBytes   atomic.Int64
 	writeEventBytes atomic.Int64
+	writeEventText  atomic.Int64
 	contents        atomic.Pointer[[]*bridgev1.InputContent]
 	seen            chan bridgeCallSeen
 	held            chan bridgeHeldCall
@@ -175,6 +180,7 @@ func (b *probedBridge) WriteEvent(ctx context.Context, request *bridgev1.WriteEv
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	b.writeEventBytes.Store(int64(proto.Size(request)))
+	b.writeEventText.Store(int64(runtimecontrol.RuntimeJSONBytes(request.GetAssistantContextDelta().GetParts()[0].GetText().GetText())))
 	if err := b.wait(ctx, "WriteEvent"); err != nil {
 		return nil, err
 	}
@@ -182,6 +188,41 @@ func (b *probedBridge) WriteEvent(ctx context.Context, request *bridgev1.WriteEv
 	return &bridgev1.WriteEventResponse{Outcome: &bridgev1.WriteEventResponse_Committed{
 		Committed: &bridgev1.WriteEventCommitted{EventId: request.GetPreallocatedEventId(), AssignedMessageSequence: &sequence},
 	}}, nil
+}
+
+func largestProviderContextText(t *testing.T) int64 {
+	t.Helper()
+	var limits struct {
+		MaxProviderContextTextJSONBytes int64 `json:"MaxProviderContextTextJsonBytes"`
+	}
+	raw := transporttest.Must(os.ReadFile(filepath.Join(transporttest.RepositoryRoot(t), "services/gateway/packages/protocol/src/content-limits.json")))
+	if err := json.Unmarshal(raw, &limits); err != nil || limits.MaxProviderContextTextJSONBytes <= 0 {
+		t.Fatalf("content-limits.json gives no MaxProviderContextTextJsonBytes: %v", err)
+	}
+	return limits.MaxProviderContextTextJSONBytes
+}
+
+func writeEventDeadlineMs(t *testing.T, requestBytes int64) float64 {
+	t.Helper()
+	var rows []struct {
+		Method       string
+		TimeoutMs    float64
+		Kind         string
+		PerMiBMs     float64
+		MaxTimeoutMs float64
+	}
+	raw := transporttest.Must(os.ReadFile(filepath.Join(transporttest.RepositoryRoot(t), "services/agent-runtime/bridge-method-policy.json")))
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatalf("bridge-method-policy.json does not parse: %v", err)
+	}
+	for _, row := range rows {
+		if row.Method == "WriteEvent" && row.Kind == "size_scaled" {
+			scaled := math.Ceil(row.PerMiBMs * float64(requestBytes) / (1 << 20))
+			return math.Min(row.TimeoutMs+scaled, math.Max(row.MaxTimeoutMs, row.TimeoutMs))
+		}
+	}
+	t.Fatal("bridge-method-policy.json gives WriteEvent no size-scaled row")
+	return 0
 }
 
 type connectionCount struct {
@@ -399,8 +440,11 @@ func TestTransportProbeBridgeCallsHoldTheirDeadlinesSizesAndConnectionAgainstBri
 	elapsed, _ := largest["elapsed_ms"].(float64)
 	deadline, _ := largest["deadline_ms"].(float64)
 	sent, _ := largest["request_bytes"].(float64)
-	if received := bridge.writeEventBytes.Load(); largest["outcome"] != "answer" || deadline <= 0 || elapsed >= deadline || int64(sent) != received {
-		t.Fatalf("the largest agent.message ended %v and Bridge received %d bytes; want an answer within the deadline its %v bytes give, as received", largest, received, sent)
+	received, text := bridge.writeEventBytes.Load(), bridge.writeEventText.Load()
+	want, limit := writeEventDeadlineMs(t, received), largestProviderContextText(t)
+	if largest["outcome"] != "answer" || deadline < want || deadline > want+1 || elapsed >= deadline || int64(sent) != received || text != limit {
+		t.Fatalf("the largest agent.message ended %v and Bridge received %d bytes with a text of %d JSON bytes; want an answer within the %v ms that %d bytes give, as sent, and a text of %d JSON bytes",
+			largest, received, text, want, received, limit)
 	}
 
 	before := connections.counts()
