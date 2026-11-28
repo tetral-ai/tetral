@@ -144,3 +144,72 @@ func TestTheSessionIdleIsBuiltFromTheThreadRows(t *testing.T) {
 		}
 	})
 }
+
+func TestTheSessionRunsExactlyWhileOneOfItsThreadsRunsOrWaitsForARetry(t *testing.T) {
+	s := newRowsSession(t)
+	type observed struct {
+		status           string
+		running, idles   int
+		lastIdleStopType string
+	}
+	observe := func() observed {
+		t.Helper()
+		var got observed
+		if err := s.admin.QueryRowContext(s.ctx, `SELECT status,
+			(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='session.status_running' AND session_thread_id IS NULL),
+			(SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='session.status_idle' AND session_thread_id IS NULL),
+			COALESCE((SELECT payload_json::jsonb->'stop_reason'->>'type' FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='session.status_idle' AND session_thread_id IS NULL ORDER BY insert_stream_position DESC LIMIT 1), '')
+			FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1`, s.sessionID).Scan(&got.status, &got.running, &got.idles, &got.lastIdleStopType); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	before := observe()
+	step := func(name, status string, running, idles int) observed {
+		t.Helper()
+		got := observe()
+		if got.status != status || got.running != before.running+running || got.idles != before.idles+idles {
+			t.Fatalf("after %s: %s with %d running and %d idle events more; want %s with %d and %d", name, got.status, got.running-before.running, got.idles-before.idles, status, running, idles)
+		}
+		before = got
+		return got
+	}
+
+	mainRun, _ := s.openRun(s.mainID, "delegate")
+	step("the main thread's run starts", "running", 1, 0)
+	first, second := s.child(), s.child()
+	step("two children are created", "running", 0, 0)
+	firstRun, _ := s.openRun(first, "")
+	step("a child's run starts", "running", 0, 0)
+	if response := s.idle(s.mainID, mainRun, "end_turn"); response.GetCommitted() == nil {
+		t.Fatalf("the main thread's idle = %v", response)
+	}
+	step("the main thread goes idle while the child runs", "running", 0, 0)
+	s.failWithRetry(first)
+	if status := s.threadRow(first).Status; status != "rescheduling" {
+		t.Fatalf("the child waiting for its retry is %s; want rescheduling", status)
+	}
+	step("the child waits before a retry", "running", 0, 0)
+	requestID := id.New("mreq_")
+	s.start(first, requestID, s.through(first))
+	if response := s.end(first, &bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "end_turn"}); response.GetCommitted() == nil {
+		t.Fatalf("the end of the child's retried request = %v", response)
+	}
+	if response := s.idle(first, firstRun, "end_turn"); response.GetCommitted() == nil {
+		t.Fatalf("the child's idle = %v", response)
+	}
+	step("the child's run ends", "idle", 0, 1)
+
+	s.openRun(second, "")
+	step("a child's run starts again", "running", 1, 0)
+	terminated, err := s.bridge.CommitRuntimeTermination(s.ctx, &bridgev1.CommitRuntimeTerminationRequest{
+		Scope: s.scope(second), RuntimeWriteId: s.writeID("the child's termination"),
+		Failure: &bridgev1.RuntimeFailure{Type: "provider", Code: "provider_error", Message: "The provider failed."},
+	})
+	if err != nil || terminated.GetCommitted() == nil {
+		t.Fatalf("the child's termination = %v, %v", terminated, err)
+	}
+	if got := step("the child is terminated in its run while the main thread is idle", "idle", 0, 1); got.lastIdleStopType != "end_turn" {
+		t.Fatalf("the Session's idle after the termination has the stop reason %s; want the main thread's end_turn", got.lastIdleStopType)
+	}
+}
