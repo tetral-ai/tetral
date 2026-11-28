@@ -2,7 +2,6 @@ package runtimecontrol
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -112,7 +111,17 @@ func closeOutThreadApprovalsTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 			return false, err
 		}
 	}
-	waiting := slices.DeleteFunc(slices.Clone(thread.StopReasonEventIDs), func(eventID string) bool { return slices.Contains(approvals, eventID) })
+	var waiting []string
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(array_agg(waited.event_id ORDER BY waited.position), '{}')
+		   FROM unnest($4::text[]) WITH ORDINALITY AS waited(event_id, position)
+		  WHERE EXISTS (SELECT 1 FROM session_tool_calls
+		                 WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		                   AND tool_use_event_id = waited.event_id AND status = 'pending' AND result_event_id IS NULL)`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), thread.StopReasonEventIDs,
+	).Scan(pgtype.NewMap().SQLScanner(&waiting)); err != nil {
+		return false, err
+	}
 	switch {
 	case len(waiting) > 0:
 		_, err = WriteThreadIdleTx(ctx, tx, ThreadIdle{Scope: scope, Thread: thread, StopReason: StopReasonRequiresAction, EventIDs: waiting, RuntimeWriteID: writeID, Now: now})

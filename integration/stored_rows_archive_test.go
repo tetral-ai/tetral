@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -874,4 +876,84 @@ func TestAnInputAcceptedWhileTheSessionOwesInputOrRunsLeavesItsState(t *testing.
 			t.Fatalf("after the input during the run the Session holds %s with the row %s; want running with the input waiting", got, s.mailbox(waiting))
 		}
 	})
+}
+
+func (s *rowsSession) waitForCallsInOpenRun(threadID, runID string, permissions ...string) []string {
+	s.t.Helper()
+	requestID := id.New("mreq_")
+	s.start(threadID, requestID, s.through(threadID))
+	var calls []string
+	for index, permission := range permissions {
+		calls = append(calls, s.call(threadID, requestID, id.New("call_"), "Read", fmt.Sprintf(`{"file_path":"%d.txt"}`, index), permission))
+	}
+	if response := s.end(threadID, &bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "tool_calls"}); response.GetCommitted() == nil {
+		s.t.Fatalf("end of the request of %s that asks = %v", threadID, response)
+	}
+	if response := s.idle(threadID, runID, "requires_action", calls...); response.GetCommitted() == nil {
+		s.t.Fatalf("the idle of %s that waits for %v = %v", threadID, calls, response)
+	}
+	return calls
+}
+
+func TestTheIdleAfterTheArchiveNamesOnlyTheCallsThatStillWait(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		child bool
+		bound bool
+	}{
+		{"main thread with a binding", false, true}, {"main thread without a binding", false, false},
+		{"child thread with a binding", true, true}, {"child thread without a binding", true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newRowsSession(t)
+			mainRun, _ := s.openRun(s.mainID, "read two files")
+			threadID, runID := s.mainID, mainRun
+			if c.child {
+				threadID = s.child()
+				s.idle(s.mainID, mainRun, "end_turn")
+				runID, _ = s.openRun(threadID, "")
+			}
+			calls := s.waitForCallsInOpenRun(threadID, runID, "ask", "ask")
+			resolved, open := calls[0], calls[1]
+			answer := s.answerCall(resolved, "allow")
+			s.acceptByTheRuntime(answer)
+			s.settle(threadID, resolved, "a")
+			if response := s.commit(threadID, answer); response.GetCommitted() == nil {
+				t.Fatalf("the commit of the answer = %v", response)
+			}
+			if row := s.threadRow(threadID); row.Status != "idle" || row.StopReason.String != "requires_action" || row.StopEventIDs != resolved+","+open {
+				t.Fatalf("the thread before the archive = %+v; want idle, its idle naming %s and %s", row, resolved, open)
+			}
+			if row := s.callRow(resolved); row.Status != "resolved" || row.Result == "" {
+				t.Fatalf("the answered call before the archive = %+v; want resolved with its result", row)
+			}
+			if !c.bound {
+				s.unbind()
+			}
+			primary, threadList := s.listed(""), s.listed(threadID)
+			waitingIdles := s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type IN ('session.status_idle','session.thread_status_idle') AND payload_json::jsonb->'stop_reason'->>'type'='requires_action'`)
+
+			s.archiveByTheAPI()
+			idleType := map[bool]string{false: "session.status_idle", true: "session.thread_status_idle"}[c.child]
+			after := listedAfter(t, s.listed(threadID), len(threadList))
+			want := []listedEvent{{Type: "agent.tool_result", Call: open}, {Type: idleType, StopReason: "end_turn"}}
+			if !reflect.DeepEqual(after, want) {
+				t.Fatalf("the thread's list after the archive = %+v; want %+v", after, want)
+			}
+			primaryAfter := listedAfter(t, s.listed(""), len(primary))
+			if last := primaryAfter[len(primaryAfter)-1]; last != (listedEvent{Type: "session.status_idle", StopReason: "end_turn"}) {
+				t.Fatalf("the primary list after the archive = %+v; want it to end with the Session idle with end_turn", primaryAfter)
+			}
+			if row := s.callRow(open); row.Status != "cancelled" {
+				t.Fatalf("the open call after the archive = %+v; want cancelled", row)
+			}
+			if got := s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='agent.tool_result' AND tool_use_event_id=$2`, open); got != 1 {
+				t.Fatalf("the open call has %d results; want one", got)
+			}
+			if got := s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type IN ('session.status_idle','session.thread_status_idle') AND payload_json::jsonb->'stop_reason'->>'type'='requires_action'`); got != waitingIdles {
+				t.Fatalf("the archive changed the earlier idles: %d waiting idles, want %d", got, waitingIdles)
+			}
+			s.latestSessionIdleNamesNoEndedCall()
+		})
+	}
 }
