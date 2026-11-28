@@ -33,7 +33,9 @@
     "method": "WriteEvent",
     "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/WriteEvent",
     "timeoutMs": 3000,
-    "kind": "size_scaled"
+    "kind": "size_scaled",
+    "perMiBMs": 2000,
+    "maxTimeoutMs": 30000
   },
   {
     "method": "SettleToolResult",
