@@ -356,8 +356,10 @@ it preserves the stated invariants and passes the named suites.
   Bun 1.3.14 in the bounded primitive control. This budget is not a JavaScript heap/RSS cap. Complete text
   retains the 16 MiB canonical JSON limit, tool input 4 MiB, metadata 16 KiB, and
   reasoning 16 parts / 2 MiB per request. These shared contracts are defined once in
-  `packages/protocol/src/content-limits.json`, imported by TS and checked against
-  the Go Bridge projection. Provider deltas and raw
+  `packages/protocol/src/content-limits.json`, imported by TS, read by the
+  Runtime's `crates/ports` for the largest request it sends and the largest
+  stream event it receives, and checked against the Go Bridge projection.
+  Provider deltas and raw
   provider chunks are hot-only and never forwarded; the gateway never writes
   events, messages, or usage; credentials never reach Runtime or Bridge; a
   deterministic request-shape rejection is `INVALID_ARGUMENT` and non-retryable.
