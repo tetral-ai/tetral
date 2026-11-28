@@ -185,6 +185,7 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 | `session_runtime_inbox` | `queued`/`delivering`/`accepted` → `cancelled` under a barrier-stale job | `CancelActiveInputTx`, in `CancelLeasedRuntimeInputCustodyTx` | Job Runner |
 | `session_runtime_inbox` | `queued`/`delivering` → `queued` with no binding under a deferred job | `DeferInputDeliveryTx`, in `DeferLeasedRuntimeInputCustodyTx` | Job Runner |
 | `session_runtime_inbox` | `queued`/`delivering`/`accepted`/`parked` → `cancelled` at the Session's deletion | `CancelDeletedSessionInputsTx` | API (`internal/session`) |
+| `session_runtime_inbox` | at a termination, the thread's (or, Session-wide, every thread's) `delivering`/`accepted` rows, its `queued`/`parked` task notifications and, when the termination includes them, its other `queued`/`parked` rows → `cancelled`, keeping `run_id` and writing no entry or event, so a task notification that a run took goes `accepted` → `cancelled` | `cancelRuntimeTerminationInputsTx`, in `SettleRuntimeTerminationTx` | Bridge, Job Runner |
 | `session_runtime_tool_results` | tool admitted | `AdmitToolCallTx`, `AdmitToolControlTx` | Bridge |
 | `session_runtime_tool_results` | tool settled or consumed | `SettleToolCallTx`, `ConsumeToolCallTx` | runtimecontrol |
 | `session_runtime_tool_results` | MCP claim inserted, renewed, stored, relinquished, consumed | `InsertMCPToolResultClaimTx`, `RenewMCPToolResultClaimTx`, `StoreMCPToolResultTx`, `RelinquishMCPToolResultClaimTx`, `ConsumeStoredMCPToolResultTx` | Bridge |
@@ -193,8 +194,9 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 
 A `committed` row is terminal: no writer above moves it. No writer above
 parks or dead-letters a row that a run took (`run_id` set); such a row is its
-run's until the run commits it, or an interrupt or a failed turn's closing
-write commits it for the run
+run's, and it ends when its run commits it, when an interrupt's commit or a
+failed turn's closing write commits it for the run, or when a termination
+cancels it (`cancelRuntimeTerminationInputsTx`)
 (`TestAMalformedRuntimeInputJobOfADeliveredParkedOrMissingRowIsNotReplaced`,
 `internal/runtimecontrol`). The writers that
 settle a row with its job (`ReplaceMalformedRuntimeInputCustodyTx`,
