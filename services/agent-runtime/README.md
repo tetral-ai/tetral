@@ -344,6 +344,11 @@ namespace, name, or IP as command payload. The pod queries no
 database, terminates no public HTTP, and holds no
 secret material.
 
+AcceptNonStartingInput carries an input that never starts a run; Job Runner
+delivers it only to the Runtime that already holds the Session. For
+input_kind machine_message its payload_json is
+`{"change": "added" | "removed" | "replaced", "row": <the computer's Runtime row>}`.
+
 ### Process registration and shutdown
 
 Each boot generates one stable process ID and registers it after its owned

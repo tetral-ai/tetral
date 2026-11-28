@@ -238,9 +238,6 @@ pub struct AcceptTaskNotificationRejected {
     #[prost(bool, tag="2")]
     pub retryable: bool,
 }
-/// An input that never starts a run, delivered only to the Runtime that
-/// already holds the Session. For input_kind machine_message, payload_json is
-/// {"change": "added" | "removed" | "replaced", "row": <the computer's Runtime row>}.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AcceptNonStartingInputRequest {
     #[prost(string, tag="1")]

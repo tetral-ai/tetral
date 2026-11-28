@@ -2271,9 +2271,6 @@ func (x *AcceptTaskNotificationRejected) GetRetryable() bool {
 	return false
 }
 
-// An input that never starts a run, delivered only to the Runtime that
-// already holds the Session. For input_kind machine_message, payload_json is
-// {"change": "added" | "removed" | "replaced", "row": <the computer's Runtime row>}.
 type AcceptNonStartingInputRequest struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	WorkspaceId       string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`

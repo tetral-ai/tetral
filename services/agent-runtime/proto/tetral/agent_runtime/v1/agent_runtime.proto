@@ -187,9 +187,6 @@ enum AcceptTaskNotificationFailure {
   ACCEPT_TASK_NOTIFICATION_FAILURE_SESSION_INTERRUPT_BARRIER_STALE = 7;
 }
 
-// An input that never starts a run, delivered only to the Runtime that
-// already holds the Session. For input_kind machine_message, payload_json is
-// {"change": "added" | "removed" | "replaced", "row": <the computer's Runtime row>}.
 message AcceptNonStartingInputRequest {
   string workspace_id = 1;
   string session_id = 2;
