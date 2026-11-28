@@ -688,6 +688,7 @@ export interface EntryContent {
 export interface InputContent {
   runtimeInputId: string;
   contentJson: string;
+  contentOffset?: number | undefined;
 }
 
 export interface InputContentStale {
@@ -5933,7 +5934,7 @@ export const EntryContent: MessageFns<EntryContent> = {
 };
 
 function createBaseInputContent(): InputContent {
-  return { runtimeInputId: "", contentJson: "" };
+  return { runtimeInputId: "", contentJson: "", contentOffset: undefined };
 }
 
 export const InputContent: MessageFns<InputContent> = {
@@ -5943,6 +5944,9 @@ export const InputContent: MessageFns<InputContent> = {
     }
     if (message.contentJson !== "") {
       writer.uint32(18).string(message.contentJson);
+    }
+    if (message.contentOffset !== undefined) {
+      writer.uint32(24).int64(message.contentOffset);
     }
     return writer;
   },
@@ -5970,6 +5974,14 @@ export const InputContent: MessageFns<InputContent> = {
           message.contentJson = reader.string();
           continue;
         }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.contentOffset = longToNumber(reader.int64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5991,6 +6003,11 @@ export const InputContent: MessageFns<InputContent> = {
         : isSet(object.content_json)
         ? globalThis.String(object.content_json)
         : "",
+      contentOffset: isSet(object.contentOffset)
+        ? globalThis.Number(object.contentOffset)
+        : isSet(object.content_offset)
+        ? globalThis.Number(object.content_offset)
+        : undefined,
     };
   },
 
@@ -6002,6 +6019,9 @@ export const InputContent: MessageFns<InputContent> = {
     if (message.contentJson !== "") {
       obj.contentJson = message.contentJson;
     }
+    if (message.contentOffset !== undefined) {
+      obj.contentOffset = Math.round(message.contentOffset);
+    }
     return obj;
   },
 
@@ -6012,6 +6032,7 @@ export const InputContent: MessageFns<InputContent> = {
     const message = createBaseInputContent();
     message.runtimeInputId = object.runtimeInputId ?? "";
     message.contentJson = object.contentJson ?? "";
+    message.contentOffset = object.contentOffset ?? undefined;
     return message;
   },
 };

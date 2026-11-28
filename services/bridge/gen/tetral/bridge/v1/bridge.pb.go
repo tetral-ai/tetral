@@ -3043,6 +3043,7 @@ type InputContent struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	RuntimeInputId string                 `protobuf:"bytes,1,opt,name=runtime_input_id,json=runtimeInputId,proto3" json:"runtime_input_id,omitempty"`
 	ContentJson    string                 `protobuf:"bytes,2,opt,name=content_json,json=contentJson,proto3" json:"content_json,omitempty"`
+	ContentOffset  *int64                 `protobuf:"varint,3,opt,name=content_offset,json=contentOffset,proto3,oneof" json:"content_offset,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -3089,6 +3090,13 @@ func (x *InputContent) GetContentJson() string {
 		return x.ContentJson
 	}
 	return ""
+}
+
+func (x *InputContent) GetContentOffset() int64 {
+	if x != nil && x.ContentOffset != nil {
+		return *x.ContentOffset
+	}
+	return 0
 }
 
 type InputContentStale struct {
@@ -13357,10 +13365,12 @@ const file_tetral_bridge_v1_bridge_proto_rawDesc = "" +
 	"\n" +
 	"parts_json\x18\x02 \x03(\tR\tpartsJson\x12\x1b\n" +
 	"\tfork_copy\x18\x03 \x01(\bR\bforkCopy\x12(\n" +
-	"\x10first_part_index\x18\x04 \x01(\x03R\x0efirstPartIndex\"[\n" +
+	"\x10first_part_index\x18\x04 \x01(\x03R\x0efirstPartIndex\"\x9a\x01\n" +
 	"\fInputContent\x12(\n" +
 	"\x10runtime_input_id\x18\x01 \x01(\tR\x0eruntimeInputId\x12!\n" +
-	"\fcontent_json\x18\x02 \x01(\tR\vcontentJson\"\x13\n" +
+	"\fcontent_json\x18\x02 \x01(\tR\vcontentJson\x12*\n" +
+	"\x0econtent_offset\x18\x03 \x01(\x03H\x00R\rcontentOffset\x88\x01\x01B\x11\n" +
+	"\x0f_content_offset\"\x13\n" +
 	"\x11InputContentStale\"Y\n" +
 	"!RefreshRuntimeBindingTokenRequest\x124\n" +
 	"\x05scope\x18\x01 \x01(\v2\x1e.tetral.bridge.v1.RuntimeScopeR\x05scope\"X\n" +
@@ -14607,6 +14617,7 @@ func file_tetral_bridge_v1_bridge_proto_init() {
 		(*ReadInputContentResponse_Page)(nil),
 		(*ReadInputContentResponse_Stale)(nil),
 	}
+	file_tetral_bridge_v1_bridge_proto_msgTypes[34].OneofWrappers = []any{}
 	file_tetral_bridge_v1_bridge_proto_msgTypes[40].OneofWrappers = []any{
 		(*CommitInputsResponse_Committed)(nil),
 		(*CommitInputsResponse_Stale)(nil),

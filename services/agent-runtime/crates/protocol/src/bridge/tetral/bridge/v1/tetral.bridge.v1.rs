@@ -430,6 +430,8 @@ pub struct InputContent {
     pub runtime_input_id: ::prost::alloc::string::String,
     #[prost(string, tag="2")]
     pub content_json: ::prost::alloc::string::String,
+    #[prost(int64, optional, tag="3")]
+    pub content_offset: ::core::option::Option<i64>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct InputContentStale {

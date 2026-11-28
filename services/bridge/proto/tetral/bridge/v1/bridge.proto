@@ -336,6 +336,7 @@ message EntryContent {
 message InputContent {
   string runtime_input_id = 1;
   string content_json = 2;
+  optional int64 content_offset = 3;
 }
 
 message InputContentStale {}
