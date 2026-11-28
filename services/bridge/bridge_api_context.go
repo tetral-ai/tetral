@@ -154,6 +154,16 @@ func (s *PostgreSQLBridgeAPIStore) pageLoadedContent(scope *bridgev1.RuntimeScop
 			items = append(items, &loadedContent{input: input, content: content})
 		}
 	}
+	for _, item := range items {
+		item.fill()
+	}
+	response.Continuation = ""
+	if proto.Size(response) <= loadAnswerLimitBytes {
+		return nil
+	}
+	for _, item := range items {
+		item.leaveOut()
+	}
 	size := proto.Size(response)
 	filled := 0
 	for _, item := range items {
