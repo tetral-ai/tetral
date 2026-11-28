@@ -611,13 +611,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeSessionDeleteCleanup(ctx contex
 	if err := imagestore.DeleteSession(ctx, s.Client, s.AttachmentBlobStore, workspace.ID(job.WorkspaceID), job.SessionID); err != nil {
 		return RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: true, ErrorKind: "attachment_cleanup_failed", ErrorMessage: "attachment cleanup failed"}, nil
 	}
-	err = s.Client.WithWorkspaceTx(ctx, job.WorkspaceID, "jobrunner.session_delete_cleanup_background_tasks", func(tx *dbconnect.Tx) error {
-		_, err := tx.Exec(ctx, `DELETE FROM session_background_tasks WHERE workspace_id=$1 AND session_id=$2`, job.WorkspaceID, job.SessionID)
-		return err
-	})
-	if err != nil {
-		return runtimeDeliveryResultFromPrepareError(err), nil
-	}
 	return RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}, nil
 }
 

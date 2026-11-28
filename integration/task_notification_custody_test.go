@@ -317,3 +317,66 @@ func TestTheArchiveRefusesASessionThatOwesATaskNotificationAndChangesNothing(t *
 		t.Fatalf("the refused archive changed the Session from %v to %v", before, after)
 	}
 }
+
+func TestTheDeletedSessionsCleanupJobKeepsTheRowsOfItsTasks(t *testing.T) {
+	b := childWithBackgroundTask(t)
+	f, s := b.f, b.s
+	b.terminal()
+	b.c.finishIdle()
+	if ended, err := f.runtime.Bridge.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{Scope: s.scope, RuntimeWriteId: "rwrite_end_" + s.request,
+		ModelRequestId: s.request, FinishReason: "stop"}); err != nil || ended.GetCommitted() == nil {
+		t.Fatalf("end the main thread's request = %v, %v", ended, err)
+	}
+	s.finishIdle()
+	taskRow := func() map[string]any {
+		return f.row(`SELECT session_thread_id, status, terminal_result_json, terminal_result_digest, terminal_at::text AS terminal_at, updated_at::text AS updated_at
+			FROM session_background_tasks WHERE session_id=$1 AND task_id=$2`, s.id, b.task)
+	}
+	before := taskRow()
+	if before["status"] != "completed" {
+		t.Fatalf("the child's task before the deletion = %v; want completed", before)
+	}
+	client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
+	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client), nil)
+	if _, err := sessions.Delete(f.ctx, f.ws, s.id); err != nil {
+		t.Fatalf("the API's deletion: %v", err)
+	}
+	jobs := queue.NewPostgreSQLStore(f.owner)
+	var leased *queue.Job
+	for deadline := time.Now().Add(10 * time.Second); leased == nil; {
+		result, err := jobs.LeaseJobRunnerJobs(f.ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "delete-cleanup", MaxJobs: 10, LeaseDuration: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, job := range result.Jobs {
+			if leased == nil && job.Kind == queue.KindSessionDeleteCleanup {
+				leased = job
+				continue
+			}
+			if _, err := jobs.ReleaseUnstartedJob(f.ctx, queue.ReleaseUnstartedJobRequest{WorkspaceID: job.WorkspaceID, JobID: job.ID, LeaseToken: job.LeaseToken}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if leased == nil && time.Now().After(deadline) {
+			t.Fatal("no lease of the deletion's cleanup")
+		}
+		if leased == nil {
+			time.Sleep(result.RetryAfter)
+		}
+	}
+	job, err := jobrunner.DecodeRuntimeJob(queueJobProto(leased))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliverer := jobrunner.RuntimePodDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads.DB), f.admin, 9090),
+		Sender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}}
+	for round := 1; round <= 2; round++ {
+		result, err := deliverer.DeliverRuntimeJob(f.ctx, job)
+		if err != nil || (result.Status != jobrunner.RuntimeDeliveryAccepted && result.Status != jobrunner.RuntimeDeliveryDuplicate) {
+			t.Fatalf("the deletion's cleanup, run %d = %+v, %v", round, result, err)
+		}
+		if after := taskRow(); !reflect.DeepEqual(after, before) {
+			t.Fatalf("after run %d of the deletion's cleanup the child's task row is %v; want it as before: %v", round, after, before)
+		}
+	}
+}
