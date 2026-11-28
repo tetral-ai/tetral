@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/tetral-ai/tetral/internal/agent"
+	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
@@ -1010,5 +1013,53 @@ func TestRuntimePodLossRepairRunsAtStartupOnPodDeletionAndAtItsDeadline(t *testi
 	case <-stopped:
 	case <-time.After(10 * time.Second):
 		t.Fatal("repair owner did not stop after cancellation")
+	}
+}
+
+func TestThePodLossRepairHandsBackAnArchivedSessionsAcceptedInputAsTheActiveRepairDoes(t *testing.T) {
+	repaired := map[string][]machineMessageState{}
+	for _, archived := range []bool{false, true} {
+		name := map[bool]string{false: "active", true: "archived"}[archived]
+		t.Run(name, func(t *testing.T) {
+			f := newMachineMessageFixture(t, "sesn_lost_"+name)
+			f.bind("bind_lost_" + name)
+			f.write(computer.ChangeAdded, true)
+			if processed := f.deliverAll(); processed != 1 {
+				t.Fatalf("processed %d jobs; want one", processed)
+			}
+			if got := f.messages()[0]; got.Status != "accepted" || !got.Bound {
+				t.Fatalf("the machine message before the loss = %+v; want accepted under the binding", got)
+			}
+			if archived {
+				sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(f.api)), nil, session.NewPostgreSQLSessionStore(f.api), nil)
+				if _, err := sessions.Archive(f.ctx, workspace.DefaultID, f.sessionID); err != nil {
+					t.Fatalf("the archive: %v", err)
+				}
+			}
+			f.podLost = true
+			if _, err := runRuntimePodLossRepair(f.ctx, f.store); err != nil {
+				t.Fatalf("the repair: %v", err)
+			}
+			_, bindings, _ := f.sessionFacts()
+			var recoveries int
+			if err := f.admin.QueryRowContext(f.ctx, `SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND payload_json::jsonb->>'session_id'=$1`, f.sessionID).Scan(&recoveries); err != nil {
+				t.Fatal(err)
+			}
+			messages := f.messages()
+			if bindings != 0 || recoveries != 0 || len(messages) != 1 || messages[0].Status != "queued" || messages[0].Bound || messages[0].ActiveJobs != 1 {
+				t.Fatalf("after the repair: %d bindings, %d recoveries, the message %+v; want no binding, no recovery and the message queued with its delivery job", bindings, recoveries, messages)
+			}
+			if _, err := runRuntimePodLossRepair(f.ctx, f.store); err != nil {
+				t.Fatalf("the repair again: %v", err)
+			}
+			if again := f.messages(); !reflect.DeepEqual(again, messages) {
+				t.Fatalf("the repair again changed the message from %+v to %+v", messages, again)
+			}
+			repaired[name] = messages
+		})
+	}
+	if active, archived := repaired["active"], repaired["archived"]; len(active) == 1 && len(archived) == 1 &&
+		(active[0].Status != archived[0].Status || active[0].Bound != archived[0].Bound || active[0].ActiveJobs != archived[0].ActiveJobs || active[0].AckedJobs != archived[0].AckedJobs) {
+		t.Fatalf("the archived repair left the message %+v; the active repair %+v", archived[0], active[0])
 	}
 }

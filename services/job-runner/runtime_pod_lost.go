@@ -33,12 +33,12 @@ func repairLostRuntimeBindingDetailedTx(ctx context.Context, tx *dbconnect.Tx, w
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE workspace_id = $1 AND id = $2 AND lifecycle_state = 'archived')`, workspaceID, sessionID).Scan(&archived); err != nil {
 		return 0, 0, err
 	}
-	if archived {
-		return 0, 0, runtimecontrol.WriteReleaseThreadStepsTx(ctx, tx, workspaceID, sessionID, now)
-	}
 	handedOff, err := runtimecontrol.HandBackRuntimeInputsTx(ctx, tx, workspaceID, sessionID, binding, now)
 	if err != nil {
 		return 0, 0, err
+	}
+	if archived {
+		return handedOff, handedOff, runtimecontrol.WriteReleaseThreadStepsTx(ctx, tx, workspaceID, sessionID, now)
 	}
 	threadIDs, err := runtimePodLostSessionThreadsTx(ctx, tx, workspaceID, sessionID, binding)
 	if err != nil {
