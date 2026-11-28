@@ -59,6 +59,34 @@ func transportEnv(t *testing.T, d any) map[string]string {
 	return env
 }
 
+func methodsWhoseRowsDiffer(original, projection any) []string {
+	rowsByMethod := func(document any) map[string]any {
+		rows := map[string]any{}
+		list, _ := document.([]any)
+		for _, row := range list {
+			fields, _ := row.(map[string]any)
+			if method, ok := fields["method"].(string); ok {
+				rows[method] = row
+			}
+		}
+		return rows
+	}
+	from, to := rowsByMethod(original), rowsByMethod(projection)
+	var differing []string
+	for method, row := range from {
+		if !reflect.DeepEqual(row, to[method]) {
+			differing = append(differing, method)
+		}
+	}
+	for method := range to {
+		if _, listed := from[method]; !listed {
+			differing = append(differing, method)
+		}
+	}
+	slices.Sort(differing)
+	return differing
+}
+
 func TestInternalTransportDeploymentContracts(t *testing.T) {
 	root := engineRoot(t)
 	helm := requireHelm(t)
@@ -74,7 +102,7 @@ func TestInternalTransportDeploymentContracts(t *testing.T) {
 		}
 		var a, b any
 		if json.Unmarshal(original, &a) != nil || json.Unmarshal(projection, &b) != nil || !reflect.DeepEqual(a, b) {
-			t.Fatalf("canonical projection drift: %s", pair[1])
+			t.Fatalf("canonical projection drift: %s; methods whose rows differ: %v", pair[1], methodsWhoseRowsDiffer(a, b))
 		}
 	}
 	lockData, err := os.ReadFile(filepath.Join(root, "deploy/dependencies.lock.json"))
