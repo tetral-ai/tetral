@@ -103,6 +103,8 @@ pub trait GatewayClient: Clone + Send + Sync + 'static {
 pub trait TokenPort: Clone + Send + Sync + 'static {
     fn outbound_token(&self) -> impl Future<Output = Result<BearerToken, RuntimeFailure>> + Send;
 
+    fn review_material(&self) -> impl Future<Output = Result<(), RuntimeFailure>> + Send;
+
     fn review(
         &self,
         token: BearerToken,

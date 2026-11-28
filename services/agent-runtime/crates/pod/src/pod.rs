@@ -147,6 +147,19 @@ where
             ));
         }
     };
+    if let Err(failure) = ports.tokens.review_material().await {
+        return Err(start_failed(
+            &mut start,
+            StartFailure {
+                category: CauseCategory::DependencyReadiness,
+                code: failure.code(),
+                cause: failure
+                    .cause()
+                    .cloned()
+                    .unwrap_or_else(|| Cause::of(&failure)),
+            },
+        ));
+    }
     let (grpc_listener, http_listener) = match bind(grpc_listen, http_listen).await {
         Ok(listeners) => listeners,
         Err(cause) => {

@@ -75,6 +75,7 @@ and a value above 2^53 − 1 give neither series.
 | --- | --- |
 | Configuration | A config error writes `startup_failed` with `config_error`, fails the cold start and ends the task in the `configuration` phase. |
 | Level | The entry's constructor builds the ports and the pod state. |
+| Review material | The token port reads what a review needs from disk: the reviewer token, which must not be empty or hold whitespace, and the API server's CA file, which must not be empty. It sends no request to the cluster. A failure ends the start with `token_review_unavailable`. |
 | Listeners | The gRPC and the HTTP listener are bound and served as tasks of the pod Scope; `workload.started` follows. |
 | Routing proxy | The routing proxy's readiness is read every 100 ms, each read bounded to one second, for at most 30 seconds; under `hardened` both SDS resources must also report an update. |
 | Registration | `RegisterRuntimeProcess` runs as durable attempts under the one deadline of its row, computed once; an attempt that fails with `UNAVAILABLE` or `DEADLINE_EXCEEDED` is followed by the next 100 ms later, with the same request, while that next one starts before the deadline. Every report runs under the same policy. The answer must name the process, carry an order of at least 1 and a receipt. |

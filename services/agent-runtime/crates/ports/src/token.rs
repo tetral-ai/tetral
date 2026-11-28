@@ -152,6 +152,19 @@ impl KubernetesTokenPort {
         Ok(TlsConnector::from(Arc::new(config)))
     }
 
+    async fn material(&self) -> Result<(), ReviewError> {
+        read_token(&self.reviewer_token_path)
+            .await
+            .map_err(|_| ReviewError::ReviewerToken)?;
+        let certificate = tokio::fs::read_to_string(&self.api_ca_cert_path)
+            .await
+            .map_err(|error| ReviewError::Certificate(error.to_string()))?;
+        if certificate.trim().is_empty() {
+            return Err(ReviewError::Certificate("the file is empty".to_owned()));
+        }
+        Ok(())
+    }
+
     async fn review_once(&self, token: &str) -> Result<TokenReviewAnswer, ReviewError> {
         let reviewer = read_token(&self.reviewer_token_path)
             .await
@@ -219,6 +232,12 @@ impl TokenPort for KubernetesTokenPort {
             .await
             .map(BearerToken)
             .map_err(|error| RuntimeFailure::OutboundTokenUnreadable(Cause::of(&error)))
+    }
+
+    async fn review_material(&self) -> Result<(), RuntimeFailure> {
+        self.material()
+            .await
+            .map_err(|error| RuntimeFailure::TokenReviewUnavailable(Cause::of(&error)))
     }
 
     async fn review(&self, token: BearerToken) -> Result<TokenReviewAnswer, RuntimeFailure> {

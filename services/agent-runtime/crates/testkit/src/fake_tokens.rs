@@ -27,6 +27,10 @@ impl TokenPort for FixedTokens {
         Ok(BearerToken(FAKE_OUTBOUND_TOKEN.to_owned()))
     }
 
+    async fn review_material(&self) -> Result<(), RuntimeFailure> {
+        Ok(())
+    }
+
     async fn review(&self, _token: BearerToken) -> Result<TokenReviewAnswer, RuntimeFailure> {
         self.review.clone()
     }

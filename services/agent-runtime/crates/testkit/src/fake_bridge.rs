@@ -55,6 +55,10 @@ impl FakeBridge {
             .expect("the fake Bridge's calls stay open while the test holds it")
     }
 
+    pub async fn next_while_open(&mut self) -> Option<HeldCall> {
+        self.calls.recv().await
+    }
+
     pub fn try_next(&mut self) -> Option<HeldCall> {
         self.calls.try_recv().ok()
     }

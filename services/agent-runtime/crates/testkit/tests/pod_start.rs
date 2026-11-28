@@ -6,6 +6,7 @@ use tetral_observability::{Cause, Metrics};
 use tetral_runtime_core::answers::{ProxyReadiness, SdsState, TokenReviewAnswer};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_core::ports::TokenPort;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_client::AgentRuntimePodServiceClient;
 use tetral_runtime_kernel::{
     CommandFailure, Instant, ProcessPhase, Scope, TaskFailure, now, sleep,
@@ -19,6 +20,7 @@ use tetral_runtime_pod::lifecycle::LifecycleFailure;
 use tetral_runtime_pod::placement::Placement;
 use tetral_runtime_pod::pod::{PodLevel, PodPorts, StartFailure, start_pod};
 use tetral_runtime_pod::state::{PodState, Readiness};
+use tetral_runtime_ports::token::KubernetesTokenPort;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_testkit::fake_bridge::{FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge};
@@ -32,9 +34,15 @@ use tokio::sync::oneshot;
 use tonic::Code;
 use tonic::metadata::MetadataValue;
 
-type FakeLevel = PodLevel<FakeBridgeCalls, FixedTokens, FakeRoutingProxy>;
+type FakeLevel<T> = PodLevel<FakeBridgeCalls, T, FakeRoutingProxy>;
 type Started = tetral_runtime_kernel::Task<Result<(), CommandFailure>>;
 type Sample = (String, Vec<(String, String)>, f64);
+type MaterialStart = (
+    Option<&'static str>,
+    Option<ProcessPhase>,
+    Vec<(Value, Value, Value)>,
+    Vec<Value>,
+);
 
 const LOCAL: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 const REGISTER: &str = "RegisterRuntimeProcess";
@@ -70,17 +78,17 @@ fn start_on(
     )
 }
 
-fn start_with(
+fn start_with<T: TokenPort>(
     recorded: &Recorded,
     config: Result<RuntimeConfig, ConfigError>,
     proxy: FakeRoutingProxy,
     grpc_listen: SocketAddr,
-    tokens: FixedTokens,
+    tokens: T,
 ) -> Pod {
     let (calls, bridge) = fake_bridge(bridge_method_policies());
     let (state_sender, state) = oneshot::channel();
     let level =
-        move |config: RuntimeConfig, metrics: &Metrics| -> Result<FakeLevel, StartFailure> {
+        move |config: RuntimeConfig, metrics: &Metrics| -> Result<FakeLevel<T>, StartFailure> {
             let mut level = PodLevel::new(
                 config,
                 PodPorts {
@@ -878,4 +886,105 @@ fn an_authorized_call_is_refused_while_the_pod_is_not_fresh_and_reaches_the_hand
             )
         );
     });
+}
+
+struct MaterialFiles {
+    directory: std::path::PathBuf,
+}
+
+impl MaterialFiles {
+    fn holding(name: &str, reviewer: Option<&str>, certificate: &str) -> MaterialFiles {
+        let directory = std::env::temp_dir().join(format!(
+            "tetral-pod-start-material-{name}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("the test creates its folder");
+        std::fs::write(directory.join("outbound"), "outbound-token\n")
+            .expect("the test writes the outbound token");
+        if let Some(reviewer) = reviewer {
+            std::fs::write(directory.join("reviewer"), reviewer)
+                .expect("the test writes the reviewer token");
+        }
+        std::fs::write(directory.join("ca.crt"), certificate).expect("the test writes the CA file");
+        MaterialFiles { directory }
+    }
+
+    fn tokens(&self) -> KubernetesTokenPort {
+        KubernetesTokenPort::new(
+            self.directory.join("outbound"),
+            self.directory.join("reviewer"),
+            self.directory.join("ca.crt"),
+            "https://kubernetes.default.svc",
+        )
+        .expect("the test's API server address is an https URL")
+    }
+}
+
+impl Drop for MaterialFiles {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+fn started_with_material(name: &str, reviewer: Option<&str>, certificate: &str) -> MaterialStart {
+    let files = MaterialFiles::holding(name, reviewer, certificate);
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start_with(
+            &recorded,
+            Ok(pod_config(&[])),
+            FakeRoutingProxy::ready(),
+            LOCAL,
+            files.tokens(),
+        );
+        let mut end = std::pin::pin!(pod.started.join());
+        let outcome = tokio::select! {
+            biased;
+            ended = &mut end => (None, Some(ended)),
+            Some(call) = pod.bridge.next_while_open() => (Some(call.method), None),
+        };
+        pod.root.close().await;
+        let ended = outcome.1.map(|ended| {
+            let messages = start_records(&recorded)
+                .into_iter()
+                .filter(|record| record["event"] == "startup_failed")
+                .map(|record| record["error.message"].clone())
+                .collect();
+            (start_failure(ended, &recorded), messages)
+        });
+        let ((phase, records), messages) = ended.unwrap_or_default();
+        (outcome.0, phase, records, messages)
+    })
+}
+
+#[test]
+fn the_start_reads_the_reviewer_token_and_the_ca_before_it_registers_and_ends_when_either_is_unusable()
+ {
+    let refused = |message: &str| {
+        (
+            None,
+            Some(ProcessPhase::Dependency),
+            vec![(
+                json!("startup_error"),
+                json!("dependency_readiness"),
+                json!("token_review_unavailable"),
+            )],
+            vec![json!(message)],
+        )
+    };
+    assert_eq!(
+        vec![
+            started_with_material("no-reviewer", None, "a certificate\n"),
+            started_with_material("blank-reviewer", Some(" \n"), "a certificate\n"),
+            started_with_material("empty-ca", Some("reviewer-token\n"), " \n"),
+            started_with_material("usable", Some("reviewer-token\n"), "a certificate\n"),
+        ],
+        vec![
+            refused("the reviewer token cannot be read"),
+            refused("the reviewer token cannot be read"),
+            refused("the API server's CA certificate cannot be read: the file is empty"),
+            (Some(REGISTER), None, Vec::new(), Vec::new()),
+        ]
+    );
 }
