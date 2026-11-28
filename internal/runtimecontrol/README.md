@@ -126,7 +126,8 @@ bound measured. `StoredMessageContentSQL` and
 `StoredMessagePartsJoinSQL` are the read side: a selected parts-mode message's
 rows are joined in index order only when they are exactly `0..next-1`, and
 `StoredMessageContentJSON` turns any other shape into the durable-context
-`FailedPrecondition`. Settlement and termination write feed events through
+`FailedPrecondition`. `DecodeStoredRuntimeContextParts` validates the assembled
+document and returns each part at its stored bytes, never re-encoded. Settlement and termination write feed events through
 `internal/sessioneventwrite`.
 
 Moved literal SQL and payload values are conserved from the accepted extraction

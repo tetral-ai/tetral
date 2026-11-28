@@ -1775,14 +1775,14 @@ func insertThreadContextPrefixTx(ctx context.Context, tx *dbconnect.Tx, scope *b
 	if prefix == nil || prefix.SourceParentThreadID == "" || prefix.ParentBoundaryEventID == "" || prefix.Entries == nil {
 		return status.Error(codes.FailedPrecondition, "thread context prefix is invalid")
 	}
-	entriesJSON, err := json.Marshal(prefix.Entries)
+	entriesJSON, err := runtimecontrol.StoredJSON(prefix.Entries)
 	if err != nil {
 		return err
 	}
 	return runtimecontrol.InsertThreadContextPrefixTx(ctx, tx, runtimecontrol.ThreadContextPrefix{
 		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), ChildThreadID: scope.GetSessionThreadId(),
 		ParentThreadID: prefix.SourceParentThreadID, ParentBoundaryEventID: prefix.ParentBoundaryEventID,
-		EntriesJSON: string(entriesJSON), Now: now,
+		EntriesJSON: entriesJSON, Now: now,
 	})
 }
 

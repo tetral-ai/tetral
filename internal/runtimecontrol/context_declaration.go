@@ -85,22 +85,19 @@ func DecodeStoredRuntimeContextParts(raw string) ([]json.RawMessage, error) {
 		return nil, status.Error(codes.FailedPrecondition, "durable context entry is malformed")
 	}
 	values, ok := stored["parts"].([]any)
-	if !ok {
+	var raws struct {
+		Parts []json.RawMessage `json:"parts"`
+	}
+	if !ok || json.Unmarshal([]byte(raw), &raws) != nil || len(raws.Parts) != len(values) {
 		return nil, status.Error(codes.FailedPrecondition, "durable context entry is malformed")
 	}
-	parts := make([]json.RawMessage, 0, len(values))
 	for _, value := range values {
 		part, ok := value.(map[string]any)
 		if !ok || ValidateStoredRuntimeContextPart(part) != nil {
 			return nil, status.Error(codes.FailedPrecondition, "durable context part is malformed")
 		}
-		encoded, err := json.Marshal(part)
-		if err != nil {
-			return nil, err
-		}
-		parts = append(parts, encoded)
 	}
-	return parts, nil
+	return raws.Parts, nil
 }
 
 func ValidateStoredRuntimeContextPart(part map[string]any) error {

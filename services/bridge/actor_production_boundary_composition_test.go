@@ -55,7 +55,7 @@ func TestSubagentMailColdLoadAcrossGeneratedGRPCAndPostgreSQL(t *testing.T) {
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, parentID, "msg_actor_production_user", 1, "user", `{"type":"text","text":"safe parent prefix text"}`)
+	sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, parentID, "msg_actor_production_user", 1, "user", `{"text":"safe parent prefix text","type":"text"}`)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, parentID, spawnSourceID, 1, "agent.tool_use",
 		`{"type":"agent.tool_use","name":"spawn_agent","input":{"task_name":"`+taskName+`","agent_type":"worker","fork_turns":"all"},"evaluated_permission":"ask"}`)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events

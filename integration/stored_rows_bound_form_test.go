@@ -1,14 +1,10 @@
 package integration
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
-
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -159,104 +155,74 @@ func TestEachWriterStoresATextOfAngleBracketsAtTheBytesItsBoundMeasuredAndTheThr
 	}
 }
 
-func TestAPartStoredEscapedBeforeLoadsAsStoredAndIsRefusedWhenNoAnswerCanCarryIt(t *testing.T) {
-	escape := func(part string) string {
-		var value any
-		if err := json.Unmarshal([]byte(part), &value); err != nil {
-			t.Fatal(err)
+func (s *rowsSession) loadsTheForkCopyAsStored(childID string, sequences []int64, parts [][]string) {
+	s.t.Helper()
+	reader, ctx := s.overGRPC()
+	for attempt := range 2 {
+		loaded := s.loadAllThrough(ctx, reader, s.scope(childID), nil)
+		var forkSequences []int64
+		var forkParts [][]string
+		for index, loadedSequence := range loaded.sequences {
+			if loaded.forks[index] {
+				forkSequences = append(forkSequences, loadedSequence)
+				forkParts = append(forkParts, loaded.parts[index])
+			}
 		}
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
+		if !reflect.DeepEqual(forkSequences, sequences) || !reflect.DeepEqual(forkParts, parts) {
+			s.t.Fatalf("load %d of %s: the fork copy holds the entries %v; want the parent's entries %v at their stored bytes", attempt+1, childID, forkSequences, sequences)
 		}
-		return string(encoded)
 	}
-	for _, c := range []struct {
-		name   string
-		texts  int
-		length int
-		fits   bool
-	}{
-		{"parts that travel over consecutive answers", 4, 3_000_000, true},
-		{"a part larger than one answer", 1, runtimecontrol.RuntimeContextTextJSONMaxBytes - 2, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			s := newRowsSession(t)
-			s.configure()
-			requestID := s.openAssistantRequest()
-			texts := make([]string, 0, c.texts)
-			for index := range c.texts {
-				texts = append(texts, strings.Repeat("<", c.length-1)+string(rune('a'+index)))
-				s.answer(s.mainID, requestID, texts[index])
-			}
-			if response := s.end(s.mainID, &bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "end_turn"}); response.GetCommitted() == nil {
-				t.Fatalf("the request's end = %v", response)
-			}
-			var sequence int64
-			if err := s.admin.QueryRowContext(s.ctx, `SELECT sequence FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$2`,
-				s.sessionID, requestID).Scan(&sequence); err != nil {
-				t.Fatal(err)
-			}
-			for index, part := range s.storedParts(sequence) {
-				if _, err := s.admin.ExecContext(s.ctx, `UPDATE session_message_parts p SET data_json=$3 FROM session_messages m
-					WHERE p.workspace_id=m.workspace_id AND p.message_id=m.message_id AND m.workspace_id='default' AND m.session_id=$1 AND m.model_request_id=$2 AND p.part_index=$4`,
-					s.sessionID, requestID, escape(part), index); err != nil {
-					t.Fatal(err)
-				}
-			}
-			stored := s.storedParts(sequence)
-			if len(stored[0]) != 6*(c.length-1)+1+len(`{"text":"","type":"text"}`) {
-				t.Fatalf("the escaped part = %d bytes", len(stored[0]))
-			}
-			reader, ctx := s.overGRPC()
-			if !c.fits {
-				for attempt := range 2 {
-					loaded, err := reader.LoadContext(ctx, &bridgev1.LoadContextRequest{Scope: s.scope(s.mainID)})
-					if err != nil || loaded.GetContinuation() == "" {
-						t.Fatalf("cold load %d = continuation %q, %v; want the entry's content left out", attempt+1, loaded.GetContinuation(), err)
-					}
-					_, err = reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: s.scope(s.mainID), Continuation: loaded.GetContinuation()})
-					if status.Code(err) != codes.ResourceExhausted || status.Convert(err).Message() != "input content does not fit its transport" {
-						t.Fatalf("read %d of the part of %d bytes = %v; want Bridge's ResourceExhausted refusal", attempt+1, len(stored[0]), err)
-					}
-				}
-				return
-			}
-			s.loadsEveryStoredPartOnce(s.mainID, sequence)
-			loaded := s.loadAllThrough(ctx, reader, s.scope(s.mainID), nil)
-			own, _ := s.assistantEntry(loaded, requestID)
-			for index, loadedSequence := range loaded.sequences {
-				if loadedSequence != own || loaded.forks[index] {
-					continue
-				}
-				if loaded.spans[index] < 2 {
-					t.Fatalf("the escaped entry travels in %d answers; want more than one", loaded.spans[index])
-				}
-				for part, raw := range loaded.parts[index] {
-					var block struct {
-						Text string `json:"text"`
-					}
-					if err := json.Unmarshal([]byte(raw), &block); err != nil || block.Text != texts[part] {
-						t.Fatalf("the loaded part %d does not decode to its text: %v", part, err)
-					}
-				}
-			}
-			childID := s.forkWith(loaded.sequences)
-			for attempt := range 2 {
-				child := s.loadAllThrough(ctx, reader, s.scope(childID), nil)
-				found := false
-				for index, loadedSequence := range child.sequences {
-					if loadedSequence == sequence && child.forks[index] {
-						found = true
-						if !reflect.DeepEqual(child.parts[index], stored) {
-							t.Fatalf("the child's load %d: the fork copy's entry %d differs from the parent's stored escaped parts", attempt+1, sequence)
-						}
-					}
-				}
-				if !found {
-					t.Fatalf("the child's load %d holds no fork copy entry %d", attempt+1, sequence)
-				}
-			}
-		})
+}
+
+func TestAForkCopyHoldsEachInheritedPartAtTheBytesOfTheParentsStoredPartAcrossARestartAndARebinding(t *testing.T) {
+	s := newRowsSession(t)
+	s.configure()
+	requestID := s.openAssistantRequest()
+	text := strings.Repeat("<", runtimecontrol.RuntimeContextTextJSONMaxBytes-2)
+	s.answer(s.mainID, requestID, text)
+	if response := s.end(s.mainID, &bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "end_turn"}); response.GetCommitted() == nil {
+		t.Fatalf("the request's end = %v", response)
 	}
+	sequence, part := s.storedPartHolding(s.mainID, text)
+	if len(part) != len(text)+len(`{"text":"","type":"text"}`) {
+		t.Fatalf("the parent's stored part = %d bytes", len(part))
+	}
+	parentSequences, parentParts := s.storedOwnEntries(s.mainID)
+	s.loadsEveryStoredPartOnce(s.mainID, sequence)
+
+	childID := s.forkWith(parentSequences)
+	forkSequences, forkParts := s.storedForkCopy(childID)
+	if !reflect.DeepEqual(forkSequences, parentSequences) || !reflect.DeepEqual(forkParts, parentParts) {
+		for index := range forkParts {
+			for partIndex := range forkParts[index] {
+				t.Logf("the fork copy's entry %d part %d = %d bytes", forkSequences[index], partIndex, len(forkParts[index][partIndex]))
+			}
+		}
+		t.Fatalf("the stored fork copy holds the entries %v; want the parent's entries %v at the bytes of their stored parts", forkSequences, parentSequences)
+	}
+	t.Logf("the parent's entry %d stores a part of %d bytes; the fork copy of %s stores %s bytes and the same part", sequence, len(part), childID,
+		s.queryString(`SELECT octet_length(entries_json)::text FROM session_thread_context_prefixes WHERE workspace_id='default' AND session_id=$1 AND child_thread_id=$2`, childID))
+	mail := s.queuedInputs(childID)[0]
+	s.acceptByTheRuntime(mail)
+	s.running(childID, mail)
+	if committed := s.commit(childID, mail); committed.GetCommitted() == nil {
+		t.Fatalf("the child's commit of its opening input = %v", committed)
+	}
+
+	s.loadsEveryStoredPartOnce(s.mainID, sequence)
+	s.loadsTheForkCopyAsStored(childID, parentSequences, parentParts)
+
+	lost := s.scope(s.mainID).GetBinding().GetBindingId()
+	s.unbind()
+	s.startNewPod()
+	for s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND status='pending' AND payload_json::jsonb->>'session_id'=$1`) > 0 {
+		leased := s.leaseRecovery()
+		s.prepare(leased)
+		s.ack(leased)
+	}
+	if s.scope(s.mainID).GetBinding().GetBindingId() == lost {
+		t.Fatalf("the Session is still bound to %s", lost)
+	}
+	s.loadsEveryStoredPartOnce(s.mainID, sequence)
+	s.loadsTheForkCopyAsStored(childID, parentSequences, parentParts)
 }

@@ -42,3 +42,20 @@ func TestInputContentIsStoredWithoutTheEncoderEscapesOfItsItems(t *testing.T) {
 		t.Fatalf("the stored content decodes to %v; want %v", decoded, original)
 	}
 }
+
+func TestStoredContextPartsDecodeToTheBytesOfEachStoredPart(t *testing.T) {
+	call, err := StoredJSON(map[string]any{"type": "tool_call", "modelToolCallId": "call_1", "toolName": "Read", "canonicalInput": map[string]any{"path": storedFormText}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := []string{storedFormWant, call}
+	parts, err := DecodeStoredRuntimeContextParts(`{"parts":[` + stored[0] + "," + stored[1] + `]}`)
+	if err != nil || len(parts) != len(stored) {
+		t.Fatalf("DecodeStoredRuntimeContextParts = %d parts, %v; want %d", len(parts), err, len(stored))
+	}
+	for index, part := range parts {
+		if string(part) != stored[index] {
+			t.Fatalf("the decoded part %d = %q; want its stored bytes %q", index, part, stored[index])
+		}
+	}
+}
