@@ -1,0 +1,1 @@
+{"generation":1,"model":"openai/gpt-6.2-astra","system":"Write <docs> & notes.","drives":[{"drive_id":"drive_ar","access":"read_only"},{"drive_id":"drive_xw","access":"read_write"}],"tools":[{"type":"tetral_agent_toolset"}],"mcpServers":[],"agents":[],"inlineAgents":false}

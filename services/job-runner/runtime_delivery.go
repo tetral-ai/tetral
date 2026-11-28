@@ -2950,42 +2950,14 @@ func effectiveRuntimeInputJobTx(ctx context.Context, tx *dbconnect.Tx, job Runti
 }
 
 func runtimeSessionConfigCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, string, error) {
-	var configGeneration int64
-	var installedToolsJSON string
-	var agentConfigJSON string
-	err := tx.QueryRow(ctx,
-		`SELECT s.config_generation, s.installed_tools_json, av.config_json
-		   FROM sessions s
-		   JOIN agent_versions av
-		     ON av.workspace_id = s.workspace_id
-		    AND av.id = s.agent_version_id
-		  WHERE s.workspace_id = $1
-		    AND s.id = $2
-		  FOR UPDATE OF s`,
-		job.WorkspaceID,
-		job.SessionID,
-	).Scan(&configGeneration, &installedToolsJSON, &agentConfigJSON)
-	if dbconnect.IsNoRows(err) {
+	config, err := runtimeconfig.BuildSessionConfigTx(ctx, tx, job.WorkspaceID, job.SessionID)
+	if errors.Is(err, runtimeconfig.ErrSessionNotFound) {
 		return "", "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "runtime config durable row is missing", Retryable: false}
 	}
 	if err != nil {
 		return "", "", err
 	}
-	settings, err := runtimeconfig.InterpretSessionSettings(agentConfigJSON, installedToolsJSON)
-	if err != nil {
-		return "", "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "runtime config durable row is invalid", Retryable: false}
-	}
-	payloadJSON, err := runtimecontrol.MarshalDataJSON(map[string]any{
-		"workspace_id":      job.WorkspaceID,
-		"session_id":        job.SessionID,
-		"config_generation": configGeneration,
-		"system":            settings.System,
-		"tool_policy":       settings.ToolPolicy,
-	})
-	if err != nil {
-		return "", "", err
-	}
-	return payloadJSON, runtimeConfigUpdateInputID(job.SessionID, strconv.FormatInt(configGeneration, 10)), nil
+	return config.Text, runtimeConfigUpdateInputID(job.SessionID, strconv.FormatInt(config.Generation, 10)), nil
 }
 
 func acceptedMessageCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, error) {

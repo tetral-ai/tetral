@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -644,20 +643,18 @@ func TestRuntimeRecoveryChildEndSettlesLeaseAndRecomputesResidency(t *testing.T)
 	}
 }
 
-func TestRuntimeConfigDeliveryRebuildsTheColdBootstrapAgentSettings(t *testing.T) {
+func TestRuntimeConfigDeliveryCarriesTheBuiltConfigOfTheStoredGeneration(t *testing.T) {
 	for _, test := range []struct {
 		name          string
 		sessionID     string
 		agentConfig   string
 		installedJSON string
-		wantSystem    string
 	}{
 		{
 			name:          "configured MCP policy",
 			sessionID:     "sesn_runtime_config_policy",
 			agentConfig:   `{"name":"agent","model":"anthropic/claude-opus-5-5","system":"Operate as the session specialist.","tools":[{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],"metadata":{}}`,
 			installedJSON: `{"tools":[{"type":"tetral_agent_toolset"},{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"github_search","enabled":true,"permission_policy":{"type":"always_allow"}}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`,
-			wantSystem:    "Operate as the session specialist.",
 		},
 		{
 			name:          "empty MCP policy",
@@ -691,41 +688,16 @@ func TestRuntimeConfigDeliveryRebuildsTheColdBootstrapAgentSettings(t *testing.T
 			if runtimeInputID != runtimeConfigUpdateInputID(test.sessionID, "7") {
 				t.Fatalf("rebuilt runtime input id = %q; want current generation 7", runtimeInputID)
 			}
-			var payload struct {
-				ToolPolicy any     `json:"tool_policy"`
-				System     *string `json:"system"`
+			var built runtimeconfig.SessionConfig
+			if err := client.WithWorkspaceTx(context.Background(), "default", "test.build_runtime_config", func(tx *dbconnect.Tx) error {
+				var err error
+				built, err = runtimeconfig.BuildSessionConfigTx(context.Background(), tx, "default", test.sessionID)
+				return err
+			}); err != nil {
+				t.Fatal(err)
 			}
-			if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
-				t.Fatalf("decode rebuilt runtime config: %v", err)
-			}
-			var payloadFields map[string]json.RawMessage
-			if err := json.Unmarshal([]byte(payloadJSON), &payloadFields); err != nil {
-				t.Fatalf("decode rebuilt runtime config fields: %v", err)
-			}
-			if _, ok := payloadFields["system"]; !ok {
-				t.Fatalf("rebuilt runtime config omits nullable system: %s", payloadJSON)
-			}
-			settings, err := runtimeconfig.InterpretSessionSettings(test.agentConfig, test.installedJSON)
-			if err != nil {
-				t.Fatalf("resolve cold-bootstrap agent settings: %v", err)
-			}
-			wantJSON, err := json.Marshal(settings.ToolPolicy)
-			if err != nil {
-				t.Fatalf("marshal cold-bootstrap policy: %v", err)
-			}
-			var want any
-			if err := json.Unmarshal(wantJSON, &want); err != nil {
-				t.Fatalf("decode cold-bootstrap policy: %v", err)
-			}
-			if !reflect.DeepEqual(payload.ToolPolicy, want) {
-				t.Fatalf("rebuilt policy = %#v; cold-bootstrap policy = %#v", payload.ToolPolicy, want)
-			}
-			if test.wantSystem == "" {
-				if payload.System != nil || settings.System != nil {
-					t.Fatalf("rebuilt system = %#v; cold-bootstrap system = %#v; want nil", payload.System, settings.System)
-				}
-			} else if payload.System == nil || settings.System == nil || *payload.System != test.wantSystem || *settings.System != test.wantSystem {
-				t.Fatalf("rebuilt system = %#v; cold-bootstrap system = %#v; want %q", payload.System, settings.System, test.wantSystem)
+			if payloadJSON != built.Text || built.Generation != 7 || !strings.HasPrefix(payloadJSON, `{"generation":7,`) {
+				t.Fatalf("delivered config = %s; want the builder's text of generation 7, %s", payloadJSON, built.Text)
 			}
 		})
 	}

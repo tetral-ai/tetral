@@ -1,34 +1,49 @@
 # runtimeconfig
 
-This package interprets durable Runtime configuration for independently owned
-Bridge cold loading and Job Runner command preparation. The system comes from
-the Session-pinned `agent_versions.config_json`; the MCP configuration and the
-tool settings come from current `sessions.installed_tools_json`, the Session's
-own copy of its tools.
-Original agent tool settings never override the installed snapshot.
+This package builds a Session's Runtime configuration text for Bridge's cold
+`LoadContext` and for Job Runner's hot `runtime_config_update` delivery.
+`BuildSessionConfigTx` (`config.go`) is the one builder of both paths; it reads
+in the caller's transaction and owns no environment parsing, database pool,
+RPC server or worker lifecycle.
 
-Callers keep one transaction across the Session's pinned version and installed
-configuration. This package owns no environment parsing,
-database connection pool, RPC server or worker lifecycle. Literal configuration
-vectors and cross-owner PostgreSQL compositions verify policy and payload facts.
+## The configuration text
+
+The text is one compact JSON object with exactly these eight keys, in this
+order:
+
+| Key | Source |
+| --- | --- |
+| `generation` | `sessions.config_generation` |
+| `model` | `model` of the Session's pinned `agent_versions.config_json` |
+| `system` | `system` of the pinned version, `null` when it has none |
+| `drives` | `session_drive_bindings`, `{drive_id, access}` in UTF-8 byte order of drive_id |
+| `tools` | `tools` of `sessions.installed_tools_json`, the Session's own copy, each entry as stored |
+| `mcpServers` | `mcp_servers` of the copy, each reduced to `{type, name}` |
+| `agents` | each entry of the pinned version's `multiagent.subagents.predefined_agents`, in order: a listed Agent as `{name, description, model, system, tools, mcpServers}` from its pinned version, and `self` as `{name, self: true}` with the main Agent's name |
+| `inlineAgents` | whether the pinned version enables inline sub-agents |
+
+Names and descriptions come from pinned versions, never from the `agents`
+row, so a rename does not change the text of a generation. The original
+Agent's tool settings never override the Session's copy. Two builds of one
+stored state give the same text, and HTML characters are not escaped.
+
+The generation is the database's at the build, never a job's own number: two
+changes in a row queue two jobs, and both deliver the latest generation; the
+second is a duplicate of the first at the Runtime.
 
 ## Configuration application
 
-`InterpretSessionSettings` (`config.go`) is the one input of both cold
-`LoadContext` and hot `runtime_config_update` delivery.
-
-The Job Runner applies a configuration update by sending the Runtime Pod the
-`ApplyRuntimeConfig` command, whose new `config_generation` carries the snapshot
-decoded here. Runtime acknowledges only after it has installed that generation
-into idle hot state, and the new policy then governs only stable tool calls that
-start after the acknowledgement or at a later cold `LoadContext`:
+The Job Runner sends the text in `ApplyRuntimeConfig`. Runtime acknowledges
+only after it has installed that generation into idle hot state, and the new
+configuration then governs only work that starts after the acknowledgement or
+at a later cold `LoadContext`:
 
 | State | Meaning | Writer | Next |
 | --- | --- | --- | --- |
 | `delivered` | `ApplyRuntimeConfig` sent | Job Runner | `installed` |
 | `installed` | the generation is in idle hot state; Runtime acknowledges | Runtime Pod | `effective` |
-| `effective` | the policy governs later stable tool calls | Runtime Pod | none for this generation |
+| `effective` | the configuration governs later work | Runtime Pod | none for this generation |
 
-The new policy never reinterprets the request turn in flight, emitted
-`agent.tool_use` events, pending approvals, pending waits or running tool
-fibers, so an update that loses a race never takes effect within a turn.
+The new configuration never reinterprets the request turn in
+flight, emitted `agent.tool_use` events, pending approvals, pending waits or
+running tool calls.

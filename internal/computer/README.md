@@ -154,6 +154,9 @@ call records a new request (EnsureRequest).
 WriteMachineMessageTx is the one writer of
 session_machine_messages; it reads the computer through ReadRuntimeRow,
 which projects any computer of the Session, removed ones included.
+ReadRuntimeTable projects the Session's attached computers, in the order they
+were added, in the same row shape: Bridge's cold load carries it as the
+Runtime's machine table.
 
 A computer is created attached and waiting by AddComputers, the one writer
 of new computers. The read route serves an attached computer and a detached

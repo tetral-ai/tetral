@@ -78,8 +78,8 @@ only a change of the copy advances it.
 | apply | Each sent field replaces that field of the copy whole, and the result is validated as one Agent's tools and MCP servers. | `resolveRuntimeAgentConfigPatch` (`service.go`) |
 | commit | When the copy changes, `config_generation` advances by one and exactly one `runtime_config_update` job is enqueued; an equal copy changes neither. Two copies are equal when each tool and MCP server is the same JSON value: object keys in any order, arrays in their order, numbers by their exact decimal value (`10.50` equals `10.5`, `1e2` equals `100`, and `12345678901234567890` differs from `12345678901234567891`; no number is rounded to a float). | `UpdateSession`, `enqueueRuntimeConfigUpdate` (`postgresql_store.go`), `runtimeAgentConfigEqual` (`runtime_agent_config.go`) |
 
-The Job Runner delivers the change from `config_generation` and
-`installed_tools_json` (`services/job-runner/runtime_delivery.go`).
+The Job Runner delivers the text `runtimeconfig.BuildSessionConfigTx` builds
+at delivery (`services/job-runner/runtime_delivery.go`).
 
 ## Drive bindings
 

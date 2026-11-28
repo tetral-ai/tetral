@@ -47,7 +47,7 @@ func TestPostgreSQLContentColdContext(t *testing.T) {
 					t.Fatal(err)
 				}
 				var runtimeConfig struct {
-					InstalledTools []map[string]any `json:"installedTools"`
+					InstalledTools []map[string]any `json:"tools"`
 				}
 				if err := json.Unmarshal([]byte(loaded.GetRuntimeConfigJson()), &runtimeConfig); err != nil {
 					t.Fatal(err)

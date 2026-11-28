@@ -24,6 +24,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
@@ -228,13 +229,14 @@ func (s *PostgreSQLBridgeAPIStore) loadThreadRowsTx(ctx context.Context, tx *dbc
 	if err != nil {
 		return nil, nil, err
 	}
-	runtimeConfigJSON, err := loadThreadRuntimeConfigJSONTx(ctx, tx, scope)
+	runtimeConfigJSON, machineTableJSON, err := loadSessionRuntimeConfigTx(ctx, tx, scope)
 	if err != nil {
 		return nil, nil, err
 	}
 	response := &bridgev1.LoadContextResponse{
 		Thread:            thread,
 		RuntimeConfigJson: runtimeConfigJSON,
+		MachineTableJson:  machineTableJSON,
 		RetryBudgets: &bridgev1.RetryBudgets{
 			ProviderReschedule:   s.providerRescheduleBudget(),
 			CompactionReschedule: s.compactionRescheduleBudget(),
@@ -1117,117 +1119,20 @@ func (s *PostgreSQLBridgeAPIStore) RefreshRuntimeBindingToken(ctx context.Contex
 	return &bridgev1.RefreshRuntimeBindingTokenResponse{RuntimeBindingToken: token}, nil
 }
 
-type bridgeLoadContextRuntimeConfig struct {
-	ConfigGeneration int64           `json:"configGeneration"`
-	System           *string         `json:"system"`
-	Agent            bridgeLoadAgent `json:"agent"`
-	Environment      bridgeLoadEnv   `json:"environment"`
-	ToolPolicy       map[string]any  `json:"toolPolicy"`
-	InstalledTools   json.RawMessage `json:"installedTools"`
-}
-
-type bridgeLoadAgent struct {
-	ID         string          `json:"id"`
-	Version    int64           `json:"version"`
-	ConfigHash string          `json:"configHash"`
-	Config     json.RawMessage `json:"config"`
-}
-
-type bridgeLoadEnv struct {
-	ID                string          `json:"id"`
-	CurrentGeneration int64           `json:"currentGeneration"`
-	Config            json.RawMessage `json:"config"`
-}
-
-func loadThreadRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (bridgeLoadContextRuntimeConfig, error) {
-	var (
-		agentID          string
-		agentVersion     int64
-		agentConfigHash  string
-		environmentID    string
-		configGeneration int64
-		installedTools   string
-		agentConfig      string
-		envGeneration    int64
-		envConfig        string
-	)
-	err := tx.QueryRow(ctx,
-		`SELECT s.agent_id,
-		        s.agent_version,
-		        s.agent_config_hash,
-		        e.id,
-		        s.config_generation,
-		        s.installed_tools_json,
-		        av.config_json,
-		        e.current_generation,
-		        e.config_json
-		   FROM sessions s
-		   JOIN agent_versions av
-		     ON av.workspace_id = s.workspace_id
-		    AND av.id = s.agent_version_id
-		   JOIN environments e
-		     ON e.workspace_id = s.workspace_id
-		    AND e.id = (
-		        SELECT c.environment_id
-		          FROM computers c
-		         WHERE c.workspace_id = s.workspace_id
-		           AND c.session_id = s.id
-		           AND c.kind = 'cloud'
-		         ORDER BY c.storage_sequence
-		         LIMIT 1
-		    )
-		  WHERE s.workspace_id = $1
-		    AND s.id = $2`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-	).Scan(
-		&agentID,
-		&agentVersion,
-		&agentConfigHash,
-		&environmentID,
-		&configGeneration,
-		&installedTools,
-		&agentConfig,
-		&envGeneration,
-		&envConfig,
-	)
+func loadSessionRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (string, string, error) {
+	config, err := runtimeconfig.BuildSessionConfigTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId())
 	if err != nil {
-		return bridgeLoadContextRuntimeConfig{}, err
+		return "", "", status.Error(codes.Internal, "api_error")
 	}
-	agentConfigRaw := bridgeRawJSON(agentConfig, "{}")
-	settings, err := runtimeconfig.InterpretSessionSettings(agentConfig, installedTools)
+	table, err := computer.ReadRuntimeTable(ctx, tx, workspace.ID(scope.GetWorkspaceId()), scope.GetSessionId())
 	if err != nil {
-		return bridgeLoadContextRuntimeConfig{}, status.Error(codes.Internal, "api_error")
+		return "", "", err
 	}
-	installedToolDeclarations, err := json.Marshal(settings.Config.Tools)
+	tableJSON, err := json.Marshal(table)
 	if err != nil {
-		return bridgeLoadContextRuntimeConfig{}, status.Error(codes.Internal, "api_error")
+		return "", "", err
 	}
-	return bridgeLoadContextRuntimeConfig{
-		ConfigGeneration: configGeneration,
-		System:           settings.System,
-		Agent: bridgeLoadAgent{
-			ID:         agentID,
-			Version:    agentVersion,
-			ConfigHash: agentConfigHash,
-			Config:     agentConfigRaw,
-		},
-		Environment: bridgeLoadEnv{
-			ID:                environmentID,
-			CurrentGeneration: envGeneration,
-			Config:            bridgeRawJSON(envConfig, "{}"),
-		},
-		ToolPolicy:     settings.ToolPolicy,
-		InstalledTools: json.RawMessage(installedToolDeclarations),
-	}, nil
-}
-
-func loadThreadRuntimeConfigJSONTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (string, error) {
-	config, err := loadThreadRuntimeConfigTx(ctx, tx, scope)
-	if err != nil {
-		return "", err
-	}
-	return runtimecontrol.MarshalJSON(config)
+	return config.Text, string(tableJSON), nil
 }
 
 type bridgeRuntimeContextEntry struct {

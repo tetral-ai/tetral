@@ -15,7 +15,7 @@ func TestPostgreSQLSeparatedOwnersRuntimeConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var vectors map[string]struct{ Hot, Cold map[string]any }
+	var vectors map[string]string
 	if err := json.Unmarshal(raw, &vectors); err != nil {
 		t.Fatal(err)
 	}
@@ -39,24 +39,14 @@ func TestPostgreSQLSeparatedOwnersRuntimeConfiguration(t *testing.T) {
 			if !ok || request.GetSessionConfig().GetGeneration() != 7 {
 				t.Fatalf("hot current generation: %v", sender.requests[0])
 			}
-			hot := separatedJSON(t, request.GetSessionConfig().GetContentJson()).(map[string]any)
-			if hot["workspace_id"] != "default" || hot["session_id"] != f.sessionID {
-				t.Fatalf("hot routing identity=%v", hot)
+			if hot := request.GetSessionConfig().GetContentJson(); hot != vectors[name] {
+				t.Fatalf("hot config text = %s; want %s", hot, vectors[name])
 			}
-			delete(hot, "workspace_id")
-			delete(hot, "session_id")
-			separatedEqual(t, hot, vectors[name].Hot)
 			scope := f.declare(t)
-			var cold map[string]any
-			if err := json.Unmarshal([]byte(f.cold(t, scope).GetRuntimeConfigJson()), &cold); err != nil {
-				t.Fatal(err)
+			if cold := f.cold(t, scope).GetRuntimeConfigJson(); cold != vectors[name] {
+				t.Fatalf("cold config text = %s; want %s", cold, vectors[name])
 			}
-			projection := map[string]any{}
-			for key := range vectors[name].Cold {
-				projection[key] = cold[key]
-			}
-			separatedEqual(t, projection, vectors[name].Cold)
-			t.Logf("literal independent hot/cold oracles pass; stale queued generation=1 rebuilt=7; sends=1")
+			t.Logf("hot and cold texts equal the literal; stale queued generation=1 rebuilt=7; sends=1")
 		})
 	}
 }
