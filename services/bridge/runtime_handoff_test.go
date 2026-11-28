@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -352,5 +353,109 @@ func TestPostgreSQLRuntimeHandoffDiagnosticsReachProcessSink(t *testing.T) {
 				t.Errorf("release used unsupported diagnostic alias %s", unsupported)
 			}
 		}
+	}
+}
+
+func databaseRows(t *testing.T, admin *sql.DB) map[string]string {
+	t.Helper()
+	tables, err := admin.Query(`SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for tables.Next() {
+		var name string
+		if err := tables.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+	}
+	if err := tables.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]string{}
+	for _, name := range names {
+		var digest string
+		if err := admin.QueryRow(fmt.Sprintf(`SELECT coalesce(md5(string_agg(row::text, '|' ORDER BY row::text)), '') FROM public.%q AS row`, name)).Scan(&digest); err != nil {
+			t.Fatal(err)
+		}
+		rows[name] = digest
+	}
+	return rows
+}
+
+func TestPostgreSQLRuntimeNewerProcessTakesThePodAtItsFirstAcceptingReport(t *testing.T) {
+	_, admin, rpc, _ := handoffFixture(t)
+	ctx := context.Background()
+	older := sessionfixture.BridgeAPIScope("sesn_handoff", "thr_handoff", "bind_handoff", 1, "pod_handoff")
+	var olderReceipt string
+	if err := admin.QueryRow(`SELECT registration_receipt FROM runtime_processes WHERE runtime_process_id=$1`, older.Binding.RuntimeProcessId).Scan(&olderReceipt); err != nil {
+		t.Fatal(err)
+	}
+	write := func(id string, scope *bridgev1.RuntimeScope) *bridgev1.WriteEventRequest {
+		return &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: id, EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`}
+	}
+	report := func(processID, receipt string) (*bridgev1.ReportRuntimeProcessResponse, error) {
+		return rpc.ReportRuntimeProcess(ctx, &bridgev1.ReportRuntimeProcessRequest{RuntimeProcessId: processID, RegistrationReceipt: receipt, Phase: bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING})
+	}
+	accepting := func(processID string) *bridgev1.ReportRuntimeProcessResponse {
+		return &bridgev1.ReportRuntimeProcessResponse{RuntimeProcessId: processID, Phase: bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING, Current: true}
+	}
+	answered := write("write-answered", older)
+	first, err := rpc.WriteEvent(ctx, answered)
+	if err != nil || first.GetCommitted().GetEventId() == "" {
+		t.Fatalf("the older process's first write was answered %v, %v; want committed", first, err)
+	}
+
+	newer, err := rpc.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "process_pod_handoff_newer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := report(older.Binding.RuntimeProcessId, olderReceipt); err != nil || !proto.Equal(got, accepting(older.Binding.RuntimeProcessId)) {
+		t.Fatalf("before the newer process reports, the older one's report was answered %v, %v; want it committed", got, err)
+	}
+	if got, err := rpc.WriteEvent(ctx, write("write-before-takeover", older)); err != nil || got.GetCommitted().GetEventId() == "" {
+		t.Fatalf("before the newer process reports, the older one's new write was answered %v, %v; want committed", got, err)
+	}
+
+	if got, err := report(newer.RuntimeProcessId, newer.RegistrationReceipt); err != nil || !proto.Equal(got, accepting(newer.RuntimeProcessId)) {
+		t.Fatalf("the newer process's first report was answered %v, %v; want it committed", got, err)
+	}
+	_, err = report(older.Binding.RuntimeProcessId, olderReceipt)
+	var reasons []string
+	for _, detail := range status.Convert(err).Details() {
+		if info, ok := detail.(*errdetails.ErrorInfo); ok {
+			reasons = append(reasons, info.GetReason())
+		}
+	}
+	if got, want := fmt.Sprintf("%s %q %v", status.Code(err), status.Convert(err).Message(), reasons), fmt.Sprintf("%s %q %v", codes.FailedPrecondition, "runtime process is stale", []string{"RUNTIME_PROCESS_STALE"}); got != want {
+		t.Fatalf("after the takeover the older process's report was answered %s; want %s", got, want)
+	}
+
+	before := databaseRows(t, admin)
+	underNewer := proto.Clone(older).(*bridgev1.RuntimeScope)
+	underNewer.Binding.RuntimeProcessId = newer.RuntimeProcessId
+	stale := &bridgev1.WriteEventResponse{Outcome: &bridgev1.WriteEventResponse_Stale{Stale: &bridgev1.WriteEventStale{}}}
+	for name, request := range map[string]*bridgev1.WriteEventRequest{
+		"the older process's new write":          write("write-after-takeover", older),
+		"the same write under the newer process": write("write-after-takeover", underNewer),
+	} {
+		if got, err := rpc.WriteEvent(ctx, request); err != nil || !proto.Equal(got, stale) {
+			t.Fatalf("after the takeover %s was answered %v, %v; want stale", name, got, err)
+		}
+	}
+	if after := databaseRows(t, admin); !reflect.DeepEqual(after, before) {
+		for table, digest := range after {
+			if before[table] != digest {
+				t.Errorf("a stale write changed the rows of %s", table)
+			}
+		}
+		t.FailNow()
+	}
+
+	replay, err := rpc.WriteEvent(ctx, answered)
+	want := &bridgev1.WriteEventResponse{Outcome: &bridgev1.WriteEventResponse_Duplicate{Duplicate: &bridgev1.WriteEventDuplicate{EventId: first.GetCommitted().GetEventId(), AssignedMessageSequence: first.GetCommitted().AssignedMessageSequence}}}
+	if err != nil || !proto.Equal(replay, want) {
+		t.Fatalf("the answered write sent again was answered %v, %v; want %v", replay, err, want)
 	}
 }
