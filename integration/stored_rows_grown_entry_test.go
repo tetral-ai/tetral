@@ -156,39 +156,80 @@ func TestAnAssistantEntryGrownPastOneAnswerTravelsInItsStoredPartsOverConsecutiv
 }
 
 func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAndStaleWhenThePodLosesTheSession(t *testing.T) {
-	for _, change := range []string{"a settlement appends a part", "the pod loses the binding"} {
-		t.Run(change, func(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		writes        int
+		answersBefore int
+		settles       bool
+	}{
+		{"a settlement appends a part after the entry's first answer", 5, 1, true},
+		{"a settlement appends a part after the entry's second answer", 9, 2, true},
+		{"the pod loses the binding after the entry's first answer", 5, 1, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			s := newRowsSession(t)
 			s.configure()
 			requestID := s.openAssistantRequest()
-			for write := range 5 {
+			for write := range c.writes {
 				s.answer(s.mainID, requestID, grownText(write))
 			}
 			call := s.call(s.mainID, requestID, "call_read", "Read", `{"path":"/tmp/example"}`, "allow")
+			var sequence int64
+			if err := s.admin.QueryRowContext(s.ctx, `SELECT sequence FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$2`,
+				s.sessionID, requestID).Scan(&sequence); err != nil {
+				t.Fatal(err)
+			}
 			reader, ctx := s.overGRPC()
 			scope := s.scope(s.mainID)
 			loaded, err := reader.LoadContext(ctx, &bridgev1.LoadContextRequest{Scope: scope})
 			if err != nil || loaded.GetContinuation() == "" {
 				t.Fatalf("the cold load = continuation %q, %v; want one", loaded.GetContinuation(), err)
 			}
-			first, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: loaded.GetContinuation()})
-			entries := first.GetPage().GetEntries()
-			if err != nil || len(entries) != 1 || entries[0].GetFirstPartIndex() != 0 || first.GetPage().GetContinuation() == "" {
-				t.Fatalf("the first read = %d entries, %v; want the first parts of the grown entry and a continuation", len(entries), err)
+			var stated int64
+			for _, entry := range loaded.GetEntries() {
+				if entry.GetSequence() == sequence && len(entry.GetPartsJson()) == 0 {
+					stated = entry.GetContentBytes()
+				}
 			}
-			switch change {
-			case "a settlement appends a part":
+			if stated == 0 {
+				t.Fatalf("the cold load states no left-out entry %d", sequence)
+			}
+			continuation := loaded.GetContinuation()
+			var held int64
+			var parts int64
+			for answer := range c.answersBefore {
+				read, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: continuation})
+				entries := read.GetPage().GetEntries()
+				if err != nil || len(entries) != 1 || len(read.GetPage().GetContents()) != 0 {
+					t.Fatalf("answer %d of the entry = %d entries, %d contents, %v; want only parts of the grown entry", answer+1, len(entries), len(read.GetPage().GetContents()), err)
+				}
+				entry := entries[0]
+				if entry.GetSequence() != sequence || entry.GetForkCopy() || entry.GetFirstPartIndex() != parts || len(entry.GetPartsJson()) == 0 {
+					t.Fatalf("answer %d of the entry = entry %d (fork copy %t) from part %d with %d parts; want own entry %d from part %d",
+						answer+1, entry.GetSequence(), entry.GetForkCopy(), entry.GetFirstPartIndex(), len(entry.GetPartsJson()), sequence, parts)
+				}
+				parts += int64(len(entry.GetPartsJson()))
+				for _, part := range entry.GetPartsJson() {
+					held += int64(len(part))
+				}
+				if held >= stated || read.GetPage().GetContinuation() == "" {
+					t.Fatalf("after answer %d the entry holds %d of its %d stated bytes, continuation %t; want less and a continuation",
+						answer+1, held, stated, read.GetPage().GetContinuation() != "")
+				}
+				continuation = read.GetPage().GetContinuation()
+			}
+			if c.settles {
 				s.settle(s.mainID, call, "a terminal result")
-				_, err = reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: first.GetPage().GetContinuation()})
+				_, err = reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: continuation})
 				if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "names entries that changed") {
 					t.Fatalf("the read after the settlement = %v; want FailedPrecondition naming entries that changed", err)
 				}
-			default:
-				s.repairThePod()
-				stale, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: first.GetPage().GetContinuation()})
-				if err != nil || stale.GetStale() == nil {
-					t.Fatalf("the lost binding's next read of the grown entry = %v, %v; want stale", stale, err)
-				}
+				return
+			}
+			s.repairThePod()
+			stale, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: continuation})
+			if err != nil || stale.GetStale() == nil {
+				t.Fatalf("the lost binding's next read of the grown entry = %v, %v; want stale", stale, err)
 			}
 		})
 	}
