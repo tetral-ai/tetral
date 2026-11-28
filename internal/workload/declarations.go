@@ -11,9 +11,6 @@ import (
 	"testing"
 )
 
-// Declarations is one component's observability table: the events it writes,
-// the operations it observes, its metric families and its span templates. The
-// file is observability.json at the root of the component's package.
 type Declarations struct {
 	Service    string                          `json:"service"`
 	Events     map[string]EventDeclaration     `json:"events"`
@@ -30,12 +27,6 @@ type EventDeclaration struct {
 	Errors   map[string]ErrorDeclaration `json:"errors,omitempty"`
 }
 
-// ErrorDeclaration fixes what a record carries for one error.code: its class,
-// its safe text and whether it has a cause. Exactly one of Cause and NoCause
-// is set. A code whose failure has text from the component's own code, the
-// operating system, a linked library or a helper process before Session work
-// declares Cause, and its record carries that text as error.message. NoCause
-// names the source that holds the failure's only text and is never recorded.
 type ErrorDeclaration struct {
 	Class       string `json:"class"`
 	MessageSafe string `json:"message_safe"`
@@ -43,8 +34,6 @@ type ErrorDeclaration struct {
 	NoCause     string `json:"no_cause,omitempty"`
 }
 
-// NoCauseSources are the sources whose text is never a cause: what the work
-// of a Session or a peer product returned.
 var NoCauseSources = []string{"command_output", "tool_output", "mcp_server_response", "model_response", "web_backend_response", "remote_git_output", "cli_report"}
 
 type OperationDeclaration struct {
@@ -52,9 +41,6 @@ type OperationDeclaration struct {
 	Errors []string `json:"errors,omitempty"`
 }
 
-// MetricDeclaration lists each label's allowed values, or, as a JSON string,
-// the name of a closed domain fixed in code (such as registered route
-// patterns); Buckets is "request", "long" or an explicit list.
 type MetricDeclaration struct {
 	Type     string                     `json:"type"`
 	Audience string                     `json:"audience"`
@@ -69,10 +55,6 @@ type SpanDeclaration struct {
 //go:embed observability.json
 var libraryDeclarationsJSON []byte
 
-// LibraryDeclarations are the records and metrics this package and the
-// boundaries every Go service shares (HTTP, internal gRPC, database, queue
-// lease, transport security, cold start, pressure points) write for every
-// service; a service's own table must not repeat them.
 var LibraryDeclarations = mustParseDeclarations(libraryDeclarationsJSON)
 
 var declarationRegistry = struct {
@@ -80,9 +62,6 @@ var declarationRegistry = struct {
 	tables map[string]*Declarations
 }{tables: map[string]*Declarations{}}
 
-// RegisterDeclarations installs a service's table for its loggers and
-// observations. Services call it from an init function with their embedded
-// observability.json; a malformed or overlapping table panics there.
 func RegisterDeclarations(service string, data []byte) {
 	table := mustParseDeclarations(data)
 	if table.Service != service {
@@ -103,14 +82,12 @@ func RegisterDeclarations(service string, data []byte) {
 	declarationRegistry.tables[service] = table
 }
 
-// RegisteredDeclarations returns the table registered for service, or nil.
 func RegisteredDeclarations(service string) *Declarations {
 	declarationRegistry.RLock()
 	defer declarationRegistry.RUnlock()
 	return declarationRegistry.tables[service]
 }
 
-// ParseDeclarations reads and validates one observability.json.
 func ParseDeclarations(data []byte) (*Declarations, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -187,8 +164,6 @@ func mustParseDeclarations(data []byte) *Declarations {
 	return table
 }
 
-// eventDeclared reports whether a logger of service may write event. Loggers
-// of services without a registered table are not checked.
 func eventDeclared(service, event string) bool {
 	if _, ok := LibraryDeclarations.Events[event]; ok {
 		return true
@@ -201,7 +176,6 @@ func eventDeclared(service, event string) bool {
 	return ok
 }
 
-// lookupEvent returns the declaration of event for service.
 func lookupEvent(service, event string) (EventDeclaration, bool) {
 	if declared, ok := LibraryDeclarations.Events[event]; ok {
 		return declared, true
@@ -213,8 +187,6 @@ func lookupEvent(service, event string) (EventDeclaration, bool) {
 	return EventDeclaration{}, false
 }
 
-// lookupOperation finds operation for service; with no service, any
-// registered table that declares it.
 func lookupOperation(service, operation string) (OperationDeclaration, bool) {
 	if declared, ok := LibraryDeclarations.Operations[operation]; ok {
 		return declared, true
@@ -233,8 +205,6 @@ func lookupOperation(service, operation string) (OperationDeclaration, bool) {
 	return OperationDeclaration{}, false
 }
 
-// lookupMetric finds the family name for service, as lookupOperation finds an
-// operation.
 func lookupMetric(service, name string) (MetricDeclaration, bool) {
 	if declared, ok := LibraryDeclarations.Metrics[name]; ok {
 		return declared, true
@@ -253,8 +223,6 @@ func lookupMetric(service, name string) (MetricDeclaration, bool) {
 	return MetricDeclaration{}, false
 }
 
-// declaredLabelValues returns a label's values list, or nil for a closed
-// domain named by a string.
 func declaredLabelValues(raw json.RawMessage) ([]string, error) {
 	var domain string
 	if json.Unmarshal(raw, &domain) == nil {
@@ -267,7 +235,6 @@ func declaredLabelValues(raw json.RawMessage) ([]string, error) {
 	return values, nil
 }
 
-// declaredBuckets reads "request", "long" or an ascending list of bounds.
 func declaredBuckets(raw json.RawMessage) ([]float64, error) {
 	var set string
 	if json.Unmarshal(raw, &set) == nil {
@@ -286,8 +253,6 @@ func declaredBuckets(raw json.RawMessage) ([]float64, error) {
 	return bounds, nil
 }
 
-// failOnUndeclared is true in test binaries, where a name missing from a
-// table fails the test at once; production records diagnostic.invalid_event.
 var failOnUndeclared = testing.Testing()
 
 func undeclared(kind, name string) {
