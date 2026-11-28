@@ -410,6 +410,10 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
         let count_after_cleanup = pod.active_sessions().await;
         let tasks_after = pod.root.running_tasks();
         let waiting_answer = waiting_cleanup.answer().await;
+        let s_after_release = pod
+            .apply(apply_request("sesn_s", 2, 5, &s_next))
+            .answer()
+            .await;
         let third_answer = pod
             .cleanup(cleanup_request("sesn_s", 1, "cleanup_s_1"))
             .answer()
@@ -428,30 +432,38 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
         assert_eq!(
             (
                 other_binding,
-                count_after_mismatch,
-                tasks_before,
                 held_answer,
                 waiting_answer,
+                s_after_release,
                 third_answer,
-                count_after_cleanup,
-                tasks_after,
-                after_cleanup,
                 s_again,
                 t_update,
-                t_after_update,
             ),
             (
                 cleanup_rejected(pod::CleanupSessionFailure::BindingMismatch, true),
-                "runtimepod_active_sessions 3".to_owned(),
-                4,
                 completed(),
                 cleanup_duplicate(),
+                no_residency(),
                 completed(),
+                no_residency(),
+                applied(),
+            ),
+        );
+        assert_eq!(
+            (
+                count_after_mismatch,
+                tasks_before,
+                count_after_cleanup,
+                tasks_after,
+                after_cleanup,
+                t_after_update,
+            ),
+            (
+                "runtimepod_active_sessions 3".to_owned(),
+                4,
                 "runtimepod_active_sessions 2".to_owned(),
                 3,
                 (Err(SessionGone), Ok(resident_values(&t_next, &t_machines))),
-                no_residency(),
-                applied(),
                 Ok(resident_values(&t_later, &t_machines)),
             ),
         );
