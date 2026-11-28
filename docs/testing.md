@@ -128,6 +128,13 @@ holds each request, answer, header and stream event to Engine's OpenAPI file.
 [`api/README.md`](../api/README.md) states the file and the coverage check
 the merge gate runs after the full suite.
 
+`internal/testinfra` plans and runs the checks and imports no service package.
+It reads a Go test's source for the infrastructure the test shows: a call into
+`internal/storage/storagetest` needs PostgreSQL, and a call of `NewPostgreSQL`
+or `NewMinIO` of `integration/transporttest` needs Docker, so the
+infrastructure-free profile does not run that test even when no declaration
+names it.
+
 A Go test whose infrastructure its source does not show is declared in
 `internal/testinfra/inventory.json` under `go_tests`, with its exact package,
 test name and complete dependencies. Full runs it, Affected runs it when its
