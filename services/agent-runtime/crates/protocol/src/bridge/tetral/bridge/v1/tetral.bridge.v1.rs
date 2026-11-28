@@ -421,6 +421,8 @@ pub struct EntryContent {
     pub parts_json: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     #[prost(bool, tag="3")]
     pub fork_copy: bool,
+    #[prost(int64, tag="4")]
+    pub first_part_index: i64,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct InputContent {

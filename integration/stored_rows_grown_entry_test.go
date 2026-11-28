@@ -1,0 +1,282 @@
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/sessionrpc"
+	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+)
+
+func (s *rowsSession) overGRPC() (contextReader, context.Context) {
+	s.t.Helper()
+	endpoint := serveContentBridge(s.t, s.store, map[string]string{"rows-runtime-token": s.scope(s.mainID).GetBinding().GetTargetPodUid()}, nil)
+	return grpcContextReader{client: endpoint.Client}, metadata.AppendToOutgoingContext(s.ctx, "authorization", "Bearer rows-runtime-token")
+}
+
+func (s *rowsSession) openAssistantRequest() string {
+	s.t.Helper()
+	opener := s.message("hello")
+	s.acceptByTheRuntime(opener)
+	s.running(s.mainID, opener)
+	if committed := s.commit(s.mainID, opener); committed.GetCommitted() == nil {
+		s.t.Fatalf("the opener's commit = %v", committed)
+	}
+	requestID := id.New("mreq_")
+	s.start(s.mainID, requestID, s.through(s.mainID))
+	return requestID
+}
+
+func (s *rowsSession) assistantEntry(loaded loadedContents, requestID string) (int64, []string) {
+	s.t.Helper()
+	var sequence int64
+	if err := s.admin.QueryRowContext(s.ctx, `SELECT sequence FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$2`,
+		s.sessionID, requestID).Scan(&sequence); err != nil {
+		s.t.Fatal(err)
+	}
+	for index, loadedSequence := range loaded.sequences {
+		if loadedSequence == sequence && !loaded.forks[index] {
+			return sequence, loaded.parts[index]
+		}
+	}
+	s.t.Fatalf("the load holds no entry %d of %s: %v", sequence, requestID, loaded.sequences)
+	return 0, nil
+}
+
+func (s *rowsSession) storedParts(sequence int64) []string {
+	s.t.Helper()
+	var partsJSON string
+	if err := s.admin.QueryRowContext(s.ctx, `SELECT COALESCE(json_agg(p.data_json ORDER BY p.part_index), '[]')::text
+		FROM session_messages m JOIN session_message_parts p ON p.workspace_id = m.workspace_id AND p.message_id = m.message_id
+		WHERE m.workspace_id='default' AND m.session_id=$1 AND m.session_thread_id=$2 AND m.sequence=$3`, s.sessionID, s.mainID, sequence).Scan(&partsJSON); err != nil {
+		s.t.Fatal(err)
+	}
+	var parts []string
+	if err := json.Unmarshal([]byte(partsJSON), &parts); err != nil {
+		s.t.Fatal(err)
+	}
+	return parts
+}
+
+func grownText(index int) string {
+	return strings.Repeat(fmt.Sprintf("part %02d ", index), 15_000_000/8+1)[:15_000_000]
+}
+
+func TestAnAssistantEntryGrownPastOneAnswerTravelsInItsStoredPartsOverConsecutiveAnswersThroughGRPC(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		writes int
+		spans  bool
+	}{
+		{"an entry that fits one answer", 3, false},
+		{"an entry grown past one answer", 5, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newRowsSession(t)
+			s.configure()
+			requestID := s.openAssistantRequest()
+			texts := make([]string, 0, c.writes)
+			for write := range c.writes {
+				texts = append(texts, grownText(write))
+				s.answer(s.mainID, requestID, texts[write])
+			}
+			reader, ctx := s.overGRPC()
+			check := func(when string) {
+				t.Helper()
+				for attempt := range 2 {
+					loaded := s.loadAllThrough(ctx, reader, s.scope(s.mainID), nil)
+					sequence, parts := s.assistantEntry(loaded, requestID)
+					if !reflect.DeepEqual(parts, s.storedParts(sequence)) {
+						t.Fatalf("%s, load %d: the entry %d's parts differ from its stored parts", when, attempt+1, sequence)
+					}
+					var got []string
+					for _, part := range parts {
+						var block struct {
+							Text string `json:"text"`
+						}
+						if err := json.Unmarshal([]byte(part), &block); err != nil {
+							t.Fatal(err)
+						}
+						got = append(got, block.Text)
+					}
+					if !reflect.DeepEqual(got, texts) {
+						t.Fatalf("%s, load %d: the entry %d holds %d texts; want the %d written, in order, byte for byte", when, attempt+1, sequence, len(got), len(texts))
+					}
+					span := 0
+					for index, loadedSequence := range loaded.sequences {
+						if loadedSequence == sequence {
+							span = loaded.spans[index]
+						}
+					}
+					if spans := span > 1; spans != c.spans {
+						t.Fatalf("%s, load %d: the entry %d travels in %d answers (%v); want more than one %t", when, attempt+1, sequence, span, loaded.sizes, c.spans)
+					}
+				}
+			}
+			check("while its request is open")
+			if response := s.end(s.mainID, &bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "end_turn"}); response.GetCommitted() == nil {
+				t.Fatalf("the request's end = %v", response)
+			}
+			check("after its request's end")
+
+			own := s.loadAllThrough(ctx, reader, s.scope(s.mainID), nil)
+			sequence, _ := s.assistantEntry(own, requestID)
+			childID := s.forkWith(own.sequences)
+			for attempt := range 2 {
+				loaded := s.loadAllThrough(ctx, reader, s.scope(childID), nil)
+				found := false
+				for index, loadedSequence := range loaded.sequences {
+					if loadedSequence != sequence || !loaded.forks[index] {
+						continue
+					}
+					found = true
+					if !reflect.DeepEqual(loaded.parts[index], s.storedParts(sequence)) {
+						t.Fatalf("the child's load %d: the fork copy's entry %d differs from the parent's stored parts", attempt+1, sequence)
+					}
+					if spans := loaded.spans[index] > 1; spans != c.spans {
+						t.Fatalf("the child's load %d: the fork copy's entry %d travels in %d answers; want more than one %t", attempt+1, sequence, loaded.spans[index], c.spans)
+					}
+				}
+				if !found {
+					t.Fatalf("the child's load %d holds no fork copy entry %d: %v", attempt+1, sequence, loaded.sequences)
+				}
+			}
+		})
+	}
+}
+
+func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAndStaleWhenThePodLosesTheSession(t *testing.T) {
+	for _, change := range []string{"a settlement appends a part", "the pod loses the binding"} {
+		t.Run(change, func(t *testing.T) {
+			s := newRowsSession(t)
+			s.configure()
+			requestID := s.openAssistantRequest()
+			for write := range 5 {
+				s.answer(s.mainID, requestID, grownText(write))
+			}
+			call := s.call(s.mainID, requestID, "call_read", "Read", `{"path":"/tmp/example"}`, "allow")
+			reader, ctx := s.overGRPC()
+			scope := s.scope(s.mainID)
+			loaded, err := reader.LoadContext(ctx, &bridgev1.LoadContextRequest{Scope: scope})
+			if err != nil || loaded.GetContinuation() == "" {
+				t.Fatalf("the cold load = continuation %q, %v; want one", loaded.GetContinuation(), err)
+			}
+			first, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: loaded.GetContinuation()})
+			entries := first.GetPage().GetEntries()
+			if err != nil || len(entries) != 1 || entries[0].GetFirstPartIndex() != 0 || first.GetPage().GetContinuation() == "" {
+				t.Fatalf("the first read = %d entries, %v; want the first parts of the grown entry and a continuation", len(entries), err)
+			}
+			switch change {
+			case "a settlement appends a part":
+				s.settle(s.mainID, call, "a terminal result")
+				_, err = reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: first.GetPage().GetContinuation()})
+				if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "names entries that changed") {
+					t.Fatalf("the read after the settlement = %v; want FailedPrecondition naming entries that changed", err)
+				}
+			default:
+				s.repairThePod()
+				stale, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: first.GetPage().GetContinuation()})
+				if err != nil || stale.GetStale() == nil {
+					t.Fatalf("the lost binding's next read of the grown entry = %v, %v; want stale", stale, err)
+				}
+			}
+		})
+	}
+}
+
+func TestAContentAnswerIsBoundAsTheMessageTheClientReceives(t *testing.T) {
+	limit := sessionrpc.MaxBridgeAPIGRPCMessageBytes
+	answerSize := func(sequence int64, part string) int {
+		return proto.Size(&bridgev1.ReadInputContentResponse{Outcome: &bridgev1.ReadInputContentResponse_Page{Page: &bridgev1.InputContentPage{
+			Entries: []*bridgev1.EntryContent{{Sequence: sequence, PartsJson: []string{part}}},
+		}}})
+	}
+	partOf := func(text string) string {
+		encoded, err := json.Marshal(map[string]any{"type": "text", "text": text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(encoded)
+	}
+	textFor := func(size int) string {
+		length := size - 32
+		for range 8 {
+			escaped, plain := (length-25)/6, (length-25)%6
+			got := answerSize(1, partOf(strings.Repeat("<", escaped)+strings.Repeat("a", plain)))
+			if got == size {
+				return strings.Repeat("<", escaped) + strings.Repeat("a", plain)
+			}
+			length += size - got
+		}
+		t.Fatalf("no text makes an answer of %d bytes", size)
+		return ""
+	}
+	for _, c := range []struct {
+		name      string
+		answer    int
+		delivered bool
+	}{
+		{"an answer of exactly the method's largest message", limit, true},
+		{"an answer one byte larger", limit + 1, false},
+		{"a page of exactly the method's largest message", limit + 5, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newRowsSession(t)
+			s.configure()
+			opener := s.message("hello")
+			s.acceptByTheRuntime(opener)
+			s.running(s.mainID, opener)
+			if committed := s.commit(s.mainID, opener); committed.GetCommitted() == nil {
+				t.Fatalf("the opener's commit = %v", committed)
+			}
+			s.compactSaying(id.New("mreq_"), "a summary")
+			requestID := id.New("mreq_")
+			s.start(s.mainID, requestID, s.through(s.mainID))
+			text := textFor(c.answer)
+			s.answer(s.mainID, requestID, text)
+
+			var sequence int64
+			if err := s.admin.QueryRowContext(s.ctx, `SELECT sequence FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$2`,
+				s.sessionID, requestID).Scan(&sequence); err != nil {
+				t.Fatal(err)
+			}
+			stored := s.storedParts(sequence)
+			if len(stored) != 1 || stored[0] != partOf(text) || answerSize(sequence, stored[0]) != c.answer {
+				t.Fatalf("the stored entry %d = %d parts; want the one part whose answer is %d bytes", sequence, len(stored), c.answer)
+			}
+
+			reader, ctx := s.overGRPC()
+			loaded, err := reader.LoadContext(ctx, &bridgev1.LoadContextRequest{Scope: s.scope(s.mainID)})
+			if err != nil || loaded.GetContinuation() == "" {
+				t.Fatalf("the cold load = continuation %q, %v; want the entry's content left out", loaded.GetContinuation(), err)
+			}
+			read, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: s.scope(s.mainID), Continuation: loaded.GetContinuation()})
+			if !c.delivered {
+				if status.Code(err) != codes.ResourceExhausted || status.Convert(err).Message() != "input content does not fit its transport" {
+					t.Fatalf("the read = %v; want Bridge's ResourceExhausted refusal that the content does not fit its transport", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("the read of an answer of %d bytes: %v", c.answer, err)
+			}
+			if size := proto.Size(read); size != c.answer {
+				t.Fatalf("the read's answer holds %d bytes; want %d", size, c.answer)
+			}
+			entries := read.GetPage().GetEntries()
+			if len(entries) != 1 || entries[0].GetSequence() != sequence || !reflect.DeepEqual(entries[0].GetPartsJson(), stored) || read.GetPage().GetContinuation() != "" {
+				t.Fatalf("the read = %d entries, continuation %q; want the entry %d whole and no continuation", len(entries), read.GetPage().GetContinuation(), sequence)
+			}
+		})
+	}
+}

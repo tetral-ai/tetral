@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -30,7 +31,25 @@ type loadedContents struct {
 	forks     []bool
 	parts     [][]string
 	answers   []int
+	spans     []int
 	sizes     []string
+}
+
+type contextReader interface {
+	LoadContext(context.Context, *bridgev1.LoadContextRequest) (*bridgev1.LoadContextResponse, error)
+	ReadInputContent(context.Context, *bridgev1.ReadInputContentRequest) (*bridgev1.ReadInputContentResponse, error)
+}
+
+type grpcContextReader struct {
+	client bridgev1.AgentRuntimeBridgeServiceClient
+}
+
+func (r grpcContextReader) LoadContext(ctx context.Context, request *bridgev1.LoadContextRequest) (*bridgev1.LoadContextResponse, error) {
+	return r.client.LoadContext(ctx, request)
+}
+
+func (r grpcContextReader) ReadInputContent(ctx context.Context, request *bridgev1.ReadInputContentRequest) (*bridgev1.ReadInputContentResponse, error) {
+	return r.client.ReadInputContent(ctx, request)
 }
 
 func largeText(index int) string {
@@ -88,7 +107,12 @@ func (l *loadedContents) checkAnswerSize(t *testing.T, method string, answer pro
 
 func (s *rowsSession) loadAll(scope *bridgev1.RuntimeScope, beforeEachPage func()) loadedContents {
 	s.t.Helper()
-	loaded, err := s.bridge.LoadContext(s.ctx, &bridgev1.LoadContextRequest{Scope: scope})
+	return s.loadAllThrough(s.ctx, s.bridge, scope, beforeEachPage)
+}
+
+func (s *rowsSession) loadAllThrough(ctx context.Context, reader contextReader, scope *bridgev1.RuntimeScope, beforeEachPage func()) loadedContents {
+	s.t.Helper()
+	loaded, err := reader.LoadContext(ctx, &bridgev1.LoadContextRequest{Scope: scope})
 	if err != nil {
 		s.t.Fatalf("the cold load: %v", err)
 	}
@@ -106,6 +130,7 @@ func (s *rowsSession) loadAll(scope *bridgev1.RuntimeScope, beforeEachPage func(
 				s.t.Fatalf("the load holds the parts of the entry %d (fork copy %t) after an entry whose content it left out", entry.GetSequence(), forkCopy)
 			case len(entry.GetPartsJson()) > 0:
 				out.addEntry(s.t, entry.GetSequence(), forkCopy, entry.GetContentBytes(), entry.GetPartsJson())
+				out.spans = append(out.spans, 1)
 			case entry.GetContentBytes() > 0:
 				pending = append(pending, leftOut{entry: entry, forkCopy: forkCopy})
 			}
@@ -123,11 +148,13 @@ func (s *rowsSession) loadAll(scope *bridgev1.RuntimeScope, beforeEachPage func(
 			out.add(s.t, input.GetRuntimeInputId(), input.GetContentJson())
 		}
 	}
+	var partial []string
+	partialFrom := 0
 	for continuation := loaded.GetContinuation(); continuation != ""; {
 		if beforeEachPage != nil {
 			beforeEachPage()
 		}
-		read, err := s.bridge.ReadInputContent(s.ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: continuation})
+		read, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: continuation})
 		if err != nil {
 			s.t.Fatalf("the content read: %v", err)
 		}
@@ -136,11 +163,30 @@ func (s *rowsSession) loadAll(scope *bridgev1.RuntimeScope, beforeEachPage func(
 		if page == nil || len(page.GetEntries())+len(page.GetContents()) == 0 {
 			s.t.Fatalf("the content read = %v; want a page", read)
 		}
-		for _, entry := range page.GetEntries() {
+		for index, entry := range page.GetEntries() {
 			if len(pending) == 0 || entry.GetSequence() != pending[0].entry.GetSequence() || entry.GetForkCopy() != pending[0].forkCopy {
 				s.t.Fatalf("the page holds the entry %d (fork copy %t); want the next left-out entry of %d", entry.GetSequence(), entry.GetForkCopy(), len(pending))
 			}
-			out.addEntry(s.t, entry.GetSequence(), entry.GetForkCopy(), pending[0].entry.GetContentBytes(), entry.GetPartsJson())
+			if entry.GetFirstPartIndex() != int64(len(partial)) || len(entry.GetPartsJson()) == 0 {
+				s.t.Fatalf("the page holds %d parts of the entry %d from its part %d; want parts from part %d", len(entry.GetPartsJson()), entry.GetSequence(), entry.GetFirstPartIndex(), len(partial))
+			}
+			if len(partial) == 0 {
+				partialFrom = len(out.sizes) - 1
+			}
+			partial = append(partial, entry.GetPartsJson()...)
+			var held int64
+			for _, part := range partial {
+				held += int64(len(part))
+			}
+			if held < pending[0].entry.GetContentBytes() {
+				if index != len(page.GetEntries())-1 || len(page.GetContents()) > 0 || page.GetContinuation() == "" {
+					s.t.Fatalf("the page goes on after %d of the %d bytes of the entry %d", held, pending[0].entry.GetContentBytes(), entry.GetSequence())
+				}
+				continue
+			}
+			out.addEntry(s.t, entry.GetSequence(), entry.GetForkCopy(), pending[0].entry.GetContentBytes(), partial)
+			out.spans = append(out.spans, len(out.sizes)-partialFrom)
+			partial = nil
 			pending = pending[1:]
 		}
 		for _, content := range page.GetContents() {

@@ -330,6 +330,7 @@ message EntryContent {
   int64 sequence = 1;
   repeated string parts_json = 2;
   bool fork_copy = 3;
+  int64 first_part_index = 4;
 }
 
 message InputContent {
