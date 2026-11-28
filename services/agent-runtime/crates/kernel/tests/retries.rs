@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
-use tetral_runtime_kernel::{Instant, RetryPolicy, Schedule, Scope, now, retry};
+use tetral_runtime_kernel::{Instant, RetryPolicy, Schedule, Scope, now, retry, sleep_until};
 use tetral_runtime_testkit::{TestClock, run};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,4 +110,74 @@ fn attempts_every_hundred_milliseconds_start_only_before_the_operations_deadline
             (0..50).map(|index| index * 100).collect::<Vec<u128>>()
         );
     });
+}
+
+fn retried_after_a_wake_delayed_by(delay: Duration) -> (Result<(), Failure>, Vec<u128>) {
+    run(TestClock::Paused, async move {
+        let scope = Scope::root();
+        let start = now();
+        let (failed, first_failed) = tokio::sync::oneshot::channel();
+        let attempt_starts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let starts = std::sync::Arc::clone(&attempt_starts);
+        let signal = scope.signal();
+        let retried = scope.spawn(async move {
+            let mut failed = Some(failed);
+            let policy = RetryPolicy {
+                schedule: Schedule::Every {
+                    spacing: Duration::from_millis(100),
+                    starting_before: start + Duration::from_millis(5_000),
+                },
+                retries: retries_unknown,
+            };
+            retry(&signal, &policy, |number| {
+                starts
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(now());
+                let failed = failed.take();
+                async move {
+                    if number == 0 {
+                        sleep_until(start + Duration::from_millis(4_898)).await;
+                        if let Some(failed) = failed {
+                            let _ = failed.send(());
+                        }
+                        Err(Failure::Unknown)
+                    } else {
+                        Err(Failure::Refused)
+                    }
+                }
+            })
+            .await
+        });
+        let Ok(()) = first_failed.await else {
+            panic!("the first attempt fails");
+        };
+        tokio::time::advance(Duration::from_millis(100) + delay).await;
+        let Ok(outcome) = retried.join().await else {
+            panic!("the retry's task ends");
+        };
+        scope.close().await;
+        let starts = offsets(
+            start,
+            &attempt_starts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        (outcome, starts)
+    })
+}
+
+#[test]
+fn a_retry_that_wakes_past_the_operations_deadline_starts_no_attempt_and_one_that_wakes_on_time_does()
+ {
+    assert_eq!(
+        (
+            retried_after_a_wake_delayed_by(Duration::from_millis(5)),
+            retried_after_a_wake_delayed_by(Duration::ZERO),
+        ),
+        (
+            (Err(Failure::Unknown), vec![0]),
+            (Err(Failure::Refused), vec![0, 4_998]),
+        )
+    );
 }

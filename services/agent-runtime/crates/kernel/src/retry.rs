@@ -31,6 +31,15 @@ impl Schedule {
             } => Some(now() + spacing).filter(|start| *start < starting_before),
         }
     }
+
+    fn admits_a_start_now(self) -> bool {
+        match self {
+            Schedule::BeforeEach(_) => true,
+            Schedule::Every {
+                starting_before, ..
+            } => now() < starting_before,
+        }
+    }
 }
 
 pub async fn retry<T, E, F, Fut>(
@@ -56,6 +65,9 @@ where
             return Err(error);
         }
         if race(signal, sleep_until(start)).await.is_err() {
+            return Err(error);
+        }
+        if !policy.schedule.admits_a_start_now() {
             return Err(error);
         }
         number = next;
