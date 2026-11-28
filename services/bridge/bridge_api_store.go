@@ -3,7 +3,6 @@ package agentruntimebridge
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"log/slog"
 	"sync"
 	"time"
@@ -523,13 +522,6 @@ func verifyRuntimeThreadScopeTx(ctx context.Context, tx *dbconnect.Tx, scope *br
 		return err
 	}
 	return nil
-}
-
-func bridgeRawJSON(value string, fallback string) json.RawMessage {
-	if json.Valid([]byte(value)) {
-		return json.RawMessage(value)
-	}
-	return json.RawMessage(fallback)
 }
 
 func nullableSQLString(value string) sql.NullString {
