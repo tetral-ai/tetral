@@ -364,7 +364,10 @@ seconds for the fixed local proxy readiness endpoint
 (`127.0.0.1:15021/healthz/ready`). Hardened startup also requires successful
 initial updates for both named direct-listener SDS resources through the fixed
 local Envoy admin endpoint (`127.0.0.1:15000`); a listening socket alone is not
-sufficient. Runtime does not read the proxy's private key. A failed cross-field
+sufficient. `routing-proxy.json` names the two resources once: the start reads
+their updates by those names, and the chart's template test holds the rendered
+`EnvoyFilter` `tetral-runtime-direct-tls`, its SDS files and the sidecar's
+statistics matcher to them. Runtime does not read the proxy's private key. A failed cross-field
 check reports the keys involved, never their values.
 
 Shutdown withdraws admission immediately and joins command ingress while each

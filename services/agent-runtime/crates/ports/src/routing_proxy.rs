@@ -17,11 +17,7 @@ use crate::http1::{Answer, exchange};
 const READINESS_PORT: u16 = 15021;
 const STATS_PORT: u16 = 15000;
 const READINESS_PATH: &str = "/healthz/ready";
-const STATS_PATH: &str = "/stats?format=json&filter=^sds\\.tetral\\.runtime\\.direct_(leaf|validation)\\.update_success$";
-const SDS_UPDATES: [&str; 2] = [
-    "sds.tetral.runtime.direct_leaf.update_success",
-    "sds.tetral.runtime.direct_validation.update_success",
-];
+const ROUTING_PROXY: &str = include_str!("../../../routing-proxy.json");
 const READ_TIMEOUT: Duration = Duration::from_millis(1_000);
 const STATS_BODY_LIMIT: usize = 16_384;
 const LARGEST_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -30,6 +26,13 @@ const LARGEST_SAFE_INTEGER: u64 = (1 << 53) - 1;
 pub struct EnvoyRoutingProxy {
     readiness: SocketAddr,
     stats: SocketAddr,
+    stats_path: String,
+    sds_updates: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct RoutingProxyNames {
+    direct_tls_sds_resources: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -51,17 +54,35 @@ struct Stats {
 
 impl EnvoyRoutingProxy {
     pub fn sidecar() -> EnvoyRoutingProxy {
+        EnvoyRoutingProxy::at(
+            SocketAddr::new(Ipv4Addr::LOCALHOST.into(), READINESS_PORT),
+            SocketAddr::new(Ipv4Addr::LOCALHOST.into(), STATS_PORT),
+        )
+    }
+
+    pub fn at(readiness: SocketAddr, stats: SocketAddr) -> EnvoyRoutingProxy {
+        let names: RoutingProxyNames = match serde_json::from_str(ROUTING_PROXY) {
+            Ok(names) => names,
+            Err(error) => panic!("the embedded routing-proxy.json does not parse: {error}"),
+        };
+        let sds_updates: Vec<String> = names
+            .direct_tls_sds_resources
+            .iter()
+            .map(|resource| format!("sds.{resource}.update_success"))
+            .collect();
+        let alternatives: Vec<String> = sds_updates
+            .iter()
+            .map(|update| update.replace('.', "\\."))
+            .collect();
         EnvoyRoutingProxy {
-            readiness: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), READINESS_PORT),
-            stats: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), STATS_PORT),
+            readiness,
+            stats,
+            stats_path: format!("/stats?format=json&filter=^({})$", alternatives.join("|")),
+            sds_updates,
         }
     }
 
-    async fn get(
-        address: SocketAddr,
-        path: &'static str,
-        limit: usize,
-    ) -> Result<Answer, ReadError> {
+    async fn get(address: SocketAddr, path: &str, limit: usize) -> Result<Answer, ReadError> {
         let read = async {
             let stream = TcpStream::connect(address)
                 .await
@@ -80,11 +101,11 @@ impl EnvoyRoutingProxy {
     }
 }
 
-fn both_updated(body: &[u8]) -> bool {
+fn both_updated(body: &[u8], sds_updates: &[String]) -> bool {
     let Ok(parsed) = serde_json::from_slice::<Stats>(body) else {
         return false;
     };
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: Vec<&String> = Vec::new();
     for stat in &parsed.stats {
         let (Some(name), Some(value)) = (
             stat.get("name").and_then(serde_json::Value::as_str),
@@ -92,15 +113,15 @@ fn both_updated(body: &[u8]) -> bool {
         ) else {
             return false;
         };
-        let Some(required) = SDS_UPDATES.iter().find(|required| **required == name) else {
+        let Some(required) = sds_updates.iter().find(|required| *required == name) else {
             return false;
         };
-        if value == 0 || value > LARGEST_SAFE_INTEGER || seen.contains(required) {
+        if value == 0 || value > LARGEST_SAFE_INTEGER || seen.contains(&required) {
             return false;
         }
         seen.push(required);
     }
-    seen.len() == SDS_UPDATES.len()
+    seen.len() == sds_updates.len()
 }
 
 impl RoutingProxyPort for EnvoyRoutingProxy {
@@ -116,11 +137,11 @@ impl RoutingProxyPort for EnvoyRoutingProxy {
     }
 
     async fn sds_state(&self) -> Result<SdsState, RuntimeFailure> {
-        let answer = EnvoyRoutingProxy::get(self.stats, STATS_PATH, STATS_BODY_LIMIT)
+        let answer = EnvoyRoutingProxy::get(self.stats, &self.stats_path, STATS_BODY_LIMIT)
             .await
             .map_err(|error| RuntimeFailure::RoutingProxyNotReady(Cause::of(&error)))?;
         Ok(
-            if answer.status.is_success() && both_updated(&answer.body) {
+            if answer.status.is_success() && both_updated(&answer.body, &self.sds_updates) {
                 SdsState::BothUpdated
             } else {
                 SdsState::NotUpdated

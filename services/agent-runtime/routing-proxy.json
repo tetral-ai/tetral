@@ -1,0 +1,3 @@
+{
+  "direct_tls_sds_resources": ["tetral.runtime.direct_leaf", "tetral.runtime.direct_validation"]
+}

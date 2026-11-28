@@ -948,6 +948,7 @@ impl ProbeCopy {
             "rust-toolchain.toml",
             "bridge-method-policy.json",
             "observability.json",
+            "routing-proxy.json",
         ] {
             fs::copy(
                 runtime.join(file),
