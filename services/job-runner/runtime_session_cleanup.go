@@ -305,6 +305,17 @@ func loadSessionDeleteCleanupStateTx(ctx context.Context, tx *dbconnect.Tx, job 
 }
 
 func (s *PostgreSQLRuntimeDeliveryStore) prepareCleanupSessionCommandTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, port int, now time.Time) (RuntimeCommandPlan, error) {
+	lease, err := cleanupSessionExactLease(job)
+	if err != nil {
+		return RuntimeCommandPlan{}, err
+	}
+	active, err := queue.AssertExactLeaseTx(ctx, tx, lease)
+	if err != nil {
+		return RuntimeCommandPlan{}, err
+	}
+	if !active {
+		return RuntimeCommandPlan{StaleAccepted: true, DeliveryAuthorityLost: true}, nil
+	}
 	claim, stale, err := claimCleanupSessionTx(ctx, tx, job, s.SessionIdleCleanup, now, cleanupClaimOptions{
 		RejectOwedInput: true,
 		SetClaimed:      true,

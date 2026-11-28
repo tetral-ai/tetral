@@ -144,7 +144,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionClaimsOverAMessageEventWith
 
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
-	plan, err := store.PrepareRuntimeCommand(context.Background(), jobrunner.RuntimeJob{ //nolint:gosec // Test lease token fixture, not a secret.
+	plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, jobrunner.RuntimeJob{ //nolint:gosec // Test lease token fixture, not a secret.
 		JobID:          "qjob_cleanup_bridge_preidle",
 		LeaseToken:     "lease_cleanup_bridge_preidle",
 		Kind:           queue.KindCleanupSession,
@@ -153,7 +153,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionClaimsOverAMessageEventWith
 		RuntimeInputID: "cleanup_session:cleanup_bridge_preidle_1",
 		CleanupJobID:   "cleanup_bridge_preidle_1",
 		PayloadJSON:    `{"workspace_id":"default","session_id":"sesn_bridge_cleanup_preidle","cleanup_job_id":"cleanup_bridge_preidle_1"}`,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("PrepareRuntimeCommand cleanup preidle: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsAChildMessageQueuedI
 
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
-	plan, err := store.PrepareRuntimeCommand(context.Background(), jobrunner.RuntimeJob{ //nolint:gosec // Test lease token fixture, not a secret.
+	plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, jobrunner.RuntimeJob{ //nolint:gosec // Test lease token fixture, not a secret.
 		JobID:          "qjob_cleanup_bridge_child_postidle",
 		LeaseToken:     "lease_cleanup_bridge_child_postidle",
 		Kind:           queue.KindCleanupSession,
@@ -201,7 +201,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsAChildMessageQueuedI
 		RuntimeInputID: "cleanup_session:cleanup_bridge_child_postidle_1",
 		CleanupJobID:   "cleanup_bridge_child_postidle_1",
 		PayloadJSON:    `{"workspace_id":"default","session_id":"sesn_bridge_cleanup_child_postidle","cleanup_job_id":"cleanup_bridge_child_postidle_1"}`,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("PrepareRuntimeCommand cleanup child post-idle: %v", err)
 	}
@@ -227,12 +227,18 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionReschedulesWhileChildRuns(t
 
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
-	plan, err := store.PrepareRuntimeCommand(context.Background(), cleanupTreeJob(sessionID, cleanupID))
+	first := leaseCleanupRuntimeJobForTest(t, runtime, cleanupTreeJob(sessionID, cleanupID))
+	plan, err := store.PrepareRuntimeCommand(context.Background(), first)
 	if err != nil {
 		t.Fatalf("PrepareRuntimeCommand with running child: %v", err)
 	}
 	if !plan.StaleAccepted || plan.CleanupSession != nil {
 		t.Fatalf("cleanup plan with running child = %#v; want benign skip", plan)
+	}
+	if acked, err := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)).Ack(context.Background(), queue.AckRequest{
+		WorkspaceID: workspace.DefaultID, JobID: first.JobID, LeaseToken: first.LeaseToken, Now: time.Now().UTC(),
+	}); err != nil || !acked {
+		t.Fatalf("the acknowledgment of the skipped cleanup = %v, %v", acked, err)
 	}
 	assertBridgeCleanupTreeRescheduled(t, admin, sessionID, "2026-01-01T01:01:00Z")
 
@@ -251,7 +257,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionReschedulesWhileChildRuns(t
 		t.Fatalf("enqueue next cleanup: %v", err)
 	}
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 1, 2, 0, 0, time.UTC) }
-	plan, err = store.PrepareRuntimeCommand(context.Background(), cleanupTreeJob(sessionID, nextCleanupID))
+	plan, err = store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, cleanupTreeJob(sessionID, nextCleanupID)))
 	if err != nil {
 		t.Fatalf("PrepareRuntimeCommand after child idle: %v", err)
 	}
@@ -321,7 +327,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionTreeFenceClassifiesQuiescen
 		}
 		store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 		store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
-		plan, err := store.PrepareRuntimeCommand(context.Background(), cleanupTreeJob(sessionID, cleanupID))
+		plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, cleanupTreeJob(sessionID, cleanupID)))
 		if err != nil {
 			t.Fatalf("PrepareRuntimeCommand with requires_action child: %v", err)
 		}
@@ -348,7 +354,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionTreeFenceClassifiesQuiescen
 		seedQueuedBridgeAPIInput(t, admin, sessionID, childID, "input_cleanup_tree_confirmation", "tool_confirmation", "sevt_cleanup_tree_confirmation", 1)
 		store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 		store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
-		plan, err := store.PrepareRuntimeCommand(context.Background(), cleanupTreeJob(sessionID, cleanupID))
+		plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, cleanupTreeJob(sessionID, cleanupID)))
 		if err != nil {
 			t.Fatalf("PrepareRuntimeCommand with post-idle confirmation: %v", err)
 		}
@@ -374,7 +380,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionTreeFenceClassifiesQuiescen
 		}
 		store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 		store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
-		plan, err := store.PrepareRuntimeCommand(context.Background(), cleanupTreeJob(sessionID, cleanupID))
+		plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, cleanupTreeJob(sessionID, cleanupID)))
 		if err != nil {
 			t.Fatalf("PrepareRuntimeCommand with running reviewer: %v", err)
 		}

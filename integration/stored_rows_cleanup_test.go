@@ -298,3 +298,51 @@ func TestAClosingCleanupWhoseLeaseIsAlreadyAnotherWorkersSettlesNothing(t *testi
 		})
 	}
 }
+
+func TestTheCleanupPreparationOfAnOwnerWhoseLeaseIsAnotherWorkersChangesNothing(t *testing.T) {
+	for _, lateFirst := range []bool{true, false} {
+		name := "the old owner prepares before the new owner's completed is settled"
+		if !lateFirst {
+			name = "the old owner prepares after the new owner's completed is settled"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := newRowsSession(t)
+			runID, _ := s.openRun(s.mainID, "hello")
+			if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
+				t.Fatalf("the idle of the run = %v", response)
+			}
+			_, jobID := s.claimForCleanup()
+			old := s.leaseJob("the cleanup job", func(job *queue.Job) bool { return job.ID == jobID })
+			s.exec(`UPDATE queue_jobs SET leased_until=clock_timestamp()-interval '1 second' WHERE id=$1`, old.ID)
+			if reclaimed, err := s.queue.ReclaimExpiredLeases(s.ctx, queue.ReclaimExpiredLeasesRequest{WorkspaceID: workspace.DefaultID, Kind: queue.KindCleanupSession}); err != nil || reclaimed != 1 {
+				t.Fatalf("the Queue's sweep = %+v, %v", reclaimed, err)
+			}
+			next := s.leaseJob("the cleanup job again", func(job *queue.Job) bool { return job.ID == old.ID })
+			if plan, err := s.runner.PrepareRuntimeCommand(s.ctx, s.runtimeJob(next)); err != nil || plan.CleanupSession == nil {
+				t.Fatalf("the new owner's preparation = %+v, %v; want a CleanupSession", plan, err)
+			}
+			message := s.message("one more thing")
+			s.overwriteEvents(message, `{"type":"agent.message","content":[]}`)
+			oldPrepares := func() {
+				t.Helper()
+				before := s.cleanupCustody(old.ID)
+				plan, err := s.runner.PrepareRuntimeCommand(s.ctx, s.runtimeJob(old))
+				after := s.cleanupCustody(old.ID)
+				if err != nil || plan != (jobrunner.RuntimeCommandPlan{StaleAccepted: true, DeliveryAuthorityLost: true}) || after != before {
+					t.Fatalf("the old owner's preparation = %+v, %v, rows\n%s\nto\n%s; want authority lost and the rows unchanged", plan, err, before, after)
+				}
+			}
+			if lateFirst {
+				oldPrepares()
+			}
+			result, err := s.runner.FinalizeRuntimeCleanup(s.ctx, s.runtimeJob(next))
+			if err != nil || result != (jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted, QueueLeaseSettled: true}) ||
+				s.count(`SELECT count(*) FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1 AND id=$2 AND status='acknowledged'`, next.ID) != 1 || s.bindings() != 0 {
+				t.Fatalf("the new owner's completed = %+v, %v, %d bindings; want accepted, the job acknowledged and no binding", result, err, s.bindings())
+			}
+			if !lateFirst {
+				oldPrepares()
+			}
+		})
+	}
+}
