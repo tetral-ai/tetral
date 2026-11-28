@@ -246,7 +246,7 @@ as idle. A terminated Session's status never changes.
 | `idle` | `running` | `RefreshSessionStatusTx`, writing `session.status_running` |
 | `running` | `idle` | `RefreshSessionStatusTx`, writing `session.status_idle` and arming `cleanup_after` |
 | any | `idle` | `appendRuntimeTerminatedStatusTx` when the main thread terminates the Session |
-| `idle` | `idle` | `WriteFurtherSessionIdleTx`, when an interrupt's commit ends a wait for the client: one further `session.status_idle`, so the latest idle names no call that no longer waits |
+| `idle` | `idle` | `WriteFurtherSessionIdleTx`, when an interrupt's commit ends a wait for the client: one further `session.status_idle`, so the latest idle names no call that no longer waits; the archive writes its own further idle (see "Archive") |
 
 `RefreshSessionStatusTx` runs after its caller changed a thread's status, under
 the Session's runtime mutation lock. Its callers are Bridge (`WriteEvent` of a
@@ -341,8 +341,14 @@ Session with a binding and sets nothing for one without.
 `CloseOutArchivedApprovalsTx` closes out, with the cause `archive`, each direct
 call that a thread's `requires_action` names and that waits for the client's
 approval (`pending`, `ask`, no result), writes each such thread's idle anew and
-then one further `session.status_idle`; a call of another kind keeps waiting
-and stays named in the new idle.
+then one further `session.status_idle`; a repeated archive closes nothing and
+writes none. A call of another kind is not closed out. Both new idles name a
+call only while its row is `pending` with no result, in the stored order, the
+Session's the main thread's first and then each sub-agent thread's in creation
+order; a thread idle with `requires_action` of which nothing still waits adds
+nothing to it. With nothing left to name, the Session's idle carries the main
+thread's stored stop reason, or `end_turn` when that is `requires_action`. The
+stored rows of a thread whose continuation is due are left to the release.
 
 ## Release (`release.go`)
 

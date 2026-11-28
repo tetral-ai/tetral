@@ -53,7 +53,13 @@ func RefreshSessionStatusTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, 
 	return nil
 }
 
+type sessionIdleStopReason func(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) (string, error)
+
 func WriteFurtherSessionIdleTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {
+	return writeFurtherSessionIdleTx(ctx, tx, workspaceID, sessionID, now, sessionIdleStopReasonTx)
+}
+
+func writeFurtherSessionIdleTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time, stopReason sessionIdleStopReason) error {
 	var published bool
 	err := tx.QueryRow(ctx, `SELECT srs.status_event_id IS NOT NULL FROM session_runtime_status srs
 		JOIN sessions s ON s.workspace_id=srs.workspace_id AND s.id=srs.session_id
@@ -67,7 +73,7 @@ func WriteFurtherSessionIdleTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 	if err != nil {
 		return err
 	}
-	eventID, err := insertSessionIdleEventTx(ctx, tx, workspaceID, sessionID, now)
+	eventID, err := insertSessionIdleEventOfTx(ctx, tx, workspaceID, sessionID, now, stopReason)
 	if err != nil {
 		return err
 	}
@@ -77,7 +83,11 @@ func WriteFurtherSessionIdleTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 }
 
 func insertSessionIdleEventTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) (string, error) {
-	stopReason, err := sessionIdleStopReasonTx(ctx, tx, workspaceID, sessionID)
+	return insertSessionIdleEventOfTx(ctx, tx, workspaceID, sessionID, now, sessionIdleStopReasonTx)
+}
+
+func insertSessionIdleEventOfTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time, reason sessionIdleStopReason) (string, error) {
+	stopReason, err := reason(ctx, tx, workspaceID, sessionID)
 	if err != nil {
 		return "", err
 	}

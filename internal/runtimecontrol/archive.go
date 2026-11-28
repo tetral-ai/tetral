@@ -77,7 +77,49 @@ func CloseOutArchivedApprovalsTx(ctx context.Context, tx *dbconnect.Tx, workspac
 	if !ended {
 		return nil
 	}
-	return WriteFurtherSessionIdleTx(ctx, tx, workspaceID, sessionID, now)
+	return writeFurtherSessionIdleTx(ctx, tx, workspaceID, sessionID, now, archivedSessionIdleStopReasonTx)
+}
+
+func archivedSessionIdleStopReasonTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) (string, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT thread.role, thread.status, COALESCE(thread.stop_reason, ''),
+		        COALESCE((SELECT array_agg(waited.event_id ORDER BY waited.position)
+		                    FROM unnest(thread.stop_reason_event_ids) WITH ORDINALITY AS waited(event_id, position)
+		                   WHERE EXISTS (SELECT 1 FROM session_tool_calls call
+		                                  WHERE call.workspace_id = thread.workspace_id AND call.session_id = thread.session_id
+		                                    AND call.session_thread_id = thread.id AND call.tool_use_event_id = waited.event_id
+		                                    AND call.status = 'pending' AND call.result_event_id IS NULL)), '{}')
+		   FROM session_threads thread
+		  WHERE thread.workspace_id = $1 AND thread.session_id = $2 AND thread.role IN ('main', 'subagent')
+		  ORDER BY thread.role = 'main' DESC, thread.storage_sequence`,
+		workspaceID, sessionID,
+	)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+	mainStopReason := StopReasonEndTurn
+	var waiting []string
+	for rows.Next() {
+		var role, threadStatus, stopReason string
+		var stillWaiting []string
+		if err := rows.Scan(&role, &threadStatus, &stopReason, pgtype.NewMap().SQLScanner(&stillWaiting)); err != nil {
+			return "", err
+		}
+		if role == "main" && stopReason != "" && stopReason != StopReasonRequiresAction {
+			mainStopReason = stopReason
+		}
+		if threadStatus == "idle" && stopReason == StopReasonRequiresAction {
+			waiting = append(waiting, stillWaiting...)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if len(waiting) == 0 {
+		return StopReasonJSON(mainStopReason, nil)
+	}
+	return StopReasonJSON(StopReasonRequiresAction, waiting)
 }
 
 func closeOutThreadApprovalsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) (bool, error) {

@@ -957,3 +957,57 @@ func TestTheIdleAfterTheArchiveNamesOnlyTheCallsThatStillWait(t *testing.T) {
 		})
 	}
 }
+
+func TestTheSessionIdleOfAnArchiveNamesNoCallThatAnotherThreadAlreadyAnswered(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		childAnswered bool
+	}{
+		{"main answered, child pending", false}, {"child answered, main pending", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newRowsSession(t)
+			mainRun, _ := s.openRun(s.mainID, "ask and delegate")
+			child := s.child()
+			mainCall := s.waitForApprovalInOpenRun(s.mainID, mainRun)
+			childRun, _ := s.openRun(child, "")
+			childCall := s.waitForApprovalInOpenRun(child, childRun)
+			answeredThread, answered, pending := s.mainID, mainCall, childCall
+			if c.childAnswered {
+				answeredThread, answered, pending = child, childCall, mainCall
+			}
+			answer := s.answerCall(answered, "allow")
+			s.acceptByTheRuntime(answer)
+			s.settle(answeredThread, answered, "a")
+			if response := s.commit(answeredThread, answer); response.GetCommitted() == nil {
+				t.Fatalf("the commit of the answer = %v", response)
+			}
+			if row := s.threadRow(answeredThread); row.Status != "idle" || row.StopReason.String != "requires_action" || row.StopEventIDs != answered {
+				t.Fatalf("the answered thread before the archive = %+v; want idle, its stored idle naming %s", row, answered)
+			}
+			primary := s.listed("")
+
+			s.archiveByTheAPI()
+			var sessionIdles []listedEvent
+			for _, event := range listedAfter(t, s.listed(""), len(primary)) {
+				if event.Type == "session.status_idle" {
+					sessionIdles = append(sessionIdles, event)
+				}
+			}
+			if want := []listedEvent{{Type: "session.status_idle", StopReason: "end_turn"}}; !reflect.DeepEqual(sessionIdles, want) {
+				t.Fatalf("the Session idles the archive wrote = %+v; want %+v, naming neither %s, which has its answer, nor %s", sessionIdles, want, answered, pending)
+			}
+			if row := s.callRow(pending); row.Status != "cancelled" {
+				t.Fatalf("the pending call after the archive = %+v; want cancelled", row)
+			}
+			if row := s.threadRow(answeredThread); row.Status != "idle" || row.StopReason.String != "requires_action" || row.StopEventIDs != answered {
+				t.Fatalf("the answered thread after the archive = %+v; want its stored rows unchanged", row)
+			}
+			s.releaseByCleanup(&recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}})
+			if s.bindings() != 0 {
+				t.Fatalf("after the cleanup the Session has %d bindings", s.bindings())
+			}
+			s.latestSessionIdleNamesNoEndedCall()
+		})
+	}
+}
