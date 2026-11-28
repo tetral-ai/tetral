@@ -369,16 +369,18 @@ func TestTransportProbeBridgeCallsHoldTheirDeadlinesSizesAndConnectionAgainstBri
 	}
 
 	before := connections.counts()
-	idle := 3 * sessionrpc.InternalClientKeepaliveTime
+	idle := idleKeepaliveTimes * sessionrpc.InternalClientKeepaliveTime
 	probe.send(map[string]any{"id": "idle", "step": "sleep", "ms": idle.Milliseconds()})
 	probe.await("idle", idle+time.Minute)
 	again := probe.do(map[string]any{"id": "after idle", "step": "call", "method": "LoadContext", "scope": "unary"})
 	reused := nextSeen(t, bridge)
 	if again["outcome"] != "answer" || reused.peer != first.peer || connections.counts() != before || before != [2]int{1, 0} {
-		t.Fatalf("after three keepalive times the call ended %v from %s over connections %v (before %v); want an answer over the first connection %s, never ended",
-			again, reused.peer, connections.counts(), before, first.peer)
+		t.Fatalf("after %d keepalive times the call ended %v from %s over connections %v (before %v); want an answer over the first connection %s, never ended",
+			idleKeepaliveTimes, again, reused.peer, connections.counts(), before, first.peer)
 	}
 }
+
+const idleKeepaliveTimes = 5
 
 func drainSeen(bridge *probedBridge) {
 	for {
