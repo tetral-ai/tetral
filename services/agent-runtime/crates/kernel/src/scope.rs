@@ -1,0 +1,202 @@
+use std::future::Future;
+use std::sync::Arc;
+
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+use tokio_util::task::task_tracker::TaskTrackerToken;
+
+use crate::clock::Instant;
+use crate::defect::{CatchDefect, Defect};
+use crate::stop::StopSignal;
+
+struct Level {
+    signal: StopSignal,
+    abort: CancellationToken,
+    trackers: Vec<TaskTracker>,
+}
+
+pub struct Scope {
+    level: Arc<Level>,
+}
+
+#[derive(Clone)]
+pub struct Spawner {
+    level: Arc<Level>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskFailure {
+    Defect(Defect),
+    Aborted,
+}
+
+pub struct Task<T> {
+    handle: JoinHandle<Option<Result<T, Defect>>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttemptEnd<T> {
+    Answered(T),
+    DeadlinePassed,
+    Panicked(Defect),
+}
+
+pub struct DurableAttempt<T> {
+    handle: JoinHandle<AttemptEnd<T>>,
+}
+
+impl Level {
+    fn tokens(&self) -> Vec<TaskTrackerToken> {
+        self.trackers.iter().map(TaskTracker::token).collect()
+    }
+
+    fn child(&self) -> Level {
+        let mut trackers = vec![TaskTracker::new()];
+        trackers.extend(self.trackers.iter().cloned());
+        Level {
+            signal: self.signal.child(),
+            abort: self.abort.child_token(),
+            trackers,
+        }
+    }
+
+    fn spawn<F>(&self, future: F) -> Task<F::Output>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        let tokens = self.tokens();
+        let abort = self.abort.clone();
+        let handle = tokio::spawn(async move {
+            let _tokens = tokens;
+            tokio::select! {
+                biased;
+                () = abort.cancelled() => None,
+                outcome = CatchDefect::new(future) => Some(outcome),
+            }
+        });
+        Task { handle }
+    }
+
+    fn spawn_durable<F>(&self, deadline: Instant, future: F) -> DurableAttempt<F::Output>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        let tokens = self.tokens();
+        let handle = tokio::spawn(async move {
+            let _tokens = tokens;
+            match tokio::time::timeout_at(deadline, CatchDefect::new(future)).await {
+                Ok(Ok(answer)) => AttemptEnd::Answered(answer),
+                Ok(Err(defect)) => AttemptEnd::Panicked(defect),
+                Err(_) => AttemptEnd::DeadlinePassed,
+            }
+        });
+        DurableAttempt { handle }
+    }
+}
+
+impl Scope {
+    pub fn root() -> Scope {
+        Scope {
+            level: Arc::new(Level {
+                signal: StopSignal::new(),
+                abort: CancellationToken::new(),
+                trackers: vec![TaskTracker::new()],
+            }),
+        }
+    }
+
+    pub fn child(&self) -> Scope {
+        Scope {
+            level: Arc::new(self.level.child()),
+        }
+    }
+
+    pub fn signal(&self) -> StopSignal {
+        self.level.signal.clone()
+    }
+
+    pub fn spawner(&self) -> Spawner {
+        Spawner {
+            level: Arc::clone(&self.level),
+        }
+    }
+
+    pub fn spawn<F>(&self, future: F) -> Task<F::Output>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        self.level.spawn(future)
+    }
+
+    pub fn spawn_durable<F>(&self, deadline: Instant, future: F) -> DurableAttempt<F::Output>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        self.level.spawn_durable(deadline, future)
+    }
+
+    pub async fn close(self) {
+        self.level.signal.stop();
+        let own = &self.level.trackers[0];
+        own.close();
+        own.wait().await;
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        self.level.abort.cancel();
+    }
+}
+
+impl Spawner {
+    pub fn signal(&self) -> StopSignal {
+        self.level.signal.clone()
+    }
+
+    pub fn child(&self) -> Scope {
+        Scope {
+            level: Arc::new(self.level.child()),
+        }
+    }
+
+    pub fn spawn<F>(&self, future: F) -> Task<F::Output>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        self.level.spawn(future)
+    }
+
+    pub fn spawn_durable<F>(&self, deadline: Instant, future: F) -> DurableAttempt<F::Output>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        self.level.spawn_durable(deadline, future)
+    }
+}
+
+impl<T> Task<T> {
+    pub async fn join(self) -> Result<T, TaskFailure> {
+        match self.handle.await {
+            Ok(Some(Ok(output))) => Ok(output),
+            Ok(Some(Err(defect))) => Err(TaskFailure::Defect(defect)),
+            Ok(None) | Err(_) => Err(TaskFailure::Aborted),
+        }
+    }
+}
+
+impl<T> DurableAttempt<T> {
+    pub async fn end(self) -> AttemptEnd<T> {
+        match self.handle.await {
+            Ok(end) => end,
+            Err(_) => AttemptEnd::Panicked(Defect { location: None }),
+        }
+    }
+}

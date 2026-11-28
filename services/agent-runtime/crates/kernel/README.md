@@ -1,0 +1,29 @@
+# Runtime kernel
+
+`tetral-runtime-kernel` holds the primitives through which the Runtime starts
+a task, waits, retries, shares work, queues a message, reads the time and ends
+the process. The lints of `crates/core`, `crates/ports` and `crates/pod` refuse
+the calls of `std` and of the dependencies that do these things, so those crates
+reach them only through this crate.
+
+## Design rules
+
+| Rule | Owner |
+| --- | --- |
+| A task is started only by `spawn` on a `Scope` or on its `Spawner`, and belongs to that Scope. A child Scope's stop signal is a child of its parent's. | `scope.rs` |
+| The close of a Scope gives its stop signal and returns when every task of the Scope and of its child Scopes has ended. | `Scope::close` |
+| A Scope dropped without a close aborts its tasks at their next wait, but not an attempt of a durable write. | `Drop for Scope` |
+| An attempt of a durable write is a task that no stop signal reaches and that dropping its handle does not end; its deadline is its only bound, and it ends `Answered`, `DeadlinePassed` or `Panicked`. | `DurableAttempt`, `Scope::spawn_durable` |
+| A task learns that it must stop only through `race`, which answers `Stopped` once the signal is given, before it looks at the wait. | `stop.rs` |
+| A panic ends only its task. The task's observer reads a `Defect` with the panic's source file and line from `Task::join`; the panic's message is dropped unread. The location is captured by the hook that `install_panic_hook` installs, which writes nothing. | `defect.rs` |
+| `retry` sends an attempt again after a failure that the policy's `retries` accepts, spaced by its `Spacing`, while its `AttemptLimit` admits the next start; a stop during the wait between two attempts ends the operation with the last failure. | `retry.rs` |
+| `SharedWork` runs work as a task of the Scope that owns its subject and publishes one result to any number of waiters; a waiter that stops loses nothing for the others. | `shared.rs` |
+| Every queue between tasks is a `bounded_queue`. A sender waits while it is full, until its deadline or its Scope's stop, and gets its message back when it fails. A queue that no rule limits has `DEFAULT_QUEUE_BOUND`, 64 messages. | `queue.rs` |
+| Time is `now`, `sleep`, `sleep_until` and `within`, read from Tokio's clock, which a test pauses. | `clock.rs` |
+| `run_process` builds Tokio's multi-thread runtime with its default settings, installs `tetral-observability` with the service's table, and runs the main task once with the pod Scope, a child of a root Scope. When the main task has ended it closes the root Scope and ends the process: status 0 when the main task completes, status 1 with the record `workload.command_failed` when it fails, and status 1 when it panics. A diagnostic setting that does not parse fails the command in the phase `configuration`. Records are flushed for at most one second at the exit. | `process.rs` |
+
+## State owned
+
+A Scope holds only its stop signal, its abort signal and the count of its
+tasks. The location of the last panic is kept per thread, from the hook to the
+task's observer.

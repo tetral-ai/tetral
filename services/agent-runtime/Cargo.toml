@@ -31,6 +31,7 @@ http = { version = "=1.5.0" }
 rcgen = { version = "=0.14.10" }
 prost = { version = "=0.14.6", default-features = false, features = ["std", "derive"] }
 tokio = { version = "=1.54.1", default-features = false }
+tokio-util = { version = "=0.7.20", default-features = false, features = ["rt"] }
 tonic = { version = "=0.14.9", default-features = false, features = ["codegen", "transport"] }
 tonic-prost = { version = "=0.14.9", default-features = false }
 opentelemetry = { version = "=0.33.1", default-features = false, features = ["trace"] }

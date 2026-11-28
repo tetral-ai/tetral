@@ -1100,6 +1100,10 @@ name = "tetral-runtime-kernel"
 version = "0.1.0"
 dependencies = [
  "tetral-observability",
+ "tetral-runtime-testkit",
+ "thiserror",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -1265,6 +1269,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",

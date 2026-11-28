@@ -1,9 +1,9 @@
 use std::future::Future;
+use std::sync::Once;
 
 use tetral_observability as _;
 use tetral_runtime_core as _;
 use tetral_runtime_grpc as _;
-use tetral_runtime_kernel as _;
 use tetral_runtime_pod as _;
 use tetral_runtime_ports as _;
 use tetral_runtime_protocol as _;
@@ -14,7 +14,19 @@ pub enum TestClock {
     Real,
 }
 
+fn capture_panic_locations() {
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        let report = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            tetral_runtime_kernel::capture_panic_location(info);
+            report(info);
+        }));
+    });
+}
+
 pub fn run<F: Future>(clock: TestClock, future: F) -> F::Output {
+    capture_panic_locations();
     let runtime = match clock {
         TestClock::Paused => tokio::runtime::Builder::new_current_thread()
             .enable_all()

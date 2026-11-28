@@ -7,6 +7,13 @@ publish.workspace = true
 
 [dependencies]
 tetral-observability = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "sync", "macros"] }
+tokio-util = { workspace = true }
+
+[dev-dependencies]
+tetral-runtime-testkit = { workspace = true }
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros", "test-util"] }
 
 [lints.rust]
 unsafe_code = "forbid"

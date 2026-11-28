@@ -1,0 +1,109 @@
+use std::future::Future;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use tetral_observability::{
+    Cause, CommandFailure, Declarations, DiagnosticConfig, ProcessPhase, Telemetry,
+    TelemetryOptions, UndeclaredPolicy, write_command_failure,
+};
+
+use crate::defect::install_panic_hook;
+use crate::scope::{Scope, TaskFailure};
+
+const EXIT_FLUSH_BUDGET: Duration = Duration::from_secs(1);
+
+pub struct ProcessIdentity {
+    pub service: &'static str,
+    pub table: &'static str,
+    pub environment: Option<String>,
+    pub version: Option<String>,
+}
+
+enum ProcessEnd {
+    Completed,
+    Failed(CommandFailure),
+    Defect,
+}
+
+pub fn run_process<F, Fut>(identity: ProcessIdentity, main: F) -> ExitCode
+where
+    F: FnOnce(Scope) -> Fut,
+    Fut: Future<Output = Result<(), CommandFailure>> + Send + 'static,
+{
+    install_panic_hook();
+    let (config, configuration_failure) = match DiagnosticConfig::from_process_env() {
+        Ok(config) => (config, None),
+        Err(error) => (
+            DiagnosticConfig::default(),
+            Some(CommandFailure {
+                phase: ProcessPhase::Configuration,
+                cause: Cause::of(&error),
+            }),
+        ),
+    };
+    let Ok(table) = Declarations::parse(identity.table) else {
+        return ExitCode::FAILURE;
+    };
+    let mut options = TelemetryOptions::new(identity.service);
+    if let Some(environment) = identity.environment {
+        options.environment = environment;
+    }
+    if let Some(version) = identity.version {
+        options.version = version;
+    }
+    options.config = config;
+    options.table = Some(table);
+    options.undeclared = UndeclaredPolicy::Record;
+    let Ok(telemetry) = Telemetry::new(options) else {
+        return ExitCode::FAILURE;
+    };
+    if telemetry.install_global().is_err() {
+        return ExitCode::FAILURE;
+    }
+    let end = match configuration_failure {
+        Some(failure) => ProcessEnd::Failed(failure),
+        None => run_main(main),
+    };
+    let code = match end {
+        ProcessEnd::Completed => ExitCode::SUCCESS,
+        ProcessEnd::Failed(failure) => {
+            write_command_failure(&failure);
+            ExitCode::FAILURE
+        }
+        ProcessEnd::Defect => ExitCode::FAILURE,
+    };
+    telemetry.shutdown(EXIT_FLUSH_BUDGET);
+    code
+}
+
+fn run_main<F, Fut>(main: F) -> ProcessEnd
+where
+    F: FnOnce(Scope) -> Fut,
+    Fut: Future<Output = Result<(), CommandFailure>> + Send + 'static,
+{
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            return ProcessEnd::Failed(CommandFailure {
+                phase: ProcessPhase::RuntimeCore,
+                cause: Cause::of(&error),
+            });
+        }
+    };
+    let end = runtime.block_on(async move {
+        let root = Scope::root();
+        let main_task = root.spawn(main(root.child()));
+        let joined = main_task.join().await;
+        root.close().await;
+        match joined {
+            Ok(Ok(())) => ProcessEnd::Completed,
+            Ok(Err(failure)) => ProcessEnd::Failed(failure),
+            Err(TaskFailure::Defect(_) | TaskFailure::Aborted) => ProcessEnd::Defect,
+        }
+    });
+    runtime.shutdown_timeout(EXIT_FLUSH_BUDGET);
+    end
+}
