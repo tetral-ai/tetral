@@ -5,13 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
+	"github.com/tetral-ai/tetral/integration/transporttest"
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/environment"
@@ -22,7 +20,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
-	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -539,13 +536,8 @@ func (s *rowsSession) acceptLeasedByTheRuntime(inputID string, leased *queue.Job
 
 func requireACommandTheSenderSends(t *testing.T, plan jobrunner.RuntimeCommandPlan) {
 	t.Helper()
-	for _, command := range []proto.Message{plan.AcceptInput, plan.AcceptAgentMail, plan.AcceptTask, plan.AcceptNonStarting, plan.ToolConfirmation} {
-		if command == nil || reflect.ValueOf(command).IsNil() {
-			continue
-		}
-		if size := proto.Size(command); size > sessionrpc.MaxRuntimeCommandGRPCMessageBytes {
-			t.Fatalf("the prepared command holds %d bytes; Job Runner's sender refuses a command above %d, so no Runtime accepts it", size, sessionrpc.MaxRuntimeCommandGRPCMessageBytes)
-		}
+	if err := transporttest.RuntimeCommandsTheSenderSends(plan.AcceptInput, plan.AcceptAgentMail, plan.AcceptTask, plan.AcceptNonStarting, plan.ToolConfirmation); err != nil {
+		t.Fatalf("the prepared command %v", err)
 	}
 }
 
