@@ -222,7 +222,10 @@ func TestAMailboxRowLargerThanOneAnswerTravelsInRangesOfItsStoredContentBetweenO
 	s := newRowsSession(t)
 	s.configure()
 	before := s.message("the message before")
-	large := s.postUnderTheBodyCapOfItsBody(oneMessageOfManyBlocks(2_542_647, strings.Repeat("a", 999_991), false))
+	large := s.postUnderTheBodyCapOfItsBody(oneMessageOfManyBlocks(2_542_649, strings.Repeat("a", 999_976), false))
+	if limit := sessionrpc.MaxBridgeAPIGRPCMessageBytes; len(large.content) <= limit {
+		t.Fatalf("the row stores %d bytes; want a row larger than the largest message of ReadInputContent, %d", len(large.content), limit)
+	}
 	after := s.message("the message after")
 	order := []string{before, large.inputID, after}
 	reader, ctx := s.overGRPC()
@@ -271,15 +274,19 @@ func TestAMailboxRowThatFitsOneAnswerExactlyTravelsWholeAndOneByteLargerInRanges
 	for _, c := range []struct {
 		name   string
 		text   int
+		row    int
 		ranges bool
 	}{
-		{"the row's one answer is exactly the limit", 999_990, false},
-		{"the row's one answer would be one byte above the limit", 999_991, true},
+		{"the row's one answer is exactly the limit", 999_990, 67_108_827, false},
+		{"the row's one answer would be one byte above the limit", 999_991, 67_108_828, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newRowsSession(t)
 			s.configure()
 			row := s.postUnderTheBodyCapOfItsBody(oneMessageOfManyBlocks(2_542_647, strings.Repeat("a", c.text), false))
+			if len(row.content) != c.row {
+				t.Fatalf("the row stores %d bytes; want %d", len(row.content), c.row)
+			}
 			reader, ctx := s.overGRPC()
 			for attempt := range 2 {
 				loaded, _ := s.loadInRanges(ctx, reader, s.scope(s.mainID), 0)
