@@ -72,29 +72,38 @@ fn the_routing_proxy_port_reads_readiness_and_the_updates_of_the_two_named_sds_r
     run(TestClock::Real, async {
         let updates = updates();
         let (leaf, validation) = (updates[0].as_str(), updates[1].as_str());
-        let cases: Vec<(&str, &'static str, String)> = vec![
+        let cases: Vec<(&str, &'static str, &'static str, String)> = vec![
             (
                 "both updated",
                 "200 OK",
+                "200 OK",
                 stats(&[(leaf, 1), (validation, 2)]),
             ),
-            ("one missing", "200 OK", stats(&[(leaf, 1)])),
+            ("one missing", "200 OK", "200 OK", stats(&[(leaf, 1)])),
             (
                 "one never updated",
+                "200 OK",
                 "200 OK",
                 stats(&[(leaf, 1), (validation, 0)]),
             ),
             (
                 "stats refused",
                 "503 Service Unavailable",
+                "503 Service Unavailable",
+                stats(&[(leaf, 1), (validation, 1)]),
+            ),
+            (
+                "ready without content",
+                "204 No Content",
+                "203 Non-Authoritative Information",
                 stats(&[(leaf, 1), (validation, 1)]),
             ),
         ];
         let mut got = Vec::new();
         let mut paths = Vec::new();
-        for (name, status, body) in cases {
-            let readiness = answering(status, String::new()).await;
-            let stats = answering(status, body).await;
+        for (name, readiness_status, stats_status, body) in cases {
+            let readiness = answering(readiness_status, String::new()).await;
+            let stats = answering(stats_status, body).await;
             let port = EnvoyRoutingProxy::at(readiness.address, stats.address);
             got.push((
                 name,
@@ -127,6 +136,11 @@ fn the_routing_proxy_port_reads_readiness_and_the_updates_of_the_two_named_sds_r
                     Some(ProxyReadiness::NotReady),
                     Some(SdsState::NotUpdated)
                 ),
+                (
+                    "ready without content",
+                    Some(ProxyReadiness::NotReady),
+                    Some(SdsState::BothUpdated)
+                ),
             ]
         );
         let filter = format!(
@@ -139,7 +153,7 @@ fn the_routing_proxy_port_reads_readiness_and_the_updates_of_the_two_named_sds_r
             ["/healthz/ready", filter.as_str()]
                 .into_iter()
                 .cycle()
-                .take(8)
+                .take(10)
                 .collect::<Vec<_>>()
         );
     });

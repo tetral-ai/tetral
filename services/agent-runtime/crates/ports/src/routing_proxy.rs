@@ -2,7 +2,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::{Method, Request, header};
+use http::{Method, Request, StatusCode, header};
 use http_body_util::Full;
 use serde::Deserialize;
 use tetral_observability::Cause;
@@ -129,7 +129,7 @@ impl RoutingProxyPort for EnvoyRoutingProxy {
         let answer = EnvoyRoutingProxy::get(self.readiness, READINESS_PATH, STATS_BODY_LIMIT)
             .await
             .map_err(|error| RuntimeFailure::RoutingProxyNotReady(Cause::of(&error)))?;
-        Ok(if answer.status.is_success() {
+        Ok(if answer.status == StatusCode::OK {
             ProxyReadiness::Ready
         } else {
             ProxyReadiness::NotReady
