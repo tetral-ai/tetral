@@ -13,8 +13,11 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 )
@@ -154,4 +157,128 @@ func TestAChildCloseAdmittedBeforeTheAcceptanceOfATaskNotificationLeavesAClaimed
 			}
 		})
 	}
+}
+
+func TestEachWriterOfTheDueTimeAddsTheOneSessionIdleTimeWhileAParkedRowWaits(t *testing.T) {
+	const idle = 1000 * time.Millisecond
+	b := childWithBackgroundTask(t, withSessionIdle(idle))
+	f, s := b.f, b.s
+	b.terminal()
+	b.c.finishIdle()
+	closeAction := bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE
+	control := ""
+	runtimePod := &admittingRuntimeCommandSender{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}}
+	runtimePod.beforeAnswer = func() { control = b.admitStop(t, closeAction) }
+	if dispatched, err := acquireAndJoinJobRunnerJobs(f.ctx, b.runner(runtimePod), 1); err != nil || dispatched != 1 {
+		t.Fatalf("the notification's delivery during the close = %d, %v", dispatched, err)
+	}
+	b.finishStop(t, closeAction, control)
+	parked := func() {
+		t.Helper()
+		if got := b.notificationState(t); got.status != "parked" {
+			t.Fatalf("the notification is %+v; want parked throughout", got)
+		}
+	}
+	parked()
+	due := func(writer string) time.Time {
+		t.Helper()
+		var at, written time.Time
+		if err := f.admin.QueryRowContext(f.ctx, `SELECT cleanup_after, updated_at FROM session_runtime_status WHERE session_id=$1`, s.id).Scan(&at, &written); err != nil {
+			t.Fatalf("the due time after %s: %v", writer, err)
+		}
+		if !at.Equal(written.Add(idle)) {
+			t.Fatalf("the due time after %s = %v, written at %v; want the transaction's time plus %v", writer, at, written, idle)
+		}
+		parked()
+		return at
+	}
+
+	if ended, err := f.runtime.Bridge.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{Scope: s.scope, RuntimeWriteId: "rwrite_end_" + s.request,
+		ModelRequestId: s.request, FinishReason: "stop"}); err != nil || ended.GetCommitted() == nil {
+		t.Fatalf("end the main thread's request = %v, %v", ended, err)
+	}
+	s.finishIdle()
+	due("Bridge's idle of the Session")
+
+	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))))
+	if _, err := events.AppendClientEvents(f.ctx, f.ws, s.id, "interrupt-"+s.id, sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserInterrupt}}}); err != nil {
+		t.Fatalf("the API accepts an interrupt of the idle Session: %v", err)
+	}
+	queueStore := queue.NewPostgreSQLStore(f.owner)
+	lease := mustLeaseBridgeQueueJob(t, queueStore, "session-idle-interrupt")
+	job, err := jobrunner.DecodeRuntimeJob(queueJobProto(lease))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := f.runtime.Prepare(f.ctx, job); err != nil || plan.Interrupt == nil {
+		t.Fatalf("prepare the interrupt = %+v, %v", plan, err)
+	}
+	committed, err := f.runtime.Bridge.CommitInputs(f.ctx, &bridgev1.CommitInputsRequest{Scope: s.scope, RuntimeInputId: job.RuntimeInputID, InterruptLeaseRef: sessionfixture.BridgeInterruptLeaseRef(lease)})
+	if err != nil || committed.GetCommitted() == nil {
+		t.Fatalf("Bridge's commit of the interrupt that starts no run = %v, %v", committed, err)
+	}
+	if acked, err := queueStore.Ack(f.ctx, queue.AckRequest{WorkspaceID: f.ws, JobID: lease.ID, LeaseToken: lease.LeaseToken, Now: time.Now().UTC()}); err != nil || !acked {
+		t.Fatalf("ACK the interrupt = %t, %v", acked, err)
+	}
+	due("Bridge's commit of an input that starts no run")
+
+	f.exec(`UPDATE session_runtime_status SET cleanup_after=clock_timestamp()-interval '1 second' WHERE session_id=$1`, s.id)
+	cleanup := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "cleanup", nil)), 10)
+	if scheduled, err := cleanup.RunSchedulingPhase(f.ctx); err != nil || scheduled.Claimed != 1 {
+		t.Fatalf("the cleanup scheduling = %+v, %v; want one claim", scheduled, err)
+	}
+	claimJob := mustLeaseBridgeQueueJob(t, queueStore, "session-idle-claim")
+	if claimJob.Kind != queue.KindCleanupSession {
+		t.Fatalf("the leased job is %s; want the cleanup", claimJob.Kind)
+	}
+	claim, err := jobrunner.DecodeRuntimeJob(queueJobProto(claimJob))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "job_runner", nil)), f.admin, 9090)
+	store.SessionIdleCleanup = idle
+	if plan, err := store.PrepareRuntimeCommand(f.ctx, claim); err != nil || plan.CleanupSession == nil {
+		t.Fatalf("Job Runner's claim of the idle Session = %+v, %v; want a CleanupSession prepared", plan, err)
+	}
+	message := f.queueMessage(s.id, "after-the-claim-"+s.id)
+	if plan, err := store.PrepareRuntimeCommand(f.ctx, claim); err != nil || !plan.StaleAccepted || plan.CleanupSession != nil {
+		t.Fatalf("Job Runner's claim of the Session that owes a message = %+v, %v; want it stale with no cleanup", plan, err)
+	}
+	if acked, err := queueStore.Ack(f.ctx, queue.AckRequest{WorkspaceID: f.ws, JobID: claimJob.ID, LeaseToken: claimJob.LeaseToken, Now: time.Now().UTC()}); err != nil || !acked {
+		t.Fatalf("ACK the busy claim = %t, %v", acked, err)
+	}
+	due("Job Runner's claim that finds the Session busy")
+
+	f.deliverThrough(s.id, queue.FormatRuntimeInputDedupeKey(f.ws, s.id, message), &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}})
+	running, err := f.runtime.Bridge.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{Scope: s.scope, RuntimeWriteId: "rwrite_running_again_" + s.thread,
+		EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`, RunInputIds: []string{message}})
+	if err != nil || running.GetCommitted() == nil {
+		t.Fatalf("the run of the message = %v, %v", running, err)
+	}
+	if committed, err := f.runtime.Bridge.CommitInputs(f.ctx, &bridgev1.CommitInputsRequest{Scope: s.scope, RuntimeInputId: message}); err != nil || committed.GetCommitted() == nil {
+		t.Fatalf("the commit of the message = %v, %v", committed, err)
+	}
+
+	if idled, err := f.runtime.Bridge.FinishIdle(f.ctx, &bridgev1.FinishIdleRequest{Scope: s.scope, RunId: running.GetCommitted().GetEventId(),
+		StopReason: &bridgev1.IdleStopReason{Type: "end_turn"}}); err != nil || idled.GetCommitted() == nil {
+		t.Fatalf("the idle of the message's run = %v, %v", idled, err)
+	}
+	at := due("Bridge's idle of the message's run")
+	if scheduled, err := cleanup.RunSchedulingPhase(f.ctx); err != nil || (scheduled.Claimed != 0 && time.Now().Before(at)) {
+		t.Fatalf("the cleanup scheduling before the due time = %+v, %v; want no claim", scheduled, err)
+	}
+	for deadline := at.Add(10 * time.Second); ; {
+		scheduled, err := cleanup.RunSchedulingPhase(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if scheduled.Claimed == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cleanup did not claim the Session due at %v", at)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	parked()
 }

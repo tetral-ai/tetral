@@ -6,8 +6,11 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/workspace"
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
+	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
 func TestACleanupClaimIsStaleWhileAMessageWaitsInTheMailbox(t *testing.T) {
@@ -58,6 +61,104 @@ func TestACleanupClaimIsStaleWhileAMessageWaitsInTheMailbox(t *testing.T) {
 			}
 			if status := s.mailbox(next); status != held {
 				t.Fatalf("the next message's row after the claim = %s; want %s", status, held)
+			}
+		})
+	}
+}
+
+func TestAClaimedCleanupSendsNothingAndSetsTheDueTimeAnewForAMessageTheAPIAcceptedMeanwhile(t *testing.T) {
+	s := newRowsSession(t)
+	runID, _ := s.openRun(s.mainID, "hello")
+	if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
+		t.Fatalf("the idle of the run = %v", response)
+	}
+	s.exec(`UPDATE session_runtime_status SET cleanup_after=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND session_id=$1 AND cleanup_after IS NOT NULL`, s.sessionID)
+	scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "cleanup", nil)), 10).RunSchedulingPhase(s.ctx)
+	if err != nil || scheduled.Claimed != 1 {
+		t.Fatalf("the cleanup scheduling = %+v, %v; want one claim", scheduled, err)
+	}
+	leased := s.leaseJob("the cleanup", func(job *queue.Job) bool { return job.Kind == queue.KindCleanupSession })
+	if plan, err := s.runner.PrepareRuntimeCommand(s.ctx, s.runtimeJob(leased)); err != nil || plan.CleanupSession == nil {
+		t.Fatalf("Job Runner's claim of the cleanup = %+v, %v; want a CleanupSession prepared", plan, err)
+	}
+	binding := s.queryString(`SELECT binding_id FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`)
+
+	next := s.message("one more thing")
+	s.overwriteEvents(next, `{"type":"agent.message","content":[]}`)
+	sender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	result, err := jobrunner.RuntimePodDirectDeliverer{Store: s.runner, Sender: sender}.DeliverRuntimeJob(s.ctx, s.runtimeJob(leased))
+	if err != nil {
+		t.Fatalf("the claim's cleanup = %+v, %v", result, err)
+	}
+	if !result.QueueLeaseSettled {
+		s.ack(leased)
+	}
+	if len(sender.requests) != 0 {
+		t.Fatalf("the claim's cleanup sent %d commands; want none", len(sender.requests))
+	}
+	if got := s.queryString(`SELECT binding_id FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`); got != binding {
+		t.Fatalf("the binding after the claim's cleanup = %s; want %s kept", got, binding)
+	}
+	var due, written time.Time
+	var job sql.NullString
+	if err := s.admin.QueryRowContext(s.ctx, `SELECT cleanup_after, updated_at, cleanup_job_id FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1`, s.sessionID).Scan(&due, &written, &job); err != nil {
+		t.Fatal(err)
+	}
+	if !due.Equal(written.Add(s.runner.SessionIdleCleanup)) || job.Valid {
+		t.Fatalf("the due time after the claim's cleanup = %v, written %v, claim %v; want the transaction's time plus %v and no claim", due, written, job, s.runner.SessionIdleCleanup)
+	}
+	s.deliver(jobrunner.RuntimePodDirectDeliverer{Store: s.runner, Sender: sender}, next)
+	if got := s.mailbox(next); got != "accepted" {
+		t.Fatalf("the message after the claim's cleanup = %s; want it delivered and accepted", got)
+	}
+}
+
+func TestTheDeletedSessionsCleanupJobRunAgainCleansNothingAndRevivesNoWork(t *testing.T) {
+	for _, pod := range []string{"the pod is reachable", "the pod is gone"} {
+		t.Run(pod, func(t *testing.T) {
+			s := newRowsSession(t)
+			runID, _ := s.openRun(s.mainID, "hello")
+			s.waitForApprovalInOpenRun(s.mainID, runID)
+			if _, err := s.sessions.Delete(s.ctx, workspace.DefaultID, s.sessionID); err != nil {
+				t.Fatalf("the API's deletion: %v", err)
+			}
+			leased := s.leaseJob("the deletion's cleanup", func(job *queue.Job) bool { return job.Kind == queue.KindSessionDeleteCleanup })
+			job := s.runtimeJob(leased)
+			sender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+			deliverer := jobrunner.RuntimePodDirectDeliverer{Store: s.runner, Sender: sender}
+			first, err := deliverer.DeliverRuntimeJob(s.ctx, job)
+			if err != nil {
+				t.Fatalf("the deletion's cleanup = %+v, %v", first, err)
+			}
+			if !first.QueueLeaseSettled {
+				s.ack(leased)
+			}
+			sent := len(sender.requests)
+			deleted := s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='session.deleted'`)
+			events := s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1`)
+			if deleted != 1 || s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`) != 0 {
+				t.Fatalf("after the deletion's cleanup: %d session.deleted events; want one and no binding", deleted)
+			}
+			if pod == "the pod is gone" {
+				s.runner.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod, Snapshot: func() kubernetes.BindingVisibilitySnapshot {
+					return kubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
+				}}
+			}
+			again, err := deliverer.DeliverRuntimeJob(s.ctx, job)
+			if err != nil {
+				t.Fatalf("the deletion's cleanup again = %+v, %v", again, err)
+			}
+			if len(sender.requests) != sent {
+				t.Fatalf("the cleanup again sent %d more commands; want none", len(sender.requests)-sent)
+			}
+			if got := s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1`); got != events {
+				t.Fatalf("the cleanup again wrote %d events after session.deleted; want none", got-events)
+			}
+			if recoveries := s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND payload_json::jsonb->>'session_id'=$1`); recoveries != 0 {
+				t.Fatalf("the deleted Session has %d recoveries; want none", recoveries)
+			}
+			if active := s.count(`SELECT count(*) FROM queue_jobs WHERE status IN ('pending','leased') AND payload_json::jsonb->>'session_id'=$1`); active != 0 {
+				t.Fatalf("the deleted Session has %d active jobs; want none", active)
 			}
 		})
 	}

@@ -1492,6 +1492,14 @@ func (f *machineMessageFixture) deliverNext() bool {
 
 func (f *machineMessageFixture) cleanUpIdle(podGone bool) {
 	f.t.Helper()
+	f.runIdleCleanup(podGone)
+	if _, bindings, _ := f.sessionFacts(); bindings != 0 {
+		f.t.Fatalf("bindings after the idle cleanup = %d; want 0", bindings)
+	}
+}
+
+func (f *machineMessageFixture) runIdleCleanup(podGone bool) {
+	f.t.Helper()
 	seedBridgeAPIEvent(f.t, f.admin, "default", f.sessionID, f.mainID, "sevt_idle_"+f.sessionID, f.nextSequence(), "session.status_idle", `{"type":"session.status_idle"}`)
 	f.exec(`UPDATE session_events SET latest_stream_position=1 WHERE workspace_id='default' AND event_id=$1`, "sevt_idle_"+f.sessionID)
 	f.exec(`UPDATE session_runtime_status SET status='idle', status_event_id=$2, cleanup_job_id='cleanup_mmsg', cleanup_enqueued_at=clock_timestamp()
@@ -1513,9 +1521,6 @@ func (f *machineMessageFixture) cleanUpIdle(podGone bool) {
 	}
 	if err := f.runner.processRuntimeJob(f.ctx, queueJobProto(leased[0]), f.runner.Config); err != nil {
 		f.t.Fatalf("process the idle cleanup: %v", err)
-	}
-	if _, bindings, _ := f.sessionFacts(); bindings != 0 {
-		f.t.Fatalf("bindings after the idle cleanup = %d; want 0", bindings)
 	}
 }
 
@@ -1853,7 +1858,7 @@ func TestIdleCleanupHandsBackMachineMessages(t *testing.T) {
 	}
 }
 
-func TestIdleCleanupTheRuntimeAcceptsLeavesDeliveredAgentMail(t *testing.T) {
+func TestIdleCleanupKeepsTheBindingOfASessionThatHoldsAcceptedAgentMail(t *testing.T) {
 	f := newMachineMessageFixture(t, "sesn_cleanup_delivered_mail")
 	f.bind("bind_cleanup_delivered_mail")
 	childID := "thr_cleanup_delivered_mail_child"
@@ -1879,18 +1884,21 @@ func TestIdleCleanupTheRuntimeAcceptsLeavesDeliveredAgentMail(t *testing.T) {
 	if status, bound, jobs := mail(); status != "accepted" || !bound || jobs != 0 {
 		t.Fatalf("mail after its delivery = %s, bound %t, %d active jobs; want accepted under the binding", status, bound, jobs)
 	}
-	f.cleanUpIdle(false)
-	processed := f.deliverAll()
-	deliveries := 0
+	f.runIdleCleanup(false)
+	cleanups := 0
 	for _, request := range f.sender.requests {
-		if _, ok := request.(*agentruntimev1.AcceptAgentMailRequest); ok {
-			deliveries++
+		if _, ok := request.(*agentruntimev1.CleanupSessionRequest); ok {
+			cleanups++
 		}
 	}
+	var due, written time.Time
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT cleanup_after, updated_at FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1`, f.sessionID).Scan(&due, &written); err != nil {
+		t.Fatalf("the due time after the idle cleanup: %v", err)
+	}
 	_, bindings, _ := f.sessionFacts()
-	if status, _, jobs := mail(); status != "accepted" || jobs != 0 || processed != 0 || deliveries != 1 || bindings != 0 {
-		t.Fatalf("mail after the cleanup = %s with %d active jobs, %d jobs processed, %d deliveries, %d bindings; want accepted, none processed, one delivery, no binding",
-			status, jobs, processed, deliveries, bindings)
+	if status, _, jobs := mail(); status != "accepted" || jobs != 0 || cleanups != 0 || bindings != 1 || !due.Equal(written.Add(f.store.SessionIdleCleanup)) {
+		t.Fatalf("after the idle cleanup: mail %s with %d active jobs, %d CleanupSession sent, %d bindings, due %v written %v; want the mail accepted, nothing sent, the binding kept and the due time set anew",
+			status, jobs, cleanups, bindings, due, written)
 	}
 }
 

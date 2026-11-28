@@ -29,6 +29,13 @@ func (s *PostgreSQLRuntimeDeliveryStore) retryBudgets() runtimeRetryBudgets {
 const runtimePodLostErrorMessage = "The session runtime was lost before the request turn settled."
 
 func repairLostRuntimeBindingDetailedTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, binding runtimecontrol.Binding, budgets runtimeRetryBudgets, sessionIdle time.Duration, now time.Time) (int, int, error) {
+	var archived bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE workspace_id = $1 AND id = $2 AND lifecycle_state = 'archived')`, workspaceID, sessionID).Scan(&archived); err != nil {
+		return 0, 0, err
+	}
+	if archived {
+		return 0, 0, runtimecontrol.WriteReleaseThreadStepsTx(ctx, tx, workspaceID, sessionID, now)
+	}
 	handedOff, err := runtimecontrol.HandBackRuntimeInputsTx(ctx, tx, workspaceID, sessionID, binding, now)
 	if err != nil {
 		return 0, 0, err

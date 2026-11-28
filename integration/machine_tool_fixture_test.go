@@ -55,6 +55,7 @@ import (
 )
 
 type machineTools struct {
+	sessionIdle   time.Duration
 	t             testing.TB
 	ctx           context.Context
 	admin         *sql.DB
@@ -138,6 +139,10 @@ func withWorkspace(ws workspace.ID) machineToolsOption {
 	return func(f *machineTools) { f.ws = ws }
 }
 
+func withSessionIdle(idle time.Duration) machineToolsOption {
+	return func(f *machineTools) { f.sessionIdle = idle }
+}
+
 func withTimeout(timeout time.Duration) machineToolsOption {
 	return func(f *machineTools) { f.timeout = timeout }
 }
@@ -205,6 +210,9 @@ func newMachineTools(t testing.TB, options ...machineToolsOption) *machineTools 
 func (f *machineTools) bridgePod(podUID string) bridgev1.AgentRuntimeBridgeServiceClient {
 	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(f.bridgeDB)
 	store.RuntimeBindingTokenHMACKey = []byte("test-only-machine-tool-token-key")
+	if f.sessionIdle > 0 {
+		store.SessionIdleCleanup = f.sessionIdle
+	}
 	go func() { _ = store.RunExecutionResultListener(f.ctx) }()
 	return startMachineToolBridge(f.t, store, podUID)
 }

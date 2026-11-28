@@ -331,12 +331,22 @@ is busy (`running` or `rescheduling`; `idle`, `requires_action`,
 durable, wake-fenced confirmation). A busy result **reschedules at both
 enforcement points** (clearing `cleanup_job_id`, `cleanup_claimed_at`,
 `cleanup_enqueued_at` and pushing `cleanup_after` forward); a bare stale result at
-finalize would strand `cleanup_job_id` set on a past-due row forever. Before
-the claim, a mailbox row of a message, an interrupt or a tool confirmation
-that is `queued`, `delivering` or `accepted` makes the claim stale
-(`cleanupHasWaitingInputTx` in `runtime_session_cleanup.go`): each of them
-still has a run to start, whether its job waits out a retry or the Runtime
-already holds it. The cleanup thread is the Session's main thread. The pod-side eviction refusal (`session_busy`
+finalize would strand `cleanup_job_id` set on a past-due row forever. At every
+preparation of the claim's job, a Session that owes an input
+(`runtimecontrol.SessionOwesInputTx`: a mailbox row of a kind that starts a run,
+`queued`, `delivering` or `accepted`, or a queued `runtime_recovery`) is
+rescheduled in the same way and gets no `CleanupSession`: the input, which the
+API may have accepted after the claim, still has a run to start, whether its
+job waits out a retry or the Runtime already holds it. The cleanup thread is
+the Session's main thread.
+
+**Archived Sessions.** The claim takes an archived Session as it takes an
+active one; the archive made it due at once. The transaction that clears the
+binding after a `completed` or `duplicate` answer, or after the pod is proven
+gone, first ends each turn that waits only for its continuation
+(`runtimecontrol.WriteReleaseThreadStepsTx`), and the pod-loss repair of an
+archived Session does only that and clears the binding: it hands back no input
+and queues no recovery. The pod-side eviction refusal (`session_busy`
 while any run slot is active or any thread's accepted-input queue is non-empty)
 remains the final authority.
 

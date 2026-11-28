@@ -214,9 +214,9 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeCleanupExhaustion(ctx co
 }
 
 type cleanupClaimOptions struct {
-	RejectNewerInput bool
-	RequireClaimed   bool
-	SetClaimed       bool
+	RejectOwedInput bool
+	RequireClaimed  bool
+	SetClaimed      bool
 }
 
 type sessionDeleteCleanupState struct {
@@ -291,13 +291,9 @@ func loadSessionDeleteCleanupStateTx(ctx context.Context, tx *dbconnect.Tx, job 
 }
 
 func (s *PostgreSQLRuntimeDeliveryStore) prepareCleanupSessionCommandTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, port int, now time.Time) (RuntimeCommandPlan, error) {
-	claimed, err := cleanupSessionAlreadyClaimedTx(ctx, tx, job)
-	if err != nil {
-		return RuntimeCommandPlan{}, err
-	}
 	claim, stale, err := claimCleanupSessionTx(ctx, tx, job, s.SessionIdleCleanup, now, cleanupClaimOptions{
-		RejectNewerInput: !claimed,
-		SetClaimed:       true,
+		RejectOwedInput: true,
+		SetClaimed:      true,
 	})
 	if err != nil || stale {
 		return RuntimeCommandPlan{StaleAccepted: stale}, err
@@ -327,24 +323,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareCleanupSessionCommandTx(ctx cont
 	}, nil
 }
 
-func cleanupSessionAlreadyClaimedTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (bool, error) {
-	var claimed bool
-	err := tx.QueryRow(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM session_runtime_status
-			 WHERE workspace_id = $1
-			   AND session_id = $2
-			   AND cleanup_job_id = $3
-			   AND cleanup_claimed_at IS NOT NULL
-		)`,
-		job.WorkspaceID,
-		job.SessionID,
-		job.CleanupJobID,
-	).Scan(&claimed)
-	return claimed, err
-}
-
 func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, sessionIdle time.Duration, now time.Time, options cleanupClaimOptions) (cleanupSessionClaim, bool, error) {
 	if job.CleanupJobID == "" {
 		return cleanupSessionClaim{}, false, runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "cleanup job id is required", Retryable: false}
@@ -367,7 +345,7 @@ func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob
 	if err != nil {
 		return cleanupSessionClaim{}, false, err
 	}
-	if lifecycleState != "active" || sessionStatus == "terminated" {
+	if (lifecycleState != "active" && lifecycleState != "archived") || sessionStatus == "terminated" {
 		return cleanupSessionClaim{}, true, nil
 	}
 
@@ -424,12 +402,15 @@ func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob
 	if mainThreadID.String == "" {
 		return cleanupSessionClaim{}, false, runtimecontrol.PreparationError{Kind: "cleanup_idle_fence_invalid", Message: "cleanup thread fence is missing", Retryable: false}
 	}
-	if options.RejectNewerInput {
-		newerInput, err := cleanupHasWaitingInputTx(ctx, tx, job.WorkspaceID, job.SessionID)
+	if options.RejectOwedInput {
+		owes, err := runtimecontrol.SessionOwesInputTx(ctx, tx, job.WorkspaceID, job.SessionID)
 		if err != nil {
 			return cleanupSessionClaim{}, false, err
 		}
-		if newerInput {
+		if owes {
+			if err := rescheduleBusyCleanupSessionTx(ctx, tx, job, sessionIdle, now); err != nil {
+				return cleanupSessionClaim{}, false, err
+			}
 			return cleanupSessionClaim{}, true, nil
 		}
 	}
@@ -502,23 +483,6 @@ func rescheduleBusyCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job R
 	return nil
 }
 
-func cleanupHasWaitingInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string) (bool, error) {
-	var exists bool
-	err := tx.QueryRow(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM session_runtime_inbox
-			 WHERE workspace_id = $1
-			   AND session_id = $2
-			   AND status IN ('queued', 'delivering', 'accepted')
-			   AND input_kind IN ('messages', 'interrupt_control', 'tool_confirmation')
-		)`,
-		workspaceID,
-		sessionID,
-	).Scan(&exists)
-	return exists, err
-}
-
 func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeCleanup(ctx context.Context, job RuntimeJob) (RuntimeDeliveryResult, error) {
 	return s.finalizeRuntimeCleanup(ctx, job, false)
 }
@@ -578,6 +542,9 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeCleanup(ctx context.Cont
 				handBack = runtimecontrol.HandBackRuntimeInputsTx
 			}
 			if _, err := handBack(ctx, tx, loaded.WorkspaceID, loaded.SessionID, loaded.binding(), now); err != nil {
+				return err
+			}
+			if err := runtimecontrol.WriteReleaseThreadStepsTx(ctx, tx, loaded.WorkspaceID, loaded.SessionID, now); err != nil {
 				return err
 			}
 		}

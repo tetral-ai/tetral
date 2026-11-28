@@ -344,6 +344,20 @@ approval (`pending`, `ask`, no result), writes each such thread's idle anew and
 then one further `session.status_idle`; a call of another kind keeps waiting
 and stays named in the new idle.
 
+## Release (`release.go`)
+
+`WriteReleaseThreadStepsTx` is the thread's own step of a release, written in
+the transaction that clears the binding. A thread idle with `requires_action`
+whose named calls all ended can no longer go on once its Session leaves the
+pod. With a stored turn error, it gets that `session.error` and its idle with
+the stored stop reason (`closing_due`). Without one (`continuation_due`), it
+gets the `session.error` `unknown_error` with the message `The session was
+released before the turn continued.` and its idle with `retries_exhausted`. A
+thread that still waits for the client keeps waiting. Job Runner's cleanup
+calls it for an idle or archived Session, and the pod-loss repair calls it for
+an archived one. The deletion's cleanup does not, since nothing follows
+`session.deleted`.
+
 ## Reschedule budgets (`reschedule_budget.go`)
 
 `RescheduleBudgetsFromEnv` reads `TETRAL_PROVIDER_RESCHEDULE_BUDGET` (default

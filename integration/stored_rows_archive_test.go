@@ -9,11 +9,14 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
+	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
 func (s *rowsSession) archiveRefusal(threadID string) string {
@@ -335,6 +338,114 @@ func TestTheArchiveRefusesASessionThatOwesAnInputAndChangesNothing(t *testing.T)
 			}
 			if state := s.queryString(`SELECT lifecycle_state || COALESCE(archived_at::text, '') FROM sessions WHERE workspace_id='default' AND id=$1`); state != "active" {
 				t.Fatalf("the Session after the refused archive is %s; want active", state)
+			}
+		})
+	}
+}
+
+func (s *rowsSession) waitAfterAnEndedCall(threadID, runID string, turnError *bridgev1.TurnError) {
+	s.t.Helper()
+	requestID := id.New("mreq_")
+	s.start(threadID, requestID, s.through(threadID))
+	call := s.call(threadID, requestID, id.New("call_"), "Read", `{"file_path":"a.txt"}`, "allow")
+	s.settle(threadID, call, "the file")
+	end := &bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "tool_calls"}
+	if turnError != nil {
+		end = &bridgev1.WriteRequestEndRequest{ModelRequestId: requestID, FinishReason: "error", IsError: true, ErrorKind: "provider_error", TurnError: turnError}
+	}
+	if response := s.end(threadID, end); response.GetCommitted() == nil {
+		s.t.Fatalf("the end of %s's request = %v", threadID, response)
+	}
+	if response := s.idle(threadID, runID, "requires_action", call); response.GetCommitted() == nil {
+		s.t.Fatalf("the idle of %s that names its ended call = %v", threadID, response)
+	}
+}
+
+func (s *rowsSession) releaseByCleanup(sender *recordingRuntimeCommandSender) jobrunner.RuntimeDeliveryResult {
+	s.t.Helper()
+	scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "cleanup", nil)), 10).RunSchedulingPhase(s.ctx)
+	if err != nil || scheduled.Claimed != 1 {
+		s.t.Fatalf("the cleanup scheduling = %+v, %v; want one claim", scheduled, err)
+	}
+	leased := s.leaseJob("the cleanup", func(job *queue.Job) bool { return job.Kind == queue.KindCleanupSession })
+	result, err := jobrunner.RuntimePodDirectDeliverer{Store: s.runner, Sender: sender}.DeliverRuntimeJob(s.ctx, s.runtimeJob(leased))
+	if err != nil {
+		s.t.Fatalf("Job Runner's cleanup = %+v, %v", result, err)
+	}
+	if !result.QueueLeaseSettled {
+		s.ack(leased)
+	}
+	return result
+}
+
+func TestTheReleaseOfAnArchivedSessionEndsEachTurnThatCannotGoOnAndQueuesNoRecovery(t *testing.T) {
+	for _, release := range []string{"the cleanup after the archive", "the repair of the lost pod"} {
+		t.Run(release, func(t *testing.T) {
+			s := newRowsSession(t)
+			mainRun, _ := s.openRun(s.mainID, "read a file and ask two workers")
+			continuing := s.child()
+			approving := s.child()
+			s.waitAfterAnEndedCall(s.mainID, mainRun, &bridgev1.TurnError{ErrorType: "provider_error", Message: "The provider failed.", RetryStatus: "terminal", StopReason: "retries_exhausted"})
+			continuingRun, _ := s.openRun(continuing, "")
+			s.waitAfterAnEndedCall(continuing, continuingRun, nil)
+			approvingRun, _ := s.openRun(approving, "")
+			approval := s.waitForApprovalInOpenRun(approving, approvingRun)
+
+			archived := s.archiveByTheAPI()
+			if due := s.cleanupAfter(); !due.Valid || archived.ArchivedAt == nil || !due.Time.Equal(*archived.ArchivedAt) {
+				t.Fatalf("the archived Session is due at %v; want its archive time %v", due, archived.ArchivedAt)
+			}
+			approvalEvents := s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2`, approving)
+			position := s.lastPosition()
+
+			switch release {
+			case "the cleanup after the archive":
+				sender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+				s.releaseByCleanup(sender)
+				if len(sender.requests) != 1 {
+					t.Fatalf("the release sent %d commands; want one CleanupSession", len(sender.requests))
+				}
+			default:
+				if run := s.runTheRepair(); run.Repaired != 1 || run.Failed != 0 {
+					t.Fatalf("the repair of the archived Session = %+v; want its one binding released", run)
+				}
+			}
+
+			if bindings := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`); bindings != 0 || s.cleanupAfter().Valid {
+				t.Fatalf("after the release: %d bindings, due %v; want none", bindings, s.cleanupAfter())
+			}
+			if recoveries := s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND payload_json::jsonb->>'session_id'=$1`); recoveries != 0 {
+				t.Fatalf("the release queued %d recoveries; want none", recoveries)
+			}
+			type ended struct{ errorType, message, stopReason string }
+			endOf := func(threadID string) ended {
+				t.Helper()
+				var got ended
+				if err := s.admin.QueryRowContext(s.ctx, `SELECT
+					COALESCE((SELECT payload_json::jsonb->'error'->>'type' || '|' || (payload_json::jsonb->'error'->>'message') FROM session_events WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND type='session.error' AND insert_stream_position > $3), ''),
+					COALESCE((SELECT payload_json::jsonb->'stop_reason'->>'type' FROM session_events WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND type IN ('session.status_idle','session.thread_status_idle') AND insert_stream_position > $3), '')`,
+					s.sessionID, threadID, position).Scan(&got.message, &got.stopReason); err != nil {
+					t.Fatalf("the release's events of %s: %v", threadID, err)
+				}
+				got.errorType, got.message, _ = strings.Cut(got.message, "|")
+				return got
+			}
+			if got := endOf(s.mainID); got != (ended{"provider_error", "The provider failed.", "retries_exhausted"}) {
+				t.Fatalf("the release ended the main thread with %+v; want its stored error and its stored stop reason", got)
+			}
+			if got := endOf(continuing); got != (ended{"unknown_error", "The session was released before the turn continued.", "retries_exhausted"}) {
+				t.Fatalf("the release ended the waiting child with %+v; want unknown_error with the release's message and retries_exhausted", got)
+			}
+			if got := s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2`, approving); got != approvalEvents {
+				t.Fatalf("the release wrote %d events of the thread whose approval the archive ended; want none", got-approvalEvents)
+			}
+			if row := s.callRow(approval); row.Status != "cancelled" {
+				t.Fatalf("the ended approval after the release = %+v; want it still cancelled", row)
+			}
+			for _, threadID := range []string{s.mainID, continuing, approving} {
+				if row := s.threadRow(threadID); row.StopReason.String == runtimecontrol.StopReasonRequiresAction || row.TurnError.Valid {
+					t.Fatalf("the thread %s after the release = %+v; want it idle with its turn ended", threadID, row)
+				}
 			}
 		})
 	}

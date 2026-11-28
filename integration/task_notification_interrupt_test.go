@@ -17,9 +17,9 @@ type childTask struct {
 	terminal func()
 }
 
-func childWithBackgroundTask(t *testing.T) childTask {
+func childWithBackgroundTask(t *testing.T, options ...machineToolsOption) childTask {
 	t.Helper()
-	f := newMachineTools(t)
+	f := newMachineTools(t, options...)
 	s := f.session()
 	c, _ := s.child("worker")
 	computerID, stream := s.preparedUserComputer("laptop")
