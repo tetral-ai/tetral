@@ -11,7 +11,7 @@ use tetral_runtime_core::session_config::{
     ToolsetPolicy, parse_session_config,
 };
 
-const GOLDEN: [(&str, &str); 6] = [
+const GOLDEN: [(&str, &str); 7] = [
     (
         "empty.json",
         include_str!("../../../../../internal/runtimeconfig/testdata/empty.json"),
@@ -35,6 +35,10 @@ const GOLDEN: [(&str, &str); 6] = [
     (
         "listed_agents.json",
         include_str!("../../../../../internal/runtimeconfig/testdata/listed_agents.json"),
+    ),
+    (
+        "large_number.json",
+        include_str!("../../../../../internal/runtimeconfig/testdata/large_number.json"),
     ),
 ];
 
@@ -118,8 +122,24 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
             access: "read_write".to_owned(),
         },
     ];
+    let large_number = SessionConfig {
+        generation: ConfigGeneration(1),
+        model: "anthropic/claude-opus-5-5".to_owned(),
+        system: Some("Bound it.".to_owned()),
+        drives: vec![],
+        tool_policy: ToolPolicy::default(),
+        agents: vec![ListedAgent::Version {
+            name: "gauge".to_owned(),
+            description: None,
+            model: "anthropic/claude-haiku-5-5".to_owned(),
+            system: Some("Gauge.".to_owned()),
+            tool_policy: ToolPolicy::default(),
+        }],
+        inline_agents: false,
+    };
     assert_eq!(
         [
+            parse_session_config(golden("large_number.json")),
             parse_session_config(golden("toolsets.json")),
             parse_session_config(golden("listed_agents.json")),
             parse_session_config(golden("two_drives.json")).map(|config| SessionConfig {
@@ -128,6 +148,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
             }),
         ],
         [
+            Ok(large_number),
             Ok(toolsets),
             Ok(listed.clone()),
             Ok(SessionConfig { drives, ..listed })
@@ -149,11 +170,17 @@ fn a_config_that_does_not_parse_names_its_generation_where_the_text_holds_one() 
             parse_session_config(
                 r#"{"generation":7,"system":null,"drives":[],"tools":[],"mcpServers":[],"agents":[],"inlineAgents":false}"#
             ),
+            parse_session_config(
+                r#"{"generation":8,"model":"anthropic/claude-opus-5-5","system":null,"drives":[],"tools":[{"type":"tetral_agent_toolset","configs":[{"name":"bash","enabled":"yes"}]}],"mcpServers":[],"agents":[],"inlineAgents":false}"#
+            ),
         ],
         [
             Err(ConfigParseFailure { generation: None }),
             Err(ConfigParseFailure {
                 generation: Some(ConfigGeneration(7))
+            }),
+            Err(ConfigParseFailure {
+                generation: Some(ConfigGeneration(8))
             }),
         ],
     );

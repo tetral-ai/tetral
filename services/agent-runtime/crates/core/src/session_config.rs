@@ -72,30 +72,29 @@ struct Wire {
     model: String,
     system: Option<String>,
     drives: Vec<WireDrive>,
-    tools: Vec<Value>,
+    tools: Vec<WireTool>,
     agents: Vec<WireAgent>,
     inline_agents: bool,
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum WireAgent {
-    Main {
-        name: String,
-        #[serde(rename = "self")]
-        main: bool,
-    },
-    Version {
-        name: String,
-        description: Option<String>,
-        model: String,
-        system: Option<String>,
-        tools: Vec<Value>,
-    },
+struct WireGeneration {
+    generation: Option<i64>,
 }
 
 #[derive(Deserialize)]
-struct WireToolset {
+struct WireAgent {
+    name: String,
+    #[serde(rename = "self")]
+    main: Option<bool>,
+    description: Option<String>,
+    model: Option<String>,
+    system: Option<String>,
+    tools: Option<Vec<WireTool>>,
+}
+
+#[derive(Deserialize)]
+struct WireTool {
     #[serde(rename = "type")]
     kind: String,
     #[serde(default)]
@@ -107,40 +106,35 @@ struct WireToolset {
 #[derive(Deserialize)]
 struct WireToolConfig {
     name: String,
-    #[serde(flatten)]
-    config: ToolConfig,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    permission_policy: Option<Value>,
 }
 
 const BUILTIN_TOOLSET: &str = "tetral_agent_toolset";
 
 pub fn parse_session_config(text: &str) -> Result<SessionConfig, ConfigParseFailure> {
-    let value: Value =
-        serde_json::from_str(text).map_err(|_| ConfigParseFailure { generation: None })?;
-    let generation = value
-        .get("generation")
-        .and_then(Value::as_i64)
-        .map(ConfigGeneration);
-    let failed = || ConfigParseFailure { generation };
-    let wire: Wire = serde_json::from_value(value).map_err(|_| failed())?;
-    let tool_policy = tool_policy_of(&wire.tools).ok_or_else(failed)?;
+    let failed = || ConfigParseFailure {
+        generation: serde_json::from_str::<WireGeneration>(text)
+            .ok()
+            .and_then(|wire| wire.generation)
+            .map(ConfigGeneration),
+    };
+    let wire: Wire = serde_json::from_str(text).map_err(|_| failed())?;
+    let tool_policy = tool_policy_of(wire.tools);
     let mut agents = Vec::with_capacity(wire.agents.len());
     for agent in wire.agents {
-        agents.push(match agent {
-            WireAgent::Main { name, main: true } => ListedAgent::Main { name },
-            WireAgent::Main { .. } => return Err(failed()),
-            WireAgent::Version {
-                name,
-                description,
+        agents.push(match (agent.main, agent.model, agent.tools) {
+            (Some(true), _, _) => ListedAgent::Main { name: agent.name },
+            (None, Some(model), Some(tools)) => ListedAgent::Version {
+                name: agent.name,
+                description: agent.description,
                 model,
-                system,
-                tools,
-            } => ListedAgent::Version {
-                name,
-                description,
-                model,
-                system,
-                tool_policy: tool_policy_of(&tools).ok_or_else(failed)?,
+                system: agent.system,
+                tool_policy: tool_policy_of(tools),
             },
+            _ => return Err(failed()),
         });
     }
     Ok(SessionConfig {
@@ -161,24 +155,26 @@ pub fn parse_session_config(text: &str) -> Result<SessionConfig, ConfigParseFail
     })
 }
 
-fn tool_policy_of(tools: &[Value]) -> Option<ToolPolicy> {
+fn tool_policy_of(tools: Vec<WireTool>) -> ToolPolicy {
     let mut policy = ToolPolicy::default();
     for tool in tools {
-        if tool.get("type").and_then(Value::as_str) != Some(BUILTIN_TOOLSET) {
+        if tool.kind != BUILTIN_TOOLSET {
             continue;
         }
-        let toolset: WireToolset = serde_json::from_value(tool.clone()).ok()?;
-        if toolset.kind != BUILTIN_TOOLSET {
-            return None;
-        }
         policy.builtin = Some(ToolsetPolicy {
-            default_config: toolset.default_config,
-            configs: toolset
+            default_config: tool.default_config,
+            configs: tool
                 .configs
                 .into_iter()
-                .map(|entry| (entry.name, entry.config))
+                .map(|entry| {
+                    let config = ToolConfig {
+                        enabled: entry.enabled,
+                        permission_policy: entry.permission_policy,
+                    };
+                    (entry.name, config)
+                })
                 .collect(),
         });
     }
-    Some(policy)
+    policy
 }

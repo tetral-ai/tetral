@@ -785,3 +785,40 @@ fn a_panic_in_the_load_of_a_session_is_recorded_once_and_the_session_loads_again
         pod.root.close().await;
     });
 }
+
+#[test]
+fn a_config_whose_unread_entries_hold_a_number_beyond_f64_installs_cold_and_hot() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let built =
+            include_str!("../../../../../internal/runtimeconfig/testdata/large_number.json")
+                .trim_end();
+        let table = machines("comp_cloud");
+        let session = pod
+            .resident("sesn_large", built, &table, budgets(3, 2))
+            .await;
+        let cold = read(&session, &pod).await;
+        let next = built.replacen("\"generation\":1", "\"generation\":2", 1);
+        let hot = pod
+            .apply(apply_request("sesn_large", 1, 2, &next))
+            .answer()
+            .await;
+        assert_eq!(
+            (
+                cold,
+                hot,
+                read(&session, &pod).await,
+                config_records(&recorded)
+            ),
+            (
+                Ok(resident_values(built, &table, budgets(3, 2))),
+                applied(),
+                Ok(resident_values(&next, &table, budgets(3, 2))),
+                Vec::new(),
+            ),
+        );
+        pod.root.close().await;
+    });
+}

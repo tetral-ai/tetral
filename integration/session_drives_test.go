@@ -650,7 +650,8 @@ func TestEachChangeReachesTheColdLoadAndTheHotUpdateAsOneText(t *testing.T) {
 		}
 		var config map[string]any
 		decoder := json.NewDecoder(strings.NewReader(hot.GetContentJson()))
-		if err := decoder.Decode(&config); err != nil || len(config) != len(keys) || int64(config["generation"].(float64)) != generation || !holds(config) {
+		decoder.UseNumber()
+		if err := decoder.Decode(&config); err != nil || len(config) != len(keys) || config["generation"] != json.Number(strconv.FormatInt(generation, 10)) || !holds(config) {
 			t.Fatalf("after %s the config is %s; want the eight keys, generation %d and the change", change, hot.GetContentJson(), generation)
 		}
 		for _, key := range keys {
@@ -677,6 +678,12 @@ func TestEachChangeReachesTheColdLoadAndTheHotUpdateAsOneText(t *testing.T) {
 	reached("the tools update", func(config map[string]any) bool {
 		return strings.Contains(fmt.Sprint(config["tools"]), "enabled:false")
 	})
+	largeNumber := `{"agent":{"tools":[{"type":"tetral_agent_toolset","default_config":{"enabled":false}},{"type":"custom","name":"measure","description":"Measure a value.","input_schema":{"type":"object","properties":{"n":{"type":"number","maximum":1e400}}}}]}}`
+	update(largeNumber)
+	reached("a custom tool whose schema holds 1e400", func(config map[string]any) bool {
+		return strings.Contains(fmt.Sprint(config["tools"]), "maximum:1e400")
+	})
+	before++
 	team := f.createDrive()
 	status, body := f.developer(http.MethodPost, "/v1/sessions/"+s.id+"/drives", driveBody(team, "read_only"))
 	requireBindingBody(t, status, body, http.StatusCreated, team, "read_only")
@@ -694,7 +701,7 @@ func TestEachChangeReachesTheColdLoadAndTheHotUpdateAsOneText(t *testing.T) {
 	}
 	reached("the removal of the drive binding", func(config map[string]any) bool { return fmt.Sprint(config["drives"]) == "[]" })
 	jobs := f.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_config_update' AND payload_json::jsonb->>'session_id'=$1`, s.id)
-	update(tools)
+	update(largeNumber)
 	if s.configGeneration() != before+3 || f.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_config_update' AND payload_json::jsonb->>'session_id'=$1`, s.id) != jobs {
 		t.Fatalf("the update that changes nothing moved the generation to %d or queued a job", s.configGeneration())
 	}

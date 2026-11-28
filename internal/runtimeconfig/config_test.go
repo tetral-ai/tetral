@@ -57,6 +57,15 @@ func TestBuildSessionConfigMatchesItsGoldenTextOnEveryBuild(t *testing.T) {
 			installed: `{"tools":[{"type":"custom","name":"lookup","description":"a \u0026 b \u003c c, a backslash-u \\u0026 stays","input_schema":{"type":"object","properties":{"n":{"type":"number","maximum":10.50}}}}],"mcp_servers":[]}`,
 		},
 		{
+			name: "large_number",
+			mainAgent: `{"name":"bounded","model":"anthropic/claude-opus-5-5","system":"Bound it.","tools":[],"mcp_servers":[],` +
+				`"multiagent":{"type":"multiagent_20261001","subagents":{"type":"enabled","inline_agents":{"type":"disabled"},"predefined_agents":[{"type":"agent","id":"agent_large_number","version":1}]}}}`,
+			installed: `{"tools":[{"type":"custom","name":"measure","input_schema":{"type":"object","properties":{"n":{"type":"number","maximum":1e400}}}}],"mcp_servers":[]}`,
+			listed: []listedVersion{
+				{agentID: "agent_large_number", version: 1, config: `{"name":"gauge","model":"anthropic/claude-haiku-5-5","system":"Gauge.","tools":[{"type":"custom","name":"weigh","input_schema":{"type":"object","properties":{"kg":{"type":"number","minimum":-1E+400}}}}],"mcp_servers":[]}`},
+			},
+		},
+		{
 			name:      "system_null",
 			mainAgent: `{"name":"plain","model":"anthropic/claude-haiku-5-5","system":null,"tools":[]}`,
 			installed: `{"tools":[]}`,

@@ -61,7 +61,10 @@ A token's `Debug` form does not print the token.
 `internal/runtimeconfig` writes into one immutable `SessionConfig`:
 `generation`, `model`, `system`, `drives`, the policy of the built-in toolset
 and the same for each listed Agent. An entry that no code of the Runtime reads
-(MCP toolsets, custom tools, `mcpServers`) does not make the text fail. A text
+(MCP toolsets, custom tools, `mcpServers`) does not make the text fail: of each
+tool entry only `type`, `default_config` and `configs` are read, and every other
+key is skipped without its value being interpreted, so a number beyond the
+range of `f64` in a custom tool's schema installs. A text
 that fails names its `generation` in `ConfigParseFailure` when the text holds
 one. `parse_machine_table` parses the cold load's `machineTable` into one
 `MachineRow` per computer. The tests parse the builder's golden files.
