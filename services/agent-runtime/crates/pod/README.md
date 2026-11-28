@@ -54,3 +54,14 @@ message size, 4 MiB each way, and keepalive pings every 30 seconds with a
 | Record | The end of the call writes `internal.grpc.request` at `DEBUG` with the method, the status's name, the caller's service account (empty before authentication) and the duration; a failure adds its error fields with `retryable` for `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED` and `UNAVAILABLE`. It observes `grpc_server_request_duration_seconds` and sets the span's `rpc.grpc.status_name`. The status is read from the response's headers or its trailers, and a number that gRPC does not define is `Unknown`. |
 
 `UnservedCommands` answers every method with `UNIMPLEMENTED`.
+
+The HTTP server answers `GET /health` with 200 and `{"ok":true}`, `/ready`
+with `{"ready":true}` and 200 while the pod is ready and `{"ready":false}` and
+503 while it is not, `/metrics` with every series, `/metrics/placement` with
+the six series that Job Runner's selector reads, and any other path with 404.
+The two memory series are read at each request under the cgroup directory of
+the placement page, `/sys/fs/cgroup` in production: `memory.current` and
+`memory.max`, or `memory/memory.usage_in_bytes` and
+`memory/memory.limit_in_bytes` when a file of the first pair cannot be read.
+A usage or a limit that is not a decimal integer, a limit of zero or `max`,
+and a value above 2^53 − 1 give neither series.

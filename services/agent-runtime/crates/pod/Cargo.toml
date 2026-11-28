@@ -15,7 +15,9 @@ path = "src/main.rs"
 [dependencies]
 bytes = { workspace = true }
 http = { workspace = true }
+http-body-util = { workspace = true }
 hyper = { workspace = true }
+hyper-util = { workspace = true }
 tetral-observability = { workspace = true }
 tetral-runtime-core = { workspace = true }
 tetral-runtime-grpc = { workspace = true }
@@ -23,7 +25,7 @@ tetral-runtime-kernel = { workspace = true }
 tetral-runtime-ports = { workspace = true }
 tetral-runtime-protocol = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["net"] }
+tokio = { workspace = true, features = ["fs", "net", "sync"] }
 tonic = { workspace = true }
 tower = { workspace = true }
 tracing = { workspace = true }
