@@ -278,9 +278,12 @@ impl<B: BridgeCalls> Lifecycle<B> {
         if state.readiness() == Readiness::Ready {
             match within(fresh_until, future.as_mut()).await {
                 Ok(output) => return output,
-                Err(_) => {
+                Err(passed) => {
                     state.set(Readiness::NotReady);
                     self.record_freshness_expired();
+                    if let Some(output) = passed.late() {
+                        return output;
+                    }
                 }
             }
         }

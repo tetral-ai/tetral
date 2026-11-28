@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
-use crate::clock::Instant;
+use crate::clock::{Instant, within};
 use crate::defect::{CatchDefect, Defect};
 use crate::stop::StopSignal;
 
@@ -88,10 +88,13 @@ impl Level {
         let tokens = self.tokens();
         let handle = tokio::spawn(async move {
             let _tokens = tokens;
-            match tokio::time::timeout_at(deadline, CatchDefect::new(future)).await {
+            match within(deadline, CatchDefect::new(future)).await {
                 Ok(Ok(answer)) => AttemptEnd::Answered(answer),
                 Ok(Err(defect)) => AttemptEnd::Panicked(defect),
-                Err(_) => AttemptEnd::DeadlinePassed,
+                Err(passed) => match passed.late() {
+                    Some(Err(defect)) => AttemptEnd::Panicked(defect),
+                    Some(Ok(_)) | None => AttemptEnd::DeadlinePassed,
+                },
             }
         });
         DurableAttempt { handle }

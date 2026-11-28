@@ -3,9 +3,17 @@ use std::time::Duration;
 
 pub use tokio::time::Instant;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[error("the deadline passed")]
-pub struct DeadlinePassed;
+pub struct DeadlinePassed<T> {
+    late: Option<T>,
+}
+
+impl<T> DeadlinePassed<T> {
+    pub fn late(self) -> Option<T> {
+        self.late
+    }
+}
 
 pub fn now() -> Instant {
     Instant::now()
@@ -19,8 +27,13 @@ pub async fn sleep_until(deadline: Instant) {
     tokio::time::sleep_until(deadline).await;
 }
 
-pub async fn within<F: Future>(deadline: Instant, future: F) -> Result<F::Output, DeadlinePassed> {
-    tokio::time::timeout_at(deadline, future)
-        .await
-        .map_err(|_| DeadlinePassed)
+pub async fn within<F: Future>(
+    deadline: Instant,
+    future: F,
+) -> Result<F::Output, DeadlinePassed<F::Output>> {
+    match tokio::time::timeout_at(deadline, future).await {
+        Ok(output) if now() < deadline => Ok(output),
+        Ok(output) => Err(DeadlinePassed { late: Some(output) }),
+        Err(_) => Err(DeadlinePassed { late: None }),
+    }
 }

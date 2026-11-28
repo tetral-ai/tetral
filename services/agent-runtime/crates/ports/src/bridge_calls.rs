@@ -131,9 +131,7 @@ where
     F: Future<Output = Result<T, RuntimeFailure>>,
 {
     let past_its_deadline = RuntimeFailure::BridgeCall(GrpcCode::DeadlineExceeded);
-    match within(deadline, exchange).await {
-        Ok(Err(RuntimeFailure::BridgeCall(_))) if now() >= deadline => Err(past_its_deadline),
-        Ok(answer) => answer,
-        Err(_) => Err(past_its_deadline),
-    }
+    within(deadline, exchange)
+        .await
+        .unwrap_or(Err(past_its_deadline))
 }

@@ -83,6 +83,91 @@ fn a_close_waits_for_an_attempt_in_flight_until_its_deadline_and_the_attempt_end
     });
 }
 
+enum Reply {
+    Answer,
+    Panic,
+}
+
+fn an_attempt_resumed_at(
+    reply: Reply,
+    replied: Duration,
+    resumed: Duration,
+) -> (AttemptEnd<&'static str>, u32) {
+    run(TestClock::Paused, async move {
+        let scope = Scope::root();
+        let (send, received) = oneshot::channel::<Reply>();
+        let line = line!() + 5;
+        let attempt = scope.spawn_durable(now() + Duration::from_millis(35), async move {
+            match received.await {
+                Ok(Reply::Answer) => "committed",
+                Ok(Reply::Panic) | Err(_) => {
+                    panic!("the test's attempt fails")
+                }
+            }
+        });
+        tokio::time::advance(replied).await;
+        let _ = send.send(reply);
+        tokio::time::advance(resumed - replied).await;
+        let end = attempt.end().await;
+        scope.close().await;
+        (end, line)
+    })
+}
+
+#[test]
+fn an_attempt_whose_answer_is_first_seen_at_or_after_its_deadline_ends_past_it_and_its_panic_stays_a_panic()
+ {
+    let late = an_attempt_resumed_at(
+        Reply::Answer,
+        Duration::from_millis(30),
+        Duration::from_millis(40),
+    );
+    let at_the_deadline = an_attempt_resumed_at(
+        Reply::Answer,
+        Duration::from_millis(30),
+        Duration::from_millis(35),
+    );
+    let on_time = an_attempt_resumed_at(
+        Reply::Answer,
+        Duration::from_millis(5),
+        Duration::from_millis(5),
+    );
+    let resumed_before = an_attempt_resumed_at(
+        Reply::Answer,
+        Duration::from_millis(30),
+        Duration::from_millis(34),
+    );
+    let (panicked, line) = an_attempt_resumed_at(
+        Reply::Panic,
+        Duration::from_millis(30),
+        Duration::from_millis(40),
+    );
+    let AttemptEnd::Panicked(Defect {
+        location: Some(location),
+    }) = panicked
+    else {
+        panic!("the late panic ends the attempt as a panic with its location");
+    };
+    assert_eq!(
+        (
+            late.0,
+            at_the_deadline.0,
+            on_time.0,
+            resumed_before.0,
+            location.file.ends_with("scopes.rs"),
+            location.line,
+        ),
+        (
+            AttemptEnd::DeadlinePassed,
+            AttemptEnd::DeadlinePassed,
+            AttemptEnd::Answered("committed"),
+            AttemptEnd::Answered("committed"),
+            true,
+            line,
+        )
+    );
+}
+
 #[test]
 fn a_task_that_panics_ends_with_a_defect_at_its_source_line_and_ends_no_other_task() {
     run(TestClock::Paused, async {
