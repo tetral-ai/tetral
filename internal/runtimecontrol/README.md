@@ -127,7 +127,12 @@ bound measured. `StoredMessageContentSQL` and
 rows are joined in index order only when they are exactly `0..next-1`, and
 `StoredMessageContentJSON` turns any other shape into the durable-context
 `FailedPrecondition`. `DecodeStoredRuntimeContextParts` validates the assembled
-document and returns each part at its stored bytes, never re-encoded. Settlement and termination write feed events through
+document and returns each part at its stored bytes, never re-encoded.
+`InputContentRowEnds` cuts the items of one client request into mailbox rows by
+the same stored bytes: it starts a new row before an item that would bring the
+row's `content_json` above `InputContentRowTargetBytes`, half of
+`sessionrpc.MaxBridgeAPIGRPCMessageBytes`, or the row above the given item
+count, and an item larger than the target stands alone. Settlement and termination write feed events through
 `internal/sessioneventwrite`.
 
 Moved literal SQL and payload values are conserved from the accepted extraction

@@ -292,9 +292,18 @@ func (s *PostgreSQLSessionEventStore) enqueueRuntimeInputJobs(ctx context.Contex
 		if len(segment.events) == 0 {
 			continue
 		}
-		for offset := 0; offset < len(segment.events); offset += queue.MaxRuntimeInputEventRefsPerJob {
-			end := min(offset+queue.MaxRuntimeInputEventRefsPerJob, len(segment.events))
+		items := make([]json.RawMessage, 0, len(segment.events))
+		for _, event := range segment.events {
+			items = append(items, event.Payload)
+		}
+		ends, err := runtimecontrol.InputContentRowEnds(items, queue.MaxRuntimeInputEventRefsPerJob)
+		if err != nil {
+			return err
+		}
+		offset := 0
+		for _, end := range ends {
 			chunk := segment.events[offset:end]
+			offset = end
 			runtimeInputID := NewRuntimeInputID()
 			eventIDs := make([]string, 0, len(chunk))
 			for _, event := range chunk {
