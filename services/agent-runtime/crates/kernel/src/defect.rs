@@ -4,7 +4,7 @@ use std::panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use tetral_observability::CodeLocation;
+use tetral_observability::{CodeLocation, FieldValue, NO_CAUSE, write_failure};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Defect {
@@ -25,6 +25,20 @@ pub fn capture_panic_location(info: &PanicHookInfo<'_>) {
 
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(capture_panic_location));
+}
+
+const TASK_DEFECT: &str = "task.defect";
+
+pub fn write_task_defect(component: &'static str, defect: &Defect) {
+    let mut fields = vec![
+        ("event.kind", FieldValue::from(TASK_DEFECT)),
+        ("component", FieldValue::from(component)),
+    ];
+    if let Some(location) = &defect.location {
+        fields.push(("code.file.path", FieldValue::from(location.file.as_str())));
+        fields.push(("code.line.number", FieldValue::from(location.line)));
+    }
+    write_failure(TASK_DEFECT, "panic", NO_CAUSE, &fields);
 }
 
 fn taken_defect() -> Defect {

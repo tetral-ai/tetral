@@ -10,7 +10,7 @@ mod shared;
 mod stop;
 
 pub use clock::{DeadlinePassed, Instant, now, sleep, sleep_until, within};
-pub use defect::{Defect, capture_panic_location, install_panic_hook};
+pub use defect::{Defect, capture_panic_location, install_panic_hook, write_task_defect};
 pub use process::{ProcessIdentity, ProcessStart, run_process};
 pub use queue::{DEFAULT_QUEUE_BOUND, QueueReceiver, QueueSender, SendEnd, bounded_queue};
 pub use retry::{RetryPolicy, Schedule, retry};
@@ -18,6 +18,6 @@ pub use scope::{AttemptEnd, DurableAttempt, Scope, Spawner, Task, TaskFailure};
 pub use shared::SharedWork;
 pub use stop::{StopSignal, Stopped, race};
 pub use tetral_observability::{
-    Cause, ColdStartFailure, ColdStartPhase, CommandFailure, Metrics, ProcessPhase,
+    Cause, CodeLocation, ColdStartFailure, ColdStartPhase, CommandFailure, Metrics, ProcessPhase,
     ServiceColdStart,
 };

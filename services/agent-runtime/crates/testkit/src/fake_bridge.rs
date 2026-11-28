@@ -27,7 +27,23 @@ pub struct HeldCall {
     pub at: Instant,
     pub remaining: Option<Instant>,
     request: Vec<u8>,
-    answer: oneshot::Sender<Result<Vec<u8>, RuntimeFailure>>,
+    answer: oneshot::Sender<Reply>,
+}
+
+enum Reply {
+    Answer(Result<Vec<u8>, RuntimeFailure>),
+    Panic,
+}
+
+pub const PANIC_MESSAGE: &str = "the fake Bridge's call panics";
+
+pub fn panic_site() -> (&'static str, Option<u32>) {
+    let site = "=> panic!(\"{PANIC_MESSAGE}\"),";
+    let line = include_str!("fake_bridge.rs")
+        .lines()
+        .position(|line| line.trim_end().ends_with(site))
+        .and_then(|index| u32::try_from(index + 1).ok());
+    (file!(), line)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,18 +86,23 @@ impl HeldCall {
             .expect("the fake Bridge holds the request that the port encoded")
     }
 
-    pub fn answer<R: Message>(self, response: &R) -> CallEnd {
-        match self.answer.send(Ok(response.encode_to_vec())) {
+    fn reply(self, reply: Reply) -> CallEnd {
+        match self.answer.send(reply) {
             Ok(()) => CallEnd::RanToItsAnswer,
             Err(_) => CallEnd::Dropped,
         }
     }
 
+    pub fn answer<R: Message>(self, response: &R) -> CallEnd {
+        self.reply(Reply::Answer(Ok(response.encode_to_vec())))
+    }
+
     pub fn fail(self, code: GrpcCode) -> CallEnd {
-        match self.answer.send(Err(RuntimeFailure::BridgeCall(code))) {
-            Ok(()) => CallEnd::RanToItsAnswer,
-            Err(_) => CallEnd::Dropped,
-        }
+        self.reply(Reply::Answer(Err(RuntimeFailure::BridgeCall(code))))
+    }
+
+    pub fn panic(self) -> CallEnd {
+        self.reply(Reply::Panic)
     }
 
     pub async fn dropped(&mut self) {
@@ -122,9 +143,10 @@ impl BridgeCalls for FakeBridgeCalls {
                 return Err(RuntimeFailure::BridgeCall(GrpcCode::Unavailable));
             }
             match answered.await {
-                Ok(Ok(bytes)) => Ok(M::Response::decode(bytes.as_slice())
+                Ok(Reply::Answer(Ok(bytes))) => Ok(M::Response::decode(bytes.as_slice())
                     .expect("the fake Bridge answers with the message that the test encoded")),
-                Ok(Err(failure)) => Err(failure),
+                Ok(Reply::Answer(Err(failure))) => Err(failure),
+                Ok(Reply::Panic) => panic!("{PANIC_MESSAGE}"),
                 Err(_) => Err(RuntimeFailure::BridgeCall(GrpcCode::Unavailable)),
             }
         }

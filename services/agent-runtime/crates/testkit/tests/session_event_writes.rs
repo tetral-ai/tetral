@@ -18,8 +18,9 @@ use tetral_runtime_protocol::tetral::bridge::v1::{
     commit_inputs_response, commit_task_notification_result_response, write_event_response,
 };
 use tetral_runtime_testkit::fake_bridge::{
-    CallEnd, FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge,
+    CallEnd, FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge, panic_site,
 };
+use tetral_runtime_testkit::pod_harness::{recorded_telemetry, shaped};
 use tetral_runtime_testkit::{TestClock, run};
 
 const WRITE_ID: &str = "write-0001";
@@ -513,5 +514,65 @@ fn an_unknown_status_is_unavailable_for_a_tool_settlement_and_an_approval_review
             Ok(Err(error(WriterErrorCode::Unavailable, true)))
         );
         thread.close().await;
+    });
+}
+
+fn task_defect(component: &str) -> serde_json::Value {
+    let (file, line) = panic_site();
+    serde_json::json!({
+        "event": "task.defect",
+        "event.kind": "task.defect",
+            "operation": "task",
+        "component": component,
+        "error.class": "defect",
+        "error.code": "panic",
+        "error.message_safe": "internal defect",
+        "code.file.path": file,
+        "code.line.number": line,
+    })
+}
+
+#[test]
+fn an_attempt_that_panics_is_a_timed_out_attempt_sent_again_with_the_same_write_id_and_one_task_defect()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let (writer, mut bridge) = writer();
+        let thread = Scope::root();
+        let owner = thread.spawner();
+        let start = now();
+        let asking = thread.spawn(async move { writer.append(&owner, write(None)).await });
+        let first = bridge.next().await;
+        let first_seen = seen(start, &[&first]);
+        assert_eq!(first.panic(), CallEnd::RanToItsAnswer);
+        let second = tokio::time::timeout(Duration::from_secs(5), bridge.next())
+            .await
+            .expect("the writer sends a second attempt");
+        let second_seen = seen(start, &[&second]);
+        second.answer(&committed(EVENT_ID));
+        let answer = asking.join().await;
+        thread.close().await;
+        let defects: Vec<serde_json::Value> = recorded
+            .lines
+            .records()
+            .into_iter()
+            .filter(|record| record["msg"] == "task.defect")
+            .map(shaped)
+            .collect();
+        assert_eq!(
+            (
+                answer,
+                [first_seen.offsets_ms, second_seen.offsets_ms].concat(),
+                [first_seen.write_ids, second_seen.write_ids].concat(),
+                defects,
+            ),
+            (
+                Ok(Ok(WriteAnswer::Committed(ack(EVENT_ID)))),
+                vec![0, 100],
+                vec![WRITE_ID.to_owned(); 2],
+                vec![task_defect("session-event-writer")],
+            )
+        );
     });
 }

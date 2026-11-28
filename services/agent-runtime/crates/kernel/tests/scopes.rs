@@ -2,7 +2,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tetral_runtime_kernel::{AttemptEnd, Scope, Stopped, TaskFailure, now, race, sleep};
+use tetral_runtime_kernel::{
+    AttemptEnd, CodeLocation, Defect, Scope, Stopped, TaskFailure, now, race, sleep,
+};
 use tetral_runtime_testkit::{TestClock, run};
 use tokio::sync::oneshot;
 
@@ -102,4 +104,99 @@ fn a_task_that_panics_ends_with_a_defect_at_its_source_line_and_ends_no_other_ta
         assert_eq!(other.join().await, Ok("finished"));
         scope.close().await;
     });
+}
+
+struct PanicsWhenDropped;
+
+impl Drop for PanicsWhenDropped {
+    fn drop(&mut self) {
+        panic!("the test's value panics when dropped");
+    }
+}
+
+#[test]
+fn an_attempt_whose_task_panics_outside_its_future_ends_panicked_without_a_location_and_a_cancelled_one_ends_cancelled()
+ {
+    let panicked = run(TestClock::Paused, async {
+        let scope = Scope::root();
+        let held = PanicsWhenDropped;
+        let attempt = scope.spawn_durable(now() + Duration::from_millis(10), async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        });
+        let end = attempt.end().await;
+        scope.close().await;
+        end
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a test runtime is built from fixed settings");
+    let attempt = runtime.block_on(async {
+        let scope = Scope::root();
+        let attempt = scope.spawn_durable(
+            now() + Duration::from_secs(3600),
+            std::future::pending::<()>(),
+        );
+        tokio::task::yield_now().await;
+        attempt
+    });
+    drop(runtime);
+    let cancelled = run(TestClock::Paused, attempt.end());
+    assert_eq!(
+        (panicked, cancelled),
+        (
+            AttemptEnd::Panicked(Defect { location: None }),
+            AttemptEnd::Cancelled
+        )
+    );
+}
+
+fn task_defect_records(component: &'static str, defect: &Defect) -> Vec<serde_json::Value> {
+    let recorded = tetral_runtime_testkit::pod_harness::recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        tetral_runtime_kernel::write_task_defect(component, defect);
+    });
+    recorded
+        .lines
+        .records()
+        .into_iter()
+        .filter(|record| record["msg"] == "task.defect")
+        .map(tetral_runtime_testkit::pod_harness::shaped)
+        .collect()
+}
+
+#[test]
+fn the_record_of_a_task_defect_names_its_observer_and_carries_the_panics_location_only_when_one_was_captured()
+ {
+    let record = |component: &str| {
+        serde_json::json!({
+            "event": "task.defect",
+            "event.kind": "task.defect",
+            "operation": "task",
+            "component": component,
+            "error.class": "defect",
+            "error.code": "panic",
+            "error.message_safe": "internal defect",
+        })
+    };
+    let mut located = record("an-observer");
+    located["code.file.path"] = serde_json::json!("src/a_file.rs");
+    located["code.line.number"] = serde_json::json!(7);
+    assert_eq!(
+        (
+            task_defect_records(
+                "an-observer",
+                &Defect {
+                    location: Some(CodeLocation {
+                        file: "src/a_file.rs".to_owned(),
+                        line: 7,
+                    }),
+                },
+            ),
+            task_defect_records("another-observer", &Defect { location: None }),
+        ),
+        (vec![located], vec![record("another-observer")])
+    );
 }

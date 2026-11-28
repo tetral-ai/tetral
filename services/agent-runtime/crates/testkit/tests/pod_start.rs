@@ -23,7 +23,9 @@ use tetral_runtime_pod::state::{PodState, Readiness};
 use tetral_runtime_ports::token::KubernetesTokenPort;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
-use tetral_runtime_testkit::fake_bridge::{FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge};
+use tetral_runtime_testkit::fake_bridge::{
+    FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge, panic_site,
+};
 use tetral_runtime_testkit::fake_proxy::FakeRoutingProxy;
 use tetral_runtime_testkit::fake_tokens::FixedTokens;
 use tetral_runtime_testkit::pod_harness::{
@@ -883,6 +885,52 @@ fn an_authorized_call_is_refused_while_the_pod_is_not_fresh_and_reaches_the_hand
                         json!("tetral-system/job-runner")
                     ),
                 ],
+            )
+        );
+    });
+}
+
+#[test]
+fn a_registration_attempt_that_panics_writes_one_task_defect_and_the_next_attempt_follows_100_ms_later()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
+        let first = next_call(&mut pod.bridge).await;
+        let first_at = first.at;
+        let _ = first.panic();
+        let second = next_call(&mut pod.bridge).await;
+        let registrations = (ms(first_at, second.at), second.method);
+        committed_registration(second);
+        let report = next_call(&mut pod.bridge).await;
+        let report_method = report.method;
+        report_answer(report);
+        sleep(Duration::from_millis(1)).await;
+        pod.root.close().await;
+        let (file, line) = panic_site();
+        let defects: Vec<Value> = recorded
+            .lines
+            .records()
+            .into_iter()
+            .filter(|record| record["msg"] == "task.defect")
+            .map(shaped)
+            .collect();
+        assert_eq!(
+            ((registrations.0, registrations.1, report_method), defects),
+            (
+                (100, REGISTER, REPORT),
+                vec![json!({
+                        "event": "task.defect",
+                        "event.kind": "task.defect",
+                "operation": "task",
+                        "component": "runtime-lifecycle",
+                        "error.class": "defect",
+                        "error.code": "panic",
+                        "error.message_safe": "internal defect",
+                        "code.file.path": file,
+                        "code.line.number": line,
+                    })],
             )
         );
     });

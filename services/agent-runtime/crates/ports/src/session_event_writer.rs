@@ -10,7 +10,7 @@ use tetral_runtime_core::failures::{SessionEventWriterError, UnknownStatus};
 use tetral_runtime_core::ids::{EventId, MessageSequence};
 use tetral_runtime_core::ports::{BridgeCalls, SessionEventWriter};
 use tetral_runtime_core::retry_policies::session_event_writer_retry_policy;
-use tetral_runtime_kernel::{AttemptEnd, Spawner, retry};
+use tetral_runtime_kernel::{AttemptEnd, Spawner, retry, write_task_defect};
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::bridge::v1::{
     commit_runtime_termination_response, finish_idle_response, settle_tool_result_response,
@@ -19,6 +19,7 @@ use tetral_runtime_protocol::tetral::bridge::v1::{
 };
 
 const APPROVAL_REVIEW_FAILURE: &str = "approval_review.failure";
+const WRITER_COMPONENT: &str = "session-event-writer";
 
 #[derive(Clone)]
 pub struct BridgeSessionEventWriter<B: BridgeCalls> {
@@ -55,10 +56,13 @@ impl<B: BridgeCalls> BridgeSessionEventWriter<B> {
                     AttemptEnd::Answered(Err(failure)) => Err(
                         SessionEventWriterError::of_runtime_failure(&failure, unknown),
                     ),
-                    AttemptEnd::DeadlinePassed => {
+                    AttemptEnd::DeadlinePassed | AttemptEnd::Cancelled => {
                         Err(SessionEventWriterError::of_attempt_past_its_deadline())
                     }
-                    AttemptEnd::Panicked(_) => panic!("an attempt of a durable write panicked"),
+                    AttemptEnd::Panicked(defect) => {
+                        write_task_defect(WRITER_COMPONENT, &defect);
+                        Err(SessionEventWriterError::of_attempt_past_its_deadline())
+                    }
                 }
             }
         })

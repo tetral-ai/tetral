@@ -40,6 +40,7 @@ pub enum AttemptEnd<T> {
     Answered(T),
     DeadlinePassed,
     Panicked(Defect),
+    Cancelled,
 }
 
 pub struct DurableAttempt<T> {
@@ -196,7 +197,8 @@ impl<T> DurableAttempt<T> {
     pub async fn end(self) -> AttemptEnd<T> {
         match self.handle.await {
             Ok(end) => end,
-            Err(_) => AttemptEnd::Panicked(Defect { location: None }),
+            Err(error) if error.is_panic() => AttemptEnd::Panicked(Defect { location: None }),
+            Err(_) => AttemptEnd::Cancelled,
         }
     }
 }
