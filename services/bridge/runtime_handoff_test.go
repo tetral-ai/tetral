@@ -163,38 +163,6 @@ func TestPostgreSQLRuntimeHandoffResponseLossReplacementReplay(t *testing.T) {
 	}
 }
 
-func TestPostgreSQLRuntimeRetiredProcessReceiptFence(t *testing.T) {
-	store, admin, rpc, _ := handoffFixture(t)
-	scope := sessionfixture.BridgeAPIScope("sesn_handoff", "thr_handoff", "bind_handoff", 1, "pod_handoff")
-	request := &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "write-running", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`}
-	first, err := store.WriteEvent(context.Background(), request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	candidate, err := rpc.RegisterRuntimeProcess(context.Background(), &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "new-boot"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := rpc.ReportRuntimeProcess(context.Background(), &bridgev1.ReportRuntimeProcessRequest{RuntimeProcessId: candidate.RuntimeProcessId, RegistrationReceipt: candidate.RegistrationReceipt, Phase: bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING}); err != nil {
-		t.Fatal(err)
-	}
-	replay, err := store.WriteEvent(context.Background(), request)
-	if err != nil || replay.GetDuplicate() == nil || first.GetCommitted().GetEventId() != replay.GetDuplicate().GetEventId() {
-		t.Fatalf("exact retired receipt=%v error=%v", replay, err)
-	}
-	unseen := proto.Clone(request).(*bridgev1.WriteEventRequest)
-	unseen.RuntimeWriteId = "write-unseen"
-	if _, err := store.WriteEvent(context.Background(), unseen); !runtimecontrol.IsScopeSupersededError(err) {
-		t.Fatalf("retired new mutation=%v", err)
-	}
-	if _, err := admin.Exec(`UPDATE session_runtime_bindings SET binding_id='new-binding',binding_generation=2,runtime_process_id='new-boot' WHERE session_id='sesn_handoff'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.WriteEvent(context.Background(), request); !runtimecontrol.IsScopeSupersededError(err) {
-		t.Fatalf("receipt crossed replacement fence=%v", err)
-	}
-}
-
 func TestPostgreSQLRuntimeHandoffOrdinaryInputCustody(t *testing.T) {
 	for _, rollback := range []bool{false, true} {
 		t.Run(fmt.Sprintf("rollback_%t", rollback), func(t *testing.T) {
@@ -457,5 +425,12 @@ func TestPostgreSQLRuntimeNewerProcessTakesThePodAtItsFirstAcceptingReport(t *te
 	want := &bridgev1.WriteEventResponse{Outcome: &bridgev1.WriteEventResponse_Duplicate{Duplicate: &bridgev1.WriteEventDuplicate{EventId: first.GetCommitted().GetEventId(), AssignedMessageSequence: first.GetCommitted().AssignedMessageSequence}}}
 	if err != nil || !proto.Equal(replay, want) {
 		t.Fatalf("the answered write sent again was answered %v, %v; want %v", replay, err, want)
+	}
+
+	if _, err := admin.Exec(`UPDATE session_runtime_bindings SET binding_id='bind_newer',binding_generation=2,runtime_process_id=$1 WHERE session_id='sesn_handoff'`, newer.RuntimeProcessId); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := rpc.WriteEvent(ctx, answered); err != nil || !proto.Equal(got, stale) {
+		t.Fatalf("once the binding names the newer process, the answered write sent again was answered %v, %v; want stale", got, err)
 	}
 }
