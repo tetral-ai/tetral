@@ -344,9 +344,12 @@ the Session's main thread.
 the job's exact current lease first, in its own transaction: the preparation
 before it claims, re-arms or resets anything, and the busy, completed, stale
 and exhausted closings before their writes. A holder whose lease is gone, or
-now another worker's, changes nothing and gets `authority_lost`; a closing
-whose acknowledgment does not settle rolls its writes back and gets
-`authority_lost` too.
+now another worker's, changes nothing, settles nothing and gets
+`authority_lost`; a closing whose acknowledgment does not settle rolls its
+writes back and gets `authority_lost` too. The one exception is the replay of
+an exhausted closing whose job is already `dead_lettered`: it changes nothing
+and answers `duplicate` with its lease reported settled, since the job's
+terminal is already written.
 
 **Archived Sessions.** The claim takes an archived Session as it takes an
 active one; the archive made it due at once. The transaction that clears the
