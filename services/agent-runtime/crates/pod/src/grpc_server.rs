@@ -9,7 +9,7 @@ use bytes::Bytes;
 use http::{HeaderMap, Request, Response};
 use hyper::body::{Body, Frame, SizeHint};
 use tetral_observability::{
-    Cause, FieldValue, Histogram, Metrics, ServerSpan, Traceparent, start_server_span,
+    Cause, FieldValue, Histogram, Metrics, NO_CAUSE, ServerSpan, Traceparent, start_server_span,
     write_failure,
 };
 use tetral_runtime_core::grpc_code::GrpcCode;
@@ -17,7 +17,7 @@ use tetral_runtime_core::ports::TokenPort;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::{
     AgentRuntimePodService, AgentRuntimePodServiceServer,
 };
-use tetral_runtime_kernel::{Instant, Scope, Spawner, TaskFailure, now};
+use tetral_runtime_kernel::{Defect, Instant, Scope, Spawner, TaskFailure, now};
 use tetral_runtime_ports::transport::{keepalive, runtime_command_message_bytes};
 use tokio::net::TcpListener;
 use tonic::body::Body as GrpcBody;
@@ -31,6 +31,7 @@ use crate::config::ServiceAccount;
 const POD_SERVICE: &str = "tetral.agent_runtime.v1.AgentRuntimePodService";
 const UNKNOWN_METHOD: &str = "unknown_method";
 const DEFECT_MESSAGE: &str = "runtime pod command failed";
+const RPC_DEFECT: &str = "rpc.defect";
 const STATUS_HEADER: &str = "grpc-status";
 
 #[derive(Clone)]
@@ -168,7 +169,8 @@ where
                         let joined = task.join().await;
                         Ok(match joined {
                             Ok(Ok(response)) => call.answered(response),
-                            Err(TaskFailure::Defect(_)) => {
+                            Err(TaskFailure::Defect(defect)) => {
+                                call.defect(&defect);
                                 call.status(GrpcCode::Internal, DEFECT_MESSAGE, None)
                             }
                             Err(TaskFailure::Aborted) => {
@@ -275,6 +277,27 @@ impl CallObserver {
     ) -> Response<GrpcBody> {
         self.finish(code, Some(cause_of(code, message, hidden)));
         tonic::Status::new(tonic::Code::from(code.number()), message.to_owned()).into_http()
+    }
+
+    fn defect(&self, defect: &Defect) {
+        let _entered = self.span.span().enter();
+        let mut fields = vec![
+            (
+                "operation",
+                FieldValue::Text("internal.grpc.request".to_owned()),
+            ),
+            ("event.kind", FieldValue::Text(RPC_DEFECT.to_owned())),
+            ("component", FieldValue::Text("internal-grpc".to_owned())),
+            ("grpc.method", FieldValue::Text(self.path.clone())),
+        ];
+        if let Some(location) = &defect.location {
+            fields.push(("code.file.path", FieldValue::Text(location.file.clone())));
+            fields.push((
+                "code.line.number",
+                FieldValue::Integer(i64::from(location.line)),
+            ));
+        }
+        write_failure(RPC_DEFECT, "panic", NO_CAUSE, &fields);
     }
 
     fn answered(mut self, response: Response<GrpcBody>) -> Response<GrpcBody> {

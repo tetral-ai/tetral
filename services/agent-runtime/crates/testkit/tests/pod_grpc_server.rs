@@ -37,6 +37,7 @@ const AUDIENCE: &str = "tetral-internal-grpc";
 const POD_SERVICE: &str = "/tetral.agent_runtime.v1.AgentRuntimePodService/";
 const SENT_TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
 const SENT_TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+const PANIC_MARKER: &str = "the test's handler panics";
 const RULES: &str =
     include_str!("../../../../../internal/ts-observability/test-support/go-typescript-rules.json");
 
@@ -429,7 +430,7 @@ impl Scripted {
         scope: Option<RequestScope>,
     ) -> Result<(), Status> {
         match method {
-            "recover_thread" => panic!("the test's handler panics"),
+            "recover_thread" => panic!("{PANIC_MARKER}"),
             "accept_input" => {
                 let _ = self.started.send(method);
                 self.release.notified().await;
@@ -506,6 +507,31 @@ fn failure_record(method: &str, code: &str, error_code: &str, message: &str) -> 
     })
 }
 
+fn panic_line() -> Option<u32> {
+    let site = format!("=> panic!(\"{{PANIC_MARKER}}\")");
+    include_str!("pod_grpc_server.rs")
+        .lines()
+        .position(|line| line.trim_end().ends_with(&format!("{site},")))
+        .and_then(|index| u32::try_from(index + 1).ok())
+}
+
+fn defect_record(method: &str) -> Value {
+    json!({
+        "event": "rpc.defect",
+        "operation": "internal.grpc.request",
+        "event.kind": "rpc.defect",
+        "component": "internal-grpc",
+        "grpc.method": format!("{POD_SERVICE}{method}"),
+        "trace_id": true,
+        "span_id": true,
+        "error.class": "defect",
+        "error.code": "panic",
+        "error.message_safe": "internal defect",
+        "code.file.path": file!(),
+        "code.line.number": panic_line(),
+    })
+}
+
 fn records_of(recorded: &Recorded, method: &str) -> Vec<Value> {
     recorded.telemetry.flush_records(FLUSH_BUDGET);
     grpc_records(recorded)
@@ -515,7 +541,8 @@ fn records_of(recorded: &Recorded, method: &str) -> Vec<Value> {
 }
 
 #[test]
-fn a_panicking_handler_answers_internal_while_a_second_call_on_its_connection_completes() {
+fn a_panicking_handler_answers_internal_and_writes_one_defect_record_while_a_second_call_on_its_connection_completes()
+ {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
@@ -547,23 +574,28 @@ fn a_panicking_handler_answers_internal_while_a_second_call_on_its_connection_co
         release.notify_one();
         let completed = in_flight.await.expect("the first call's task ends");
         scope.close().await;
+        let records = records_of(&recorded, "RecoverThread");
+        let marker_written = recorded
+            .lines
+            .records()
+            .iter()
+            .any(|record| record.to_string().contains(PANIC_MARKER));
         assert_eq!(
-            (
-                begun,
-                panicked,
-                completed,
-                records_of(&recorded, "RecoverThread")
-            ),
+            (begun, panicked, completed, records, marker_written),
             (
                 Some("accept_input"),
                 Err((Code::Internal, "runtime pod command failed".to_owned())),
                 Ok(()),
-                vec![failure_record(
-                    "RecoverThread",
-                    "Internal",
-                    "internal",
-                    "runtime pod command failed"
-                )],
+                vec![
+                    defect_record("RecoverThread"),
+                    failure_record(
+                        "RecoverThread",
+                        "Internal",
+                        "internal",
+                        "runtime pod command failed"
+                    )
+                ],
+                false,
             )
         );
     });

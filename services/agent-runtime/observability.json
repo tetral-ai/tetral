@@ -295,6 +295,29 @@
       "level": "ERROR",
       "log_type": "app"
     },
+    "rpc.defect": {
+      "audience": "operators",
+      "errors": {
+        "panic": {
+          "class": "defect",
+          "message_safe": "internal defect",
+          "no_cause": "panic_message"
+        }
+      },
+      "fields": {
+        "code.file.path": "string",
+        "code.line.number": "integer",
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "grpc.method": "string",
+        "operation": "string"
+      },
+      "level": "ERROR",
+      "log_type": "app"
+    },
     "runtime_accepted_input_commit": {
       "audience": "operators",
       "fields": {
