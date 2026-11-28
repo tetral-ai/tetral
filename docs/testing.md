@@ -285,8 +285,9 @@ Engine runs with `--locked` except `cargo fmt`, which has no such flag;
 scripts, workflows, Runtime Dockerfile and runner for it. Outside Fast the
 group's last command is `scripts/run-runtime-image-smoke.sh`: it builds the
 image from `services/agent-runtime/Dockerfile` for `linux/amd64`, checks its
-entry and user and starts one container with no setting, so the group
-declares the dependency `docker`. The image's build shares only cargo's
+entry and user and starts one container with no setting, which ends with
+the status 1 and, as its last record, `workload.command_failed` of the
+configuration phase, so the group declares the dependency `docker`. The image's build shares only cargo's
 downloads between builds, never compiled output, so no binary of another
 checkout can enter the image; `TestRuntimeImageBuildSharesOnlyTheCargoDownloads`
 reads the Dockerfile for it.

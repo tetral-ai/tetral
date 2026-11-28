@@ -29,7 +29,16 @@ fi
 status=0
 output="$(docker run --rm --platform linux/amd64 "$image_tag" 2>&1)" || status=$?
 printf 'runtime container exit status: %s\nruntime container output:\n%s\n' "$status" "$output"
-if [[ "$status" -ne 0 ]]; then
-  printf 'runtime container ended with status %s, want 0\n' "$status" >&2
+if [[ "$status" -ne 1 ]]; then
+  printf 'runtime container ended with status %s, want 1\n' "$status" >&2
+  exit 1
+fi
+last_record="$(printf '%s\n' "$output" | grep '^{' | tail -n 1 || true)"
+if [[ "$last_record" != *'"event":"workload.command_failed"'* ]]; then
+  printf 'runtime container last record is %s, want workload.command_failed\n' "$last_record" >&2
+  exit 1
+fi
+if [[ "$last_record" != *'"error.code":"configuration"'* ]]; then
+  printf 'runtime container last record is %s, want the error.code of the configuration phase\n' "$last_record" >&2
   exit 1
 fi
