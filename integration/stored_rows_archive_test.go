@@ -673,3 +673,82 @@ func TestEachAnswerToTheReleaseClearsTheBindingOnlyAfterTheRuntimeLetTheSessionG
 		releasedLater(t, s)
 	})
 }
+
+func TestTheArchiveAndTheDeletionAnswerEachStateOfTheSession(t *testing.T) {
+	refused := func(t *testing.T, err error, want string) {
+		t.Helper()
+		var conflict *session.ConflictError
+		if !errors.As(err, &conflict) || conflict.Message != want {
+			t.Fatalf("the answer = %v; want 409 %s", err, want)
+		}
+	}
+	messageRefused := func(t *testing.T, s *rowsSession, want string) {
+		t.Helper()
+		inbox, jobs := s.count(`SELECT count(*) FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1`), s.count(`SELECT count(*) FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1`)
+		_, err := s.api.AppendClientEvents(s.ctx, workspace.DefaultID, s.sessionID, id.New("refused_"), sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{
+			Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "anyone there"}}}}})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("a message to the Session = %v; want it refused with %s", err, want)
+		}
+		if s.count(`SELECT count(*) FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1`) != inbox || s.count(`SELECT count(*) FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1`) != jobs {
+			t.Fatal("the refused message left a mailbox row or a job")
+		}
+	}
+	for _, c := range []struct {
+		name string
+		set  func(s *rowsSession)
+	}{
+		{"running", func(s *rowsSession) { s.openRun(s.mainID, "work") }},
+		{"rescheduling", func(s *rowsSession) {
+			s.openRun(s.mainID, "work")
+			s.failWithRetry(s.mainID)
+		}},
+	} {
+		t.Run(c.name+": the archive and the deletion are refused", func(t *testing.T) {
+			s := newRowsSession(t)
+			c.set(s)
+			before := s.everything()
+			_, err := s.sessions.Archive(s.ctx, workspace.DefaultID, s.sessionID)
+			refused(t, err, "running sessions cannot be archived")
+			_, err = s.sessions.Delete(s.ctx, workspace.DefaultID, s.sessionID)
+			refused(t, err, "running or rescheduling sessions cannot be deleted")
+			if after := s.everything(); after != before {
+				t.Fatalf("the refusals changed the rows:\n%s\nto\n%s", before, after)
+			}
+		})
+	}
+
+	t.Run("terminated: the archive archives it, and inputs are refused before and after", func(t *testing.T) {
+		s := newRowsSession(t)
+		s.openRun(s.mainID, "work")
+		if terminated, err := s.bridge.CommitRuntimeTermination(s.ctx, &bridgev1.CommitRuntimeTerminationRequest{Scope: s.scope(s.mainID), RuntimeWriteId: s.writeID("termination"),
+			Failure: &bridgev1.RuntimeFailure{Type: "provider", Code: "provider_error", Message: "The provider failed."}}); err != nil || terminated.GetCommitted() == nil {
+			t.Fatalf("the main thread's termination = %v, %v", terminated, err)
+		}
+		messageRefused(t, s, "session is terminated")
+		archived := s.archiveByTheAPI()
+		if archived.ArchivedAt == nil || s.queryString(`SELECT status FROM sessions WHERE workspace_id='default' AND id=$1`) != "terminated" || s.cleanupAfter().Valid || s.bindings() != 0 {
+			t.Fatalf("the archived terminated Session = %+v, due %v, %d bindings; want archived, still terminated, with no due time and no binding", archived, s.cleanupAfter(), s.bindings())
+		}
+		messageRefused(t, s, "session is archived")
+	})
+
+	t.Run("input_owed: the deletion deletes it and cancels its inputs", func(t *testing.T) {
+		s := newRowsSession(t)
+		runID, _ := s.openRun(s.mainID, "work")
+		if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
+			t.Fatalf("the idle of the run = %v", response)
+		}
+		accepted, queued := s.message("held by the Runtime"), s.message("waiting")
+		s.acceptByTheRuntime(accepted)
+		if _, err := s.sessions.Delete(s.ctx, workspace.DefaultID, s.sessionID); err != nil {
+			t.Fatalf("the deletion of the Session that owes input: %v", err)
+		}
+		if got := s.mailbox(accepted) + "," + s.mailbox(queued); got != "cancelled,cancelled" {
+			t.Fatalf("the inputs after the deletion = %s; want both cancelled", got)
+		}
+		if got := s.queryString(`SELECT lifecycle_state FROM sessions WHERE workspace_id='default' AND id=$1`); got != "deleted" {
+			t.Fatalf("the Session after the deletion is %s; want deleted", got)
+		}
+	})
+}
