@@ -13,6 +13,12 @@ pub enum WriterErrorCode {
     Unrepairable,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnknownStatus {
+    Unknown,
+    Unavailable,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("a session event write failed with {}", .code.name())]
 pub struct SessionEventWriterError {
@@ -62,15 +68,21 @@ impl SessionEventWriterError {
         }
     }
 
-    pub fn of_transport(code: GrpcCode) -> SessionEventWriterError {
-        let (code, retryable) = match code {
-            GrpcCode::Unavailable => (WriterErrorCode::Unavailable, true),
-            GrpcCode::DeadlineExceeded => (WriterErrorCode::Timeout, true),
-            GrpcCode::Internal | GrpcCode::Unknown => (WriterErrorCode::Unknown, true),
-            GrpcCode::Aborted | GrpcCode::ResourceExhausted => {
-                (WriterErrorCode::Unavailable, false)
+    pub fn of_transport(code: GrpcCode, unknown: UnknownStatus) -> SessionEventWriterError {
+        let retryable = matches!(
+            code,
+            GrpcCode::Unavailable
+                | GrpcCode::DeadlineExceeded
+                | GrpcCode::Internal
+                | GrpcCode::Unknown
+        );
+        let code = match (code, unknown) {
+            (GrpcCode::DeadlineExceeded, _) => WriterErrorCode::Timeout,
+            (GrpcCode::Unavailable | GrpcCode::Aborted | GrpcCode::ResourceExhausted, _) => {
+                WriterErrorCode::Unavailable
             }
-            _ => (WriterErrorCode::Unknown, false),
+            (GrpcCode::Unknown, UnknownStatus::Unavailable) => WriterErrorCode::Unavailable,
+            _ => WriterErrorCode::Unknown,
         };
         SessionEventWriterError { code, retryable }
     }
@@ -82,9 +94,14 @@ impl SessionEventWriterError {
         }
     }
 
-    pub fn of_runtime_failure(failure: &RuntimeFailure) -> SessionEventWriterError {
+    pub fn of_runtime_failure(
+        failure: &RuntimeFailure,
+        unknown: UnknownStatus,
+    ) -> SessionEventWriterError {
         match failure {
-            RuntimeFailure::BridgeCall(code) => SessionEventWriterError::of_transport(*code),
+            RuntimeFailure::BridgeCall(code) => {
+                SessionEventWriterError::of_transport(*code, unknown)
+            }
             RuntimeFailure::MalformedBridgeAnswer => SessionEventWriterError::of_malformed_answer(),
             RuntimeFailure::RoutingProxyNotReady(_)
             | RuntimeFailure::OutboundTokenUnreadable(_)

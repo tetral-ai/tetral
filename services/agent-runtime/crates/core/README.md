@@ -39,7 +39,11 @@ encoded request. An override of `timeoutMs` applies to a `fixed` or a
 `schema_mismatch`, `ack_mismatch`, `superseded` and `unrepairable`. It is
 retryable exactly when the outcome of its attempt is unknown: the attempt
 passed its deadline, or Bridge's transport answered `UNAVAILABLE`,
-`DEADLINE_EXCEEDED`, `INTERNAL` or `UNKNOWN`.
+`DEADLINE_EXCEEDED`, `INTERNAL` or `UNKNOWN`. Its code is `timeout` for
+`DEADLINE_EXCEEDED` and for a passed deadline, `unavailable` for `UNAVAILABLE`,
+`ABORTED` and `RESOURCE_EXHAUSTED`, and `unknown` for every other status, but
+`UNKNOWN` is `unavailable` for a tool settlement and for an
+`approval_review.failure` event.
 
 `session_event_writer_retry_policy` makes 3 attempts, 100 ms before the second
 and 300 ms before the third, of a retryable error. `input_commit_retry_policy`

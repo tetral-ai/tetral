@@ -6,7 +6,7 @@ use tetral_runtime_core::bridge_methods::{
     BridgeMethod, CommitRuntimeTermination, FinishIdle, SettleToolResult, WriteEvent,
     WriteRequestEnd,
 };
-use tetral_runtime_core::failures::SessionEventWriterError;
+use tetral_runtime_core::failures::{SessionEventWriterError, UnknownStatus};
 use tetral_runtime_core::ids::{EventId, MessageSequence};
 use tetral_runtime_core::ports::{BridgeCalls, SessionEventWriter};
 use tetral_runtime_core::retry_policies::session_event_writer_retry_policy;
@@ -17,6 +17,8 @@ use tetral_runtime_protocol::tetral::bridge::v1::{
     write_event_response, write_request_end_committed, write_request_end_duplicate,
     write_request_end_response,
 };
+
+const APPROVAL_REVIEW_FAILURE: &str = "approval_review.failure";
 
 #[derive(Clone)]
 pub struct BridgeSessionEventWriter<B: BridgeCalls> {
@@ -32,6 +34,7 @@ impl<B: BridgeCalls> BridgeSessionEventWriter<B> {
         &self,
         owner: &Spawner,
         request: M::Request,
+        unknown: UnknownStatus,
         answer: impl Fn(M::Response) -> Result<T, SessionEventWriterError>,
     ) -> Result<T, SessionEventWriterError>
     where
@@ -49,9 +52,9 @@ impl<B: BridgeCalls> BridgeSessionEventWriter<B> {
                 let attempt = owner.spawn_durable(deadline, self.calls.call::<M>(request, None));
                 match attempt.end().await {
                     AttemptEnd::Answered(Ok(response)) => answer(response),
-                    AttemptEnd::Answered(Err(failure)) => {
-                        Err(SessionEventWriterError::of_runtime_failure(&failure))
-                    }
+                    AttemptEnd::Answered(Err(failure)) => Err(
+                        SessionEventWriterError::of_runtime_failure(&failure, unknown),
+                    ),
                     AttemptEnd::DeadlinePassed => {
                         Err(SessionEventWriterError::of_attempt_past_its_deadline())
                     }
@@ -143,7 +146,11 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
         request: bridge::WriteEventRequest,
     ) -> Result<WriteAnswer<EventAck>, SessionEventWriterError> {
         let preallocated = request.preallocated_event_id.clone().map(EventId);
-        self.durable::<WriteEvent, _>(owner, request, |response| {
+        let unknown = match request.event_type.as_str() {
+            APPROVAL_REVIEW_FAILURE => UnknownStatus::Unavailable,
+            _ => UnknownStatus::Unknown,
+        };
+        self.durable::<WriteEvent, _>(owner, request, unknown, |response| {
             event_answer(preallocated.as_ref(), response)
         })
         .await
@@ -154,16 +161,21 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
         owner: &Spawner,
         request: bridge::SettleToolResultRequest,
     ) -> Result<WriteAnswer<ToolResultAck>, SessionEventWriterError> {
-        self.durable::<SettleToolResult, _>(owner, request, |response| match response.outcome {
-            Some(settle_tool_result_response::Outcome::Committed(_)) => {
-                Ok(WriteAnswer::Committed(ToolResultAck))
-            }
-            Some(settle_tool_result_response::Outcome::Duplicate(_)) => {
-                Ok(WriteAnswer::Duplicate(ToolResultAck))
-            }
-            Some(settle_tool_result_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
-            None => Err(SessionEventWriterError::of_malformed_answer()),
-        })
+        self.durable::<SettleToolResult, _>(
+            owner,
+            request,
+            UnknownStatus::Unavailable,
+            |response| match response.outcome {
+                Some(settle_tool_result_response::Outcome::Committed(_)) => {
+                    Ok(WriteAnswer::Committed(ToolResultAck))
+                }
+                Some(settle_tool_result_response::Outcome::Duplicate(_)) => {
+                    Ok(WriteAnswer::Duplicate(ToolResultAck))
+                }
+                Some(settle_tool_result_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
+                None => Err(SessionEventWriterError::of_malformed_answer()),
+            },
+        )
         .await
     }
 
@@ -172,23 +184,25 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
         owner: &Spawner,
         request: bridge::WriteRequestEndRequest,
     ) -> Result<WriteAnswer<RequestEndAck>, SessionEventWriterError> {
-        self.durable::<WriteRequestEnd, _>(owner, request, |response| match response.outcome {
-            Some(write_request_end_response::Outcome::Committed(committed)) => {
-                Ok(WriteAnswer::Committed(RequestEndAck {
-                    request_end_event_id: EventId(committed.request_end_event_id),
-                    disposition: request_end_disposition_of_committed(committed.disposition),
-                    interrupt_tool_results: committed.interrupt_tool_results,
-                }))
+        self.durable::<WriteRequestEnd, _>(owner, request, UnknownStatus::Unknown, |response| {
+            match response.outcome {
+                Some(write_request_end_response::Outcome::Committed(committed)) => {
+                    Ok(WriteAnswer::Committed(RequestEndAck {
+                        request_end_event_id: EventId(committed.request_end_event_id),
+                        disposition: request_end_disposition_of_committed(committed.disposition),
+                        interrupt_tool_results: committed.interrupt_tool_results,
+                    }))
+                }
+                Some(write_request_end_response::Outcome::Duplicate(duplicate)) => {
+                    Ok(WriteAnswer::Duplicate(RequestEndAck {
+                        request_end_event_id: EventId(duplicate.request_end_event_id),
+                        disposition: request_end_disposition_of_duplicate(duplicate.disposition),
+                        interrupt_tool_results: duplicate.interrupt_tool_results,
+                    }))
+                }
+                Some(write_request_end_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
+                None => Err(SessionEventWriterError::of_malformed_answer()),
             }
-            Some(write_request_end_response::Outcome::Duplicate(duplicate)) => {
-                Ok(WriteAnswer::Duplicate(RequestEndAck {
-                    request_end_event_id: EventId(duplicate.request_end_event_id),
-                    disposition: request_end_disposition_of_duplicate(duplicate.disposition),
-                    interrupt_tool_results: duplicate.interrupt_tool_results,
-                }))
-            }
-            Some(write_request_end_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
-            None => Err(SessionEventWriterError::of_malformed_answer()),
         })
         .await
     }
@@ -198,19 +212,21 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
         owner: &Spawner,
         request: bridge::FinishIdleRequest,
     ) -> Result<WriteAnswer<IdleAck>, SessionEventWriterError> {
-        self.durable::<FinishIdle, _>(owner, request, |response| match response.outcome {
-            Some(finish_idle_response::Outcome::Committed(committed)) => {
-                Ok(WriteAnswer::Committed(IdleAck {
-                    idle_event_id: EventId(committed.idle_event_id),
-                }))
+        self.durable::<FinishIdle, _>(owner, request, UnknownStatus::Unknown, |response| {
+            match response.outcome {
+                Some(finish_idle_response::Outcome::Committed(committed)) => {
+                    Ok(WriteAnswer::Committed(IdleAck {
+                        idle_event_id: EventId(committed.idle_event_id),
+                    }))
+                }
+                Some(finish_idle_response::Outcome::Duplicate(duplicate)) => {
+                    Ok(WriteAnswer::Duplicate(IdleAck {
+                        idle_event_id: EventId(duplicate.idle_event_id),
+                    }))
+                }
+                Some(finish_idle_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
+                None => Err(SessionEventWriterError::of_malformed_answer()),
             }
-            Some(finish_idle_response::Outcome::Duplicate(duplicate)) => {
-                Ok(WriteAnswer::Duplicate(IdleAck {
-                    idle_event_id: EventId(duplicate.idle_event_id),
-                }))
-            }
-            Some(finish_idle_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
-            None => Err(SessionEventWriterError::of_malformed_answer()),
         })
         .await
     }
@@ -220,8 +236,11 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
         owner: &Spawner,
         request: bridge::CommitRuntimeTerminationRequest,
     ) -> Result<WriteAnswer<TerminationAck>, SessionEventWriterError> {
-        self.durable::<CommitRuntimeTermination, _>(owner, request, |response| {
-            match response.outcome {
+        self.durable::<CommitRuntimeTermination, _>(
+            owner,
+            request,
+            UnknownStatus::Unknown,
+            |response| match response.outcome {
                 Some(commit_runtime_termination_response::Outcome::Committed(committed)) => {
                     Ok(WriteAnswer::Committed(TerminationAck {
                         failure_event_id: EventId(committed.failure_event_id),
@@ -238,8 +257,8 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
                     Ok(WriteAnswer::Stale)
                 }
                 None => Err(SessionEventWriterError::of_malformed_answer()),
-            }
-        })
+            },
+        )
         .await
     }
 }

@@ -435,3 +435,83 @@ fn an_accepted_input_commit_answered_barrier_stale_returns_it_and_answered_stale
         });
     }
 }
+
+#[test]
+fn a_definite_refusal_ends_the_write_after_one_attempt_with_mains_code() {
+    for (code, expected) in [
+        (
+            GrpcCode::Aborted,
+            error(WriterErrorCode::Unavailable, false),
+        ),
+        (
+            GrpcCode::ResourceExhausted,
+            error(WriterErrorCode::Unavailable, false),
+        ),
+        (
+            GrpcCode::InvalidArgument,
+            error(WriterErrorCode::Unknown, false),
+        ),
+        (
+            GrpcCode::FailedPrecondition,
+            error(WriterErrorCode::Unknown, false),
+        ),
+    ] {
+        run(TestClock::Paused, async {
+            let (writer, mut bridge) = writer();
+            let thread = Scope::root();
+            let owner = thread.spawner();
+            let asking = thread.spawn(async move { writer.append(&owner, write(None)).await });
+            bridge.next().await.fail(code);
+            assert_eq!(asking.join().await, Ok(Err(expected)));
+            sleep(Duration::from_millis(10_000)).await;
+            assert!(bridge.try_next().is_none());
+            thread.close().await;
+        });
+    }
+}
+
+#[test]
+fn an_unknown_status_is_unavailable_for_a_tool_settlement_and_an_approval_review_failure_and_unknown_otherwise()
+ {
+    let cases: [(bridge::WriteEventRequest, WriterErrorCode); 2] = [
+        (
+            bridge::WriteEventRequest {
+                event_type: "approval_review.failure".to_owned(),
+                ..write(None)
+            },
+            WriterErrorCode::Unavailable,
+        ),
+        (write(None), WriterErrorCode::Unknown),
+    ];
+    for (request, expected) in cases {
+        run(TestClock::Paused, async {
+            let (writer, mut bridge) = writer();
+            let thread = Scope::root();
+            let owner = thread.spawner();
+            let asking = thread.spawn(async move { writer.append(&owner, request).await });
+            for _ in 0..3 {
+                bridge.next().await.fail(GrpcCode::Unknown);
+            }
+            assert_eq!(asking.join().await, Ok(Err(error(expected, true))));
+            thread.close().await;
+        });
+    }
+    run(TestClock::Paused, async {
+        let (writer, mut bridge) = writer();
+        let thread = Scope::root();
+        let owner = thread.spawner();
+        let asking = thread.spawn(async move {
+            writer
+                .settle_tool_result(&owner, bridge::SettleToolResultRequest::default())
+                .await
+        });
+        for _ in 0..3 {
+            bridge.next().await.fail(GrpcCode::Unknown);
+        }
+        assert_eq!(
+            asking.join().await,
+            Ok(Err(error(WriterErrorCode::Unavailable, true)))
+        );
+        thread.close().await;
+    });
+}
