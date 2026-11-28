@@ -24,6 +24,7 @@ import (
 type loadedContents struct {
 	texts     []string
 	statuses  map[string]string
+	kinds     map[string]string
 	runs      map[string]string
 	order     []string
 	entries   []string
@@ -116,7 +117,7 @@ func (s *rowsSession) loadAllThrough(ctx context.Context, reader contextReader, 
 	if err != nil {
 		s.t.Fatalf("the cold load: %v", err)
 	}
-	out := loadedContents{statuses: map[string]string{}, runs: map[string]string{}}
+	out := loadedContents{statuses: map[string]string{}, kinds: map[string]string{}, runs: map[string]string{}}
 	out.checkAnswerSize(s.t, "LoadContext", loaded)
 	type leftOut struct {
 		entry    *bridgev1.LoadedEntry
@@ -140,6 +141,7 @@ func (s *rowsSession) loadAllThrough(ctx context.Context, reader contextReader, 
 	walk(loaded.GetEntries(), false)
 	for _, input := range loaded.GetInputs() {
 		out.statuses[input.GetRuntimeInputId()] = input.GetStatus()
+		out.kinds[input.GetRuntimeInputId()] = input.GetInputKind()
 		out.runs[input.GetRuntimeInputId()] = input.GetRunId()
 		if input.ContentJson != nil {
 			if len(pending) > 0 {
