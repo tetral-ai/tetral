@@ -5,40 +5,30 @@ use crate::clock::{Instant, now, sleep_until};
 use crate::stop::{StopSignal, race};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spacing {
+pub enum Schedule {
     BeforeEach(&'static [Duration]),
-    Every(Duration),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttemptLimit {
-    Count(u32),
-    StartingBefore(Instant),
+    Every {
+        spacing: Duration,
+        starting_before: Instant,
+    },
 }
 
 pub struct RetryPolicy<E> {
-    pub spacing: Spacing,
-    pub limit: AttemptLimit,
+    pub schedule: Schedule,
     pub retries: fn(&E) -> bool,
 }
 
-impl Spacing {
-    fn before(self, attempt: u32) -> Option<Duration> {
+impl Schedule {
+    fn start_of(self, attempt: usize) -> Option<Instant> {
         match self {
-            Spacing::BeforeEach(delays) => usize::try_from(attempt)
-                .ok()
-                .and_then(|attempt| attempt.checked_sub(1))
-                .and_then(|index| delays.get(index).copied()),
-            Spacing::Every(delay) => Some(delay),
-        }
-    }
-}
-
-impl AttemptLimit {
-    fn admits(self, attempt: u32, start: Instant) -> bool {
-        match self {
-            AttemptLimit::Count(count) => attempt < count,
-            AttemptLimit::StartingBefore(deadline) => start < deadline,
+            Schedule::BeforeEach(delays) => attempt
+                .checked_sub(1)
+                .and_then(|index| delays.get(index))
+                .map(|delay| now() + *delay),
+            Schedule::Every {
+                spacing,
+                starting_before,
+            } => Some(now() + spacing).filter(|start| *start < starting_before),
         }
     }
 }
@@ -49,7 +39,7 @@ pub async fn retry<T, E, F, Fut>(
     mut attempt: F,
 ) -> Result<T, E>
 where
-    F: FnMut(u32) -> Fut,
+    F: FnMut(usize) -> Fut,
     Fut: Future<Output = Result<T, E>>,
 {
     let mut number = 0;
@@ -59,11 +49,10 @@ where
             Err(error) => error,
         };
         let next = number + 1;
-        let Some(delay) = policy.spacing.before(next) else {
+        let Some(start) = policy.schedule.start_of(next) else {
             return Err(error);
         };
-        let start = now() + delay;
-        if !(policy.retries)(&error) || !policy.limit.admits(next, start) {
+        if !(policy.retries)(&error) {
             return Err(error);
         }
         if race(signal, sleep_until(start)).await.is_err() {

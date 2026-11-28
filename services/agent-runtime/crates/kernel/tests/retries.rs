@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
-use tetral_runtime_kernel::{AttemptLimit, Instant, RetryPolicy, Scope, Spacing, now, retry};
+use tetral_runtime_kernel::{Instant, RetryPolicy, Schedule, Scope, now, retry};
 use tetral_runtime_testkit::{TestClock, run};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,8 +25,7 @@ fn three_attempts_follow_the_spacing_before_each_and_the_last_failure_ends_the_w
     run(TestClock::Paused, async {
         let scope = Scope::root();
         let policy = RetryPolicy {
-            spacing: Spacing::BeforeEach(WRITER_SPACING),
-            limit: AttemptLimit::Count(3),
+            schedule: Schedule::BeforeEach(WRITER_SPACING),
             retries: retries_unknown,
         };
         let start = now();
@@ -46,8 +45,7 @@ fn a_failure_that_no_retry_cures_ends_the_operation_after_one_attempt() {
     run(TestClock::Paused, async {
         let scope = Scope::root();
         let policy = RetryPolicy {
-            spacing: Spacing::BeforeEach(WRITER_SPACING),
-            limit: AttemptLimit::Count(3),
+            schedule: Schedule::BeforeEach(WRITER_SPACING),
             retries: retries_unknown,
         };
         let mut attempts = 0;
@@ -67,8 +65,7 @@ fn a_stop_between_two_attempts_ends_the_operation_with_the_last_failure_and_send
         let scope = Scope::root();
         let signal = scope.signal();
         let policy = RetryPolicy {
-            spacing: Spacing::BeforeEach(WRITER_SPACING),
-            limit: AttemptLimit::Count(3),
+            schedule: Schedule::BeforeEach(WRITER_SPACING),
             retries: retries_unknown,
         };
         let attempts = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
@@ -93,8 +90,10 @@ fn attempts_every_hundred_milliseconds_start_only_before_the_operations_deadline
         let scope = Scope::root();
         let start = now();
         let policy = RetryPolicy {
-            spacing: Spacing::Every(Duration::from_millis(100)),
-            limit: AttemptLimit::StartingBefore(start + Duration::from_millis(5000)),
+            schedule: Schedule::Every {
+                spacing: Duration::from_millis(100),
+                starting_before: start + Duration::from_millis(5000),
+            },
             retries: retries_unknown,
         };
         let starts = RefCell::new(Vec::new());

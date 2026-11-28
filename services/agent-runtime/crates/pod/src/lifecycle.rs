@@ -12,8 +12,8 @@ use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::RuntimeProcessId;
 use tetral_runtime_core::ports::{BridgeCalls, RoutingProxyPort};
 use tetral_runtime_kernel::{
-    AttemptEnd, AttemptLimit, Instant, RetryPolicy, Spacing, Spawner, Stopped, now, race, retry,
-    sleep_until, within,
+    AttemptEnd, Instant, RetryPolicy, Schedule, Spawner, Stopped, now, race, retry, sleep_until,
+    within,
 };
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
@@ -153,8 +153,10 @@ impl<B: BridgeCalls> Lifecycle<B> {
         };
         let deadline = operation_deadline::<B, RegisterRuntimeProcess>(&self.calls, &request);
         let policy = RetryPolicy {
-            spacing: Spacing::Every(REGISTRATION_SPACING),
-            limit: AttemptLimit::StartingBefore(deadline),
+            schedule: Schedule::Every {
+                spacing: REGISTRATION_SPACING,
+                starting_before: deadline,
+            },
             retries: retries_registration,
         };
         let answer = retry(&self.pod.signal(), &policy, |_| {
