@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use serde_json::json;
 use tetral_runtime_core::ids::{ComputerId, ConfigGeneration, DriveId};
@@ -12,16 +11,37 @@ use tetral_runtime_core::session_config::{
     ToolsetPolicy, parse_session_config,
 };
 
-fn golden(name: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../internal/runtimeconfig/testdata")
-        .join(name);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => text.trim_end().to_owned(),
-        Err(error) => panic!(
-            "the builder's golden file {} cannot be read: {error}",
-            path.display()
-        ),
+const GOLDEN: [(&str, &str); 6] = [
+    (
+        "empty.json",
+        include_str!("../../../../../internal/runtimeconfig/testdata/empty.json"),
+    ),
+    (
+        "two_drives.json",
+        include_str!("../../../../../internal/runtimeconfig/testdata/two_drives.json"),
+    ),
+    (
+        "toolsets.json",
+        include_str!("../../../../../internal/runtimeconfig/testdata/toolsets.json"),
+    ),
+    (
+        "stored_escapes.json",
+        include_str!("../../../../../internal/runtimeconfig/testdata/stored_escapes.json"),
+    ),
+    (
+        "system_null.json",
+        include_str!("../../../../../internal/runtimeconfig/testdata/system_null.json"),
+    ),
+    (
+        "listed_agents.json",
+        include_str!("../../../../../internal/runtimeconfig/testdata/listed_agents.json"),
+    ),
+];
+
+fn golden(name: &str) -> &'static str {
+    match GOLDEN.iter().find(|(file, _)| *file == name) {
+        Some((_, text)) => text.trim_end(),
+        None => panic!("the builder has no golden file {name}"),
     }
 }
 
@@ -100,9 +120,9 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
     ];
     assert_eq!(
         [
-            parse_session_config(&golden("toolsets.json")),
-            parse_session_config(&golden("listed_agents.json")),
-            parse_session_config(&golden("two_drives.json")).map(|config| SessionConfig {
+            parse_session_config(golden("toolsets.json")),
+            parse_session_config(golden("listed_agents.json")),
+            parse_session_config(golden("two_drives.json")).map(|config| SessionConfig {
                 drives: config.drives,
                 ..listed.clone()
             }),
@@ -115,7 +135,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
     );
     for name in ["empty.json", "system_null.json", "stored_escapes.json"] {
         assert!(
-            parse_session_config(&golden(name)).is_ok(),
+            parse_session_config(golden(name)).is_ok(),
             "the builder's golden object {name} must parse"
         );
     }
