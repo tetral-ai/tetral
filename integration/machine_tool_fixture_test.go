@@ -56,6 +56,7 @@ import (
 
 type machineTools struct {
 	sessionIdle   time.Duration
+	budgets       [2]int64
 	t             testing.TB
 	ctx           context.Context
 	admin         *sql.DB
@@ -139,6 +140,10 @@ func withWorkspace(ws workspace.ID) machineToolsOption {
 	return func(f *machineTools) { f.ws = ws }
 }
 
+func withRescheduleBudgets(provider, compaction int64) machineToolsOption {
+	return func(f *machineTools) { f.budgets = [2]int64{provider, compaction} }
+}
+
 func withSessionIdle(idle time.Duration) machineToolsOption {
 	return func(f *machineTools) { f.sessionIdle = idle }
 }
@@ -212,6 +217,9 @@ func (f *machineTools) bridgePod(podUID string) bridgev1.AgentRuntimeBridgeServi
 	store.RuntimeBindingTokenHMACKey = []byte("test-only-machine-tool-token-key")
 	if f.sessionIdle > 0 {
 		store.SessionIdleCleanup = f.sessionIdle
+	}
+	if f.budgets != [2]int64{} {
+		store.ProviderRescheduleBudget, store.CompactionRescheduleBudget = f.budgets[0], f.budgets[1]
 	}
 	go func() { _ = store.RunExecutionResultListener(f.ctx) }()
 	return startMachineToolBridge(f.t, store, podUID)

@@ -2,9 +2,11 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,9 +15,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
+	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
+	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
@@ -615,5 +620,109 @@ func TestTheConfigJobOfAnUnboundSessionCompletesWithNoRequestAndNoBinding(t *tes
 	}
 	if got, answer := f.developer(http.MethodPost, "/v1/sessions/"+sessionID+"/drives/"+team, `{"access":"read_write"}`); got != http.StatusOK {
 		t.Fatalf("a drive change after the completed config job = %d %s; want 200", got, answer)
+	}
+}
+
+func TestEachChangeReachesTheColdLoadAndTheHotUpdateAsOneText(t *testing.T) {
+	f := newMachineTools(t, withRescheduleBudgets(5, 4))
+	s := f.session()
+	computerID, _ := s.preparedUserComputer("laptop")
+	s.idle()
+	keys := []string{"generation", "model", "system", "drives", "tools", "mcpServers", "agents", "inlineAgents"}
+	reached := func(change string, holds func(config map[string]any) bool) {
+		t.Helper()
+		generation := s.configGeneration()
+		runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+		f.deliverThrough(s.id, queue.FormatRuntimeConfigUpdateDedupeKey(f.ws, s.id, strconv.FormatInt(generation, 10)), runtimePod)
+		var applied []*agentruntimev1.ApplyRuntimeConfigRequest
+		for _, request := range runtimePod.requests {
+			if config, ok := request.(*agentruntimev1.ApplyRuntimeConfigRequest); ok {
+				applied = append(applied, config)
+			}
+		}
+		cold, err := f.runtime.Bridge.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: s.scope})
+		if err != nil || len(applied) != 1 {
+			t.Fatalf("after %s: %d ApplyRuntimeConfig, cold load %v", change, len(applied), err)
+		}
+		hot := applied[0].GetSessionConfig()
+		if hot.GetContentJson() != cold.GetRuntimeConfigJson() || hot.GetGeneration() != generation {
+			t.Fatalf("after %s the hot text of generation %d is\n%s\nand the cold one\n%s\nwant one text of generation %d", change, hot.GetGeneration(), hot.GetContentJson(), cold.GetRuntimeConfigJson(), generation)
+		}
+		var config map[string]any
+		decoder := json.NewDecoder(strings.NewReader(hot.GetContentJson()))
+		if err := decoder.Decode(&config); err != nil || len(config) != len(keys) || int64(config["generation"].(float64)) != generation || !holds(config) {
+			t.Fatalf("after %s the config is %s; want the eight keys, generation %d and the change", change, hot.GetContentJson(), generation)
+		}
+		for _, key := range keys {
+			if _, ok := config[key]; !ok {
+				t.Fatalf("after %s the config lacks %s", change, key)
+			}
+		}
+		if !strings.Contains(cold.GetMachineTableJson(), `"computerId":"`+computerID+`"`) || cold.GetRetryBudgets().GetProviderReschedule() != 5 || cold.GetRetryBudgets().GetCompactionReschedule() != 4 {
+			t.Fatalf("after %s the cold load holds the machine table %s and the budgets %v; want the computer's row and 5 and 4", change, cold.GetMachineTableJson(), cold.GetRetryBudgets())
+		}
+	}
+	update := func(body string) {
+		t.Helper()
+		if got, answer := f.developer(http.MethodPost, "/v1/sessions/"+s.id, body); got != http.StatusOK {
+			t.Fatalf("the Session update %s = %d %s", body, got, answer)
+		}
+	}
+	tools := `{"agent":{"tools":[{"type":"tetral_agent_toolset","default_config":{"enabled":false}}]}}`
+	before := s.configGeneration()
+	update(tools)
+	if s.configGeneration() != before+1 {
+		t.Fatalf("the tools update moved the generation from %d to %d; want one more", before, s.configGeneration())
+	}
+	reached("the tools update", func(config map[string]any) bool {
+		return strings.Contains(fmt.Sprint(config["tools"]), "enabled:false")
+	})
+	team := f.createDrive()
+	status, body := f.developer(http.MethodPost, "/v1/sessions/"+s.id+"/drives", driveBody(team, "read_only"))
+	requireBindingBody(t, status, body, http.StatusCreated, team, "read_only")
+	if s.configGeneration() != before+2 {
+		t.Fatalf("the drive binding moved the generation to %d; want %d", s.configGeneration(), before+2)
+	}
+	reached("the drive binding", func(config map[string]any) bool {
+		return fmt.Sprint(config["drives"]) == fmt.Sprintf("[map[access:read_only drive_id:%s]]", team)
+	})
+	if got, answer := f.developer(http.MethodDelete, "/v1/sessions/"+s.id+"/drives/"+team, ""); got != http.StatusOK && got != http.StatusNoContent {
+		t.Fatalf("the removal of the drive binding = %d %s", got, answer)
+	}
+	if s.configGeneration() != before+3 {
+		t.Fatalf("the removal moved the generation to %d; want %d", s.configGeneration(), before+3)
+	}
+	reached("the removal of the drive binding", func(config map[string]any) bool { return fmt.Sprint(config["drives"]) == "[]" })
+	jobs := f.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_config_update' AND payload_json::jsonb->>'session_id'=$1`, s.id)
+	update(tools)
+	if s.configGeneration() != before+3 || f.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_config_update' AND payload_json::jsonb->>'session_id'=$1`, s.id) != jobs {
+		t.Fatalf("the update that changes nothing moved the generation to %d or queued a job", s.configGeneration())
+	}
+}
+
+func TestTheConfigJobOfASessionArchivedAndReleasedAfterItsChangeCompletesWithNoRequest(t *testing.T) {
+	f := newMachineTools(t)
+	s := f.session()
+	s.idle()
+	team := f.createDrive()
+	status, body := f.developer(http.MethodPost, "/v1/sessions/"+s.id+"/drives", driveBody(team, "read_only"))
+	requireBindingBody(t, status, body, http.StatusCreated, team, "read_only")
+	if got, answer := f.developer(http.MethodPost, "/v1/sessions/"+s.id+"/archive", ""); got != http.StatusOK {
+		t.Fatalf("the archive = %d %s", got, answer)
+	}
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "job_runner", nil)), f.admin, 9090)
+	store.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod, Snapshot: func() kubernetes.BindingVisibilitySnapshot {
+		return kubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
+	}}
+	if run := jobrunner.NewRuntimePodLossRepair(store, nil, nil).RepairRun(f.ctx); run.Err() != nil || run.Repaired != 1 {
+		t.Fatalf("the repair that releases the archived Session = %+v, %v", run, run.Err())
+	}
+	if bindings := f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, s.id); bindings != 0 {
+		t.Fatalf("the archived Session keeps %d bindings; want it released", bindings)
+	}
+	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	f.deliverThrough(s.id, queue.FormatRuntimeConfigUpdateDedupeKey(f.ws, s.id, strconv.FormatInt(s.configGeneration(), 10)), runtimePod)
+	if len(runtimePod.requests) != 0 || f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, s.id) != 0 {
+		t.Fatalf("the config job of the released Session sent %#v; want no request and no binding", runtimePod.requests)
 	}
 }
