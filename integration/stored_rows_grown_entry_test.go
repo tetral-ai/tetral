@@ -237,39 +237,44 @@ func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAn
 
 func TestAContentAnswerIsBoundAsTheMessageTheClientReceives(t *testing.T) {
 	limit := sessionrpc.MaxBridgeAPIGRPCMessageBytes
-	answerSize := func(sequence int64, part string) int {
+	answerSize := func(sequence int64, parts []string) int {
 		return proto.Size(&bridgev1.ReadInputContentResponse{Outcome: &bridgev1.ReadInputContentResponse_Page{Page: &bridgev1.InputContentPage{
-			Entries: []*bridgev1.EntryContent{{Sequence: sequence, PartsJson: []string{part}}},
+			Entries: []*bridgev1.EntryContent{{Sequence: sequence, PartsJson: parts}},
 		}}})
 	}
-	partOf := func(text string) string {
-		encoded, err := json.Marshal(map[string]any{"type": "text", "text": text})
-		if err != nil {
-			t.Fatal(err)
+	partsOf := func(texts []string) []string {
+		parts := make([]string, 0, len(texts))
+		for _, text := range texts {
+			encoded, err := json.Marshal(map[string]any{"type": "text", "text": text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts = append(parts, string(encoded))
 		}
-		return string(encoded)
+		return parts
 	}
-	textFor := func(size int) string {
-		length := size - 32
+	textsFor := func(size int) []string {
+		texts := []string{strings.Repeat("a", 15_000_000), strings.Repeat("b", 15_000_000), strings.Repeat("c", 15_000_000), strings.Repeat("d", 15_000_000), ""}
+		length := size - answerSize(1, partsOf(texts))
 		for range 8 {
-			escaped, plain := (length-25)/6, (length-25)%6
-			got := answerSize(1, partOf(strings.Repeat("<", escaped)+strings.Repeat("a", plain)))
+			texts[4] = strings.Repeat("e", length)
+			got := answerSize(1, partsOf(texts))
 			if got == size {
-				return strings.Repeat("<", escaped) + strings.Repeat("a", plain)
+				return texts
 			}
 			length += size - got
 		}
-		t.Fatalf("no text makes an answer of %d bytes", size)
-		return ""
+		t.Fatalf("no texts make an answer of %d bytes", size)
+		return nil
 	}
 	for _, c := range []struct {
 		name      string
 		answer    int
 		delivered bool
 	}{
-		{"an answer of exactly the method's largest message", limit, true},
-		{"an answer one byte larger", limit + 1, false},
-		{"a page of exactly the method's largest message", limit + 5, false},
+		{"five parts whose answer is exactly the method's largest message", limit, true},
+		{"five parts whose answer is one byte larger", limit + 1, false},
+		{"five parts whose page is exactly the method's largest message", limit + 5, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newRowsSession(t)
@@ -283,8 +288,10 @@ func TestAContentAnswerIsBoundAsTheMessageTheClientReceives(t *testing.T) {
 			s.compactSaying(id.New("mreq_"), "a summary")
 			requestID := id.New("mreq_")
 			s.start(s.mainID, requestID, s.through(s.mainID))
-			text := textFor(c.answer)
-			s.answer(s.mainID, requestID, text)
+			texts := textsFor(c.answer)
+			for _, text := range texts {
+				s.answer(s.mainID, requestID, text)
+			}
 
 			var sequence int64
 			if err := s.admin.QueryRowContext(s.ctx, `SELECT sequence FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$2`,
@@ -292,8 +299,8 @@ func TestAContentAnswerIsBoundAsTheMessageTheClientReceives(t *testing.T) {
 				t.Fatal(err)
 			}
 			stored := s.storedParts(sequence)
-			if len(stored) != 1 || stored[0] != partOf(text) || answerSize(sequence, stored[0]) != c.answer {
-				t.Fatalf("the stored entry %d = %d parts; want the one part whose answer is %d bytes", sequence, len(stored), c.answer)
+			if !reflect.DeepEqual(stored, partsOf(texts)) || answerSize(sequence, stored) != c.answer {
+				t.Fatalf("the stored entry %d = %d parts; want the five parts whose answer is %d bytes", sequence, len(stored), c.answer)
 			}
 
 			reader, ctx := s.overGRPC()
@@ -301,22 +308,33 @@ func TestAContentAnswerIsBoundAsTheMessageTheClientReceives(t *testing.T) {
 			if err != nil || loaded.GetContinuation() == "" {
 				t.Fatalf("the cold load = continuation %q, %v; want the entry's content left out", loaded.GetContinuation(), err)
 			}
-			read, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: s.scope(s.mainID), Continuation: loaded.GetContinuation()})
-			if !c.delivered {
-				if status.Code(err) != codes.ResourceExhausted || status.Convert(err).Message() != "input content does not fit its transport" {
-					t.Fatalf("the read = %v; want Bridge's ResourceExhausted refusal that the content does not fit its transport", err)
+			continuation := loaded.GetContinuation()
+			var received []string
+			var answers []int
+			for continuation != "" {
+				read, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: s.scope(s.mainID), Continuation: continuation})
+				if err != nil {
+					t.Fatalf("read %d of the entry: %v", len(answers)+1, err)
+				}
+				entries := read.GetPage().GetEntries()
+				if len(entries) != 1 || entries[0].GetSequence() != sequence || entries[0].GetFirstPartIndex() != int64(len(received)) {
+					t.Fatalf("read %d = %d entries; want the entry %d from part %d", len(answers)+1, len(entries), sequence, len(received))
+				}
+				received = append(received, entries[0].GetPartsJson()...)
+				answers = append(answers, proto.Size(read))
+				continuation = read.GetPage().GetContinuation()
+			}
+			if !reflect.DeepEqual(received, stored) {
+				t.Fatalf("the reads hold %d parts; want the five stored parts in order", len(received))
+			}
+			if c.delivered {
+				if len(answers) != 1 || answers[0] != c.answer {
+					t.Fatalf("the answers = %v; want one of %d bytes", answers, c.answer)
 				}
 				return
 			}
-			if err != nil {
-				t.Fatalf("the read of an answer of %d bytes: %v", c.answer, err)
-			}
-			if size := proto.Size(read); size != c.answer {
-				t.Fatalf("the read's answer holds %d bytes; want %d", size, c.answer)
-			}
-			entries := read.GetPage().GetEntries()
-			if len(entries) != 1 || entries[0].GetSequence() != sequence || !reflect.DeepEqual(entries[0].GetPartsJson(), stored) || read.GetPage().GetContinuation() != "" {
-				t.Fatalf("the read = %d entries, continuation %q; want the entry %d whole and no continuation", len(entries), read.GetPage().GetContinuation(), sequence)
+			if len(answers) != 2 || answers[0] > limit || answers[1] > limit {
+				t.Fatalf("the answers = %v; want two, each at most %d bytes, the last part carried to the second", answers, limit)
 			}
 		})
 	}

@@ -20,6 +20,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
@@ -573,7 +574,7 @@ func (s *PostgreSQLBridgeAPIStore) ReadInputContent(ctx context.Context, request
 			return err
 		}
 		var err error
-		page, err = s.readContentPageTx(ctx, tx, request.GetScope(), listed, len(request.GetContinuation()))
+		page, err = s.readContentPageTx(ctx, tx, request.GetScope(), listed)
 		return err
 	}); err != nil {
 		return nil, err
@@ -591,7 +592,7 @@ type contentUnit struct {
 	cost  int
 }
 
-func (s *PostgreSQLBridgeAPIStore) readContentPageTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, listed inputContentContinuationPayload, continuationBytes int) (*bridgev1.InputContentPage, error) {
+func (s *PostgreSQLBridgeAPIStore) readContentPageTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, listed inputContentContinuationPayload) (*bridgev1.InputContentPage, error) {
 	partBytes, forkParts, err := listedEntryPartBytesTx(ctx, tx, scope, listed.Entries)
 	if err != nil {
 		return nil, err
@@ -607,9 +608,9 @@ func (s *PostgreSQLBridgeAPIStore) readContentPageTx(ctx context.Context, tx *db
 			return nil, status.Error(codes.FailedPrecondition, "input content continuation names entries that changed")
 		}
 		for part := int(entry.FromPart); part < len(sizes); part++ {
-			cost := sizes[part] + 8
+			cost := 1 + protowire.SizeBytes(sizes[part])
 			if part == int(entry.FromPart) {
-				cost += 16
+				cost += 2
 			}
 			units = append(units, contentUnit{entry: index, part: part, input: -1, cost: cost})
 		}
@@ -617,7 +618,7 @@ func (s *PostgreSQLBridgeAPIStore) readContentPageTx(ctx context.Context, tx *db
 	for index, cost := range inputBytes {
 		units = append(units, contentUnit{entry: -1, input: index, cost: cost})
 	}
-	size := continuationBytes + 64
+	size := 0
 	taken := 0
 	for _, unit := range units {
 		if taken > 0 && size+unit.cost > loadAnswerLimitBytes {
