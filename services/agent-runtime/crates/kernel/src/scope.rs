@@ -48,6 +48,10 @@ pub struct DurableAttempt<T> {
 }
 
 impl Level {
+    fn running_tasks(&self) -> usize {
+        self.trackers[0].len()
+    }
+
     fn tokens(&self) -> Vec<TaskTrackerToken> {
         self.trackers.iter().map(TaskTracker::token).collect()
     }
@@ -131,6 +135,10 @@ impl Scope {
         self.level.signal.clone()
     }
 
+    pub fn running_tasks(&self) -> usize {
+        self.level.running_tasks()
+    }
+
     pub fn spawner(&self) -> Spawner {
         Spawner {
             level: Arc::clone(&self.level),
@@ -175,6 +183,10 @@ impl Drop for Scope {
 impl Spawner {
     pub fn signal(&self) -> StopSignal {
         self.level.signal.clone()
+    }
+
+    pub fn running_tasks(&self) -> usize {
+        self.level.running_tasks()
     }
 
     pub fn child(&self) -> Scope {

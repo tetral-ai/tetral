@@ -12,6 +12,7 @@ reach them only through this crate.
 | --- | --- |
 | A task is started only by `spawn` on a `Scope` or on its `Spawner`, and belongs to that Scope. A child Scope's stop signal is a child of its parent's. | `scope.rs` |
 | The close of a Scope gives its stop signal and returns when every task of the Scope and of its child Scopes has ended. | `Scope::close` |
+| `running_tasks` counts the tasks of a Scope and of its child Scopes that have not ended. | `Scope::running_tasks`, `Spawner::running_tasks` |
 | A Scope dropped without a close aborts its tasks at their next wait, but not an attempt of a durable write. | `Drop for Scope` |
 | An attempt of a durable write is a task that no stop signal reaches and that dropping its handle does not end; its deadline is its only bound, and it ends `Answered`, `DeadlinePassed`, `Panicked`, or `Cancelled` when the runtime cancelled its task. An answer first seen at or after the deadline ends it `DeadlinePassed`; a panic ends it `Panicked` whenever it is seen, in its future or when the future is dropped at the deadline. The attempt's own task writes that panic's one `task.defect`, with the `component` that `spawn_durable` was given by the task that asked, so the record is written when that task was dropped; a cancelled attempt writes none. | `DurableAttempt`, `Scope::spawn_durable` |
 | A task learns that it must stop only through `race`, which answers `Stopped` once the signal is given, before it looks at the wait. | `stop.rs` |
