@@ -55,9 +55,15 @@ pub enum AcceptedInputAnswer {
         assigned_context_sequences: Vec<ContextSequence>,
     },
     TaskNotificationParked,
-    TaskNotificationRejected(bridge::TaskNotificationRejectionReason),
+    TaskNotificationRejected(TaskNotificationRejection),
     BarrierStale,
     Stale,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskNotificationRejection {
+    Reason(bridge::TaskNotificationRejectionReason),
+    PayloadMismatch,
 }
 
 #[derive(Clone, Debug, PartialEq)]

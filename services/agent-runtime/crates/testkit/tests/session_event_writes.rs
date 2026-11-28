@@ -3,7 +3,7 @@ use std::time::Duration;
 use prost::Message;
 
 use tetral_runtime_core::answers::{
-    AcceptedInputAnswer, AcceptedInputCommit, EventAck, WriteAnswer,
+    AcceptedInputAnswer, AcceptedInputCommit, EventAck, TaskNotificationRejection, WriteAnswer,
 };
 use tetral_runtime_core::failures::{RuntimeFailure, SessionEventWriterError, WriterErrorCode};
 use tetral_runtime_core::grpc_code::GrpcCode;
@@ -438,6 +438,110 @@ fn an_accepted_input_commit_answered_barrier_stale_returns_it_and_answered_stale
             thread.close().await;
         });
     }
+}
+
+async fn commit_answered(
+    commit: AcceptedInputCommit,
+    replies: Vec<Result<Answer, GrpcCode>>,
+) -> (
+    Result<AcceptedInputAnswer, RuntimeFailure>,
+    Vec<&'static str>,
+) {
+    let (loader, mut bridge) = loader();
+    let thread = Scope::root();
+    let signal = thread.signal();
+    let asking = thread.spawn(async move { loader.commit_accepted_input(&signal, commit).await });
+    let mut methods = Vec::new();
+    for reply in replies {
+        let held = bridge.next().await;
+        methods.push(held.method);
+        let _ = match reply {
+            Ok(Answer::Message(response)) => held.answer(&response),
+            Ok(Answer::Notification(response)) => held.answer(&response),
+            Err(code) => held.fail(code),
+        };
+    }
+    let end = asking.join().await.expect("the asking task ends");
+    sleep(Duration::from_millis(10_000)).await;
+    if let Some(again) = bridge.try_next() {
+        methods.push(again.method);
+    }
+    thread.close().await;
+    (end, methods)
+}
+
+fn rejected_notification(
+    reason: bridge::TaskNotificationRejectionReason,
+) -> bridge::CommitTaskNotificationResultResponse {
+    bridge::CommitTaskNotificationResultResponse {
+        outcome: Some(commit_task_notification_result_response::Outcome::Rejected(
+            bridge::CommitTaskNotificationResultRejected {
+                reason: reason as i32,
+            },
+        )),
+    }
+}
+
+#[test]
+fn a_task_notification_answered_already_exists_is_rejected_for_a_payload_mismatch_and_every_other_status_and_message_keep_their_mapping()
+ {
+    run(TestClock::Paused, async {
+        let notification = || {
+            AcceptedInputCommit::TaskNotification(
+                bridge::CommitTaskNotificationResultRequest::default(),
+            )
+        };
+        let message = || AcceptedInputCommit::Message(bridge::CommitInputsRequest::default());
+        const NOTIFY: &str = "CommitTaskNotificationResult";
+        let seen = vec![
+            commit_answered(notification(), vec![Err(GrpcCode::AlreadyExists)]).await,
+            commit_answered(
+                notification(),
+                vec![Ok(Answer::Notification(rejected_notification(
+                    bridge::TaskNotificationRejectionReason::TargetInvalid,
+                )))],
+            )
+            .await,
+            commit_answered(notification(), vec![Err(GrpcCode::InvalidArgument)]).await,
+            commit_answered(
+                notification(),
+                vec![
+                    Err(GrpcCode::Unavailable),
+                    Ok(Answer::Notification(stale_notification())),
+                ],
+            )
+            .await,
+            commit_answered(message(), vec![Err(GrpcCode::AlreadyExists)]).await,
+        ];
+        assert_eq!(
+            seen,
+            vec![
+                (
+                    Ok(AcceptedInputAnswer::TaskNotificationRejected(
+                        TaskNotificationRejection::PayloadMismatch
+                    )),
+                    vec![NOTIFY],
+                ),
+                (
+                    Ok(AcceptedInputAnswer::TaskNotificationRejected(
+                        TaskNotificationRejection::Reason(
+                            bridge::TaskNotificationRejectionReason::TargetInvalid
+                        )
+                    )),
+                    vec![NOTIFY],
+                ),
+                (
+                    Err(RuntimeFailure::BridgeCall(GrpcCode::InvalidArgument)),
+                    vec![NOTIFY],
+                ),
+                (Ok(AcceptedInputAnswer::Stale), vec![NOTIFY, NOTIFY]),
+                (
+                    Err(RuntimeFailure::BridgeCall(GrpcCode::AlreadyExists)),
+                    vec!["CommitInputs"],
+                ),
+            ]
+        );
+    });
 }
 
 #[test]

@@ -2,6 +2,7 @@ use std::future::Future;
 
 use tetral_runtime_core::answers::{
     AcceptedInputAnswer, AcceptedInputCommit, AgentMail, ControlInputAnswer,
+    TaskNotificationRejection,
 };
 use tetral_runtime_core::bridge_methods::{
     BridgeMethod, CommitInputs, CommitTaskNotificationResult, ReadAgentMail,
@@ -86,9 +87,11 @@ fn task_notification_answer(
         Some(commit_task_notification_result_response::Outcome::Parked(_)) => {
             Ok(AcceptedInputAnswer::TaskNotificationParked)
         }
-        Some(commit_task_notification_result_response::Outcome::Rejected(rejected)) => Ok(
-            AcceptedInputAnswer::TaskNotificationRejected(rejected.reason()),
-        ),
+        Some(commit_task_notification_result_response::Outcome::Rejected(rejected)) => {
+            Ok(AcceptedInputAnswer::TaskNotificationRejected(
+                TaskNotificationRejection::Reason(rejected.reason()),
+            ))
+        }
         Some(commit_task_notification_result_response::Outcome::BarrierStale(_)) => {
             Ok(AcceptedInputAnswer::BarrierStale)
         }
@@ -126,10 +129,19 @@ impl<B: BridgeCalls> ContextLoader for BridgeContextLoader<B> {
             AcceptedInputCommit::Message(request) => {
                 message_answer(self.commit::<CommitInputs>(signal, request).await?)
             }
-            AcceptedInputCommit::TaskNotification(request) => task_notification_answer(
-                self.commit::<CommitTaskNotificationResult>(signal, request)
-                    .await?,
-            ),
+            AcceptedInputCommit::TaskNotification(request) => {
+                match self
+                    .commit::<CommitTaskNotificationResult>(signal, request)
+                    .await
+                {
+                    Err(RuntimeFailure::BridgeCall(GrpcCode::AlreadyExists)) => {
+                        Ok(AcceptedInputAnswer::TaskNotificationRejected(
+                            TaskNotificationRejection::PayloadMismatch,
+                        ))
+                    }
+                    response => task_notification_answer(response?),
+                }
+            }
         }
     }
 
