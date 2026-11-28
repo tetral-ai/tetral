@@ -83,6 +83,7 @@ pub enum NoCauseSource {
     WebBackendResponse,
     RemoteGitOutput,
     CliReport,
+    PanicMessage,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
