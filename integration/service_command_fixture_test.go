@@ -19,11 +19,6 @@ import (
 	"github.com/tetral-ai/tetral/services/job-runner/jobrunnertest"
 )
 
-// fixtureRuntimeTargetResolver is the production process-aware resolver over
-// Kubernetes observations derived from the test's committed bindings. Bound
-// Pods are visible, so delivery still requires the bound process to be current
-// and accepting; placement probes fail, so an unbound Session stays unplaced.
-// observer must be a pool other than the store's own, normally the admin pool.
 func fixtureRuntimeTargetResolver(observer *sql.DB) jobrunner.KubernetesRuntimeTargetResolver {
 	visibility := jobrunnertest.NewBindingVisibility(observer)
 	return jobrunner.KubernetesRuntimeTargetResolver{Snapshot: visibility.Snapshot, GetPod: visibility.GetPod, LoadClient: jobrunnertest.UnavailableLoadClient()}
@@ -33,16 +28,10 @@ func fixtureRuntimeDeliveryStore(client *dbconnect.Client, observer *sql.DB, por
 	return jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, port, fixtureRuntimeTargetResolver(observer))
 }
 
-// RuntimeScope here is fixture input assembled from the attempt returned by the
-// production Runner. It performs no authority validation or payload derivation.
 func observedAttemptScope(job jobrunner.RuntimeJob, attempt jobrunner.RuntimeAttemptedBinding) *bridgev1.RuntimeScope {
 	return &bridgev1.RuntimeScope{WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID, Binding: &bridgev1.RuntimeBindingRef{BindingId: attempt.BindingID, BindingGeneration: attempt.Generation, TargetPodUid: attempt.TargetPodUID, RuntimeProcessId: attempt.RuntimeProcessID}}
 }
 
-// A replacement cold scope comes from a real Runner-created binding. The
-// eligibility snapshot supplies the replacement Pod, never a binding row. The
-// registrar registers the replacement process as Bridge does; the runner client
-// places the binding.
 func declareReplacementScope(t *testing.T, registrar, client *dbconnect.Client, previous *bridgev1.RuntimeScope) *bridgev1.RuntimeScope {
 	seedFixtureRuntimeProcess(t, registrar, "tetral-agent-runtime", "pod_replacement")
 	store := jobrunner.NewJobRunnerRuntimeDeliveryStore(client, nil, jobrunner.JobRunnerConfig{AgentRuntimeGRPCPort: 9090}, func() kubernetes.BindingVisibilitySnapshot {
@@ -56,9 +45,6 @@ func declareReplacementScope(t *testing.T, registrar, client *dbconnect.Client, 
 	return &bridgev1.RuntimeScope{WorkspaceId: previous.GetWorkspaceId(), SessionId: previous.GetSessionId(), SessionThreadId: previous.GetSessionThreadId(), Binding: &bridgev1.RuntimeBindingRef{BindingId: plan.AttemptedBinding.BindingID, BindingGeneration: plan.AttemptedBinding.Generation, TargetPodUid: plan.AttemptedBinding.TargetPodUID, RuntimeProcessId: plan.AttemptedBinding.RuntimeProcessID}}
 }
 
-// Legacy business compositions supply a ready, under-capacity HTTP endpoint.
-// Production performs its real bounded metrics request outside the Session
-// transaction; only the local dial destination is mapped to this fixture.
 func fixtureRuntimeLoadClient(t *testing.T) *http.Client {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
