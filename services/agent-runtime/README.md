@@ -483,10 +483,11 @@ startup. The default level is Info. The Runtime pod declares the events,
 operations and metric families it records in `observability.json`; its logger
 refuses any other event.
 
-The process records one `service_pod` cold start: `dependencies` ends once the
-Runtime, Runtime Core, gRPC listener and TokenReview client are ready, and
-`ready` at the first accepting registration with Bridge; a failed bootstrap
-ends it as `startup_error`. The command server continues the caller's trace
+The process records one `service_pod` cold start: `config` ends once the
+settings parse, `dependencies` once the gRPC and HTTP listeners are bound and
+the routing proxy reports ready, and `ready` at the first committed
+`ACCEPTING` report to Bridge; a config error ends it as `config_error` and any
+other failed start as `startup_error`. The command server continues the caller's trace
 from `traceparent` metadata, and every client to Bridge, Provider Gateway,
 MCP Connector and the Web service writes it; calls to model providers carry no
 trace context. Existing safe admission,

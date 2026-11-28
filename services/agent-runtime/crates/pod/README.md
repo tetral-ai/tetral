@@ -53,7 +53,7 @@ message size, 4 MiB each way, and keepalive pings every 30 seconds with a
 | Handler | The handler runs as one task of a Scope of its own, a child of the pod Scope, which the request carries as a `RequestScope`. A client that cancels gives that Scope's stop signal. A panic answers `INTERNAL` with `runtime pod command failed` and ends no other call of the connection. |
 | Record | The end of the call writes `internal.grpc.request` at `DEBUG` with the method, the status's name, the caller's service account (empty before authentication) and the duration; a failure adds its error fields with `retryable` for `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED` and `UNAVAILABLE`. It observes `grpc_server_request_duration_seconds` and sets the span's `rpc.grpc.status_name`. The status is read from the response's headers or its trailers, and a number that gRPC does not define is `Unknown`. |
 
-`UnservedCommands` answers every method with `UNIMPLEMENTED`.
+`UnservedCommands` answers every method with `UNIMPLEMENTED`; the entry serves it.
 
 The HTTP server answers `GET /health` with 200 and `{"ok":true}`, `/ready`
 with `{"ready":true}` and 200 while the pod is ready and `{"ready":false}` and
@@ -65,3 +65,29 @@ the placement page, `/sys/fs/cgroup` in production: `memory.current` and
 `memory/memory.limit_in_bytes` when a file of the first pair cannot be read.
 A usage or a limit that is not a decimal integer, a limit of zero or `max`,
 and a value above 2^53 − 1 give neither series.
+
+## Start
+
+`start_pod` is the main task of the process.
+
+| Step | Rule |
+| --- | --- |
+| Configuration | A config error writes `startup_failed` with `config_error`, fails the cold start and ends the task in the `configuration` phase. |
+| Level | The entry's constructor builds the ports and the pod state. |
+| Listeners | The gRPC and the HTTP listener are bound and served as tasks of the pod Scope; `workload.started` follows. |
+| Routing proxy | The routing proxy's readiness is read every 100 ms, each read bounded to one second, for at most 30 seconds; under `hardened` both SDS resources must also report an update. |
+| Registration | `RegisterRuntimeProcess` runs as durable attempts under the one deadline of its row, computed once; an attempt that fails with `UNAVAILABLE` or `DEADLINE_EXCEEDED` is followed by the next 100 ms later while that next one starts before the deadline. The answer must name the process, carry an order of at least 1 and a receipt. |
+| Accepting | One `ReportRuntimeProcess` with the phase `ACCEPTING`; once it commits, `runtime_process_accepting` is written, the pod is ready and the cold start completes. |
+| Reports | A report starts every report interval, each bounded by its row's deadline. When no report has committed for the freshness time, the pod is not ready and `runtime_process_freshness_expired` is written; the next committed report makes it ready again and writes `runtime_process_report_recovered` with the count of failed reports. The first failed report and then one each 30 seconds write `runtime_process_report_failed`. |
+| Stale | A report that Bridge answers `FAILED_PRECONDITION`, or with another process, another phase or `current: false`, makes the pod not ready and ends the task in the `wait` phase, so the process exits with the status 1 and registers no more. |
+
+A failure of a step before the pod is ready fails the cold start and writes
+`startup_failed` with `startup_error` and the cause's category,
+`listener` for the listeners and `dependency_readiness` for the others; the
+task then ends in the phase of that category.
+
+## State owned
+
+The start task owns the pod's readiness and publishes it through a `watch`
+value; the HTTP server reads it. The gauges `runtimepod_ready` and
+`runtimepod_accepting_commands` follow it.

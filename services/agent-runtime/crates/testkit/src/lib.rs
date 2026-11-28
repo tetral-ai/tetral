@@ -1,4 +1,5 @@
 pub mod fake_bridge;
+pub mod fake_proxy;
 pub mod fake_tokens;
 pub mod held_server;
 pub mod pod_harness;

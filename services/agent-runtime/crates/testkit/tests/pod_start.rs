@@ -1,0 +1,542 @@
+use std::net::{Ipv4Addr, SocketAddr};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tetral_observability::{Cause, Metrics};
+use tetral_runtime_core::answers::{ProxyReadiness, SdsState};
+use tetral_runtime_core::failures::RuntimeFailure;
+use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_kernel::{
+    CommandFailure, Instant, ProcessPhase, Scope, TaskFailure, now, sleep,
+};
+use tetral_runtime_pod::config::{
+    ConfigError, ConfigProblem, RuntimeConfig, bridge_method_policies,
+};
+use tetral_runtime_pod::handlers::UnservedCommands;
+use tetral_runtime_pod::http_server::PodHttp;
+use tetral_runtime_pod::lifecycle::LifecycleFailure;
+use tetral_runtime_pod::placement::Placement;
+use tetral_runtime_pod::pod::{PodLevel, PodPorts, StartFailure, start_pod};
+use tetral_runtime_pod::state::PodState;
+use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_testkit::fake_bridge::{FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge};
+use tetral_runtime_testkit::fake_proxy::FakeRoutingProxy;
+use tetral_runtime_testkit::fake_tokens::FixedTokens;
+use tetral_runtime_testkit::pod_harness::{
+    Recorded, pod_config, process_start, recorded_telemetry, shaped,
+};
+use tetral_runtime_testkit::{TestClock, run};
+use tokio::sync::oneshot;
+
+type FakeLevel = PodLevel<FakeBridgeCalls, FixedTokens, FakeRoutingProxy>;
+type Started = tetral_runtime_kernel::Task<Result<(), CommandFailure>>;
+type Sample = (String, Vec<(String, String)>, f64);
+
+const LOCAL: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+const REGISTER: &str = "RegisterRuntimeProcess";
+const REPORT: &str = "ReportRuntimeProcess";
+
+struct Pod {
+    root: Scope,
+    started: Started,
+    bridge: FakeBridge,
+    state: oneshot::Receiver<(PodState, Metrics)>,
+}
+
+fn start(
+    recorded: &Recorded,
+    config: Result<RuntimeConfig, ConfigError>,
+    proxy: FakeRoutingProxy,
+) -> Pod {
+    let (calls, bridge) = fake_bridge(bridge_method_policies());
+    let (state_sender, state) = oneshot::channel();
+    let level =
+        move |config: RuntimeConfig, metrics: &Metrics| -> Result<FakeLevel, StartFailure> {
+            let mut level = PodLevel::new(
+                config,
+                PodPorts {
+                    calls,
+                    tokens: FixedTokens::outbound_only(),
+                    proxy,
+                },
+                metrics,
+            );
+            level.grpc_listen = LOCAL;
+            level.http_listen = LOCAL;
+            level.cgroup = std::env::temp_dir().join("tetral-pod-start-no-cgroup");
+            let _ = state_sender.send((level.state(), metrics.clone()));
+            Ok(level)
+        };
+    let root = Scope::root();
+    let started = root.spawn(start_pod(
+        root.child(),
+        process_start(&recorded.telemetry),
+        config,
+        level,
+        UnservedCommands,
+    ));
+    Pod {
+        root,
+        started,
+        bridge,
+        state,
+    }
+}
+
+fn ms(from: Instant, at: Instant) -> u128 {
+    at.saturating_duration_since(from).as_millis()
+}
+
+fn failed(
+    phase: ProcessPhase,
+    failure: &dyn std::error::Error,
+) -> Result<Result<(), CommandFailure>, TaskFailure> {
+    Ok(Err(CommandFailure {
+        phase,
+        cause: Cause::of(failure),
+    }))
+}
+
+async fn registration_attempts(
+    bridge: &mut FakeBridge,
+    started: Started,
+    code: GrpcCode,
+) -> (Vec<u128>, Result<Result<(), CommandFailure>, TaskFailure>) {
+    let mut first = None;
+    let mut times = Vec::new();
+    let mut end = std::pin::pin!(started.join());
+    loop {
+        tokio::select! {
+            biased;
+            ended = &mut end => return (times, ended),
+            call = bridge.next() => {
+                let from = *first.get_or_insert(call.at);
+                times.push(ms(from, call.at));
+                assert_eq!(call.method, REGISTER, "the start sends only the registration");
+                let _ = call.fail(code);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_registration_answered_unavailable_is_sent_every_100_ms_until_4900_ms_and_one_answered_permission_denied_once()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut got = Vec::new();
+        for code in [GrpcCode::Unavailable, GrpcCode::PermissionDenied] {
+            let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
+            let (times, end) = registration_attempts(&mut pod.bridge, pod.started, code).await;
+            pod.root.close().await;
+            got.push((times, end));
+        }
+        assert_eq!(
+            got,
+            vec![
+                (
+                    (0..50).map(|step| step * 100).collect::<Vec<u128>>(),
+                    failed(
+                        ProcessPhase::Dependency,
+                        &RuntimeFailure::BridgeCall(GrpcCode::Unavailable)
+                    ),
+                ),
+                (
+                    vec![0],
+                    failed(
+                        ProcessPhase::Dependency,
+                        &RuntimeFailure::BridgeCall(GrpcCode::PermissionDenied)
+                    ),
+                ),
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_held_registration_attempt_ends_the_start_at_the_one_deadline_of_the_operation() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
+        let mut first = None;
+        let mut held = None;
+        while held.is_none() {
+            let call = pod.bridge.next().await;
+            let from = *first.get_or_insert(call.at);
+            if ms(from, call.at) == 4_900 {
+                held = Some(call);
+            } else {
+                let _ = call.fail(GrpcCode::Unavailable);
+            }
+        }
+        let held = held.expect("the attempt at 4,900 ms is held");
+        let end = pod.started.join().await;
+        let first = first.expect("the first attempt is seen");
+        let got = (
+            ms(first, held.at),
+            ms(first, now()),
+            ms(held.at, now()),
+            end,
+            pod.bridge.try_next().is_none(),
+        );
+        drop(held);
+        pod.root.close().await;
+        assert_eq!(
+            got,
+            (
+                4_900,
+                5_000,
+                100,
+                failed(
+                    ProcessPhase::Dependency,
+                    &RuntimeFailure::BridgeCall(GrpcCode::DeadlineExceeded)
+                ),
+                true,
+            )
+        );
+    });
+}
+
+#[test]
+fn a_routing_proxy_that_never_reports_ready_ends_the_start_at_30000_ms_with_no_registration() {
+    let mut got = Vec::new();
+    for (profile, port, proxy) in [
+        (
+            "standard-routed",
+            "19090",
+            FakeRoutingProxy::answering(Ok(ProxyReadiness::NotReady), SdsState::BothUpdated),
+        ),
+        (
+            "hardened",
+            "9090",
+            FakeRoutingProxy::answering(Ok(ProxyReadiness::Ready), SdsState::NotUpdated),
+        ),
+    ] {
+        let recorded = recorded_telemetry();
+        let _installed = recorded.telemetry.install_scoped();
+        run(TestClock::Paused, async {
+            let began = now();
+            let config = pod_config(&[
+                ("TETRAL_TRANSPORT_PROFILE", profile),
+                ("TETRAL_RUNTIME_POD_GRPC_PORT", port),
+            ]);
+            let mut pod = start(&recorded, Ok(config), proxy);
+            let end = pod.started.join().await;
+            let elapsed = ms(began, now());
+            let registered = pod.bridge.try_next().map(|call| call.method);
+            pod.root.close().await;
+            got.push((profile, elapsed, end, registered, start_records(&recorded)));
+        });
+    }
+    let failure = LifecycleFailure::RoutingProxyNotReady(None);
+    let records = vec![
+        phase("cold_start.phase_started", "config"),
+        phase("cold_start.phase_completed", "config"),
+        phase("cold_start.phase_started", "dependencies"),
+        workload_started(),
+        cold_start_completed("startup_error"),
+        json!({
+            "event": "startup_failed",
+            "operation": "startup",
+            "component": "agent-runtime",
+            "event.kind": "startup_failed",
+            "kind": "startup_error",
+            "message": "runtime pod startup failed",
+            "startup.cause_category": "dependency_readiness",
+            "startup.cause_class": "RoutingProxyNotReady",
+            "error.class": "startup_error",
+            "error.code": "startup_error",
+            "error.message_safe": "runtime pod startup failed",
+            "error.message": "the routing proxy did not become ready before its deadline",
+        }),
+    ];
+    assert_eq!(
+        got,
+        vec![
+            (
+                "standard-routed",
+                30_000,
+                failed(ProcessPhase::Dependency, &failure),
+                None,
+                records.clone()
+            ),
+            (
+                "hardened",
+                30_000,
+                failed(ProcessPhase::Dependency, &failure),
+                None,
+                records
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_configuration_error_writes_startup_failed_and_fails_the_cold_start_before_the_command_fails() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let error = ConfigError {
+            key: "TETRAL_RUNTIME_POD_NAME".to_owned(),
+            problem: ConfigProblem::Missing,
+        };
+        let pod = start(&recorded, Err(error.clone()), FakeRoutingProxy::ready());
+        let end = pod.started.join().await;
+        pod.root.close().await;
+        assert_eq!(
+            (end, start_records(&recorded)),
+            (
+                failed(ProcessPhase::Configuration, &error),
+                vec![
+                    phase("cold_start.phase_started", "config"),
+                    json!({
+                        "event": "startup_failed",
+                        "operation": "startup",
+                        "component": "agent-runtime",
+                        "event.kind": "startup_failed",
+                        "kind": "config_error",
+                        "message": "TETRAL_RUNTIME_POD_NAME is required",
+                        "startup.cause_category": "configuration",
+                        "startup.config_problem": "TETRAL_RUNTIME_POD_NAME is required",
+                        "error.class": "config_error",
+                        "error.code": "config_error",
+                        "error.message_safe": "configuration invalid",
+                        "error.message": "TETRAL_RUNTIME_POD_NAME is required",
+                    }),
+                    cold_start_completed("config_error"),
+                ],
+            )
+        );
+    });
+}
+
+fn phase(event: &str, phase: &str) -> Value {
+    let mut record = json!({
+        "event": event,
+        "operation": "cold_start",
+        "cold_start.kind": "service_pod",
+        "cold_start.phase": phase,
+    });
+    if event == "cold_start.phase_completed" {
+        record[format!("{phase}_ms")] = json!(true);
+    }
+    record
+}
+
+fn cold_start_completed(outcome: &str) -> Value {
+    json!({
+        "event": "cold_start.completed",
+        "operation": "cold_start",
+        "cold_start.kind": "service_pod",
+        "cold_start.start_kind": "new",
+        "outcome": outcome,
+        "config_ms": true,
+        "dependencies_ms": true,
+        "ready_ms": true,
+    })
+}
+
+fn workload_started() -> Value {
+    json!({
+        "event": "workload.started",
+        "operation": "workload.lifecycle",
+        "component": "workload",
+        "event.kind": "started",
+        "listener.transport": "tcp",
+        "readiness.state": "ready",
+    })
+}
+
+fn start_records(recorded: &Recorded) -> Vec<Value> {
+    recorded.telemetry.flush_records(Duration::from_secs(5));
+    recorded
+        .lines
+        .records()
+        .into_iter()
+        .filter(|record| {
+            record["msg"].as_str().is_some_and(|event| {
+                event.starts_with("runtime_process")
+                    || event.starts_with("cold_start")
+                    || event == "workload.started"
+                    || event == "startup_failed"
+            })
+        })
+        .map(shaped)
+        .collect()
+}
+
+fn committed_registration(call: HeldCall) {
+    let request: bridge::RegisterRuntimeProcessRequest = call.request();
+    let _ = call.answer(&bridge::RegisterRuntimeProcessResponse {
+        runtime_process_id: request.runtime_process_id,
+        registration_order: 1,
+        registration_receipt: "receipt-1".to_owned(),
+    });
+}
+
+fn report_answer(call: HeldCall, current: bool) {
+    let request: bridge::ReportRuntimeProcessRequest = call.request();
+    let _ = call.answer(&bridge::ReportRuntimeProcessResponse {
+        runtime_process_id: request.runtime_process_id,
+        phase: request.phase,
+        current,
+    });
+}
+
+async fn ready(http: &PodHttp) -> u16 {
+    http.route("/ready").await.status().as_u16()
+}
+
+#[test]
+fn reports_keep_the_pod_ready_a_10000_ms_gap_takes_it_out_and_a_stale_answer_ends_the_process() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
+        let (state, metrics) = (&mut pod.state)
+            .await
+            .expect("the level hands out the pod's state");
+        let http = PodHttp::new(
+            state,
+            Placement::new(
+                std::env::temp_dir().join("tetral-pod-start-no-cgroup"),
+                metrics,
+            ),
+        );
+        let register = pod.bridge.next().await;
+        assert_eq!(register.method, REGISTER);
+        let process = register
+            .request::<bridge::RegisterRuntimeProcessRequest>()
+            .runtime_process_id;
+        committed_registration(register);
+        let first = pod.bridge.next().await;
+        let accepting_at = first.at;
+        let mut reports = vec![(0, first.remaining.map(|deadline| ms(first.at, deadline)))];
+        let mut ready_seen = vec![("before the first report commits", ready(&http).await)];
+        report_answer(first, true);
+        sleep(Duration::from_millis(1)).await;
+        ready_seen.push(("after the first report commits", ready(&http).await));
+        let mut held = Vec::new();
+        loop {
+            let call = pod.bridge.next().await;
+            assert_eq!(call.method, REPORT);
+            let at = ms(accepting_at, call.at);
+            reports.push((at, call.remaining.map(|deadline| ms(call.at, deadline))));
+            match at {
+                2_000 | 4_000 | 6_000 => report_answer(call, true),
+                8_000..=16_000 => {
+                    held.push(call);
+                    if at == 16_000 {
+                        sleep(Duration::from_millis(1)).await;
+                        ready_seen.push(("10000 ms after the last commit", ready(&http).await));
+                    }
+                }
+                18_000 => {
+                    held.clear();
+                    report_answer(call, true);
+                    sleep(Duration::from_millis(1)).await;
+                    ready_seen.push(("after the next commit", ready(&http).await));
+                }
+                _ => {
+                    report_answer(call, false);
+                    break;
+                }
+            }
+        }
+        let end = pod.started.join().await;
+        let after_end = pod.bridge.try_next().map(|call| call.method);
+        pod.root.close().await;
+        let lifecycle = start_records(&recorded);
+        let samples: Vec<Sample> = recorded
+            .telemetry
+            .metrics()
+            .samples()
+            .into_iter()
+            .filter(|sample| {
+                sample.family == "cold_start_seconds" && sample.name.ends_with("_count")
+            })
+            .map(|sample| (sample.name, sample.labels, sample.value))
+            .collect();
+        let lifecycle_record = |event: &str, extra: Value| {
+            let mut record = json!({
+                "event": event,
+                "operation": event,
+                "component": "runtime-lifecycle",
+                "runtime.process.id": process.as_str(),
+            });
+            if let (Some(record), Some(extra)) = (record.as_object_mut(), extra.as_object()) {
+                record.extend(extra.clone());
+            }
+            record
+        };
+        let engine_sample = |scope: &str| {
+            (
+                "cold_start_seconds_count".to_owned(),
+                vec![
+                    ("service".to_owned(), "agent-runtime".to_owned()),
+                    ("kind".to_owned(), "service_pod".to_owned()),
+                    ("scope".to_owned(), scope.to_owned()),
+                ],
+                1.0,
+            )
+        };
+        assert_eq!(
+            (lifecycle, samples),
+            (
+                vec![
+                    phase("cold_start.phase_started", "config"),
+                    phase("cold_start.phase_completed", "config"),
+                    phase("cold_start.phase_started", "dependencies"),
+                    workload_started(),
+                    phase("cold_start.phase_completed", "dependencies"),
+                    phase("cold_start.phase_started", "ready"),
+                    lifecycle_record(
+                        "runtime_process_accepting",
+                        json!({"runtime.process.phase": "accepting"})
+                    ),
+                    phase("cold_start.phase_completed", "ready"),
+                    cold_start_completed("ok"),
+                    json!({
+                        "event": "runtime_process_report_failed",
+                        "operation": "runtime_process.report",
+                        "component": "agent-runtime",
+                        "event.kind": "runtime_process_report_failed",
+                        "failed.count": 1,
+                        "message": "runtime process report failed",
+                        "error.class": "dependency_error",
+                        "error.code": "runtime_process_report_failed",
+                        "error.message_safe": "runtime process report failed",
+                        "error.message": "a Bridge call ended with the gRPC status DeadlineExceeded",
+                    }),
+                    lifecycle_record(
+                        "runtime_process_freshness_expired",
+                        json!({"runtime.process.freshness_ms": 10_000})
+                    ),
+                    lifecycle_record(
+                        "runtime_process_report_recovered",
+                        json!({"event.kind": "runtime_process_report_recovered", "failed.count": 5}),
+                    ),
+                ],
+                vec![engine_sample("engine"), engine_sample("total")],
+            )
+        );
+        let every_2000: Vec<(u128, Option<u128>)> =
+            (0..=10).map(|step| (step * 2_000, Some(1_000))).collect();
+        assert_eq!(
+            (reports, ready_seen, end, after_end),
+            (
+                every_2000,
+                vec![
+                    ("before the first report commits", 503),
+                    ("after the first report commits", 200),
+                    ("10000 ms after the last commit", 503),
+                    ("after the next commit", 200),
+                ],
+                failed(ProcessPhase::Wait, &LifecycleFailure::Stale),
+                None,
+            )
+        );
+    });
+}
