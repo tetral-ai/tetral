@@ -23,7 +23,7 @@ use crate::state::{PodStateOwner, Readiness};
 pub const ROUTING_PROXY_DEADLINE: Duration = Duration::from_secs(30);
 const ROUTING_PROXY_READ_LIMIT: Duration = Duration::from_secs(1);
 const ROUTING_PROXY_SPACING: Duration = Duration::from_millis(100);
-const REGISTRATION_SPACING: Duration = Duration::from_millis(100);
+const LIFECYCLE_SPACING: Duration = Duration::from_millis(100);
 const LIFECYCLE_COMPONENT: &str = "runtime-lifecycle";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -141,7 +141,7 @@ async fn durable<B: BridgeCalls, M: BridgeMethod>(
     }
 }
 
-fn retries_registration(failure: &RuntimeFailure) -> bool {
+fn retries_after_a_transient_failure(failure: &RuntimeFailure) -> bool {
     matches!(
         failure.grpc_code(),
         Some(GrpcCode::Unavailable | GrpcCode::DeadlineExceeded)
@@ -149,23 +149,32 @@ fn retries_registration(failure: &RuntimeFailure) -> bool {
 }
 
 impl<B: BridgeCalls> Lifecycle<B> {
+    async fn operation<M: BridgeMethod>(
+        &self,
+        request: &M::Request,
+    ) -> Result<M::Response, RuntimeFailure> {
+        let deadline = operation_deadline::<B, M>(&self.calls, request);
+        let policy = RetryPolicy {
+            schedule: Schedule::Every {
+                spacing: LIFECYCLE_SPACING,
+                starting_before: deadline,
+            },
+            retries: retries_after_a_transient_failure,
+        };
+        retry(&self.pod.signal(), &policy, |_| {
+            durable::<B, M>(&self.calls, &self.pod, request.clone(), deadline)
+        })
+        .await
+    }
+
     pub async fn register(&self) -> Result<Registration, LifecycleFailure> {
         let request = bridge::RegisterRuntimeProcessRequest {
             runtime_process_id: self.process.0.clone(),
         };
-        let deadline = operation_deadline::<B, RegisterRuntimeProcess>(&self.calls, &request);
-        let policy = RetryPolicy {
-            schedule: Schedule::Every {
-                spacing: REGISTRATION_SPACING,
-                starting_before: deadline,
-            },
-            retries: retries_registration,
-        };
-        let answer = retry(&self.pod.signal(), &policy, |_| {
-            durable::<B, RegisterRuntimeProcess>(&self.calls, &self.pod, request.clone(), deadline)
-        })
-        .await
-        .map_err(LifecycleFailure::Registration)?;
+        let answer = self
+            .operation::<RegisterRuntimeProcess>(&request)
+            .await
+            .map_err(LifecycleFailure::Registration)?;
         if answer.runtime_process_id != self.process.0
             || answer.registration_order < 1
             || answer.registration_receipt.is_empty()
@@ -186,8 +195,7 @@ impl<B: BridgeCalls> Lifecycle<B> {
             registration_receipt: registration.receipt.clone(),
             phase: bridge::RuntimeProcessPhase::Accepting.into(),
         };
-        let deadline = operation_deadline::<B, ReportRuntimeProcess>(&self.calls, &request);
-        match durable::<B, ReportRuntimeProcess>(&self.calls, &self.pod, request, deadline).await {
+        match self.operation::<ReportRuntimeProcess>(&request).await {
             Ok(answer)
                 if answer.runtime_process_id == registration.process.0
                     && answer.phase == i32::from(bridge::RuntimeProcessPhase::Accepting)

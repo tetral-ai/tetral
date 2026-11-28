@@ -636,3 +636,93 @@ fn reports_keep_the_pod_ready_a_10000_ms_gap_takes_it_out_and_a_stale_answer_end
         );
     });
 }
+
+async fn next_call(bridge: &mut FakeBridge) -> HeldCall {
+    tokio::time::timeout(Duration::from_secs(5), bridge.next())
+        .await
+        .expect("the pod sends its next call")
+}
+
+#[test]
+fn a_report_answered_unavailable_is_sent_again_100_ms_later_with_the_same_request_and_another_failure_ends_it_at_once()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
+        let (state, metrics) = (&mut pod.state)
+            .await
+            .expect("the level hands out the pod's state");
+        let http = PodHttp::new(
+            state,
+            Placement::new(
+                std::env::temp_dir().join("tetral-pod-start-no-cgroup"),
+                metrics,
+            ),
+        );
+        committed_registration(next_call(&mut pod.bridge).await);
+        let first = next_call(&mut pod.bridge).await;
+        let accepting_at = first.at;
+        let mut calls = Vec::new();
+        let mut ready_seen = Vec::new();
+        let mut call = first;
+        loop {
+            assert_eq!(call.method, REPORT);
+            let at = ms(accepting_at, call.at);
+            calls.push((
+                at,
+                call.remaining.map(|deadline| ms(accepting_at, deadline)),
+                call.request::<bridge::ReportRuntimeProcessRequest>(),
+            ));
+            match at {
+                0 | 2_100 => {
+                    let _ = call.fail(GrpcCode::Unavailable);
+                    sleep(Duration::from_millis(50)).await;
+                    ready_seen.push((at + 50, ready(&http).await));
+                }
+                100 | 2_200 => {
+                    report_answer(call);
+                    sleep(Duration::from_millis(1)).await;
+                    ready_seen.push((at + 1, ready(&http).await));
+                }
+                4_100 => {
+                    let _ = call.fail(GrpcCode::PermissionDenied);
+                }
+                _ => {
+                    let _ = call.fail(GrpcCode::FailedPrecondition);
+                    break;
+                }
+            }
+            call = next_call(&mut pod.bridge).await;
+        }
+        let end = pod.started.join().await;
+        pod.root.close().await;
+        let requests: Vec<_> = calls
+            .iter()
+            .map(|(_, _, request)| request.clone())
+            .collect();
+        let times: Vec<_> = calls
+            .iter()
+            .map(|(at, deadline, _)| (*at, *deadline))
+            .collect();
+        assert_eq!(
+            (times, ready_seen, end),
+            (
+                vec![
+                    (0, Some(1_000)),
+                    (100, Some(1_000)),
+                    (2_100, Some(3_100)),
+                    (2_200, Some(3_100)),
+                    (4_100, Some(5_100)),
+                    (6_100, Some(7_100)),
+                ],
+                vec![(50, 503), (101, 200), (2_150, 200), (2_201, 200)],
+                failed(ProcessPhase::Wait, &LifecycleFailure::Stale),
+            )
+        );
+        assert!(
+            requests.windows(2).all(|pair| pair[0] == pair[1]),
+            "every attempt sends the same request: {requests:?}"
+        );
+    });
+}
