@@ -13,6 +13,9 @@ name = "tetral-agent-runtime"
 path = "src/main.rs"
 
 [dependencies]
+bytes = { workspace = true }
+http = { workspace = true }
+hyper = { workspace = true }
 tetral-observability = { workspace = true }
 tetral-runtime-core = { workspace = true }
 tetral-runtime-grpc = { workspace = true }
@@ -20,6 +23,10 @@ tetral-runtime-kernel = { workspace = true }
 tetral-runtime-ports = { workspace = true }
 tetral-runtime-protocol = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net"] }
+tonic = { workspace = true }
+tower = { workspace = true }
+tracing = { workspace = true }
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -1114,6 +1114,9 @@ dependencies = [
 name = "tetral-runtime-pod"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "http",
+ "hyper",
  "tetral-observability",
  "tetral-runtime-core",
  "tetral-runtime-grpc",
@@ -1121,6 +1124,10 @@ dependencies = [
  "tetral-runtime-ports",
  "tetral-runtime-protocol",
  "thiserror",
+ "tokio",
+ "tonic",
+ "tower",
+ "tracing",
 ]
 
 [[package]]
@@ -1166,6 +1173,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "opentelemetry-proto",
+ "opentelemetry_sdk",
  "prost",
  "rcgen",
  "serde_json",
@@ -1178,6 +1186,7 @@ dependencies = [
  "tetral-runtime-protocol",
  "tokio",
  "tonic",
+ "tonic-prost",
 ]
 
 [[package]]

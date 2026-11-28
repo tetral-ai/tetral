@@ -39,3 +39,18 @@ The gRPC server listens on `0.0.0.0:19090` under `standard-routed` and on
 `127.0.0.1:9090` under `hardened`. The report timeout is shorter than the
 report interval, and the report interval is shorter than the freshness time,
 so that a healthy process is never taken for a dead one.
+
+## Servers
+
+The gRPC server serves `AgentRuntimePodService` with the runtime command
+message size, 4 MiB each way, and keepalive pings every 30 seconds with a
+10-second timeout. Every call passes this order:
+
+| Step | Rule |
+| --- | --- |
+| Span | A server span named by the call's path starts, continuing the caller's trace when the metadata holds exactly one valid `traceparent`; with none or several it starts a trace. |
+| Authorization | One `authorization` value of the form `bearer <token>`, the scheme in any case, is reviewed by the token port for the audience `tetral-internal-grpc`. No value or several, a failed review, a token not authenticated for the audience and a username that names no service account answer `UNAUTHENTICATED` with `unauthenticated`. A method outside the nine that Job Runner calls, or another service account than the configured Job Runner, answers `PERMISSION_DENIED` with `permission denied`. The cause of a failed review goes only to the record. |
+| Handler | The handler runs as one task of a Scope of its own, a child of the pod Scope, which the request carries as a `RequestScope`. A client that cancels gives that Scope's stop signal. A panic answers `INTERNAL` with `runtime pod command failed` and ends no other call of the connection. |
+| Record | The end of the call writes `internal.grpc.request` at `DEBUG` with the method, the status's name, the caller's service account (empty before authentication) and the duration; a failure adds its error fields with `retryable` for `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED` and `UNAVAILABLE`. It observes `grpc_server_request_duration_seconds` and sets the span's `rpc.grpc.status_name`. The status is read from the response's headers or its trailers, and a number that gRPC does not define is `Unknown`. |
+
+`UnservedCommands` answers every method with `UNIMPLEMENTED`.

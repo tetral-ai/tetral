@@ -32,6 +32,34 @@
   },
   "services": {
     "agent-runtime": {
+      "grpc_server_request_duration_seconds": {
+        "audience": "operators",
+        "buckets": "request",
+        "labels": {
+          "code": [
+            "OK",
+            "Canceled",
+            "Unknown",
+            "InvalidArgument",
+            "DeadlineExceeded",
+            "NotFound",
+            "AlreadyExists",
+            "PermissionDenied",
+            "ResourceExhausted",
+            "FailedPrecondition",
+            "Aborted",
+            "OutOfRange",
+            "Unimplemented",
+            "Internal",
+            "Unavailable",
+            "DataLoss",
+            "Unauthenticated"
+          ],
+          "method": "full gRPC method names the service registers",
+          "service": "service names"
+        },
+        "type": "histogram"
+      },
       "process_heap_used_bytes": {
         "audience": "operators",
         "labels": {},

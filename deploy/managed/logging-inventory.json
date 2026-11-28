@@ -608,6 +608,108 @@
           "level": "ERROR",
           "log_type": "app"
         },
+        "internal.grpc.request": {
+          "audience": "operators",
+          "errors": {
+            "aborted": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "already_exists": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "canceled": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "data_loss": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "deadline_exceeded": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "failed_precondition": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "internal": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "invalid_argument": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "not_found": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "out_of_range": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "permission_denied": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "resource_exhausted": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "unauthenticated": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "unavailable": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "unimplemented": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            },
+            "unknown": {
+              "cause": true,
+              "class": "grpc_error",
+              "message_safe": "internal gRPC request failed"
+            }
+          },
+          "fields": {
+            "caller.service_account": "string",
+            "component": "string",
+            "duration.ms": "integer",
+            "error.class": "string",
+            "error.code": "string",
+            "error.message": "string",
+            "error.message_safe": "string",
+            "event.kind": "string",
+            "grpc.code": "string",
+            "grpc.method": "string",
+            "operation": "string",
+            "retryable": "boolean",
+            "terminal": "boolean"
+          },
+          "level": "DEBUG",
+          "log_type": "app"
+        },
         "provider_reschedule_selected": {
           "audience": "operators",
           "fields": {

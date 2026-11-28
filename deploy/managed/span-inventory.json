@@ -2,7 +2,13 @@
   "schema_version": 1,
   "purpose": "Every span name template each Engine component starts and the attributes it may carry. Spans hold identities, sizes, durations and outcomes, never content, paths, queries, client addresses or error messages.",
   "services": {
-    "agent-runtime": {},
+    "agent-runtime": {
+      "{grpc.method}": {
+        "attributes": [
+          "rpc.grpc.status_name"
+        ]
+      }
+    },
     "api": {},
     "auth": {},
     "bridge": {

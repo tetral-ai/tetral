@@ -18,14 +18,16 @@ http = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
+opentelemetry_sdk = { workspace = true }
 prost = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time", "test-util"] }
 
 [dev-dependencies]
 opentelemetry-proto = { workspace = true }
 rcgen = { workspace = true }
-serde_json = { workspace = true }
 tonic = { workspace = true }
+tonic-prost = { workspace = true }
 
 [lints.rust]
 unsafe_code = "forbid"

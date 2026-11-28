@@ -1,9 +1,8 @@
 #![doc = include_str!("../README.md")]
 
+pub mod authorize;
 pub mod config;
+pub mod grpc_server;
+pub mod handlers;
 
-use tetral_observability as _;
-use tetral_runtime_grpc as _;
-use tetral_runtime_kernel as _;
-use tetral_runtime_ports as _;
-use tetral_runtime_protocol as _;
+pub const SERVICE: &str = "agent-runtime";

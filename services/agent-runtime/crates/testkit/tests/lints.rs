@@ -947,6 +947,7 @@ impl ProbeCopy {
             "clippy.toml",
             "rust-toolchain.toml",
             "bridge-method-policy.json",
+            "observability.json",
         ] {
             fs::copy(
                 runtime.join(file),

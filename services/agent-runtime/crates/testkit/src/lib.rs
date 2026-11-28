@@ -1,6 +1,7 @@
 pub mod fake_bridge;
 pub mod fake_tokens;
 pub mod held_server;
+pub mod pod_harness;
 
 use std::future::Future;
 use std::sync::Once;
@@ -14,6 +15,7 @@ use tetral_runtime_protocol as _;
 pub enum TestClock {
     Paused,
     Real,
+    RealOnOneThread,
 }
 
 fn capture_panic_locations() {
@@ -35,6 +37,9 @@ pub fn run<F: Future>(clock: TestClock, future: F) -> F::Output {
             .start_paused(true)
             .build(),
         TestClock::Real => tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build(),
+        TestClock::RealOnOneThread => tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build(),
     }
