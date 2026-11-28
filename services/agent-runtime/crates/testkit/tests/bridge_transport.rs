@@ -122,9 +122,12 @@ fn open_calls_end_with_their_session_scope(
     run(TestClock::Real, async {
         let mut bridge_server = HeldGrpcServer::start().await;
         let mut gateway_server = HeldGrpcServer::start().await;
+        let beyond_the_test = bridge_method_policies()
+            .with_override("ReadAgentMail", Duration::from_secs(3600))
+            .unwrap();
         let calls = GrpcBridgeCalls::new(
             internal_channel(&bridge_server.address.to_string()).unwrap(),
-            bridge_method_policies(),
+            beyond_the_test,
             FixedTokens::outbound_only(),
         );
         let gateway = GrpcGatewayClient::new(
