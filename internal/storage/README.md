@@ -239,8 +239,7 @@ The Thread's turn state is in its row, never derived from events:
   delivery of an interrupt, for the queued messages that the interrupt's fence
   cancels (`queue.CancelInterruptFencedMessagesTx`). It does not show that a pod
   acknowledged the input: the mailbox row's status records the pod's
-  acceptance. An event that Engine writes itself carries `processed_at` from its
-  insert.
+  acceptance.
 - `insert_stream_position` is the immutable Session-wide insert order: the
   position of the event's first change in `session_event_stream_changes`. The
   writer reserves that identity value under the Session's serialization, stores
