@@ -23,6 +23,7 @@ type AcceptedRuntimeInput struct {
 	RejectionReason sql.NullString
 	QueueJobID      sql.NullString
 	QueueStatus     sql.NullString
+	RunID           sql.NullString
 }
 
 func CancelInterruptedAcceptedInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID, interruptRuntimeInputID string, now time.Time) ([]string, error) {
@@ -144,7 +145,8 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 		        inbox.sequence_to,
 		        inbox.rejection_reason_code,
 		        active.id,
-		        active.status
+		        active.status,
+		        inbox.run_id
 		   FROM session_runtime_inbox inbox
 		   LEFT JOIN LATERAL (
 		       SELECT job.id, job.status
@@ -190,6 +192,7 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 			&input.RejectionReason,
 			&input.QueueJobID,
 			&input.QueueStatus,
+			&input.RunID,
 		); err != nil {
 			return 0, err
 		}
@@ -204,10 +207,8 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 		if input.InputKind == "" {
 			return 0, PreparationError{Kind: "runtime_inbox_invariant", Message: "runtime inbox input kind is missing", Retryable: false}
 		}
-		if input.InboxStatus == "delivering" {
-			if !input.QueueJobID.Valid {
-				return 0, PreparationError{Kind: "runtime_inbox_invariant", Message: "delivering runtime input has no active queue custody", Retryable: false}
-			}
+		if input.InboxStatus == "delivering" && !input.QueueJobID.Valid && !input.RunID.Valid {
+			return 0, PreparationError{Kind: "runtime_inbox_invariant", Message: "delivering runtime input has no active queue custody", Retryable: false}
 		}
 		if input.InboxStatus != "accepted" && input.InboxStatus != "delivering" {
 			continue

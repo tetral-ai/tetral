@@ -13,7 +13,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -51,7 +50,6 @@ func TestATaskNotificationWhoseDeliveriesRunOutStaysWithTheRunThatTookItAndIsDea
 			b := childWithBackgroundTask(t)
 			b.terminal()
 			b.c.finishIdle()
-			input := queue.FormatTaskNotificationRuntimeInputID(b.task)
 			lost := &recordingRuntimeCommandSender{err: status.Error(codes.Unavailable, "the acceptance answer is lost")}
 			runner := b.runner(lost)
 			if dispatched, err := acquireAndJoinJobRunnerJobs(b.f.ctx, runner, 1); err != nil || dispatched != 1 || len(lost.requests) != 1 {
@@ -64,15 +62,7 @@ func TestATaskNotificationWhoseDeliveriesRunOutStaysWithTheRunThatTookItAndIsDea
 			if claimed {
 				run = b.claimNotification(t)
 			}
-			dedupe := queue.FormatRuntimeInputDedupeKey(workspace.ID(b.f.ws), b.s.id, input)
-			for deadline := time.Now().Add(time.Minute); b.f.count(`SELECT count(*) FROM queue_jobs WHERE dedupe_key=$1 AND status='dead_lettered'`, dedupe) == 0; {
-				if time.Now().After(deadline) {
-					t.Fatalf("the notification's job did not run out of deliveries: %+v", b.notificationState(t))
-				}
-				if _, err := acquireAndJoinJobRunnerJobs(b.f.ctx, runner, 1); err != nil {
-					t.Fatalf("Job Runner: %v", err)
-				}
-			}
+			b.runOutOfDeliveries(t, runner)
 			ended := b.notificationState(t)
 			if !claimed {
 				want := notificationState{status: "dead_lettered", jobs: []string{queue.StatusDeadLettered}, entries: "0:", events: "0:"}

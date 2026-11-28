@@ -175,7 +175,7 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 | `session_runtime_inbox` | review inputs → `cancelled` | `CancelAcceptedApprovalReviewInputsTx` | Bridge |
 | `session_runtime_inbox` | review text stored | `StoreApprovalReviewContentTx` | Bridge |
 | `session_runtime_inbox` | drive sync moved to the main thread | `MoveDriveSyncToMainThreadTx` | Bridge |
-| `session_runtime_inbox` | handed back after a pod loss | `handBackRuntimeInputsTx` | runtimecontrol |
+| `session_runtime_inbox` | `delivering`/`accepted` under a lost or released binding → `queued` with no binding, keeping `run_id`; an `accepted` row, or a `delivering` row that a run took, with no `pending` or `leased` job gets a new job; a `delivering` row that no run took with no such job is refused as an invariant error | `handBackRuntimeInputsTx`, through `HandBackRuntimeInputsTx` (pod loss), `HandBackQuiescedRuntimeInputsTx` (release) and `HandBackCleanedRuntimeInputsTx` (idle cleanup) | Job Runner, Bridge |
 | `session_runtime_inbox` | `queued` → `delivering` under a binding; `delivering` under the same binding stays | `ClaimInputDeliveryTx` | Job Runner |
 | `session_runtime_inbox` | `delivering` → `queued` with no binding when the Session has none | `ReturnUnboundInputToQueueTx` | Job Runner |
 | `session_runtime_inbox` | computer change `queued`/`delivering` → `accepted` with no binding when the Session has none | `AcceptUnboundComputerChangeTx` | Job Runner |

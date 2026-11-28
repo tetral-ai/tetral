@@ -386,37 +386,64 @@ func TestPostgreSQLRuntimeDeliveryAcknowledgesReclaimedJobAlreadyAcceptedByLiveB
 	}
 }
 
-func TestPostgreSQLRuntimePodLossRejectsDeliveringInputWithoutActiveQueueCustody(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const (
-		sessionID      = "sesn_pod_loss_queue_missing"
-		threadID       = "thr_pod_loss_queue_missing"
-		runtimeInputID = "rin_pod_loss_queue_missing"
-		bindingID      = "bind_pod_loss_queue_missing"
-		podUID         = "pod_pod_loss_queue_missing"
-	)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, "messages", `["evt_pod_loss_queue_missing"]`, "delivering", bindingID, podUID, 1, 1)
+func TestPostgreSQLRuntimePodLossRejectsADeliveringInputWithoutQueueCustodyThatNoRunTookAndHandsBackOneARunTookWithANewJob(t *testing.T) {
+	for _, claimed := range []bool{false, true} {
+		name := "no run took the input"
+		if claimed {
+			name = "a run took the input"
+		}
+		t.Run(name, func(t *testing.T) {
+			runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+			const (
+				sessionID      = "sesn_pod_loss_queue_missing"
+				threadID       = "thr_pod_loss_queue_missing"
+				runtimeInputID = "rin_pod_loss_queue_missing"
+				bindingID      = "bind_pod_loss_queue_missing"
+				podUID         = "pod_pod_loss_queue_missing"
+				runID          = "sevt_pod_loss_queue_missing_run"
+			)
+			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
+			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+			sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, "messages", `["evt_pod_loss_queue_missing"]`, "delivering", bindingID, podUID, 1, 1)
+			if claimed {
+				if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox SET run_id=$2 WHERE workspace_id='default' AND runtime_input_id=$1`, runtimeInputID, runID); err != nil {
+					t.Fatal(err)
+				}
+			}
 
-	client := dbconnect.NewClientForTesting(runtime)
-	err := client.WithWorkspaceTx(context.Background(), "default", "test.runtime_pod_loss_missing_queue_custody", func(tx *dbconnect.Tx) error {
-		_, err := runtimecontrol.HandBackRuntimeInputsTx(context.Background(), tx, "default", sessionID,
-			runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, PodUID: podUID},
-			time.Date(2026, 8, 10, 14, 0, 0, 0, time.UTC))
-		return err
-	})
-	var prepareErr runtimecontrol.PreparationError
-	if !errors.As(err, &prepareErr) || prepareErr.Kind != "runtime_inbox_invariant" || prepareErr.Retryable {
-		t.Fatalf("missing Queue custody error = %#v; want non-retryable runtime_inbox_invariant", err)
-	}
-	var inboxStatus string
-	if err := admin.QueryRowContext(context.Background(), `SELECT status FROM session_runtime_inbox
-		WHERE workspace_id = 'default' AND runtime_input_id = $1`, runtimeInputID).Scan(&inboxStatus); err != nil {
-		t.Fatalf("read invariant-fenced inbox: %v", err)
-	}
-	if inboxStatus != "delivering" {
-		t.Fatalf("invariant-fenced inbox = %q; want delivering", inboxStatus)
+			client := dbconnect.NewClientForTesting(runtime)
+			handedOff := 0
+			err := client.WithWorkspaceTx(context.Background(), "default", "test.runtime_pod_loss_missing_queue_custody", func(tx *dbconnect.Tx) error {
+				var err error
+				handedOff, err = runtimecontrol.HandBackRuntimeInputsTx(context.Background(), tx, "default", sessionID,
+					runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, PodUID: podUID},
+					time.Date(2026, 8, 10, 14, 0, 0, 0, time.UTC))
+				return err
+			})
+			var inboxStatus, inboxRun, jobs string
+			if err := admin.QueryRowContext(context.Background(), `SELECT inbox.status, COALESCE(inbox.run_id, ''),
+				COALESCE((SELECT string_agg(job.status, ',') FROM queue_jobs job WHERE job.kind='runtime_input'
+					AND job.dedupe_key='runtime_input:default:' || inbox.session_id || ':' || inbox.runtime_input_id), '')
+				FROM session_runtime_inbox inbox WHERE inbox.workspace_id = 'default' AND inbox.runtime_input_id = $1`, runtimeInputID).Scan(&inboxStatus, &inboxRun, &jobs); err != nil {
+				t.Fatalf("read the input: %v", err)
+			}
+			if !claimed {
+				var prepareErr runtimecontrol.PreparationError
+				if !errors.As(err, &prepareErr) || prepareErr.Kind != "runtime_inbox_invariant" || prepareErr.Retryable {
+					t.Fatalf("missing Queue custody error = %#v; want non-retryable runtime_inbox_invariant", err)
+				}
+				if inboxStatus != "delivering" || inboxRun != "" || jobs != "" {
+					t.Fatalf("the input after the refused hand-back = %s run %q jobs %q; want delivering with no run and no job", inboxStatus, inboxRun, jobs)
+				}
+				return
+			}
+			if err != nil || handedOff != 1 {
+				t.Fatalf("the hand-back = %d, %v; want one input", handedOff, err)
+			}
+			if inboxStatus != "queued" || inboxRun != runID || jobs != queue.StatusPending {
+				t.Fatalf("the input after the hand-back = %s run %q jobs %q; want queued, named by %s, with one pending job", inboxStatus, inboxRun, jobs, runID)
+			}
+		})
 	}
 }
 

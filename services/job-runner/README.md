@@ -238,8 +238,12 @@ that was delivering or accepted back to the Queue as a `queued` row with a
 `pending` job; a row that a run took keeps its run, and the next binding
 commits it once
 (`TestAfterAPodLossTheReplacementBindingCommitsTheTaskNotificationTheLostRunTookOnceAndRefusesOneNoRunTook`).
-A `delivering` row with no `pending` or `leased` job fails the candidate
-(`delivering runtime input has no active queue custody`), and the binding stays.
+A `delivering` row with no `pending` or `leased` job that a run took, as a row
+whose deliveries ran out while its run held it, goes back the same way with a
+new job (`TestATaskNotificationThatARunTookAndWhoseDeliveriesRanOutIsHandedBackWithItsRunAndCommittedOnceUnderTheNextBinding`,
+`integration`); one that no run took fails the candidate (`delivering runtime
+input has no active queue custody`), and the binding stays
+(`TestPostgreSQLRuntimePodLossRejectsADeliveringInputWithoutQueueCustodyThatNoRunTookAndHandsBackOneARunTookWithANewJob`).
 It queues one recovery job per thread whose
 stored facts (`runtimecontrol.ThreadFactsTx`) owe work: an open request, an
 owed error, a due closing or continuation, a run whose calls are out, an
@@ -415,7 +419,12 @@ rows.
   general one, a task notification, mail to the main thread, a sub-agent's
   mail) leaves a mailbox row that a run took as it is and writes no
   `session.error` for it; the job ends dead-lettered, and the run commits the
-  input once. A row that no run took is dead-lettered with one
+  input once. When the Pod is then lost or the Runtime releases the binding,
+  the row goes back to the Queue with a new job and its run's name; the next
+  binding commits it from its cold load, and the new job is acknowledged with
+  no delivery
+  (`TestATaskNotificationThatARunTookAndWhoseDeliveriesRanOutIsHandedBackWithItsRunAndCommittedOnceUnderTheNextBinding`,
+  `integration`). A row that no run took is dead-lettered with one
   `session.error`
   (`TestATaskNotificationWhoseDeliveriesRunOutStaysWithTheRunThatTookItAndIsDeadLetteredOtherwise`,
   `integration`;
