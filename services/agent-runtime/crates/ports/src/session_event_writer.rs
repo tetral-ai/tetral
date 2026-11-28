@@ -11,7 +11,7 @@ use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{EventId, MessageSequence};
 use tetral_runtime_core::ports::{BridgeCalls, SessionEventWriter};
 use tetral_runtime_core::retry_policies::session_event_writer_retry_policy;
-use tetral_runtime_kernel::{AttemptEnd, Spawner, retry, write_task_defect};
+use tetral_runtime_kernel::{AttemptEnd, Spawner, retry};
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::bridge::v1::{
     commit_runtime_termination_response, finish_idle_response, runtime_interrupt_tool_result,
@@ -52,15 +52,17 @@ impl<B: BridgeCalls> BridgeSessionEventWriter<B> {
                 let Some(deadline) = self.calls.deadline::<M>(&request, None) else {
                     panic!("a session event write has a method whose row gives no deadline");
                 };
-                let attempt = owner.spawn_durable(deadline, self.calls.call::<M>(request, None));
+                let attempt = owner.spawn_durable(
+                    WRITER_COMPONENT,
+                    deadline,
+                    self.calls.call::<M>(request, None),
+                );
                 match attempt.end().await {
                     AttemptEnd::Answered(Ok(response)) => answer(response),
                     AttemptEnd::Answered(Err(failure)) => Err(failed(&failure)),
-                    AttemptEnd::DeadlinePassed | AttemptEnd::Cancelled => {
-                        Err(SessionEventWriterError::of_attempt_past_its_deadline())
-                    }
-                    AttemptEnd::Panicked(defect) => {
-                        write_task_defect(WRITER_COMPONENT, &defect);
+                    AttemptEnd::DeadlinePassed
+                    | AttemptEnd::Panicked(_)
+                    | AttemptEnd::Cancelled => {
                         Err(SessionEventWriterError::of_attempt_past_its_deadline())
                     }
                 }

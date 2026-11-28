@@ -525,7 +525,7 @@ fn task_defect(component: &str) -> serde_json::Value {
     serde_json::json!({
         "event": "task.defect",
         "event.kind": "task.defect",
-            "operation": "task",
+        "operation": "task",
         "component": component,
         "error.class": "defect",
         "error.code": "panic",
@@ -575,6 +575,54 @@ fn an_attempt_that_panics_is_a_timed_out_attempt_sent_again_with_the_same_write_
                 vec![0, 100],
                 vec![WRITE_ID.to_owned(); 2],
                 vec![task_defect("session-event-writer")],
+            )
+        );
+    });
+}
+
+#[test]
+fn an_attempt_that_panics_after_its_asker_was_dropped_leaves_one_task_defect_and_the_close_returns_after_it()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let (writer, mut bridge) = writer();
+        let thread = Scope::root();
+        let owner = thread.spawner();
+        let asker = thread.child();
+        let asked = asker.spawn(async move { writer.append(&owner, write(None)).await });
+        let held = bridge.next().await;
+        drop(asker);
+        let aborted = asked.join().await.is_err();
+        let close = thread.close();
+        tokio::pin!(close);
+        let closed_early = tokio::select! {
+            () = &mut close => true,
+            () = sleep(Duration::from_millis(500)) => false,
+        };
+        let panicked = held.panic();
+        close.await;
+        let defects: Vec<serde_json::Value> = recorded
+            .lines
+            .records()
+            .into_iter()
+            .filter(|record| record["msg"] == "task.defect")
+            .map(shaped)
+            .collect();
+        assert_eq!(
+            (
+                aborted,
+                closed_early,
+                panicked,
+                defects,
+                bridge.try_next().is_none()
+            ),
+            (
+                true,
+                false,
+                CallEnd::RanToItsAnswer,
+                vec![task_defect("session-event-writer")],
+                true,
             )
         );
     });

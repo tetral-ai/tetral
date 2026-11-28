@@ -7,7 +7,7 @@ use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
 use crate::clock::{Instant, within};
-use crate::defect::{CatchDefect, Defect};
+use crate::defect::{CatchDefect, Defect, write_task_defect};
 use crate::stop::StopSignal;
 
 struct Level {
@@ -80,7 +80,12 @@ impl Level {
         Task { handle }
     }
 
-    fn spawn_durable<F>(&self, deadline: Instant, future: F) -> DurableAttempt<F::Output>
+    fn spawn_durable<F>(
+        &self,
+        component: &'static str,
+        deadline: Instant,
+        future: F,
+    ) -> DurableAttempt<F::Output>
     where
         F: Future + Send + 'static,
         F::Output: Send + 'static,
@@ -88,14 +93,18 @@ impl Level {
         let tokens = self.tokens();
         let handle = tokio::spawn(async move {
             let _tokens = tokens;
-            match within(deadline, CatchDefect::new(future)).await {
-                Ok(Ok(answer)) => AttemptEnd::Answered(answer),
-                Ok(Err(defect)) => AttemptEnd::Panicked(defect),
-                Err(passed) => match passed.late() {
-                    Some(Err(defect)) => AttemptEnd::Panicked(defect),
-                    Some(Ok(_)) | None => AttemptEnd::DeadlinePassed,
-                },
+            let end = CatchDefect::new(async move {
+                match within(deadline, future).await {
+                    Ok(answer) => AttemptEnd::Answered(answer),
+                    Err(_) => AttemptEnd::DeadlinePassed,
+                }
+            })
+            .await
+            .unwrap_or_else(AttemptEnd::Panicked);
+            if let AttemptEnd::Panicked(defect) = &end {
+                write_task_defect(component, defect);
             }
+            end
         });
         DurableAttempt { handle }
     }
@@ -136,12 +145,17 @@ impl Scope {
         self.level.spawn(future)
     }
 
-    pub fn spawn_durable<F>(&self, deadline: Instant, future: F) -> DurableAttempt<F::Output>
+    pub fn spawn_durable<F>(
+        &self,
+        component: &'static str,
+        deadline: Instant,
+        future: F,
+    ) -> DurableAttempt<F::Output>
     where
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        self.level.spawn_durable(deadline, future)
+        self.level.spawn_durable(component, deadline, future)
     }
 
     pub async fn close(self) {
@@ -177,12 +191,17 @@ impl Spawner {
         self.level.spawn(future)
     }
 
-    pub fn spawn_durable<F>(&self, deadline: Instant, future: F) -> DurableAttempt<F::Output>
+    pub fn spawn_durable<F>(
+        &self,
+        component: &'static str,
+        deadline: Instant,
+        future: F,
+    ) -> DurableAttempt<F::Output>
     where
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        self.level.spawn_durable(deadline, future)
+        self.level.spawn_durable(component, deadline, future)
     }
 }
 

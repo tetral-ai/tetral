@@ -13,7 +13,7 @@ use tetral_runtime_core::ids::RuntimeProcessId;
 use tetral_runtime_core::ports::{BridgeCalls, RoutingProxyPort};
 use tetral_runtime_kernel::{
     AttemptEnd, Instant, RetryPolicy, Schedule, Spawner, Stopped, now, race, retry, sleep_until,
-    within, write_task_defect,
+    within,
 };
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
@@ -131,16 +131,16 @@ async fn durable<B: BridgeCalls, M: BridgeMethod>(
     deadline: Instant,
 ) -> Result<M::Response, RuntimeFailure> {
     match pod
-        .spawn_durable(deadline, calls.call::<M>(request, Some(deadline)))
+        .spawn_durable(
+            LIFECYCLE_COMPONENT,
+            deadline,
+            calls.call::<M>(request, Some(deadline)),
+        )
         .end()
         .await
     {
         AttemptEnd::Answered(answer) => answer,
-        AttemptEnd::DeadlinePassed | AttemptEnd::Cancelled => {
-            Err(RuntimeFailure::BridgeCall(GrpcCode::DeadlineExceeded))
-        }
-        AttemptEnd::Panicked(defect) => {
-            write_task_defect(LIFECYCLE_COMPONENT, &defect);
+        AttemptEnd::DeadlinePassed | AttemptEnd::Panicked(_) | AttemptEnd::Cancelled => {
             Err(RuntimeFailure::BridgeCall(GrpcCode::DeadlineExceeded))
         }
     }

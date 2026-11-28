@@ -8,6 +8,8 @@ use tetral_runtime_kernel::{
 use tetral_runtime_testkit::{TestClock, run};
 use tokio::sync::oneshot;
 
+const ASKER: &str = "a-test-asker";
+
 #[test]
 fn a_close_stops_each_raced_wait_and_returns_after_every_task_has_ended() {
     run(TestClock::Paused, async {
@@ -53,7 +55,7 @@ fn a_dropped_scope_aborts_its_tasks_but_an_attempt_of_a_durable_write_runs_to_it
     run(TestClock::Paused, async {
         let scope = Scope::root();
         let (answer, answered) = oneshot::channel();
-        let attempt = scope.spawn_durable(now() + Duration::from_secs(5), async move {
+        let attempt = scope.spawn_durable(ASKER, now() + Duration::from_secs(5), async move {
             sleep(Duration::from_secs(1)).await;
             let _ = answer.send("committed");
             "committed"
@@ -74,7 +76,7 @@ fn a_close_waits_for_an_attempt_in_flight_until_its_deadline_and_the_attempt_end
     run(TestClock::Paused, async {
         let scope = Scope::root();
         let started = now();
-        let attempt = scope.spawn_durable(started + Duration::from_millis(3000), async {
+        let attempt = scope.spawn_durable(ASKER, started + Duration::from_millis(3000), async {
             sleep(Duration::from_secs(3600)).await;
         });
         scope.close().await;
@@ -97,7 +99,7 @@ fn an_attempt_resumed_at(
         let scope = Scope::root();
         let (send, received) = oneshot::channel::<Reply>();
         let line = line!() + 5;
-        let attempt = scope.spawn_durable(now() + Duration::from_millis(35), async move {
+        let attempt = scope.spawn_durable(ASKER, now() + Duration::from_millis(35), async move {
             match received.await {
                 Ok(Reply::Answer) => "committed",
                 Ok(Reply::Panic) | Err(_) => {
@@ -193,46 +195,149 @@ fn a_task_that_panics_ends_with_a_defect_at_its_source_line_and_ends_no_other_ta
 
 struct PanicsWhenDropped;
 
+const PANICS_WHEN_DROPPED_LINE: u32 = line!() + 4;
+
 impl Drop for PanicsWhenDropped {
     fn drop(&mut self) {
         panic!("the test's value panics when dropped");
     }
 }
 
+fn task_defects<T>(run_with: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
+    let recorded = tetral_runtime_testkit::pod_harness::recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    let outcome = run_with();
+    let records = recorded
+        .lines
+        .records()
+        .into_iter()
+        .filter(|record| record["msg"] == "task.defect")
+        .map(tetral_runtime_testkit::pod_harness::shaped)
+        .collect();
+    (outcome, records)
+}
+
+fn task_defect_at(line: u32) -> serde_json::Value {
+    serde_json::json!({
+        "event": "task.defect",
+        "event.kind": "task.defect",
+        "operation": "task",
+        "component": ASKER,
+        "error.class": "defect",
+        "error.code": "panic",
+        "error.message_safe": "internal defect",
+        "code.file.path": file!(),
+        "code.line.number": line,
+    })
+}
+
+fn located(end: &AttemptEnd<()>) -> Option<(bool, u32)> {
+    match end {
+        AttemptEnd::Panicked(Defect {
+            location: Some(location),
+        }) => Some((location.file.ends_with("scopes.rs"), location.line)),
+        _ => None,
+    }
+}
+
 #[test]
-fn an_attempt_whose_task_panics_outside_its_future_ends_panicked_without_a_location_and_a_cancelled_one_ends_cancelled()
+fn an_attempt_whose_value_panics_when_dropped_at_its_deadline_ends_panicked_at_that_line_with_one_record_and_a_cancelled_one_writes_none()
  {
-    let panicked = run(TestClock::Paused, async {
-        let scope = Scope::root();
-        let held = PanicsWhenDropped;
-        let attempt = scope.spawn_durable(now() + Duration::from_millis(10), async move {
-            let _held = held;
-            std::future::pending::<()>().await;
+    let line = PANICS_WHEN_DROPPED_LINE;
+    let (panicked, panicked_records) = task_defects(|| {
+        run(TestClock::Paused, async {
+            let scope = Scope::root();
+            let held = PanicsWhenDropped;
+            let attempt =
+                scope.spawn_durable(ASKER, now() + Duration::from_millis(10), async move {
+                    let _held = held;
+                    std::future::pending::<()>().await;
+                });
+            let end = attempt.end().await;
+            scope.close().await;
+            end
+        })
+    });
+    let (cancelled, cancelled_records) = task_defects(|| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a test runtime is built from fixed settings");
+        let attempt = runtime.block_on(async {
+            let scope = Scope::root();
+            let attempt = scope.spawn_durable(
+                ASKER,
+                now() + Duration::from_secs(3600),
+                std::future::pending::<()>(),
+            );
+            tokio::task::yield_now().await;
+            attempt
         });
-        let end = attempt.end().await;
-        scope.close().await;
-        end
+        drop(runtime);
+        run(TestClock::Paused, attempt.end())
     });
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("a test runtime is built from fixed settings");
-    let attempt = runtime.block_on(async {
-        let scope = Scope::root();
-        let attempt = scope.spawn_durable(
-            now() + Duration::from_secs(3600),
-            std::future::pending::<()>(),
-        );
-        tokio::task::yield_now().await;
-        attempt
-    });
-    drop(runtime);
-    let cancelled = run(TestClock::Paused, attempt.end());
     assert_eq!(
-        (panicked, cancelled),
         (
-            AttemptEnd::Panicked(Defect { location: None }),
-            AttemptEnd::Cancelled
+            located(&panicked),
+            panicked_records,
+            cancelled,
+            cancelled_records
+        ),
+        (
+            Some((true, line)),
+            vec![task_defect_at(line)],
+            AttemptEnd::Cancelled,
+            vec![],
+        )
+    );
+}
+
+fn a_panicking_attempt(asker_dropped: bool) -> (Option<AttemptEnd<()>>, bool, u32) {
+    run(TestClock::Paused, async move {
+        let scope = Scope::root();
+        let asking = scope.child();
+        let (send, received) = oneshot::channel::<()>();
+        let line = line!() + 3;
+        let attempt = scope.spawn_durable(ASKER, now() + Duration::from_secs(5), async move {
+            let _ = received.await;
+            panic!("the test's attempt fails");
+        });
+        let asker = asking.spawn(async move { attempt.end().await });
+        tokio::time::advance(Duration::from_millis(10)).await;
+        if asker_dropped {
+            drop(asking);
+            tokio::time::advance(Duration::from_millis(10)).await;
+            let aborted = asker.join().await == Err(TaskFailure::Aborted);
+            let _ = send.send(());
+            scope.close().await;
+            (None, aborted, line)
+        } else {
+            let _ = send.send(());
+            let end = asker.join().await.ok();
+            drop(asking);
+            scope.close().await;
+            (end, false, line)
+        }
+    })
+}
+
+#[test]
+fn the_attempts_own_task_writes_its_one_task_defect_when_the_asker_was_dropped_and_when_it_waits() {
+    let ((dropped, aborted, dropped_line), dropped_records) =
+        task_defects(|| a_panicking_attempt(true));
+    let ((waited, _, waited_line), waited_records) = task_defects(|| a_panicking_attempt(false));
+    assert_eq!(
+        (
+            (dropped, aborted),
+            dropped_records,
+            waited.as_ref().and_then(located),
+            waited_records
+        ),
+        (
+            (None, true),
+            vec![task_defect_at(dropped_line)],
+            Some((true, waited_line)),
+            vec![task_defect_at(waited_line)],
         )
     );
 }
