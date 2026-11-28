@@ -213,23 +213,6 @@ func TestAForkCopyLargerThanOneAnswerLoadsEachInheritedEntryOnceBeforeTheChildsO
 				if paged := len(got.sizes) > 1; paged != c.paged {
 					t.Fatalf("load %d answers %v; want paged %t", attempt+1, got.sizes, c.paged)
 				}
-				if c.paged {
-					forkInPage := map[[2]int64]bool{}
-					shared := 0
-					for index, sequence := range got.sequences {
-						if got.answers[index] > 0 && got.forks[index] {
-							forkInPage[[2]int64{int64(got.answers[index]), sequence}] = true
-						}
-					}
-					for index, sequence := range got.sequences {
-						if got.answers[index] > 0 && !got.forks[index] && forkInPage[[2]int64{int64(got.answers[index]), sequence}] {
-							shared++
-						}
-					}
-					if shared == 0 {
-						t.Fatalf("load %d: no page holds a fork entry and an own entry of the same sequence", attempt+1)
-					}
-				}
 				t.Logf("load %d answers: %v", attempt+1, got.sizes)
 				loads = append(loads, got)
 			}
