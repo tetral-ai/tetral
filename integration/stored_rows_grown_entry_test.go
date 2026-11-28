@@ -162,8 +162,9 @@ func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAn
 		answersBefore int
 		settles       bool
 	}{
-		{"a settlement appends a part after the entry's first answer", 5, 1, true},
-		{"a settlement appends a part after the entry's second answer", 9, 2, true},
+		{"a settlement appends a part after the first of the entry's two answers", 5, 1, true},
+		{"a settlement appends a part after the first of the entry's three answers", 9, 1, true},
+		{"a settlement appends a part after the second of the entry's three answers", 9, 2, true},
 		{"the pod loses the binding after the entry's first answer", 5, 1, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -195,6 +196,7 @@ func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAn
 				t.Fatalf("the cold load states no left-out entry %d", sequence)
 			}
 			continuation := loaded.GetContinuation()
+			selected := s.storedParts(sequence)
 			var held int64
 			var parts int64
 			for answer := range c.answersBefore {
@@ -220,10 +222,15 @@ func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAn
 			}
 			if c.settles {
 				s.settle(s.mainID, call, "a terminal result")
-				_, err = reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: continuation})
-				if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "names entries that changed") {
-					t.Fatalf("the read after the settlement = %v; want FailedPrecondition naming entries that changed", err)
+				if changed := s.storedParts(sequence); len(changed) != len(selected)+1 || !reflect.DeepEqual(changed[:len(selected)], selected) {
+					t.Fatalf("the settlement leaves the entry %d with %d parts; want the %d selected ones and one appended", sequence, len(changed), len(selected))
 				}
+				answered := refusedAtTheLatestInPlaceOfTheChangedContent(ctx, t, reader, scope, continuation, sequence, selected, parts)
+				t.Run("on this code the refusal comes at the first read after the settlement", func(t *testing.T) {
+					if answered != 0 {
+						t.Fatalf("%d answers came after the settlement before the refusal; this code refuses the first read", answered)
+					}
+				})
 				return
 			}
 			s.repairThePod()
@@ -232,6 +239,43 @@ func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAn
 				t.Fatalf("the lost binding's next read of the grown entry = %v, %v; want stale", stale, err)
 			}
 		})
+	}
+}
+
+func refusedAtTheLatestInPlaceOfTheChangedContent(ctx context.Context, t *testing.T, reader contextReader, scope *bridgev1.RuntimeScope, continuation string, sequence int64, selected []string, fromPart int64) int {
+	t.Helper()
+	for answered := 0; ; answered++ {
+		read, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: continuation})
+		if err != nil {
+			if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "names entries that changed") {
+				t.Fatalf("read %d after the settlement = %v; want FailedPrecondition naming entries that changed", answered+1, err)
+			}
+			t.Logf("the read %d after the settlement is refused, after %d answers of unchanged parts", answered+1, answered)
+			return answered
+		}
+		page := read.GetPage()
+		if page == nil {
+			t.Fatalf("read %d after the settlement answers no page; want parts of the entry %d or the refusal", answered+1, sequence)
+		}
+		for _, entry := range page.GetEntries() {
+			if entry.GetSequence() != sequence || entry.GetForkCopy() || entry.GetFirstPartIndex() != fromPart {
+				t.Fatalf("read %d after the settlement holds the entry %d (fork copy %t) from part %d; want the entry %d from part %d",
+					answered+1, entry.GetSequence(), entry.GetForkCopy(), entry.GetFirstPartIndex(), sequence, fromPart)
+			}
+			for _, part := range entry.GetPartsJson() {
+				if fromPart >= int64(len(selected)) || part != selected[fromPart] {
+					t.Fatalf("read %d after the settlement answers the part %d of the changed entry %d; want the refusal at the latest in its place", answered+1, fromPart, sequence)
+				}
+				fromPart++
+			}
+		}
+		if len(page.GetContents()) != 0 {
+			t.Fatalf("read %d after the settlement answers %d rows after the changed entry %d; want the refusal at the latest in place of its changed content", answered+1, len(page.GetContents()), sequence)
+		}
+		if page.GetContinuation() == "" {
+			t.Fatalf("the load goes to its end at read %d after the settlement with the changed entry %d; want the refusal", answered+1, sequence)
+		}
+		continuation = page.GetContinuation()
 	}
 }
 
