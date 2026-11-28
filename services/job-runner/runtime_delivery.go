@@ -956,6 +956,16 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 				}
 			}
 		}
+		if job.Kind == queue.KindRuntimeConfigUpdate {
+			_, bound, err := runtimecontrol.ReadOptionalRuntimeBindingForDeliveryTx(ctx, tx, job.WorkspaceID, job.SessionID)
+			if err != nil {
+				return err
+			}
+			if !bound {
+				plan = RuntimeCommandPlan{StaleAccepted: true}
+				return nil
+			}
+		}
 		binding, err := s.resolveRuntimeTarget(ctx, tx, job)
 		if err != nil {
 			return err

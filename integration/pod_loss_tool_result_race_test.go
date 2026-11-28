@@ -123,7 +123,7 @@ func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 				if n := stored(); n != 0 {
 					t.Fatalf("after the repair: %d results; want the call kept without one", n)
 				}
-				replacement := declareReplacementScope(t, f.bridge.Client, f.runner.Client, scope)
+				replacement := declareReplacementScope(t, f.bridge.Client, f.runner.Client, f.queue, scope)
 				late, err := f.bridge.SettleToolResult(f.ctx, sessionfixture.BridgeToolSettlementRequestForTest(replacement, sessionfixture.BridgeCompletedToolSettlementForTest(toolID, "delivered-by-replacement")))
 				if err != nil || late.GetCommitted() == nil {
 					t.Fatalf("the replacement's settlement of the kept call = %v/%v; want committed", late, err)

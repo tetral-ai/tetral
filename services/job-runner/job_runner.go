@@ -490,7 +490,8 @@ func (r *JobRunner) deadLetterInvalidRuntimeJob(ctx context.Context, job Runtime
 }
 
 func shouldDeferRuntimeConfigResult(job RuntimeJob, result RuntimeDeliveryResult) bool {
-	return job.Kind == queue.KindRuntimeConfigUpdate && result.Status == RuntimeDeliveryRejected
+	return job.Kind == queue.KindRuntimeConfigUpdate && result.Status == RuntimeDeliveryRejected &&
+		(result.Retryable || result.ErrorKind == invalidRuntimeResponse().ErrorKind)
 }
 
 func (r *JobRunner) deferRuntimeConfig(ctx context.Context, job RuntimeJob) error {

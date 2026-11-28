@@ -39,6 +39,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol/resultnotify"
+	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -291,6 +292,7 @@ type toolSession struct {
 	scope     *bridgev1.RuntimeScope
 	request   string
 	turn      string
+	input     string
 	calls     int
 	computers int
 }
@@ -305,13 +307,10 @@ func (f *machineTools) session() *toolSession {
 	n := f.sessions.Add(1)
 	s := &toolSession{f: f, id: fmt.Sprintf("sesn_machine_%d", n), thread: fmt.Sprintf("sthr_machine_%d", n)}
 	sessionfixture.SeedBridgeAPISession(f.t, f.admin, string(f.ws), s.id, s.thread)
-	scope, err := f.runtime.Bind(f.ctx, string(f.ws), s.id, s.thread)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	s.scope = scope
+	s.scope = f.bindByMessage(f.runtime, s.id, s.thread)
+	s.input = f.row(`SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND status='accepted'`, s.id)["runtime_input_id"].(string)
 	s.openTurn()
-	s.startRequest(scope)
+	s.startRequest(s.scope)
 	return s
 }
 
@@ -338,12 +337,23 @@ func (s *toolSession) openTurn() string {
 	if s.turn != "" {
 		return s.turn
 	}
-	running, err := s.f.runtime.Bridge.WriteEvent(s.f.ctx, &bridgev1.WriteEventRequest{Scope: s.scope,
-		RuntimeWriteId: "rwrite_running_" + s.thread, EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`})
+	request := &bridgev1.WriteEventRequest{Scope: s.scope,
+		RuntimeWriteId: "rwrite_running_" + s.thread, EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`}
+	if s.input != "" {
+		request.RunInputIds = []string{s.input}
+	}
+	running, err := s.f.runtime.Bridge.WriteEvent(s.f.ctx, request)
 	if err != nil || running.GetCommitted() == nil {
 		s.f.t.Fatalf("open the turn of %s = %v, %v", s.thread, running, err)
 	}
 	s.turn = running.GetCommitted().GetEventId()
+	if s.input != "" {
+		committed, err := s.f.runtime.Bridge.CommitInputs(s.f.ctx, &bridgev1.CommitInputsRequest{Scope: s.scope, RuntimeInputId: s.input})
+		if err != nil || committed.GetCommitted() == nil {
+			s.f.t.Fatalf("the turn of %s commits the message that bound it = %v, %v", s.thread, committed, err)
+		}
+		s.input = ""
+	}
 	return s.turn
 }
 
@@ -1034,9 +1044,14 @@ func (s *toolSession) hints(uses ...string) []resultnotify.ExecutionResultHint {
 
 func (f *machineTools) deliverThrough(sessionID, dedupe string, sender jobrunner.RuntimeCommandSender) {
 	f.t.Helper()
+	f.deliverThroughRuntime(f.runtime, sessionID, dedupe, sender)
+}
+
+func (f *machineTools) deliverThroughRuntime(runtime *enginetest.Runtime, sessionID, dedupe string, sender jobrunner.RuntimeCommandSender) {
+	f.t.Helper()
 	jobs := queue.NewPostgreSQLStore(f.owner)
 	partition := queue.FormatSessionPartitionKey(f.ws, sessionID)
-	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(jobs, nil), Deliverer: f.runtime.Deliverer(sender),
+	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(jobs, nil), Deliverer: runtime.Deliverer(sender),
 		Config: jobrunner.JobRunnerConfig{LeaseOwner: "machine-tools-delivery", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 	for deadline := time.Now().Add(10 * time.Second); ; {
 		result, err := jobs.LeaseJobRunnerJobs(f.ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "machine-tools-delivery", MaxJobs: 10, LeaseDuration: time.Minute})
@@ -1093,4 +1108,85 @@ func (s *toolSession) takeConfigAfter(before int64) {
 	if len(applied) != 1 || applied[0].GetSessionConfig().GetGeneration() != generation || applied[0].GetBindingId() != s.scope.GetBinding().GetBindingId() {
 		s.f.t.Fatalf("config requests = %#v; want one of generation %d on binding %s", applied, generation, s.scope.GetBinding().GetBindingId())
 	}
+}
+
+func (f *machineTools) bindByMessage(runtime *enginetest.Runtime, sessionID, threadID string) *bridgev1.RuntimeScope {
+	f.t.Helper()
+	inputID := f.queueMessage(sessionID, "bind-"+sessionID+"-"+runtime.ProcessID)
+	return f.bindByDelivery(runtime, sessionID, threadID, queue.FormatRuntimeInputDedupeKey(f.ws, sessionID, inputID))
+}
+
+func (f *machineTools) queueMessage(sessionID, idempotencyKey string) string {
+	f.t.Helper()
+	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(f.t, "api", nil))))
+	appended, err := events.AppendClientEvents(f.ctx, f.ws, sessionID, idempotencyKey, sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{
+		Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "start the session"}}}}})
+	if err != nil || len(appended.Data) != 1 {
+		f.t.Fatalf("the API accepts a message for %s = %v, %v", sessionID, appended, err)
+	}
+	return f.row(`SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND event_ids_json::jsonb ? $2`, sessionID, appended.Data[0].ID)["runtime_input_id"].(string)
+}
+
+func (f *machineTools) bindByHead(runtime *enginetest.Runtime, sessionID, threadID string, sender *recordingRuntimeCommandSender) *bridgev1.RuntimeScope {
+	f.t.Helper()
+	jobs := queue.NewPostgreSQLStore(f.owner)
+	partition := queue.FormatSessionPartitionKey(f.ws, sessionID)
+	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(jobs, nil), Deliverer: runtime.Deliverer(sender),
+		Config: jobrunner.JobRunnerConfig{LeaseOwner: "machine-tools-head", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		result, err := jobs.LeaseJobRunnerJobs(f.ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "machine-tools-head", MaxJobs: 10, LeaseDuration: time.Minute})
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		var head *queue.Job
+		for _, job := range result.Jobs {
+			if job.PartitionKey == partition && head == nil {
+				head = job
+				continue
+			}
+			if _, err := jobs.ReleaseUnstartedJob(f.ctx, queue.ReleaseUnstartedJobRequest{WorkspaceID: job.WorkspaceID, JobID: job.ID, LeaseToken: job.LeaseToken}); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+		if head != nil {
+			before := len(sender.requests)
+			if err := runIssuedLeaseThroughRunner(f.ctx, runner, queueJobProto(head), runner.Config); err != nil {
+				f.t.Fatalf("deliver the Session's first job %s: %v", head.DedupeKey, err)
+			}
+			if len(sender.requests) != before+1 {
+				f.t.Fatalf("the delivery of %s sent %d commands; want one", head.DedupeKey, len(sender.requests)-before)
+			}
+			delivered, ok := sender.requests[before].(enginetest.DeliveredCommand)
+			if !ok {
+				f.t.Fatalf("the delivery of %s sent %#v, which names no binding", head.DedupeKey, sender.requests[before])
+			}
+			scope, err := runtime.Bind(f.ctx, delivered, threadID)
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			return scope
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("no queued job of %s binds it", sessionID)
+		}
+		time.Sleep(result.RetryAfter)
+	}
+}
+
+func (f *machineTools) bindByDelivery(runtime *enginetest.Runtime, sessionID, threadID, dedupe string) *bridgev1.RuntimeScope {
+	f.t.Helper()
+	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	f.deliverThroughRuntime(runtime, sessionID, dedupe, runtimePod)
+	if len(runtimePod.requests) == 0 {
+		f.t.Fatalf("the delivery of %s sent the Runtime nothing", dedupe)
+	}
+	delivered, ok := runtimePod.requests[len(runtimePod.requests)-1].(enginetest.DeliveredCommand)
+	if !ok {
+		f.t.Fatalf("the delivery of %s sent %#v, which names no binding", dedupe, runtimePod.requests[len(runtimePod.requests)-1])
+	}
+	scope, err := runtime.Bind(f.ctx, delivered, threadID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return scope
 }

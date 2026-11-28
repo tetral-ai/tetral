@@ -29,6 +29,7 @@ func TestAnInterruptCancelsByTheOrderOfTheMailbox(t *testing.T) {
 			s := newRowsSession(t)
 			s.configure()
 			first := s.message("first")
+			s.observeBinding()
 			interrupt := s.interrupt(s.mainID)
 			second := s.message("second")
 			s.moveInterruptEvent(position)

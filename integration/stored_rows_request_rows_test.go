@@ -337,8 +337,12 @@ func (s *rowsSession) loadsEveryMessageOnce(when string, inputIDs, texts []strin
 			}
 		}
 		for index, inputID := range inputIDs {
-			if loaded.kinds[inputID] != kinds[index] || loaded.statuses[inputID] != status {
-				s.t.Fatalf("%s, load %d: the row %s is %s %s; want %s %s", when, attempt+1, inputID, loaded.kinds[inputID], loaded.statuses[inputID], kinds[index], status)
+			want := status
+			if status == "queued" {
+				want = s.waitingStatus(inputID)
+			}
+			if loaded.kinds[inputID] != kinds[index] || loaded.statuses[inputID] != want {
+				s.t.Fatalf("%s, load %d: the row %s is %s %s; want %s %s", when, attempt+1, inputID, loaded.kinds[inputID], loaded.statuses[inputID], kinds[index], want)
 			}
 		}
 	}

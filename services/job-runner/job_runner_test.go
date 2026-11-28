@@ -905,35 +905,39 @@ func TestJobRunnerHandlesRuntimeConfigAndCleanupAsSeparateQueueKinds(t *testing.
 	}
 }
 
-func TestJobRunnerDefersSDKConfigRejectionWithoutConsumingAttemptBudget(t *testing.T) {
-	queueClient := &recordingQueueClient{leased: []*queuev1.QueueJob{{
-		Id:             "qjob_config_busy",
-		WorkspaceId:    "ws_bridge",
-		Kind:           "runtime_config_update",
-		LeaseToken:     "lease_config_busy",
-		AttemptCount:   1,
-		MaxAttempts:    5,
-		PayloadVersion: 1,
-		PayloadJson:    `{"workspace_id":"ws_bridge","session_id":"sesn_1","config_generation":7}`,
-	}}}
-	deliverer := &recordingDeliverer{
-		result: RuntimeDeliveryResult{
-			Status:       RuntimeDeliveryRejected,
-			Retryable:    false,
-			ErrorKind:    "runtime_control_not_accepted",
-			ErrorMessage: "runtime rejected config",
-		},
-	}
-	runner := &JobRunner{Queue: queueClient, Deliverer: deliverer}
-
-	if err := acquireAndJoin(context.Background(), runner); err != nil {
-		t.Fatalf("acquire and join: %v", err)
-	}
-	if !reflect.DeepEqual(queueClient.transitions, []string{"defer:qjob_config_busy"}) {
-		t.Fatalf("queue transitions = %v; want non-exhausting config defer", queueClient.transitions)
-	}
-	if len(deliverer.finalizations) != 0 {
-		t.Fatalf("config finalizations = %#v; want none", deliverer.finalizations)
+func TestJobRunnerDefersARetryableConfigRejectionAndDeadLettersOneThatIsNot(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result RuntimeDeliveryResult
+		want   string
+	}{
+		{name: "retryable rejection", result: RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: true, ErrorKind: "APPLY_RUNTIME_CONFIG_FAILURE_RUNTIME_PROCESS_NOT_ACCEPTING", ErrorMessage: "runtime rejected operation"}, want: "defer:qjob_config"},
+		{name: "invalid answer", result: invalidRuntimeResponse(), want: "defer:qjob_config"},
+		{name: "rejection that is not retryable", result: RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: false, ErrorKind: "APPLY_RUNTIME_CONFIG_FAILURE_CONFIG_INVALID", ErrorMessage: "runtime rejected operation"}, want: "dead:qjob_config:APPLY_RUNTIME_CONFIG_FAILURE_CONFIG_INVALID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			queueClient := &recordingQueueClient{leased: []*queuev1.QueueJob{{
+				Id:             "qjob_config",
+				WorkspaceId:    "ws_bridge",
+				Kind:           "runtime_config_update",
+				LeaseToken:     "lease_config",
+				AttemptCount:   1,
+				MaxAttempts:    5,
+				PayloadVersion: 1,
+				PayloadJson:    `{"workspace_id":"ws_bridge","session_id":"sesn_1","config_generation":7}`,
+			}}}
+			deliverer := &recordingDeliverer{result: tc.result}
+			runner := &JobRunner{Queue: queueClient, Deliverer: deliverer}
+			if err := acquireAndJoin(context.Background(), runner); err != nil {
+				t.Fatalf("acquire and join: %v", err)
+			}
+			if !reflect.DeepEqual(queueClient.transitions, []string{tc.want}) {
+				t.Fatalf("queue transitions = %v; want %s", queueClient.transitions, tc.want)
+			}
+			if len(deliverer.finalizations) != 0 {
+				t.Fatalf("config finalizations = %#v; want none", deliverer.finalizations)
+			}
+		})
 	}
 }
 

@@ -362,10 +362,7 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 			if err := next.Register(r.f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			scope, err := next.Bind(r.f.ctx, string(r.f.ws), r.s.id, r.s.thread)
-			if err != nil {
-				t.Fatal(err)
-			}
+			scope := r.f.bindByMessage(next, r.s.id, r.s.thread)
 			source := "evt_resume_" + r.c.thread
 			seedBridgeAPIEvent(t, r.f.admin, string(r.f.ws), r.s.id, r.s.thread, source, sessionfixture.NextBridgeAPIEventSequenceForTest(t, r.f.admin, r.s.id, r.s.thread),
 				"agent.tool_use", `{"type":"agent.tool_use","name":"resume_agent","input":{"task_name":"task_`+r.c.thread+`"}}`)

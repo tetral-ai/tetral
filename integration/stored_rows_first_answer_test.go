@@ -98,8 +98,8 @@ func TestTheFirstAnswerOfALoadThatSpansTwoAnswersHoldsEveryNextRowThatFitsWithIt
 				size := proto.Size(first)
 				bodies := 0
 				for index, loaded := range first.GetInputs() {
-					if loaded.GetRuntimeInputId() != ids[index] || loaded.GetStatus() != "queued" {
-						t.Fatalf("load %d: input %d is %s %s; want %s queued", attempt+1, index, loaded.GetRuntimeInputId(), loaded.GetStatus(), ids[index])
+					if loaded.GetRuntimeInputId() != ids[index] || loaded.GetStatus() != s.waitingStatus(ids[index]) {
+						t.Fatalf("load %d: input %d is %s %s; want %s %s", attempt+1, index, loaded.GetRuntimeInputId(), loaded.GetStatus(), ids[index], s.waitingStatus(ids[index]))
 					}
 					if loaded.ContentJson != nil {
 						if bodies != index {

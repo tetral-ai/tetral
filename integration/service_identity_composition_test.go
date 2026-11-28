@@ -36,7 +36,9 @@ import (
 	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/kubernetes/kubernetest"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
+	"github.com/tetral-ai/tetral/internal/workspace"
 	bridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	gatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
@@ -122,16 +124,18 @@ func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 		return kubernetes.NewBindingVisibilitySnapshotForTest(true, []kubernetes.BindingCandidate{{Namespace: "tetral-agent-runtime", PodName: "runtime-identity", PodUID: identityPodUID, PodIP: "127.0.0.1"}})
 	})
 	installFixtureRuntimeLoad(t, delivery)
-	declaration, err := delivery.PrepareRuntimeCommand(context.Background(), jobrunner.RuntimeJob{Kind: queue.KindRuntimeConfigUpdate, WorkspaceID: "default", SessionID: "sesn_identity", RuntimeInputID: "runtime_config_update:sesn_identity:1", ConfigGeneration: "1"})
-	if err != nil || declaration.AttemptedBinding.BindingID == "" {
-		t.Fatalf("production Runner binding declaration: %v %+v", err, declaration)
+	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtimeDB)))
+	if _, err := events.AppendClientEvents(context.Background(), workspace.DefaultID, "sesn_identity", "identity-binding", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{
+		Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "start the session"}}}}}); err != nil {
+		t.Fatalf("append the message that binds the Session: %v", err)
 	}
+	bound := bindBySessionHead(t, queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtimeDB)), delivery, "default", "sesn_identity", "thrd_identity")
 	bridgeConn := startIdentityReceiver(t, internalgrpc.Config{ServiceName: "bridge", Authenticator: authenticator(account("tetral-agent-runtime", "agent-runtime"), account("tetral-system", "provider-gateway"), account("tetral-system", "mcp-connector")), MethodAuthorizer: bridge.BridgeAPIMethodAuthorizer, Register: func(s *grpc.Server) { bridge.RegisterBridgeAPI(s, store) }, ServerOptions: []grpc.ServerOption{grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		bridgeEntries.Add(1)
 		return handler(ctx, req)
 	})}})
 	client := bridgev1.NewAgentRuntimeBridgeServiceClient(bridgeConn)
-	scope := &bridgev1.RuntimeScope{WorkspaceId: "default", SessionId: "sesn_identity", SessionThreadId: "thrd_identity", Binding: &bridgev1.RuntimeBindingRef{BindingId: declaration.AttemptedBinding.BindingID, BindingGeneration: declaration.AttemptedBinding.Generation, TargetPodUid: declaration.AttemptedBinding.TargetPodUID, RuntimeProcessId: declaration.AttemptedBinding.RuntimeProcessID}}
+	scope := bound
 	issued, err := client.RefreshRuntimeBindingToken(identityContext("runtime"), &bridgev1.RefreshRuntimeBindingTokenRequest{Scope: scope})
 	if err != nil || issued.GetRuntimeBindingToken() == "" {
 		t.Fatalf("production Bridge binding issuance: %v", err)

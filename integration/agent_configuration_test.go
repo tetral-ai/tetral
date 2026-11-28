@@ -15,8 +15,9 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
-	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
+	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -338,10 +339,18 @@ func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 }
 
 type configDelivery struct {
-	admin   *sql.DB
-	queue   *queue.PostgreSQLQueueStore
-	runner  *jobrunner.PostgreSQLRuntimeDeliveryStore
-	binding jobrunner.RuntimeAttemptedBinding
+	admin  *sql.DB
+	queue  *queue.PostgreSQLQueueStore
+	runner *jobrunner.PostgreSQLRuntimeDeliveryStore
+}
+
+func (c *configDelivery) queryString(t *testing.T, query string, args ...any) string {
+	t.Helper()
+	var value string
+	if err := c.admin.QueryRowContext(context.Background(), query, args...).Scan(&value); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	return value
 }
 
 func newConfigDelivery(t *testing.T, admin *sql.DB, workloads *storagetest.WorkloadDB) *configDelivery {
@@ -381,10 +390,9 @@ func (c *configDelivery) deliver(t *testing.T, sessionID string) {
 				t.Fatal(err)
 			}
 			plan, err := c.runner.PrepareRuntimeCommand(ctx, decoded)
-			if err != nil || plan.RuntimeConfig == nil || plan.AttemptedBinding.BindingID == "" {
-				t.Fatalf("Job Runner's delivery of the Session configuration = %+v, %v", plan, err)
+			if err != nil || !plan.StaleAccepted || plan.RuntimeConfig != nil || plan.AttemptedBinding.BindingID != "" {
+				t.Fatalf("Job Runner's delivery of the unbound Session's configuration = %+v, %v; want it completed with no request", plan, err)
 			}
-			c.binding = plan.AttemptedBinding
 			if acked, err := c.queue.Ack(ctx, queue.AckRequest{WorkspaceID: job.WorkspaceID, JobID: job.ID, LeaseToken: job.LeaseToken, Now: time.Now().UTC()}); err != nil || !acked {
 				t.Fatalf("ACK of the configuration delivery = %t, %v", acked, err)
 			}
@@ -406,17 +414,23 @@ func (c *configDelivery) writeRunningThroughBridge(t *testing.T, workloads *stor
 	if err := c.admin.QueryRowContext(ctx, `SELECT main_thread_id FROM sessions WHERE id = $1`, sessionID).Scan(&threadID); err != nil {
 		t.Fatal(err)
 	}
-	if c.binding.BindingID == "" {
-		t.Fatal("the Session has no binding from a configuration delivery")
+	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "api", nil))))
+	if _, err := events.AppendClientEvents(ctx, workspace.DefaultID, sessionID, "config-copy-run", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{
+		Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "start the run"}}}}}); err != nil {
+		t.Fatalf("the API accepts the message that starts the run: %v", err)
 	}
+	scope := bindBySessionHead(t, c.queue, c.runner, "default", sessionID, threadID)
+	inputID := c.queryString(t, `SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND status='accepted'`, sessionID)
 	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "bridge", nil)))
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, c.binding.BindingID, c.binding.Generation, c.binding.TargetPodUID)
-	scope.Binding.RuntimeProcessId = c.binding.RuntimeProcessID
 	running, err := store.WriteEvent(ctx, &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_config_copy_running", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`,
+		RunInputIds: []string{inputID},
 	})
 	if err != nil || running.GetCommitted() == nil {
 		t.Fatalf("the run's running event through Bridge = %v/%v; want committed", running, err)
+	}
+	if committed, err := store.CommitInputs(ctx, &bridgev1.CommitInputsRequest{Scope: scope, RuntimeInputId: inputID}); err != nil || committed.GetCommitted() == nil {
+		t.Fatalf("the run's commit of the message = %v/%v", committed, err)
 	}
 	var status string
 	if err := c.admin.QueryRowContext(ctx, `SELECT status FROM session_runtime_status WHERE workspace_id = 'default' AND session_id = $1`, sessionID).Scan(&status); err != nil || status != "running" {

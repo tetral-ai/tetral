@@ -135,6 +135,8 @@ func TestTheSessionIdleIsBuiltFromTheThreadRows(t *testing.T) {
 		s := newRowsSession(t)
 		s.configure()
 		child := s.seedChildOfAMainThreadThatNeverRan(id.New("sthr_"))
+		s.accept(sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage, SessionThreadID: child,
+			Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "work alone"}}})
 		childRun, _ := s.openRun(child, "")
 		s.exhaustRetries(child, childRun)
 		if got := s.sessionIdles(); len(got) != 1 || got[0] != "end_turn" {

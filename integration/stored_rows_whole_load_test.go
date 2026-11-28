@@ -116,8 +116,8 @@ func TestAColdLoadOfQueuedRowsThatFitsOneAnswerIsReturnedWholeWithNoContinuation
 				loaded := s.loadAllThrough(ctx, reader, s.scope(s.mainID), nil)
 				t.Logf("load %d answers %v", attempt+1, loaded.sizes)
 				for _, inputID := range rows {
-					if loaded.statuses[inputID] != "queued" {
-						t.Fatalf("load %d: the row %s is %q; want queued", attempt+1, inputID, loaded.statuses[inputID])
+					if loaded.statuses[inputID] != s.waitingStatus(inputID) {
+						t.Fatalf("load %d: the row %s is %q; want %s", attempt+1, inputID, loaded.statuses[inputID], s.waitingStatus(inputID))
 					}
 				}
 				if fmt.Sprint(loaded.order) != fmt.Sprint(rows) || strings.Join(loaded.texts, "|") != strings.Join(accepted, "|") {

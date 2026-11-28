@@ -13,13 +13,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/id"
 	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -34,6 +38,7 @@ type separatedOwners struct {
 	bridge                    *agentruntimebridge.PostgreSQLBridgeAPIStore
 	bridgeTrace               *bridgeExecutionQueryTracer
 	queue                     *queue.PostgreSQLQueueStore
+	workloads                 *storagetest.WorkloadDB
 	sessionID, threadID       string
 }
 
@@ -48,7 +53,7 @@ func newSeparatedOwners(t *testing.T, suffix string, mcp bool) *separatedOwners 
 	bridgeDB := installed.OpenWorkload(t, "bridge", bridgeTrace)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
-	f := &separatedOwners{ctx: ctx, admin: admin, runnerDB: installed.DB, bridgeDB: bridgeDB, peerDB: peerDB, bridgeTrace: bridgeTrace, sessionID: "sesn_separated_" + suffix, threadID: "thr_separated_" + suffix}
+	f := &separatedOwners{ctx: ctx, admin: admin, runnerDB: installed.DB, bridgeDB: bridgeDB, peerDB: peerDB, bridgeTrace: bridgeTrace, workloads: installed, sessionID: "sesn_separated_" + suffix, threadID: "thr_separated_" + suffix}
 	if mcp {
 		seedMCPFamilySession(t, admin, f.sessionID, f.threadID, "claude")
 	} else {
@@ -60,7 +65,7 @@ func newSeparatedOwners(t *testing.T, suffix string, mcp bool) *separatedOwners 
 	runnerClient := dbconnect.NewClientForTesting(installed.DB)
 	bridgeClient := dbconnect.NewClientForTesting(bridgeDB)
 	seedFixtureRuntimeProcess(t, bridgeClient, "tetral-agent-runtime", "pod_separation")
-	f.runner = jobrunner.NewJobRunnerRuntimeDeliveryStore(runnerClient, nil, jobrunner.JobRunnerConfig{AgentRuntimeGRPCPort: 9090}, func() enginekubernetes.BindingVisibilitySnapshot {
+	f.runner = jobrunner.NewJobRunnerRuntimeDeliveryStore(runnerClient, nil, jobrunner.JobRunnerConfig{AgentRuntimeGRPCPort: 9090, SessionIdleCleanup: time.Hour}, func() enginekubernetes.BindingVisibilitySnapshot {
 		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, []enginekubernetes.BindingCandidate{{Namespace: "tetral-agent-runtime", PodName: "runtime-separation", PodUID: "pod_separation", PodIP: "127.0.0.1"}})
 	})
 	installFixtureRuntimeLoad(t, f.runner)
@@ -89,11 +94,20 @@ func (f *separatedOwners) configJob(generation string) jobrunner.RuntimeJob {
 
 func (f *separatedOwners) declare(t *testing.T) *bridgev1.RuntimeScope {
 	t.Helper()
-	plan, err := f.runner.PrepareRuntimeCommand(f.ctx, f.configJob("1"))
-	if err != nil || plan.RuntimeConfig == nil || plan.AttemptedBinding.BindingID == "" {
-		t.Fatalf("Runner binding declaration: %#v/%v", plan, err)
+	job, lease := f.input(t)
+	sender := separatedSender()
+	worker := f.worker(sender)
+	if err := runIssuedLeaseThroughRunner(f.ctx, worker, cleanupQueueJobProto(lease), worker.Config); err != nil {
+		t.Fatalf("deliver the input that binds the Session: %v", err)
 	}
-	return observedAttemptScope(f.configJob("1"), plan.AttemptedBinding)
+	for _, request := range sender.requests {
+		if accepted, ok := request.(*agentruntimev1.AcceptInputRequest); ok && accepted.GetRuntimeInputId() == job.RuntimeInputID {
+			return &bridgev1.RuntimeScope{WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: f.threadID, Binding: &bridgev1.RuntimeBindingRef{
+				BindingId: accepted.GetBindingId(), BindingGeneration: accepted.GetBindingGeneration(), TargetPodUid: accepted.GetTargetPodUid(), RuntimeProcessId: accepted.GetRuntimeProcessId()}}
+		}
+	}
+	t.Fatalf("Runner requests = %#v; want the input %s accepted", sender.requests, job.RuntimeInputID)
+	return nil
 }
 
 func (f *separatedOwners) cold(t *testing.T, scope *bridgev1.RuntimeScope) *bridgev1.LoadContextResponse {
@@ -161,7 +175,7 @@ func (f *separatedOwners) count(t *testing.T, query string, args ...any) int {
 func (f *separatedOwners) input(t *testing.T) (jobrunner.RuntimeJob, *queue.Job) {
 	t.Helper()
 	service := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.peerDB)))
-	if _, err := service.AppendClientEvents(f.ctx, workspace.DefaultID, f.sessionID, "separated-input", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "exercise separated owners"}}}}}); err != nil {
+	if _, err := service.AppendClientEvents(f.ctx, workspace.DefaultID, f.sessionID, id.New("separated_input_"), sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "exercise separated owners"}}}}}); err != nil {
 		t.Fatal(err)
 	}
 	leased, err := leaseJobRunnerJobs(f.queue, "separation-input", 1)
@@ -249,6 +263,9 @@ func acquireJobRunnerJobs(ctx context.Context, runner *jobrunner.JobRunner, want
 
 func repairRuntimePodLoss(ctx context.Context, store *jobrunner.PostgreSQLRuntimeDeliveryStore) (int, error) {
 	run := jobrunner.NewRuntimePodLossRepair(store, nil, nil).RepairRun(ctx)
+	if run.FirstFailure != nil {
+		return run.Repaired, fmt.Errorf("%w: %w", run.Err(), run.FirstFailure)
+	}
 	return run.Repaired, run.Err()
 }
 
@@ -267,4 +284,45 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buffer.String()
+}
+
+func (f *separatedOwners) declareIdle(t *testing.T) *bridgev1.RuntimeScope {
+	t.Helper()
+	scope := f.declare(t)
+	inputID := f.row(t, `SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND status='accepted'`, f.sessionID)
+	running, err := f.bridge.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "rwrite_running_" + inputID,
+		EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`, RunInputIds: []string{inputID}})
+	if err != nil || running.GetCommitted() == nil {
+		t.Fatalf("open the run of the input that bound the Session = %v, %v", running, err)
+	}
+	if committed, err := f.bridge.CommitInputs(f.ctx, &bridgev1.CommitInputsRequest{Scope: scope, RuntimeInputId: inputID}); err != nil || committed.GetCommitted() == nil {
+		t.Fatalf("commit the input that bound the Session = %v, %v", committed, err)
+	}
+	if idle, err := f.bridge.FinishIdle(f.ctx, &bridgev1.FinishIdleRequest{Scope: scope, RunId: running.GetCommitted().GetEventId(),
+		StopReason: &bridgev1.IdleStopReason{Type: "end_turn"}}); err != nil || idle.GetCommitted() == nil {
+		t.Fatalf("end the run of the input that bound the Session = %v, %v", idle, err)
+	}
+	return scope
+}
+
+func (f *separatedOwners) row(t *testing.T, query string, args ...any) string {
+	t.Helper()
+	var value string
+	if err := f.admin.QueryRowContext(f.ctx, query, args...).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func (f *separatedOwners) updateTools(t *testing.T, tools string) {
+	t.Helper()
+	client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
+	service := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client), nil)
+	patch := agent.RawArray{}
+	if err := json.Unmarshal([]byte(tools), &patch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Update(f.ctx, workspace.DefaultID, f.sessionID, session.UpdateRequest{ToolsPatch: &patch}); err != nil {
+		t.Fatalf("the API's update of the Session's tools: %v", err)
+	}
 }

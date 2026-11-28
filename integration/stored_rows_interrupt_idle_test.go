@@ -143,6 +143,7 @@ func TestTheSessionIdleAfterAnInterruptNamesOnlyTheCallsThatStillWait(t *testing
 	t.Run("an idle thread of a bound Session that published no status", func(t *testing.T) {
 		s := newRowsSession(t)
 		s.configure()
+		s.acceptByTheRuntime(s.message("held by the Runtime"))
 		if got := s.count(`SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type LIKE 'session.status_%'`); got != 0 {
 			t.Fatalf("the new Session has %d status events", got)
 		}

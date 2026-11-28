@@ -157,13 +157,16 @@ func TestATaskNotificationThatARunTookAndWhoseDeliveriesRanOutIsHandedBackWithIt
 				t.Fatalf("the notification after the repeated handoff = %+v with %d pending recovery jobs; want %+v with one", got, b.recoveryJobs(queue.StatusPending), handedBack)
 			}
 
-			scope, err := holder.Bind(b.f.ctx, string(b.f.ws), b.s.id, b.c.thread)
-			if err != nil || scope.GetBinding().GetBindingId() == lost.GetBindingId() {
-				t.Fatalf("the next binding = %v, %v; want one other than %s", scope.GetBinding(), err, lost.GetBindingId())
-			}
 			runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+			binder := runtimePod
+			if !deliverFirst {
+				binder = &recordingRuntimeCommandSender{err: status.Error(codes.Unavailable, "the acceptance answer is lost")}
+			}
+			scope := b.f.bindByHead(holder, b.s.id, b.c.thread, binder)
+			if scope.GetBinding().GetBindingId() == lost.GetBindingId() {
+				t.Fatalf("the next binding = %v; want one other than %s", scope.GetBinding(), lost.GetBindingId())
+			}
 			if deliverFirst {
-				b.settleNewJob(t, runtimePod)
 				if delivered := notificationDeliveries(runtimePod); delivered != 1 {
 					t.Fatalf("the new job delivered the notification %d times; want once", delivered)
 				}

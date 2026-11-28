@@ -224,7 +224,7 @@ func TestPostgreSQLRuntimePodLossReplacementQueueCustodyPreservesInboxOrder(t *t
 		t.Fatalf("replacement Queue order = %v; want mixed-kind Inbox creation order [%s %s %s]", ordered, earlyID, middleID, lateID)
 	}
 	runtimeClient := dbconnect.NewClientForTesting(runtime)
-	replacementScope := declareReplacementScope(t, runtimeClient, runtimeClient, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID))
+	replacementScope := declareReplacementScope(t, runtimeClient, runtimeClient, queue.NewPostgreSQLStore(runtimeClient), sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID))
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox
 		SET status='accepted',binding_id=$2,binding_generation=$4,target_pod_uid=$3
 		WHERE workspace_id='default' AND session_id=$1`, sessionID, replacementScope.GetBinding().GetBindingId(), replacementScope.GetBinding().GetTargetPodUid(), replacementScope.GetBinding().GetBindingGeneration()); err != nil {

@@ -13,11 +13,11 @@ that reach `computer-hub` without the edge.
 Bridge through the client its test gives it, whose connection sends the
 bearer token that the test's identity stand-in maps to the service account
 `tetral-agent-runtime/agent-runtime`: it registers its process
-(`RegisterRuntimeProcess`, then an accepting `ReportRuntimeProcess`), takes a
-binding of a Session through Job Runner's delivery store
-(`PrepareRuntimeCommand` of a configuration update, the store seeing this
-client as its only Runtime pod and reading its placement load from an
-endpoint the client serves) and loads it with `LoadContext`. Before each
+(`RegisterRuntimeProcess`, then an accepting `ReportRuntimeProcess`), loads the
+binding that the delivery of an input placed (`Bind`, given the command Job
+Runner sent to this client's pod) with `LoadContext`. Job Runner's delivery
+store behind it sees this client as its only Runtime pod and reads its
+placement load from an endpoint the client serves. Before each
 machine-bound call it writes the model request start and the tool-use event
 with the permission its test names (`allow` when it names none) and route
 capability `machine_tool` (`machine_control` for `write_stdin`), as the Runtime

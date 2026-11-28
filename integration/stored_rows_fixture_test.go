@@ -31,6 +31,7 @@ import (
 )
 
 type rowsSession struct {
+	boundBy    string
 	t          *testing.T
 	ctx        context.Context
 	admin      *sql.DB
@@ -158,10 +159,27 @@ func (s *rowsSession) runtimeContext(podUID string) context.Context {
 	return internalgrpcauth.ContextWithIdentity(s.ctx, internalgrpcauth.Identity{ServiceAccount: internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: podUID})
 }
 
+func (s *rowsSession) waitingStatus(inputID string) string {
+	if inputID == s.boundBy {
+		return "delivering"
+	}
+	return "queued"
+}
+
 func (s *rowsSession) observeBinding() {
 	s.t.Helper()
-	err := s.admin.QueryRowContext(s.ctx, `SELECT binding_id, binding_generation, agent_runtime_pod_uid FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, s.sessionID).
-		Scan(&s.bindingID, &s.generation, &s.podUID)
+	read := func() error {
+		return s.admin.QueryRowContext(s.ctx, `SELECT binding_id, binding_generation, agent_runtime_pod_uid FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, s.sessionID).
+			Scan(&s.bindingID, &s.generation, &s.podUID)
+	}
+	err := read()
+	if dbconnect.IsNoRows(err) {
+		partition := queue.FormatSessionPartitionKey(workspace.DefaultID, s.sessionID)
+		leased := s.leaseJob("the Session's first queued job, whose delivery binds it", func(job *queue.Job) bool { return job.PartitionKey == partition })
+		s.boundBy = s.runtimeJob(leased).RuntimeInputID
+		s.deliverUnanswered(leased)
+		err = read()
+	}
 	if err != nil {
 		s.t.Fatalf("the Session's binding: %v", err)
 	}
@@ -177,6 +195,17 @@ func (s *rowsSession) configure() {
 	leased := s.leaseJob("the configuration's delivery", func(job *queue.Job) bool {
 		return job.Kind == queue.KindRuntimeConfigUpdate && job.PartitionKey == partition
 	})
+	if s.bindingID == "" {
+		plan, err := s.runner.PrepareRuntimeCommand(s.ctx, s.runtimeJob(leased))
+		if err != nil || !plan.StaleAccepted || plan.RuntimeConfig != nil || plan.AttemptedBinding.BindingID != "" {
+			s.t.Fatalf("Job Runner's delivery of the unbound Session's configuration = %+v, %v; want it completed with no request", plan, err)
+		}
+		if bindings := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`); bindings != 0 {
+			s.t.Fatalf("the configuration's delivery left %d bindings; want none", bindings)
+		}
+		s.ack(leased)
+		return
+	}
 	if plan := s.prepare(leased); plan.RuntimeConfig == nil {
 		s.t.Fatalf("Job Runner's delivery of the configuration = %+v", plan)
 	}

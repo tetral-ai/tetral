@@ -14,7 +14,10 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/protocol"
+	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
+	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
 func (f *machineTools) createDrive() string {
@@ -593,4 +596,24 @@ func TestAChangeAfterADriveChangeWaitsUntilItsConfigIsDelivered(t *testing.T) {
 		t.Fatalf("POST /v1/sessions/%s after the config job's delivery = %d %s; want 200 with the title", s.id, got, answer)
 	}
 	s.rebind(team, "read_write")
+}
+
+func TestTheConfigJobOfAnUnboundSessionCompletesWithNoRequestAndNoBinding(t *testing.T) {
+	f := newMachineTools(t)
+	const sessionID, threadID = "sesn_machine_unbound", "sthr_machine_unbound"
+	sessionfixture.SeedBridgeAPISession(t, f.admin, string(f.ws), sessionID, threadID)
+	team := f.createDrive()
+	status, body := f.developer(http.MethodPost, "/v1/sessions/"+sessionID+"/drives", driveBody(team, "read_only"))
+	requireBindingBody(t, status, body, http.StatusCreated, team, "read_only")
+	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	f.deliverThrough(sessionID, queue.FormatRuntimeConfigUpdateDedupeKey(f.ws, sessionID, "2"), runtimePod)
+	if len(runtimePod.requests) != 0 {
+		t.Fatalf("Runtime requests of the unbound Session's config job = %#v; want none", runtimePod.requests)
+	}
+	if bindings := f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, sessionID); bindings != 0 {
+		t.Fatalf("the config job left %d bindings; want none", bindings)
+	}
+	if got, answer := f.developer(http.MethodPost, "/v1/sessions/"+sessionID+"/drives/"+team, `{"access":"read_write"}`); got != http.StatusOK {
+		t.Fatalf("a drive change after the completed config job = %d %s; want 200", got, answer)
+	}
 }

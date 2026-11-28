@@ -17,7 +17,7 @@ import (
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
-func (b childTask) loseThePodAndRebind(t *testing.T) *bridgev1.RuntimeScope {
+func (b childTask) loseThePodAndRebind(t *testing.T) (*bridgev1.RuntimeScope, notificationState) {
 	t.Helper()
 	lost := b.c.scope.GetBinding()
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads.OpenWorkload(t, "job_runner", nil)), b.f.admin, 9090)
@@ -30,17 +30,15 @@ func (b childTask) loseThePodAndRebind(t *testing.T) *bridgev1.RuntimeScope {
 	if bindings := b.f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, b.s.id); bindings != 0 {
 		t.Fatalf("the repair left %d bindings", bindings)
 	}
-	scope, err := b.f.runtime.Bind(b.f.ctx, string(b.f.ws), b.s.id, b.c.thread)
-	if err != nil {
-		t.Fatalf("bind the Session again: %v", err)
-	}
+	repaired := b.notificationState(t)
+	scope := b.f.bindByHead(b.f.runtime, b.s.id, b.c.thread, &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}})
 	if proto.Equal(scope.GetBinding(), lost) {
 		t.Fatalf("the Session is bound again under the lost binding %v", lost)
 	}
 	if _, err := b.f.runtime.Bridge.LoadContext(b.f.ctx, &bridgev1.LoadContextRequest{Scope: scope}); err != nil {
 		t.Fatalf("the child's cold load under the new binding: %v", err)
 	}
-	return scope
+	return scope, repaired
 }
 
 func TestAfterAPodLossTheReplacementBindingCommitsTheTaskNotificationTheLostRunTookOnceAndRefusesOneNoRunTook(t *testing.T) {
@@ -61,8 +59,11 @@ func TestAfterAPodLossTheReplacementBindingCommitsTheTaskNotificationTheLostRunT
 					t.Fatalf("the notification after the interrupt = %+v; want committed by the run %s with one entry", interrupted, run)
 				}
 			}
-			scope := b.loseThePodAndRebind(t)
-			recovered := b.notificationState(t)
+			if taken == "no run took the notification" {
+				b.f.queueMessage(b.s.id, "queued-before-the-loss-"+b.s.id)
+			}
+			scope, recovered := b.loseThePodAndRebind(t)
+			rebound := b.notificationState(t)
 			operations := func() int {
 				return b.f.count(`SELECT count(*) FROM session_bridge_operations WHERE session_id=$1 AND operation=$2`, b.s.id, runtimecontrol.OperationCommitTaskNotificationResult)
 			}
@@ -72,8 +73,11 @@ func TestAfterAPodLossTheReplacementBindingCommitsTheTaskNotificationTheLostRunT
 				if recovered.status != "queued" || recovered.runID != "" || recovered.entries != "0:" {
 					t.Fatalf("the unclaimed notification after the repair = %+v; want queued with no run and no entry", recovered)
 				}
+				if !reflect.DeepEqual(rebound, recovered) {
+					t.Fatalf("the unclaimed notification after the queued message bound the Session again = %+v; want it unchanged at %+v", rebound, recovered)
+				}
 				_, err := b.commitResult(scope)
-				if status.Code(err) != codes.FailedPrecondition || !reflect.DeepEqual(b.notificationState(t), recovered) || operations() != before {
+				if status.Code(err) != codes.FailedPrecondition || !reflect.DeepEqual(b.notificationState(t), rebound) || operations() != before {
 					t.Fatalf("the new holder's commit of a notification no run took = %v; want FailedPrecondition and nothing written", err)
 				}
 				return
@@ -81,9 +85,12 @@ func TestAfterAPodLossTheReplacementBindingCommitsTheTaskNotificationTheLostRunT
 				if recovered.status != "queued" || recovered.runID != run || recovered.entries != "0:" || recovered.events != "0:" {
 					t.Fatalf("the claimed notification after the repair = %+v; want queued, named by the run %s, with no entry", recovered, run)
 				}
+				if rebound.status != "accepted" || rebound.runID != run || rebound.entries != "0:" || rebound.events != "0:" {
+					t.Fatalf("the claimed notification after its delivery bound the Session again = %+v; want accepted, named by the run %s, with no entry", rebound, run)
+				}
 			default:
-				if !reflect.DeepEqual(recovered, interrupted) {
-					t.Fatalf("the repair changed the committed notification from %+v to %+v", interrupted, recovered)
+				if !reflect.DeepEqual(recovered, interrupted) || !reflect.DeepEqual(rebound, interrupted) {
+					t.Fatalf("the repair and the next binding changed the committed notification from %+v to %+v and %+v", interrupted, recovered, rebound)
 				}
 			}
 			committed, err := b.commitResult(scope)

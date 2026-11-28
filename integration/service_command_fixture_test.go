@@ -9,6 +9,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/tetral-ai/tetral/integration/enginetest"
+	"github.com/tetral-ai/tetral/internal/workspace"
+	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 
 	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
@@ -32,17 +37,57 @@ func observedAttemptScope(job jobrunner.RuntimeJob, attempt jobrunner.RuntimeAtt
 	return &bridgev1.RuntimeScope{WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID, Binding: &bridgev1.RuntimeBindingRef{BindingId: attempt.BindingID, BindingGeneration: attempt.Generation, TargetPodUid: attempt.TargetPodUID, RuntimeProcessId: attempt.RuntimeProcessID}}
 }
 
-func declareReplacementScope(t *testing.T, registrar, client *dbconnect.Client, previous *bridgev1.RuntimeScope) *bridgev1.RuntimeScope {
+func declareReplacementScope(t *testing.T, registrar, client *dbconnect.Client, jobs *queue.PostgreSQLQueueStore, previous *bridgev1.RuntimeScope) *bridgev1.RuntimeScope {
+	t.Helper()
 	seedFixtureRuntimeProcess(t, registrar, "tetral-agent-runtime", "pod_replacement")
 	store := jobrunner.NewJobRunnerRuntimeDeliveryStore(client, nil, jobrunner.JobRunnerConfig{AgentRuntimeGRPCPort: 9090}, func() kubernetes.BindingVisibilitySnapshot {
 		return kubernetes.NewBindingVisibilitySnapshotForTest(true, []kubernetes.BindingCandidate{{Namespace: "tetral-agent-runtime", PodName: "runtime-replacement", PodUID: "pod_replacement", PodIP: "10.255.0.10"}})
 	})
 	installFixtureRuntimeLoad(t, store)
-	plan, err := store.PrepareRuntimeCommand(context.Background(), jobrunner.RuntimeJob{Kind: queue.KindRuntimeConfigUpdate, WorkspaceID: previous.GetWorkspaceId(), SessionID: previous.GetSessionId(), ConfigGeneration: "1", RuntimeInputID: "runtime_config_update:" + previous.GetSessionId() + ":1"})
-	if err != nil || plan.RuntimeConfig == nil || plan.AttemptedBinding.BindingID == "" {
-		t.Fatalf("declare replacement Runtime binding: %#v/%v", plan, err)
+	return bindBySessionHead(t, jobs, store, previous.GetWorkspaceId(), previous.GetSessionId(), previous.GetSessionThreadId())
+}
+
+func bindBySessionHead(t *testing.T, jobs *queue.PostgreSQLQueueStore, store *jobrunner.PostgreSQLRuntimeDeliveryStore, workspaceID, sessionID, threadID string) *bridgev1.RuntimeScope {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	partition := queue.FormatSessionPartitionKey(workspace.ID(workspaceID), sessionID)
+	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(jobs, nil), Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: store, Sender: runtimePod},
+		Config: jobrunner.JobRunnerConfig{LeaseOwner: "session-head-delivery", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
+	for {
+		result, err := jobs.LeaseJobRunnerJobs(ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "session-head-delivery", MaxJobs: 10, LeaseDuration: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var head *queue.Job
+		for _, job := range result.Jobs {
+			if job.PartitionKey == partition && head == nil {
+				head = job
+				continue
+			}
+			if _, err := jobs.ReleaseUnstartedJob(ctx, queue.ReleaseUnstartedJobRequest{WorkspaceID: job.WorkspaceID, JobID: job.ID, LeaseToken: job.LeaseToken}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if head != nil {
+			if err := runIssuedLeaseThroughRunner(ctx, runner, queueJobProto(head), runner.Config); err != nil {
+				t.Fatalf("deliver the Session's first job %s: %v", head.DedupeKey, err)
+			}
+			if len(runtimePod.requests) != 1 {
+				t.Fatalf("the delivery of %s sent %#v; want one command", head.DedupeKey, runtimePod.requests)
+			}
+			delivered, ok := runtimePod.requests[0].(enginetest.DeliveredCommand)
+			if !ok || delivered.GetBindingId() == "" {
+				t.Fatalf("the delivery of %s sent %#v, which names no binding", head.DedupeKey, runtimePod.requests[0])
+			}
+			return &bridgev1.RuntimeScope{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, Binding: &bridgev1.RuntimeBindingRef{
+				BindingId: delivered.GetBindingId(), BindingGeneration: delivered.GetBindingGeneration(), TargetPodUid: delivered.GetTargetPodUid(), RuntimeProcessId: delivered.GetRuntimeProcessId()}}
+		}
+		if err := awaitJobRunnerLeaseRetry(ctx, result); err != nil {
+			t.Fatalf("no queued job of %s binds it: %v", sessionID, err)
+		}
 	}
-	return &bridgev1.RuntimeScope{WorkspaceId: previous.GetWorkspaceId(), SessionId: previous.GetSessionId(), SessionThreadId: previous.GetSessionThreadId(), Binding: &bridgev1.RuntimeBindingRef{BindingId: plan.AttemptedBinding.BindingID, BindingGeneration: plan.AttemptedBinding.Generation, TargetPodUid: plan.AttemptedBinding.TargetPodUID, RuntimeProcessId: plan.AttemptedBinding.RuntimeProcessID}}
 }
 
 func fixtureRuntimeLoadClient(t *testing.T) *http.Client {

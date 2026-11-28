@@ -53,3 +53,13 @@ at a later cold `LoadContext`:
 The new configuration never reinterprets the request turn in
 flight, emitted `agent.tool_use` events, pending approvals, pending waits or
 running tool calls.
+
+Job Runner treats a delivery by what the Runtime can hold and by its answer:
+
+| Case | Job |
+| --- | --- |
+| the Session has no binding | completed with no request and no binding; the next cold load reads the generation |
+| `applied`, `duplicate`, `no_residency` | completed |
+| `rejected` with `retryable: true` | deferred through the Queue's `Defer`, which counts no attempt |
+| `rejected` with `retryable: false` | dead-lettered (`APPLY_RUNTIME_CONFIG_FAILURE_CONFIG_INVALID` is one) |
+| an answer outside the protocol | deferred |

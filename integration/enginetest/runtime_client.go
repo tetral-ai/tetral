@@ -12,7 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/integration/transporttest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/kubernetes"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -83,17 +82,22 @@ func (r *Runtime) Register(ctx context.Context) error {
 	return nil
 }
 
-func (r *Runtime) Bind(ctx context.Context, workspaceID, sessionID, threadID string) (*bridgev1.RuntimeScope, error) {
-	job := jobrunner.RuntimeJob{Kind: queue.KindRuntimeConfigUpdate, WorkspaceID: workspaceID, SessionID: sessionID, SessionThreadID: threadID, ConfigGeneration: "1", RuntimeInputID: "runtime_config_update:" + sessionID + ":1"}
-	plan, err := r.delivery.PrepareRuntimeCommand(ctx, job)
-	if err != nil {
-		return nil, fmt.Errorf("take a Runtime binding: %w", err)
+type DeliveredCommand interface {
+	GetWorkspaceId() string
+	GetSessionId() string
+	GetBindingId() string
+	GetBindingGeneration() int64
+	GetTargetPodUid() string
+	GetRuntimeProcessId() string
+}
+
+func (r *Runtime) Bind(ctx context.Context, delivered DeliveredCommand, threadID string) (*bridgev1.RuntimeScope, error) {
+	if delivered.GetBindingId() == "" || delivered.GetTargetPodUid() != r.Pod.UID || delivered.GetRuntimeProcessId() != r.ProcessID {
+		return nil, fmt.Errorf("delivered command on binding %s targets pod %s process %s, not this client's pod %s process %s",
+			delivered.GetBindingId(), delivered.GetTargetPodUid(), delivered.GetRuntimeProcessId(), r.Pod.UID, r.ProcessID)
 	}
-	attempt := plan.AttemptedBinding
-	if attempt.BindingID == "" || attempt.TargetPodUID != r.Pod.UID {
-		return nil, fmt.Errorf("runtime binding %+v does not target this client's Pod %s", attempt, r.Pod.UID)
-	}
-	scope := &bridgev1.RuntimeScope{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, Binding: &bridgev1.RuntimeBindingRef{BindingId: attempt.BindingID, BindingGeneration: attempt.Generation, TargetPodUid: attempt.TargetPodUID, RuntimeProcessId: attempt.RuntimeProcessID}}
+	scope := &bridgev1.RuntimeScope{WorkspaceId: delivered.GetWorkspaceId(), SessionId: delivered.GetSessionId(), SessionThreadId: threadID, Binding: &bridgev1.RuntimeBindingRef{
+		BindingId: delivered.GetBindingId(), BindingGeneration: delivered.GetBindingGeneration(), TargetPodUid: delivered.GetTargetPodUid(), RuntimeProcessId: delivered.GetRuntimeProcessId()}}
 	if _, err := r.Bridge.LoadContext(ctx, &bridgev1.LoadContextRequest{Scope: scope}); err != nil {
 		return nil, fmt.Errorf("load the bound context: %w", err)
 	}

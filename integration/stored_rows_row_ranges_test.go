@@ -247,7 +247,8 @@ func TestAMailboxRowLargerThanOneAnswerTravelsInRangesOfItsStoredContentBetweenO
 			t.Logf("%s answers %v; the rows %v are %v; the large row's reads %+v", label, loaded.answers, order, states, loaded.reads[large.inputID])
 		}
 	}
-	loads("queued", []string{"messages queued ", "messages queued ", "messages queued "})
+	s.observeBinding()
+	loads("queued", []string{"messages " + s.waitingStatus(before) + " ", "messages " + s.waitingStatus(large.inputID) + " ", "messages " + s.waitingStatus(after) + " "})
 
 	pod, deliverer := s.podBehindTheCommandClient()
 	want := []string{"messages accepted ", "rejection accepted runtime_command_payload_too_large", "messages accepted "}

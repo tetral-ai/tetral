@@ -216,7 +216,7 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 			if f.count(t, `SELECT count(*) FROM session_tool_calls WHERE session_id=$1 AND tool_use_event_id=$2 AND status='pending' AND decision IS NULL`, f.sessionID, approvalID) != 1 {
 				t.Fatal("loss changed sibling pending approval")
 			}
-			replacement := declareReplacementScope(t, f.bridge.Client, f.runner.Client, scope)
+			replacement := declareReplacementScope(t, f.bridge.Client, f.runner.Client, f.queue, scope)
 			if f.count(t, `SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, f.sessionID) != 1 || f.count(t, `SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1 AND binding_id=$2 AND binding_generation=$3 AND agent_runtime_pod_uid=$4`, f.sessionID, replacement.Binding.BindingId, replacement.Binding.BindingGeneration, replacement.Binding.TargetPodUid) != 1 {
 				t.Fatal("current binding does not match actual replacement receipt identity")
 			}
