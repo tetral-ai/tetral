@@ -288,6 +288,17 @@ impl Harness {
         received(answer, &self.signal).await
     }
 
+    async fn answer_handing_settles<T>(&mut self, answer: &mut QueueReceiver<T>) -> T {
+        loop {
+            let signal = self.signal.clone();
+            if let Ok(Ok(Some(value))) = within(now() + ANSWER_WAIT, answer.receive(&signal)).await
+            {
+                return value;
+            }
+            self.settle_all(Kind::ConfigSettled, 1).await;
+        }
+    }
+
     async fn close(self) {
         drop(self.registry);
         self.root.close().await;
@@ -575,4 +586,71 @@ fn a_stale_generation_answered_duplicate_is_held_in_the_memo_against_other_conte
         );
         h.close().await;
     });
+}
+
+#[derive(Clone, Copy, Debug)]
+enum SettleOrder {
+    NoResidencyThenTheEarlierApplied,
+    TheEarlierAppliedThenNoResidency,
+    ReleaseFirst,
+}
+
+#[test]
+fn a_no_residency_answer_ends_the_memo_and_the_fence_of_its_residency_before_the_release() {
+    for order in [
+        SettleOrder::NoResidencyThenTheEarlierApplied,
+        SettleOrder::TheEarlierAppliedThenNoResidency,
+        SettleOrder::ReleaseFirst,
+    ] {
+        run(async {
+            let mut h = Harness::new();
+            h.resident().await;
+            let mut earlier = h.config(1, 3).await;
+            let mut earlier_settled = Some(h.take(Kind::ConfigSettled).await);
+            let mut cleanup = h.cleanup(1, "cleanup_1").await;
+            let mut release = Some(h.take(Kind::Release).await);
+            if let SettleOrder::ReleaseFirst = order
+                && let Some(message) = release.take()
+            {
+                h.hand(message).await;
+                h.settle_all(Kind::CleanupSettled, 1).await;
+            }
+            let mut gone = h.config(1, 4).await;
+            let mut joined = h.config(1, 4).await;
+            if let SettleOrder::TheEarlierAppliedThenNoResidency = order
+                && let Some(message) = earlier_settled.take()
+            {
+                h.hand(message).await;
+            }
+            let gone = (
+                h.answer_handing_settles(&mut gone).await,
+                h.answer(&mut joined).await,
+            );
+            if let Some(message) = earlier_settled.take() {
+                h.hand(message).await;
+            }
+            let earlier = h.answer(&mut earlier).await;
+            let mut same_binding = h.config(1, 3).await;
+            let same_binding = h.answer_handing_settles(&mut same_binding).await;
+            let mut other_binding = h.config(2, 4).await;
+            let other_binding = h.answer_handing_settles(&mut other_binding).await;
+            if let Some(message) = release.take() {
+                h.hand(message).await;
+                h.settle_all(Kind::CleanupSettled, 1).await;
+            }
+            let cleanup = h.answer(&mut cleanup).await;
+            assert_eq!(
+                (earlier, gone, same_binding, other_binding, cleanup),
+                (
+                    ConfigAnswer::Applied,
+                    (ConfigAnswer::NoResidency, ConfigAnswer::NoResidency),
+                    ConfigAnswer::NoResidency,
+                    ConfigAnswer::NoResidency,
+                    CleanupAnswer::Completed,
+                ),
+                "in the order {order:?}",
+            );
+            h.close().await;
+        });
+    }
 }

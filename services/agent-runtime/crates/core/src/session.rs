@@ -176,9 +176,16 @@ struct Flight {
 struct Entry {
     residency: Residency,
     scope: Scope,
-    fence: Option<BindingFence>,
-    memo: Option<Memo>,
+    custody: Custody,
     state: EntryState,
+}
+
+enum Custody {
+    Held {
+        fence: Option<BindingFence>,
+        memo: Option<Memo>,
+    },
+    Ended,
 }
 
 enum EntryState {
@@ -438,14 +445,19 @@ impl<B: BridgeCalls> Registry<B> {
             } => {
                 if let Some(entry) = self.entry_of(&request.key, residency) {
                     match outcome {
+                        ConfigOutcome::NoResidency => entry.custody = Custody::Ended,
                         ConfigOutcome::Applied | ConfigOutcome::Current | ConfigOutcome::Stale => {
-                            entry.memo = Some(Memo {
-                                generation: request.generation,
-                                digest: request.digest,
-                            });
-                            entry.fence = Some(request.fence.clone());
+                            if let Custody::Held { .. } = entry.custody {
+                                entry.custody = Custody::Held {
+                                    fence: Some(request.fence.clone()),
+                                    memo: Some(Memo {
+                                        generation: request.generation,
+                                        digest: request.digest,
+                                    }),
+                                };
+                            }
                         }
-                        ConfigOutcome::NoResidency | ConfigOutcome::Rejected(_) => {}
+                        ConfigOutcome::Rejected(_) => {}
                     }
                 }
                 let flight = config_flight(&request);
@@ -479,7 +491,10 @@ impl<B: BridgeCalls> Registry<B> {
     fn fence_holds(&self, key: &SessionKey, fence: &BindingFence) -> bool {
         self.sessions
             .get(key)
-            .and_then(|entry| entry.fence.as_ref())
+            .and_then(|entry| match &entry.custody {
+                Custody::Held { fence, .. } => fence.as_ref(),
+                Custody::Ended => None,
+            })
             .is_none_or(|held| held == fence)
     }
 
@@ -527,8 +542,10 @@ impl<B: BridgeCalls> Registry<B> {
             Entry {
                 residency,
                 scope,
-                fence: None,
-                memo: None,
+                custody: Custody::Held {
+                    fence: None,
+                    memo: None,
+                },
                 state: EntryState::Loading {
                     waiters: vec![reply],
                     configs: Vec::new(),
@@ -614,11 +631,17 @@ impl<B: BridgeCalls> Registry<B> {
         let Some(entry) = self.sessions.get_mut(&request.key) else {
             return answer(&reply, ConfigAnswer::NoResidency, signal).await;
         };
-        if let Some(memo) = entry.memo
+        let Custody::Held { memo, .. } = &entry.custody else {
+            return answer(&reply, ConfigAnswer::NoResidency, signal).await;
+        };
+        if let Some(memo) = memo.as_ref().copied()
             && memo.generation == request.generation
         {
             if memo.digest == request.digest {
-                entry.fence = Some(request.fence.clone());
+                entry.custody = Custody::Held {
+                    fence: Some(request.fence.clone()),
+                    memo: Some(memo),
+                };
                 return answer(&reply, ConfigAnswer::Duplicate, signal).await;
             }
             record_identity_conflict(&request.key, request.generation);
