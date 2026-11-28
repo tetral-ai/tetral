@@ -7762,6 +7762,73 @@
           },
           "level": "WARN",
           "log_type": "app"
+        },
+        "workload.command_failed": {
+          "audience": "operators",
+          "errors": {
+            "app": {
+              "class": "process_error",
+              "message_safe": "workload command failed",
+              "cause": true
+            },
+            "configuration": {
+              "class": "process_error",
+              "message_safe": "workload command failed",
+              "cause": true
+            },
+            "database": {
+              "class": "process_error",
+              "message_safe": "workload command failed",
+              "cause": true
+            },
+            "dependency": {
+              "class": "process_error",
+              "message_safe": "workload command failed",
+              "cause": true
+            },
+            "grpc": {
+              "class": "process_error",
+              "message_safe": "workload command failed",
+              "cause": true
+            },
+            "http": {
+              "class": "process_error",
+              "message_safe": "workload command failed",
+              "cause": true
+            },
+            "listener": {
+              "class": "process_error",
+              "message_safe": "workload command failed",
+              "cause": true
+            },
+            "mcp_clients": {
+              "class": "process_error",
+              "message_safe": "workload command failed",
+              "cause": true
+            },
+            "runtime_core": {
+              "class": "process_error",
+              "message_safe": "workload command failed",
+              "cause": true
+            },
+            "wait": {
+              "class": "process_error",
+              "message_safe": "workload command failed",
+              "cause": true
+            }
+          },
+          "fields": {
+            "component": "string",
+            "error.class": "string",
+            "error.code": "string",
+            "error.message": "string",
+            "error.message_safe": "string",
+            "event.kind": "string",
+            "operation": "string",
+            "phase": "string"
+          },
+          "level": "ERROR",
+          "log_type": "app"
         }
       }
     },

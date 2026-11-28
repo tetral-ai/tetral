@@ -6,7 +6,8 @@ beside the Go library in `internal/workload` and the TypeScript library in
 [recording rules](../workload/README.md#recording-rules) with the same record
 fields, the same field allowlist, the same redaction, the same observability
 tables and the same tracing rules, so a Rust service writes no third dialect of
-records. It has no gRPC boundary code and no process runner.
+records. It has no gRPC boundary code and no process runner; it writes the
+record with which a process runner ends a command that failed.
 
 The library installs a `tracing` subscriber. A Rust service records only
 through `tracing` spans and events, `observe` and `write_failure`; it has no
@@ -25,6 +26,7 @@ other logger.
 | `Observation::end` / `end_handled` | Ends the observation with an outcome; `end_handled` also writes `<operation>.failed`, except for a rejection |
 | `Rejection::new(point, cause)` / `CodedError::rejection` | Work that a pressure point refused: its outcome is `rejected`, as in Go and TypeScript, and it writes no failure record |
 | `write_failure(event, code, cause, fields)` | The one entry that writes a failure record |
+| `write_command_failure(failure)` | The record `workload.command_failed` of a process command that failed in a `ProcessPhase`, with the TypeScript library's fields and phase codes |
 | `Cause::of(error)` / `NO_CAUSE` | A failure's shaped cause text |
 | `Traceparent::parse` / `from_header_values` / `current_traceparent` | W3C trace context in and out |
 | `Telemetry::registry` / `metrics_text` | The declared metric families and their Prometheus text |

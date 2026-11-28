@@ -7,6 +7,7 @@ mod fields;
 mod layer;
 mod metrics;
 mod observe;
+mod process;
 mod record;
 mod sink;
 mod spans;
@@ -29,6 +30,7 @@ pub use observe::{
     CodedError, Observation, Rejection, current_traceparent, observe, observe_continuing,
     write_failure,
 };
+pub use process::{CommandFailure, ProcessPhase, write_command_failure};
 pub use record::DiagnosticStats;
 pub use sink::{RecordSink, RecordedLines};
 pub use spans::{SpanExport, Traceparent};
