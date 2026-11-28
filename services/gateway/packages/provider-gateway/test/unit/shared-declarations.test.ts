@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { noCauseSources, parseDeclarations } from "@tetral/ts-observability";
+import type { NoCauseSource } from "@tetral/ts-observability";
 
-const noCauseSourcesOfEveryLibrary = ["command_output", "tool_output", "mcp_server_response", "model_response", "web_backend_response", "remote_git_output", "cli_report", "panic_message"];
+const noCauseSourcesOfEveryLibrary: NoCauseSource[] = ["command_output", "tool_output", "mcp_server_response", "model_response", "web_backend_response", "remote_git_output", "cli_report", "panic_message"];
 
-function tableWithNoCause(source: string): unknown {
+function tableWithNoCause(source: NoCauseSource | "panic"): unknown {
   return {
     service: "declaration-test",
     events: {
