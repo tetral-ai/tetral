@@ -231,8 +231,16 @@ The Thread's turn state is in its row, never derived from events:
 
 - `payload_json` holds only keys its served event carries; Bridge refuses an
   event whose payload holds another key.
-- `processed_at` is set when Runtime has processed the input, by Bridge's
-  delivery and commit path, never at admission.
+- `processed_at` of a client's input event is Engine's completion time for
+  that input. It is set once, never at admission, by whichever ends the input
+  first: the commit of its row, or of an interrupt that cancels it (Bridge's
+  commit, or Job Runner's when it commits an interrupt); Job Runner's
+  settlement of an exhausted delivery whose row no run took; or Job Runner's
+  delivery of an interrupt, for the queued messages that the interrupt's fence
+  cancels (`queue.CancelInterruptFencedMessagesTx`). It does not show that a pod
+  acknowledged the input: the mailbox row's status records the pod's
+  acceptance. An event that Engine writes itself carries `processed_at` from its
+  insert.
 - `insert_stream_position` is the immutable Session-wide insert order: the
   position of the event's first change in `session_event_stream_changes`. The
   writer reserves that identity value under the Session's serialization, stores
