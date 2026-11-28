@@ -240,8 +240,6 @@ func TestPostgreSQLJobRunnerHeartbeatLossYieldsToReclaimedExactOwner(t *testing.
 	}
 }
 
-// traceObservingDeliverer accepts every job and reports the traceparent of the
-// context its delivery ran under.
 type traceObservingDeliverer struct {
 	*recordingDeliverer
 	traceparents chan string
@@ -252,9 +250,6 @@ func (d *traceObservingDeliverer) DeliverRuntimeJob(ctx context.Context, job Run
 	return d.recordingDeliverer.DeliverRuntimeJob(ctx, job)
 }
 
-// A job enqueued under a producer's trace is leased through the Queue service
-// with that trace, and Job Runner runs it under the same trace ID: its Runtime
-// delivery context and its attempt record carry it.
 func TestPostgreSQLJobRunnerRunsLeasedJobUnderItsProducerTrace(t *testing.T) {
 	runtimeDB, _ := storagetest.NewPostgreSQLDBWithAdmin(t)
 	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: ServiceNameJobRunner, SampleRatio: 1})))
@@ -1263,8 +1258,6 @@ type notifyingBridgeQueueClient struct {
 	initialLease chan struct{}
 }
 
-// LeaseJobRunnerJobs stretches Queue's retry hint to one hour, so only the
-// committed-work notification can wake the empty-response wait in time.
 func (c *notifyingBridgeQueueClient) LeaseJobRunnerJobs(ctx context.Context, request *queuev1.LeaseJobRunnerJobsRequest) (*queuev1.LeaseJobRunnerJobsResponse, error) {
 	response, err := c.QueueClient.LeaseJobRunnerJobs(ctx, request)
 	if response != nil {
@@ -1612,8 +1605,6 @@ func int64String(value int64) string {
 	return fmt.Sprintf("%d", value)
 }
 
-// acquireAndJoin is one production acquisition followed by the production
-// join of the jobs it dispatched.
 func acquireAndJoin(ctx context.Context, runner *JobRunner) error {
 	_, err := acquireAndJoinActive(ctx, runner)
 	return err
@@ -1624,10 +1615,6 @@ func acquireAndJoinActive(ctx context.Context, runner *JobRunner) (bool, error) 
 	return acquisition.Dispatched > 0, errors.Join(err, runner.JoinDispatched(ctx))
 }
 
-// acquireAndJoinUntilDispatched repeats acquireAndJoin, as the production loop
-// acquires, until an acquisition dispatches a job. Queue may lease nothing when
-// PostgreSQL exceeds a statement's local budget; an empty acquisition waits
-// Queue's retry hint, for up to 10 s. A failure returns at once.
 func acquireAndJoinUntilDispatched(ctx context.Context, runner *JobRunner) error {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -1644,8 +1631,6 @@ func acquireAndJoinUntilDispatched(ctx context.Context, runner *JobRunner) error
 	}
 }
 
-// leaseJobRunnerJobsUntilLeased repeats the Runner's direct lease the same way
-// until a call leases a job.
 func leaseJobRunnerJobsUntilLeased(ctx context.Context, store *queue.PostgreSQLQueueStore, request queue.LeaseJobRunnerJobsRequest) (queue.LeaseJobRunnerJobsResult, error) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
