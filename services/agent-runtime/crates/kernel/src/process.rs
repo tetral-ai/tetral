@@ -3,9 +3,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use tetral_observability::{
-    Cause, CommandDefect, CommandFailure, Declarations, DiagnosticConfig, Metrics, ProcessPhase,
-    ServiceColdStart, Telemetry, TelemetryOptions, UndeclaredPolicy, write_command_defect,
-    write_command_failure,
+    Cause, CommandDefect, CommandFailure, Declarations, DiagnosticConfig, InstallError, Metrics,
+    ProcessPhase, ServiceColdStart, Telemetry, TelemetryOptions, UndeclaredPolicy,
+    write_command_defect, write_command_failure,
 };
 
 use crate::defect::{Defect, install_panic_hook};
@@ -25,6 +25,54 @@ pub struct ProcessStart {
     pub metrics: Metrics,
 }
 
+#[derive(Debug, thiserror::Error)]
+enum TelemetryStart {
+    #[error("the service's observability table does not parse")]
+    Table,
+    #[error("the span exporter cannot be built")]
+    SpanExport,
+    #[error("the tracing subscriber cannot be installed")]
+    Subscriber,
+}
+
+impl TelemetryStart {
+    fn phase(&self) -> ProcessPhase {
+        match self {
+            TelemetryStart::Table => ProcessPhase::Configuration,
+            TelemetryStart::SpanExport => ProcessPhase::Dependency,
+            TelemetryStart::Subscriber => ProcessPhase::RuntimeCore,
+        }
+    }
+}
+
+fn identified(
+    service: &'static str,
+    environment: Option<&String>,
+    version: Option<&String>,
+) -> TelemetryOptions {
+    let mut options = TelemetryOptions::new(service);
+    if let Some(environment) = environment {
+        options.environment.clone_from(environment);
+    }
+    if let Some(version) = version {
+        options.version.clone_from(version);
+    }
+    options
+}
+
+fn failed_before_telemetry(options: TelemetryOptions, failure: &TelemetryStart) -> ExitCode {
+    if let Ok(fallback) = Telemetry::new(options) {
+        let installed = fallback.install_scoped();
+        write_command_failure(&CommandFailure {
+            phase: failure.phase(),
+            cause: Cause::of(failure),
+        });
+        drop(installed);
+        fallback.shutdown(EXIT_FLUSH_BUDGET);
+    }
+    ExitCode::FAILURE
+}
+
 enum ProcessEnd {
     Completed,
     Failed(CommandFailure),
@@ -38,24 +86,29 @@ where
 {
     let started = std::time::Instant::now();
     install_panic_hook();
-    let Ok(table) = Declarations::parse(identity.table) else {
-        return ExitCode::FAILURE;
+    let fallback = || {
+        identified(
+            identity.service,
+            identity.environment.as_ref(),
+            identity.version.as_ref(),
+        )
     };
-    let mut options = TelemetryOptions::new(identity.service);
-    if let Some(environment) = identity.environment {
-        options.environment = environment;
-    }
-    if let Some(version) = identity.version {
-        options.version = version;
-    }
+    let Ok(table) = Declarations::parse(identity.table) else {
+        return failed_before_telemetry(fallback(), &TelemetryStart::Table);
+    };
+    let mut options = fallback();
     options.config = DiagnosticConfig::from_process_env().unwrap_or_default();
     options.table = Some(table);
     options.undeclared = UndeclaredPolicy::Record;
-    let Ok(telemetry) = Telemetry::new(options) else {
-        return ExitCode::FAILURE;
+    let telemetry = match Telemetry::new(options) {
+        Ok(telemetry) => telemetry,
+        Err(InstallError::SpanExport(_)) => {
+            return failed_before_telemetry(fallback(), &TelemetryStart::SpanExport);
+        }
+        Err(_) => return failed_before_telemetry(fallback(), &TelemetryStart::Table),
     };
     if telemetry.install_global().is_err() {
-        return ExitCode::FAILURE;
+        return failed_before_telemetry(fallback(), &TelemetryStart::Subscriber);
     }
     let start = ProcessStart {
         cold_start: ServiceColdStart::begin(&telemetry, started),

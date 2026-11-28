@@ -28,6 +28,14 @@ struct ProcessEnd {
 }
 
 fn in_its_own_process(case: &str, body: impl FnOnce() -> ExitCode) -> ProcessEnd {
+    in_its_own_process_with(case, &[], body)
+}
+
+fn in_its_own_process_with(
+    case: &str,
+    environment: &[(&str, &str)],
+    body: impl FnOnce() -> ExitCode,
+) -> ProcessEnd {
     if std::env::var(CASE).as_deref() == Ok(case) {
         let code = body();
         std::process::exit(if code == ExitCode::SUCCESS { 0 } else { 1 });
@@ -38,6 +46,7 @@ fn in_its_own_process(case: &str, body: impl FnOnce() -> ExitCode) -> ProcessEnd
     let Ok(output) = Command::new(binary)
         .args(["--exact", case, "--test-threads=1", "--nocapture"])
         .env(CASE, case)
+        .envs(environment.iter().copied())
         .output()
     else {
         panic!("the test binary runs the case in a process of its own");
@@ -196,5 +205,124 @@ fn a_main_task_that_panics_ends_the_process_with_status_one_and_last_writes_the_
             })),
             false
         )
+    );
+}
+
+fn command_failure(end: &ProcessEnd) -> (Option<i32>, Value, Value, Value) {
+    let field = |name: &str| {
+        end.last_record
+            .as_ref()
+            .map_or(Value::Null, |record| record[name].clone())
+    };
+    (
+        end.status,
+        field("event"),
+        field("phase"),
+        field("error.message"),
+    )
+}
+
+fn failed(phase: &str, message: &str) -> (Option<i32>, Value, Value, Value) {
+    (
+        Some(1),
+        json!("workload.command_failed"),
+        json!(phase),
+        json!(message),
+    )
+}
+
+const MAIN_FAILURE: &str = "the main task's configuration failure";
+
+fn a_main_task_that_fails_in_configuration() -> ExitCode {
+    run_process(identity(), |_pod, _start| async {
+        Err(CommandFailure {
+            phase: ProcessPhase::Configuration,
+            cause: Cause::of(&std::io::Error::other(MAIN_FAILURE)),
+        })
+    })
+}
+
+#[test]
+fn a_table_that_does_not_parse_ends_the_process_with_one_command_failure_in_the_configuration_phase()
+ {
+    let end = in_its_own_process(
+        "a_table_that_does_not_parse_ends_the_process_with_one_command_failure_in_the_configuration_phase",
+        || {
+            run_process(
+                ProcessIdentity {
+                    table: "{",
+                    ..identity()
+                },
+                |_pod, _start| async { Ok(()) },
+            )
+        },
+    );
+    assert_eq!(
+        command_failure(&end),
+        failed(
+            "configuration",
+            "the service's observability table does not parse"
+        )
+    );
+}
+
+const COLLECTOR: &str = "https://127.0.0.1:1";
+
+#[test]
+fn an_https_exporter_without_trust_roots_ends_the_process_in_the_dependency_phase_without_the_endpoint_and_with_the_hosts_roots_the_main_task_runs()
+ {
+    let roots = std::env::temp_dir().join(format!(
+        "tetral-process-runner-no-roots-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&roots).expect("the test creates an empty folder of roots");
+    let roots_path = roots.to_string_lossy().into_owned();
+    let case = "an_https_exporter_without_trust_roots_ends_the_process_in_the_dependency_phase_without_the_endpoint_and_with_the_hosts_roots_the_main_task_runs";
+    let without_roots = in_its_own_process_with(
+        case,
+        &[
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", COLLECTOR),
+            ("SSL_CERT_DIR", roots_path.as_str()),
+            ("SSL_CERT_FILE", "/dev/null"),
+        ],
+        a_main_task_that_fails_in_configuration,
+    );
+    let with_roots = in_its_own_process_with(
+        case,
+        &[("OTEL_EXPORTER_OTLP_ENDPOINT", COLLECTOR)],
+        a_main_task_that_fails_in_configuration,
+    );
+    let _ = std::fs::remove_dir_all(&roots);
+    assert_eq!(
+        (
+            command_failure(&without_roots),
+            without_roots.output.contains("127.0.0.1:1"),
+            command_failure(&with_roots),
+        ),
+        (
+            failed("dependency", "the span exporter cannot be built"),
+            false,
+            failed("configuration", MAIN_FAILURE),
+        )
+    );
+}
+
+#[test]
+fn a_process_whose_tracing_subscriber_is_already_installed_ends_with_one_command_failure_in_the_runtime_core_phase()
+ {
+    let end = in_its_own_process(
+        "a_process_whose_tracing_subscriber_is_already_installed_ends_with_one_command_failure_in_the_runtime_core_phase",
+        || {
+            let other = tetral_runtime_testkit::pod_harness::recorded_telemetry();
+            other
+                .telemetry
+                .install_global()
+                .expect("the first subscriber of the process installs");
+            a_main_task_that_fails_in_configuration()
+        },
+    );
+    assert_eq!(
+        command_failure(&end),
+        failed("runtime_core", "the tracing subscriber cannot be installed")
     );
 }
