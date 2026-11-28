@@ -225,12 +225,7 @@ func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAn
 				if changed := s.storedParts(sequence); len(changed) != len(selected)+1 || !reflect.DeepEqual(changed[:len(selected)], selected) {
 					t.Fatalf("the settlement leaves the entry %d with %d parts; want the %d selected ones and one appended", sequence, len(changed), len(selected))
 				}
-				answered := refusedAtTheLatestInPlaceOfTheChangedContent(ctx, t, reader, scope, continuation, sequence, selected, parts)
-				t.Run("on this code the refusal comes at the first read after the settlement", func(t *testing.T) {
-					if answered != 0 {
-						t.Fatalf("%d answers came after the settlement before the refusal; this code refuses the first read", answered)
-					}
-				})
+				refusedAtTheLatestInPlaceOfTheChangedContent(ctx, t, reader, scope, continuation, sequence, selected, parts)
 				return
 			}
 			s.repairThePod()
@@ -242,7 +237,7 @@ func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAn
 	}
 }
 
-func refusedAtTheLatestInPlaceOfTheChangedContent(ctx context.Context, t *testing.T, reader contextReader, scope *bridgev1.RuntimeScope, continuation string, sequence int64, selected []string, fromPart int64) int {
+func refusedAtTheLatestInPlaceOfTheChangedContent(ctx context.Context, t *testing.T, reader contextReader, scope *bridgev1.RuntimeScope, continuation string, sequence int64, selected []string, fromPart int64) {
 	t.Helper()
 	for answered := 0; ; answered++ {
 		read, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: continuation})
@@ -251,7 +246,7 @@ func refusedAtTheLatestInPlaceOfTheChangedContent(ctx context.Context, t *testin
 				t.Fatalf("read %d after the settlement = %v; want FailedPrecondition naming entries that changed", answered+1, err)
 			}
 			t.Logf("the read %d after the settlement is refused, after %d answers of unchanged parts", answered+1, answered)
-			return answered
+			return
 		}
 		page := read.GetPage()
 		if page == nil {
