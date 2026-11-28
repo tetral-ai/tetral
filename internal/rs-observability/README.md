@@ -27,6 +27,7 @@ other logger.
 | `Rejection::new(point, cause)` / `CodedError::rejection` | Work that a pressure point refused: its outcome is `rejected`, as in Go and TypeScript, and it writes no failure record |
 | `write_failure(event, code, cause, fields)` | The one entry that writes a failure record |
 | `write_command_failure(failure)` | The record `workload.command_failed` of a process command that failed in a `ProcessPhase`, with the TypeScript library's fields and phase codes |
+| `ServiceColdStart::begin(telemetry, started)` / `end_phase` / `fail` | The process's `service_pod` cold start, with the TypeScript library's phases `config`, `dependencies` and `ready`: `cold_start.phase_started` and `cold_start.phase_completed` for each phase, one `cold_start.completed` with its outcome, and, when it completes, one sample of `cold_start_phase_seconds` for each phase and one `total` and one `engine` sample of `cold_start_seconds`. A failure records its code once; nothing changes the cold start after it ends |
 | `Cause::of(error)` / `NO_CAUSE` | A failure's shaped cause text |
 | `Traceparent::parse` / `from_header_values` / `current_traceparent` | W3C trace context in and out |
 | `Telemetry::registry` / `metrics_text` | The declared metric families and their Prometheus text |

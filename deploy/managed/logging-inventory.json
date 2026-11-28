@@ -7730,6 +7730,40 @@
     "rs-observability": {
       "source": "internal/rs-observability/observability.json",
       "events": {
+        "cold_start.completed": {
+          "audience": "benchmarks",
+          "fields": {
+            "cold_start.kind": "string",
+            "cold_start.start_kind": "string",
+            "config_ms": "integer",
+            "dependencies_ms": "integer",
+            "outcome": "string",
+            "ready_ms": "integer"
+          },
+          "level": "INFO",
+          "log_type": "app"
+        },
+        "cold_start.phase_completed": {
+          "audience": "benchmarks",
+          "fields": {
+            "cold_start.kind": "string",
+            "cold_start.phase": "string",
+            "config_ms": "integer",
+            "dependencies_ms": "integer",
+            "ready_ms": "integer"
+          },
+          "level": "INFO",
+          "log_type": "app"
+        },
+        "cold_start.phase_started": {
+          "audience": "benchmarks",
+          "fields": {
+            "cold_start.kind": "string",
+            "cold_start.phase": "string"
+          },
+          "level": "INFO",
+          "log_type": "app"
+        },
         "diagnostic.invalid_event": {
           "audience": "operators",
           "fields": {

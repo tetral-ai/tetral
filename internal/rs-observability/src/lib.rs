@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod cold_start;
 mod config;
 mod declarations;
 mod failure;
@@ -14,6 +15,7 @@ mod spans;
 mod telemetry;
 mod time;
 
+pub use cold_start::{ColdStartFailure, ColdStartPhase, ServiceColdStart};
 pub use config::{ConfigError, DIAGNOSTIC_VARIABLES, DiagnosticConfig, Level};
 pub use declarations::{
     Audience, Buckets, DeclarationError, Declarations, DeclaredLevel, ErrorDeclaration,

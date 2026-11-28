@@ -1,6 +1,40 @@
 {
   "service": "rs-observability",
   "events": {
+    "cold_start.completed": {
+      "audience": "benchmarks",
+      "fields": {
+        "cold_start.kind": "string",
+        "cold_start.start_kind": "string",
+        "config_ms": "integer",
+        "dependencies_ms": "integer",
+        "outcome": "string",
+        "ready_ms": "integer"
+      },
+      "level": "INFO",
+      "log_type": "app"
+    },
+    "cold_start.phase_completed": {
+      "audience": "benchmarks",
+      "fields": {
+        "cold_start.kind": "string",
+        "cold_start.phase": "string",
+        "config_ms": "integer",
+        "dependencies_ms": "integer",
+        "ready_ms": "integer"
+      },
+      "level": "INFO",
+      "log_type": "app"
+    },
+    "cold_start.phase_started": {
+      "audience": "benchmarks",
+      "fields": {
+        "cold_start.kind": "string",
+        "cold_start.phase": "string"
+      },
+      "level": "INFO",
+      "log_type": "app"
+    },
     "diagnostic.invalid_event": {
       "audience": "operators",
       "fields": {
@@ -104,6 +138,37 @@
   },
   "operations": {},
   "metrics": {
+    "cold_start_phase_seconds": {
+      "audience": "benchmarks",
+      "buckets": "long",
+      "labels": {
+        "kind": [
+          "service_pod"
+        ],
+        "phase": [
+          "config",
+          "dependencies",
+          "ready"
+        ],
+        "service": "service names"
+      },
+      "type": "histogram"
+    },
+    "cold_start_seconds": {
+      "audience": "benchmarks",
+      "buckets": "long",
+      "labels": {
+        "kind": [
+          "service_pod"
+        ],
+        "scope": [
+          "engine",
+          "total"
+        ],
+        "service": "service names"
+      },
+      "type": "histogram"
+    },
     "tetral_diagnostic_dropped_total": {
       "type": "counter",
       "audience": "operators",

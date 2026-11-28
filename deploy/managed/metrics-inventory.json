@@ -1123,6 +1123,37 @@
       }
     },
     "rs-observability": {
+      "cold_start_phase_seconds": {
+        "audience": "benchmarks",
+        "buckets": "long",
+        "labels": {
+          "kind": [
+            "service_pod"
+          ],
+          "phase": [
+            "config",
+            "dependencies",
+            "ready"
+          ],
+          "service": "service names"
+        },
+        "type": "histogram"
+      },
+      "cold_start_seconds": {
+        "audience": "benchmarks",
+        "buckets": "long",
+        "labels": {
+          "kind": [
+            "service_pod"
+          ],
+          "scope": [
+            "engine",
+            "total"
+          ],
+          "service": "service names"
+        },
+        "type": "histogram"
+      },
       "tetral_diagnostic_dropped_total": {
         "type": "counter",
         "audience": "operators",
