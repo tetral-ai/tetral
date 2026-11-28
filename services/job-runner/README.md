@@ -257,9 +257,14 @@ another page; a run performs at most 8 candidate mutations (3 seconds each)
 and reads at most 8 pages. The cursor moves past a page, including one
 with no candidate, only once its candidates are owner state; a page error or an
 unready watcher keeps it. Reaching the upper key ends the cycle and the run;
-bindings created behind the cursor are reached in the next cycle. A run thus
-reads at most 1,024 raw bindings, so a lost Pod's bindings are reached within
-about ceil(bindings / 1024) runs. Each candidate converges through the locked
+bindings created behind the cursor are reached in the next cycle. The two
+limits bound different things. The scan reads at most 1,024 raw bindings a run,
+so it reads a lost Pod's bindings within about ceil(bindings / 1024) runs. The
+repairs are at most 8 a run, so the candidates it nominates are repaired within
+about ceil(candidates / 8) runs, in nomination order, and a candidate behind
+others waits for them: when 129 bindings of a lost Pod are candidates, 128 idle
+ones ahead of one running, the running one is nominated in the 16th run and
+released in the 17th. Each candidate converges through the locked
 mutation, which re-decides it under Session arbitration, the process lock, the
 current-liveness check, the replacement fence and a fresh confirmation lookup;
 a failed candidate is logged and reconsidered in the next cycle.
