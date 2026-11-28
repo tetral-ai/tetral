@@ -376,12 +376,12 @@ fn committed_registration(call: HeldCall) {
     });
 }
 
-fn report_answer(call: HeldCall, current: bool) {
+fn report_answer(call: HeldCall) {
     let request: bridge::ReportRuntimeProcessRequest = call.request();
     let _ = call.answer(&bridge::ReportRuntimeProcessResponse {
         runtime_process_id: request.runtime_process_id,
         phase: request.phase,
-        current,
+        current: true,
     });
 }
 
@@ -415,7 +415,7 @@ fn reports_keep_the_pod_ready_a_10000_ms_gap_takes_it_out_and_a_stale_answer_end
         let accepting_at = first.at;
         let mut reports = vec![(0, first.remaining.map(|deadline| ms(first.at, deadline)))];
         let mut ready_seen = vec![("before the first report commits", ready(&http).await)];
-        report_answer(first, true);
+        report_answer(first);
         sleep(Duration::from_millis(1)).await;
         ready_seen.push(("after the first report commits", ready(&http).await));
         let mut held = Vec::new();
@@ -425,7 +425,7 @@ fn reports_keep_the_pod_ready_a_10000_ms_gap_takes_it_out_and_a_stale_answer_end
             let at = ms(accepting_at, call.at);
             reports.push((at, call.remaining.map(|deadline| ms(call.at, deadline))));
             match at {
-                2_000 | 4_000 | 6_000 => report_answer(call, true),
+                2_000 | 4_000 | 6_000 => report_answer(call),
                 8_000..=16_000 => {
                     held.push(call);
                     if at == 16_000 {
@@ -435,12 +435,12 @@ fn reports_keep_the_pod_ready_a_10000_ms_gap_takes_it_out_and_a_stale_answer_end
                 }
                 18_000 => {
                     held.clear();
-                    report_answer(call, true);
+                    report_answer(call);
                     sleep(Duration::from_millis(1)).await;
                     ready_seen.push(("after the next commit", ready(&http).await));
                 }
                 _ => {
-                    report_answer(call, false);
+                    let _ = call.fail(GrpcCode::FailedPrecondition);
                     break;
                 }
             }

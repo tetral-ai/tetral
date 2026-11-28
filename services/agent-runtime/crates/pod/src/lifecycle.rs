@@ -24,7 +24,6 @@ pub const ROUTING_PROXY_DEADLINE: Duration = Duration::from_secs(30);
 const ROUTING_PROXY_READ_LIMIT: Duration = Duration::from_secs(1);
 const ROUTING_PROXY_SPACING: Duration = Duration::from_millis(100);
 const REGISTRATION_SPACING: Duration = Duration::from_millis(100);
-const REPORT_FAILURE_LOG_SPACING: Duration = Duration::from_secs(30);
 const LIFECYCLE_COMPONENT: &str = "runtime-lifecycle";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -193,7 +192,10 @@ impl<B: BridgeCalls> Lifecycle<B> {
             {
                 Ok(())
             }
-            Ok(_) | Err(RuntimeFailure::BridgeCall(GrpcCode::FailedPrecondition)) => {
+            Ok(_) => Err(LifecycleFailure::Report(
+                RuntimeFailure::MalformedBridgeAnswer,
+            )),
+            Err(RuntimeFailure::BridgeCall(GrpcCode::FailedPrecondition)) => {
                 Err(LifecycleFailure::Stale)
             }
             Err(failure) => Err(LifecycleFailure::Report(failure)),
@@ -218,7 +220,6 @@ impl<B: BridgeCalls> Lifecycle<B> {
         let mut fresh_until = now() + self.freshness;
         let mut next = now() + self.report_interval;
         let mut failed: u64 = 0;
-        let mut last_logged: Option<Instant> = None;
         loop {
             let waited = self
                 .while_fresh(state, fresh_until, race(&signal, sleep_until(next)))
@@ -237,7 +238,6 @@ impl<B: BridgeCalls> Lifecycle<B> {
                     if failed > 0 {
                         self.record_recovered(failed);
                         failed = 0;
-                        last_logged = None;
                     }
                 }
                 Err(LifecycleFailure::Stale) => {
@@ -246,13 +246,7 @@ impl<B: BridgeCalls> Lifecycle<B> {
                 }
                 Err(failure) => {
                     failed += 1;
-                    let due = last_logged.is_none_or(|logged| {
-                        now().saturating_duration_since(logged) >= REPORT_FAILURE_LOG_SPACING
-                    });
-                    if due {
-                        last_logged = Some(now());
-                        record_report_failed(failed, failure.cause());
-                    }
+                    record_report_failed(failed, failure.cause());
                 }
             }
         }
