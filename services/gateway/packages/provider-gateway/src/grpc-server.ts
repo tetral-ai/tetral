@@ -34,7 +34,9 @@ export interface GatewayGrpcServer {
   readonly shutdown: (deadline?: Date) => Promise<void>;
 }
 
-export function createGatewayGrpcServer(service: ProviderGatewayServiceShell): GatewayGrpcServer {
+export type GatewayGrpcService = Pick<ProviderGatewayServiceShell, "streamProviderRequest" | "providerFrameDeadline" | "recordProviderWriteTimeout" | "recordCompleteFrameWriteStarted" | "recordCompleteFrameWriteCallback" | "recordCompleteFrameWrite" | "runWeb">;
+
+export function createGatewayGrpcServer(service: GatewayGrpcService): GatewayGrpcServer {
   const server = new Server(grpcServerOptions());
   const handlers = new Set<Promise<void>>();
   const implementation: ProviderGatewayServiceServer = {
@@ -82,7 +84,7 @@ export function createGatewayGrpcServer(service: ProviderGatewayServiceShell): G
 }
 
 async function streamProviderRequest(
-  service: ProviderGatewayServiceShell,
+  service: GatewayGrpcService,
   call: ServerWritableStream<ProviderRequest, ProviderStreamEvent>,
 ): Promise<void> {
   const abortController = new AbortController();

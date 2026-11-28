@@ -1,8 +1,7 @@
 import { createInterface } from "node:readline";
 import type { Metadata } from "@grpc/grpc-js";
 import { ProviderStreamEventType, type ProviderRequest, type ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import { createGatewayGrpcServer } from "../../src/grpc-server.js";
-import type { ProviderGatewayServiceShell } from "../../src/service.js";
+import { createGatewayGrpcServer, type GatewayGrpcService } from "../../src/grpc-server.js";
 
 interface StreamScript {
   readonly events: number;
@@ -60,7 +59,7 @@ async function* scripted(request: ProviderRequest, signal: AbortSignal): AsyncGe
   }
 }
 
-const handlers = {
+const handlers: GatewayGrpcService = {
   streamProviderRequest: (request: ProviderRequest, _metadata: Metadata, options: { readonly abortSignal?: AbortSignal } = {}) =>
     scripted(request, options.abortSignal ?? new AbortController().signal),
   providerFrameDeadline: (): number | undefined => undefined,
@@ -74,7 +73,7 @@ const handlers = {
   runWeb: () => Promise.reject(new Error("the scripted Gateway serves no web call")),
 };
 
-const gateway = createGatewayGrpcServer(handlers as unknown as ProviderGatewayServiceShell);
+const gateway = createGatewayGrpcServer(handlers);
 const port = await gateway.bind("127.0.0.1:0");
 emit({ kind: "listening", port });
 
