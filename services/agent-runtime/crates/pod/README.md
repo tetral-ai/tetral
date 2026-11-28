@@ -28,6 +28,13 @@ missing, out of its bounds or of another form fails the parse with a
 | `TETRAL_RUNTIME_MAX_LOCAL_SESSIONS` | 256 | a positive integer of at most 2147483647 |
 | `TETRAL_BRIDGE_<METHOD>_TIMEOUT_MS`, `TETRAL_RUNTIME_REGISTER_TIMEOUT_MS`, `TETRAL_RUNTIME_REPORT_TIMEOUT_MS` | the row's `timeoutMs` in `bridge-method-policy.json` | a positive integer of at most 2147483647, for a `fixed` or a `size_scaled` row only |
 
+The diagnostic variables of `tetral-observability` are parsed through the
+library, and one that does not parse fails the parse with its name. Before the
+process runner starts, `resource_identity` reads the version and the
+environment through the same rows, so that the records of a start carry the
+configured identity; a missing or invalid one leaves the library's default in
+the records, and the parse then fails with its name.
+
 The gRPC server listens on `0.0.0.0:19090` under `standard-routed` and on
 `127.0.0.1:9090` under `hardened`. The report timeout is shorter than the
 report interval, and the report interval is shorter than the freshness time,

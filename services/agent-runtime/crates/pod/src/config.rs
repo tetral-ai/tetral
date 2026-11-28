@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use tetral_observability::{DIAGNOSTIC_VARIABLES, DiagnosticConfig};
 use tetral_runtime_core::bridge_policy::{
     BridgeMethodPolicies, MethodDeadline, PolicyError, bridge_method_timeout_key,
 };
@@ -94,7 +95,7 @@ pub struct ServiceAccount {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionCount(pub u32);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RuntimeConfig {
     pub pod: PodIdentity,
     pub deployment_environment: String,
@@ -113,6 +114,13 @@ pub struct RuntimeConfig {
     pub process_freshness: Duration,
     pub max_local_sessions: SessionCount,
     pub bridge_policies: BridgeMethodPolicies,
+    pub diagnostics: DiagnosticConfig,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceIdentity {
+    pub deployment_environment: Option<String>,
+    pub service_version: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,6 +191,7 @@ pub fn environment_keys() -> Vec<String> {
         .iter()
         .map(|(name, _)| (*name).to_owned())
         .collect();
+    keys.extend(DIAGNOSTIC_VARIABLES.iter().map(|name| (*name).to_owned()));
     keys.extend(
         bridge_method_policies()
             .methods()
@@ -306,8 +315,18 @@ fn with_bridge_overrides(
     Ok(policies)
 }
 
+pub fn resource_identity(values: &BTreeMap<String, String>) -> ResourceIdentity {
+    let environment = Environment { values };
+    ResourceIdentity {
+        deployment_environment: environment.identity(DEPLOYMENT_ENVIRONMENT).ok(),
+        service_version: environment.identity(SERVICE_VERSION).ok(),
+    }
+}
+
 pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, ConfigError> {
     let environment = Environment { values };
+    let diagnostics = DiagnosticConfig::from_env(|key| values.get(key).cloned())
+        .map_err(|error| problem(error.variable(), ConfigProblem::Invalid))?;
     let pod = PodIdentity {
         namespace: environment.identity(POD_NAMESPACE)?,
         name: environment.identity(POD_NAME)?,
@@ -394,5 +413,6 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         process_freshness,
         max_local_sessions: SessionCount(max_local_sessions),
         bridge_policies,
+        diagnostics,
     })
 }

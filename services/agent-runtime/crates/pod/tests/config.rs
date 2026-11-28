@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
-use tetral_runtime_pod::config::{ConfigError, ConfigProblem, parse_config};
+use tetral_runtime_pod::config::{
+    ConfigError, ConfigProblem, ResourceIdentity, parse_config, resource_identity,
+};
 
 fn environment(overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
     let mut values: BTreeMap<String, String> = [
@@ -147,5 +149,54 @@ fn the_refusal_names_the_key_and_none_of_the_supplied_values() {
     assert_eq!(
         refused.map_err(|error| error.to_string()),
         Err("TETRAL_ROUTING_PROXY_REQUIRED is invalid".to_owned())
+    );
+}
+
+#[test]
+fn a_diagnostic_setting_that_does_not_parse_is_refused_with_its_name() {
+    assert_eq!(
+        listen(&[("TETRAL_LOG_LEVEL", "loud")]),
+        refusal("TETRAL_LOG_LEVEL", ConfigProblem::Invalid)
+    );
+}
+
+#[test]
+fn a_missing_or_overlong_version_or_environment_is_refused_and_gives_no_identity() {
+    let overlong = "v".repeat(254);
+    let mut missing = environment(&[]);
+    missing.remove("TETRAL_SERVICE_VERSION");
+    assert_eq!(
+        (
+            parse_config(&missing).map(|_| ()),
+            resource_identity(&missing),
+            listen(&[("TETRAL_DEPLOYMENT_ENVIRONMENT", &overlong)]),
+            resource_identity(&environment(&[(
+                "TETRAL_DEPLOYMENT_ENVIRONMENT",
+                &overlong
+            )])),
+            resource_identity(&environment(&[(
+                "TETRAL_SERVICE_VERSION",
+                &"v".repeat(253)
+            )])),
+        ),
+        (
+            Err(ConfigError {
+                key: "TETRAL_SERVICE_VERSION".to_owned(),
+                problem: ConfigProblem::Missing,
+            }),
+            ResourceIdentity {
+                deployment_environment: Some("local".to_owned()),
+                service_version: None,
+            },
+            refusal("TETRAL_DEPLOYMENT_ENVIRONMENT", ConfigProblem::Invalid),
+            ResourceIdentity {
+                deployment_environment: None,
+                service_version: Some("test".to_owned()),
+            },
+            ResourceIdentity {
+                deployment_environment: Some("local".to_owned()),
+                service_version: Some("v".repeat(253)),
+            },
+        )
     );
 }
