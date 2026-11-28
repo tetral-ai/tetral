@@ -22,9 +22,13 @@ machine-bound call it writes the model request start and the tool-use event
 with the permission its test names (`allow` when it names none) and route
 capability `machine_tool` (`machine_control` for `write_stdin`), as the Runtime
 does, then calls `AdmitToolCall`, `AdmitToolControl` or `CancelToolCall`.
-`Accept` takes a leased input's delivery as the Runtime's acceptance: Job
-Runner's preparation, then its record of the acceptance. It runs no SQL of its
-own; the delivery store runs Job Runner's.
+`AcceptToolConfirmation` takes a leased tool confirmation's delivery as the
+Runtime's acceptance: Job Runner's preparation, then its record of the
+acceptance, with no sender between them. It refuses any other prepared command,
+and a prepared command above the size that Job Runner's sender sends
+(`sessionrpc.MaxRuntimeCommandGRPCMessageBytes`), since no Runtime accepts what
+the sender refuses. It runs no SQL of its own; the delivery store runs Job
+Runner's.
 
 `Developer` (`developer.go`) is a client of the public API in a developer's
 or a Controller's place, held to Engine's OpenAPI file (`api/`); see "The

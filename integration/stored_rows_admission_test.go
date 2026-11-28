@@ -109,7 +109,7 @@ func TestAnAnsweredCallIsAdmittedFromItsStoredDecisionBeforeItsCommit(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.runtime.Accept(f.ctx, job); err != nil {
+	if _, err := f.runtime.AcceptToolConfirmation(f.ctx, job); err != nil {
 		t.Fatalf("the Runtime's acceptance of the answer: %v", err)
 	}
 

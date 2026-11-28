@@ -7,12 +7,16 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
@@ -176,10 +180,21 @@ func (r *Runtime) Prepare(ctx context.Context, job jobrunner.RuntimeJob) (jobrun
 	return r.delivery.PrepareRuntimeCommand(ctx, job)
 }
 
-func (r *Runtime) Accept(ctx context.Context, job jobrunner.RuntimeJob) (bool, error) {
+func (r *Runtime) AcceptToolConfirmation(ctx context.Context, job jobrunner.RuntimeJob) (bool, error) {
 	plan, err := r.delivery.PrepareRuntimeCommand(ctx, job)
 	if err != nil {
 		return false, err
+	}
+	for _, command := range []proto.Message{plan.AcceptInput, plan.AcceptAgentMail, plan.AcceptTask, plan.AcceptNonStarting, plan.ToolConfirmation} {
+		if command == nil || reflect.ValueOf(command).IsNil() {
+			continue
+		}
+		if size := proto.Size(command); size > sessionrpc.MaxRuntimeCommandGRPCMessageBytes {
+			return false, fmt.Errorf("the prepared command of %s holds %d bytes; Job Runner's sender refuses a command above %d, so no Runtime accepts it", job.RuntimeInputID, size, sessionrpc.MaxRuntimeCommandGRPCMessageBytes)
+		}
+	}
+	if plan.ToolConfirmation == nil {
+		return false, fmt.Errorf("delivery of %s prepares no tool confirmation; only a confirmation is taken as accepted without Job Runner's sender", job.RuntimeInputID)
 	}
 	if plan.AttemptedBinding.BindingID == "" {
 		return false, fmt.Errorf("delivery of %s names no binding: %+v", job.RuntimeInputID, plan)
