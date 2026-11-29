@@ -200,6 +200,7 @@ enum SessionCommand {
         thread: SessionThreadId,
         attempt: u64,
         outcome: Result<ThreadHandle, RuntimeFailure>,
+        published: Option<QueueSender<()>>,
     },
     ThreadEnded {
         thread: SessionThreadId,
@@ -1220,11 +1221,15 @@ impl<B: BridgeCalls> Session<B> {
                     thread,
                     attempt,
                     outcome,
+                    published,
                 } => {
                     if let Some(handle) = self.thread_loaded(thread, attempt, outcome) {
                         let _ = handle
                             .configure(Arc::clone(&self.held.config), &signal)
                             .await;
+                    }
+                    if let Some(reply) = published {
+                        answer(&reply, (), &signal).await;
                     }
                 }
                 SessionCommand::ThreadEnded { thread, attempt } => {
@@ -1518,6 +1523,18 @@ async fn load_thread<B: BridgeCalls>(
     let (handle, run) = start_thread(calls, scope, stored, &config, signal.clone());
     let task = thread.spawn(run);
     let thread_id = ids.thread.clone();
+    let _ = session
+        .ask_before(
+            |reply| SessionCommand::ThreadLoaded {
+                thread: thread_id.clone(),
+                attempt,
+                outcome: Ok(handle.clone()),
+                published: Some(reply),
+            },
+            &signal,
+            None,
+        )
+        .await;
     let key = SessionKey {
         workspace: ids.workspace.clone(),
         session: ids.session.clone(),
@@ -1579,15 +1596,16 @@ async fn watch_thread_load(
     session: QueueSender<SessionCommand>,
     signal: StopSignal,
 ) {
-    let outcome = match load.wait(&signal).await {
-        Ok(Ok(outcome)) => outcome,
-        Ok(Err(_)) => Err(RuntimeFailure::MalformedBridgeAnswer),
-        Err(Stopped) => return,
+    let failure = match load.wait(&signal).await {
+        Ok(Ok(Ok(_))) | Err(Stopped) => return,
+        Ok(Ok(Err(failure))) => failure,
+        Ok(Err(_)) => RuntimeFailure::MalformedBridgeAnswer,
     };
     let loaded = SessionCommand::ThreadLoaded {
         thread,
         attempt,
-        outcome,
+        outcome: Err(failure),
+        published: None,
     };
     drop(session.send(loaded, &signal, None).await);
 }

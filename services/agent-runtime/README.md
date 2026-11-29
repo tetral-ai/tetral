@@ -373,10 +373,12 @@ thread whose bounded command queue stays full until the request's
 delivery that finds its Session gone asks readiness again.
 
 Each thread runs its agent's config, taken from the config its Session has
-installed, not from the config its own load carries: when the thread is
-published in memory and again whenever `ApplyRuntimeConfig` installs a newer
-generation, before the command is answered, every resident thread replaces the
-config it holds. The loaded thread does not yet say which agent it runs, so
+installed, not from the config its own load carries. A finished load first
+asks the Session to publish the thread: the Session makes it resident and gives
+it the config installed at that moment, and only then does the load hand the
+thread to the deliveries that wait for it. Whenever `ApplyRuntimeConfig`
+installs a newer generation, every resident thread replaces the config it
+holds before the command is answered. The loaded thread does not yet say which agent it runs, so
 every thread, a sub-agent too, runs the main agent's config, the Session's own.
 
 The port's commit of a control input that Bridge answers with a

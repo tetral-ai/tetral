@@ -3109,6 +3109,32 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
             thread_config(&pod, "sesn_s", "sthr_main").await,
             thread_config(&pod, "sesn_s", "sthr_child").await,
         );
+        let signal = pod.root.signal();
+        let session = pod
+            .registry
+            .resident(key("sesn_s"), &signal)
+            .await
+            .ok()
+            .flatten();
+        let reader = pod.root.spawn({
+            let signal = signal.clone();
+            let scope = bridge::RuntimeScope {
+                session_thread_id: "sthr_reader".to_owned(),
+                ..load("sesn_s").scope.unwrap_or_default()
+            };
+            async move {
+                let session = session?;
+                match session.thread(scope, &signal).await.ok()? {
+                    ThreadReadiness::Ready(first) => first.config(&signal).await.ok(),
+                    ThreadReadiness::Failed(_) => None,
+                }
+            }
+        });
+        let reader_load = pod.bridge.next().await;
+        let during_reader_load = pod.apply(apply(5, "Operate briefly.")).answer().await;
+        let reader_load_end =
+            reader_load.answer(&committed_load("sthr_reader", "subagent", "rin_none"));
+        let first_handle_config = reader.join().await.ok().flatten();
         let shared = match (&main_config, &child_config) {
             (Some(main), Some(child)) => std::sync::Arc::ptr_eq(main, child),
             _ => false,
@@ -3126,6 +3152,11 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
                 child_config.as_deref().cloned(),
                 shared,
                 replaced.map(|old| std::sync::Arc::strong_count(&old)),
+                (
+                    during_reader_load,
+                    reader_load_end,
+                    first_handle_config.as_deref().cloned(),
+                ),
             ),
             (
                 duplicate(),
@@ -3142,6 +3173,11 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
                 parsed(4, "Operate quietly."),
                 true,
                 Some(1),
+                (
+                    applied(),
+                    CallEnd::RanToItsAnswer,
+                    parsed(5, "Operate briefly."),
+                ),
             )
         );
         pod.root.close().await;
