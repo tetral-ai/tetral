@@ -3125,19 +3125,28 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
                     &messages_command(&["fresh"]),
                 ))
                 .answer();
-            let (fresh, reload) = tokio::join!(fresh, async {
-                let call = pod.bridge.next().await;
-                let method = call.method;
-                call.answer(&committed_load("sthr_sesn_q", "main", "rin_done"));
-                method
-            });
+            let mut fresh = std::pin::pin!(fresh);
+            let mut reloads = Vec::new();
+            let fresh = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    tokio::select! {
+                        answered = &mut fresh => break answered,
+                        call = pod.bridge.next() => {
+                            reloads.push(call.method);
+                            call.answer(&committed_load("sthr_sesn_q", "main", "rin_done"));
+                        }
+                    }
+                }
+            })
+            .await
+            .ok();
             let defects = config_records(&recorded)
                 .iter()
                 .filter(|record| record["event"] == "task.defect")
                 .count();
             pod.root.close().await;
             (
-                owing, pending, handed, queued, loads, fresh, reload, defects,
+                owing, pending, handed, queued, loads, fresh, reloads, defects,
             )
         })
     };
@@ -3183,8 +3192,8 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
                     "runtime pod command failed".to_owned()
                 ))),
                 Vec::<&str>::new(),
-                accepted(),
-                "LoadContext",
+                Some(accepted()),
+                vec!["LoadContext"],
                 1,
             )
         )
