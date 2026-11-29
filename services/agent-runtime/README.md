@@ -382,8 +382,11 @@ drains and the cleanup, with each request that joined it, answers
 `CLEANUP_FAILED`, retryable. A cleanup whose reason is `OPERATOR_REQUESTED`
 belongs to a deleted Session: it asks no thread anything, hands nothing back,
 drains the Session and answers `completed`. A Session whose first load is
-still in flight is not yet held, and every cleanup that meets it answers
-`SESSION_BUSY`.
+still in flight answers an expired cleanup `SESSION_BUSY`; a deleted Session's
+cleanup ends that load with the Session's Scope, answers each delivery that
+waits for it `CONTEXT_LOAD_FAILED`, retryable, and answers `completed` once
+the Scope has drained, so the load's result can no longer bring the Session
+into memory.
 
 ### Process registration and shutdown
 
