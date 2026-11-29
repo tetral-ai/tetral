@@ -615,3 +615,61 @@ func TestAParkedRowStaysThroughAFailedTurnAndAPodLossAndIsCancelledByTheMainThre
 		})
 	}
 }
+
+func TestAnAcceptedMachineMessageStaysThroughAnInterruptsCommitAndIsCancelledByTheMainThreadsTerminationOrTheDeletion(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		event  func(t *testing.T, f *machineTools, s *toolSession)
+		ending string
+	}{
+		{name: "the commit of an interrupt of its thread", ending: "unchanged", event: func(t *testing.T, f *machineTools, s *toolSession) {
+			s.interrupt()
+		}},
+		{name: "the main thread's termination", ending: "cancelled live=0", event: func(t *testing.T, f *machineTools, s *toolSession) {
+			if terminated := s.terminate("rwrite_terminate_" + s.id); terminated.GetCommitted() == nil {
+				t.Fatalf("the main thread's termination = %v", terminated)
+			}
+		}},
+		{name: "the deletion of the Session", ending: "cancelled live=0", event: func(t *testing.T, f *machineTools, s *toolSession) {
+			if ended, err := f.runtime.Bridge.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{Scope: s.scope, RuntimeWriteId: "rwrite_end_" + s.request,
+				ModelRequestId: s.request, FinishReason: "stop"}); err != nil || ended.GetCommitted() == nil {
+				t.Fatalf("end the main thread's request = %v, %v", ended, err)
+			}
+			s.finishIdle()
+			client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
+			sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client), nil)
+			if _, err := sessions.Delete(f.ctx, f.ws, s.id); err != nil {
+				t.Fatalf("the API's deletion: %v", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMachineTools(t)
+			s := f.session()
+			computerID, _ := s.preparedUserComputer("laptop")
+			f.ownerTx(func(tx *dbconnect.Tx) error {
+				return computer.WriteMachineMessageTx(f.ctx, tx, f.ws, s.id, computerID, computer.ChangeReplaced, time.Now().UTC())
+			})
+			input := f.row(`SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND input_kind='machine_message' ORDER BY accept_order LIMIT 1`, s.id)["runtime_input_id"].(string)
+			dedupe := queue.FormatRuntimeInputDedupeKey(workspace.ID(f.ws), s.id, input)
+			f.deliverThrough(s.id, dedupe, &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}})
+			row := func() string {
+				t.Helper()
+				return f.row(`SELECT i.status || ' live=' || (SELECT count(*) FROM queue_jobs j WHERE j.dedupe_key=$3 AND j.status IN ('pending','leased'))
+					|| ' updated=' || i.updated_at::text AS state FROM session_runtime_inbox i WHERE i.session_id=$1 AND i.runtime_input_id=$2`, s.id, input, dedupe)["state"].(string)
+			}
+			before := row()
+			if !strings.HasPrefix(before, "accepted live=0 ") {
+				t.Fatalf("the machine message before the event = %s; want accepted with no live job", before)
+			}
+			tc.event(t, f, s)
+			after := row()
+			if tc.ending == "unchanged" && after != before {
+				t.Fatalf("the machine message after %s = %s; want it unchanged: %s", tc.name, after, before)
+			}
+			if tc.ending != "unchanged" && !strings.HasPrefix(after, tc.ending+" ") {
+				t.Fatalf("the machine message after %s = %s; want %s", tc.name, after, tc.ending)
+			}
+		})
+	}
+}
