@@ -19,10 +19,10 @@ the binary `tetral-agent-runtime` of the Rust workspace (`Cargo.toml`,
 `crates/`). The binary starts the pod: it reads its settings, serves the pod's
 gRPC and HTTP servers, waits for the routing proxy, registers its process with
 Bridge and reports it; each command method of the pod answers
-`FAILED_PRECONDITION` while the pod is not ready. `ApplyRuntimeConfig` and
-`CleanupSession` are served; every other command method passes the checks of
-its request and then answers `UNIMPLEMENTED`, until the unit that builds its
-handler. Kubernetes manifests live under
+`FAILED_PRECONDITION` while the pod is not ready. `ApplyRuntimeConfig`,
+`CleanupSession`, `AcceptInput` and `AcceptNonStartingInput` are served; every
+other command method passes the checks of its request and then answers
+`UNIMPLEMENTED`, until the unit that builds its handler. Kubernetes manifests live under
 `k8s/`. The files other services read stand beside the workspace: the
 observability table `observability.json`, the Bridge method policy
 `bridge-method-policy.json`, the names of the routing proxy's SDS resources
@@ -350,6 +350,40 @@ AcceptNonStartingInput carries an input that never starts a run; Job Runner
 delivers it only to the Runtime that already holds the Session. For
 input_kind machine_message its payload_json is
 `{"change": "added" | "removed" | "replaced", "row": <the computer's Runtime row>}`.
+
+AcceptInput hands a thread its input. A thread that is not in memory is cold
+loaded first, once for every delivery that waits for it: `LoadContext`, then
+`ReadInputContent` until no continuation remains, with every entry part and
+row range joined before the thread takes anything. The thread takes from the
+load each row a pod accepted, and each other row whose widest command fits one
+delivery, up to the first that does not. The answer is `accepted` once the
+thread holds the input, `duplicate` for an input it holds or has committed,
+and `IDENTITY_CONFLICT` for other content under the key. A failed load answers
+`CONTEXT_LOAD_FAILED`: not retryable when the pod finds the answers cannot be
+a load or the config does not parse, retryable for every failure a call of
+the load returns. A Session the pod cannot hold is refused with
+`RESOURCE_EXHAUSTED` (`local runtime capacity exceeded`) before any load; a
+thread whose bounded command queue stays full until the request's
+`grpc-timeout` answers `DEADLINE_EXCEEDED` (`thread command queue is full`); a
+delivery that finds its Session gone asks readiness again.
+
+AcceptNonStartingInput loads nothing. A machine message changes the machine
+table of a Session in memory and queues one notice in each main and sub-agent
+thread in memory; a drive sync report reaches its thread when it is in memory.
+
+`CleanupSession` of an expired Session answers `SESSION_BUSY`, retryable,
+while a thread loads, holds an accepted input or has an open run. Otherwise
+every thread hands back, through Bridge's `HandBackThreadInputs`, the rows it
+owes (the main thread its `replaced` machine messages, each thread its drive
+sync reports), and then leaves. A hand-back that fails keeps every thread and
+row for the repeat and answers `CLEANUP_FAILED`, retryable; one answered
+`stale` ends the pod's hold: no further thread hands back, the Session's Scope
+drains and the cleanup, with each request that joined it, answers
+`CLEANUP_FAILED`, retryable. A cleanup whose reason is `OPERATOR_REQUESTED`
+belongs to a deleted Session: it asks no thread anything, hands nothing back,
+drains the Session and answers `completed`. A Session whose first load is
+still in flight is not yet held, and every cleanup that meets it answers
+`SESSION_BUSY`.
 
 ### Process registration and shutdown
 
