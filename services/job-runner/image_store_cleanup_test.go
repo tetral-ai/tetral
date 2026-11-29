@@ -22,10 +22,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Session deletion cleanup, as the job_runner role, deletes every attachment
-// row of the deleted Session and the bytes no other row and no upload entry
-// names, and keeps the bytes another Session's row or an upload entry still
-// names.
 func TestSessionDeleteCleanupReleasesOnlyUnsharedAttachmentBytes(t *testing.T) {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
@@ -82,8 +78,6 @@ func TestSessionDeleteCleanupReleasesOnlyUnsharedAttachmentBytes(t *testing.T) {
 	}
 }
 
-// cleanupBlobExists reports whether the bytes data are stored for the
-// Workspace.
 func cleanupBlobExists(t *testing.T, blobs blob.BlobStore, data string) bool {
 	t.Helper()
 	sum := sha256.Sum256([]byte(data))
@@ -98,7 +92,6 @@ func cleanupBlobExists(t *testing.T, blobs blob.BlobStore, data string) bool {
 	return true
 }
 
-// cleanupMinIO is an S3 blob store on a fresh bucket of the test MinIO.
 func cleanupMinIO(t *testing.T) *blob.S3BlobStore {
 	t.Helper()
 	endpoint := os.Getenv("TETRAL_TEST_MINIO_ENDPOINT")

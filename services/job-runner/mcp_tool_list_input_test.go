@@ -6,9 +6,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/queue"
 )
 
-// An input to a Session whose user computer's instance never reported a
-// local MCP tool list starts its run: the placement's plan accepts the input
-// in the same attempt.
 func TestAnInputStartsItsRunWithNoToolListReported(t *testing.T) {
 	f := newMachineMessageFixture(t, "sesn_no_tool_list")
 	f.exec(`INSERT INTO instances (workspace_id,id,kind,name,registration_state) VALUES ('default','inst_no_tool_list','user','laptop','active')`)

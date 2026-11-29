@@ -32,6 +32,14 @@ registration order, promotes candidates by registration order and records the
 report on the liveness row, committing all of it together. A missing liveness
 row is an invariant error on registration retry and on that path; no row is
 created to repair it.
+Database registration order, never a caller's clock, arbitrates processes:
+a shutdown candidate is abandoned and never takes custody, a draining process
+never returns to accepting, and a superseded registration order never
+promotes. `LockProcessLivenessTx` answers a missing liveness row and a row
+with no report alike as unavailable, which is never proof of process loss.
+`ProcessMayWriteTx` locks the process as `LockProcessTx` does and answers
+whether it may still write for a Session: current, not retired and past
+`starting`, the predicate behind Bridge's `stale`.
 
 The lock graph is:
 

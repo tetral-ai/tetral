@@ -12,9 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Drive sync reports of a Session no Runtime holds stay queued and place no
-// Runtime; the binding of the Session's next placement delivers each once,
-// with the report's task, computer and drive_sync as its payload.
 func TestDriveSyncReportsWaitForTheNextRuntime(t *testing.T) {
 	f := newMachineMessageFixture(t, "sesn_dsync_wait")
 	for _, statement := range []string{
@@ -69,8 +66,6 @@ func TestDriveSyncReportsWaitForTheNextRuntime(t *testing.T) {
 	}
 }
 
-// driveSyncInputs counts the Session's queued drive_sync inputs and their
-// pending or leased jobs.
 func (f *machineMessageFixture) driveSyncInputs() (queued, active int) {
 	f.t.Helper()
 	if err := f.admin.QueryRowContext(f.ctx, `SELECT
