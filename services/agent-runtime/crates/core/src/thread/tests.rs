@@ -293,6 +293,17 @@ fn a_load_is_whole_only_when_every_part_and_every_range_came_in_order_at_its_sta
             pages[2].contents.push(range("rin_99", None, "[]"));
             pages
         }),
+        ("a whole row given with no offset", {
+            let mut pages = in_order.clone();
+            pages[1].contents = vec![range("rin_01", None, &content)];
+            pages[2].contents.clear();
+            pages
+        }),
+        ("a range after a row given with no offset", {
+            let mut pages = in_order.clone();
+            pages[1].contents = vec![range("rin_01", None, head)];
+            pages
+        }),
         ("a load cut before its last answer", in_order[..2].to_vec()),
         ("an answer after the last", {
             let mut pages = in_order.clone();
@@ -308,11 +319,16 @@ fn a_load_is_whole_only_when_every_part_and_every_range_came_in_order_at_its_sta
     assert_eq!(
         outcomes,
         vec![
-            ("in order", Ok(whole)),
+            ("in order", Ok(whole.clone())),
             ("a part out of order", malformed.clone()),
             ("a range at another offset", malformed.clone()),
             ("a range that ends at another size", malformed.clone()),
             ("a content of no listed row", malformed.clone()),
+            ("a whole row given with no offset", Ok(whole.clone())),
+            (
+                "a range after a row given with no offset",
+                malformed.clone()
+            ),
             ("a load cut before its last answer", malformed.clone()),
             ("an answer after the last", malformed),
         ]

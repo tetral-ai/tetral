@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
@@ -14,6 +14,7 @@ pub struct LoadAssembly {
     response: bridge::LoadContextResponse,
     entries: BTreeMap<(Place, i64), usize>,
     inputs: BTreeMap<String, usize>,
+    whole: BTreeSet<String>,
     continuation: String,
 }
 
@@ -40,7 +41,11 @@ impl LoadAssembly {
             }
         }
         let mut inputs = BTreeMap::new();
+        let mut whole = BTreeSet::new();
         for (index, input) in response.inputs.iter().enumerate() {
+            if input.content_json.is_some() {
+                whole.insert(input.runtime_input_id.clone());
+            }
             let held = input.content_json.as_deref().map_or(0, str::len);
             if held as i64 > input.content_bytes
                 || (input.content_json.is_some() && held as i64 != input.content_bytes)
@@ -55,6 +60,7 @@ impl LoadAssembly {
             response,
             entries,
             inputs,
+            whole,
             continuation,
         })
     }
@@ -105,9 +111,18 @@ impl LoadAssembly {
                 .get_mut(index)
                 .ok_or(RuntimeFailure::MalformedBridgeAnswer)?;
             let held = input.content_json.get_or_insert_with(String::new);
+            let given_whole = self.whole.contains(&content.runtime_input_id);
             match content.content_offset {
-                None if held.is_empty() => held.push_str(&content.content_json),
-                Some(offset) if offset == held.len() as i64 => held.push_str(&content.content_json),
+                None if !given_whole
+                    && held.is_empty()
+                    && content.content_json.len() as i64 == input.content_bytes =>
+                {
+                    held.push_str(&content.content_json);
+                    self.whole.insert(content.runtime_input_id);
+                }
+                Some(offset) if !given_whole && offset == held.len() as i64 => {
+                    held.push_str(&content.content_json)
+                }
                 None | Some(_) => return Err(RuntimeFailure::MalformedBridgeAnswer),
             }
             if held.len() as i64 > input.content_bytes {
