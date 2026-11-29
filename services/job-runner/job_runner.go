@@ -800,6 +800,8 @@ func decodeRuntimeConfigUpdateJob(queueJob *queuev1.QueueJob) (RuntimeJob, error
 		JobID:            queueJob.GetId(),
 		LeaseToken:       queueJob.GetLeaseToken(),
 		Kind:             queue.KindRuntimeConfigUpdate,
+		PartitionKey:     queueJob.GetPartitionKey(),
+		DedupeKey:        queueJob.GetDedupeKey(),
 		WorkspaceID:      payload.WorkspaceID,
 		SessionID:        payload.SessionID,
 		RuntimeInputID:   runtimeInputID,
@@ -876,6 +878,7 @@ func decodeSessionDeleteCleanupJob(queueJob *queuev1.QueueJob) (RuntimeJob, erro
 	}
 	return RuntimeJob{
 		JobID: queueJob.GetId(), LeaseToken: queueJob.GetLeaseToken(), Kind: queue.KindSessionDeleteCleanup,
+		PartitionKey: queueJob.GetPartitionKey(), DedupeKey: queueJob.GetDedupeKey(),
 		WorkspaceID: payload.WorkspaceID, SessionID: payload.SessionID,
 		RuntimeInputID: "session_delete_cleanup:" + payload.DeleteCleanupID,
 		CleanupJobID:   payload.DeleteCleanupID, DeleteCleanupID: payload.DeleteCleanupID,

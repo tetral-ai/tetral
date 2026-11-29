@@ -842,6 +842,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, job.WorkspaceID, job.SessionID); err != nil {
 			return err
 		}
+		if preparationAssertsLease(job) {
+			if err := requireRuntimeJobLeaseTx(ctx, tx, job); err != nil {
+				return err
+			}
+		}
 		if job.Kind == queue.KindSessionDeleteCleanup {
 			deletePlan, err := s.prepareSessionDeleteCleanupCommandTx(ctx, tx, job, port, now)
 			if err != nil {
@@ -1331,7 +1336,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) MarkRuntimeInputAccepted(ctx context.Co
 		return false, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
 	}
 	if job.WorkspaceID == "" || job.SessionID == "" || job.RuntimeInputID == "" ||
-		(job.InputKind == "agent_mail" && (job.JobID == "" || job.LeaseToken == "" || job.PartitionKey == "" || job.DedupeKey == "")) ||
+		job.JobID == "" || job.LeaseToken == "" || job.PartitionKey == "" || job.DedupeKey == "" ||
 		attempt.BindingID == "" || attempt.Generation <= 0 || attempt.TargetPodUID == "" || attempt.RuntimeProcessID == "" {
 		return false, runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "runtime job identity is incomplete", Retryable: false}
 	}
@@ -1347,17 +1352,8 @@ func (s *PostgreSQLRuntimeDeliveryStore) MarkRuntimeInputAccepted(ctx context.Co
 		if err := lockRuntimeAttemptProcessTx(ctx, tx, job, attempt); err != nil {
 			return err
 		}
-		if job.InputKind == "agent_mail" {
-			active, err := queue.AssertExactLeaseTx(ctx, tx, queue.ExactLeaseRequest{
-				WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken,
-				Kind: job.Kind, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey,
-			})
-			if err != nil {
-				return err
-			}
-			if !active {
-				return runtimecontrol.PreparationError{Kind: "runtime_queue_lease_stale", Message: "runtime input queue lease is stale", Retryable: true}
-			}
+		if err := requireRuntimeJobLeaseTx(ctx, tx, job); err != nil {
+			return err
 		}
 		if job.InputKind == "task_notification" {
 			closing, err := taskNotificationDeferredByCloseTx(ctx, tx, job)
@@ -1418,6 +1414,9 @@ func (s *PostgreSQLRuntimeDeliveryStore) PrepareRuntimeInputRejection(ctx contex
 	}
 	converted := false
 	err := s.Client.WithWorkspaceTx(ctx, job.WorkspaceID, "jobrunner.prepare_runtime_input_rejection", func(tx *dbconnect.Tx) error {
+		if err := requireRuntimeJobLeaseTx(ctx, tx, job); err != nil {
+			return err
+		}
 		var inboxStatus, inboxKind string
 		err := tx.QueryRow(ctx,
 			`SELECT status, input_kind
@@ -1472,8 +1471,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Con
 		return s.finalizeRuntimeRecoveryDelivery(ctx, job, result)
 	}
 	if job.Kind != queue.KindRuntimeInput || job.WorkspaceID == "" || job.SessionID == "" || job.SessionThreadID == "" || job.RuntimeInputID == "" ||
-		((job.InputKind == "interrupt_control" || job.InputKind == "agent_mail" || result.Status == RuntimeDeliveryBarrierStale) &&
-			(job.JobID == "" || job.LeaseToken == "" || job.PartitionKey == "" || job.DedupeKey == "")) {
+		job.JobID == "" || job.LeaseToken == "" || job.PartitionKey == "" || job.DedupeKey == "" {
 		return RuntimeDeliveryResult{}, runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "runtime delivery finalization identity is incomplete", Retryable: false}
 	}
 	if result.Status != RuntimeDeliveryRejected && result.Status != RuntimeDeliveryBarrierStale {
@@ -1495,6 +1493,15 @@ func (s *PostgreSQLRuntimeDeliveryStore) FinalizeRuntimeDelivery(ctx context.Con
 		if found {
 			finalized = replayed
 			return nil
+		}
+		if result.Status != RuntimeDeliveryBarrierStale && job.InputKind != "interrupt_control" {
+			if err := requireRuntimeJobLeaseTx(ctx, tx, job); err != nil {
+				if errors.Is(err, errRuntimeDeliveryLeaseLost) {
+					finalized = RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}
+					return nil
+				}
+				return err
+			}
 		}
 		if result.Status == RuntimeDeliveryBarrierStale {
 			active, err := runtimecontrol.DeferLeasedRuntimeInputCustodyTx(ctx, tx, runtimecontrol.DeferLeasedRuntimeInputRequest{
@@ -3895,6 +3902,30 @@ func (*runtimeCommandPayloadTooLargeError) Error() string {
 }
 
 var errRuntimeDeliveryLeaseLost = errors.New("runtime delivery lease is lost")
+
+func preparationAssertsLease(job RuntimeJob) bool {
+	switch job.Kind {
+	case queue.KindRuntimeConfigUpdate, queue.KindSessionDeleteCleanup:
+		return true
+	case queue.KindRuntimeInput:
+		return job.InputKind != "interrupt_control"
+	}
+	return false
+}
+
+func requireRuntimeJobLeaseTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) error {
+	active, err := queue.AssertExactLeaseTx(ctx, tx, queue.ExactLeaseRequest{
+		WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken,
+		Kind: job.Kind, PartitionKey: job.PartitionKey, DedupeKey: job.DedupeKey,
+	})
+	if err != nil {
+		return err
+	}
+	if !active {
+		return errRuntimeDeliveryLeaseLost
+	}
+	return nil
+}
 
 func runtimeDeliveryResultFromPrepareError(err error) RuntimeDeliveryResult {
 	if errors.Is(err, errRuntimeDeliveryLeaseLost) {

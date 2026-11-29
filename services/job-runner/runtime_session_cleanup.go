@@ -600,6 +600,9 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeSessionDeleteCleanup(ctx contex
 		if _, err := runtimecontrol.LockSessionRuntimeArbitrationTx(ctx, tx, job.WorkspaceID, job.SessionID); err != nil {
 			return err
 		}
+		if err := requireRuntimeJobLeaseTx(ctx, tx, job); err != nil {
+			return err
+		}
 		var err error
 		state, stale, err = loadSessionDeleteCleanupStateTx(ctx, tx, job, true)
 		if err != nil || stale {
