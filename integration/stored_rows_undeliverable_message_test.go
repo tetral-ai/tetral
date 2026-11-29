@@ -634,6 +634,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 		replay.name("B", rows[1])
 		replay.name("C", rows[2])
 		digest := s.contentDigest(rows[1])
+		seenB := framesThrough(t, frames, func(frame servedFrame) bool { return frame.ID == events[1] })
 		replay.deliver(s.leaseInput(rows[0]))
 		if _, request := replay.deliver(s.leaseInput(rows[1])); request != nil {
 			t.Fatal("a command for B reached the Runtime")
@@ -644,7 +645,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 		s.runAndIdle(rows[0], rows[2])
 		s.requireHistory(append(texts(append(five, large)...), "message A", "message C")...)
 
-		served := framesThrough(t, frames, processedFrameOf(events[2]))
+		served := append(seenB, framesThrough(t, frames, processedFrameOf(events[2]))...)
 		listed := api.list()
 		requireFieldOnlyOn(t, listed, events[1], append(append(append([]string(nil), fiveEvents...), largeEvents...), events...)...)
 		requireListedContent(t, listed, events[1], b)
@@ -667,6 +668,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 		replay.name("B", rows[1])
 		replay.name("C", rows[2])
 		digest := s.contentDigest(rows[1])
+		seenB := framesThrough(t, frames, func(frame servedFrame) bool { return frame.ID == events[1] })
 
 		replay.deliver(s.leaseInput(rows[0]))
 		if loaded := replay.lastLoad().rows(); fmt.Sprint(loaded) != fmt.Sprint(map[string]string{rows[0]: "delivering", rows[1]: "queued", rows[2]: "queued"}) {
@@ -725,7 +727,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 			}
 		}
 
-		served := framesThrough(t, frames, func(frame servedFrame) bool { return frame.ID == laterEvents[0] })
+		served := append(seenB, framesThrough(t, frames, func(frame servedFrame) bool { return frame.ID == laterEvents[0] })...)
 		listed := api.list()
 		requireFieldOnlyOn(t, listed, events[1], append(append([]string(nil), events...), laterEvents...)...)
 		requireListedContent(t, listed, events[1], b)
