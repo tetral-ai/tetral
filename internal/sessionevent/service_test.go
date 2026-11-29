@@ -109,7 +109,7 @@ func TestPrepareIncomingEventsRefusesAnImageWithoutSource(t *testing.T) {
 	_, err := prepareIncomingEvents(AppendRequest{Events: []IncomingEvent{{
 		Type:    EventTypeUserMessage,
 		Content: []ContentBlock{{Type: "image"}},
-	}}}, DefaultLimits())
+	}}}, DefaultLimits(), denialBoundChecked)
 	var validation *ValidationError
 	if !errors.As(err, &validation) || validation.Message != "image block source is required" {
 		t.Fatalf("error = %v; want the missing source reason", err)
