@@ -82,8 +82,9 @@ func (s *Service) AppendClientEvents(ctx context.Context, workspaceID workspace.
 	return s.appendClientEvents(ctx, workspaceID, sessionID, idempotencyKey, request, denialBoundChecked)
 }
 
-func (s *Service) AppendClientEventsWithoutTheDenialBoundForTest(ctx context.Context, workspaceID workspace.ID, sessionID string, idempotencyKey string, request AppendRequest) (*AppendResult, error) {
-	return s.appendClientEvents(ctx, workspaceID, sessionID, idempotencyKey, request, denialBoundSkipped)
+func (s *Service) AcceptEarlierClientDenialForTest(ctx context.Context, workspaceID workspace.ID, sessionID string, toolUseID string, reason string) (*AppendResult, error) {
+	request := AppendRequest{Events: []IncomingEvent{{Type: EventTypeUserToolConfirmation, ToolUseID: toolUseID, Result: ToolConfirmationResultDeny, DenyMessage: reason}}}
+	return s.appendClientEvents(ctx, workspaceID, sessionID, "", request, denialBoundSkipped)
 }
 
 type denialBound int

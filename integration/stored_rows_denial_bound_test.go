@@ -13,7 +13,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -192,17 +191,15 @@ func TestAClientsDenialIsBoundedWhereTheAPIAcceptsItAndWrittenWholeOnceByTheInte
 
 		t.Run("a denial accepted earlier over the bound, "+held, func(t *testing.T) {
 			s, api, call := setUp(t)
-			text := denialOfStoredSize(t, storedDenialBound+1)
-			if _, err := s.api.AppendClientEventsWithoutTheDenialBoundForTest(s.ctx, workspace.DefaultID, s.sessionID, "", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{
-				Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: call, Result: sessionevent.ToolConfirmationResultDeny, DenyMessage: text,
-			}}}); err != nil {
+			reasonOfAnEnvelopeOneByteOverTheBound := denialOfStoredSize(t, storedDenialBound+1)
+			if _, err := s.api.AcceptEarlierClientDenialForTest(s.ctx, workspace.DefaultID, s.sessionID, call, reasonOfAnEnvelopeOneByteOverTheBound); err != nil {
 				t.Fatalf("the store's acceptance of the earlier denial: %v", err)
 			}
 			answer := s.answerRow(call)
 			if row := s.callRow(call); row.Status != "resolving" || row.Decision.String != "deny" || s.inputRows(answer) != "[queued run=false job=pending]" {
 				t.Fatalf("the earlier denial starts as %+v with the answer %s; want the rows of an accepted denial", row, s.inputRows(answer))
 			}
-			s.requireDenialClosed(api, call, answer, text, s.interruptAndCommit(bound))
+			s.requireDenialClosed(api, call, answer, reasonOfAnEnvelopeOneByteOverTheBound, s.interruptAndCommit(bound))
 			listed := api.list()
 			var confirmations []string
 			for _, event := range listed {
@@ -210,8 +207,8 @@ func TestAClientsDenialIsBoundedWhereTheAPIAcceptsItAndWrittenWholeOnceByTheInte
 					confirmations = append(confirmations, *event.DenyMessage)
 				}
 			}
-			if len(confirmations) != 1 || confirmations[0] != text {
-				t.Fatalf("the event list holds %d confirmations of the call; want one with the earlier denial's text whole", len(confirmations))
+			if len(confirmations) != 1 || confirmations[0] != reasonOfAnEnvelopeOneByteOverTheBound {
+				t.Fatalf("the event list holds %d confirmations of the call; want one with the earlier denial's reason whole", len(confirmations))
 			}
 		})
 	}
