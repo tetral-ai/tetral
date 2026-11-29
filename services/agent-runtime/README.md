@@ -367,6 +367,13 @@ thread whose bounded command queue stays full until the request's
 `grpc-timeout` answers `DEADLINE_EXCEEDED` (`thread command queue is full`); a
 delivery that finds its Session gone asks readiness again.
 
+Each thread runs its agent's config, taken from the config its Session has
+installed, not from the config its own load carries: when the thread is
+published in memory and again whenever `ApplyRuntimeConfig` installs a newer
+generation, before the command is answered, every resident thread replaces the
+config it holds. The loaded thread does not yet say which agent it runs, so
+every thread, a sub-agent too, runs the main agent's config, the Session's own.
+
 AcceptNonStartingInput loads nothing. A machine message changes the machine
 table of a Session in memory and queues one notice in each main and sub-agent
 thread in memory; a drive sync report reaches its thread when it is in memory.

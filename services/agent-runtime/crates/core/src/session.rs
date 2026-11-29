@@ -1192,6 +1192,11 @@ impl<B: BridgeCalls> Session<B> {
                     let installed = match config.generation.cmp(&self.held.config.generation) {
                         std::cmp::Ordering::Greater => {
                             self.held.config = config;
+                            for (_, handle) in self.resident() {
+                                let _ = handle
+                                    .configure(Arc::clone(&self.held.config), &signal)
+                                    .await;
+                            }
                             Installed::Replaced
                         }
                         std::cmp::Ordering::Equal => Installed::Current,
@@ -1215,7 +1220,13 @@ impl<B: BridgeCalls> Session<B> {
                     thread,
                     attempt,
                     outcome,
-                } => self.thread_loaded(thread, attempt, outcome),
+                } => {
+                    if let Some(handle) = self.thread_loaded(thread, attempt, outcome) {
+                        let _ = handle
+                            .configure(Arc::clone(&self.held.config), &signal)
+                            .await;
+                    }
+                }
                 SessionCommand::ThreadEnded { thread, attempt } => {
                     if self
                         .threads
@@ -1265,9 +1276,12 @@ impl<B: BridgeCalls> Session<B> {
             &thread_scope,
             load_thread(
                 self.calls.clone(),
-                scope,
-                first,
-                self.settings.delivery,
+                ThreadStart {
+                    scope,
+                    first,
+                    config: Arc::clone(&self.held.config),
+                    delivery: self.settings.delivery,
+                },
                 thread_scope.spawner(),
                 self.commands.clone(),
                 attempt,
@@ -1296,17 +1310,20 @@ impl<B: BridgeCalls> Session<B> {
         thread: SessionThreadId,
         attempt: u64,
         outcome: Result<ThreadHandle, RuntimeFailure>,
-    ) {
-        let Some(slot) = self
+    ) -> Option<ThreadHandle> {
+        let slot = self
             .threads
             .get_mut(&thread)
-            .filter(|slot| slot.attempt == attempt)
-        else {
-            return;
-        };
+            .filter(|slot| slot.attempt == attempt)?;
         match outcome {
-            Ok(handle) => slot.state = ThreadSlotState::Resident(handle),
-            Err(_) => self.drop_thread(&thread),
+            Ok(handle) => {
+                slot.state = ThreadSlotState::Resident(handle.clone());
+                Some(handle)
+            }
+            Err(_) => {
+                self.drop_thread(&thread);
+                None
+            }
         }
     }
 
@@ -1446,15 +1463,26 @@ async fn reopen(closed: &[&ThreadHandle], signal: &StopSignal) {
     }
 }
 
-async fn load_thread<B: BridgeCalls>(
-    calls: B,
+struct ThreadStart {
     scope: bridge::RuntimeScope,
     first: Option<bridge::LoadContextResponse>,
+    config: Arc<SessionConfig>,
     delivery: EncodedBytes,
+}
+
+async fn load_thread<B: BridgeCalls>(
+    calls: B,
+    start: ThreadStart,
     thread: Spawner,
     session: QueueSender<SessionCommand>,
     attempt: u64,
 ) -> Result<ThreadHandle, RuntimeFailure> {
+    let ThreadStart {
+        scope,
+        first,
+        config,
+        delivery,
+    } = start;
     let signal = thread.signal();
     let response = match first {
         Some(response) => response,
@@ -1487,7 +1515,7 @@ async fn load_thread<B: BridgeCalls>(
     }
     let ids = ScopeIds::of(&scope);
     let stored = StoredThread::decode(load.finish()?, &ids.load_scope(), delivery)?;
-    let (handle, run) = start_thread(calls, scope, stored, signal.clone());
+    let (handle, run) = start_thread(calls, scope, stored, &config, signal.clone());
     let task = thread.spawn(run);
     let thread_id = ids.thread.clone();
     let key = SessionKey {

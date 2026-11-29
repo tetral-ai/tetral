@@ -401,6 +401,8 @@ use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 
 use tetral_runtime_core::session::{RegistrySettings, ThreadReadiness};
+use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
+use tetral_runtime_core::thread::task::ThreadHandle;
 use tetral_runtime_testkit::fake_bridge::{CallEnd, HeldCall};
 use tetral_runtime_testkit::pod_harness::recorded_telemetry;
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
@@ -450,7 +452,33 @@ fn pending_calls(pod: &mut Pod) -> Vec<HeldCall> {
     std::iter::from_fn(|| pod.bridge.try_next()).collect()
 }
 
+fn session_config() -> std::sync::Arc<SessionConfig> {
+    std::sync::Arc::new(
+        parse_session_config(&config(1, "Operate.", true)).expect("the test's config parses"),
+    )
+}
+
 async fn thread_state(pod: &Pod, session: &str, thread: &str) -> Option<StoredThread> {
+    thread_handle(pod, session, thread)
+        .await?
+        .state(&pod.root.signal())
+        .await
+        .ok()
+}
+
+async fn thread_config(
+    pod: &Pod,
+    session: &str,
+    thread: &str,
+) -> Option<std::sync::Arc<SessionConfig>> {
+    thread_handle(pod, session, thread)
+        .await?
+        .config(&pod.root.signal())
+        .await
+        .ok()
+}
+
+async fn thread_handle(pod: &Pod, session: &str, thread: &str) -> Option<ThreadHandle> {
     let signal = pod.root.signal();
     let handle = pod.registry.resident(key(session), &signal).await.ok()??;
     let scope = bridge::RuntimeScope {
@@ -465,7 +493,7 @@ async fn thread_state(pod: &Pod, session: &str, thread: &str) -> Option<StoredTh
         }),
     };
     match handle.thread(scope, &signal).await.ok()? {
-        ThreadReadiness::Ready(thread) => thread.state(&signal).await.ok(),
+        ThreadReadiness::Ready(thread) => Some(thread),
         ThreadReadiness::Failed(_) => None,
     }
 }
@@ -2382,6 +2410,7 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
             calls,
             bridge::RuntimeScope::default(),
             stored,
+            &session_config(),
             root.signal(),
         );
         let input = |index: usize| AcceptedInput {
@@ -2786,6 +2815,7 @@ async fn thread_steps(steps: &[ThreadStep]) -> (Vec<String>, Option<Vec<String>>
         calls,
         bridge::RuntimeScope::default(),
         decoded(thread_load("sthr_s", "main")),
+        &session_config(),
         root.signal(),
     );
     let mut waiting = Vec::new();
@@ -2974,6 +3004,7 @@ fn each_command_still_queued_at_a_thread_task_that_panics_ends_unanswered_and_a_
             calls,
             bridge::RuntimeScope::default(),
             decoded(load),
+            &session_config(),
             root.signal(),
         );
         let input = || AcceptedInput {
@@ -3023,5 +3054,95 @@ fn each_command_still_queued_at_a_thread_task_that_panics_ends_unanswered_and_a_
         );
         drop(task);
         root.close().await;
+    });
+}
+
+#[test]
+fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_and_after_a_load_that_carried_an_older_one()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let apply = |generation: i64, system: &str| {
+            apply_request(
+                "sesn_s",
+                BINDING_GENERATION,
+                generation,
+                &config(generation, system, false),
+            )
+        };
+        let parsed = |generation: i64, system: &str| {
+            Some(
+                parse_session_config(&config(generation, system, false))
+                    .expect("the test's config parses"),
+            )
+        };
+        let main = idle_thread_in_memory(&mut pod, "sesn_s", "sthr_main", "main").await;
+        let second = pod.apply(apply(2, "Operate.")).answer().await;
+        let child_delivery = pod
+            .accept_input(input_request(
+                "sesn_s",
+                "sthr_child",
+                "rin_done",
+                &messages_command(&["done"]),
+            ))
+            .answer();
+        let held = pod.bridge.next().await;
+        let during_load = pod.apply(apply(3, "Operate with care.")).answer().await;
+        let load_end = held.answer(&committed_load("sthr_child", "subagent", "rin_done"));
+        let child = child_delivery.await;
+        let after_load = (
+            thread_config(&pod, "sesn_s", "sthr_main")
+                .await
+                .as_deref()
+                .cloned(),
+            thread_config(&pod, "sesn_s", "sthr_child")
+                .await
+                .as_deref()
+                .cloned(),
+        );
+        let replaced = thread_config(&pod, "sesn_s", "sthr_main").await;
+        let fourth = pod.apply(apply(4, "Operate quietly.")).answer().await;
+        let (main_config, child_config) = (
+            thread_config(&pod, "sesn_s", "sthr_main").await,
+            thread_config(&pod, "sesn_s", "sthr_child").await,
+        );
+        let shared = match (&main_config, &child_config) {
+            (Some(main), Some(child)) => std::sync::Arc::ptr_eq(main, child),
+            _ => false,
+        };
+        assert_eq!(
+            (
+                main,
+                second,
+                during_load,
+                load_end,
+                child,
+                after_load,
+                fourth,
+                main_config.as_deref().cloned(),
+                child_config.as_deref().cloned(),
+                shared,
+                replaced.map(|old| std::sync::Arc::strong_count(&old)),
+            ),
+            (
+                duplicate(),
+                applied(),
+                applied(),
+                CallEnd::RanToItsAnswer,
+                duplicate(),
+                (
+                    parsed(3, "Operate with care."),
+                    parsed(3, "Operate with care.")
+                ),
+                applied(),
+                parsed(4, "Operate quietly."),
+                parsed(4, "Operate quietly."),
+                true,
+                Some(1),
+            )
+        );
+        pod.root.close().await;
     });
 }

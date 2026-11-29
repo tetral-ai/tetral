@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use tetral_runtime_kernel::{
@@ -12,6 +13,7 @@ use crate::grpc_code::GrpcCode;
 use crate::ids::RuntimeInputId;
 use crate::machine_table::MachineChange;
 use crate::ports::BridgeCalls;
+use crate::session_config::SessionConfig;
 use crate::thread::StoredThread;
 use crate::thread::inputs::{Acceptance, AcceptedInput, NoticeKind, QueuedNotice};
 
@@ -52,6 +54,19 @@ pub enum HandBack {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreadAgent {
+    Main,
+}
+
+impl ThreadAgent {
+    fn config(self, session: &Arc<SessionConfig>) -> Arc<SessionConfig> {
+        match self {
+            ThreadAgent::Main => Arc::clone(session),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoticeReach {
     Reaches,
     Skips,
@@ -71,6 +86,11 @@ enum ThreadCommand {
         reply: QueueSender<Departure>,
     },
     State(QueueSender<StoredThread>),
+    Configure {
+        config: Arc<SessionConfig>,
+        reply: QueueSender<()>,
+    },
+    Config(QueueSender<Arc<SessionConfig>>),
     Close(QueueSender<Occupancy>),
     Reopen(QueueSender<()>),
     HandBack(QueueSender<HandBack>),
@@ -127,6 +147,23 @@ impl ThreadHandle {
         self.ask(ThreadCommand::State, signal, None).await
     }
 
+    pub async fn configure(
+        &self,
+        config: Arc<SessionConfig>,
+        signal: &StopSignal,
+    ) -> Result<(), ThreadGone> {
+        self.ask(
+            |reply| ThreadCommand::Configure { config, reply },
+            signal,
+            None,
+        )
+        .await
+    }
+
+    pub async fn config(&self, signal: &StopSignal) -> Result<Arc<SessionConfig>, ThreadGone> {
+        self.ask(ThreadCommand::Config, signal, None).await
+    }
+
     pub async fn close(&self, signal: &StopSignal) -> Result<Occupancy, ThreadGone> {
         self.ask(ThreadCommand::Close, signal, None).await
     }
@@ -169,14 +206,18 @@ pub fn start_thread<B: BridgeCalls>(
     calls: B,
     scope: bridge::RuntimeScope,
     stored: StoredThread,
+    session_config: &Arc<SessionConfig>,
     signal: StopSignal,
 ) -> (ThreadHandle, impl Future<Output = ()> + Send + 'static) {
     let (commands, receiver) = bounded_queue(THREAD_QUEUE_BOUND);
     let role = stored.thread.role.clone();
+    let agent = ThreadAgent::Main;
     let thread = Thread {
         calls,
         scope,
         stored,
+        agent,
+        config: agent.config(session_config),
         signal,
         last_activity: now(),
         admission: Admission::Open,
@@ -199,6 +240,8 @@ struct Thread<B> {
     calls: B,
     scope: bridge::RuntimeScope,
     stored: StoredThread,
+    agent: ThreadAgent,
+    config: Arc<SessionConfig>,
     signal: StopSignal,
     last_activity: Instant,
     admission: Admission,
@@ -252,6 +295,15 @@ impl<B: BridgeCalls> Thread<B> {
             }
             ThreadCommand::State(reply) => {
                 answer(&reply, self.stored.clone(), signal).await;
+            }
+            ThreadCommand::Configure { config, reply } => {
+                if config.generation > self.config.generation {
+                    self.config = self.agent.config(&config);
+                }
+                answer(&reply, (), signal).await;
+            }
+            ThreadCommand::Config(reply) => {
+                answer(&reply, Arc::clone(&self.config), signal).await;
             }
             ThreadCommand::Close(reply) => {
                 let occupancy = match self.admission {
