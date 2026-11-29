@@ -1566,3 +1566,191 @@ fn a_refresh_answered_failed_precondition_is_custody_lost_and_a_good_or_unavaila
         );
     });
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReceiptServed {
+    Whole,
+    AtAnotherOffset,
+    EndingAtAnotherSize,
+    UnderTwoDigests,
+    SplicedUnderOneDigest,
+    Stale,
+}
+
+fn receipt_of(cancelled: &[&str]) -> bridge::CommitInputsCommitted {
+    bridge::CommitInputsCommitted {
+        application: Some(commit_inputs_committed::Application::Interrupt(
+            bridge::CommitInputsInterruptApplication {
+                interrupt_tool_results: vec![cancelled_tool("evt-tool")],
+                cancelled_runtime_input_ids: cancelled.iter().map(|id| (*id).to_owned()).collect(),
+                committed_entries: vec![bridge::LoadedEntry {
+                    sequence: 7,
+                    kind: "user".to_owned(),
+                    input_key: Some("rin_taken:0".to_owned()),
+                    ..Default::default()
+                }],
+            },
+        )),
+    }
+}
+
+fn receipt_page(
+    data: &[u8],
+    offset: usize,
+    total: usize,
+    digest: &[u8],
+    continuation: &str,
+) -> bridge::ReadInputContentResponse {
+    bridge::ReadInputContentResponse {
+        outcome: Some(bridge::read_input_content_response::Outcome::Page(
+            bridge::InputContentPage {
+                continuation: continuation.to_owned(),
+                receipt: Some(bridge::ReceiptRange {
+                    data: data.to_vec(),
+                    offset: i64::try_from(offset).expect("the test's offset fits"),
+                    total_bytes: i64::try_from(total).expect("the test's size fits"),
+                    digest: digest.to_vec(),
+                }),
+                ..Default::default()
+            },
+        )),
+    }
+}
+
+#[test]
+fn an_interrupt_commit_answered_by_its_receipt_is_joined_and_applied_once_and_a_range_that_disagrees_or_a_stale_read_applies_nothing()
+ {
+    run(TestClock::Paused, async {
+        let stored = receipt_of(&["rin_a", "rin_b"]);
+        let other = receipt_of(&["rin_b", "rin_a"]);
+        let (bytes, other_bytes) = (stored.encode_to_vec(), other.encode_to_vec());
+        let sha = |bytes: &[u8]| {
+            ring::digest::digest(&ring::digest::SHA256, bytes)
+                .as_ref()
+                .to_vec()
+        };
+        let (digest, other_digest) = (sha(&bytes), sha(&other_bytes));
+        let mid = bytes
+            .windows(5)
+            .position(|window| window == b"rin_b")
+            .expect("the receipt names rin_b")
+            - 2;
+        let mut spliced = bytes[..mid].to_vec();
+        spliced.extend_from_slice(&other_bytes[mid..]);
+        let spliced_decodes = bridge::CommitInputsCommitted::decode(spliced.as_slice())
+            .is_ok_and(|decoded| decoded != stored);
+        let mut ends = Vec::new();
+        for served in [
+            ReceiptServed::Whole,
+            ReceiptServed::AtAnotherOffset,
+            ReceiptServed::EndingAtAnotherSize,
+            ReceiptServed::UnderTwoDigests,
+            ReceiptServed::SplicedUnderOneDigest,
+            ReceiptServed::Stale,
+        ] {
+            let (loader, mut bridge) = loader();
+            let thread = Scope::root();
+            let asking = thread.spawn({
+                let signal = thread.signal();
+                async move {
+                    loader
+                        .commit_control_input(&signal, control_request(true))
+                        .await
+                }
+            });
+            let commit = bridge.next().await;
+            let first_method = commit.method;
+            let _ = commit.answer(&inputs_committed(Some(
+                commit_inputs_committed::Application::ReceiptContinuation("receipt-0".to_owned()),
+            )));
+            let read = bridge.next().await;
+            let mut methods = vec![first_method, read.method];
+            let _ = match served {
+                ReceiptServed::Stale => read.answer(&bridge::ReadInputContentResponse {
+                    outcome: Some(bridge::read_input_content_response::Outcome::Stale(
+                        bridge::InputContentStale {},
+                    )),
+                }),
+                _ => read.answer(&receipt_page(
+                    &bytes[..mid],
+                    0,
+                    bytes.len(),
+                    &digest,
+                    "receipt-1",
+                )),
+            };
+            if served != ReceiptServed::Stale {
+                let second = bridge.next().await;
+                methods.push(second.method);
+                let page = match served {
+                    ReceiptServed::Whole => {
+                        receipt_page(&bytes[mid..], mid, bytes.len(), &digest, "")
+                    }
+                    ReceiptServed::AtAnotherOffset => {
+                        receipt_page(&bytes[mid..], mid + 1, bytes.len(), &digest, "")
+                    }
+                    ReceiptServed::EndingAtAnotherSize => {
+                        receipt_page(&bytes[mid..], mid, bytes.len() + 1, &digest, "")
+                    }
+                    ReceiptServed::UnderTwoDigests => {
+                        receipt_page(&other_bytes[mid..], mid, bytes.len(), &other_digest, "")
+                    }
+                    ReceiptServed::SplicedUnderOneDigest | ReceiptServed::Stale => {
+                        receipt_page(&other_bytes[mid..], mid, bytes.len(), &digest, "")
+                    }
+                };
+                let _ = second.answer(&page);
+            }
+            let end = asking.join().await.expect("the asking task ends");
+            sleep(Duration::from_secs(10)).await;
+            let again = bridge.try_next().map(|call| call.method);
+            thread.close().await;
+            ends.push((served, methods, end, again));
+        }
+        let read = "ReadInputContent";
+        assert_eq!(
+            (spliced_decodes, ends),
+            (
+                true,
+                vec![
+                    (
+                        ReceiptServed::Whole,
+                        vec!["CommitInputs", read, read],
+                        Ok(ControlInputAnswer::Committed(stored)),
+                        None
+                    ),
+                    (
+                        ReceiptServed::AtAnotherOffset,
+                        vec!["CommitInputs", read, read],
+                        malformed(),
+                        None
+                    ),
+                    (
+                        ReceiptServed::EndingAtAnotherSize,
+                        vec!["CommitInputs", read, read],
+                        malformed(),
+                        None
+                    ),
+                    (
+                        ReceiptServed::UnderTwoDigests,
+                        vec!["CommitInputs", read, read],
+                        malformed(),
+                        None
+                    ),
+                    (
+                        ReceiptServed::SplicedUnderOneDigest,
+                        vec!["CommitInputs", read, read],
+                        malformed(),
+                        None
+                    ),
+                    (
+                        ReceiptServed::Stale,
+                        vec!["CommitInputs", read],
+                        Ok(ControlInputAnswer::Stale),
+                        None
+                    ),
+                ]
+            )
+        );
+    });
+}

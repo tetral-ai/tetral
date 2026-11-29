@@ -70,7 +70,7 @@ impl LoadAssembly {
     }
 
     pub fn apply(&mut self, page: bridge::InputContentPage) -> Result<(), RuntimeFailure> {
-        if self.continuation.is_empty() {
+        if self.continuation.is_empty() || page.receipt.is_some() {
             return Err(RuntimeFailure::MalformedBridgeAnswer);
         }
         for content in page.entries {

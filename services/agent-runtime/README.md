@@ -374,6 +374,14 @@ generation, before the command is answered, every resident thread replaces the
 config it holds. The loaded thread does not yet say which agent it runs, so
 every thread, a sub-agent too, runs the main agent's config, the Session's own.
 
+The port's commit of a control input that Bridge answers with a
+`receipt_continuation` reads the receipt with `ReadInputContent` until no
+continuation remains, and applies it only whole: every range must start where
+the joined bytes end and state the same size and digest, the joined bytes must
+have that size and that SHA-256 digest, and they must decode as the
+application its request asks for. Anything else applies nothing; a `stale`
+read answers the commit stale.
+
 AcceptNonStartingInput loads nothing. A machine message changes the machine
 table of a Session in memory and queues one notice in each main and sub-agent
 thread in memory; a drive sync report reaches its thread when it is in memory.

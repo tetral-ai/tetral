@@ -1,11 +1,13 @@
 use std::future::Future;
 
+use prost::Message;
+use ring::digest::{SHA256, digest};
 use tetral_runtime_core::answers::{
     AcceptedInputAnswer, AcceptedInputCommit, AgentMail, ControlInputAnswer,
     TaskNotificationRejection,
 };
 use tetral_runtime_core::bridge_methods::{
-    BridgeMethod, CommitInputs, CommitTaskNotificationResult, ReadAgentMail,
+    BridgeMethod, CommitInputs, CommitTaskNotificationResult, ReadAgentMail, ReadInputContent,
     RefreshRuntimeBindingToken,
 };
 use tetral_runtime_core::failures::RuntimeFailure;
@@ -17,7 +19,7 @@ use tetral_runtime_kernel::{StopSignal, race, retry};
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::bridge::v1::{
     commit_inputs_committed, commit_inputs_response, commit_task_notification_result_response,
-    read_agent_mail_response,
+    read_agent_mail_response, read_input_content_response,
 };
 
 use crate::session_event_writer::is_sequence;
@@ -121,7 +123,83 @@ fn fits_its_request(
             interrupt && are_well_formed(&applied.interrupt_tool_results)
         }
         Some(commit_inputs_committed::Application::Context(_)) => !interrupt,
-        None => false,
+        Some(commit_inputs_committed::Application::ReceiptContinuation(_)) | None => false,
+    }
+}
+
+enum ReceiptRead {
+    Whole(bridge::CommitInputsCommitted),
+    Stale,
+}
+
+struct ReceiptFrame {
+    total_bytes: i64,
+    digest: Vec<u8>,
+}
+
+impl<B: BridgeCalls> BridgeContextLoader<B> {
+    async fn read_receipt(
+        &self,
+        signal: &StopSignal,
+        scope: Option<bridge::RuntimeScope>,
+        first: String,
+    ) -> Result<ReceiptRead, RuntimeFailure> {
+        let mut joined = Vec::new();
+        let mut frame: Option<ReceiptFrame> = None;
+        let mut continuation = first;
+        loop {
+            let request = bridge::ReadInputContentRequest {
+                scope: scope.clone(),
+                continuation,
+            };
+            let page = match self
+                .once::<ReadInputContent>(signal, request)
+                .await?
+                .outcome
+            {
+                Some(read_input_content_response::Outcome::Page(page)) => page,
+                Some(read_input_content_response::Outcome::Stale(_)) => {
+                    return Ok(ReceiptRead::Stale);
+                }
+                None => return Err(RuntimeFailure::MalformedBridgeAnswer),
+            };
+            let range = match page.receipt {
+                Some(range) if page.contents.is_empty() && page.entries.is_empty() => range,
+                Some(_) | None => return Err(RuntimeFailure::MalformedBridgeAnswer),
+            };
+            let stated = frame.get_or_insert_with(|| ReceiptFrame {
+                total_bytes: range.total_bytes,
+                digest: range.digest.clone(),
+            });
+            let at =
+                i64::try_from(joined.len()).map_err(|_| RuntimeFailure::MalformedBridgeAnswer)?;
+            let reaches = i64::try_from(range.data.len())
+                .ok()
+                .and_then(|length| at.checked_add(length));
+            if range.offset != at
+                || range.total_bytes != stated.total_bytes
+                || range.digest != stated.digest
+                || range.data.is_empty()
+                || reaches.is_none_or(|end| end > stated.total_bytes)
+            {
+                return Err(RuntimeFailure::MalformedBridgeAnswer);
+            }
+            joined.extend_from_slice(&range.data);
+            let complete = reaches == Some(stated.total_bytes);
+            match (complete, page.continuation.is_empty()) {
+                (true, true) => break,
+                (false, false) => continuation = page.continuation,
+                (true, false) | (false, true) => return Err(RuntimeFailure::MalformedBridgeAnswer),
+            }
+        }
+        match frame {
+            Some(stated) if digest(&SHA256, &joined).as_ref() == stated.digest.as_slice() => {
+                bridge::CommitInputsCommitted::decode(joined.as_slice())
+                    .map(ReceiptRead::Whole)
+                    .map_err(|_| RuntimeFailure::MalformedBridgeAnswer)
+            }
+            Some(_) | None => Err(RuntimeFailure::MalformedBridgeAnswer),
+        }
     }
 }
 
@@ -177,7 +255,19 @@ impl<B: BridgeCalls> ContextLoader for BridgeContextLoader<B> {
         request: bridge::CommitInputsRequest,
     ) -> Result<ControlInputAnswer, RuntimeFailure> {
         let interrupt = request.interrupt_lease_ref.is_some();
+        let scope = request.scope.clone();
         let response = self.commit::<CommitInputs>(signal, request).await?;
+        let response = match response.outcome {
+            Some(commit_inputs_response::Outcome::Committed(bridge::CommitInputsCommitted {
+                application: Some(commit_inputs_committed::Application::ReceiptContinuation(first)),
+            })) => match self.read_receipt(signal, scope, first).await? {
+                ReceiptRead::Whole(committed) => bridge::CommitInputsResponse {
+                    outcome: Some(commit_inputs_response::Outcome::Committed(committed)),
+                },
+                ReceiptRead::Stale => return Ok(ControlInputAnswer::Stale),
+            },
+            outcome => bridge::CommitInputsResponse { outcome },
+        };
         match response.outcome {
             Some(commit_inputs_response::Outcome::Committed(committed))
                 if fits_its_request(interrupt, committed.application.as_ref()) =>
