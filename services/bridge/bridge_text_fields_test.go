@@ -272,6 +272,19 @@ var bridgeTextFields = map[string]string{
 	"ReleaseRuntimeBindingResponse.handoff_id":                     "identifier",
 	"RuntimeHandoffThread.session_thread_id":                       "identifier",
 	"RuntimeHandoffThread.queue_job_id":                            "identifier",
+	"LoadedThreadPrompt.system_segments_json":                      "content:model",
+	"LoadedThreadPrompt.tool_definitions_json":                     "content:model",
+	"LoadedThreadPrompt.announced_state_json":                      "content:record",
+	"LoadedEntry.notice_key":                                       "identifier",
+	"StoreThreadPromptRequest.system_segments_json":                "content:model",
+	"StoreThreadPromptRequest.tool_definitions_json":               "content:model",
+	"StoreThreadPromptRequest.announced_state_json":                "content:record",
+	"AppendRuntimeNotificationRequest.notice_key":                  "identifier",
+	"AppendRuntimeNotificationRequest.text":                        "content:model",
+	"AppendRuntimeNotificationRequest.announced_state_json":        "content:record",
+	"AppendRuntimeNotificationCommitted.text":                      "content:model",
+	"HandBackThreadInputsRequest.runtime_input_ids":                "identifier",
+	"HandBackThreadInputsHandedBack.runtime_input_ids":             "identifier",
 }
 
 func bridgeStringFields(file protoreflect.FileDescriptor) []string {

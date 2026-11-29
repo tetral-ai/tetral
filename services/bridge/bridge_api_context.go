@@ -276,7 +276,27 @@ func (s *PostgreSQLBridgeAPIStore) loadThreadRowsTx(ctx context.Context, tx *dbc
 		return nil, nil, err
 	}
 	response.Inputs = inputs
+	if response.ThreadPrompt, err = loadThreadPromptTx(ctx, tx, scope); err != nil {
+		return nil, nil, err
+	}
 	return response, contents, nil
+}
+
+func loadThreadPromptTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (*bridgev1.LoadedThreadPrompt, error) {
+	prompt := &bridgev1.LoadedThreadPrompt{}
+	err := tx.QueryRow(ctx,
+		`SELECT prompt_version, system_segments_json, tool_definitions_json, announced_state_json
+		   FROM session_thread_prompts
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
+	).Scan(&prompt.PromptVersion, &prompt.SystemSegmentsJson, &prompt.ToolDefinitionsJson, &prompt.AnnouncedStateJson)
+	if dbconnect.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return prompt, nil
 }
 
 func loadThreadForContextTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (*bridgev1.LoadedThread, error) {
@@ -429,7 +449,7 @@ func loadThreadMachineCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *brid
 func loadThreadEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, sequences []int64) ([]*bridgev1.LoadedEntry, error) {
 	rows, err := tx.Query(ctx,
 		`SELECT m.sequence, m.kind, m.source, m.input_key, m.model_request_id, m.next_part_index,
-		        COALESCE(parts.indexes, '{}'), COALESCE(parts.data, '{}')
+		        COALESCE(parts.indexes, '{}'), COALESCE(parts.data, '{}'), m.notice_key
 		   FROM session_messages m
 		   LEFT JOIN LATERAL (
 		        SELECT array_agg(p.part_index ORDER BY p.part_index) AS indexes,
@@ -454,10 +474,10 @@ func loadThreadEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.
 	types := pgtype.NewMap()
 	for rows.Next() {
 		entry := &bridgev1.LoadedEntry{}
-		var source, inputKey, modelRequestID sql.NullString
+		var source, inputKey, modelRequestID, noticeKey sql.NullString
 		var nextPartIndex int64
 		var indexes []int64
-		if err := rows.Scan(&entry.Sequence, &entry.Kind, &source, &inputKey, &modelRequestID, &nextPartIndex, types.SQLScanner(&indexes), types.SQLScanner(&entry.PartsJson)); err != nil {
+		if err := rows.Scan(&entry.Sequence, &entry.Kind, &source, &inputKey, &modelRequestID, &nextPartIndex, types.SQLScanner(&indexes), types.SQLScanner(&entry.PartsJson), &noticeKey); err != nil {
 			return nil, err
 		}
 		if int64(len(indexes)) != nextPartIndex {
@@ -471,6 +491,7 @@ func loadThreadEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.
 		entry.Source = nullStringPointer(source)
 		entry.InputKey = nullStringPointer(inputKey)
 		entry.ModelRequestId = nullStringPointer(modelRequestID)
+		entry.NoticeKey = nullStringPointer(noticeKey)
 		entry.ContentBytes = entryContentBytes(entry.PartsJson)
 		entries = append(entries, entry)
 	}
@@ -522,7 +543,8 @@ func loadThreadInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 		`SELECT i.runtime_input_id, i.input_kind, i.status, i.run_id, octet_length(COALESCE(i.content_json, '')),
 		        i.content_json, i.rejection_reason_code, i.accept_order
 		   FROM session_runtime_inbox i
-		  WHERE i.workspace_id = $1 AND i.session_id = $2 AND i.session_thread_id = $3
+		  WHERE i.workspace_id = $1 AND i.session_id = $2
+		    AND ((i.session_thread_id = $3
 		    AND (i.status IN ('queued', 'delivering', 'accepted')
 		         OR (i.status = 'committed' AND EXISTS (
 		             SELECT 1 FROM session_messages m
@@ -532,7 +554,17 @@ func loadThreadInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 		                AND m.sequence >= COALESCE((
 		                    SELECT MAX(c.sequence) FROM session_messages c
 		                     WHERE c.workspace_id = m.workspace_id AND c.session_id = m.session_id
-		                       AND c.session_thread_id = m.session_thread_id AND c.kind = 'compaction'), 0))))
+		                       AND c.session_thread_id = m.session_thread_id AND c.kind = 'compaction'), 0)))))
+		     OR (i.input_kind = 'machine_message'
+		         AND EXISTS (SELECT 1 FROM session_threads t
+		              WHERE t.workspace_id = i.workspace_id AND t.session_id = i.session_id AND t.id = $3
+		                AND t.role = 'subagent' AND i.created_at > t.created_at)
+		         AND EXISTS (SELECT 1 FROM session_machine_messages mm
+		              WHERE mm.workspace_id = i.workspace_id AND mm.session_id = i.session_id
+		                AND mm.runtime_input_id = i.runtime_input_id AND mm.change = 'replaced')
+		         AND NOT EXISTS (SELECT 1 FROM session_messages m
+		              WHERE m.workspace_id = i.workspace_id AND m.session_id = i.session_id
+		                AND m.session_thread_id = $3 AND m.notice_key = 'input:' || i.runtime_input_id)))
 		  ORDER BY i.accept_order`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
 	)

@@ -270,7 +270,7 @@ The context-window projection that `LoadContext` replays on a cold start.
 | --- | --- |
 | `user` | an accepted input; `source` names it (`user`, `agent_message`, `tool_confirmation`, `approval_review`) |
 | `assistant` | assistant output and tool state; `agent.tool_use` and `agent.tool_result` append parts to the model request's Assistant message |
-| `runtime_notification` | a model-visible runtime notice, such as a background command's completion; neither a public `user.message` nor a second tool result |
+| `runtime_notification` | a model-visible runtime notice, such as a background command's completion; neither a public `user.message` nor a second tool result. A notice that a thread appends carries its `notice_key`, unique for one thread; only this kind holds one |
 | `compaction` | the active context-window boundary; `LoadContext` starts at the latest one and loads later rows by sequence |
 
 Usage, status, request and transport metadata, billing data and attachment bytes
@@ -290,6 +290,13 @@ the same validated part, so the identity check reads no JSON.
 A child Thread's parent transcript, stored as context and not as a child
 message, outside the child's message sequence until a successful compaction
 consumes it.
+
+### session_thread_prompts
+
+One row per thread: the system segments, tool definitions and announced state
+that the thread's Runtime built, at `prompt_version`, which starts at 1 and
+grows by one with each replacement and each appended notice. Bridge writes it;
+the cold load returns it.
 
 ### session_model_requests
 

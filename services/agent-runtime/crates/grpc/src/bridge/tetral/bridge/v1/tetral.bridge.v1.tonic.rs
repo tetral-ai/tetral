@@ -1280,6 +1280,105 @@ pub mod agent_runtime_bridge_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn store_thread_prompt(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::bridge::v1::StoreThreadPromptRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::bridge::v1::StoreThreadPromptResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.bridge.v1.AgentRuntimeBridgeService/StoreThreadPrompt",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.bridge.v1.AgentRuntimeBridgeService",
+                        "StoreThreadPrompt",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn append_runtime_notification(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::bridge::v1::AppendRuntimeNotificationRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::bridge::v1::AppendRuntimeNotificationResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.bridge.v1.AgentRuntimeBridgeService/AppendRuntimeNotification",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.bridge.v1.AgentRuntimeBridgeService",
+                        "AppendRuntimeNotification",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn hand_back_thread_inputs(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::bridge::v1::HandBackThreadInputsRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::bridge::v1::HandBackThreadInputsResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.bridge.v1.AgentRuntimeBridgeService/HandBackThreadInputs",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.bridge.v1.AgentRuntimeBridgeService",
+                        "HandBackThreadInputs",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
     }
 }
 /// Generated server implementations.
@@ -1688,6 +1787,39 @@ pub mod agent_runtime_bridge_service_server {
         ) -> std::result::Result<
             tonic::Response<
                 ::tetral_runtime_protocol::tetral::bridge::v1::CommitRuntimeTerminationResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn store_thread_prompt(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::bridge::v1::StoreThreadPromptRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::bridge::v1::StoreThreadPromptResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn append_runtime_notification(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::bridge::v1::AppendRuntimeNotificationRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::bridge::v1::AppendRuntimeNotificationResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn hand_back_thread_inputs(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::bridge::v1::HandBackThreadInputsRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::bridge::v1::HandBackThreadInputsResponse,
             >,
             tonic::Status,
         >;
@@ -3674,6 +3806,168 @@ pub mod agent_runtime_bridge_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = CommitRuntimeTerminationSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.bridge.v1.AgentRuntimeBridgeService/StoreThreadPrompt" => {
+                    #[allow(non_camel_case_types)]
+                    struct StoreThreadPromptSvc<T: AgentRuntimeBridgeService>(
+                        pub Arc<T>,
+                    );
+                    impl<
+                        T: AgentRuntimeBridgeService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::bridge::v1::StoreThreadPromptRequest,
+                    > for StoreThreadPromptSvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::bridge::v1::StoreThreadPromptResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::bridge::v1::StoreThreadPromptRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentRuntimeBridgeService>::store_thread_prompt(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = StoreThreadPromptSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.bridge.v1.AgentRuntimeBridgeService/AppendRuntimeNotification" => {
+                    #[allow(non_camel_case_types)]
+                    struct AppendRuntimeNotificationSvc<T: AgentRuntimeBridgeService>(
+                        pub Arc<T>,
+                    );
+                    impl<
+                        T: AgentRuntimeBridgeService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::bridge::v1::AppendRuntimeNotificationRequest,
+                    > for AppendRuntimeNotificationSvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::bridge::v1::AppendRuntimeNotificationResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::bridge::v1::AppendRuntimeNotificationRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentRuntimeBridgeService>::append_runtime_notification(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = AppendRuntimeNotificationSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.bridge.v1.AgentRuntimeBridgeService/HandBackThreadInputs" => {
+                    #[allow(non_camel_case_types)]
+                    struct HandBackThreadInputsSvc<T: AgentRuntimeBridgeService>(
+                        pub Arc<T>,
+                    );
+                    impl<
+                        T: AgentRuntimeBridgeService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::bridge::v1::HandBackThreadInputsRequest,
+                    > for HandBackThreadInputsSvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::bridge::v1::HandBackThreadInputsResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::bridge::v1::HandBackThreadInputsRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentRuntimeBridgeService>::hand_back_thread_inputs(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = HandBackThreadInputsSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

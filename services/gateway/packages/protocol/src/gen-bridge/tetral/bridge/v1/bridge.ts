@@ -557,6 +557,14 @@ export interface LoadContextResponse {
   runtimeConfigJson: string;
   retryBudgets: RetryBudgets | undefined;
   machineTableJson: string;
+  threadPrompt: LoadedThreadPrompt | undefined;
+}
+
+export interface LoadedThreadPrompt {
+  promptVersion: number;
+  systemSegmentsJson: string;
+  toolDefinitionsJson: string;
+  announcedStateJson: string;
 }
 
 export interface RetryBudgets {
@@ -644,6 +652,7 @@ export interface LoadedEntry {
   modelRequestId?: string | undefined;
   partsJson: string[];
   contentBytes: number;
+  noticeKey?: string | undefined;
 }
 
 export interface LoadedForkCopy {
@@ -1542,6 +1551,81 @@ export interface RuntimeHandoffThread {
   sessionThreadId: string;
   disposition: RuntimeHandoffDisposition;
   queueJobId: string;
+}
+
+export interface StoreThreadPromptRequest {
+  scope: RuntimeScope | undefined;
+  systemSegmentsJson: string;
+  toolDefinitionsJson: string;
+  announcedStateJson: string;
+  expectedPromptVersion?: number | undefined;
+}
+
+export interface StoreThreadPromptResponse {
+  stored?: StoreThreadPromptStored | undefined;
+  exists?: StoreThreadPromptExists | undefined;
+  conflict?: StoreThreadPromptConflict | undefined;
+  stale?: StoreThreadPromptStale | undefined;
+}
+
+export interface StoreThreadPromptStored {
+  promptVersion: number;
+}
+
+export interface StoreThreadPromptExists {
+}
+
+export interface StoreThreadPromptConflict {
+}
+
+export interface StoreThreadPromptStale {
+}
+
+export interface AppendRuntimeNotificationRequest {
+  scope: RuntimeScope | undefined;
+  noticeKey: string;
+  text: string;
+  announcedStateJson: string;
+  expectedPromptVersion: number;
+}
+
+export interface AppendRuntimeNotificationResponse {
+  committed?: AppendRuntimeNotificationCommitted | undefined;
+  duplicate?: AppendRuntimeNotificationDuplicate | undefined;
+  conflict?: AppendRuntimeNotificationConflict | undefined;
+  stale?: AppendRuntimeNotificationStale | undefined;
+}
+
+export interface AppendRuntimeNotificationCommitted {
+  messageSequence: number;
+  text?: string | undefined;
+}
+
+export interface AppendRuntimeNotificationDuplicate {
+  messageSequence: number;
+}
+
+export interface AppendRuntimeNotificationConflict {
+}
+
+export interface AppendRuntimeNotificationStale {
+}
+
+export interface HandBackThreadInputsRequest {
+  scope: RuntimeScope | undefined;
+  runtimeInputIds: string[];
+}
+
+export interface HandBackThreadInputsResponse {
+  handedBack?: HandBackThreadInputsHandedBack | undefined;
+  stale?: HandBackThreadInputsStale | undefined;
+}
+
+export interface HandBackThreadInputsHandedBack {
+  runtimeInputIds: string[];
+}
+
+export interface HandBackThreadInputsStale {
 }
 
 function createBaseRuntimeContextDelta(): RuntimeContextDelta {
@@ -3311,6 +3395,7 @@ function createBaseLoadContextResponse(): LoadContextResponse {
     runtimeConfigJson: "",
     retryBudgets: undefined,
     machineTableJson: "",
+    threadPrompt: undefined,
   };
 }
 
@@ -3357,6 +3442,9 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     }
     if (message.machineTableJson !== "") {
       writer.uint32(122).string(message.machineTableJson);
+    }
+    if (message.threadPrompt !== undefined) {
+      LoadedThreadPrompt.encode(message.threadPrompt, writer.uint32(130).fork()).join();
     }
     return writer;
   },
@@ -3480,6 +3568,14 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
           message.machineTableJson = reader.string();
           continue;
         }
+        case 16: {
+          if (tag !== 130) {
+            break;
+          }
+
+          message.threadPrompt = LoadedThreadPrompt.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3549,6 +3645,11 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
         : isSet(object.machine_table_json)
         ? globalThis.String(object.machine_table_json)
         : "",
+      threadPrompt: isSet(object.threadPrompt)
+        ? LoadedThreadPrompt.fromJSON(object.threadPrompt)
+        : isSet(object.thread_prompt)
+        ? LoadedThreadPrompt.fromJSON(object.thread_prompt)
+        : undefined,
     };
   },
 
@@ -3596,6 +3697,9 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     if (message.machineTableJson !== "") {
       obj.machineTableJson = message.machineTableJson;
     }
+    if (message.threadPrompt !== undefined) {
+      obj.threadPrompt = LoadedThreadPrompt.toJSON(message.threadPrompt);
+    }
     return obj;
   },
 
@@ -3629,6 +3733,133 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
       ? RetryBudgets.fromPartial(object.retryBudgets)
       : undefined;
     message.machineTableJson = object.machineTableJson ?? "";
+    message.threadPrompt = (object.threadPrompt !== undefined && object.threadPrompt !== null)
+      ? LoadedThreadPrompt.fromPartial(object.threadPrompt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseLoadedThreadPrompt(): LoadedThreadPrompt {
+  return { promptVersion: 0, systemSegmentsJson: "", toolDefinitionsJson: "", announcedStateJson: "" };
+}
+
+export const LoadedThreadPrompt: MessageFns<LoadedThreadPrompt> = {
+  encode(message: LoadedThreadPrompt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.promptVersion !== 0) {
+      writer.uint32(8).int64(message.promptVersion);
+    }
+    if (message.systemSegmentsJson !== "") {
+      writer.uint32(18).string(message.systemSegmentsJson);
+    }
+    if (message.toolDefinitionsJson !== "") {
+      writer.uint32(26).string(message.toolDefinitionsJson);
+    }
+    if (message.announcedStateJson !== "") {
+      writer.uint32(34).string(message.announcedStateJson);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LoadedThreadPrompt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseLoadedThreadPrompt();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.promptVersion = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.systemSegmentsJson = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.toolDefinitionsJson = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.announcedStateJson = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): LoadedThreadPrompt {
+    return {
+      promptVersion: isSet(object.promptVersion)
+        ? globalThis.Number(object.promptVersion)
+        : isSet(object.prompt_version)
+        ? globalThis.Number(object.prompt_version)
+        : 0,
+      systemSegmentsJson: isSet(object.systemSegmentsJson)
+        ? globalThis.String(object.systemSegmentsJson)
+        : isSet(object.system_segments_json)
+        ? globalThis.String(object.system_segments_json)
+        : "",
+      toolDefinitionsJson: isSet(object.toolDefinitionsJson)
+        ? globalThis.String(object.toolDefinitionsJson)
+        : isSet(object.tool_definitions_json)
+        ? globalThis.String(object.tool_definitions_json)
+        : "",
+      announcedStateJson: isSet(object.announcedStateJson)
+        ? globalThis.String(object.announcedStateJson)
+        : isSet(object.announced_state_json)
+        ? globalThis.String(object.announced_state_json)
+        : "",
+    };
+  },
+
+  toJSON(message: LoadedThreadPrompt): unknown {
+    const obj: any = {};
+    if (message.promptVersion !== 0) {
+      obj.promptVersion = Math.round(message.promptVersion);
+    }
+    if (message.systemSegmentsJson !== "") {
+      obj.systemSegmentsJson = message.systemSegmentsJson;
+    }
+    if (message.toolDefinitionsJson !== "") {
+      obj.toolDefinitionsJson = message.toolDefinitionsJson;
+    }
+    if (message.announcedStateJson !== "") {
+      obj.announcedStateJson = message.announcedStateJson;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<LoadedThreadPrompt>, I>>(base?: I): LoadedThreadPrompt {
+    return LoadedThreadPrompt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LoadedThreadPrompt>, I>>(object: I): LoadedThreadPrompt {
+    const message = createBaseLoadedThreadPrompt();
+    message.promptVersion = object.promptVersion ?? 0;
+    message.systemSegmentsJson = object.systemSegmentsJson ?? "";
+    message.toolDefinitionsJson = object.toolDefinitionsJson ?? "";
+    message.announcedStateJson = object.announcedStateJson ?? "";
     return message;
   },
 };
@@ -5101,6 +5332,7 @@ function createBaseLoadedEntry(): LoadedEntry {
     modelRequestId: undefined,
     partsJson: [],
     contentBytes: 0,
+    noticeKey: undefined,
   };
 }
 
@@ -5126,6 +5358,9 @@ export const LoadedEntry: MessageFns<LoadedEntry> = {
     }
     if (message.contentBytes !== 0) {
       writer.uint32(56).int64(message.contentBytes);
+    }
+    if (message.noticeKey !== undefined) {
+      writer.uint32(66).string(message.noticeKey);
     }
     return writer;
   },
@@ -5193,6 +5428,14 @@ export const LoadedEntry: MessageFns<LoadedEntry> = {
           message.contentBytes = longToNumber(reader.int64());
           continue;
         }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.noticeKey = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5227,6 +5470,11 @@ export const LoadedEntry: MessageFns<LoadedEntry> = {
         : isSet(object.content_bytes)
         ? globalThis.Number(object.content_bytes)
         : 0,
+      noticeKey: isSet(object.noticeKey)
+        ? globalThis.String(object.noticeKey)
+        : isSet(object.notice_key)
+        ? globalThis.String(object.notice_key)
+        : undefined,
     };
   },
 
@@ -5253,6 +5501,9 @@ export const LoadedEntry: MessageFns<LoadedEntry> = {
     if (message.contentBytes !== 0) {
       obj.contentBytes = Math.round(message.contentBytes);
     }
+    if (message.noticeKey !== undefined) {
+      obj.noticeKey = message.noticeKey;
+    }
     return obj;
   },
 
@@ -5268,6 +5519,7 @@ export const LoadedEntry: MessageFns<LoadedEntry> = {
     message.modelRequestId = object.modelRequestId ?? undefined;
     message.partsJson = object.partsJson?.map((e) => e) || [];
     message.contentBytes = object.contentBytes ?? 0;
+    message.noticeKey = object.noticeKey ?? undefined;
     return message;
   },
 };
@@ -20306,6 +20558,1242 @@ export const RuntimeHandoffThread: MessageFns<RuntimeHandoffThread> = {
   },
 };
 
+function createBaseStoreThreadPromptRequest(): StoreThreadPromptRequest {
+  return {
+    scope: undefined,
+    systemSegmentsJson: "",
+    toolDefinitionsJson: "",
+    announcedStateJson: "",
+    expectedPromptVersion: undefined,
+  };
+}
+
+export const StoreThreadPromptRequest: MessageFns<StoreThreadPromptRequest> = {
+  encode(message: StoreThreadPromptRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.systemSegmentsJson !== "") {
+      writer.uint32(18).string(message.systemSegmentsJson);
+    }
+    if (message.toolDefinitionsJson !== "") {
+      writer.uint32(26).string(message.toolDefinitionsJson);
+    }
+    if (message.announcedStateJson !== "") {
+      writer.uint32(34).string(message.announcedStateJson);
+    }
+    if (message.expectedPromptVersion !== undefined) {
+      writer.uint32(40).int64(message.expectedPromptVersion);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoreThreadPromptRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoreThreadPromptRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.systemSegmentsJson = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.toolDefinitionsJson = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.announcedStateJson = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.expectedPromptVersion = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): StoreThreadPromptRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      systemSegmentsJson: isSet(object.systemSegmentsJson)
+        ? globalThis.String(object.systemSegmentsJson)
+        : isSet(object.system_segments_json)
+        ? globalThis.String(object.system_segments_json)
+        : "",
+      toolDefinitionsJson: isSet(object.toolDefinitionsJson)
+        ? globalThis.String(object.toolDefinitionsJson)
+        : isSet(object.tool_definitions_json)
+        ? globalThis.String(object.tool_definitions_json)
+        : "",
+      announcedStateJson: isSet(object.announcedStateJson)
+        ? globalThis.String(object.announcedStateJson)
+        : isSet(object.announced_state_json)
+        ? globalThis.String(object.announced_state_json)
+        : "",
+      expectedPromptVersion: isSet(object.expectedPromptVersion)
+        ? globalThis.Number(object.expectedPromptVersion)
+        : isSet(object.expected_prompt_version)
+        ? globalThis.Number(object.expected_prompt_version)
+        : undefined,
+    };
+  },
+
+  toJSON(message: StoreThreadPromptRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.systemSegmentsJson !== "") {
+      obj.systemSegmentsJson = message.systemSegmentsJson;
+    }
+    if (message.toolDefinitionsJson !== "") {
+      obj.toolDefinitionsJson = message.toolDefinitionsJson;
+    }
+    if (message.announcedStateJson !== "") {
+      obj.announcedStateJson = message.announcedStateJson;
+    }
+    if (message.expectedPromptVersion !== undefined) {
+      obj.expectedPromptVersion = Math.round(message.expectedPromptVersion);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoreThreadPromptRequest>, I>>(base?: I): StoreThreadPromptRequest {
+    return StoreThreadPromptRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoreThreadPromptRequest>, I>>(object: I): StoreThreadPromptRequest {
+    const message = createBaseStoreThreadPromptRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.systemSegmentsJson = object.systemSegmentsJson ?? "";
+    message.toolDefinitionsJson = object.toolDefinitionsJson ?? "";
+    message.announcedStateJson = object.announcedStateJson ?? "";
+    message.expectedPromptVersion = object.expectedPromptVersion ?? undefined;
+    return message;
+  },
+};
+
+function createBaseStoreThreadPromptResponse(): StoreThreadPromptResponse {
+  return { stored: undefined, exists: undefined, conflict: undefined, stale: undefined };
+}
+
+export const StoreThreadPromptResponse: MessageFns<StoreThreadPromptResponse> = {
+  encode(message: StoreThreadPromptResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.stored !== undefined) {
+      StoreThreadPromptStored.encode(message.stored, writer.uint32(10).fork()).join();
+    }
+    if (message.exists !== undefined) {
+      StoreThreadPromptExists.encode(message.exists, writer.uint32(18).fork()).join();
+    }
+    if (message.conflict !== undefined) {
+      StoreThreadPromptConflict.encode(message.conflict, writer.uint32(26).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      StoreThreadPromptStale.encode(message.stale, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoreThreadPromptResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoreThreadPromptResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.stored = StoreThreadPromptStored.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.exists = StoreThreadPromptExists.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.conflict = StoreThreadPromptConflict.decode(reader, reader.uint32());
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.stale = StoreThreadPromptStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): StoreThreadPromptResponse {
+    return {
+      stored: isSet(object.stored) ? StoreThreadPromptStored.fromJSON(object.stored) : undefined,
+      exists: isSet(object.exists) ? StoreThreadPromptExists.fromJSON(object.exists) : undefined,
+      conflict: isSet(object.conflict) ? StoreThreadPromptConflict.fromJSON(object.conflict) : undefined,
+      stale: isSet(object.stale) ? StoreThreadPromptStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: StoreThreadPromptResponse): unknown {
+    const obj: any = {};
+    if (message.stored !== undefined) {
+      obj.stored = StoreThreadPromptStored.toJSON(message.stored);
+    }
+    if (message.exists !== undefined) {
+      obj.exists = StoreThreadPromptExists.toJSON(message.exists);
+    }
+    if (message.conflict !== undefined) {
+      obj.conflict = StoreThreadPromptConflict.toJSON(message.conflict);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = StoreThreadPromptStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoreThreadPromptResponse>, I>>(base?: I): StoreThreadPromptResponse {
+    return StoreThreadPromptResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoreThreadPromptResponse>, I>>(object: I): StoreThreadPromptResponse {
+    const message = createBaseStoreThreadPromptResponse();
+    message.stored = (object.stored !== undefined && object.stored !== null)
+      ? StoreThreadPromptStored.fromPartial(object.stored)
+      : undefined;
+    message.exists = (object.exists !== undefined && object.exists !== null)
+      ? StoreThreadPromptExists.fromPartial(object.exists)
+      : undefined;
+    message.conflict = (object.conflict !== undefined && object.conflict !== null)
+      ? StoreThreadPromptConflict.fromPartial(object.conflict)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? StoreThreadPromptStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseStoreThreadPromptStored(): StoreThreadPromptStored {
+  return { promptVersion: 0 };
+}
+
+export const StoreThreadPromptStored: MessageFns<StoreThreadPromptStored> = {
+  encode(message: StoreThreadPromptStored, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.promptVersion !== 0) {
+      writer.uint32(8).int64(message.promptVersion);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoreThreadPromptStored {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoreThreadPromptStored();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.promptVersion = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): StoreThreadPromptStored {
+    return {
+      promptVersion: isSet(object.promptVersion)
+        ? globalThis.Number(object.promptVersion)
+        : isSet(object.prompt_version)
+        ? globalThis.Number(object.prompt_version)
+        : 0,
+    };
+  },
+
+  toJSON(message: StoreThreadPromptStored): unknown {
+    const obj: any = {};
+    if (message.promptVersion !== 0) {
+      obj.promptVersion = Math.round(message.promptVersion);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoreThreadPromptStored>, I>>(base?: I): StoreThreadPromptStored {
+    return StoreThreadPromptStored.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoreThreadPromptStored>, I>>(object: I): StoreThreadPromptStored {
+    const message = createBaseStoreThreadPromptStored();
+    message.promptVersion = object.promptVersion ?? 0;
+    return message;
+  },
+};
+
+function createBaseStoreThreadPromptExists(): StoreThreadPromptExists {
+  return {};
+}
+
+export const StoreThreadPromptExists: MessageFns<StoreThreadPromptExists> = {
+  encode(_: StoreThreadPromptExists, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoreThreadPromptExists {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoreThreadPromptExists();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): StoreThreadPromptExists {
+    return {};
+  },
+
+  toJSON(_: StoreThreadPromptExists): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoreThreadPromptExists>, I>>(base?: I): StoreThreadPromptExists {
+    return StoreThreadPromptExists.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoreThreadPromptExists>, I>>(_: I): StoreThreadPromptExists {
+    const message = createBaseStoreThreadPromptExists();
+    return message;
+  },
+};
+
+function createBaseStoreThreadPromptConflict(): StoreThreadPromptConflict {
+  return {};
+}
+
+export const StoreThreadPromptConflict: MessageFns<StoreThreadPromptConflict> = {
+  encode(_: StoreThreadPromptConflict, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoreThreadPromptConflict {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoreThreadPromptConflict();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): StoreThreadPromptConflict {
+    return {};
+  },
+
+  toJSON(_: StoreThreadPromptConflict): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoreThreadPromptConflict>, I>>(base?: I): StoreThreadPromptConflict {
+    return StoreThreadPromptConflict.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoreThreadPromptConflict>, I>>(_: I): StoreThreadPromptConflict {
+    const message = createBaseStoreThreadPromptConflict();
+    return message;
+  },
+};
+
+function createBaseStoreThreadPromptStale(): StoreThreadPromptStale {
+  return {};
+}
+
+export const StoreThreadPromptStale: MessageFns<StoreThreadPromptStale> = {
+  encode(_: StoreThreadPromptStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoreThreadPromptStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoreThreadPromptStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): StoreThreadPromptStale {
+    return {};
+  },
+
+  toJSON(_: StoreThreadPromptStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoreThreadPromptStale>, I>>(base?: I): StoreThreadPromptStale {
+    return StoreThreadPromptStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoreThreadPromptStale>, I>>(_: I): StoreThreadPromptStale {
+    const message = createBaseStoreThreadPromptStale();
+    return message;
+  },
+};
+
+function createBaseAppendRuntimeNotificationRequest(): AppendRuntimeNotificationRequest {
+  return { scope: undefined, noticeKey: "", text: "", announcedStateJson: "", expectedPromptVersion: 0 };
+}
+
+export const AppendRuntimeNotificationRequest: MessageFns<AppendRuntimeNotificationRequest> = {
+  encode(message: AppendRuntimeNotificationRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.noticeKey !== "") {
+      writer.uint32(18).string(message.noticeKey);
+    }
+    if (message.text !== "") {
+      writer.uint32(26).string(message.text);
+    }
+    if (message.announcedStateJson !== "") {
+      writer.uint32(34).string(message.announcedStateJson);
+    }
+    if (message.expectedPromptVersion !== 0) {
+      writer.uint32(40).int64(message.expectedPromptVersion);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AppendRuntimeNotificationRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseAppendRuntimeNotificationRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.noticeKey = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.text = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.announcedStateJson = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.expectedPromptVersion = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): AppendRuntimeNotificationRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      noticeKey: isSet(object.noticeKey)
+        ? globalThis.String(object.noticeKey)
+        : isSet(object.notice_key)
+        ? globalThis.String(object.notice_key)
+        : "",
+      text: isSet(object.text) ? globalThis.String(object.text) : "",
+      announcedStateJson: isSet(object.announcedStateJson)
+        ? globalThis.String(object.announcedStateJson)
+        : isSet(object.announced_state_json)
+        ? globalThis.String(object.announced_state_json)
+        : "",
+      expectedPromptVersion: isSet(object.expectedPromptVersion)
+        ? globalThis.Number(object.expectedPromptVersion)
+        : isSet(object.expected_prompt_version)
+        ? globalThis.Number(object.expected_prompt_version)
+        : 0,
+    };
+  },
+
+  toJSON(message: AppendRuntimeNotificationRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.noticeKey !== "") {
+      obj.noticeKey = message.noticeKey;
+    }
+    if (message.text !== "") {
+      obj.text = message.text;
+    }
+    if (message.announcedStateJson !== "") {
+      obj.announcedStateJson = message.announcedStateJson;
+    }
+    if (message.expectedPromptVersion !== 0) {
+      obj.expectedPromptVersion = Math.round(message.expectedPromptVersion);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AppendRuntimeNotificationRequest>, I>>(
+    base?: I,
+  ): AppendRuntimeNotificationRequest {
+    return AppendRuntimeNotificationRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AppendRuntimeNotificationRequest>, I>>(
+    object: I,
+  ): AppendRuntimeNotificationRequest {
+    const message = createBaseAppendRuntimeNotificationRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.noticeKey = object.noticeKey ?? "";
+    message.text = object.text ?? "";
+    message.announcedStateJson = object.announcedStateJson ?? "";
+    message.expectedPromptVersion = object.expectedPromptVersion ?? 0;
+    return message;
+  },
+};
+
+function createBaseAppendRuntimeNotificationResponse(): AppendRuntimeNotificationResponse {
+  return { committed: undefined, duplicate: undefined, conflict: undefined, stale: undefined };
+}
+
+export const AppendRuntimeNotificationResponse: MessageFns<AppendRuntimeNotificationResponse> = {
+  encode(message: AppendRuntimeNotificationResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.committed !== undefined) {
+      AppendRuntimeNotificationCommitted.encode(message.committed, writer.uint32(10).fork()).join();
+    }
+    if (message.duplicate !== undefined) {
+      AppendRuntimeNotificationDuplicate.encode(message.duplicate, writer.uint32(18).fork()).join();
+    }
+    if (message.conflict !== undefined) {
+      AppendRuntimeNotificationConflict.encode(message.conflict, writer.uint32(26).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      AppendRuntimeNotificationStale.encode(message.stale, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AppendRuntimeNotificationResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseAppendRuntimeNotificationResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.committed = AppendRuntimeNotificationCommitted.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.duplicate = AppendRuntimeNotificationDuplicate.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.conflict = AppendRuntimeNotificationConflict.decode(reader, reader.uint32());
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.stale = AppendRuntimeNotificationStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): AppendRuntimeNotificationResponse {
+    return {
+      committed: isSet(object.committed) ? AppendRuntimeNotificationCommitted.fromJSON(object.committed) : undefined,
+      duplicate: isSet(object.duplicate) ? AppendRuntimeNotificationDuplicate.fromJSON(object.duplicate) : undefined,
+      conflict: isSet(object.conflict) ? AppendRuntimeNotificationConflict.fromJSON(object.conflict) : undefined,
+      stale: isSet(object.stale) ? AppendRuntimeNotificationStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: AppendRuntimeNotificationResponse): unknown {
+    const obj: any = {};
+    if (message.committed !== undefined) {
+      obj.committed = AppendRuntimeNotificationCommitted.toJSON(message.committed);
+    }
+    if (message.duplicate !== undefined) {
+      obj.duplicate = AppendRuntimeNotificationDuplicate.toJSON(message.duplicate);
+    }
+    if (message.conflict !== undefined) {
+      obj.conflict = AppendRuntimeNotificationConflict.toJSON(message.conflict);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = AppendRuntimeNotificationStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AppendRuntimeNotificationResponse>, I>>(
+    base?: I,
+  ): AppendRuntimeNotificationResponse {
+    return AppendRuntimeNotificationResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AppendRuntimeNotificationResponse>, I>>(
+    object: I,
+  ): AppendRuntimeNotificationResponse {
+    const message = createBaseAppendRuntimeNotificationResponse();
+    message.committed = (object.committed !== undefined && object.committed !== null)
+      ? AppendRuntimeNotificationCommitted.fromPartial(object.committed)
+      : undefined;
+    message.duplicate = (object.duplicate !== undefined && object.duplicate !== null)
+      ? AppendRuntimeNotificationDuplicate.fromPartial(object.duplicate)
+      : undefined;
+    message.conflict = (object.conflict !== undefined && object.conflict !== null)
+      ? AppendRuntimeNotificationConflict.fromPartial(object.conflict)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? AppendRuntimeNotificationStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseAppendRuntimeNotificationCommitted(): AppendRuntimeNotificationCommitted {
+  return { messageSequence: 0, text: undefined };
+}
+
+export const AppendRuntimeNotificationCommitted: MessageFns<AppendRuntimeNotificationCommitted> = {
+  encode(message: AppendRuntimeNotificationCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.messageSequence !== 0) {
+      writer.uint32(8).int64(message.messageSequence);
+    }
+    if (message.text !== undefined) {
+      writer.uint32(18).string(message.text);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AppendRuntimeNotificationCommitted {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseAppendRuntimeNotificationCommitted();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.messageSequence = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.text = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): AppendRuntimeNotificationCommitted {
+    return {
+      messageSequence: isSet(object.messageSequence)
+        ? globalThis.Number(object.messageSequence)
+        : isSet(object.message_sequence)
+        ? globalThis.Number(object.message_sequence)
+        : 0,
+      text: isSet(object.text) ? globalThis.String(object.text) : undefined,
+    };
+  },
+
+  toJSON(message: AppendRuntimeNotificationCommitted): unknown {
+    const obj: any = {};
+    if (message.messageSequence !== 0) {
+      obj.messageSequence = Math.round(message.messageSequence);
+    }
+    if (message.text !== undefined) {
+      obj.text = message.text;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AppendRuntimeNotificationCommitted>, I>>(
+    base?: I,
+  ): AppendRuntimeNotificationCommitted {
+    return AppendRuntimeNotificationCommitted.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AppendRuntimeNotificationCommitted>, I>>(
+    object: I,
+  ): AppendRuntimeNotificationCommitted {
+    const message = createBaseAppendRuntimeNotificationCommitted();
+    message.messageSequence = object.messageSequence ?? 0;
+    message.text = object.text ?? undefined;
+    return message;
+  },
+};
+
+function createBaseAppendRuntimeNotificationDuplicate(): AppendRuntimeNotificationDuplicate {
+  return { messageSequence: 0 };
+}
+
+export const AppendRuntimeNotificationDuplicate: MessageFns<AppendRuntimeNotificationDuplicate> = {
+  encode(message: AppendRuntimeNotificationDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.messageSequence !== 0) {
+      writer.uint32(8).int64(message.messageSequence);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AppendRuntimeNotificationDuplicate {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseAppendRuntimeNotificationDuplicate();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.messageSequence = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): AppendRuntimeNotificationDuplicate {
+    return {
+      messageSequence: isSet(object.messageSequence)
+        ? globalThis.Number(object.messageSequence)
+        : isSet(object.message_sequence)
+        ? globalThis.Number(object.message_sequence)
+        : 0,
+    };
+  },
+
+  toJSON(message: AppendRuntimeNotificationDuplicate): unknown {
+    const obj: any = {};
+    if (message.messageSequence !== 0) {
+      obj.messageSequence = Math.round(message.messageSequence);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AppendRuntimeNotificationDuplicate>, I>>(
+    base?: I,
+  ): AppendRuntimeNotificationDuplicate {
+    return AppendRuntimeNotificationDuplicate.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AppendRuntimeNotificationDuplicate>, I>>(
+    object: I,
+  ): AppendRuntimeNotificationDuplicate {
+    const message = createBaseAppendRuntimeNotificationDuplicate();
+    message.messageSequence = object.messageSequence ?? 0;
+    return message;
+  },
+};
+
+function createBaseAppendRuntimeNotificationConflict(): AppendRuntimeNotificationConflict {
+  return {};
+}
+
+export const AppendRuntimeNotificationConflict: MessageFns<AppendRuntimeNotificationConflict> = {
+  encode(_: AppendRuntimeNotificationConflict, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AppendRuntimeNotificationConflict {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseAppendRuntimeNotificationConflict();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): AppendRuntimeNotificationConflict {
+    return {};
+  },
+
+  toJSON(_: AppendRuntimeNotificationConflict): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AppendRuntimeNotificationConflict>, I>>(
+    base?: I,
+  ): AppendRuntimeNotificationConflict {
+    return AppendRuntimeNotificationConflict.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AppendRuntimeNotificationConflict>, I>>(
+    _: I,
+  ): AppendRuntimeNotificationConflict {
+    const message = createBaseAppendRuntimeNotificationConflict();
+    return message;
+  },
+};
+
+function createBaseAppendRuntimeNotificationStale(): AppendRuntimeNotificationStale {
+  return {};
+}
+
+export const AppendRuntimeNotificationStale: MessageFns<AppendRuntimeNotificationStale> = {
+  encode(_: AppendRuntimeNotificationStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AppendRuntimeNotificationStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseAppendRuntimeNotificationStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): AppendRuntimeNotificationStale {
+    return {};
+  },
+
+  toJSON(_: AppendRuntimeNotificationStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AppendRuntimeNotificationStale>, I>>(base?: I): AppendRuntimeNotificationStale {
+    return AppendRuntimeNotificationStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AppendRuntimeNotificationStale>, I>>(_: I): AppendRuntimeNotificationStale {
+    const message = createBaseAppendRuntimeNotificationStale();
+    return message;
+  },
+};
+
+function createBaseHandBackThreadInputsRequest(): HandBackThreadInputsRequest {
+  return { scope: undefined, runtimeInputIds: [] };
+}
+
+export const HandBackThreadInputsRequest: MessageFns<HandBackThreadInputsRequest> = {
+  encode(message: HandBackThreadInputsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    for (const v of message.runtimeInputIds) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): HandBackThreadInputsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseHandBackThreadInputsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.runtimeInputIds.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): HandBackThreadInputsRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      runtimeInputIds: globalThis.Array.isArray(object?.runtimeInputIds)
+        ? object.runtimeInputIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.runtime_input_ids)
+        ? object.runtime_input_ids.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: HandBackThreadInputsRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.runtimeInputIds?.length) {
+      obj.runtimeInputIds = message.runtimeInputIds;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<HandBackThreadInputsRequest>, I>>(base?: I): HandBackThreadInputsRequest {
+    return HandBackThreadInputsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<HandBackThreadInputsRequest>, I>>(object: I): HandBackThreadInputsRequest {
+    const message = createBaseHandBackThreadInputsRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.runtimeInputIds = object.runtimeInputIds?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseHandBackThreadInputsResponse(): HandBackThreadInputsResponse {
+  return { handedBack: undefined, stale: undefined };
+}
+
+export const HandBackThreadInputsResponse: MessageFns<HandBackThreadInputsResponse> = {
+  encode(message: HandBackThreadInputsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.handedBack !== undefined) {
+      HandBackThreadInputsHandedBack.encode(message.handedBack, writer.uint32(10).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      HandBackThreadInputsStale.encode(message.stale, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): HandBackThreadInputsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseHandBackThreadInputsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.handedBack = HandBackThreadInputsHandedBack.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.stale = HandBackThreadInputsStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): HandBackThreadInputsResponse {
+    return {
+      handedBack: isSet(object.handedBack)
+        ? HandBackThreadInputsHandedBack.fromJSON(object.handedBack)
+        : isSet(object.handed_back)
+        ? HandBackThreadInputsHandedBack.fromJSON(object.handed_back)
+        : undefined,
+      stale: isSet(object.stale) ? HandBackThreadInputsStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: HandBackThreadInputsResponse): unknown {
+    const obj: any = {};
+    if (message.handedBack !== undefined) {
+      obj.handedBack = HandBackThreadInputsHandedBack.toJSON(message.handedBack);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = HandBackThreadInputsStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<HandBackThreadInputsResponse>, I>>(base?: I): HandBackThreadInputsResponse {
+    return HandBackThreadInputsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<HandBackThreadInputsResponse>, I>>(object: I): HandBackThreadInputsResponse {
+    const message = createBaseHandBackThreadInputsResponse();
+    message.handedBack = (object.handedBack !== undefined && object.handedBack !== null)
+      ? HandBackThreadInputsHandedBack.fromPartial(object.handedBack)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? HandBackThreadInputsStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseHandBackThreadInputsHandedBack(): HandBackThreadInputsHandedBack {
+  return { runtimeInputIds: [] };
+}
+
+export const HandBackThreadInputsHandedBack: MessageFns<HandBackThreadInputsHandedBack> = {
+  encode(message: HandBackThreadInputsHandedBack, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.runtimeInputIds) {
+      writer.uint32(10).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): HandBackThreadInputsHandedBack {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseHandBackThreadInputsHandedBack();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.runtimeInputIds.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): HandBackThreadInputsHandedBack {
+    return {
+      runtimeInputIds: globalThis.Array.isArray(object?.runtimeInputIds)
+        ? object.runtimeInputIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.runtime_input_ids)
+        ? object.runtime_input_ids.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: HandBackThreadInputsHandedBack): unknown {
+    const obj: any = {};
+    if (message.runtimeInputIds?.length) {
+      obj.runtimeInputIds = message.runtimeInputIds;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<HandBackThreadInputsHandedBack>, I>>(base?: I): HandBackThreadInputsHandedBack {
+    return HandBackThreadInputsHandedBack.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<HandBackThreadInputsHandedBack>, I>>(
+    object: I,
+  ): HandBackThreadInputsHandedBack {
+    const message = createBaseHandBackThreadInputsHandedBack();
+    message.runtimeInputIds = object.runtimeInputIds?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseHandBackThreadInputsStale(): HandBackThreadInputsStale {
+  return {};
+}
+
+export const HandBackThreadInputsStale: MessageFns<HandBackThreadInputsStale> = {
+  encode(_: HandBackThreadInputsStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): HandBackThreadInputsStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseHandBackThreadInputsStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): HandBackThreadInputsStale {
+    return {};
+  },
+
+  toJSON(_: HandBackThreadInputsStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<HandBackThreadInputsStale>, I>>(base?: I): HandBackThreadInputsStale {
+    return HandBackThreadInputsStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<HandBackThreadInputsStale>, I>>(_: I): HandBackThreadInputsStale {
+    const message = createBaseHandBackThreadInputsStale();
+    return message;
+  },
+};
+
 export type AgentRuntimeBridgeServiceService = typeof AgentRuntimeBridgeServiceService;
 export const AgentRuntimeBridgeServiceService = {
   registerRuntimeProcess: {
@@ -20712,6 +22200,41 @@ export const AgentRuntimeBridgeServiceService = {
     responseDeserialize: (value: Buffer): CommitRuntimeTerminationResponse =>
       CommitRuntimeTerminationResponse.decode(value),
   },
+  storeThreadPrompt: {
+    path: "/tetral.bridge.v1.AgentRuntimeBridgeService/StoreThreadPrompt" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: StoreThreadPromptRequest): Buffer =>
+      Buffer.from(StoreThreadPromptRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): StoreThreadPromptRequest => StoreThreadPromptRequest.decode(value),
+    responseSerialize: (value: StoreThreadPromptResponse): Buffer =>
+      Buffer.from(StoreThreadPromptResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): StoreThreadPromptResponse => StoreThreadPromptResponse.decode(value),
+  },
+  appendRuntimeNotification: {
+    path: "/tetral.bridge.v1.AgentRuntimeBridgeService/AppendRuntimeNotification" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AppendRuntimeNotificationRequest): Buffer =>
+      Buffer.from(AppendRuntimeNotificationRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AppendRuntimeNotificationRequest =>
+      AppendRuntimeNotificationRequest.decode(value),
+    responseSerialize: (value: AppendRuntimeNotificationResponse): Buffer =>
+      Buffer.from(AppendRuntimeNotificationResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AppendRuntimeNotificationResponse =>
+      AppendRuntimeNotificationResponse.decode(value),
+  },
+  handBackThreadInputs: {
+    path: "/tetral.bridge.v1.AgentRuntimeBridgeService/HandBackThreadInputs" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: HandBackThreadInputsRequest): Buffer =>
+      Buffer.from(HandBackThreadInputsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): HandBackThreadInputsRequest => HandBackThreadInputsRequest.decode(value),
+    responseSerialize: (value: HandBackThreadInputsResponse): Buffer =>
+      Buffer.from(HandBackThreadInputsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): HandBackThreadInputsResponse => HandBackThreadInputsResponse.decode(value),
+  },
 } as const;
 
 export interface AgentRuntimeBridgeServiceServer extends UntypedServiceImplementation {
@@ -20757,6 +22280,9 @@ export interface AgentRuntimeBridgeServiceServer extends UntypedServiceImplement
   commitMcpToolResult: handleUnaryCall<CommitMcpToolResultRequest, CommitMcpToolResultResponse>;
   relinquishMcpToolResult: handleUnaryCall<RelinquishMcpToolResultRequest, RelinquishMcpToolResultResponse>;
   commitRuntimeTermination: handleUnaryCall<CommitRuntimeTerminationRequest, CommitRuntimeTerminationResponse>;
+  storeThreadPrompt: handleUnaryCall<StoreThreadPromptRequest, StoreThreadPromptResponse>;
+  appendRuntimeNotification: handleUnaryCall<AppendRuntimeNotificationRequest, AppendRuntimeNotificationResponse>;
+  handBackThreadInputs: handleUnaryCall<HandBackThreadInputsRequest, HandBackThreadInputsResponse>;
 }
 
 export interface AgentRuntimeBridgeServiceClient extends Client {
@@ -21299,6 +22825,51 @@ export interface AgentRuntimeBridgeServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: CommitRuntimeTerminationResponse) => void,
+  ): ClientUnaryCall;
+  storeThreadPrompt(
+    request: StoreThreadPromptRequest,
+    callback: (error: ServiceError | null, response: StoreThreadPromptResponse) => void,
+  ): ClientUnaryCall;
+  storeThreadPrompt(
+    request: StoreThreadPromptRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: StoreThreadPromptResponse) => void,
+  ): ClientUnaryCall;
+  storeThreadPrompt(
+    request: StoreThreadPromptRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: StoreThreadPromptResponse) => void,
+  ): ClientUnaryCall;
+  appendRuntimeNotification(
+    request: AppendRuntimeNotificationRequest,
+    callback: (error: ServiceError | null, response: AppendRuntimeNotificationResponse) => void,
+  ): ClientUnaryCall;
+  appendRuntimeNotification(
+    request: AppendRuntimeNotificationRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AppendRuntimeNotificationResponse) => void,
+  ): ClientUnaryCall;
+  appendRuntimeNotification(
+    request: AppendRuntimeNotificationRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AppendRuntimeNotificationResponse) => void,
+  ): ClientUnaryCall;
+  handBackThreadInputs(
+    request: HandBackThreadInputsRequest,
+    callback: (error: ServiceError | null, response: HandBackThreadInputsResponse) => void,
+  ): ClientUnaryCall;
+  handBackThreadInputs(
+    request: HandBackThreadInputsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: HandBackThreadInputsResponse) => void,
+  ): ClientUnaryCall;
+  handBackThreadInputs(
+    request: HandBackThreadInputsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: HandBackThreadInputsResponse) => void,
   ): ClientUnaryCall;
 }
 

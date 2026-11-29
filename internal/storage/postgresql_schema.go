@@ -194,6 +194,7 @@ const (
 		kind TEXT NOT NULL,
 		source TEXT,
 		input_key TEXT,
+		notice_key TEXT,
 		next_part_index BIGINT NOT NULL DEFAULT 0,
 		reasoning_part_count INTEGER NOT NULL DEFAULT 0,
 		reasoning_bytes BIGINT NOT NULL DEFAULT 0,
@@ -213,6 +214,7 @@ const (
 			OR (kind <> 'user' AND source IS NULL)
 		),
 		CONSTRAINT session_messages_input_key_shape CHECK (input_key IS NULL OR input_key <> ''),
+		CONSTRAINT session_messages_notice_key_shape CHECK (notice_key IS NULL OR (notice_key <> '' AND kind = 'runtime_notification')),
 		CONSTRAINT session_messages_model_request_id_shape CHECK (
 			model_request_id IS NULL OR (kind = 'assistant' AND model_request_id <> '')
 		),
@@ -340,6 +342,20 @@ const (
 		CONSTRAINT session_thread_context_prefixes_identity_shape CHECK (
 			child_thread_id <> '' AND parent_thread_id <> '' AND parent_boundary_event_id <> ''
 		)
+	)`
+
+	createPostgreSQLSessionThreadPromptsTable = `CREATE TABLE IF NOT EXISTS session_thread_prompts (
+		workspace_id TEXT NOT NULL,
+		session_id TEXT NOT NULL,
+		session_thread_id TEXT NOT NULL,
+		prompt_version BIGINT NOT NULL,
+		system_segments_json TEXT NOT NULL,
+		tool_definitions_json TEXT NOT NULL,
+		announced_state_json TEXT NOT NULL,
+		updated_at TIMESTAMPTZ NOT NULL,
+		PRIMARY KEY (workspace_id, session_id, session_thread_id),
+		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
+		CONSTRAINT session_thread_prompts_version_shape CHECK (prompt_version > 0)
 	)`
 
 	createPostgreSQLSessionBackgroundTasksTable = `CREATE TABLE IF NOT EXISTS session_background_tasks (
@@ -1024,6 +1040,7 @@ END $$`
 	createPostgreSQLSessionMessagesKindSeqIndex             = `CREATE INDEX IF NOT EXISTS idx_session_messages_kind_seq ON session_messages(workspace_id, session_id, session_thread_id, kind, sequence)`
 	createPostgreSQLSessionMessagesModelRequestIndex        = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_messages_model_request_unique ON session_messages(workspace_id, session_id, session_thread_id, model_request_id) WHERE model_request_id IS NOT NULL`
 	createPostgreSQLSessionMessagesInputKeyIndex            = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_messages_input_key_unique ON session_messages(workspace_id, session_id, session_thread_id, input_key) WHERE input_key IS NOT NULL`
+	createPostgreSQLSessionMessagesNoticeKeyIndex           = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_messages_notice_key_unique ON session_messages(workspace_id, session_id, session_thread_id, notice_key) WHERE notice_key IS NOT NULL`
 	createPostgreSQLSessionModelRequestsThreadIndex         = `CREATE INDEX IF NOT EXISTS idx_session_model_requests_thread ON session_model_requests(workspace_id, session_id, session_thread_id, start_sequence)`
 	createPostgreSQLSessionToolCallsStatusIndex             = `CREATE INDEX IF NOT EXISTS idx_session_tool_calls_status ON session_tool_calls(workspace_id, session_id, session_thread_id, status)`
 	createPostgreSQLSessionMessagePartsToolIdentityIndex    = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_message_parts_tool_identity ON session_message_parts(workspace_id, message_id, part_kind, model_tool_call_id) WHERE model_tool_call_id IS NOT NULL`
@@ -1117,6 +1134,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_session_messages", createPostgreSQLSessionMessagesTable},
 		{"create_session_message_parts", createPostgreSQLSessionMessagePartsTable},
 		{"create_session_thread_context_prefixes", createPostgreSQLSessionThreadContextPrefixesTable},
+		{"create_session_thread_prompts", createPostgreSQLSessionThreadPromptsTable},
 		{"create_session_tool_calls", createPostgreSQLSessionToolCallsTable},
 		{"create_session_background_tasks", createPostgreSQLSessionBackgroundTasksTable},
 		{"create_session_runtime_inbox", createPostgreSQLSessionRuntimeInboxTable},
@@ -1178,6 +1196,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_messages_kind_seq", createPostgreSQLSessionMessagesKindSeqIndex},
 		{"index_session_messages_model_request_unique", createPostgreSQLSessionMessagesModelRequestIndex},
 		{"index_session_messages_input_key_unique", createPostgreSQLSessionMessagesInputKeyIndex},
+		{"index_session_messages_notice_key_unique", createPostgreSQLSessionMessagesNoticeKeyIndex},
 		{"index_session_model_requests_thread", createPostgreSQLSessionModelRequestsThreadIndex},
 		{"index_session_tool_calls_status", createPostgreSQLSessionToolCallsStatusIndex},
 		{"index_session_message_parts_tool_identity", createPostgreSQLSessionMessagePartsToolIdentityIndex},

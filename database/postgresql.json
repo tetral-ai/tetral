@@ -11,6 +11,7 @@
     "session_event_feed_retention",
     "session_messages",
     "session_thread_context_prefixes",
+    "session_thread_prompts",
     "session_model_requests",
     "session_tool_calls",
     "session_transient_attachments",

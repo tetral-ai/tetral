@@ -216,5 +216,23 @@
     "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ReleaseRuntimeBinding",
     "timeoutMs": 5000,
     "kind": "fixed"
+  },
+  {
+    "method": "StoreThreadPrompt",
+    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/StoreThreadPrompt",
+    "timeoutMs": 3000,
+    "kind": "fixed"
+  },
+  {
+    "method": "AppendRuntimeNotification",
+    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AppendRuntimeNotification",
+    "timeoutMs": 3000,
+    "kind": "fixed"
+  },
+  {
+    "method": "HandBackThreadInputs",
+    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/HandBackThreadInputs",
+    "timeoutMs": 3000,
+    "kind": "fixed"
   }
 ]

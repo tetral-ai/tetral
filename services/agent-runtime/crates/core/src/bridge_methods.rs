@@ -36,4 +36,7 @@ bridge_methods! {
     RegisterRuntimeProcess: RegisterRuntimeProcessRequest => RegisterRuntimeProcessResponse;
     ReportRuntimeProcess: ReportRuntimeProcessRequest => ReportRuntimeProcessResponse;
     ListChildThreads: ListChildThreadsRequest => ListChildThreadsResponse;
+    StoreThreadPrompt: StoreThreadPromptRequest => StoreThreadPromptResponse;
+    AppendRuntimeNotification: AppendRuntimeNotificationRequest => AppendRuntimeNotificationResponse;
+    HandBackThreadInputs: HandBackThreadInputsRequest => HandBackThreadInputsResponse;
 }

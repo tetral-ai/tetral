@@ -29,6 +29,7 @@ type HistoryEntry struct {
 	Kind           string
 	Source         string
 	InputKey       string
+	NoticeKey      string
 	ModelRequestID string
 	Parts          []map[string]any
 	Now            time.Time
@@ -73,10 +74,10 @@ func InsertHistoryEntryTx(ctx context.Context, tx *dbconnect.Tx, entry HistoryEn
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO session_messages (
 			workspace_id, session_id, session_thread_id, message_id, sequence, kind, source, input_key,
-			next_part_index, model_request_id, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), $9, NULLIF($10, ''), $11, $11)`,
+			next_part_index, model_request_id, created_at, updated_at, notice_key
+		) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), $9, NULLIF($10, ''), $11, $11, NULLIF($12, ''))`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), messageID, sequence,
-		entry.Kind, entry.Source, entry.InputKey, len(entry.Parts), entry.ModelRequestID, entry.Now,
+		entry.Kind, entry.Source, entry.InputKey, len(entry.Parts), entry.ModelRequestID, entry.Now, entry.NoticeKey,
 	); err != nil {
 		return 0, false, err
 	}

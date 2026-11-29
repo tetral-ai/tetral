@@ -41,6 +41,9 @@ service AgentRuntimeBridgeService {
   rpc CommitMcpToolResult(CommitMcpToolResultRequest) returns (CommitMcpToolResultResponse);
   rpc RelinquishMcpToolResult(RelinquishMcpToolResultRequest) returns (RelinquishMcpToolResultResponse);
   rpc CommitRuntimeTermination(CommitRuntimeTerminationRequest) returns (CommitRuntimeTerminationResponse);
+  rpc StoreThreadPrompt(StoreThreadPromptRequest) returns (StoreThreadPromptResponse);
+  rpc AppendRuntimeNotification(AppendRuntimeNotificationRequest) returns (AppendRuntimeNotificationResponse);
+  rpc HandBackThreadInputs(HandBackThreadInputsRequest) returns (HandBackThreadInputsResponse);
 }
 
 enum ChildLifecycleDisposition {
@@ -203,6 +206,14 @@ message LoadContextResponse {
   string runtime_config_json = 13;
   RetryBudgets retry_budgets = 14;
   string machine_table_json = 15;
+  LoadedThreadPrompt thread_prompt = 16;
+}
+
+message LoadedThreadPrompt {
+  int64 prompt_version = 1;
+  string system_segments_json = 2;
+  string tool_definitions_json = 3;
+  string announced_state_json = 4;
 }
 
 message RetryBudgets {
@@ -290,6 +301,7 @@ message LoadedEntry {
   optional string model_request_id = 5;
   repeated string parts_json = 6;
   int64 content_bytes = 7;
+  optional string notice_key = 8;
 }
 
 message LoadedForkCopy {
@@ -1249,3 +1261,68 @@ message RuntimeHandoffThread {
   RuntimeHandoffDisposition disposition = 2;
   string queue_job_id = 3;
 }
+
+message StoreThreadPromptRequest {
+  RuntimeScope scope = 1;
+  string system_segments_json = 2;
+  string tool_definitions_json = 3;
+  string announced_state_json = 4;
+  optional int64 expected_prompt_version = 5;
+}
+
+message StoreThreadPromptResponse {
+  oneof outcome {
+    StoreThreadPromptStored stored = 1;
+    StoreThreadPromptExists exists = 2;
+    StoreThreadPromptConflict conflict = 3;
+    StoreThreadPromptStale stale = 4;
+  }
+}
+message StoreThreadPromptStored {
+  int64 prompt_version = 1;
+}
+message StoreThreadPromptExists {}
+message StoreThreadPromptConflict {}
+message StoreThreadPromptStale {}
+
+message AppendRuntimeNotificationRequest {
+  RuntimeScope scope = 1;
+  string notice_key = 2;
+  string text = 3;
+  string announced_state_json = 4;
+  int64 expected_prompt_version = 5;
+}
+
+message AppendRuntimeNotificationResponse {
+  oneof outcome {
+    AppendRuntimeNotificationCommitted committed = 1;
+    AppendRuntimeNotificationDuplicate duplicate = 2;
+    AppendRuntimeNotificationConflict conflict = 3;
+    AppendRuntimeNotificationStale stale = 4;
+  }
+}
+message AppendRuntimeNotificationCommitted {
+  int64 message_sequence = 1;
+  optional string text = 2;
+}
+message AppendRuntimeNotificationDuplicate {
+  int64 message_sequence = 1;
+}
+message AppendRuntimeNotificationConflict {}
+message AppendRuntimeNotificationStale {}
+
+message HandBackThreadInputsRequest {
+  RuntimeScope scope = 1;
+  repeated string runtime_input_ids = 2;
+}
+
+message HandBackThreadInputsResponse {
+  oneof outcome {
+    HandBackThreadInputsHandedBack handed_back = 1;
+    HandBackThreadInputsStale stale = 2;
+  }
+}
+message HandBackThreadInputsHandedBack {
+  repeated string runtime_input_ids = 1;
+}
+message HandBackThreadInputsStale {}

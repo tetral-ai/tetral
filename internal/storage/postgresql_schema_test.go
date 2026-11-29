@@ -566,7 +566,7 @@ func TestDraftDurableRuntimeTablesExist(t *testing.T) {
 			"session_thread_id", "revision", "visibility", "session_visible", "changed_at",
 		},
 		"session_messages": {
-			"workspace_id", "session_id", "session_thread_id", "message_id", "sequence", "kind", "source", "input_key", "next_part_index", "reasoning_part_count", "reasoning_bytes", "model_request_id", "created_at", "updated_at",
+			"workspace_id", "session_id", "session_thread_id", "message_id", "sequence", "kind", "source", "input_key", "notice_key", "next_part_index", "reasoning_part_count", "reasoning_bytes", "model_request_id", "created_at", "updated_at",
 		},
 		"session_message_parts": {
 			"workspace_id", "session_id", "session_thread_id", "message_id", "part_index", "part_kind", "model_tool_call_id", "data_json",
@@ -603,6 +603,10 @@ func TestDraftDurableRuntimeTablesExist(t *testing.T) {
 			"workspace_id", "session_id", "child_thread_id", "parent_thread_id",
 			"parent_boundary_event_id", "entries_json", "created_at",
 			"consumed_by_checkpoint_message_id",
+		},
+		"session_thread_prompts": {
+			"workspace_id", "session_id", "session_thread_id", "prompt_version",
+			"system_segments_json", "tool_definitions_json", "announced_state_json", "updated_at",
 		},
 		"session_runtime_tool_results": {
 			"workspace_id", "session_id", "session_thread_id", "tool_use_event_id",
@@ -1931,6 +1935,7 @@ func expectedVersionOneControlPlaneTables() []string {
 		"session_runtime_status",
 		"session_runtime_tool_results",
 		"session_thread_context_prefixes",
+		"session_thread_prompts",
 		"session_threads",
 		"session_tool_calls",
 		"session_tool_dispatches",

@@ -205,6 +205,19 @@ pub struct LoadContextResponse {
     pub retry_budgets: ::core::option::Option<RetryBudgets>,
     #[prost(string, tag="15")]
     pub machine_table_json: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="16")]
+    pub thread_prompt: ::core::option::Option<LoadedThreadPrompt>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LoadedThreadPrompt {
+    #[prost(int64, tag="1")]
+    pub prompt_version: i64,
+    #[prost(string, tag="2")]
+    pub system_segments_json: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub tool_definitions_json: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub announced_state_json: ::prost::alloc::string::String,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RetryBudgets {
@@ -355,6 +368,8 @@ pub struct LoadedEntry {
     pub parts_json: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     #[prost(int64, tag="7")]
     pub content_bytes: i64,
+    #[prost(string, optional, tag="8")]
+    pub notice_key: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct LoadedForkCopy {
@@ -1912,6 +1927,132 @@ pub struct RuntimeHandoffThread {
     pub disposition: i32,
     #[prost(string, tag="3")]
     pub queue_job_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreThreadPromptRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub system_segments_json: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub tool_definitions_json: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub announced_state_json: ::prost::alloc::string::String,
+    #[prost(int64, optional, tag="5")]
+    pub expected_prompt_version: ::core::option::Option<i64>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreThreadPromptResponse {
+    #[prost(oneof="store_thread_prompt_response::Outcome", tags="1, 2, 3, 4")]
+    pub outcome: ::core::option::Option<store_thread_prompt_response::Outcome>,
+}
+/// Nested message and enum types in `StoreThreadPromptResponse`.
+pub mod store_thread_prompt_response {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Stored(super::StoreThreadPromptStored),
+        #[prost(message, tag="2")]
+        Exists(super::StoreThreadPromptExists),
+        #[prost(message, tag="3")]
+        Conflict(super::StoreThreadPromptConflict),
+        #[prost(message, tag="4")]
+        Stale(super::StoreThreadPromptStale),
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreThreadPromptStored {
+    #[prost(int64, tag="1")]
+    pub prompt_version: i64,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreThreadPromptExists {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreThreadPromptConflict {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreThreadPromptStale {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AppendRuntimeNotificationRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub notice_key: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub text: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub announced_state_json: ::prost::alloc::string::String,
+    #[prost(int64, tag="5")]
+    pub expected_prompt_version: i64,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AppendRuntimeNotificationResponse {
+    #[prost(oneof="append_runtime_notification_response::Outcome", tags="1, 2, 3, 4")]
+    pub outcome: ::core::option::Option<append_runtime_notification_response::Outcome>,
+}
+/// Nested message and enum types in `AppendRuntimeNotificationResponse`.
+pub mod append_runtime_notification_response {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Committed(super::AppendRuntimeNotificationCommitted),
+        #[prost(message, tag="2")]
+        Duplicate(super::AppendRuntimeNotificationDuplicate),
+        #[prost(message, tag="3")]
+        Conflict(super::AppendRuntimeNotificationConflict),
+        #[prost(message, tag="4")]
+        Stale(super::AppendRuntimeNotificationStale),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AppendRuntimeNotificationCommitted {
+    #[prost(int64, tag="1")]
+    pub message_sequence: i64,
+    #[prost(string, optional, tag="2")]
+    pub text: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AppendRuntimeNotificationDuplicate {
+    #[prost(int64, tag="1")]
+    pub message_sequence: i64,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AppendRuntimeNotificationConflict {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AppendRuntimeNotificationStale {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HandBackThreadInputsRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, repeated, tag="2")]
+    pub runtime_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HandBackThreadInputsResponse {
+    #[prost(oneof="hand_back_thread_inputs_response::Outcome", tags="1, 2")]
+    pub outcome: ::core::option::Option<hand_back_thread_inputs_response::Outcome>,
+}
+/// Nested message and enum types in `HandBackThreadInputsResponse`.
+pub mod hand_back_thread_inputs_response {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        HandedBack(super::HandBackThreadInputsHandedBack),
+        #[prost(message, tag="2")]
+        Stale(super::HandBackThreadInputsStale),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HandBackThreadInputsHandedBack {
+    #[prost(string, repeated, tag="1")]
+    pub runtime_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HandBackThreadInputsStale {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]

@@ -1,7 +1,7 @@
 import postgresqlContractJSON from "../../../../../database/postgresql.json";
 
 export const PostgreSQLSchemaVersionOneChecksum =
-	"282d8311704dd102597828e6ed1096508fe28cf9b7be21be631cccbeca3dc237";
+	"03664c1b82bda0a4bdf47ed0f6ff7ceaaaa7ce61824ba3ab0f5febb48709d492";
 
 const PostgreSQLSchemaRegistry = [
 	PostgreSQLSchemaVersionOneChecksum,

@@ -49,6 +49,9 @@ type BridgeAPIStore interface {
 	CommitMcpToolResult(context.Context, *bridgev1.CommitMcpToolResultRequest) (*bridgev1.CommitMcpToolResultResponse, error)
 	RelinquishMcpToolResult(context.Context, *bridgev1.RelinquishMcpToolResultRequest) (*bridgev1.RelinquishMcpToolResultResponse, error)
 	CommitRuntimeTermination(context.Context, *bridgev1.CommitRuntimeTerminationRequest) (*bridgev1.CommitRuntimeTerminationResponse, error)
+	StoreThreadPrompt(context.Context, *bridgev1.StoreThreadPromptRequest) (*bridgev1.StoreThreadPromptResponse, error)
+	AppendRuntimeNotification(context.Context, *bridgev1.AppendRuntimeNotificationRequest) (*bridgev1.AppendRuntimeNotificationResponse, error)
+	HandBackThreadInputs(context.Context, *bridgev1.HandBackThreadInputsRequest) (*bridgev1.HandBackThreadInputsResponse, error)
 }
 
 type BridgeAPIServer struct {
@@ -159,6 +162,42 @@ func (s BridgeAPIServer) FinishIdle(ctx context.Context, request *bridgev1.Finis
 	response, err := store.FinishIdle(ctx, request)
 	if runtimecontrol.IsScopeSupersededError(err) {
 		return &bridgev1.FinishIdleResponse{Outcome: &bridgev1.FinishIdleResponse_Stale{Stale: &bridgev1.FinishIdleStale{}}}, nil
+	}
+	return response, err
+}
+
+func (s BridgeAPIServer) StoreThreadPrompt(ctx context.Context, request *bridgev1.StoreThreadPromptRequest) (*bridgev1.StoreThreadPromptResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	response, err := store.StoreThreadPrompt(ctx, request)
+	if runtimecontrol.IsScopeSupersededError(err) {
+		return &bridgev1.StoreThreadPromptResponse{Outcome: &bridgev1.StoreThreadPromptResponse_Stale{Stale: &bridgev1.StoreThreadPromptStale{}}}, nil
+	}
+	return response, err
+}
+
+func (s BridgeAPIServer) AppendRuntimeNotification(ctx context.Context, request *bridgev1.AppendRuntimeNotificationRequest) (*bridgev1.AppendRuntimeNotificationResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	response, err := store.AppendRuntimeNotification(ctx, request)
+	if runtimecontrol.IsScopeSupersededError(err) {
+		return &bridgev1.AppendRuntimeNotificationResponse{Outcome: &bridgev1.AppendRuntimeNotificationResponse_Stale{Stale: &bridgev1.AppendRuntimeNotificationStale{}}}, nil
+	}
+	return response, err
+}
+
+func (s BridgeAPIServer) HandBackThreadInputs(ctx context.Context, request *bridgev1.HandBackThreadInputsRequest) (*bridgev1.HandBackThreadInputsResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	response, err := store.HandBackThreadInputs(ctx, request)
+	if runtimecontrol.IsScopeSupersededError(err) {
+		return &bridgev1.HandBackThreadInputsResponse{Outcome: &bridgev1.HandBackThreadInputsResponse_Stale{Stale: &bridgev1.HandBackThreadInputsStale{}}}, nil
 	}
 	return response, err
 }

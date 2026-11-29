@@ -95,6 +95,8 @@
         "session_messages": ["SELECT", "INSERT", "UPDATE"],
         "session_message_parts": ["SELECT", "INSERT"],
         "session_thread_context_prefixes": ["SELECT", "INSERT", "UPDATE"],
+        "session_thread_prompts": ["SELECT", "INSERT", "UPDATE"],
+        "session_machine_messages": ["SELECT"],
         "session_tool_calls": ["SELECT", "INSERT", "UPDATE"],
         "session_transient_attachments": ["SELECT", "INSERT", "UPDATE"],
         "session_background_tasks": ["SELECT", "INSERT", "UPDATE"],

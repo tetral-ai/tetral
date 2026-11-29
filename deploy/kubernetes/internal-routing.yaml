@@ -886,6 +886,57 @@ spec:
             port:
               number: 9090
           weight: 100
+    - name: storethreadprompt
+      match:
+        - port: 9090
+          sourceNamespace: tetral-agent-runtime
+          sourceLabels:
+            app.kubernetes.io/name: agent-runtime
+          uri:
+            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/StoreThreadPrompt"
+      timeout: 0s
+      retries:
+        attempts: 0
+      route:
+        - destination:
+            host: bridge.tetral-system.svc.cluster.local
+            port:
+              number: 9090
+          weight: 100
+    - name: appendruntimenotification
+      match:
+        - port: 9090
+          sourceNamespace: tetral-agent-runtime
+          sourceLabels:
+            app.kubernetes.io/name: agent-runtime
+          uri:
+            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AppendRuntimeNotification"
+      timeout: 0s
+      retries:
+        attempts: 0
+      route:
+        - destination:
+            host: bridge.tetral-system.svc.cluster.local
+            port:
+              number: 9090
+          weight: 100
+    - name: handbackthreadinputs
+      match:
+        - port: 9090
+          sourceNamespace: tetral-agent-runtime
+          sourceLabels:
+            app.kubernetes.io/name: agent-runtime
+          uri:
+            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/HandBackThreadInputs"
+      timeout: 0s
+      retries:
+        attempts: 0
+      route:
+        - destination:
+            host: bridge.tetral-system.svc.cluster.local
+            port:
+              number: 9090
+          weight: 100
 ---
 apiVersion: networking.istio.io/v1
 kind: VirtualService
@@ -1525,6 +1576,57 @@ spec:
             app.kubernetes.io/name: mcp-connector
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReleaseRuntimeBinding"
+      timeout: 0s
+      retries:
+        attempts: 0
+      route:
+        - destination:
+            host: bridge.tetral-system.svc.cluster.local
+            port:
+              number: 9090
+          weight: 100
+    - name: storethreadprompt
+      match:
+        - port: 9090
+          sourceNamespace: tetral-system
+          sourceLabels:
+            app.kubernetes.io/name: mcp-connector
+          uri:
+            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/StoreThreadPrompt"
+      timeout: 0s
+      retries:
+        attempts: 0
+      route:
+        - destination:
+            host: bridge.tetral-system.svc.cluster.local
+            port:
+              number: 9090
+          weight: 100
+    - name: appendruntimenotification
+      match:
+        - port: 9090
+          sourceNamespace: tetral-system
+          sourceLabels:
+            app.kubernetes.io/name: mcp-connector
+          uri:
+            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AppendRuntimeNotification"
+      timeout: 0s
+      retries:
+        attempts: 0
+      route:
+        - destination:
+            host: bridge.tetral-system.svc.cluster.local
+            port:
+              number: 9090
+          weight: 100
+    - name: handbackthreadinputs
+      match:
+        - port: 9090
+          sourceNamespace: tetral-system
+          sourceLabels:
+            app.kubernetes.io/name: mcp-connector
+          uri:
+            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/HandBackThreadInputs"
       timeout: 0s
       retries:
         attempts: 0
@@ -2198,6 +2300,57 @@ spec:
             app.kubernetes.io/name: provider-gateway
           uri:
             exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/ReleaseRuntimeBinding"
+      timeout: 0s
+      retries:
+        attempts: 0
+      route:
+        - destination:
+            host: bridge.tetral-system.svc.cluster.local
+            port:
+              number: 9090
+          weight: 100
+    - name: storethreadprompt
+      match:
+        - port: 9090
+          sourceNamespace: tetral-system
+          sourceLabels:
+            app.kubernetes.io/name: provider-gateway
+          uri:
+            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/StoreThreadPrompt"
+      timeout: 0s
+      retries:
+        attempts: 0
+      route:
+        - destination:
+            host: bridge.tetral-system.svc.cluster.local
+            port:
+              number: 9090
+          weight: 100
+    - name: appendruntimenotification
+      match:
+        - port: 9090
+          sourceNamespace: tetral-system
+          sourceLabels:
+            app.kubernetes.io/name: provider-gateway
+          uri:
+            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/AppendRuntimeNotification"
+      timeout: 0s
+      retries:
+        attempts: 0
+      route:
+        - destination:
+            host: bridge.tetral-system.svc.cluster.local
+            port:
+              number: 9090
+          weight: 100
+    - name: handbackthreadinputs
+      match:
+        - port: 9090
+          sourceNamespace: tetral-system
+          sourceLabels:
+            app.kubernetes.io/name: provider-gateway
+          uri:
+            exact: "/tetral.bridge.v1.AgentRuntimeBridgeService/HandBackThreadInputs"
       timeout: 0s
       retries:
         attempts: 0

@@ -55,6 +55,9 @@ const (
 	AgentRuntimeBridgeService_CommitMcpToolResult_FullMethodName           = "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitMcpToolResult"
 	AgentRuntimeBridgeService_RelinquishMcpToolResult_FullMethodName       = "/tetral.bridge.v1.AgentRuntimeBridgeService/RelinquishMcpToolResult"
 	AgentRuntimeBridgeService_CommitRuntimeTermination_FullMethodName      = "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitRuntimeTermination"
+	AgentRuntimeBridgeService_StoreThreadPrompt_FullMethodName             = "/tetral.bridge.v1.AgentRuntimeBridgeService/StoreThreadPrompt"
+	AgentRuntimeBridgeService_AppendRuntimeNotification_FullMethodName     = "/tetral.bridge.v1.AgentRuntimeBridgeService/AppendRuntimeNotification"
+	AgentRuntimeBridgeService_HandBackThreadInputs_FullMethodName          = "/tetral.bridge.v1.AgentRuntimeBridgeService/HandBackThreadInputs"
 )
 
 // AgentRuntimeBridgeServiceClient is the client API for AgentRuntimeBridgeService service.
@@ -97,6 +100,9 @@ type AgentRuntimeBridgeServiceClient interface {
 	CommitMcpToolResult(ctx context.Context, in *CommitMcpToolResultRequest, opts ...grpc.CallOption) (*CommitMcpToolResultResponse, error)
 	RelinquishMcpToolResult(ctx context.Context, in *RelinquishMcpToolResultRequest, opts ...grpc.CallOption) (*RelinquishMcpToolResultResponse, error)
 	CommitRuntimeTermination(ctx context.Context, in *CommitRuntimeTerminationRequest, opts ...grpc.CallOption) (*CommitRuntimeTerminationResponse, error)
+	StoreThreadPrompt(ctx context.Context, in *StoreThreadPromptRequest, opts ...grpc.CallOption) (*StoreThreadPromptResponse, error)
+	AppendRuntimeNotification(ctx context.Context, in *AppendRuntimeNotificationRequest, opts ...grpc.CallOption) (*AppendRuntimeNotificationResponse, error)
+	HandBackThreadInputs(ctx context.Context, in *HandBackThreadInputsRequest, opts ...grpc.CallOption) (*HandBackThreadInputsResponse, error)
 }
 
 type agentRuntimeBridgeServiceClient struct {
@@ -467,6 +473,36 @@ func (c *agentRuntimeBridgeServiceClient) CommitRuntimeTermination(ctx context.C
 	return out, nil
 }
 
+func (c *agentRuntimeBridgeServiceClient) StoreThreadPrompt(ctx context.Context, in *StoreThreadPromptRequest, opts ...grpc.CallOption) (*StoreThreadPromptResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StoreThreadPromptResponse)
+	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_StoreThreadPrompt_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentRuntimeBridgeServiceClient) AppendRuntimeNotification(ctx context.Context, in *AppendRuntimeNotificationRequest, opts ...grpc.CallOption) (*AppendRuntimeNotificationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AppendRuntimeNotificationResponse)
+	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_AppendRuntimeNotification_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentRuntimeBridgeServiceClient) HandBackThreadInputs(ctx context.Context, in *HandBackThreadInputsRequest, opts ...grpc.CallOption) (*HandBackThreadInputsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HandBackThreadInputsResponse)
+	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_HandBackThreadInputs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AgentRuntimeBridgeServiceServer is the server API for AgentRuntimeBridgeService service.
 // All implementations must embed UnimplementedAgentRuntimeBridgeServiceServer
 // for forward compatibility.
@@ -507,6 +543,9 @@ type AgentRuntimeBridgeServiceServer interface {
 	CommitMcpToolResult(context.Context, *CommitMcpToolResultRequest) (*CommitMcpToolResultResponse, error)
 	RelinquishMcpToolResult(context.Context, *RelinquishMcpToolResultRequest) (*RelinquishMcpToolResultResponse, error)
 	CommitRuntimeTermination(context.Context, *CommitRuntimeTerminationRequest) (*CommitRuntimeTerminationResponse, error)
+	StoreThreadPrompt(context.Context, *StoreThreadPromptRequest) (*StoreThreadPromptResponse, error)
+	AppendRuntimeNotification(context.Context, *AppendRuntimeNotificationRequest) (*AppendRuntimeNotificationResponse, error)
+	HandBackThreadInputs(context.Context, *HandBackThreadInputsRequest) (*HandBackThreadInputsResponse, error)
 	mustEmbedUnimplementedAgentRuntimeBridgeServiceServer()
 }
 
@@ -624,6 +663,15 @@ func (UnimplementedAgentRuntimeBridgeServiceServer) RelinquishMcpToolResult(cont
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) CommitRuntimeTermination(context.Context, *CommitRuntimeTerminationRequest) (*CommitRuntimeTerminationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CommitRuntimeTermination not implemented")
+}
+func (UnimplementedAgentRuntimeBridgeServiceServer) StoreThreadPrompt(context.Context, *StoreThreadPromptRequest) (*StoreThreadPromptResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method StoreThreadPrompt not implemented")
+}
+func (UnimplementedAgentRuntimeBridgeServiceServer) AppendRuntimeNotification(context.Context, *AppendRuntimeNotificationRequest) (*AppendRuntimeNotificationResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method AppendRuntimeNotification not implemented")
+}
+func (UnimplementedAgentRuntimeBridgeServiceServer) HandBackThreadInputs(context.Context, *HandBackThreadInputsRequest) (*HandBackThreadInputsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method HandBackThreadInputs not implemented")
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) mustEmbedUnimplementedAgentRuntimeBridgeServiceServer() {
 }
@@ -1295,6 +1343,60 @@ func _AgentRuntimeBridgeService_CommitRuntimeTermination_Handler(srv interface{}
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentRuntimeBridgeService_StoreThreadPrompt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StoreThreadPromptRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentRuntimeBridgeServiceServer).StoreThreadPrompt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentRuntimeBridgeService_StoreThreadPrompt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentRuntimeBridgeServiceServer).StoreThreadPrompt(ctx, req.(*StoreThreadPromptRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentRuntimeBridgeService_AppendRuntimeNotification_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AppendRuntimeNotificationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentRuntimeBridgeServiceServer).AppendRuntimeNotification(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentRuntimeBridgeService_AppendRuntimeNotification_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentRuntimeBridgeServiceServer).AppendRuntimeNotification(ctx, req.(*AppendRuntimeNotificationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentRuntimeBridgeService_HandBackThreadInputs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HandBackThreadInputsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentRuntimeBridgeServiceServer).HandBackThreadInputs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentRuntimeBridgeService_HandBackThreadInputs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentRuntimeBridgeServiceServer).HandBackThreadInputs(ctx, req.(*HandBackThreadInputsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AgentRuntimeBridgeService_ServiceDesc is the grpc.ServiceDesc for AgentRuntimeBridgeService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1445,6 +1547,18 @@ var AgentRuntimeBridgeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CommitRuntimeTermination",
 			Handler:    _AgentRuntimeBridgeService_CommitRuntimeTermination_Handler,
+		},
+		{
+			MethodName: "StoreThreadPrompt",
+			Handler:    _AgentRuntimeBridgeService_StoreThreadPrompt_Handler,
+		},
+		{
+			MethodName: "AppendRuntimeNotification",
+			Handler:    _AgentRuntimeBridgeService_AppendRuntimeNotification_Handler,
+		},
+		{
+			MethodName: "HandBackThreadInputs",
+			Handler:    _AgentRuntimeBridgeService_HandBackThreadInputs_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
