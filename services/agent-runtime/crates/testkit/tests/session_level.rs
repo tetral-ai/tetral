@@ -1,32 +1,19 @@
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use serde_json::{Value, json};
-use tetral_observability::Metrics;
-use tetral_runtime_core::ids::{RescheduleBudget, RuntimeProcessId, SessionId, WorkspaceId};
+use tetral_runtime_core::ids::RescheduleBudget;
 use tetral_runtime_core::machine_table::{MachineRow, parse_machine_table};
-use tetral_runtime_core::session::{
-    RetryBudgets, SessionGone, SessionHandle, SessionKey, SessionRegistry,
-};
+use tetral_runtime_core::session::{RetryBudgets, SessionGone, SessionHandle};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
-use tetral_runtime_kernel::{Scope, Task};
-use tetral_runtime_pod::config::bridge_method_policies;
-use tetral_runtime_pod::grpc_server::RequestScope;
-use tetral_runtime_pod::handlers::PodCommands;
-use tetral_runtime_pod::placement::Placement;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
-use tetral_runtime_testkit::fake_bridge::{FakeBridge, fake_bridge, panic_site};
+use tetral_runtime_testkit::fake_bridge::panic_site;
 use tetral_runtime_testkit::pod_harness::{FLUSH_BUDGET, Recorded, recorded_telemetry, shaped};
 use tetral_runtime_testkit::{TestClock, run};
-use tonic::{Response, Status};
 
-const WORKSPACE: &str = "default";
-const POD_UID: &str = "pod-uid-1";
-const PROCESS: &str = "process-1";
-const MODEL: &str = "anthropic/claude-opus-5-5";
-const REGISTRY_TASKS: usize = 1;
+mod command_pod;
+
+use command_pod::*;
+
+const REGISTRY_TASKS: usize = 2;
 const TASKS_OF_A_RESIDENT_SESSION: usize = 2;
 const S_BUDGETS: RetryBudgets = RetryBudgets {
     provider_reschedule: RescheduleBudget(5),
@@ -36,189 +23,6 @@ const T_BUDGETS: RetryBudgets = RetryBudgets {
     provider_reschedule: RescheduleBudget(11),
     compaction_reschedule: RescheduleBudget(13),
 };
-
-type Answer<T> = Result<T, (tonic::Code, String)>;
-
-struct Pod {
-    root: Scope,
-    registry: SessionRegistry,
-    commands: Arc<PodCommands>,
-    bridge: FakeBridge,
-    metrics: Metrics,
-}
-
-struct Call<T> {
-    scope: Scope,
-    task: Task<Result<Response<T>, Status>>,
-}
-
-impl<T: Send + 'static> Call<T> {
-    async fn answer(self) -> Answer<T> {
-        let joined = self.task.join().await;
-        self.scope.close().await;
-        match joined.expect("a handler runs to its answer") {
-            Ok(response) => Ok(response.into_inner()),
-            Err(status) => Err((status.code(), status.message().to_owned())),
-        }
-    }
-}
-
-fn start(recorded: &Recorded) -> Pod {
-    let root = Scope::root();
-    let (calls, bridge) = fake_bridge(bridge_method_policies());
-    let metrics = recorded.telemetry.metrics();
-    let registry = SessionRegistry::start(&root.spawner(), calls, &metrics);
-    let commands = Arc::new(PodCommands::new(
-        registry.clone(),
-        POD_UID.to_owned(),
-        RuntimeProcessId(PROCESS.to_owned()),
-    ));
-    Pod {
-        root,
-        registry,
-        commands,
-        bridge,
-        metrics,
-    }
-}
-
-impl Pod {
-    fn served<R: Send + 'static, T: Send + 'static, F>(
-        &self,
-        message: R,
-        handler: impl FnOnce(Arc<PodCommands>, tonic::Request<R>) -> F,
-    ) -> Call<T>
-    where
-        F: Future<Output = Result<Response<T>, Status>> + Send + 'static,
-    {
-        let scope = self.root.child();
-        let mut request = tonic::Request::new(message);
-        request.extensions_mut().insert(RequestScope {
-            spawner: scope.spawner(),
-        });
-        let task = scope.spawn(handler(Arc::clone(&self.commands), request));
-        Call { scope, task }
-    }
-
-    fn apply(
-        &self,
-        message: pod::ApplyRuntimeConfigRequest,
-    ) -> Call<pod::ApplyRuntimeConfigResponse> {
-        self.served(message, |commands, request| async move {
-            commands.apply_runtime_config(request).await
-        })
-    }
-
-    fn cleanup(&self, message: pod::CleanupSessionRequest) -> Call<pod::CleanupSessionResponse> {
-        self.served(message, |commands, request| async move {
-            commands.cleanup_session(request).await
-        })
-    }
-
-    fn wait_ready(&self, scope: &Scope, session: &str) -> Task<Option<SessionHandle>> {
-        let registry = self.registry.clone();
-        let signal = scope.signal();
-        let session = session.to_owned();
-        scope.spawn(async move {
-            registry
-                .ready(key(&session), load(&session), &signal)
-                .await
-                .ok()
-        })
-    }
-
-    async fn resident(
-        &mut self,
-        session: &str,
-        config: &str,
-        machines: &str,
-        budgets: RetryBudgets,
-    ) -> SessionHandle {
-        let waiting = self.wait_ready(&self.root, session);
-        let held = self.bridge.next().await;
-        assert_eq!(held.method, "LoadContext");
-        held.answer(&loaded(config, machines, budgets));
-        waiting
-            .join()
-            .await
-            .expect("the readiness waiter runs to its end")
-            .expect("the session's cold load installs it")
-    }
-
-    async fn active_sessions(&self) -> String {
-        let page = Placement::new(PathBuf::from("/nonexistent-cgroup"), self.metrics.clone())
-            .placement_text()
-            .await;
-        page.lines()
-            .find(|line| line.starts_with("runtimepod_active_sessions "))
-            .unwrap_or("runtimepod_active_sessions missing")
-            .to_owned()
-    }
-}
-
-fn key(session: &str) -> SessionKey {
-    SessionKey {
-        workspace: WorkspaceId(WORKSPACE.to_owned()),
-        session: SessionId(session.to_owned()),
-    }
-}
-
-fn load(session: &str) -> bridge::LoadContextRequest {
-    bridge::LoadContextRequest {
-        scope: Some(bridge::RuntimeScope {
-            workspace_id: WORKSPACE.to_owned(),
-            session_id: session.to_owned(),
-            session_thread_id: format!("sthr_{session}"),
-            ..bridge::RuntimeScope::default()
-        }),
-        ..bridge::LoadContextRequest::default()
-    }
-}
-
-fn budgets(provider: i64, compaction: i64) -> RetryBudgets {
-    RetryBudgets {
-        provider_reschedule: RescheduleBudget(provider),
-        compaction_reschedule: RescheduleBudget(compaction),
-    }
-}
-
-fn loaded(config: &str, machines: &str, budgets: RetryBudgets) -> bridge::LoadContextResponse {
-    bridge::LoadContextResponse {
-        runtime_config_json: config.to_owned(),
-        machine_table_json: machines.to_owned(),
-        retry_budgets: Some(bridge::RetryBudgets {
-            provider_reschedule: budgets.provider_reschedule.0,
-            compaction_reschedule: budgets.compaction_reschedule.0,
-        }),
-        ..bridge::LoadContextResponse::default()
-    }
-}
-
-fn config(generation: i64, system: &str, web: bool) -> String {
-    json!({
-        "generation": generation,
-        "model": MODEL,
-        "system": system,
-        "drives": [],
-        "tools": [{"type": "tetral_agent_toolset", "configs": [{"name": "web_fetch", "enabled": web}]}],
-        "mcpServers": [],
-        "agents": [],
-        "inlineAgents": false,
-    })
-    .to_string()
-}
-
-fn machines(computer: &str) -> String {
-    json!([{
-        "computerId": computer,
-        "kind": "cloud",
-        "workingDirectory": "/workspace",
-        "networking": null,
-        "repositories": [],
-        "driveExclude": [],
-    }])
-    .to_string()
-}
 
 type Resident = (SessionConfig, Vec<MachineRow>, RetryBudgets);
 
@@ -937,7 +741,6 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
         let pod = start(&recorded);
-        let messages = || pod::accept_input_request::Content::MessagesJson("[]".to_owned());
         let recover = |source: &str, handoff: &str, lease| {
             pod.served(
                 thread_scoped!(RecoverThreadRequest {
@@ -947,16 +750,6 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
                 }),
                 |commands, request| async move { commands.recover_thread(request).await },
             )
-        };
-        let input = |thread: &str, content| {
-            let mut request = thread_scoped!(AcceptInputRequest {
-                runtime_input_id: "rin_1".to_owned(),
-                content: content,
-            });
-            request.session_thread_id = thread.to_owned();
-            pod.served(request, |commands, request| async move {
-                commands.accept_input(request).await
-            })
         };
         let mail = |delivery: &str| {
             pod.served(
@@ -975,16 +768,6 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
                     notification_json: text.to_owned(),
                 }),
                 |commands, request| async move { commands.accept_task_notification(request).await },
-            )
-        };
-        let non_starting = |kind: &str| {
-            pod.served(
-                thread_scoped!(AcceptNonStartingInputRequest {
-                    runtime_input_id: "rin_1".to_owned(),
-                    input_kind: kind.to_owned(),
-                    payload_json: "{}".to_owned(),
-                }),
-                |commands, request| async move { commands.accept_non_starting_input(request).await },
             )
         };
         let interrupt = |origin: pod::InterruptOrigin| {
@@ -1016,16 +799,10 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
                     .answer()
                     .await,
             ),
-            status_of(input("sthr_unserved", Some(messages())).answer().await),
-            status_of(input("sthr_unserved", None).answer().await),
-            status_of(input("", Some(messages())).answer().await),
             status_of(mail("delivery_1").answer().await),
             status_of(mail("").answer().await),
             status_of(notification("{}").answer().await),
             status_of(notification("").answer().await),
-            status_of(non_starting("machine_message").answer().await),
-            status_of(non_starting("drive_sync").answer().await),
-            status_of(non_starting("message").answer().await),
             status_of(interrupt(pod::InterruptOrigin::User).answer().await),
             status_of(interrupt(pod::InterruptOrigin::Unspecified).answer().await),
             status_of(confirmation("evt_tool").answer().await),
@@ -1044,12 +821,6 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
                 invalid.clone(),
                 unimplemented.clone(),
                 invalid.clone(),
-                invalid.clone(),
-                unimplemented.clone(),
-                invalid.clone(),
-                unimplemented.clone(),
-                invalid.clone(),
-                unimplemented.clone(),
                 unimplemented.clone(),
                 invalid.clone(),
                 unimplemented.clone(),

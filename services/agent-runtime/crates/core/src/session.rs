@@ -1,24 +1,38 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tetral_observability::{Cause, FieldValue, Gauge, NO_CAUSE, write_failure};
 use tetral_runtime_kernel::{
-    DEFAULT_QUEUE_BOUND, Defect, QueueReceiver, QueueSender, Scope, Spawner, StopSignal, Stopped,
-    Task, TaskFailure, bounded_queue, race,
+    DEFAULT_QUEUE_BOUND, Defect, QueueReceiver, QueueSender, Scope, SharedWork, Spawner,
+    StopSignal, Stopped, Task, TaskFailure, bounded_queue, race, sleep,
 };
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_protocol::tetral::bridge::v1::read_input_content_response;
 
-use crate::bridge_methods::LoadContext;
+use crate::bridge_methods::{LoadContext, ReadInputContent};
+use crate::bridge_policy::EncodedBytes;
 use crate::failures::RuntimeFailure;
+use crate::grpc_code::GrpcCode;
 use crate::ids::{
     BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest,
-    RequestIdentity, RescheduleBudget, SessionId, WorkspaceId,
+    RequestIdentity, RescheduleBudget, RuntimeInputId, SessionId, SessionThreadId, WorkspaceId,
 };
-use crate::machine_table::{MachineRow, parse_machine_table};
+use crate::machine_table::{
+    MachineMessage, MachineRow, apply_machine_message, parse_machine_table,
+};
 use crate::ports::BridgeCalls;
 use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_config};
+use crate::thread::StoredThread;
+use crate::thread::inputs::{Acceptance, NoticeKind, QueuedNotice};
+use crate::thread::load::LoadAssembly;
+use crate::thread::measure::LoadScope;
+use crate::thread::task::{
+    Departure, NoticeReach, Occupancy, ThreadHandle, notice_reach, start_thread,
+};
 
 const COMPONENT: &str = "agent-runtime";
+const MAIN_ROLE: &str = "main";
 const TASK_DEFECT: &str = "task.defect";
 const ACTIVE_SESSIONS: (&str, &str) = (
     "runtimepod_active_sessions",
@@ -57,7 +71,45 @@ pub struct SessionGone;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadinessFailure {
     Failed(RuntimeFailure),
+    CapacityExceeded,
     Aborted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionCapacity(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegistrySettings {
+    pub capacity: SessionCapacity,
+    pub delivery: EncodedBytes,
+    pub thread_sweep_interval: Duration,
+    pub thread_idle: Duration,
+}
+
+#[derive(Clone)]
+pub enum ThreadReadiness {
+    Ready(ThreadHandle),
+    Failed(RuntimeFailure),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum NonStartingInput {
+    MachineMessage {
+        id: RuntimeInputId,
+        message: MachineMessage,
+        payload: String,
+    },
+    DriveSync {
+        id: RuntimeInputId,
+        thread: SessionThreadId,
+        payload: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Leaving {
+    Left,
+    Busy,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,7 +181,30 @@ enum SessionCommand {
         reply: QueueSender<Installed>,
     },
     ThreadContext(QueueSender<ThreadContext>),
-    Leave(QueueSender<()>),
+    Thread {
+        scope: bridge::RuntimeScope,
+        reply: QueueSender<ThreadSlotAnswer>,
+    },
+    ThreadLoaded {
+        thread: SessionThreadId,
+        attempt: u64,
+        outcome: Result<ThreadHandle, RuntimeFailure>,
+    },
+    ThreadEnded {
+        thread: SessionThreadId,
+        attempt: u64,
+    },
+    NonStarting {
+        input: NonStartingInput,
+        reply: QueueSender<Acceptance>,
+    },
+    Sweep,
+    Leave(QueueSender<Leaving>),
+}
+
+enum ThreadSlotAnswer {
+    Resident(ThreadHandle),
+    Loading(SharedWork<Result<ThreadHandle, RuntimeFailure>>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +301,14 @@ enum RegistryMessage {
         fence: BindingFence,
         reply: QueueSender<FenceCheck>,
     },
+    Hold {
+        key: SessionKey,
+        fence: BindingFence,
+    },
+    Resident {
+        key: SessionKey,
+        reply: QueueSender<Option<SessionHandle>>,
+    },
     Config {
         request: ConfigRequest,
         reply: QueueSender<ConfigAnswer>,
@@ -258,6 +341,7 @@ enum RegistryMessage {
         flight: FlightKey,
         answer: CleanupAnswer,
     },
+    Sweep,
 }
 
 impl SessionHandle {
@@ -274,8 +358,43 @@ impl SessionHandle {
             .await
     }
 
-    async fn leave(&self, signal: &StopSignal) -> Result<(), SessionGone> {
+    pub async fn thread(
+        &self,
+        scope: bridge::RuntimeScope,
+        signal: &StopSignal,
+    ) -> Result<ThreadReadiness, SessionGone> {
+        match self
+            .ask(|reply| SessionCommand::Thread { scope, reply }, signal)
+            .await?
+        {
+            ThreadSlotAnswer::Resident(handle) => Ok(ThreadReadiness::Ready(handle)),
+            ThreadSlotAnswer::Loading(load) => match load.wait(signal).await {
+                Ok(Ok(Ok(handle))) => Ok(ThreadReadiness::Ready(handle)),
+                Ok(Ok(Err(failure))) => Ok(ThreadReadiness::Failed(failure)),
+                Ok(Err(_)) | Err(Stopped) => Err(SessionGone),
+            },
+        }
+    }
+
+    pub async fn accept_non_starting(
+        &self,
+        input: NonStartingInput,
+        signal: &StopSignal,
+    ) -> Result<Acceptance, SessionGone> {
+        self.ask(|reply| SessionCommand::NonStarting { input, reply }, signal)
+            .await
+    }
+
+    async fn leave(&self, signal: &StopSignal) -> Result<Leaving, SessionGone> {
         self.ask(SessionCommand::Leave, signal).await
+    }
+
+    async fn sweep(&self, signal: &StopSignal) {
+        drop(
+            self.commands
+                .send(SessionCommand::Sweep, signal, None)
+                .await,
+        );
     }
 
     async fn ask<T>(
@@ -295,10 +414,16 @@ impl SessionRegistry {
         pod: &Spawner,
         calls: B,
         metrics: &tetral_observability::Metrics,
+        settings: RegistrySettings,
     ) -> SessionRegistry {
         let (messages, receiver) = bounded_queue(DEFAULT_QUEUE_BOUND);
-        let registry = Registry::new(pod, calls, metrics, messages.clone());
+        let registry = Registry::new(pod, calls, metrics, messages.clone(), settings);
         drop(pod.spawn(registry.run(receiver)));
+        drop(pod.spawn(sweep_threads(
+            messages.clone(),
+            settings.thread_sweep_interval,
+            pod.signal(),
+        )));
         SessionRegistry { messages }
     }
 
@@ -328,6 +453,23 @@ impl SessionRegistry {
             signal,
         )
         .await
+    }
+
+    pub async fn hold(&self, key: SessionKey, fence: BindingFence, signal: &StopSignal) {
+        drop(
+            self.messages
+                .send(RegistryMessage::Hold { key, fence }, signal, None)
+                .await,
+        );
+    }
+
+    pub async fn resident(
+        &self,
+        key: SessionKey,
+        signal: &StopSignal,
+    ) -> Result<Option<SessionHandle>, Stopped> {
+        self.ask(|reply| RegistryMessage::Resident { key, reply }, signal)
+            .await
     }
 
     pub async fn apply_config(
@@ -364,6 +506,7 @@ struct Registry<B> {
     calls: B,
     pod: Spawner,
     messages: QueueSender<RegistryMessage>,
+    settings: RegistrySettings,
     active: Gauge,
     next_residency: u64,
     sessions: BTreeMap<SessionKey, Entry>,
@@ -376,11 +519,13 @@ impl<B: BridgeCalls> Registry<B> {
         calls: B,
         metrics: &tetral_observability::Metrics,
         messages: QueueSender<RegistryMessage>,
+        settings: RegistrySettings,
     ) -> Registry<B> {
         Registry {
             calls,
             pod: pod.clone(),
             messages,
+            settings,
             active: metrics
                 .registry()
                 .gauge(ACTIVE_SESSIONS.0, ACTIVE_SESSIONS.1, &[]),
@@ -409,6 +554,23 @@ impl<B: BridgeCalls> Registry<B> {
                     FenceCheck::Mismatch
                 };
                 answer(&reply, check, signal).await;
+            }
+            RegistryMessage::Hold { key, fence } => {
+                if let Some(entry) = self.sessions.get_mut(&key)
+                    && let Custody::Held { memo, .. } = &entry.custody
+                {
+                    entry.custody = Custody::Held {
+                        fence: Some(fence),
+                        memo: *memo,
+                    };
+                }
+            }
+            RegistryMessage::Resident { key, reply } => {
+                let handle = match self.sessions.get(&key).map(|entry| &entry.state) {
+                    Some(EntryState::Resident(handle)) => Some(handle.clone()),
+                    Some(EntryState::Loading { .. }) | None => None,
+                };
+                answer(&reply, handle, signal).await;
             }
             RegistryMessage::Config { request, reply } => self.config(request, reply, signal).await,
             RegistryMessage::Cleanup { request, reply } => {
@@ -467,6 +629,18 @@ impl<B: BridgeCalls> Registry<B> {
             RegistryMessage::CleanupSettled { flight, answer } => {
                 self.settle(&flight, Settled::Cleanup(answer), signal).await;
             }
+            RegistryMessage::Sweep => {
+                for entry in self.sessions.values() {
+                    if let EntryState::Resident(handle) = &entry.state {
+                        let handle = handle.clone();
+                        let pod_signal = self.pod.signal();
+                        drop(
+                            self.pod
+                                .spawn(async move { handle.sweep(&pod_signal).await }),
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -505,12 +679,16 @@ impl<B: BridgeCalls> Registry<B> {
         reply: QueueSender<ReadyReply>,
         signal: &StopSignal,
     ) {
+        let full = self.sessions.len() >= self.settings.capacity.0 as usize;
         match self.sessions.get_mut(&key).map(|entry| &mut entry.state) {
             Some(EntryState::Resident(handle)) => {
                 let handle = handle.clone();
                 answer(&reply, Ok(handle), signal).await;
             }
             Some(EntryState::Loading { waiters, .. }) => waiters.push(reply),
+            None if full => {
+                answer(&reply, Err(ReadinessFailure::CapacityExceeded), signal).await;
+            }
             None => self.start_load(key, load, reply),
         }
     }
@@ -529,6 +707,7 @@ impl<B: BridgeCalls> Registry<B> {
             key.clone(),
             load,
             scope.spawner(),
+            self.settings,
         ));
         drop(self.pod.spawn(watch_session(
             key.clone(),
@@ -847,19 +1026,28 @@ async fn load_session<B: BridgeCalls>(
     key: SessionKey,
     load: bridge::LoadContextRequest,
     session: Spawner,
+    settings: RegistrySettings,
 ) -> Result<LoadedSession, ReadinessFailure> {
     let signal = session.signal();
+    let thread = load
+        .scope
+        .as_ref()
+        .map(|scope| SessionThreadId(scope.session_thread_id.clone()));
     match race(&signal, calls.call::<LoadContext>(load, None)).await {
-        Ok(Ok(response)) => install(&session, &key, response).map_err(ReadinessFailure::Failed),
+        Ok(Ok(response)) => install(calls, &session, &key, thread, response, settings)
+            .map_err(ReadinessFailure::Failed),
         Ok(Err(failure)) => Err(ReadinessFailure::Failed(failure)),
         Err(Stopped) => Err(ReadinessFailure::Aborted),
     }
 }
 
-fn install(
+fn install<B: BridgeCalls>(
+    calls: B,
     session: &Spawner,
     key: &SessionKey,
+    thread: Option<SessionThreadId>,
     response: bridge::LoadContextResponse,
+    settings: RegistrySettings,
 ) -> Result<LoadedSession, RuntimeFailure> {
     let config = parse_session_config(&response.runtime_config_json).map_err(|failure| {
         record_parse_failed(key, &failure);
@@ -880,7 +1068,18 @@ fn install(
         machine_table: machine_table.into(),
         retry_budgets,
     };
-    let task = session.spawn(run_session(receiver, session.signal(), held));
+    let state = Session {
+        calls,
+        spawner: session.clone(),
+        commands: commands.clone(),
+        settings,
+        held,
+        first_load: thread.map(|thread| (thread, response)),
+        threads: BTreeMap::new(),
+        next_attempt: 0,
+        machine_messages: BTreeMap::new(),
+    };
+    let task = session.spawn(state.run(receiver));
     Ok(LoadedSession {
         handle: SessionHandle { commands },
         task,
@@ -893,38 +1092,369 @@ struct Held {
     retry_budgets: RetryBudgets,
 }
 
-async fn run_session(
-    mut commands: QueueReceiver<SessionCommand>,
-    signal: StopSignal,
-    mut held: Held,
-) {
-    while let Ok(Some(command)) = commands.receive(&signal).await {
-        match command {
-            SessionCommand::Apply { config, reply } => {
-                let installed = match config.generation.cmp(&held.config.generation) {
-                    std::cmp::Ordering::Greater => {
-                        held.config = config;
-                        Installed::Replaced
+struct ThreadSlot {
+    attempt: u64,
+    scope: Scope,
+    state: ThreadSlotState,
+}
+
+enum ThreadSlotState {
+    Loading(SharedWork<Result<ThreadHandle, RuntimeFailure>>),
+    Resident(ThreadHandle),
+}
+
+struct Session<B> {
+    calls: B,
+    spawner: Spawner,
+    commands: QueueSender<SessionCommand>,
+    settings: RegistrySettings,
+    held: Held,
+    first_load: Option<(SessionThreadId, bridge::LoadContextResponse)>,
+    threads: BTreeMap<SessionThreadId, ThreadSlot>,
+    next_attempt: u64,
+    machine_messages: BTreeMap<RuntimeInputId, String>,
+}
+
+impl<B: BridgeCalls> Session<B> {
+    async fn run(mut self, mut commands: QueueReceiver<SessionCommand>) {
+        let signal = self.spawner.signal();
+        while let Ok(Some(command)) = commands.receive(&signal).await {
+            match command {
+                SessionCommand::Apply { config, reply } => {
+                    let installed = match config.generation.cmp(&self.held.config.generation) {
+                        std::cmp::Ordering::Greater => {
+                            self.held.config = config;
+                            Installed::Replaced
+                        }
+                        std::cmp::Ordering::Equal => Installed::Current,
+                        std::cmp::Ordering::Less => Installed::Stale,
+                    };
+                    answer(&reply, installed, &signal).await;
+                }
+                SessionCommand::ThreadContext(reply) => {
+                    let context = ThreadContext {
+                        config: Arc::clone(&self.held.config),
+                        machine_table: Arc::clone(&self.held.machine_table),
+                        retry_budgets: self.held.retry_budgets,
+                    };
+                    answer(&reply, context, &signal).await;
+                }
+                SessionCommand::Thread { scope, reply } => {
+                    let slot = self.thread_slot(scope);
+                    answer(&reply, slot, &signal).await;
+                }
+                SessionCommand::ThreadLoaded {
+                    thread,
+                    attempt,
+                    outcome,
+                } => self.thread_loaded(thread, attempt, outcome),
+                SessionCommand::ThreadEnded { thread, attempt } => {
+                    if self
+                        .threads
+                        .get(&thread)
+                        .is_some_and(|slot| slot.attempt == attempt)
+                    {
+                        self.drop_thread(&thread);
                     }
-                    std::cmp::Ordering::Equal => Installed::Current,
-                    std::cmp::Ordering::Less => Installed::Stale,
-                };
-                answer(&reply, installed, &signal).await;
-            }
-            SessionCommand::ThreadContext(reply) => {
-                let context = ThreadContext {
-                    config: Arc::clone(&held.config),
-                    machine_table: Arc::clone(&held.machine_table),
-                    retry_budgets: held.retry_budgets,
-                };
-                answer(&reply, context, &signal).await;
-            }
-            SessionCommand::Leave(reply) => {
-                answer(&reply, (), &signal).await;
-                return;
+                }
+                SessionCommand::NonStarting { input, reply } => {
+                    let acceptance = self.non_starting(input, &signal).await;
+                    answer(&reply, acceptance, &signal).await;
+                }
+                SessionCommand::Sweep => self.sweep(&signal).await,
+                SessionCommand::Leave(reply) => {
+                    if self.leave(&signal).await == Leaving::Left {
+                        answer(&reply, Leaving::Left, &signal).await;
+                        return;
+                    }
+                    answer(&reply, Leaving::Busy, &signal).await;
+                }
             }
         }
     }
+
+    fn thread_slot(&mut self, scope: bridge::RuntimeScope) -> ThreadSlotAnswer {
+        let thread = SessionThreadId(scope.session_thread_id.clone());
+        match self.threads.get(&thread).map(|slot| &slot.state) {
+            Some(ThreadSlotState::Resident(handle)) => {
+                return ThreadSlotAnswer::Resident(handle.clone());
+            }
+            Some(ThreadSlotState::Loading(load)) => return ThreadSlotAnswer::Loading(load.clone()),
+            None => {}
+        }
+        self.next_attempt += 1;
+        let attempt = self.next_attempt;
+        let first = match self.first_load.take() {
+            Some((first, response)) if first == thread => Some(response),
+            Some(other) => {
+                self.first_load = Some(other);
+                None
+            }
+            None => None,
+        };
+        let thread_scope = self.spawner.child();
+        let load = SharedWork::start(
+            &thread_scope,
+            load_thread(
+                self.calls.clone(),
+                scope,
+                first,
+                self.settings.delivery,
+                thread_scope.spawner(),
+                self.commands.clone(),
+                attempt,
+            ),
+        );
+        drop(self.spawner.spawn(watch_thread_load(
+            thread.clone(),
+            attempt,
+            load.clone(),
+            self.commands.clone(),
+            self.spawner.signal(),
+        )));
+        self.threads.insert(
+            thread,
+            ThreadSlot {
+                attempt,
+                scope: thread_scope,
+                state: ThreadSlotState::Loading(load.clone()),
+            },
+        );
+        ThreadSlotAnswer::Loading(load)
+    }
+
+    fn thread_loaded(
+        &mut self,
+        thread: SessionThreadId,
+        attempt: u64,
+        outcome: Result<ThreadHandle, RuntimeFailure>,
+    ) {
+        let Some(slot) = self
+            .threads
+            .get_mut(&thread)
+            .filter(|slot| slot.attempt == attempt)
+        else {
+            return;
+        };
+        match outcome {
+            Ok(handle) => slot.state = ThreadSlotState::Resident(handle),
+            Err(_) => self.drop_thread(&thread),
+        }
+    }
+
+    fn drop_thread(&mut self, thread: &SessionThreadId) {
+        if let Some(slot) = self.threads.remove(thread) {
+            drop(self.spawner.spawn(slot.scope.close()));
+        }
+    }
+
+    fn resident(&self) -> Vec<(SessionThreadId, ThreadHandle)> {
+        self.threads
+            .iter()
+            .filter_map(|(thread, slot)| match &slot.state {
+                ThreadSlotState::Resident(handle) => Some((thread.clone(), handle.clone())),
+                ThreadSlotState::Loading(_) => None,
+            })
+            .collect()
+    }
+
+    async fn non_starting(&mut self, input: NonStartingInput, signal: &StopSignal) -> Acceptance {
+        match input {
+            NonStartingInput::MachineMessage {
+                id,
+                message,
+                payload,
+            } => {
+                match self.machine_messages.get(&id) {
+                    Some(held) if *held != payload => return Acceptance::IdentityConflict,
+                    Some(_) => {}
+                    None => {
+                        self.held.machine_table =
+                            apply_machine_message(&self.held.machine_table, &message).into();
+                        self.machine_messages.insert(id.clone(), payload.clone());
+                    }
+                }
+                let notice = QueuedNotice {
+                    id,
+                    kind: NoticeKind::MachineMessage,
+                    payload,
+                };
+                let mut answer = Acceptance::Accepted;
+                for (_, handle) in self.resident() {
+                    let Ok(state) = handle.state(signal).await else {
+                        continue;
+                    };
+                    if notice_reach(&state, &notice) == NoticeReach::Skips {
+                        continue;
+                    }
+                    let accepted = handle.accept_notice(notice.clone(), signal, None).await;
+                    if state.thread.role == MAIN_ROLE
+                        && let Ok(acceptance) = accepted
+                    {
+                        answer = acceptance;
+                    }
+                }
+                answer
+            }
+            NonStartingInput::DriveSync {
+                id,
+                thread,
+                payload,
+            } => {
+                let Some(ThreadSlotState::Resident(handle)) =
+                    self.threads.get(&thread).map(|slot| &slot.state)
+                else {
+                    return Acceptance::Accepted;
+                };
+                let notice = QueuedNotice {
+                    id,
+                    kind: NoticeKind::DriveSync,
+                    payload,
+                };
+                handle
+                    .accept_notice(notice, signal, None)
+                    .await
+                    .unwrap_or(Acceptance::Accepted)
+            }
+        }
+    }
+
+    async fn sweep(&mut self, signal: &StopSignal) {
+        for (thread, handle) in self.resident() {
+            if let Ok(Occupancy::Free) = handle.idle_for(self.settings.thread_idle, signal).await {
+                let _ = handle.leave(Departure::KeepRows, signal).await;
+                self.drop_thread(&thread);
+            }
+        }
+    }
+
+    async fn leave(&mut self, signal: &StopSignal) -> Leaving {
+        if self
+            .threads
+            .values()
+            .any(|slot| matches!(slot.state, ThreadSlotState::Loading(_)))
+        {
+            return Leaving::Busy;
+        }
+        let resident = self.resident();
+        for (_, handle) in &resident {
+            if let Ok(Occupancy::Busy) = handle.occupancy(signal).await {
+                return Leaving::Busy;
+            }
+        }
+        for (thread, handle) in resident {
+            let _ = handle.leave(Departure::HandBack, signal).await;
+            self.drop_thread(&thread);
+        }
+        Leaving::Left
+    }
+}
+
+async fn load_thread<B: BridgeCalls>(
+    calls: B,
+    scope: bridge::RuntimeScope,
+    first: Option<bridge::LoadContextResponse>,
+    delivery: EncodedBytes,
+    thread: Spawner,
+    session: QueueSender<SessionCommand>,
+    attempt: u64,
+) -> Result<ThreadHandle, RuntimeFailure> {
+    let signal = thread.signal();
+    let response = match first {
+        Some(response) => response,
+        None => {
+            let request = bridge::LoadContextRequest {
+                scope: Some(scope.clone()),
+                ..bridge::LoadContextRequest::default()
+            };
+            race(&signal, calls.call::<LoadContext>(request, None))
+                .await
+                .unwrap_or(Err(RuntimeFailure::BridgeCall(GrpcCode::Cancelled)))?
+        }
+    };
+    let mut load = LoadAssembly::start(response)?;
+    while let Some(continuation) = load.continuation() {
+        let request = bridge::ReadInputContentRequest {
+            scope: Some(scope.clone()),
+            continuation: continuation.to_owned(),
+        };
+        let page = race(&signal, calls.call::<ReadInputContent>(request, None))
+            .await
+            .unwrap_or(Err(RuntimeFailure::BridgeCall(GrpcCode::Cancelled)))?;
+        match page.outcome {
+            Some(read_input_content_response::Outcome::Page(page)) => load.apply(page)?,
+            Some(read_input_content_response::Outcome::Stale(_)) => {
+                return Err(RuntimeFailure::CustodyLost);
+            }
+            None => return Err(RuntimeFailure::MalformedBridgeAnswer),
+        }
+    }
+    let ids = ScopeIds::of(&scope);
+    let stored = StoredThread::decode(load.finish()?, &ids.load_scope(), delivery)?;
+    let (handle, run) = start_thread(calls, scope, stored, signal.clone());
+    let task = thread.spawn(run);
+    let thread_id = ids.thread.clone();
+    drop(thread.spawn(async move {
+        if let Ok(Err(TaskFailure::Defect(_))) = race(&signal, task.join()).await {
+            let ended = SessionCommand::ThreadEnded {
+                thread: thread_id,
+                attempt,
+            };
+            drop(session.send(ended, &signal, None).await);
+        }
+    }));
+    Ok(handle)
+}
+
+struct ScopeIds {
+    workspace: WorkspaceId,
+    session: SessionId,
+    thread: SessionThreadId,
+    binding: BindingId,
+    generation: BindingGeneration,
+}
+
+impl ScopeIds {
+    fn of(scope: &bridge::RuntimeScope) -> ScopeIds {
+        let binding = scope.binding.clone().unwrap_or_default();
+        ScopeIds {
+            workspace: WorkspaceId(scope.workspace_id.clone()),
+            session: SessionId(scope.session_id.clone()),
+            thread: SessionThreadId(scope.session_thread_id.clone()),
+            binding: BindingId(binding.binding_id),
+            generation: BindingGeneration(binding.binding_generation),
+        }
+    }
+
+    fn load_scope(&self) -> LoadScope<'_> {
+        LoadScope {
+            workspace: &self.workspace,
+            session: &self.session,
+            thread: &self.thread,
+            binding: &self.binding,
+            generation: &self.generation,
+        }
+    }
+}
+
+async fn watch_thread_load(
+    thread: SessionThreadId,
+    attempt: u64,
+    load: SharedWork<Result<ThreadHandle, RuntimeFailure>>,
+    session: QueueSender<SessionCommand>,
+    signal: StopSignal,
+) {
+    let outcome = match load.wait(&signal).await {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(_)) => Err(RuntimeFailure::MalformedBridgeAnswer),
+        Err(Stopped) => return,
+    };
+    let loaded = SessionCommand::ThreadLoaded {
+        thread,
+        attempt,
+        outcome,
+    };
+    drop(session.send(loaded, &signal, None).await);
 }
 
 async fn apply_config(
@@ -959,6 +1489,22 @@ async fn apply_config(
     }
 }
 
+async fn sweep_threads(
+    registry: QueueSender<RegistryMessage>,
+    interval: Duration,
+    signal: StopSignal,
+) {
+    while race(&signal, sleep(interval)).await.is_ok() {
+        if registry
+            .send(RegistryMessage::Sweep, &signal, None)
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
 async fn leave_session(
     handle: SessionHandle,
     key: SessionKey,
@@ -966,7 +1512,9 @@ async fn leave_session(
     registry: &QueueSender<RegistryMessage>,
     signal: &StopSignal,
 ) -> CleanupAnswer {
-    let _ = handle.leave(signal).await;
+    if let Ok(Leaving::Busy) = handle.leave(signal).await {
+        return CleanupAnswer::Rejected(CleanupRejection::SessionBusy);
+    }
     let release = |reply| RegistryMessage::Release {
         key,
         residency,

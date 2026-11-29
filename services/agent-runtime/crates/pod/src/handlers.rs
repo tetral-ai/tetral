@@ -1,16 +1,27 @@
+use std::time::Duration;
+
 use prost::Message;
 use ring::digest::{SHA256, digest};
+
+use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest,
-    RequestIdentity, RuntimeProcessId, SessionId, WorkspaceId,
+    RequestIdentity, RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId, WorkspaceId,
 };
+use tetral_runtime_core::machine_table::parse_machine_message;
 use tetral_runtime_core::session::{
     BindingFence, CleanupAnswer, CleanupRejection, CleanupRequest, ConfigAnswer, ConfigRejection,
-    ConfigRequest, FenceCheck, SessionKey, SessionRegistry,
+    ConfigRequest, FenceCheck, NonStartingInput, ReadinessFailure, SessionGone, SessionKey,
+    SessionRegistry, ThreadReadiness,
 };
+use tetral_runtime_core::thread::inputs::{
+    Acceptance, AcceptedInput, InputContent, delivered_messages,
+};
+use tetral_runtime_core::thread::task::ThreadGone;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
-use tetral_runtime_kernel::{StopSignal, Stopped};
+use tetral_runtime_kernel::{Instant, StopSignal, Stopped, now};
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
+use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tonic::{Request, Response, Status};
 
 use tetral_runtime_ports::transport::runtime_config_message_bytes;
@@ -24,7 +35,11 @@ const CONTENT_LIMIT_BYTES: usize = 2 * 1024 * 1024;
 const INPUT_ORDER_LIMIT: i64 = (1 << 53) - 1;
 const PARTITION_KEY_LIMIT_BYTES: usize = 512;
 const DEDUPE_KEY_LIMIT_BYTES: usize = 1280;
-const NON_STARTING_INPUT_KINDS: [&str; 2] = ["machine_message", "drive_sync"];
+const MACHINE_MESSAGE: &str = "machine_message";
+const DRIVE_SYNC: &str = "drive_sync";
+const GRPC_TIMEOUT: &str = "grpc-timeout";
+const CAPACITY_EXCEEDED: &str = "local runtime capacity exceeded";
+const QUEUE_FULL: &str = "thread command queue is full";
 const INVALID_REQUEST: &str = "invalid internal request";
 const STALE_PROCESS: &str = "runtime process is stale";
 const UNIMPLEMENTED: &str = "unimplemented";
@@ -217,7 +232,7 @@ fn valid_accept_input(request: &pod::AcceptInputRequest) -> bool {
     valid_id(&request.runtime_input_id)
         && valid_input_order(request.input_order)
         && match &request.content {
-            Some(Content::MessagesJson(messages)) => valid_content(messages),
+            Some(Content::MessagesJson(messages)) => delivered_messages(messages).is_some(),
             Some(Content::Rejection(rejection)) => matches!(
                 Reason::try_from(rejection.reason),
                 Ok(Reason::PayloadTooLarge | Reason::RuntimeRejected)
@@ -241,8 +256,137 @@ fn valid_accept_task_notification(request: &pod::AcceptTaskNotificationRequest) 
 fn valid_accept_non_starting_input(request: &pod::AcceptNonStartingInputRequest) -> bool {
     valid_id(&request.runtime_input_id)
         && valid_input_order(request.input_order)
-        && NON_STARTING_INPUT_KINDS.contains(&request.input_kind.as_str())
         && valid_content(&request.payload_json)
+        && non_starting_input(request).is_some()
+}
+
+fn accepted_input(request: &pod::AcceptInputRequest) -> AcceptedInput {
+    use pod::accept_input_request::Content;
+    let content = match &request.content {
+        Some(Content::MessagesJson(messages)) => InputContent::Messages(
+            delivered_messages(messages)
+                .unwrap_or_else(|| panic!("a validated input holds its messages")),
+        ),
+        Some(Content::Rejection(_)) => InputContent::Rejection,
+        None => panic!("a validated input holds its content"),
+    };
+    AcceptedInput {
+        id: RuntimeInputId(request.runtime_input_id.clone()),
+        content,
+        run: None,
+    }
+}
+
+fn non_starting_input(request: &pod::AcceptNonStartingInputRequest) -> Option<NonStartingInput> {
+    let id = RuntimeInputId(request.runtime_input_id.clone());
+    let payload = request.payload_json.clone();
+    match request.input_kind.as_str() {
+        MACHINE_MESSAGE => Some(NonStartingInput::MachineMessage {
+            id,
+            message: parse_machine_message(&payload).ok()?,
+            payload,
+        }),
+        DRIVE_SYNC => Some(NonStartingInput::DriveSync {
+            id,
+            thread: SessionThreadId(request.session_thread_id.clone()),
+            payload,
+        }),
+        _ => None,
+    }
+}
+
+fn load_scope(scope: &ControlScope<'_>) -> bridge::RuntimeScope {
+    bridge::RuntimeScope {
+        workspace_id: scope.workspace_id.to_owned(),
+        session_id: scope.session_id.to_owned(),
+        session_thread_id: scope.session_thread_id.unwrap_or_default().to_owned(),
+        binding: Some(bridge::RuntimeBindingRef {
+            binding_id: scope.binding_id.to_owned(),
+            binding_generation: scope.binding_generation,
+            target_pod_uid: scope.target_pod_uid.to_owned(),
+            runtime_process_id: scope.runtime_process_id.to_owned(),
+        }),
+    }
+}
+
+fn retryable_load(failure: &RuntimeFailure) -> bool {
+    !matches!(
+        failure,
+        RuntimeFailure::ConfigInvalid(_) | RuntimeFailure::MalformedBridgeAnswer
+    )
+}
+
+fn request_deadline<R>(request: &Request<R>) -> Option<Instant> {
+    let header = request.metadata().get(GRPC_TIMEOUT)?.to_str().ok()?;
+    let split = header.len().checked_sub(1)?;
+    let (amount, unit) = header.split_at(split);
+    let amount: u64 = amount.parse().ok()?;
+    let timeout = match unit {
+        "H" => Duration::from_secs(amount.checked_mul(3600)?),
+        "M" => Duration::from_secs(amount.checked_mul(60)?),
+        "S" => Duration::from_secs(amount),
+        "m" => Duration::from_millis(amount),
+        "u" => Duration::from_micros(amount),
+        "n" => Duration::from_nanos(amount),
+        _ => return None,
+    };
+    now().checked_add(timeout)
+}
+
+fn input_answer(acceptance: Acceptance) -> pod::AcceptInputResponse {
+    use pod::accept_input_response::Outcome;
+    let outcome = match acceptance {
+        Acceptance::Accepted => Outcome::Accepted(pod::AcceptInputAccepted {}),
+        Acceptance::Duplicate => Outcome::Duplicate(pod::AcceptInputDuplicate {}),
+        Acceptance::IdentityConflict => {
+            return input_rejected(pod::AcceptInputFailure::IdentityConflict, false);
+        }
+    };
+    pod::AcceptInputResponse {
+        outcome: Some(outcome),
+    }
+}
+
+fn input_rejected(reason: pod::AcceptInputFailure, retryable: bool) -> pod::AcceptInputResponse {
+    pod::AcceptInputResponse {
+        outcome: Some(pod::accept_input_response::Outcome::Rejected(
+            pod::AcceptInputRejected {
+                reason: reason as i32,
+                retryable,
+            },
+        )),
+    }
+}
+
+fn non_starting_answer(acceptance: Acceptance) -> pod::AcceptNonStartingInputResponse {
+    use pod::accept_non_starting_input_response::Outcome;
+    let outcome = match acceptance {
+        Acceptance::Accepted => Outcome::Accepted(pod::AcceptNonStartingInputAccepted {}),
+        Acceptance::Duplicate => Outcome::Duplicate(pod::AcceptNonStartingInputDuplicate {}),
+        Acceptance::IdentityConflict => {
+            return non_starting_rejected(
+                pod::AcceptNonStartingInputFailure::IdentityConflict,
+                false,
+            );
+        }
+    };
+    pod::AcceptNonStartingInputResponse {
+        outcome: Some(outcome),
+    }
+}
+
+fn non_starting_rejected(
+    reason: pod::AcceptNonStartingInputFailure,
+    retryable: bool,
+) -> pod::AcceptNonStartingInputResponse {
+    pod::AcceptNonStartingInputResponse {
+        outcome: Some(pod::accept_non_starting_input_response::Outcome::Rejected(
+            pod::AcceptNonStartingInputRejected {
+                reason: reason as i32,
+                retryable,
+            },
+        )),
+    }
 }
 
 fn valid_interrupt(request: &pod::InterruptRequest) -> bool {
@@ -410,16 +554,76 @@ impl AgentRuntimePodService for PodCommands {
         &self,
         request: Request<pod::AcceptInputRequest>,
     ) -> Result<Response<pod::AcceptInputResponse>, Status> {
-        self.unserved(
-            request,
-            valid_accept_input,
-            rejected_with!(
-                AcceptInputResponse,
-                accept_input_response,
-                AcceptInputRejected
-            ),
-        )
-        .await
+        use pod::AcceptInputFailure as Failure;
+        let signal = request_signal(&request)?;
+        let deadline = request_deadline(&request);
+        let message = request.get_ref();
+        let (key, fence) = match self.check(message, valid_accept_input(message))? {
+            Checked::SelectedPodMismatch => {
+                return Ok(Response::new(input_rejected(
+                    Failure::SelectedPodMismatch,
+                    true,
+                )));
+            }
+            Checked::Passed(key, fence) => (key, fence),
+        };
+        let scope = load_scope(&message.scope());
+        let input = accepted_input(message);
+        loop {
+            let fenced = self
+                .registry
+                .check_fence(key.clone(), fence.clone(), &signal)
+                .await
+                .map_err(stopped)?;
+            if fenced == FenceCheck::Mismatch {
+                return Ok(Response::new(input_rejected(
+                    Failure::BindingMismatch,
+                    true,
+                )));
+            }
+            let load = bridge::LoadContextRequest {
+                scope: Some(scope.clone()),
+                ..bridge::LoadContextRequest::default()
+            };
+            let session = match self.registry.ready(key.clone(), load, &signal).await {
+                Ok(session) => session,
+                Err(ReadinessFailure::Failed(failure)) => {
+                    let retryable = retryable_load(&failure);
+                    return Ok(Response::new(input_rejected(
+                        Failure::ContextLoadFailed,
+                        retryable,
+                    )));
+                }
+                Err(ReadinessFailure::CapacityExceeded) => {
+                    return Err(Status::resource_exhausted(CAPACITY_EXCEEDED));
+                }
+                Err(ReadinessFailure::Aborted) => return Err(stopped(Stopped)),
+            };
+            let thread = match session.thread(scope.clone(), &signal).await {
+                Ok(ThreadReadiness::Ready(thread)) => thread,
+                Ok(ThreadReadiness::Failed(failure)) => {
+                    let retryable = retryable_load(&failure);
+                    return Ok(Response::new(input_rejected(
+                        Failure::ContextLoadFailed,
+                        retryable,
+                    )));
+                }
+                Err(SessionGone) => continue,
+            };
+            match thread.accept(input.clone(), &signal, deadline).await {
+                Ok(acceptance) => {
+                    if acceptance != Acceptance::IdentityConflict {
+                        self.registry.hold(key, fence, &signal).await;
+                    }
+                    return Ok(Response::new(input_answer(acceptance)));
+                }
+                Err(ThreadGone::QueueFull) => {
+                    return Err(Status::deadline_exceeded(QUEUE_FULL));
+                }
+                Err(ThreadGone::Gone) if signal.is_stopped() => return Err(stopped(Stopped)),
+                Err(ThreadGone::Gone) => continue,
+            }
+        }
     }
 
     async fn accept_agent_mail(
@@ -458,16 +662,48 @@ impl AgentRuntimePodService for PodCommands {
         &self,
         request: Request<pod::AcceptNonStartingInputRequest>,
     ) -> Result<Response<pod::AcceptNonStartingInputResponse>, Status> {
-        self.unserved(
-            request,
-            valid_accept_non_starting_input,
-            rejected_with!(
-                AcceptNonStartingInputResponse,
-                accept_non_starting_input_response,
-                AcceptNonStartingInputRejected
-            ),
-        )
-        .await
+        use pod::AcceptNonStartingInputFailure as Failure;
+        let signal = request_signal(&request)?;
+        let message = request.get_ref();
+        let (key, fence) = match self.check(message, valid_accept_non_starting_input(message))? {
+            Checked::SelectedPodMismatch => {
+                return Ok(Response::new(non_starting_rejected(
+                    Failure::SelectedPodMismatch,
+                    true,
+                )));
+            }
+            Checked::Passed(key, fence) => (key, fence),
+        };
+        let fenced = self
+            .registry
+            .check_fence(key.clone(), fence.clone(), &signal)
+            .await
+            .map_err(stopped)?;
+        if fenced == FenceCheck::Mismatch {
+            return Ok(Response::new(non_starting_rejected(
+                Failure::BindingMismatch,
+                true,
+            )));
+        }
+        let Some(input) = non_starting_input(message) else {
+            panic!("a validated non-starting input holds its kind and payload");
+        };
+        let resident = self
+            .registry
+            .resident(key.clone(), &signal)
+            .await
+            .map_err(stopped)?;
+        let acceptance = match resident {
+            Some(session) => session
+                .accept_non_starting(input, &signal)
+                .await
+                .unwrap_or(Acceptance::Accepted),
+            None => Acceptance::Accepted,
+        };
+        if acceptance != Acceptance::IdentityConflict {
+            self.registry.hold(key, fence, &signal).await;
+        }
+        Ok(Response::new(non_starting_answer(acceptance)))
     }
 
     async fn interrupt(

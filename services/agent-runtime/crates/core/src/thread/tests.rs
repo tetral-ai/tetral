@@ -378,7 +378,7 @@ fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_
 }
 
 #[test]
-fn a_held_or_committed_input_is_a_duplicate_and_another_content_under_its_key_a_conflict() {
+fn a_held_or_committed_input_is_a_duplicate_but_at_the_first_delivery_of_a_row_a_load_took() {
     let ids = ids();
     let response = bridge::LoadContextResponse {
         entries: vec![bridge::LoadedEntry {
@@ -388,6 +388,7 @@ fn a_held_or_committed_input_is_a_duplicate_and_another_content_under_its_key_a_
         inputs: vec![
             input("rin_01", "accepted", &text_message("A")),
             input("rin_0c", "committed", &text_message("C")),
+            input("rin_0q", "queued", &text_message("Q")),
         ],
         ..bridge::LoadContextResponse::default()
     };
@@ -416,6 +417,16 @@ fn a_held_or_committed_input_is_a_duplicate_and_another_content_under_its_key_a_
             inputs.accept_notice(notice("rin_n1", "{}")),
             inputs.accept_notice(notice("rin_n1", "{}")),
             inputs.accept_notice(notice("rin_n1", r#"{"other":1}"#)),
+            inputs.accept(accepted(
+                "rin_0q",
+                InputContent::Messages(vec![text_draft("Q")]),
+                None
+            )),
+            inputs.accept(accepted(
+                "rin_0q",
+                InputContent::Messages(vec![text_draft("Q")]),
+                None
+            )),
         ],
         [
             Acceptance::Duplicate,
@@ -427,6 +438,8 @@ fn a_held_or_committed_input_is_a_duplicate_and_another_content_under_its_key_a_
             Acceptance::Accepted,
             Acceptance::Duplicate,
             Acceptance::IdentityConflict,
+            Acceptance::Accepted,
+            Acceptance::Duplicate,
         ]
     );
 }

@@ -58,6 +58,9 @@ fn kind(message: &RegistryMessage) -> Kind {
         RegistryMessage::ConfigSettled { .. } => Kind::ConfigSettled,
         RegistryMessage::CleanupSettled { .. } => Kind::CleanupSettled,
         RegistryMessage::Ready { .. }
+        | RegistryMessage::Sweep
+        | RegistryMessage::Hold { .. }
+        | RegistryMessage::Resident { .. }
         | RegistryMessage::CheckFence { .. }
         | RegistryMessage::Config { .. }
         | RegistryMessage::Cleanup { .. } => {
@@ -146,7 +149,19 @@ impl Harness {
                 ..bridge::LoadContextResponse::default()
             },
         };
-        let registry = Registry::new(&root.spawner(), calls, &telemetry.metrics(), messages);
+        let settings = RegistrySettings {
+            capacity: SessionCapacity(256),
+            delivery: EncodedBytes(4_194_304),
+            thread_sweep_interval: Duration::from_millis(60_000),
+            thread_idle: Duration::from_millis(1_800_000),
+        };
+        let registry = Registry::new(
+            &root.spawner(),
+            calls,
+            &telemetry.metrics(),
+            messages,
+            settings,
+        );
         let signal = root.signal();
         Harness {
             root,
@@ -499,7 +514,7 @@ fn a_config_whose_ask_outlives_the_task_of_its_session_settles_as_no_residency()
                     else {
                         panic!("the cleanup asks the session to leave");
                     };
-                    answer(&reply, (), &h.signal).await;
+                    answer(&reply, Leaving::Left, &h.signal).await;
                     drop(session_task);
                     h.settle_all(Kind::Release, 1).await;
                     h.settle_all(Kind::CleanupSettled, 1).await;

@@ -375,6 +375,7 @@ impl Probe {
                     &self.root.spawner(),
                     LoadAnswers { loads: answers },
                     &self.metrics,
+                    tetral_runtime_testkit::registry_settings(),
                 );
                 let commands = RecordingCommands {
                     commands: PodCommands::new(

@@ -3,12 +3,14 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use tetral_observability::{Cause, FieldValue, Metrics, write_failure};
+use tetral_runtime_core::bridge_policy::EncodedBytes;
 use tetral_runtime_core::ids::RuntimeProcessId;
 use tetral_runtime_core::ports::{BridgeCalls, RoutingProxyPort, TokenPort};
-use tetral_runtime_core::session::SessionRegistry;
+use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, SessionRegistry};
 use tetral_runtime_kernel::{
     ColdStartFailure, ColdStartPhase, CommandFailure, ProcessPhase, ProcessStart, Scope, race,
 };
+use tetral_runtime_ports::transport::runtime_command_message_bytes;
 use tokio::net::TcpListener;
 
 use crate::SERVICE;
@@ -171,7 +173,13 @@ where
         }
     };
     let pod = scope.spawner();
-    let registry = SessionRegistry::start(&pod, ports.calls.clone(), &start.metrics);
+    let settings = RegistrySettings {
+        capacity: SessionCapacity(config.max_local_sessions.0),
+        delivery: EncodedBytes(runtime_command_message_bytes() as u64),
+        thread_sweep_interval: config.thread_sweep_interval,
+        thread_idle: config.thread_idle,
+    };
+    let registry = SessionRegistry::start(&pod, ports.calls.clone(), &start.metrics, settings);
     let handlers = PodCommands::new(registry, config.pod.uid.clone(), process.clone());
     let grpc = pod_grpc(
         pod_handlers(handlers),

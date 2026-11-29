@@ -7,6 +7,11 @@ pub mod vectors;
 
 use std::future::Future;
 use std::sync::Once;
+use std::time::Duration;
+
+use tetral_runtime_core::bridge_policy::EncodedBytes;
+use tetral_runtime_core::session::{RegistrySettings, SessionCapacity};
+use tetral_runtime_ports::transport::runtime_command_message_bytes;
 
 use tetral_observability as _;
 use tetral_runtime_grpc as _;
@@ -47,4 +52,13 @@ pub fn run<F: Future>(clock: TestClock, future: F) -> F::Output {
     }
     .expect("a test runtime is built from fixed settings");
     runtime.block_on(future)
+}
+
+pub fn registry_settings() -> RegistrySettings {
+    RegistrySettings {
+        capacity: SessionCapacity(256),
+        delivery: EncodedBytes(runtime_command_message_bytes() as u64),
+        thread_sweep_interval: Duration::from_millis(60_000),
+        thread_idle: Duration::from_millis(1_800_000),
+    }
 }

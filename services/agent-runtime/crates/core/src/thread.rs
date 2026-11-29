@@ -8,6 +8,7 @@ use crate::thread::measure::LoadScope;
 pub mod inputs;
 pub mod load;
 pub mod measure;
+pub mod task;
 
 const COMPACTION_KIND: &str = "compaction";
 

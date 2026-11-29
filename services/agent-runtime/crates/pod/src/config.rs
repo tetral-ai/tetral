@@ -40,6 +40,8 @@ const GATEWAY_ADDR: &str = "TETRAL_GATEWAY_GRPC_ADDR";
 const REPORT_INTERVAL: &str = "TETRAL_RUNTIME_REPORT_INTERVAL_MS";
 const PROCESS_FRESHNESS: &str = "TETRAL_RUNTIME_PROCESS_FRESHNESS_MS";
 const MAX_LOCAL_SESSIONS: &str = "TETRAL_RUNTIME_MAX_LOCAL_SESSIONS";
+const THREAD_SWEEP_INTERVAL: &str = "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS";
+const THREAD_IDLE: &str = "TETRAL_RUNTIME_THREAD_IDLE_MS";
 const REPORT_METHOD: &str = "ReportRuntimeProcess";
 
 const SETTINGS: &[(&str, Option<&str>)] = &[
@@ -64,6 +66,8 @@ const SETTINGS: &[(&str, Option<&str>)] = &[
     (REPORT_INTERVAL, Some("2000")),
     (PROCESS_FRESHNESS, Some("10000")),
     (MAX_LOCAL_SESSIONS, Some("256")),
+    (THREAD_SWEEP_INTERVAL, Some("60000")),
+    (THREAD_IDLE, Some("1800000")),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +117,8 @@ pub struct RuntimeConfig {
     pub report_interval: Duration,
     pub process_freshness: Duration,
     pub max_local_sessions: SessionCount,
+    pub thread_sweep_interval: Duration,
+    pub thread_idle: Duration,
     pub bridge_policies: BridgeMethodPolicies,
     pub diagnostics: DiagnosticConfig,
 }
@@ -375,6 +381,8 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
     let process_freshness_ms = environment.positive(PROCESS_FRESHNESS)?;
     let max_local_sessions = u32::try_from(environment.positive(MAX_LOCAL_SESSIONS)?)
         .map_err(|_| problem(MAX_LOCAL_SESSIONS, ConfigProblem::Invalid))?;
+    let thread_sweep_interval = Duration::from_millis(environment.positive(THREAD_SWEEP_INTERVAL)?);
+    let thread_idle = Duration::from_millis(environment.positive(THREAD_IDLE)?);
     let bridge_policies = with_bridge_overrides(values)?;
     let report_key = bridge_method_timeout_key(REPORT_METHOD);
     let Some(MethodDeadline::Fixed(report_timeout)) = bridge_policies.deadline_of(REPORT_METHOD)
@@ -412,6 +420,8 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         report_interval,
         process_freshness,
         max_local_sessions: SessionCount(max_local_sessions),
+        thread_sweep_interval,
+        thread_idle,
         bridge_policies,
         diagnostics,
     })

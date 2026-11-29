@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
 use crate::bridge_policy::EncodedBytes;
@@ -48,6 +48,7 @@ pub struct ThreadInputs {
     accepted: Vec<AcceptedInput>,
     notices: Vec<QueuedNotice>,
     committed: BTreeSet<RuntimeInputId>,
+    undelivered: BTreeSet<RuntimeInputId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -83,6 +84,9 @@ impl ThreadInputs {
                 continue;
             }
             let content = row.content_json.clone().unwrap_or_default();
+            if !accepted_by_a_pod {
+                inputs.undelivered.insert(id.clone());
+            }
             if let Some(kind) = notice_kind(&row.input_kind) {
                 inputs.notices.push(QueuedNotice {
                     id,
@@ -105,6 +109,7 @@ impl ThreadInputs {
                         content,
                     },
                     Ok(_) | Err(_) => {
+                        inputs.undelivered.remove(&id);
                         selection = Selection::HeldBack;
                         continue;
                     }
@@ -129,7 +134,7 @@ impl ThreadInputs {
             return Acceptance::Duplicate;
         }
         match self.accepted.iter().find(|held| held.id == input.id) {
-            Some(held) if held.content == input.content => Acceptance::Duplicate,
+            Some(held) if held.content == input.content => self.first_delivery(&input.id),
             Some(_) => Acceptance::IdentityConflict,
             None => {
                 self.accepted.push(input);
@@ -144,13 +149,21 @@ impl ThreadInputs {
         }
         match self.notices.iter().find(|held| held.id == notice.id) {
             Some(held) if held.kind == notice.kind && held.payload == notice.payload => {
-                Acceptance::Duplicate
+                self.first_delivery(&notice.id)
             }
             Some(_) => Acceptance::IdentityConflict,
             None => {
                 self.notices.push(notice);
                 Acceptance::Accepted
             }
+        }
+    }
+
+    fn first_delivery(&mut self, id: &RuntimeInputId) -> Acceptance {
+        if self.undelivered.remove(id) {
+            Acceptance::Accepted
+        } else {
+            Acceptance::Duplicate
         }
     }
 
@@ -192,4 +205,16 @@ fn committed_inputs(entries: &[bridge::LoadedEntry]) -> BTreeSet<RuntimeInputId>
         }
     }
     committed
+}
+
+pub fn delivered_messages(messages_json: &str) -> Option<Vec<Value>> {
+    let mut command: Map<String, Value> = serde_json::from_str(messages_json).ok()?;
+    match command.remove("messages") {
+        Some(Value::Array(drafts))
+            if command.is_empty() && !drafts.is_empty() && drafts.iter().all(Value::is_object) =>
+        {
+            Some(drafts)
+        }
+        _ => None,
+    }
 }
