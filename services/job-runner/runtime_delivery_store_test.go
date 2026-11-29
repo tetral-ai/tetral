@@ -23,6 +23,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
+	bridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -1744,6 +1745,111 @@ func TestIdleCleanupHandsBackMachineMessages(t *testing.T) {
 			if got := f.messages()[0]; got.Status != "accepted" || got.Bound || got.ActiveJobs != 0 || len(f.nonStartingRequests()) != 1 || deadLettered != 0 {
 				t.Fatalf("message after its delivery with no Runtime = %+v with requests %v and %d dead-lettered jobs; want accepted with no binding, no second request and none dead-lettered",
 					got, f.nonStartingRequests(), deadLettered)
+			}
+		})
+	}
+}
+
+type leavingRuntimeSender struct {
+	*recordingRuntimeCommandSender
+	leaving func(context.Context)
+}
+
+func (s *leavingRuntimeSender) CleanupSession(ctx context.Context, target RuntimePodTarget, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
+	s.leaving(ctx)
+	return s.recordingRuntimeCommandSender.CleanupSession(ctx, target, request)
+}
+
+func TestACleanupSettledForASupersededProcessLeavesTheMachineMessageToTheLossRepairInEitherOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		superseded, repairFirst bool
+		answer                  RuntimeDeliveryStatus
+		bindingsAfterSettle     int
+		stateAfterSettle        string
+	}{
+		{name: "the process is current", answer: RuntimeDeliveryAccepted, stateAfterSettle: "queued unbound live=1"},
+		{name: "superseded, completed before the repair", superseded: true, answer: RuntimeDeliveryAccepted, bindingsAfterSettle: 1, stateAfterSettle: "accepted bound live=0"},
+		{name: "superseded, duplicate before the repair", superseded: true, answer: RuntimeDeliveryDuplicate, bindingsAfterSettle: 1, stateAfterSettle: "accepted bound live=0"},
+		{name: "superseded, the repair before completed", superseded: true, repairFirst: true, answer: RuntimeDeliveryAccepted, stateAfterSettle: "queued unbound live=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := "sesn_mmsg_superseded_" + strings.NewReplacer(" ", "_", ",", "").Replace(tc.name)
+			f := newMachineMessageFixture(t, session)
+			binding := f.bind("bind_" + session)
+			f.write(computer.ChangeReplaced, true)
+			if processed := f.deliverAll(); processed != 1 {
+				t.Fatalf("processed %d jobs; want the message's", processed)
+			}
+			message := f.messages()[0]
+			if message.Status != "accepted" || !message.Bound {
+				t.Fatalf("the message before the cleanup = %+v; want accepted under the binding", message)
+			}
+			state := func() string {
+				t.Helper()
+				m := f.messages()[0]
+				return fmt.Sprintf("%s %s live=%d", m.Status, map[bool]string{true: "bound", false: "unbound"}[m.Bound], m.ActiveJobs)
+			}
+			bridgeClient := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "bridge", nil))
+			server := bridge.NewBridgeAPIServer(bridge.NewPostgreSQLBridgeAPIStore(bridgeClient))
+			scope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, binding.BindingID, binding.BindingGeneration, binding.PodUID)
+			successor := runtimecontrol.ProcessIdentity{Namespace: binding.Namespace, PodUID: binding.PodUID, ID: "process_successor_" + binding.PodUID}
+			handBack := ""
+			f.sender.result = RuntimeDeliveryResult{Status: tc.answer}
+			f.runner.Deliverer = RuntimePodDirectDeliverer{Store: f.store, Sender: &leavingRuntimeSender{recordingRuntimeCommandSender: f.sender, leaving: func(ctx context.Context) {
+				if tc.superseded {
+					registered, err := runtimecontrol.RegisterProcess(ctx, bridgeClient, successor)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, _, err := runtimecontrol.ReportProcess(ctx, bridgeClient, successor, registered.RegistrationReceipt, runtimecontrol.ProcessAccepting); err != nil {
+						t.Fatal(err)
+					}
+				}
+				response, err := server.HandBackThreadInputs(ctx, &bridgev1.HandBackThreadInputsRequest{Scope: scope, RuntimeInputIds: []string{message.ID}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				handBack = map[bool]string{true: "stale", false: "handed_back"}[response.GetStale() != nil]
+				if tc.repairFirst {
+					if repaired, err := f.store.mutateLostRuntimeBinding(ctx, "default", f.sessionID, binding, time.Now().UTC(), true); err != nil || repaired.status != runtimePodLossMutationRepaired {
+						t.Fatalf("the loss repair before the settlement = %+v, %v", repaired, err)
+					}
+				}
+			}}}
+			f.runIdleCleanup(false)
+			_, bindingsAfterSettle, _ := f.sessionFacts()
+			afterSettle := state()
+			if tc.superseded && !tc.repairFirst {
+				if repaired, err := f.store.mutateLostRuntimeBinding(f.ctx, "default", f.sessionID, binding, time.Now().UTC(), true); err != nil || repaired.status != runtimePodLossMutationRepaired {
+					t.Fatalf("the loss repair after the settlement = %+v, %v", repaired, err)
+				}
+			}
+			_, bindingsAfter, _ := f.sessionFacts()
+			afterBoth := state()
+			process := "process_" + binding.PodUID
+			if tc.superseded {
+				process = successor.ID
+			}
+			f.exec(`INSERT INTO session_runtime_bindings (workspace_id,session_id,binding_id,binding_generation,agent_runtime_namespace,
+				agent_runtime_pod_name,agent_runtime_pod_uid,agent_runtime_pod_ip,runtime_process_id,bound_at,updated_at)
+				VALUES ('default',$1,$2,1,$3,$4,$5,$6,$7,clock_timestamp(),clock_timestamp())`,
+				f.sessionID, "bind_next_"+session, binding.Namespace, binding.PodName, binding.PodUID, binding.PodIP, process)
+			f.exec(`UPDATE session_runtime_status SET binding_id=$2,binding_generation=1 WHERE workspace_id='default' AND session_id=$1`, f.sessionID, "bind_next_"+session)
+			f.sender.result = RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}
+			f.runner.Deliverer = RuntimePodDirectDeliverer{Store: f.store, Sender: f.sender}
+			f.exec(`UPDATE queue_jobs SET available_at=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND kind='runtime_input' AND status='pending'`)
+			processed := f.deliverAll()
+			deliveries := 0
+			for _, request := range f.nonStartingRequests() {
+				if request.GetRuntimeInputId() == message.ID {
+					deliveries++
+				}
+			}
+			got := fmt.Sprint(handBack, bindingsAfterSettle, afterSettle, bindingsAfter, afterBoth, processed, deliveries, state())
+			want := fmt.Sprint(map[bool]string{true: "stale", false: "handed_back"}[tc.superseded], tc.bindingsAfterSettle, tc.stateAfterSettle, 0, "queued unbound live=1", 1, 2, "accepted bound live=0")
+			if got != want {
+				t.Fatalf("hand-back, bindings and message after the settlement, after both, then the jobs and deliveries under a later binding: %s; want %s", got, want)
 			}
 		})
 	}

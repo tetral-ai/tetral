@@ -91,16 +91,36 @@ func readProcessTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdenti
 // LockProcessTx holds a shared lock until the caller's Session transaction
 // commits. The fixed lock-only definer does not grant Runner mutation rights.
 func LockProcessTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity) (Process, error) {
+	process, found, err := lockProcessRowTx(ctx, tx, identity)
+	if err == nil && !found {
+		return Process{}, processStale()
+	}
+	return process, err
+}
+
+func ProcessMayWriteTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity) (bool, error) {
+	process, found, err := lockProcessRowTx(ctx, tx, identity)
+	if err != nil {
+		return false, err
+	}
+	return found && process.MayWrite(), nil
+}
+
+func (p Process) MayWrite() bool {
+	return p.Current && !p.RetiredAt.Valid && p.Phase != ProcessStarting
+}
+
+func lockProcessRowTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity) (Process, bool, error) {
 	if err := ValidateProcessIdentity(identity); err != nil {
-		return Process{}, err
+		return Process{}, false, err
 	}
 	var process Process
 	err := tx.QueryRow(ctx, `SELECT namespace,pod_uid,runtime_process_id,registration_order,registration_receipt,phase,is_current,retired_at
  FROM public.tetral_lock_runtime_process($1,$2,$3)`, identity.Namespace, identity.PodUID, identity.ID).Scan(&process.Namespace, &process.PodUID, &process.ID, &process.RegistrationOrder, &process.RegistrationReceipt, &process.Phase, &process.Current, &process.RetiredAt)
 	if dbconnect.IsNoRows(err) {
-		return Process{}, processStale()
+		return Process{}, false, nil
 	}
-	return process, err
+	return process, err == nil, err
 }
 
 // LockProcessLivenessTx holds the process's liveness row FOR SHARE until the
@@ -126,7 +146,7 @@ func RequireCurrentProcessTx(ctx context.Context, tx *dbconnect.Tx, identity Pro
 	if err != nil {
 		return Process{}, err
 	}
-	if !process.Current || process.RetiredAt.Valid || process.Phase == ProcessStarting {
+	if !process.MayWrite() {
 		return Process{}, ScopeSupersededError(processStale())
 	}
 	return process, nil

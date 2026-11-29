@@ -559,6 +559,19 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeCleanup(ctx context.Cont
 			outcome = RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate, QueueLeaseSettled: true}
 			return nil
 		}
+		if loaded.CleanupJobID != "" && !targetGone {
+			mayWrite, err := runtimecontrol.ProcessMayWriteTx(ctx, tx, runtimecontrol.ProcessIdentity{Namespace: loaded.Namespace, PodUID: loaded.PodUID, ID: loaded.RuntimeProcessID})
+			if err != nil {
+				return err
+			}
+			if !mayWrite {
+				if err := ackClosingCleanupTx(ctx, tx, lease, now); err != nil {
+					return err
+				}
+				outcome = RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate, QueueLeaseSettled: true}
+				return nil
+			}
+		}
 		if loaded.CleanupJobID != "" {
 			handBack := runtimecontrol.HandBackCleanedRuntimeInputsTx
 			if targetGone {
