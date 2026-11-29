@@ -445,6 +445,53 @@ fn a_held_or_committed_input_is_a_duplicate_but_at_the_first_delivery_of_a_row_a
 }
 
 #[test]
+fn a_committed_notice_the_history_does_not_announce_is_queued_and_neither_an_announced_one_nor_a_committed_input_is_taken_again()
+ {
+    let ids = ids();
+    let replaced = r#"{"change":"replaced","row":{}}"#;
+    let notice_row = |id: &str| bridge::LoadedInput {
+        input_kind: "machine_message".to_owned(),
+        ..input(id, "committed", replaced)
+    };
+    let response = bridge::LoadContextResponse {
+        entries: vec![bridge::LoadedEntry {
+            notice_key: Some("input:mm_announced".to_owned()),
+            ..entry(1, &["{}"], "runtime_notification")
+        }],
+        inputs: vec![
+            input("rin_c", "committed", &text_message("C")),
+            notice_row("mm_announced"),
+            notice_row("mm_new"),
+        ],
+        ..bridge::LoadContextResponse::default()
+    };
+    let mut inputs = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
+    let taken = (inputs.accepted().to_vec(), inputs.notices().to_vec());
+    let again = [
+        inputs.accept(accepted("rin_c", InputContent::Rejection, None)),
+        inputs.accept_notice(QueuedNotice {
+            id: RuntimeInputId("mm_new".to_owned()),
+            kind: NoticeKind::MachineMessage,
+            payload: replaced.to_owned(),
+        }),
+    ];
+    assert_eq!(
+        (taken, again),
+        (
+            (
+                vec![],
+                vec![QueuedNotice {
+                    id: RuntimeInputId("mm_new".to_owned()),
+                    kind: NoticeKind::MachineMessage,
+                    payload: replaced.to_owned(),
+                }],
+            ),
+            [Acceptance::Duplicate, Acceptance::Duplicate],
+        )
+    );
+}
+
+#[test]
 fn a_stored_thread_starts_its_history_at_its_latest_compaction_and_names_its_thread() {
     let ids = ids();
     let thread = bridge::LoadedThread {

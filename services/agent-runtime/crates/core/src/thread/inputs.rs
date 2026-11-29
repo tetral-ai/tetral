@@ -70,16 +70,20 @@ impl ThreadInputs {
         let mut selection = Selection::Taking;
         for row in &response.inputs {
             let id = RuntimeInputId(row.runtime_input_id.clone());
-            if row.status == "committed" {
+            let notice = notice_kind(&row.input_kind);
+            if row.status == "committed" && notice.is_none() {
                 inputs.committed.insert(id);
                 continue;
             }
-            if !matches!(row.status.as_str(), "queued" | "delivering" | "accepted")
-                || inputs.committed.contains(&id)
+            if !matches!(
+                row.status.as_str(),
+                "queued" | "delivering" | "accepted" | "committed"
+            ) || inputs.committed.contains(&id)
             {
                 continue;
             }
-            let accepted_by_a_pod = row.status == "accepted" || row.run_id.is_some();
+            let accepted_by_a_pod =
+                matches!(row.status.as_str(), "accepted" | "committed") || row.run_id.is_some();
             if selection == Selection::HeldBack && !accepted_by_a_pod {
                 continue;
             }
@@ -87,7 +91,7 @@ impl ThreadInputs {
             if !accepted_by_a_pod {
                 inputs.undelivered.insert(id.clone());
             }
-            if let Some(kind) = notice_kind(&row.input_kind) {
+            if let Some(kind) = notice {
                 inputs.notices.push(QueuedNotice {
                     id,
                     kind,
