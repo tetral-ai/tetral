@@ -594,7 +594,7 @@ func loadThreadInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
-	rows.Close()
+	_ = rows.Close()
 	for _, input := range notices {
 		payload, found, err := storedNoticePayloadTx(ctx, tx, scope, input)
 		if err != nil {
@@ -961,7 +961,7 @@ func listedInputBytesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
+	_ = rows.Close()
 	notices, err := missingNoticePayloadsTx(ctx, tx, scope, runtimeInputIDs, costs)
 	if err != nil {
 		return nil, err
@@ -1002,7 +1002,7 @@ func listedInputContentsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
+	_ = rows.Close()
 	notices, err := missingNoticePayloadsTx(ctx, tx, scope, runtimeInputIDs, contents)
 	if err != nil {
 		return nil, err
@@ -1037,12 +1037,12 @@ func missingNoticePayloadsTx[V any](ctx context.Context, tx *dbconnect.Tx, scope
 	for rows.Next() {
 		notice := &bridgev1.LoadedInput{}
 		if err := rows.Scan(&notice.RuntimeInputId, &notice.InputKind); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		notices = append(notices, notice)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}

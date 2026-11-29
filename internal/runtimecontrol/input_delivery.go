@@ -132,12 +132,12 @@ func HandBackOwedNoticesTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, s
 	for rows.Next() {
 		var notice owed
 		if err := rows.Scan(&notice.thread, &notice.runtimeInputID); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return 0, err
 		}
 		notices = append(notices, notice)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
