@@ -321,6 +321,14 @@ admitted reasoning counters are unchanged.
 3. the binding's delivering inputs go back to Queue with their jobs and its accepted ones stay as they are, because the Runtime accepts the cleanup only while it holds no accepted input; when the pod is proven gone, its inputs go back as pod-loss repair hands them back; then the Runtime binding and `session_runtime_status` finalize after those settlements are durable;
 4. durable `session_threads`, `session_events` and `session_messages` are never deleted by TTL cleanup.
 
+The settlement of a cleanup's answer, `completed` and `duplicate` alike,
+clears the binding only while the process the binding names may still write
+for the Session (`runtimecontrol.ProcessMayWriteTx`, the predicate with which
+Bridge answers `stale`). When another process was promoted on the pod first,
+the settlement acknowledges the cleanup's job and leaves the binding and its
+claim to the pod-loss repair, which hands the rows back; whichever comes first,
+each row is queued once with one job.
+
 **The tree fence.** The cleanup alarm is a hint and may be stale (armed while
 children still run); the **claim** carries the proof. Inside the claim
 transaction — which holds the `session_runtime_status` row lock and which
