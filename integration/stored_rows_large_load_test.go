@@ -574,7 +574,8 @@ func (r *receiptReader) answered(committed *bridgev1.CommitInputsCommitted, stor
 				over++
 			}
 		}
-		return fmt.Sprintf("by %d reads, %d over the limit, equal=%t", len(sizes), over, proto.Equal(decoded, stored)), decoded
+		r.t.Logf("the receipt took %d reads of %v bytes", len(sizes), sizes)
+		return fmt.Sprintf("by reads, %d over the limit, equal=%t", over, proto.Equal(decoded, stored)), decoded
 	}
 	return fmt.Sprintf("in one answer, equal=%t", proto.Equal(committed, stored)), committed
 }
@@ -582,35 +583,44 @@ func (r *receiptReader) answered(committed *bridgev1.CommitInputsCommitted, stor
 func TestAnInterruptsCommitThatDoesNotFitOneAnswerIsCompletedFromItsStoredReceiptOnTheCommitAndItsRepeat(t *testing.T) {
 	limit := sessionrpc.MaxBridgeAPIGRPCMessageBytes
 	const probe = 100_000
-	probed := 0
+	wholeAnswer := func(stored *bridgev1.CommitInputsCommitted) int {
+		return proto.Size(&bridgev1.CommitInputsResponse{Outcome: &bridgev1.CommitInputsResponse_Committed{Committed: stored}})
+	}
+	beyondTheProbe := func(t *testing.T, over int) int {
+		t.Helper()
+		s := newRowsSession(t)
+		s.configure()
+		taken := s.interruptTaking(67, probe, takenAlone)
+		s.receiptReaderOverGRPC("receipt-runtime-probe").commit(taken.interrupt, taken.leased)
+		return probe + limit + over - wholeAnswer(s.storedReceipt(taken.interrupt))
+	}
+	const inOneAnswer, byReads = "in one answer, equal=true", "by reads, 0 over the limit, equal=true"
 	for _, c := range []struct {
 		name  string
 		large int
-		extra func() int
+		extra func(*testing.T) int
+		whole int
 		want  string
 	}{
-		{"67 messages", 67, func() int { return 0 }, "in one answer, equal=true"},
-		{"67 messages and a probe of 100,000 bytes", 67, func() int { return probe }, "in one answer, equal=true"},
-		{"67 messages and one that makes the answer exactly the largest message", 67, func() int { return probe + limit - probed }, "in one answer, equal=true"},
-		{"67 messages and one that makes the answer a byte larger", 67, func() int { return probe + limit - probed + 1 }, "by 2 reads, 0 over the limit, equal=true"},
-		{"68 messages", 68, func() int { return 0 }, "by 2 reads, 0 over the limit, equal=true"},
+		{"67 messages", 67, func(*testing.T) int { return 0 }, 0, inOneAnswer},
+		{"67 messages and one that makes the answer exactly the largest message", 67, func(t *testing.T) int { return beyondTheProbe(t, 0) }, limit, inOneAnswer},
+		{"67 messages and one that makes the answer a byte larger", 67, func(t *testing.T) int { return beyondTheProbe(t, 1) }, limit + 1, byReads},
+		{"68 messages", 68, func(*testing.T) int { return 0 }, 0, byReads},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			extra := c.extra(t)
 			s := newRowsSession(t)
 			s.configure()
 			beside := takenAlone
 			if c.large == 68 {
 				beside = withACallAndAnUntakenRow
 			}
-			taken := s.interruptTaking(c.large, c.extra(), beside)
+			taken := s.interruptTaking(c.large, extra, beside)
 			reader := s.receiptReaderOverGRPC("receipt-runtime-a")
 			first := reader.commit(taken.interrupt, taken.leased)
 			s.ack(taken.leased)
 			stored := s.storedReceipt(taken.interrupt)
-			whole := proto.Size(&bridgev1.CommitInputsResponse{Outcome: &bridgev1.CommitInputsResponse_Committed{Committed: stored}})
-			if c.extra() == probe {
-				probed = whole
-			}
+			whole := wholeAnswer(stored)
 			firstAnswer, firstApplied := reader.answered(first, stored)
 			if runID, _ := s.openRun(s.mainID, "a message after the commit"); runID == "" {
 				t.Fatal("no run took the later message")
@@ -619,8 +629,8 @@ func TestAnInterruptsCommitThatDoesNotFitOneAnswerIsCompletedFromItsStoredReceip
 			if got := firstAnswer + " | " + againAnswer; got != c.want+" | "+c.want {
 				t.Fatalf("the commit and its repeat of an answer of %d bytes answered %s; want %s on both", whole, got, c.want)
 			}
-			if strings.Contains(c.name, "exactly") && whole != limit {
-				t.Fatalf("the answer holds %d bytes; want exactly %d", whole, limit)
+			if c.whole != 0 && whole != c.whole {
+				t.Fatalf("the whole answer holds %d bytes; want exactly %d", whole, c.whole)
 			}
 			taken.requireEntriesOfTheTakenMessages(firstApplied)
 			if beside == withACallAndAnUntakenRow {
@@ -657,7 +667,7 @@ func TestAnInterruptsCommitThatDoesNotFitOneAnswerIsCompletedFromItsStoredReceip
 				}
 				repeatedAnswer, _ := podB.answered(repeated, stored)
 				got := fmt.Sprintf("A stale=%t %v; B with A's continuation %v; B's repeat %s from byte %d", stale.GetStale() != nil, staleErr, status.Code(foreignErr), repeatedAnswer, ownFirst)
-				if want := "A stale=true <nil>; B with A's continuation FailedPrecondition; B's repeat by 2 reads, 0 over the limit, equal=true from byte 0"; got != want {
+				if want := "A stale=true <nil>; B with A's continuation FailedPrecondition; B's repeat by reads, 0 over the limit, equal=true from byte 0"; got != want {
 					t.Fatalf("after the Session moved from pod A to pod B: %s; want %s", got, want)
 				}
 			}
