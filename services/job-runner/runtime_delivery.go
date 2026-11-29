@@ -3274,25 +3274,25 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareTaskNotificationCommandTx(ctx co
 		return nil, RuntimeCommandPlan{}, err
 	}
 	return &RuntimeTaskNotificationPlan{
-		TaskID:               taskID,
-		SourceToolUseEventID: sourceToolUseEventID,
-		ResultJSON:           payloadJSON,
-	}, RuntimeCommandPlan{
-		Target: RuntimePodTarget{
-			Namespace:        binding.Namespace,
-			PodName:          binding.PodName,
-			PodUID:           binding.PodUID,
-			RuntimeProcessID: binding.RuntimeProcessID,
-			PodIP:            binding.PodIP,
-			Port:             port,
-		},
-		AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetPodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID},
-		AcceptTask: &agentruntimev1.AcceptTaskNotificationRequest{
-			WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
-			BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: binding.PodUID,
-			RuntimeInputId: job.RuntimeInputID, InputOrder: job.SequenceTo, NotificationJson: payloadJSON,
-		},
-	}, nil
+			TaskID:               taskID,
+			SourceToolUseEventID: sourceToolUseEventID,
+			ResultJSON:           payloadJSON,
+		}, RuntimeCommandPlan{
+			Target: RuntimePodTarget{
+				Namespace:        binding.Namespace,
+				PodName:          binding.PodName,
+				PodUID:           binding.PodUID,
+				RuntimeProcessID: binding.RuntimeProcessID,
+				PodIP:            binding.PodIP,
+				Port:             port,
+			},
+			AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetPodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID},
+			AcceptTask: &agentruntimev1.AcceptTaskNotificationRequest{
+				WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
+				BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: binding.PodUID,
+				RuntimeInputId: job.RuntimeInputID, InputOrder: job.SequenceTo, NotificationJson: payloadJSON,
+			},
+		}, nil
 }
 
 func settleCurrentBindingAcceptedRuntimeInputTx(
