@@ -107,6 +107,53 @@ func HandBackAcceptedNoticeTx(ctx context.Context, tx *dbconnect.Tx, workspaceID
 	return true, nil
 }
 
+func HandBackOwedNoticesTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, binding Binding, now time.Time) (int, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT inbox.session_thread_id, inbox.runtime_input_id
+		   FROM session_runtime_inbox inbox
+		   JOIN session_threads thread
+		     ON thread.workspace_id = inbox.workspace_id AND thread.session_id = inbox.session_id AND thread.id = inbox.session_thread_id
+		  WHERE inbox.workspace_id = $1 AND inbox.session_id = $2 AND inbox.status = 'accepted'
+		    AND inbox.binding_id = $3 AND inbox.binding_generation = $4 AND inbox.target_pod_uid = $5
+		    AND (inbox.input_kind = 'drive_sync'
+		      OR (inbox.input_kind = 'machine_message' AND thread.role = 'main'
+		          AND EXISTS (SELECT 1 FROM session_machine_messages message
+		                       WHERE message.workspace_id = inbox.workspace_id AND message.session_id = inbox.session_id
+		                         AND message.runtime_input_id = inbox.runtime_input_id AND message.change = 'replaced')))
+		  ORDER BY inbox.accept_order
+		  FOR UPDATE OF inbox`,
+		workspaceID, sessionID, binding.BindingID, binding.BindingGeneration, binding.PodUID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	type owed struct{ thread, runtimeInputID string }
+	var notices []owed
+	for rows.Next() {
+		var notice owed
+		if err := rows.Scan(&notice.thread, &notice.runtimeInputID); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		notices = append(notices, notice)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	handedBack := 0
+	for _, notice := range notices {
+		moved, err := HandBackAcceptedNoticeTx(ctx, tx, workspaceID, sessionID, notice.thread, notice.runtimeInputID, binding, now)
+		if err != nil {
+			return handedBack, err
+		}
+		if moved {
+			handedBack++
+		}
+	}
+	return handedBack, nil
+}
+
 func ReturnUnboundInputToQueueTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID string, now time.Time) error {
 	_, _, err := requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
 		From: []string{"delivering"}, Now: now})

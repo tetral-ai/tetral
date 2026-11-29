@@ -318,7 +318,7 @@ admitted reasoning counters are unchanged.
 
 1. Runtime Pod accepts `CleanupSession` and clears its hot state (or is proven gone), proving no active run can still resolve a wait;
 2. durable `approval` waits remain for a later confirmation;
-3. the binding's delivering inputs go back to Queue with their jobs and its accepted ones stay as they are, because the Runtime accepts the cleanup only while it holds no accepted input; when the pod is proven gone, its inputs go back as pod-loss repair hands them back; then the Runtime binding and `session_runtime_status` finalize after those settlements are durable;
+3. the binding's delivering inputs go back to Queue with their jobs and its accepted ones stay as they are, because the Runtime accepts the cleanup only while it holds no accepted input, except the notices the Runtime hands back: the main thread's accepted `replaced` machine notices and each thread's accepted drive sync reports still accepted under the binding go back to `queued` with no binding and one new job each, through `runtimecontrol.HandBackAcceptedNoticeTx`, in the settlement's transaction, whether or not the Runtime still held their thread and called `HandBackThreadInputs` itself; an accepted addition or removal stays as it is (`TestAReleaseHandsBackTheNoticesItsBindingStillOwesWhetherTheirThreadIsResidentOrNot`); when the pod is proven gone, its inputs go back as pod-loss repair hands them back; then the Runtime binding and `session_runtime_status` finalize after those settlements are durable;
 4. durable `session_threads`, `session_events` and `session_messages` are never deleted by TTL cleanup.
 
 The settlement of a cleanup's answer, `completed` and `duplicate` alike,

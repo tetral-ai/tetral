@@ -580,6 +580,9 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeCleanup(ctx context.Cont
 			if _, err := handBack(ctx, tx, loaded.WorkspaceID, loaded.SessionID, loaded.binding(), now); err != nil {
 				return err
 			}
+			if _, err := runtimecontrol.HandBackOwedNoticesTx(ctx, tx, loaded.WorkspaceID, loaded.SessionID, loaded.binding(), now); err != nil {
+				return err
+			}
 			if err := runtimecontrol.WriteReleaseThreadStepsTx(ctx, tx, loaded.WorkspaceID, loaded.SessionID, now); err != nil {
 				return err
 			}

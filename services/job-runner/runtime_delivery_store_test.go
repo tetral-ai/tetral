@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
@@ -19,6 +21,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimeconfig"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -1850,6 +1853,121 @@ func TestACleanupSettledForASupersededProcessLeavesTheMachineMessageToTheLossRep
 			want := fmt.Sprint(map[bool]string{true: "stale", false: "handed_back"}[tc.superseded], tc.bindingsAfterSettle, tc.stateAfterSettle, 0, "queued unbound live=1", 1, 2, "accepted bound live=0")
 			if got != want {
 				t.Fatalf("hand-back, bindings and message after the settlement, after both, then the jobs and deliveries under a later binding: %s; want %s", got, want)
+			}
+		})
+	}
+}
+
+type afterTheRelease int
+
+const (
+	boundAgain afterTheRelease = iota
+	archived
+	deleted
+)
+
+func TestAReleaseHandsBackTheNoticesItsBindingStillOwesWhetherTheirThreadIsResidentOrNot(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		resident bool
+		after    afterTheRelease
+		want     string
+	}{
+		{name: "the owner resident, bound again", resident: true, after: boundAgain, want: "bindings=1 deliveries=[1 0 1 0] replayed=0"},
+		{name: "the owner absent, bound again", after: boundAgain, want: "bindings=1 deliveries=[1 0 1 0] replayed=0"},
+		{name: "the owner absent, archived", after: archived, want: "bindings=0 deliveries=[0 0 0 0] replayed=0"},
+		{name: "the owner absent, deleted", after: deleted, want: "bindings=0 deliveries=[0 0 0 0] replayed=0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sessionID := "sesn_release_owed_" + strings.NewReplacer(" ", "_", ",", "").Replace(tc.name)
+			f := newMachineMessageFixture(t, sessionID)
+			binding := f.bind("bind_" + sessionID)
+			for _, change := range []string{computer.ChangeReplaced, computer.ChangeAdded} {
+				f.write(change, true)
+				f.deliverAll()
+			}
+			f.storeDriveSyncReport("dsync_" + sessionID)
+			f.deliverAll()
+			f.write(computer.ChangeRemoved, true)
+			f.deliverAll()
+			var ids []string
+			rows, err := f.admin.QueryContext(f.ctx, `SELECT runtime_input_id FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1
+				AND input_kind IN ('machine_message','drive_sync') ORDER BY accept_order`, f.sessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, id)
+			}
+			_ = rows.Close()
+			before := f.inputRows()
+			wantBefore := []string{
+				"machine_message replaced accepted bound=true jobs=acknowledged",
+				"machine_message added accepted bound=true jobs=acknowledged",
+				"drive_sync - accepted bound=true jobs=acknowledged",
+				"machine_message removed accepted bound=true jobs=acknowledged",
+			}
+			if !reflect.DeepEqual(before, wantBefore) {
+				t.Fatalf("the notices before the release = %v; want %v", before, wantBefore)
+			}
+			bridgeClient := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "bridge", nil))
+			server := bridge.NewBridgeAPIServer(bridge.NewPostgreSQLBridgeAPIStore(bridgeClient))
+			scope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, binding.BindingID, binding.BindingGeneration, binding.PodUID)
+			f.sender.result = RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}
+			f.runner.Deliverer = RuntimePodDirectDeliverer{Store: f.store, Sender: &leavingRuntimeSender{recordingRuntimeCommandSender: f.sender, leaving: func(ctx context.Context) {
+				if !tc.resident {
+					return
+				}
+				if response, err := server.HandBackThreadInputs(ctx, &bridgev1.HandBackThreadInputsRequest{Scope: scope, RuntimeInputIds: []string{ids[0], ids[2]}}); err != nil || response.GetHandedBack() == nil {
+					t.Fatalf("the resident thread's hand-back = %v, %v", response, err)
+				}
+			}}}
+			f.cleanUpIdle(false)
+			released := f.inputRows()
+			wantReleased := []string{
+				"machine_message replaced queued bound=false jobs=acknowledged,pending",
+				"machine_message added accepted bound=true jobs=acknowledged",
+				"drive_sync - queued bound=false jobs=acknowledged,pending",
+				"machine_message removed accepted bound=true jobs=acknowledged",
+			}
+			if !reflect.DeepEqual(released, wantReleased) {
+				t.Fatalf("the notices after the release = %v; want %v", released, wantReleased)
+			}
+			sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(f.api)), nil, session.NewPostgreSQLSessionStore(f.api), nil)
+			switch tc.after {
+			case boundAgain:
+				f.bind("bind_next_" + sessionID)
+			case archived:
+				if _, err := sessions.Archive(f.ctx, workspace.DefaultID, f.sessionID); err != nil {
+					t.Fatalf("the archive after the release: %v", err)
+				}
+			case deleted:
+				if _, err := sessions.Delete(f.ctx, workspace.DefaultID, f.sessionID); err != nil {
+					t.Fatalf("the deletion after the release: %v", err)
+				}
+			}
+			requestsBefore := len(f.nonStartingRequests())
+			f.exec(`UPDATE queue_jobs SET available_at=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND status='pending'`)
+			f.deliverAll()
+			deliveries := make([]int, len(ids))
+			for _, request := range f.nonStartingRequests()[requestsBefore:] {
+				for index, id := range ids {
+					if request.GetRuntimeInputId() == id {
+						deliveries[index]++
+					}
+				}
+			}
+			requestsAfter := len(f.nonStartingRequests())
+			f.exec(`UPDATE queue_jobs SET available_at=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND status='pending'`)
+			f.deliverAll()
+			_, bindings, _ := f.sessionFacts()
+			got := fmt.Sprintf("bindings=%d deliveries=%v replayed=%d", bindings, deliveries, len(f.nonStartingRequests())-requestsAfter)
+			if got != tc.want {
+				t.Fatalf("after the release and the next step: %s with notices %v; want %s", got, f.inputRows(), tc.want)
 			}
 		})
 	}
