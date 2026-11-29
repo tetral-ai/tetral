@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use tetral_observability::{Cause, FieldValue, Gauge, NO_CAUSE, write_failure};
 use tetral_runtime_kernel::{
-    DEFAULT_QUEUE_BOUND, Defect, Mark, QueueReceiver, QueueSender, Scope, SharedWork, Spawner,
-    StopSignal, Stopped, Task, TaskFailure, bounded_queue, race, sleep,
+    DEFAULT_QUEUE_BOUND, Defect, Instant, Mark, QueueReceiver, QueueSender, Scope, SendEnd,
+    SharedWork, Spawner, StopSignal, Stopped, Task, TaskFailure, bounded_queue, race, sleep,
 };
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::bridge::v1::read_input_content_response;
@@ -174,6 +174,12 @@ pub enum CleanupRejection {
 pub enum FenceCheck {
     Holds,
     Mismatch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NonStartingEnd {
+    Gone,
+    DeadlinePassed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -410,9 +416,23 @@ impl SessionHandle {
         &self,
         input: NonStartingInput,
         signal: &StopSignal,
-    ) -> Result<Acceptance, SessionGone> {
-        self.ask(|reply| SessionCommand::NonStarting { input, reply }, signal)
+        deadline: Option<Instant>,
+    ) -> Result<Acceptance, NonStartingEnd> {
+        match self
+            .commands
+            .ask_before(
+                |reply| SessionCommand::NonStarting { input, reply },
+                signal,
+                deadline,
+            )
             .await
+        {
+            Ok(acceptance) => Ok(acceptance),
+            Err(SendEnd::DeadlinePassed) => Err(NonStartingEnd::DeadlinePassed),
+            Err(SendEnd::Closed | SendEnd::Stopped | SendEnd::Unanswered) => {
+                Err(NonStartingEnd::Gone)
+            }
+        }
     }
 
     async fn leave(

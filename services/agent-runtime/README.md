@@ -398,6 +398,9 @@ read answers the commit stale.
 AcceptNonStartingInput loads nothing. A machine message changes the machine
 table of a Session in memory and queues one notice in each main and sub-agent
 thread in memory; a drive sync report reaches its thread when it is in memory.
+A resident Session takes the input before the request's `grpc-timeout` or
+not at all: one it has not taken by then answers `DEADLINE_EXCEEDED`
+(`thread command queue is full`) and changes nothing.
 
 `CleanupSession` of an expired Session answers `SESSION_BUSY`, retryable,
 while a thread loads, holds an accepted input or has an open run. Otherwise

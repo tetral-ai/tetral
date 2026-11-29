@@ -3009,6 +3009,159 @@ fn a_machine_notice_loaded_cold_is_the_same_notice_delivered_hot_and_only_the_ma
 }
 
 #[test]
+fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refused_and_changes_nothing()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut pod = start(&recorded);
+        let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":1,"deleted":0,"rejected":[],"not_synced":[]}}"#;
+        let owing = owing_a_hand_back(&mut pod, "sesn_n").await;
+        let thread = thread_handle(&pod, "sesn_n", "sthr_sesn_n").await;
+        let signal = pod.root.signal();
+        let notices = |thread: Option<ThreadHandle>, signal: tetral_runtime_kernel::StopSignal| async move {
+            match thread {
+                Some(thread) => thread
+                    .state(&signal)
+                    .await
+                    .map(|state| {
+                        state
+                            .inputs
+                            .notices()
+                            .iter()
+                            .map(|notice| notice.id.0.clone())
+                            .filter(|id| id.starts_with("drive_sync:"))
+                            .collect::<Vec<String>>()
+                    })
+                    .unwrap_or_default(),
+                None => Vec::new(),
+            }
+        };
+        let request = |id: String, scope: &tetral_runtime_kernel::Scope| {
+            let mut request = tonic::Request::new(non_starting_request(
+                "sesn_n",
+                "sthr_sesn_n",
+                &id,
+                "drive_sync",
+                report,
+            ));
+            request.set_timeout(Duration::from_millis(250));
+            request
+                .extensions_mut()
+                .insert(tetral_runtime_pod::grpc_server::RequestScope {
+                    spawner: scope.spawner(),
+                });
+            request
+        };
+        let answered =
+            |end: Result<tonic::Response<pod::AcceptNonStartingInputResponse>, tonic::Status>| {
+                end.map(|answer| answer.into_inner())
+                    .map_err(|status| (status.code(), status.message().to_owned()))
+            };
+        let mut resumed = Vec::new();
+        for (after, name) in [(100, "in_time"), (260, "late")] {
+            let scope = pod.root.child();
+            let id = format!("drive_sync:dsr_{name}");
+            let mut handler = Box::pin(
+                pod.commands
+                    .accept_non_starting_input(request(id.clone(), &scope)),
+            );
+            let mut pending = Vec::new();
+            for _ in 0..2 {
+                pending.push(polled_once(handler.as_mut()).await);
+                let _ = pod.registry.resident(key("sesn_n"), &signal).await;
+            }
+            tokio::time::advance(Duration::from_millis(after)).await;
+            let end = answered(handler.await);
+            let held = notices(thread.clone(), signal.clone()).await.contains(&id);
+            resumed.push((after, pending, end, held));
+            scope.close().await;
+        }
+        let cleanup = pod
+            .cleanup(cleanup_request("sesn_n", BINDING_GENERATION, "cleanup_n"))
+            .answer();
+        let (hand_back, _) = hand_back_held(&mut pod).await;
+        let mut handlers = Vec::new();
+        let mut scopes = Vec::new();
+        let mut all_pending = true;
+        for index in 0..66 {
+            let scope = pod.root.child();
+            let mut handler =
+                Box::pin(pod.commands.accept_non_starting_input(request(
+                    format!("drive_sync:dsr_{index:03}"),
+                    &scope,
+                )));
+            for _ in 0..4 {
+                all_pending &= polled_once(handler.as_mut()).await;
+                let _ = pod.registry.resident(key("sesn_n"), &signal).await;
+            }
+            handlers.push(handler);
+            scopes.push(scope);
+        }
+        let abandoned = handlers.pop();
+        let mut late = handlers.pop();
+        tokio::time::advance(Duration::from_millis(250)).await;
+        let late_end = match late.as_mut() {
+            Some(late) => match std::future::poll_fn(|context| {
+                std::task::Poll::Ready(late.as_mut().poll(context))
+            })
+            .await
+            {
+                std::task::Poll::Ready(end) => Some(answered(end)),
+                std::task::Poll::Pending => None,
+            },
+            None => None,
+        };
+        drop(abandoned);
+        drop(late);
+        if let Some(scope) = scopes.pop() {
+            scope.close().await;
+        }
+        tokio::time::advance(Duration::from_millis(10)).await;
+        hand_back.fail(GrpcCode::Unavailable);
+        let cleaned = cleanup.await;
+        let mut taken = Vec::new();
+        for handler in handlers {
+            taken.push(answered(handler.await));
+        }
+        let held_after = notices(thread.clone(), signal.clone()).await;
+        for scope in scopes {
+            scope.close().await;
+        }
+        let mut expected_held = vec!["drive_sync:dsr_in_time".to_owned()];
+        expected_held.extend((0..64).map(|index| format!("drive_sync:dsr_{index:03}")));
+        let late_answer = Err((
+            tonic::Code::DeadlineExceeded,
+            "thread command queue is full".to_owned(),
+        ));
+        assert_eq!(
+            (
+                owing,
+                resumed,
+                all_pending,
+                late_end,
+                cleaned,
+                taken,
+                held_after
+            ),
+            (
+                (duplicate(), non_starting_accepted()),
+                vec![
+                    (100, vec![true, true], non_starting_accepted(), true),
+                    (260, vec![true, true], late_answer.clone(), false),
+                ],
+                true,
+                Some(late_answer),
+                cleanup_rejected(pod::CleanupSessionFailure::CleanupFailed, true),
+                vec![non_starting_accepted(); 64],
+                expected_held,
+            )
+        );
+        pod.root.close().await;
+    });
+}
+
+#[test]
 fn a_drive_sync_report_a_load_took_is_accepted_at_its_first_hot_delivery_and_duplicate_after_and_another_payload_conflicts()
  {
     let recorded = recorded_telemetry();

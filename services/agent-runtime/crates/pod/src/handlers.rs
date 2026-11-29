@@ -11,8 +11,8 @@ use tetral_runtime_core::ids::{
 use tetral_runtime_core::machine_table::parse_machine_message;
 use tetral_runtime_core::session::{
     BindingFence, CleanupAnswer, CleanupReason, CleanupRejection, CleanupRequest, ConfigAnswer,
-    ConfigRejection, ConfigRequest, FenceCheck, NonStartingInput, ReadinessFailure, SessionEnd,
-    SessionGone, SessionKey, SessionRegistry, ThreadReadiness,
+    ConfigRejection, ConfigRequest, FenceCheck, NonStartingEnd, NonStartingInput, ReadinessFailure,
+    SessionEnd, SessionGone, SessionKey, SessionRegistry, ThreadReadiness,
 };
 use tetral_runtime_core::thread::inputs::{
     Acceptance, AcceptedInput, InputContent, delivered_messages,
@@ -678,6 +678,7 @@ impl AgentRuntimePodService for PodCommands {
     ) -> Result<Response<pod::AcceptNonStartingInputResponse>, Status> {
         use pod::AcceptNonStartingInputFailure as Failure;
         let signal = request_signal(&request)?;
+        let deadline = request_deadline(&request);
         let message = request.get_ref();
         let (key, fence) = match self.check(message, valid_accept_non_starting_input(message))? {
             Checked::SelectedPodMismatch => {
@@ -708,10 +709,13 @@ impl AgentRuntimePodService for PodCommands {
             .await
             .map_err(stopped)?;
         let acceptance = match resident {
-            Some(session) => session
-                .accept_non_starting(input, &signal)
-                .await
-                .unwrap_or(Acceptance::Accepted),
+            Some(session) => match session.accept_non_starting(input, &signal, deadline).await {
+                Ok(acceptance) => acceptance,
+                Err(NonStartingEnd::Gone) => Acceptance::Accepted,
+                Err(NonStartingEnd::DeadlinePassed) => {
+                    return Err(Status::deadline_exceeded(QUEUE_FULL));
+                }
+            },
             None => Acceptance::Accepted,
         };
         if acceptance != Acceptance::IdentityConflict {
