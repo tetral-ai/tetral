@@ -56,6 +56,10 @@ spec:
               value: {{ .Values.lifecycle.runtimeLocalJoinMs | quote }}
             - name: TETRAL_RUNTIME_PROXY_JOIN_TIMEOUT_MS
               value: {{ .Values.lifecycle.runtimeProxyJoinMs | quote }}
+            - name: TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS
+              value: {{ .Values.runtime.threadSweepIntervalMs | int64 | quote }}
+            - name: TETRAL_RUNTIME_THREAD_IDLE_MS
+              value: {{ .Values.runtime.threadIdleMs | int64 | quote }}
             - name: TETRAL_TRANSPORT_PROFILE
               value: {{ .Values.transport.profile | quote }}
             - name: TETRAL_ROUTING_PROXY_REQUIRED

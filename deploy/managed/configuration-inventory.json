@@ -666,6 +666,8 @@
         "TETRAL_RUNTIME_REPORT_TIMEOUT_MS",
         "TETRAL_RUNTIME_SETTLEMENT_ATTEMPT_TIMEOUT_MS",
         "TETRAL_RUNTIME_SETTLEMENT_TIMEOUT_MS",
+        "TETRAL_RUNTIME_THREAD_IDLE_MS",
+        "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS",
         "TETRAL_SERVICE_VERSION",
         "TETRAL_TRACE_SAMPLE_RATIO",
         "TETRAL_TRANSPORT_PROFILE",
@@ -679,12 +681,14 @@
         "settlement_ms": 15000,
         "settlement_attempt_ms": 5000,
         "local_join_ms": 5000,
-        "proxy_join_ms": 5000
+        "proxy_join_ms": 5000,
+        "thread_sweep_interval_ms": 60000,
+        "thread_idle_ms": 1800000
       },
       "units": "milliseconds, session/tool counts",
       "unset_zero": "Undefined schema defaults; identity required; zero invalid.",
       "constraints": "Port/profile match, report interval<freshness; four phase shutdown sum+5000margin<=Pod grace; settlement attempt clips remaining phase.",
-      "projection": "lifecycle Runtime phase/grace values, shared diagnostics/metadata; session/tool/provider caps intentionally owner defaults.",
+      "projection": "lifecycle Runtime phase/grace values, runtime.threadSweepIntervalMs/threadIdleMs, shared diagnostics/metadata; session/tool/provider caps intentionally owner defaults.",
       "proofs": [
         "deploy/helm/transport_test.go"
       ]

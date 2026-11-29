@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use tetral_runtime_pod::config::{
     ConfigError, ConfigProblem, ResourceIdentity, parse_config, resource_identity,
@@ -198,5 +199,39 @@ fn a_missing_or_overlong_version_or_environment_is_refused_and_gives_no_identity
                 service_version: Some("v".repeat(253)),
             },
         )
+    );
+}
+
+#[test]
+fn the_thread_sweep_settings_default_to_a_minute_and_half_an_hour_and_refuse_zero() {
+    let swept = |overrides: &[(&str, &str)]| {
+        parse_config(&environment(overrides))
+            .map(|config| (config.thread_sweep_interval, config.thread_idle))
+    };
+    assert_eq!(
+        [
+            swept(&[]),
+            swept(&[
+                ("TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS", "250"),
+                ("TETRAL_RUNTIME_THREAD_IDLE_MS", "4000"),
+            ]),
+            swept(&[("TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS", "0")]),
+            swept(&[("TETRAL_RUNTIME_THREAD_IDLE_MS", "0")]),
+        ],
+        [
+            Ok((
+                Duration::from_millis(60_000),
+                Duration::from_millis(1_800_000)
+            )),
+            Ok((Duration::from_millis(250), Duration::from_millis(4000))),
+            Err(ConfigError {
+                key: "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS".to_owned(),
+                problem: ConfigProblem::Invalid,
+            }),
+            Err(ConfigError {
+                key: "TETRAL_RUNTIME_THREAD_IDLE_MS".to_owned(),
+                problem: ConfigProblem::Invalid,
+            }),
+        ]
     );
 }

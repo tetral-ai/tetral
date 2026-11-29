@@ -405,6 +405,25 @@ func TestProviderGatewayUsesScopedRouting(t *testing.T) {
 	}
 }
 
+func TestRuntimeThreadSweepSettingsComeFromTheirHelmValues(t *testing.T) {
+	helm := requireHelm(t)
+	chart := filepath.Join(engineRoot(t), "deploy/helm/tetral")
+	for _, profile := range []string{"standard-routed", "hardened"} {
+		for _, values := range [][]string{nil, {"runtime.threadSweepIntervalMs=250", "runtime.threadIdleMs=4000"}} {
+			want := map[string]string{"TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS": "60000", "TETRAL_RUNTIME_THREAD_IDLE_MS": "1800000"}
+			if values != nil {
+				want = map[string]string{"TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS": "250", "TETRAL_RUNTIME_THREAD_IDLE_MS": "4000"}
+			}
+			objects := uniqueObjects(t, renderChart(t, helm, chart, append([]string{"transport.profile=" + profile}, values...)...))
+			env := transportEnv(t, objects["apps/v1|Deployment|tetral-agent-runtime|agent-runtime"])
+			got := map[string]string{"TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS": env["TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS"], "TETRAL_RUNTIME_THREAD_IDLE_MS": env["TETRAL_RUNTIME_THREAD_IDLE_MS"]}
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Fatalf("%s with %v: the Runtime's sweep settings are %v; want %v", profile, values, got, want)
+			}
+		}
+	}
+}
+
 func TestRuntimeDeploymentPhaseBudget(t *testing.T) {
 	helm := requireHelm(t)
 	chart := filepath.Join(engineRoot(t), "deploy/helm/tetral")

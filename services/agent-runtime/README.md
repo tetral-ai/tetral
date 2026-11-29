@@ -410,6 +410,10 @@ and `TETRAL_RUNTIME_PROXY_JOIN_TIMEOUT_MS`. The register/report RPC controls are
 `TETRAL_RUNTIME_REGISTER_TIMEOUT_MS` and `TETRAL_RUNTIME_REPORT_TIMEOUT_MS`;
 report timeout must be shorter than interval, which must be shorter than
 freshness. Session capacity defaults to 256 and concurrent tools to eight.
+`TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` (default 60,000) is how often the
+pod sweeps its threads from memory, and `TETRAL_RUNTIME_THREAD_IDLE_MS`
+(default 1,800,000) how long a thread with nothing pending stays after its
+last activity; a swept thread is loaded again by its next input.
 
 The exhaustive method policy in `bridge-method-policy.json` owns actual unary
 deadlines: reads 30 seconds, durable waits 35 seconds, ordinary writes

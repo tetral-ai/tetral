@@ -110,6 +110,8 @@ queue:
 
 runtime:
   sessionIdleCleanupMs: 1800000
+  threadSweepIntervalMs: 60000
+  threadIdleMs: 1800000
 
 jobRunner:
   leaseDurationMs: 30000

@@ -1957,6 +1957,10 @@ spec:
               value: "5000"
             - name: TETRAL_RUNTIME_PROXY_JOIN_TIMEOUT_MS
               value: "5000"
+            - name: TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS
+              value: "60000"
+            - name: TETRAL_RUNTIME_THREAD_IDLE_MS
+              value: "1800000"
             - name: TETRAL_TRANSPORT_PROFILE
               value: "hardened"
             - name: TETRAL_ROUTING_PROXY_REQUIRED

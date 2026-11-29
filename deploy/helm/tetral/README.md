@@ -330,6 +330,11 @@ milliseconds.
   Session keeps its Runtime Pod before it is released. Bridge and Job Runner
   read the same value, as `TETRAL_BRIDGE_SESSION_IDLE_CLEANUP_MS` and
   `TETRAL_BRIDGE_JOB_RUNNER_SESSION_IDLE_CLEANUP_MS`.
+- `runtime.threadSweepIntervalMs` and `runtime.threadIdleMs` are given to the
+  Runtime as `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` and
+  `TETRAL_RUNTIME_THREAD_IDLE_MS`: every sweep interval a Runtime Pod removes
+  from memory each thread whose last activity is at least the idle time old
+  and that has nothing pending.
 - `computerHub.autoscaling`: the HorizontalPodAutoscaler keeps between
   `minReplicas` and `maxReplicas` hub Pods at an average of
   `targetOpenStreamsPerPod` open client streams (`computerhub_open_streams`
