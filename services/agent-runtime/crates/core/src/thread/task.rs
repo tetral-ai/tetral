@@ -28,12 +28,19 @@ pub struct ThreadHandle {
 pub enum ThreadGone {
     QueueFull,
     Gone,
+    Ended,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Occupancy {
     Busy,
     Free,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Departure {
+    Left,
+    Stayed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,12 +65,13 @@ enum ThreadCommand {
         notice: QueuedNotice,
         reply: QueueSender<Acceptance>,
     },
-    Occupancy(QueueSender<Occupancy>),
-    Idle {
+    LeaveIfIdle {
         idle: Duration,
-        reply: QueueSender<Occupancy>,
+        reply: QueueSender<Departure>,
     },
     State(QueueSender<StoredThread>),
+    Close(QueueSender<Occupancy>),
+    Reopen(QueueSender<()>),
     HandBack(QueueSender<HandBack>),
     Leave(QueueSender<()>),
 }
@@ -97,21 +105,29 @@ impl ThreadHandle {
         .await
     }
 
-    pub async fn occupancy(&self, signal: &StopSignal) -> Result<Occupancy, ThreadGone> {
-        self.ask(ThreadCommand::Occupancy, signal, None).await
-    }
-
-    pub async fn idle_for(
+    pub async fn leave_if_idle(
         &self,
         idle: Duration,
         signal: &StopSignal,
-    ) -> Result<Occupancy, ThreadGone> {
-        self.ask(|reply| ThreadCommand::Idle { idle, reply }, signal, None)
-            .await
+    ) -> Result<Departure, ThreadGone> {
+        self.ask(
+            |reply| ThreadCommand::LeaveIfIdle { idle, reply },
+            signal,
+            None,
+        )
+        .await
     }
 
     pub async fn state(&self, signal: &StopSignal) -> Result<StoredThread, ThreadGone> {
         self.ask(ThreadCommand::State, signal, None).await
+    }
+
+    pub async fn close(&self, signal: &StopSignal) -> Result<Occupancy, ThreadGone> {
+        self.ask(ThreadCommand::Close, signal, None).await
+    }
+
+    pub async fn reopen(&self, signal: &StopSignal) -> Result<(), ThreadGone> {
+        self.ask(ThreadCommand::Reopen, signal, None).await
     }
 
     pub async fn hand_back(&self, signal: &StopSignal) -> Result<HandBack, ThreadGone> {
@@ -132,6 +148,7 @@ impl ThreadHandle {
             Ok(value) => Ok(value),
             Err(SendEnd::DeadlinePassed) => Err(ThreadGone::QueueFull),
             Err(SendEnd::Closed | SendEnd::Stopped) => Err(ThreadGone::Gone),
+            Err(SendEnd::Unanswered) => Err(ThreadGone::Ended),
         }
     }
 }
@@ -156,8 +173,20 @@ pub fn start_thread<B: BridgeCalls>(
         stored,
         signal,
         last_activity: now(),
+        admission: Admission::Open,
     };
     (ThreadHandle { commands }, thread.run(receiver))
+}
+
+enum Admission {
+    Open,
+    Closed(Vec<ThreadCommand>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Stay,
+    Depart,
 }
 
 struct Thread<B> {
@@ -166,54 +195,93 @@ struct Thread<B> {
     stored: StoredThread,
     signal: StopSignal,
     last_activity: Instant,
+    admission: Admission,
 }
 
 impl<B: BridgeCalls> Thread<B> {
     async fn run(mut self, mut commands: QueueReceiver<ThreadCommand>) {
         let signal = self.signal.clone();
         while let Ok(Some(command)) = commands.receive(&signal).await {
-            match command {
-                ThreadCommand::Accept { input, reply } => {
-                    let acceptance = self.stored.inputs.accept(input);
-                    if acceptance == Acceptance::Accepted {
-                        self.last_activity = now();
-                    }
-                    answer(&reply, acceptance, &signal).await;
-                }
-                ThreadCommand::AcceptNotice { notice, reply } => {
-                    let acceptance = self.stored.inputs.accept_notice(notice);
-                    if acceptance == Acceptance::Accepted {
-                        self.last_activity = now();
-                    }
-                    answer(&reply, acceptance, &signal).await;
-                }
-                ThreadCommand::Occupancy(reply) => {
-                    answer(&reply, self.occupancy(), &signal).await;
-                }
-                ThreadCommand::Idle { idle, reply } => {
-                    let occupancy = match self.occupancy() {
-                        Occupancy::Free
-                            if self.stored.waiting_calls.is_empty()
-                                && now().duration_since(self.last_activity) >= idle =>
-                        {
-                            Occupancy::Free
-                        }
-                        Occupancy::Free | Occupancy::Busy => Occupancy::Busy,
-                    };
-                    answer(&reply, occupancy, &signal).await;
-                }
-                ThreadCommand::State(reply) => {
-                    answer(&reply, self.stored.clone(), &signal).await;
-                }
-                ThreadCommand::HandBack(reply) => {
-                    let handed = self.hand_back().await;
-                    answer(&reply, handed, &signal).await;
-                }
-                ThreadCommand::Leave(reply) => {
-                    answer(&reply, (), &signal).await;
-                    return;
+            if self.handle(command, &signal).await == Step::Depart {
+                break;
+            }
+        }
+        commands.depart();
+        drop(self.admission);
+    }
+
+    async fn handle(&mut self, command: ThreadCommand, signal: &StopSignal) -> Step {
+        match command {
+            command @ (ThreadCommand::Accept { .. } | ThreadCommand::AcceptNotice { .. })
+                if matches!(self.admission, Admission::Closed(_)) =>
+            {
+                if let Admission::Closed(held) = &mut self.admission {
+                    held.push(command);
                 }
             }
+            ThreadCommand::Accept { input, reply } => {
+                let acceptance = self.stored.inputs.accept(input);
+                self.admitted(acceptance);
+                answer(&reply, acceptance, signal).await;
+            }
+            ThreadCommand::AcceptNotice { notice, reply } => {
+                let acceptance = self.stored.inputs.accept_notice(notice);
+                self.admitted(acceptance);
+                answer(&reply, acceptance, signal).await;
+            }
+            ThreadCommand::LeaveIfIdle { idle, reply } => {
+                let departure = match (&self.admission, self.occupancy()) {
+                    (Admission::Open, Occupancy::Free)
+                        if self.stored.waiting_calls.is_empty()
+                            && now().duration_since(self.last_activity) >= idle =>
+                    {
+                        Departure::Left
+                    }
+                    _ => Departure::Stayed,
+                };
+                answer(&reply, departure, signal).await;
+                if departure == Departure::Left {
+                    return Step::Depart;
+                }
+            }
+            ThreadCommand::State(reply) => {
+                answer(&reply, self.stored.clone(), signal).await;
+            }
+            ThreadCommand::Close(reply) => {
+                let occupancy = match self.admission {
+                    Admission::Closed(_) => Occupancy::Free,
+                    Admission::Open => self.occupancy(),
+                };
+                if occupancy == Occupancy::Free && matches!(self.admission, Admission::Open) {
+                    self.admission = Admission::Closed(Vec::new());
+                }
+                answer(&reply, occupancy, signal).await;
+            }
+            ThreadCommand::Reopen(reply) => {
+                let held = match std::mem::replace(&mut self.admission, Admission::Open) {
+                    Admission::Closed(held) => held,
+                    Admission::Open => Vec::new(),
+                };
+                answer(&reply, (), signal).await;
+                for command in held {
+                    Box::pin(self.handle(command, signal)).await;
+                }
+            }
+            ThreadCommand::HandBack(reply) => {
+                let handed = self.hand_back().await;
+                answer(&reply, handed, signal).await;
+            }
+            ThreadCommand::Leave(reply) => {
+                answer(&reply, (), signal).await;
+                return Step::Depart;
+            }
+        }
+        Step::Stay
+    }
+
+    fn admitted(&mut self, acceptance: Acceptance) {
+        if acceptance == Acceptance::Accepted {
+            self.last_activity = now();
         }
     }
 

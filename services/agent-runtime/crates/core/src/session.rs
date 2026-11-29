@@ -29,7 +29,7 @@ use crate::thread::inputs::{Acceptance, NoticeKind, QueuedNotice};
 use crate::thread::load::LoadAssembly;
 use crate::thread::measure::LoadScope;
 use crate::thread::task::{
-    HandBack, NoticeReach, Occupancy, ThreadHandle, notice_reach, start_thread,
+    Departure, HandBack, NoticeReach, Occupancy, ThreadHandle, notice_reach, start_thread,
 };
 
 const COMPONENT: &str = "agent-runtime";
@@ -1389,8 +1389,10 @@ impl<B: BridgeCalls> Session<B> {
 
     async fn sweep(&mut self, signal: &StopSignal) {
         for (thread, handle) in self.resident() {
-            if let Ok(Occupancy::Free) = handle.idle_for(self.settings.thread_idle, signal).await {
-                let _ = handle.leave(signal).await;
+            if let Ok(Departure::Left) = handle
+                .leave_if_idle(self.settings.thread_idle, signal)
+                .await
+            {
                 self.drop_thread(&thread);
             }
         }
@@ -1408,20 +1410,29 @@ impl<B: BridgeCalls> Session<B> {
             return Leaving::Busy;
         }
         let resident = self.resident();
+        let mut closed = Vec::new();
         for (_, handle) in &resident {
-            if let Ok(Occupancy::Busy) = handle.occupancy(signal).await {
-                return Leaving::Busy;
+            match handle.close(signal).await {
+                Ok(Occupancy::Free) => closed.push(handle),
+                Ok(Occupancy::Busy) => {
+                    reopen(&closed, signal).await;
+                    return Leaving::Busy;
+                }
+                Err(_) => {}
             }
         }
         let mut leaving = Leaving::Left;
-        for (_, handle) in &resident {
+        for handle in &closed {
             match handle.hand_back(signal).await {
                 Ok(HandBack::HandedBack) => {}
                 Ok(HandBack::Stale) => {
                     leaving = Leaving::HoldEnded;
                     break;
                 }
-                Ok(HandBack::Failed) | Err(_) => return Leaving::Failed,
+                Ok(HandBack::Failed) | Err(_) => {
+                    reopen(&closed, signal).await;
+                    return Leaving::Failed;
+                }
             }
         }
         for (thread, handle) in resident {
@@ -1429,6 +1440,12 @@ impl<B: BridgeCalls> Session<B> {
             self.drop_thread(&thread);
         }
         leaving
+    }
+}
+
+async fn reopen(closed: &[&ThreadHandle], signal: &StopSignal) {
+    for handle in closed {
+        let _ = handle.reopen(signal).await;
     }
 }
 
@@ -1476,8 +1493,13 @@ async fn load_thread<B: BridgeCalls>(
     let (handle, run) = start_thread(calls, scope, stored, signal.clone());
     let task = thread.spawn(run);
     let thread_id = ids.thread.clone();
+    let key = SessionKey {
+        workspace: ids.workspace.clone(),
+        session: ids.session.clone(),
+    };
     drop(thread.spawn(async move {
-        if let Ok(Err(TaskFailure::Defect(_))) = race(&signal, task.join()).await {
+        if let Ok(Err(TaskFailure::Defect(defect))) = race(&signal, task.join()).await {
+            record_session_defect(&key, &defect);
             let ended = SessionCommand::ThreadEnded {
                 thread: thread_id,
                 attempt,

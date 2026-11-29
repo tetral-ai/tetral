@@ -26,7 +26,7 @@ use tonic::{Request, Response, Status};
 
 use tetral_runtime_ports::transport::runtime_config_message_bytes;
 
-use crate::grpc_server::RequestScope;
+use crate::grpc_server::{DEFECT_MESSAGE, RequestScope};
 
 const ID_LIMIT_BYTES: usize = 128;
 const POD_UID_LIMIT_BYTES: usize = 253;
@@ -625,6 +625,7 @@ impl AgentRuntimePodService for PodCommands {
                 }
                 Err(ThreadGone::Gone) if signal.is_stopped() => return Err(stopped(Stopped)),
                 Err(ThreadGone::Gone) => continue,
+                Err(ThreadGone::Ended) => return Err(Status::internal(DEFECT_MESSAGE)),
             }
         }
     }

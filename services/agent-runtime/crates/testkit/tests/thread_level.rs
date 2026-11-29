@@ -2758,3 +2758,264 @@ fn a_drive_sync_report_a_load_took_is_accepted_at_its_first_hot_delivery_and_dup
         pod.root.close().await;
     });
 }
+
+#[derive(Clone, Copy, Debug)]
+enum ThreadStep {
+    Accept,
+    LeaveIfIdle,
+    Close,
+    Reopen,
+    HandBack,
+    Leave,
+}
+
+async fn thread_steps(steps: &[ThreadStep]) -> (Vec<String>, Option<Vec<String>>) {
+    use tetral_runtime_core::thread::inputs::{AcceptedInput, InputContent};
+    use tetral_runtime_core::thread::task::start_thread;
+    let root = tetral_runtime_kernel::Scope::root();
+    let (calls, _bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
+        tetral_runtime_pod::config::bridge_method_policies(),
+    );
+    let (handle, commands) = start_thread(
+        calls,
+        bridge::RuntimeScope::default(),
+        decoded(thread_load("sthr_s", "main")),
+        root.signal(),
+    );
+    let mut waiting = Vec::new();
+    for step in steps.iter().copied() {
+        let handle = handle.clone();
+        let signal = root.signal();
+        waiting.push(root.spawn(async move {
+            match step {
+                ThreadStep::Accept => {
+                    let input = AcceptedInput {
+                        id: RuntimeInputId("rin_held".to_owned()),
+                        content: InputContent::Rejection,
+                        run: None,
+                    };
+                    format!("{:?}", handle.accept(input, &signal, None).await)
+                }
+                ThreadStep::LeaveIfIdle => {
+                    format!("{:?}", handle.leave_if_idle(Duration::ZERO, &signal).await)
+                }
+                ThreadStep::Close => format!("{:?}", handle.close(&signal).await),
+                ThreadStep::Reopen => format!("{:?}", handle.reopen(&signal).await),
+                ThreadStep::HandBack => format!("{:?}", handle.hand_back(&signal).await),
+                ThreadStep::Leave => format!("{:?}", handle.leave(&signal).await),
+            }
+        }));
+        tokio::task::yield_now().await;
+    }
+    let task = root.spawn(commands);
+    let mut answers = Vec::new();
+    for waiter in waiting {
+        answers.push(
+            tokio::time::timeout(Duration::from_secs(5), waiter.join())
+                .await
+                .map(|joined| joined.unwrap_or_default())
+                .unwrap_or_else(|_| "still waiting".to_owned()),
+        );
+    }
+    let held = handle.state(&root.signal()).await.ok().map(|state| {
+        state
+            .inputs
+            .accepted()
+            .iter()
+            .map(|input| input.id.0.clone())
+            .collect()
+    });
+    drop(task);
+    root.close().await;
+    (answers, held)
+}
+
+#[test]
+fn a_thread_that_answered_it_may_leave_admits_no_input_before_it_leaves_and_one_that_admitted_an_input_stays()
+ {
+    use ThreadStep::*;
+    run(TestClock::RealOnOneThread, async {
+        let mut outcomes = Vec::new();
+        for steps in [
+            vec![LeaveIfIdle, Accept],
+            vec![Accept, LeaveIfIdle],
+            vec![Close, Accept, HandBack, Leave],
+            vec![Close, Accept, Reopen],
+            vec![Accept, Close],
+        ] {
+            outcomes.push(thread_steps(&steps).await);
+        }
+        let held = || Some(vec!["rin_held".to_owned()]);
+        let strings =
+            |answers: &[&str]| answers.iter().map(|answer| (*answer).to_owned()).collect();
+        assert_eq!(
+            outcomes,
+            vec![
+                (strings(&["Ok(Left)", "Err(Gone)"]), None),
+                (strings(&["Ok(Accepted)", "Ok(Stayed)"]), held()),
+                (
+                    strings(&["Ok(Free)", "Err(Gone)", "Ok(HandedBack)", "Ok(())"]),
+                    None
+                ),
+                (strings(&["Ok(Free)", "Ok(Accepted)", "Ok(())"]), held()),
+                (strings(&["Ok(Accepted)", "Ok(Busy)"]), held()),
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_cold_while_an_unavailable_peer_is_no_defect()
+ {
+    let mut outcomes = Vec::new();
+    for panics in [true, false] {
+        let recorded = recorded_telemetry();
+        let _installed = recorded.telemetry.install_scoped();
+        run(TestClock::RealOnOneThread, async {
+            let mut pod = start(&recorded);
+            let owing = owing_a_hand_back(&mut pod, "sesn_p").await;
+            let cleanup = pod
+                .cleanup(cleanup_request("sesn_p", BINDING_GENERATION, "cleanup_p"))
+                .answer();
+            let (call, _) = hand_back_held(&mut pod).await;
+            if panics {
+                call.panic();
+            } else {
+                call.fail(GrpcCode::Unavailable);
+            }
+            let cleaned = cleanup.await;
+            let delivery = pod
+                .accept_input(input_request(
+                    "sesn_p",
+                    "sthr_sesn_p",
+                    "rin_next",
+                    &messages_command(&["next"]),
+                ))
+                .answer();
+            let mut delivery =
+                std::pin::pin!(tokio::time::timeout(Duration::from_secs(5), delivery));
+            let mut loads = Vec::new();
+            let answered = loop {
+                tokio::select! {
+                    answered = &mut delivery => break answered,
+                    held = pod.bridge.next() => {
+                        loads.push(held.method);
+                        held.answer(&committed_load("sthr_sesn_p", "main", "rin_done"));
+                    }
+                }
+            };
+            outcomes.push((
+                owing,
+                cleaned,
+                loads,
+                answered.ok(),
+                config_records(&recorded),
+            ));
+            pod.root.close().await;
+        });
+    }
+    let (file, line) = tetral_runtime_testkit::fake_bridge::panic_site();
+    let failed = cleanup_rejected(pod::CleanupSessionFailure::CleanupFailed, true);
+    assert_eq!(
+        outcomes,
+        vec![
+            (
+                (duplicate(), non_starting_accepted()),
+                failed.clone(),
+                vec!["LoadContext"],
+                Some(accepted()),
+                vec![serde_json::json!({
+                    "event": "task.defect",
+                    "event.kind": "task.defect",
+                    "operation": "task",
+                    "component": "agent-runtime",
+                    "session.id": "sesn_p",
+                    "workspace.id": WORKSPACE,
+                    "error.class": "defect",
+                    "error.code": "panic",
+                    "error.message_safe": "internal defect",
+                    "code.file.path": file,
+                    "code.line.number": line,
+                })],
+            ),
+            (
+                (duplicate(), non_starting_accepted()),
+                failed,
+                vec![],
+                Some(accepted()),
+                vec![]
+            ),
+        ]
+    );
+}
+
+#[test]
+fn each_command_still_queued_at_a_thread_task_that_panics_ends_unanswered_and_a_later_one_meets_the_thread_gone()
+ {
+    use tetral_runtime_core::thread::inputs::{AcceptedInput, InputContent};
+    use tetral_runtime_core::thread::task::{Occupancy, ThreadGone, start_thread};
+    run(TestClock::RealOnOneThread, async {
+        let root = tetral_runtime_kernel::Scope::root();
+        let (calls, mut bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
+            tetral_runtime_pod::config::bridge_method_policies(),
+        );
+        let mut load = thread_load("sthr_x", "main");
+        load.inputs.push(bridge::LoadedInput {
+            input_kind: "drive_sync".to_owned(),
+            ..loaded_row("drive_sync:dsr_x", "accepted", None, "{}", true, 1)
+        });
+        let (handle, commands) = start_thread(
+            calls,
+            bridge::RuntimeScope::default(),
+            decoded(load),
+            root.signal(),
+        );
+        let input = || AcceptedInput {
+            id: RuntimeInputId("rin_x".to_owned()),
+            content: InputContent::Rejection,
+            run: None,
+        };
+        let task = root.spawn(commands);
+        let closed = handle.close(&root.signal()).await;
+        let (deferred, handing, queued) = {
+            let (a, b, c) = (handle.clone(), handle.clone(), handle.clone());
+            let signal = root.signal();
+            let deferred = root.spawn({
+                let signal = signal.clone();
+                async move { a.accept(input(), &signal, None).await }
+            });
+            tokio::task::yield_now().await;
+            let handing = root.spawn({
+                let signal = signal.clone();
+                async move { b.hand_back(&signal).await }
+            });
+            tokio::task::yield_now().await;
+            let queued = root.spawn(async move { c.state(&signal).await.map(|_| ()) });
+            (deferred, handing, queued)
+        };
+        let held = bridge.next().await;
+        let method = held.method;
+        held.panic();
+        let ended = (
+            deferred.join().await.ok(),
+            handing.join().await.ok(),
+            queued.join().await.ok(),
+        );
+        let later = handle.accept(input(), &root.signal(), None).await;
+        assert_eq!(
+            (closed, method, ended, later),
+            (
+                Ok(Occupancy::Free),
+                "HandBackThreadInputs",
+                (
+                    Some(Err(ThreadGone::Ended)),
+                    Some(Err(ThreadGone::Ended)),
+                    Some(Err(ThreadGone::Ended)),
+                ),
+                Err(ThreadGone::Gone),
+            )
+        );
+        drop(task);
+        root.close().await;
+    });
+}

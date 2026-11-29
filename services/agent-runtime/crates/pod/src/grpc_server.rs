@@ -35,7 +35,7 @@ const POD_SERVICE: &str = "tetral.agent_runtime.v1.AgentRuntimePodService";
 const APPLY_RUNTIME_CONFIG_PATH: &str =
     "/tetral.agent_runtime.v1.AgentRuntimePodService/ApplyRuntimeConfig";
 const UNKNOWN_METHOD: &str = "unknown_method";
-const DEFECT_MESSAGE: &str = "runtime pod command failed";
+pub(crate) const DEFECT_MESSAGE: &str = "runtime pod command failed";
 const NOT_READY_MESSAGE: &str = "runtime pod not ready";
 const RPC_DEFECT: &str = "rpc.defect";
 const STATUS_HEADER: &str = "grpc-status";
