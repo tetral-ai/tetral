@@ -114,30 +114,65 @@ fn an_ask_before_a_deadline_is_refused_on_a_full_queue_at_the_deadline_and_ends_
         let Ok(Some(Request(_))) = receiver.receive(&signal).await else {
             panic!("the receiver takes the queued request");
         };
+        let (kept, mut kept_reply) = bounded_queue::<QueueSender<u32>>(1);
         let receiver_signal = signal.clone();
         let ending = scope.spawn(async move {
             let Ok(Some(Request(reply))) = receiver.receive(&receiver_signal).await else {
                 panic!("the receiver takes the late request");
             };
-            drop(reply);
+            let Ok(()) = kept.sender.try_send(reply) else {
+                panic!("the test keeps the unanswered reply's sender");
+            };
             drop(receiver);
         });
-        let unanswered = sender
-            .ask_before(
-                Request,
-                &signal,
-                Some(deadline + std::time::Duration::from_secs(60)),
-            )
-            .await;
+        let unanswered = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            sender.ask_before(Request, &signal, None),
+        )
+        .await;
         let _ = ending.join().await;
+        let still_held = kept_reply.receiver.try_recv().is_ok();
         assert_eq!(
-            (refused, waited, unanswered),
+            (refused, waited, unanswered, still_held),
             (
                 Err(SendEnd::DeadlinePassed),
                 std::time::Duration::from_millis(250),
-                Err(SendEnd::Closed)
+                Ok(Err(SendEnd::Closed)),
+                true
             )
         );
+        scope.close().await;
+    });
+}
+
+#[test]
+fn an_ask_before_whose_receiver_replied_and_then_ended_returns_the_reply() {
+    run(async {
+        let scope = Scope::root();
+        let signal = scope.signal();
+        let (sender, mut receiver) = bounded_queue::<Request>(1);
+        let (kept, mut kept_reply) = bounded_queue::<QueueSender<u32>>(1);
+        let receiver_signal = signal.clone();
+        let ending = scope.spawn(async move {
+            let Ok(Some(Request(reply))) = receiver.receive(&receiver_signal).await else {
+                panic!("the receiver takes the request");
+            };
+            let Ok(()) = reply.sender.try_send(7) else {
+                panic!("the reply queue takes the reply");
+            };
+            drop(receiver);
+            let Ok(()) = kept.sender.try_send(reply) else {
+                panic!("the test keeps the reply's sender");
+            };
+        });
+        let asked = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            sender.ask_before(Request, &signal, None),
+        )
+        .await;
+        let _ = ending.join().await;
+        let still_held = kept_reply.receiver.try_recv().is_ok();
+        assert_eq!((asked, still_held), (Ok(Ok(7)), true));
         scope.close().await;
     });
 }
