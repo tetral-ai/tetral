@@ -293,7 +293,10 @@ impl Harness {
         let loaded = RegistryMessage::Loaded {
             key: key.clone(),
             residency,
-            outcome: Ok(SessionHandle { commands }),
+            outcome: Ok(SessionHandle {
+                commands,
+                deleted: Mark::default(),
+            }),
         };
         self.hand(loaded).await;
         drop(ready);
@@ -449,7 +452,10 @@ fn a_panic_of_a_resident_sessions_task_ends_its_residency_and_the_session_loads_
         let (commands, _receiver) = bounded_queue(DEFAULT_QUEUE_BOUND);
         let load = session_scope.spawn(async move {
             Ok(LoadedSession {
-                handle: SessionHandle { commands },
+                handle: SessionHandle {
+                    commands,
+                    deleted: Mark::default(),
+                },
                 task: spawner.spawn(async { panic!("the test's session task panics") }),
             })
         });

@@ -11,8 +11,8 @@ use tetral_runtime_core::ids::{
 use tetral_runtime_core::machine_table::parse_machine_message;
 use tetral_runtime_core::session::{
     BindingFence, CleanupAnswer, CleanupReason, CleanupRejection, CleanupRequest, ConfigAnswer,
-    ConfigRejection, ConfigRequest, FenceCheck, NonStartingInput, ReadinessFailure, SessionGone,
-    SessionKey, SessionRegistry, ThreadReadiness,
+    ConfigRejection, ConfigRequest, FenceCheck, NonStartingInput, ReadinessFailure, SessionEnd,
+    SessionGone, SessionKey, SessionRegistry, ThreadReadiness,
 };
 use tetral_runtime_core::thread::inputs::{
     Acceptance, AcceptedInput, InputContent, delivered_messages,
@@ -307,6 +307,10 @@ fn load_scope(scope: &ControlScope<'_>) -> bridge::RuntimeScope {
             runtime_process_id: scope.runtime_process_id.to_owned(),
         }),
     }
+}
+
+fn deleted_while_waiting() -> pod::AcceptInputResponse {
+    input_rejected(pod::AcceptInputFailure::ContextLoadFailed, true)
 }
 
 fn retryable_load(failure: &RuntimeFailure) -> bool {
@@ -611,7 +615,10 @@ impl AgentRuntimePodService for PodCommands {
                         retryable,
                     )));
                 }
-                Err(SessionGone) => continue,
+                Err(SessionGone) => match session.ended() {
+                    SessionEnd::Deleted => return Ok(Response::new(deleted_while_waiting())),
+                    SessionEnd::Released => continue,
+                },
             };
             match thread.accept(input.clone(), &signal, deadline).await {
                 Ok(acceptance) => {
@@ -624,7 +631,10 @@ impl AgentRuntimePodService for PodCommands {
                     return Err(Status::deadline_exceeded(QUEUE_FULL));
                 }
                 Err(ThreadGone::Gone) if signal.is_stopped() => return Err(stopped(Stopped)),
-                Err(ThreadGone::Gone) => continue,
+                Err(ThreadGone::Gone) => match session.ended() {
+                    SessionEnd::Deleted => return Ok(Response::new(deleted_while_waiting())),
+                    SessionEnd::Released => continue,
+                },
                 Err(ThreadGone::Ended) => return Err(Status::internal(DEFECT_MESSAGE)),
             }
         }

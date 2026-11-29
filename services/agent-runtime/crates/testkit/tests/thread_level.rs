@@ -2642,6 +2642,147 @@ enum FirstLoad {
 }
 
 #[test]
+fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_completes_fails_its_load_with_no_further_call()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let deleting = |session: &str| {
+            let mut deletion = cleanup_request(session, BINDING_GENERATION, "cleanup_deleted");
+            deletion.reason = pod::CleanupSessionReason::OperatorRequested as i32;
+            deletion
+        };
+        let resident = idle_thread_in_memory(&mut pod, "sesn_l", "sthr_l_main", "main").await;
+        let delivery = pod
+            .accept_input(input_request(
+                "sesn_l",
+                "sthr_l_second",
+                "rin_waiting",
+                &messages_command(&["waiting"]),
+            ))
+            .answer();
+        let held = pod.bridge.next().await;
+        let held_method = held.method;
+        let expired = pod
+            .cleanup(cleanup_request(
+                "sesn_l",
+                BINDING_GENERATION,
+                "cleanup_expired",
+            ))
+            .answer()
+            .await;
+        let deleted = pod.cleanup(deleting("sesn_l")).answer().await;
+        let load_end = held.answer(&thread_load("sthr_l_second", "subagent"));
+        let mut delivery = std::pin::pin!(delivery);
+        let mut later_calls = Vec::new();
+        let waited = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                tokio::select! {
+                    answered = &mut delivery => break answered,
+                    call = pod.bridge.next() => {
+                        later_calls.push(call.method);
+                        call.fail(GrpcCode::FailedPrecondition);
+                    }
+                }
+            }
+        })
+        .await
+        .ok();
+
+        let at_thread = idle_thread_in_memory(&mut pod, "sesn_h", "sthr_h", "main").await;
+        let signal = pod.root.signal();
+        let session = pod
+            .registry
+            .resident(key("sesn_h"), &signal)
+            .await
+            .ok()
+            .flatten();
+        let delivery_scope = pod.root.child();
+        let mut request = tonic::Request::new(input_request(
+            "sesn_h",
+            "sthr_h",
+            "rin_at_thread",
+            &messages_command(&["at the thread"]),
+        ));
+        request
+            .extensions_mut()
+            .insert(tetral_runtime_pod::grpc_server::RequestScope {
+                spawner: delivery_scope.spawner(),
+            });
+        let mut handler = std::pin::pin!(pod.commands.accept_input(request));
+        let mut pending = vec![polled_once(handler.as_mut()).await];
+        let _ = pod.registry.resident(key("sesn_h"), &signal).await;
+        pending.push(polled_once(handler.as_mut()).await);
+        let _ = pod.registry.resident(key("sesn_h"), &signal).await;
+        pending.push(polled_once(handler.as_mut()).await);
+        if let Some(session) = &session {
+            let _ = session.thread_context(&signal).await;
+        }
+        let deleted_at_thread = pod.cleanup(deleting("sesn_h")).answer().await;
+        let mut calls_at_thread = Vec::new();
+        let answered_at_thread = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                tokio::select! {
+                    end = &mut handler => {
+                        break end
+                            .map(|answer| answer.into_inner())
+                            .map_err(|status| (status.code(), status.message().to_owned()));
+                    }
+                    call = pod.bridge.next() => {
+                        calls_at_thread.push(call.method);
+                        call.fail(GrpcCode::FailedPrecondition);
+                    }
+                }
+            }
+        })
+        .await
+        .ok();
+        drop(delivery_scope);
+        let failed_load = input_rejected(pod::AcceptInputFailure::ContextLoadFailed, true);
+        assert_eq!(
+            (
+                (
+                    resident,
+                    held_method,
+                    expired,
+                    deleted,
+                    load_end,
+                    waited,
+                    later_calls
+                ),
+                (
+                    at_thread,
+                    pending,
+                    deleted_at_thread,
+                    answered_at_thread,
+                    calls_at_thread
+                ),
+            ),
+            (
+                (
+                    duplicate(),
+                    "LoadContext",
+                    cleanup_rejected(pod::CleanupSessionFailure::SessionBusy, true),
+                    completed(),
+                    CallEnd::Dropped,
+                    Some(failed_load.clone()),
+                    Vec::<&str>::new(),
+                ),
+                (
+                    duplicate(),
+                    vec![true, true, true],
+                    completed(),
+                    Some(failed_load),
+                    Vec::<&str>::new(),
+                ),
+            )
+        );
+        pod.root.close().await;
+    });
+}
+
+#[test]
 fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_published_and_an_expired_one_meets_it_busy()
  {
     for order in [FirstLoad::HeldThroughTheDrain, FirstLoad::PublishedFirst] {

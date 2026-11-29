@@ -373,7 +373,10 @@ thread whose 64 places for deliveries stay taken until the request's
 and the delivery has no later effect. A delivery that a thread closed for a
 cleanup keeps waiting still holds its place, so a closed thread holds at most
 64 of them; the cleanup's own commands to the thread take no place; a
-delivery that finds its Session gone asks readiness again.
+delivery that finds its Session gone asks readiness again, unless the Session
+left for its deletion: a delivery that waited for one of its threads, to load
+or to take the input, then answers `CONTEXT_LOAD_FAILED`, retryable, and calls
+Bridge no more. A delivery that arrives after the deletion is a new request.
 
 Each thread runs its agent's config, taken from the config its Session has
 installed, not from the config its own load carries. A finished load first

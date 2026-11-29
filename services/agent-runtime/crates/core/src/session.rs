@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use tetral_observability::{Cause, FieldValue, Gauge, NO_CAUSE, write_failure};
 use tetral_runtime_kernel::{
-    DEFAULT_QUEUE_BOUND, Defect, QueueReceiver, QueueSender, Scope, SharedWork, Spawner,
+    DEFAULT_QUEUE_BOUND, Defect, Mark, QueueReceiver, QueueSender, Scope, SharedWork, Spawner,
     StopSignal, Stopped, Task, TaskFailure, bounded_queue, race, sleep,
 };
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
@@ -176,9 +176,16 @@ pub enum FenceCheck {
     Mismatch,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionEnd {
+    Deleted,
+    Released,
+}
+
 #[derive(Clone)]
 pub struct SessionHandle {
     commands: QueueSender<SessionCommand>,
+    deleted: Mark,
 }
 
 #[derive(Clone)]
@@ -360,6 +367,14 @@ enum RegistryMessage {
 }
 
 impl SessionHandle {
+    pub fn ended(&self) -> SessionEnd {
+        if self.deleted.is_set() {
+            SessionEnd::Deleted
+        } else {
+            SessionEnd::Released
+        }
+    }
+
     pub async fn thread_context(&self, signal: &StopSignal) -> Result<ThreadContext, SessionGone> {
         self.ask(SessionCommand::ThreadContext, signal).await
     }
@@ -1132,6 +1147,7 @@ fn install<B: BridgeCalls>(
         compaction_reschedule: RescheduleBudget(budgets.compaction_reschedule),
     };
     let (commands, receiver) = bounded_queue(DEFAULT_QUEUE_BOUND);
+    let deleted = Mark::default();
     let held = Held {
         config: Arc::new(config),
         machine_table: machine_table.into(),
@@ -1147,10 +1163,11 @@ fn install<B: BridgeCalls>(
         threads: BTreeMap::new(),
         next_attempt: 0,
         machine_messages: BTreeMap::new(),
+        deleted: deleted.clone(),
     };
     let task = session.spawn(state.run(receiver));
     Ok(LoadedSession {
-        handle: SessionHandle { commands },
+        handle: SessionHandle { commands, deleted },
         task,
     })
 }
@@ -1182,6 +1199,7 @@ struct Session<B> {
     threads: BTreeMap<SessionThreadId, ThreadSlot>,
     next_attempt: u64,
     machine_messages: BTreeMap<RuntimeInputId, String>,
+    deleted: Mark,
 }
 
 impl<B: BridgeCalls> Session<B> {
@@ -1419,6 +1437,7 @@ impl<B: BridgeCalls> Session<B> {
 
     async fn leave(&mut self, reason: CleanupReason, signal: &StopSignal) -> Leaving {
         if reason == CleanupReason::OperatorRequested {
+            self.deleted.set();
             return Leaving::Left;
         }
         if self
