@@ -15,6 +15,7 @@ func TestMarshalPublicEventFlattensPayloadAndKeepsRowMetadataAuthoritative(t *te
 		"agent.message",
 		json.RawMessage(`{"id":"payload-id","type":"wrong","processed_at":"wrong","content":[{"type":"text","text":"hello"}]}`),
 		&processedAt,
+		"",
 	)
 	if err != nil {
 		t.Fatalf("MarshalPublicEvent: %v", err)
@@ -136,6 +137,7 @@ func TestMarshalPublicEventProjectsBridgeChildVariantsWithExactLineage(t *testin
 				test.eventType,
 				json.RawMessage(test.payload),
 				&processedAt,
+				"",
 			)
 			if err != nil {
 				t.Fatalf("MarshalPublicEvent: %v", err)
@@ -184,7 +186,7 @@ func TestMarshalPublicEventOmitsPrimaryThreadAgentNameAliases(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			body, err := eventwire.MarshalPublicEvent("sevt_primary", test.eventType, json.RawMessage(test.payload), nil)
+			body, err := eventwire.MarshalPublicEvent("sevt_primary", test.eventType, json.RawMessage(test.payload), nil, "")
 			if err != nil {
 				t.Fatalf("MarshalPublicEvent: %v", err)
 			}
@@ -210,12 +212,34 @@ func TestUnservedStoredKeyNamesAnInternalModelRequestEndField(t *testing.T) {
 		t.Fatalf("unserved key of the served request-end fields = %q, %v; want none", key, err)
 	}
 	processedAt := "2026-07-10T00:00:00Z"
-	body, err := eventwire.MarshalPublicEvent("evt_end", "span.model_request_end", served, &processedAt)
+	body, err := eventwire.MarshalPublicEvent("evt_end", "span.model_request_end", served, &processedAt, "")
 	if err != nil {
 		t.Fatalf("MarshalPublicEvent: %v", err)
 	}
 	want := `{"id":"evt_end","is_error":true,"model_request_start_id":"evt_start","model_usage":{"input_tokens":3,"output_tokens":1},"processed_at":"2026-07-10T00:00:00Z","type":"span.model_request_end"}`
 	if string(body) != want {
 		t.Fatalf("public request-end event = %s; want %s", body, want)
+	}
+}
+
+func TestAnUndeliveredUserMessageCarriesItsDeliveryStatusAndNoOtherEventDoes(t *testing.T) {
+	processedAt := "2026-11-29T00:00:00Z"
+	content := `{"content":[{"type":"text","text":"hello"}]}`
+	for _, test := range []struct {
+		name, eventType, payload, status, want string
+	}{
+		{"an undelivered message", "user.message", content, "undelivered",
+			`{"content":[{"type":"text","text":"hello"}],"delivery_status":"undelivered","id":"evt_message","processed_at":"2026-11-29T00:00:00Z","type":"user.message"}`},
+		{"a message with no status", "user.message", content, "",
+			`{"content":[{"type":"text","text":"hello"}],"id":"evt_message","processed_at":"2026-11-29T00:00:00Z","type":"user.message"}`},
+		{"another event with a status", "agent.message", content, "undelivered",
+			`{"content":[{"type":"text","text":"hello"}],"id":"evt_message","processed_at":"2026-11-29T00:00:00Z","type":"agent.message"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body, err := eventwire.MarshalPublicEvent("evt_message", test.eventType, json.RawMessage(test.payload), &processedAt, test.status)
+			if err != nil || string(body) != test.want {
+				t.Fatalf("MarshalPublicEvent = %s, %v; want %s", body, err, test.want)
+			}
+		})
 	}
 }

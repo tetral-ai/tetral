@@ -81,7 +81,7 @@ type publicSessionEventHTTPEvent struct {
 }
 
 func (event publicSessionEventHTTPEvent) MarshalJSON() ([]byte, error) {
-	return eventwire.MarshalPublicEvent(event.ID, event.Type, event.Payload, event.ProcessedAt)
+	return eventwire.MarshalPublicEvent(event.ID, event.Type, event.Payload, event.ProcessedAt, "")
 }
 
 func (h *SessionEventHandler) appendClientEvents(w http.ResponseWriter, r *http.Request) {

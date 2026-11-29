@@ -47,6 +47,12 @@ that the agent had not yet taken up, and Engine gives up a message whose
 deliveries to the agent run out. Such a message holds `processed_at` and is
 not part of the agent's history.
 
+A `user.message` that Engine could not deliver to its thread at all arrives
+again with `delivery_status: "undelivered"` beside `processed_at`. Engine keeps
+the message, never adds it to the agent's history, and delivers the messages
+before and after it in their order. No other event carries the field, and a
+message that an interrupt cancelled or whose deliveries ran out does not.
+
 ## Images and documents
 
 Engine stores an image or a document for a limited time, the attachment

@@ -132,7 +132,7 @@ func RequireToolRelationFactsForTest(t testing.TB, db *sql.DB, workspaceID strin
 		if _, exists := current.payload[otherKey]; exists {
 			t.Fatalf("result %s payload carries %s: %s", fact.EventID, otherKey, current.payloadJSON)
 		}
-		public, err := eventwire.MarshalPublicEvent(fact.EventID, fact.EventType, json.RawMessage(current.payloadJSON), nil)
+		public, err := eventwire.MarshalPublicEvent(fact.EventID, fact.EventType, json.RawMessage(current.payloadJSON), nil, "")
 		if err != nil {
 			t.Fatalf("project Tool Result %s publicly: %v", fact.EventID, err)
 		}

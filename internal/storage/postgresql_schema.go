@@ -125,6 +125,7 @@ const (
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
 		processed_at TIMESTAMPTZ,
+		delivery_status TEXT,
 		PRIMARY KEY (event_id),
 		UNIQUE (workspace_id, event_id),
 		CONSTRAINT session_events_thread_sequence_key UNIQUE NULLS NOT DISTINCT (workspace_id, session_id, session_thread_id, sequence),
@@ -135,6 +136,10 @@ const (
 			FOREIGN KEY (workspace_id, session_id, session_thread_id, tool_use_event_id)
 			REFERENCES session_events(workspace_id, session_id, session_thread_id, event_id) ON DELETE CASCADE,
 		CONSTRAINT session_events_revision_shape CHECK (revision > 0),
+		CONSTRAINT session_events_delivery_status_shape CHECK (
+			delivery_status IS NULL
+			OR (delivery_status = 'undelivered' AND type = 'user.message' AND processed_at IS NOT NULL)
+		),
 		CONSTRAINT session_events_visibility_shape CHECK (visibility IN ('public', 'internal')),
 		CONSTRAINT session_events_latest_stream_position_shape CHECK (latest_stream_position >= 0),
 		CONSTRAINT session_events_insert_stream_position_shape CHECK (insert_stream_position >= 0),

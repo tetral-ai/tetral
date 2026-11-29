@@ -65,6 +65,9 @@ holds the signed `session_events` page token.
   gate at the End's own position, so an End ordered before the deletion still
   publishes. The gate reads the event's immutable insert position, never its
   expiring change row.
+- A `StreamChange`'s model-request fields (`ModelRequestID`, the Start's
+  position, event ID and kind, `ThreadRole`) correlate an End group and close a
+  preview; they never reach the public projection.
 - A change-feed `agent.message` of a model request carries no payload
   (`DeferredMessage`); its body is read only through `ListRequestFinalMessages`
   after the scoped End and Start lookup. That lookup reads the kind from the

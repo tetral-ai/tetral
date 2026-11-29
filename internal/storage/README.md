@@ -237,9 +237,16 @@ The Thread's turn state is in its row, never derived from events:
   commit, or Job Runner's when it commits an interrupt); Job Runner's
   settlement of an exhausted delivery whose row no run took; or Job Runner's
   delivery of an interrupt, for the queued messages that the interrupt's fence
-  cancels (`queue.CancelInterruptFencedMessagesTx`). It does not show that a pod
-  acknowledged the input: the mailbox row's status records the pod's
+  cancels (`queue.CancelInterruptFencedMessagesTx`); or Job Runner's end of a
+  message row whose command cannot fit one delivery. It does not show that a
+  pod acknowledged the input: the mailbox row's status records the pod's
   acceptance.
+- `delivery_status` is `undelivered` on the `user.message` whose row Job Runner
+  ended because its command cannot fit one delivery, and null on every other
+  event, an input that a cancellation or exhausted deliveries ended included.
+  It is set with `processed_at` in one revision
+  (`sessioneventwrite.RecordUndeliveredRevisionTx`), so a stream viewer receives
+  the event again under the same ID with the field.
 - `insert_stream_position` is the immutable Session-wide insert order: the
   position of the event's first change in `session_event_stream_changes`. The
   writer reserves that identity value under the Session's serialization, stores

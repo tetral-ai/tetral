@@ -528,6 +528,7 @@ func TestSessionEventsSchemaMatchesDraftLedger(t *testing.T) {
 		"created_at",
 		"updated_at",
 		"processed_at",
+		"delivery_status",
 	}
 	if !equalStringSlices(columns, wantColumns) {
 		t.Fatalf("session_events columns = %v; want %v", columns, wantColumns)

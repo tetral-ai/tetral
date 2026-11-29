@@ -19916,7 +19916,7 @@
             "type": "string"
           },
           "processed_at": {
-            "description": "Null until the Runtime has taken the event up.",
+            "description": "Null until Engine has finished handling the message, by whichever end: its delivery into the thread's history, a cancellation, or an end without delivery.",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/BetaTimestamp"
@@ -19931,6 +19931,13 @@
             "items": {
               "$ref": "#/components/schemas/SessionUserContentBlock"
             }
+          },
+          "delivery_status": {
+            "description": "Present only when Engine could not deliver the message to its thread. The message is kept and never enters the thread's history; the messages before and after it are delivered in their order.",
+            "type": "string",
+            "enum": [
+              "undelivered"
+            ]
           }
         },
         "required": [

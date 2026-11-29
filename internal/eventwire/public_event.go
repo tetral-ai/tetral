@@ -39,7 +39,7 @@ const (
 	eventTypeUserCustomToolResult           = "user.custom_tool_result"
 )
 
-func MarshalPublicEvent(id string, eventType string, payload json.RawMessage, processedAt *string) ([]byte, error) {
+func MarshalPublicEvent(id string, eventType string, payload json.RawMessage, processedAt *string, deliveryStatus string) ([]byte, error) {
 	fields := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(payload)) > 0 {
 		if err := json.Unmarshal(payload, &fields); err != nil {
@@ -65,6 +65,13 @@ func MarshalPublicEvent(id string, eventType string, payload json.RawMessage, pr
 	fields["id"] = idJSON
 	fields["type"] = typeJSON
 	fields["processed_at"] = processedAtJSON
+	if deliveryStatus != "" && eventType == eventTypeUserMessage {
+		statusJSON, err := json.Marshal(deliveryStatus)
+		if err != nil {
+			return nil, err
+		}
+		fields["delivery_status"] = statusJSON
+	}
 	return json.Marshal(fields)
 }
 

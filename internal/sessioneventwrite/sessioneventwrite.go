@@ -131,6 +131,49 @@ func RecordProcessedRevisionTx(ctx context.Context, tx *dbconnect.Tx, request Pr
 	return revision, true, nil
 }
 
+const DeliveryStatusUndelivered = "undelivered"
+
+func RecordUndeliveredRevisionTx(ctx context.Context, tx *dbconnect.Tx, request ProcessedRevision) (Revision, bool, error) {
+	var position int64
+	if err := tx.QueryRow(ctx, reserveStreamPositionSQL).Scan(&position); err != nil {
+		return Revision{}, false, err
+	}
+	var revision Revision
+	var visibility string
+	var sessionVisible bool
+	err := tx.QueryRow(ctx,
+		`UPDATE session_events
+		    SET processed_at = COALESCE(processed_at, $5),
+		        delivery_status = $7,
+		        updated_at = $5,
+		        revision = revision + 1,
+		        latest_stream_position = $6
+		  WHERE workspace_id = $1
+		    AND session_id = $2
+		    AND event_id = $3
+		    AND ($4 = '' OR session_thread_id = $4)
+		    AND type = 'user.message'
+		    AND delivery_status IS NULL
+		  RETURNING revision, visibility, session_visible, COALESCE(session_thread_id, '')`,
+		request.WorkspaceID, request.SessionID, request.EventID, request.SessionThreadID, request.ProcessedAt, position, DeliveryStatusUndelivered,
+	).Scan(&revision.Revision, &visibility, &sessionVisible, &revision.SessionThreadID)
+	if dbconnect.IsNoRows(err) {
+		return Revision{}, false, nil
+	}
+	if err != nil {
+		return Revision{}, false, err
+	}
+	if err := insertChangeTx(ctx, tx, change{
+		workspaceID: request.WorkspaceID, sessionID: request.SessionID, sessionThreadID: revision.SessionThreadID,
+		eventID: request.EventID, position: position, revision: revision.Revision,
+		visibility: visibility, sessionVisible: sessionVisible, changedAt: request.ProcessedAt,
+	}); err != nil {
+		return Revision{}, false, err
+	}
+	revision.StreamPosition = position
+	return revision, true, nil
+}
+
 type change struct {
 	workspaceID     string
 	sessionID       string

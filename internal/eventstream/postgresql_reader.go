@@ -146,7 +146,7 @@ func (r *PostgreSQLReader) ListSessionEvents(ctx context.Context, ws workspace.I
 		args = append(args, options.Limit+1)
 
 		query := fmt.Sprintf(
-			`SELECT e.event_id, COALESCE(e.session_thread_id, ''), e.sequence, e.insert_stream_position, e.type, e.payload_json, e.processed_at
+			`SELECT e.event_id, COALESCE(e.session_thread_id, ''), e.sequence, e.insert_stream_position, e.type, e.payload_json, e.processed_at, COALESCE(e.delivery_status, '')
 			   FROM session_events e
 			   LEFT JOIN session_threads t
 			     ON t.workspace_id = e.workspace_id
@@ -270,7 +270,7 @@ func (r *PostgreSQLReader) ListThreadEvents(ctx context.Context, ws workspace.ID
 		args = append(args, options.Limit+1)
 
 		query := fmt.Sprintf(
-			`SELECT e.event_id, COALESCE(e.session_thread_id, ''), e.sequence, e.sequence, e.type, e.payload_json, e.processed_at
+			`SELECT e.event_id, COALESCE(e.session_thread_id, ''), e.sequence, e.sequence, e.type, e.payload_json, e.processed_at, COALESCE(e.delivery_status, '')
 			   FROM session_events e
 			  WHERE e.workspace_id = $1
 			    AND e.session_id = $2
@@ -466,7 +466,7 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
 		}
 		rows, err := tx.Query(ctx, `SELECT c.stream_position, e.event_id, COALESCE(e.session_thread_id,''), e.sequence,e.type,
     CASE WHEN e.type = 'agent.message' AND e.model_request_id IS NOT NULL THEN NULL ELSE e.payload_json END,
-    e.processed_at, COALESCE(e.model_request_id,''),
+    e.processed_at, COALESCE(e.delivery_status,''), COALESCE(e.model_request_id,''),
     COALESCE(started.event_id,''),COALESCE(started.insert_stream_position,0),COALESCE(request.request_kind,''),COALESCE(t.role,''),
     e.type = 'agent.message' AND e.model_request_id IS NOT NULL
    FROM session_event_stream_changes c
@@ -490,7 +490,7 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
 			var change StreamChange
 			var payload sql.NullString
 			var processedAt sql.NullTime
-			if err := rows.Scan(&change.StreamPosition, &change.Event.ID, &change.Event.ThreadID, &change.Sequence, &change.Event.Type, &payload, &processedAt, &change.ModelRequestID, &change.RequestStartEventID, &change.RequestStartStreamPosition, &change.RequestKind, &change.ThreadRole, &change.DeferredMessage); err != nil {
+			if err := rows.Scan(&change.StreamPosition, &change.Event.ID, &change.Event.ThreadID, &change.Sequence, &change.Event.Type, &payload, &processedAt, &change.Event.DeliveryStatus, &change.ModelRequestID, &change.RequestStartEventID, &change.RequestStartStreamPosition, &change.RequestKind, &change.ThreadRole, &change.DeferredMessage); err != nil {
 				return err
 			}
 			change.Event.SessionID = scope.SessionID
@@ -625,6 +625,7 @@ func scanEventRows(rows interface {
 			&event.Type,
 			&payload,
 			&processedAt,
+			&event.DeliveryStatus,
 		); err != nil {
 			return nil, nil, err
 		}

@@ -78,7 +78,9 @@ Every writer named here lives outside this package (the append path in
 
 A queued inbound event carries `processed_at = NULL`. When Runtime later commits
 it, `processed_at` is stamped and `revision` bumps, appending a new change row
-at a higher `stream_position`. On the stream this re-emits the same-`id` event
+at a higher `stream_position`. A `user.message` that Job Runner ends without
+delivery gets `processed_at` and `delivery_status = 'undelivered'` in the same
+revision bump; the projection serves `delivery_status` on `user.message` only. On the stream this re-emits the same-`id` event
 as an update; on a list it is simply the one row at its latest revision. The
 change log exists so that `processed_at`, terminal-state, and revision updates
 cannot be missed by a subscriber that already advanced past the original event.
@@ -417,7 +419,7 @@ empty `page` is the SDK's null cursor and asks for the first page),
 
 Both readers hand every row body to this projection, which flattens the durable
 type-specific payload into the fork-SDK Event union while keeping the row-owned
-`id`, `type`, and `processed_at` authoritative. A payload stores only the keys
+`id`, `type`, `processed_at` and `delivery_status` authoritative. A payload stores only the keys
 its public event serves: the one feed writer
 (`internal/sessioneventwrite.InsertInitialTx`) refuses any other key through
 `eventwire.UnservedStoredKey`, so the projection serves such a payload as
