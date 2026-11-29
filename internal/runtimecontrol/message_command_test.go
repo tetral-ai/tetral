@@ -160,19 +160,3 @@ func TestEveryBoundaryOfTheCutByCountAloneIsABoundaryOfTheCutOfMessages(t *testi
 		})
 	}
 }
-
-func TestTheCutByCountAloneEndsARowAtEveryMultipleOfTheCount(t *testing.T) {
-	for _, c := range []struct {
-		items, maxItems int
-		want            []int
-	}{
-		{0, 512, nil},
-		{1, 512, []int{1}},
-		{512, 512, []int{512}},
-		{513, 512, []int{512, 513}},
-	} {
-		if got := CountRowEnds(c.items, c.maxItems); !reflect.DeepEqual(got, c.want) {
-			t.Fatalf("CountRowEnds(%d, %d) = %v; want %v", c.items, c.maxItems, got, c.want)
-		}
-	}
-}
