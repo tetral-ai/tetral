@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -88,8 +89,18 @@ func newSeparatedOwners(t *testing.T, suffix string, mcp bool) *separatedOwners 
 	return f
 }
 
-func (f *separatedOwners) configJob(generation string) jobrunner.RuntimeJob {
-	return jobrunner.RuntimeJob{Kind: queue.KindRuntimeConfigUpdate, WorkspaceID: "default", SessionID: f.sessionID, SessionThreadID: f.threadID, ConfigGeneration: generation, RuntimeInputID: "runtime_config_update:" + f.sessionID + ":" + generation}
+func (f *separatedOwners) configJob(t *testing.T, generation int64) jobrunner.RuntimeJob {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{"workspace_id": "default", "session_id": f.sessionID, "config_generation": generation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return leasedRuntimeJob(t, f.admin, queue.EnqueueRequest{
+		WorkspaceID: workspace.DefaultID, Kind: queue.KindRuntimeConfigUpdate,
+		PartitionKey:   queue.FormatSessionPartitionKey(workspace.DefaultID, f.sessionID),
+		DedupeKey:      queue.FormatRuntimeConfigUpdateDedupeKey(workspace.DefaultID, f.sessionID, strconv.FormatInt(generation, 10)),
+		PayloadVersion: 2, PayloadJSON: payload, Now: time.Now().UTC(),
+	})
 }
 
 func (f *separatedOwners) declare(t *testing.T) *bridgev1.RuntimeScope {

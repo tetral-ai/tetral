@@ -36,7 +36,7 @@ func TestPostgreSQLSeparatedOwnersRuntimeConfiguration(t *testing.T) {
 			f.sql(t, `UPDATE sessions SET config_generation=7,installed_tools_json=$1 WHERE workspace_id='default' AND id=$2`, installed, f.sessionID)
 			scope := f.declare(t)
 			sender := separatedSender()
-			result, err := (jobrunner.RuntimePodDirectDeliverer{Store: f.runner, Sender: sender}).DeliverRuntimeJob(f.ctx, f.configJob("1"))
+			result, err := (jobrunner.RuntimePodDirectDeliverer{Store: f.runner, Sender: sender}).DeliverRuntimeJob(f.ctx, f.configJob(t, 1))
 			if err != nil || result.Status != jobrunner.RuntimeDeliveryAccepted || len(sender.requests) != 1 {
 				t.Fatalf("hot delivery result/send count=%#v/%v/%d", result, err, len(sender.requests))
 			}

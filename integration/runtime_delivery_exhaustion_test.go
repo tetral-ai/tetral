@@ -59,6 +59,7 @@ func TestRuntimeDeliveryExhaustionDoesNotProjectMessageOrAdvanceRequestBoundary(
 	job := exhaustionRuntimeJob(sessionID, threadID, "rin_exhaustion_delivery", "messages", []string{"evt_exhaustion_delivery"})
 	job.SequenceFrom = 2
 	job.SequenceTo = 2
+	job = leasedRuntimeInputJob(t, admin, job)
 	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	if _, err := deliveryStore.FinalizeRuntimeDelivery(context.Background(), job, retryableExhaustionResultForBinding(bindingID, 1, podUID)); err != nil {
 		t.Fatalf("finalize exhausted delivery: %v", err)
@@ -104,6 +105,7 @@ func TestPostgreSQLRuntimeDeliveryStoreConcurrentQueuedInboxFinalizationLineariz
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 1, 1, 30, 0, time.UTC) }
 	job := exhaustionRuntimeJob(sessionID, threadID, "rin_exhaust_concurrent_event", "messages", []string{eventID})
 	seedRuntimeInboxBirthForJob(t, admin, job)
+	job = leasedRuntimeInputJob(t, admin, job)
 	locker, lockerPID := lockPostgreSQLFinalizationFence(t, admin,
 		`SELECT id FROM session_threads WHERE workspace_id='default' AND session_id=$1 AND id=$2 FOR UPDATE`,
 		sessionID,
@@ -201,8 +203,7 @@ func exhaustionRuntimeJob(sessionID string, threadID string, runtimeInputID stri
 		SequenceFrom:    1,
 		SequenceTo:      1,
 		InputKind:       inputKind,
-		AttemptCount:    2,
-		MaxAttempts:     2,
+		MaxAttempts:     1,
 	}
 }
 

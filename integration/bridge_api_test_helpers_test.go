@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
@@ -562,4 +563,59 @@ func seedFixtureRuntimeProcess(t *testing.T, client *dbconnect.Client, namespace
 		t.Fatalf("promote fixture Runtime process: %v", err)
 	}
 	return identity.ID
+}
+
+func leasedRuntimeInputJob(t *testing.T, db *sql.DB, job jobrunner.RuntimeJob) jobrunner.RuntimeJob {
+	t.Helper()
+	eventIDs, err := json.Marshal(append([]string{}, job.EventIDs...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := runtimecontrol.RuntimeInputEnqueueRequest(job.WorkspaceID, job.SessionID, runtimecontrol.AcceptedRuntimeInput{
+		SessionThreadID: job.SessionThreadID, RuntimeInputID: job.RuntimeInputID, InputKind: job.InputKind, EventIDsJSON: string(eventIDs),
+		SequenceFrom: sql.NullInt64{Int64: job.SequenceFrom, Valid: job.SequenceFrom != 0},
+		SequenceTo:   sql.NullInt64{Int64: job.SequenceTo, Valid: job.SequenceTo != 0},
+	}, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("the enqueue request of %s: %v", job.RuntimeInputID, err)
+	}
+	if job.MaxAttempts > 0 {
+		request.MaxAttempts = int(job.MaxAttempts)
+	}
+	return leasedRuntimeJob(t, db, request)
+}
+
+func leasedRuntimeJob(t *testing.T, db *sql.DB, request queue.EnqueueRequest) jobrunner.RuntimeJob {
+	t.Helper()
+	store := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(db))
+	if _, err := store.Enqueue(context.Background(), request); err != nil {
+		t.Fatalf("enqueue the job %s: %v", request.DedupeKey, err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		leased, err := store.LeaseJobRunnerJobs(context.Background(), queue.LeaseJobRunnerJobsRequest{LeaseOwner: "leased-runtime-job", MaxJobs: 10, LeaseDuration: time.Minute})
+		if err != nil {
+			t.Fatalf("lease the job %s: %v", request.DedupeKey, err)
+		}
+		var found *queue.Job
+		for _, job := range leased.Jobs {
+			if found == nil && job.DedupeKey == request.DedupeKey {
+				found = job
+				continue
+			}
+			if _, err := store.ReleaseUnstartedJob(context.Background(), queue.ReleaseUnstartedJobRequest{WorkspaceID: job.WorkspaceID, JobID: job.ID, LeaseToken: job.LeaseToken}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if found != nil {
+			decoded, err := jobrunner.DecodeRuntimeJob(queueJobProto(found))
+			if err != nil {
+				t.Fatalf("decode the job %s: %v", request.DedupeKey, err)
+			}
+			return decoded
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no lease of the job %s", request.DedupeKey)
+		}
+		time.Sleep(leased.RetryAfter)
+	}
 }
