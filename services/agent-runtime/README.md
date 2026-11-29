@@ -356,7 +356,12 @@ loaded first, once for every delivery that waits for it: `LoadContext`, then
 `ReadInputContent` until no continuation remains, with every entry part and
 row range joined before the thread takes anything. The thread takes from the
 load each row a pod accepted, and each other row whose widest command fits one
-delivery, up to the first that does not. The answer is `accepted` once the
+delivery, up to the first that does not. A sub-agent also queues each
+`replaced` machine message the load gives it whose key its history does not
+hold, whatever the row's state, a dead-lettered or cancelled row included; it
+neither hands such a row back nor waits for a delivery of it. The main thread
+leaves a row in an end state out, as every thread does for every other
+input. The answer is `accepted` once the
 thread holds the input, `duplicate` for an input it holds or has committed,
 and `IDENTITY_CONFLICT` for other content under the key. A failed load answers
 `CONTEXT_LOAD_FAILED`: not retryable when the pod finds the answers cannot be

@@ -5,9 +5,11 @@ use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
 use crate::bridge_policy::EncodedBytes;
 use crate::ids::{EventId, RuntimeInputId};
+use crate::machine_table::MachineChange;
 use crate::thread::measure::{CommandFit, LoadScope, fit_under_load, message_drafts};
 
 const NOTICE_KEY_PREFIX: &str = "input:";
+const MAIN_ROLE: &str = "main";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputContent {
@@ -67,6 +69,10 @@ impl ThreadInputs {
             committed: committed_inputs(&response.entries),
             ..ThreadInputs::default()
         };
+        let main = response
+            .thread
+            .as_ref()
+            .is_some_and(|thread| thread.role == MAIN_ROLE);
         let mut selection = Selection::Taking;
         for row in &response.inputs {
             let id = RuntimeInputId(row.runtime_input_id.clone());
@@ -75,11 +81,24 @@ impl ThreadInputs {
                 inputs.committed.insert(id);
                 continue;
             }
+            if inputs.committed.contains(&id) {
+                continue;
+            }
             if !matches!(
                 row.status.as_str(),
                 "queued" | "delivering" | "accepted" | "committed"
-            ) || inputs.committed.contains(&id)
-            {
+            ) {
+                let payload = row.content_json.clone().unwrap_or_default();
+                if !main
+                    && notice == Some(NoticeKind::MachineMessage)
+                    && MachineChange::of_payload(&payload) == Some(MachineChange::Replaced)
+                {
+                    inputs.notices.push(QueuedNotice {
+                        id,
+                        kind: NoticeKind::MachineMessage,
+                        payload,
+                    });
+                }
                 continue;
             }
             let accepted_by_a_pod =

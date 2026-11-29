@@ -490,45 +490,79 @@ fn a_committed_notice_the_history_does_not_announce_is_queued_and_neither_an_ann
  {
     let ids = ids();
     let replaced = r#"{"change":"replaced","row":{}}"#;
-    let notice_row = |id: &str| bridge::LoadedInput {
+    let added = r#"{"change":"added","row":{}}"#;
+    let notice_row = |id: &str, status: &str, payload: &str| bridge::LoadedInput {
         input_kind: "machine_message".to_owned(),
-        ..input(id, "committed", replaced)
+        ..input(id, status, payload)
     };
-    let response = bridge::LoadContextResponse {
-        entries: vec![bridge::LoadedEntry {
-            notice_key: Some("input:mm_announced".to_owned()),
-            ..entry(1, &["{}"], "runtime_notification")
-        }],
-        inputs: vec![
-            input("rin_c", "committed", &text_message("C")),
-            notice_row("mm_announced"),
-            notice_row("mm_new"),
-        ],
-        ..bridge::LoadContextResponse::default()
+    let notice = |id: &str| QueuedNotice {
+        id: RuntimeInputId(id.to_owned()),
+        kind: NoticeKind::MachineMessage,
+        payload: replaced.to_owned(),
     };
-    let mut inputs = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
-    let taken = (inputs.accepted().to_vec(), inputs.notices().to_vec());
-    let again = [
-        inputs.accept(accepted("rin_c", InputContent::Rejection, None)),
-        inputs.accept_notice(QueuedNotice {
-            id: RuntimeInputId("mm_new".to_owned()),
-            kind: NoticeKind::MachineMessage,
-            payload: replaced.to_owned(),
-        }),
-    ];
+    let mut outcomes = Vec::new();
+    for role in ["subagent", "main"] {
+        let response = bridge::LoadContextResponse {
+            thread: Some(bridge::LoadedThread {
+                role: role.to_owned(),
+                ..bridge::LoadedThread::default()
+            }),
+            entries: vec![
+                bridge::LoadedEntry {
+                    notice_key: Some("input:mm_announced".to_owned()),
+                    ..entry(1, &["{}"], "runtime_notification")
+                },
+                bridge::LoadedEntry {
+                    notice_key: Some("input:mm_ended_announced".to_owned()),
+                    ..entry(2, &["{}"], "runtime_notification")
+                },
+            ],
+            inputs: vec![
+                input("rin_c", "committed", &text_message("C")),
+                input("rin_ended", "dead_lettered", &text_message("E")),
+                notice_row("mm_announced", "committed", replaced),
+                notice_row("mm_new", "committed", replaced),
+                notice_row("mm_ended", "dead_lettered", replaced),
+                notice_row("mm_cancelled", "cancelled", replaced),
+                notice_row("mm_ended_announced", "dead_lettered", replaced),
+                notice_row("mm_ended_added", "dead_lettered", added),
+            ],
+            ..bridge::LoadContextResponse::default()
+        };
+        let mut inputs = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
+        let taken = (inputs.accepted().to_vec(), inputs.notices().to_vec());
+        let again = [
+            inputs.accept(accepted("rin_c", InputContent::Rejection, None)),
+            inputs.accept_notice(notice("mm_new")),
+            inputs.accept_notice(notice("mm_ended")),
+        ];
+        outcomes.push((role, taken, again));
+    }
     assert_eq!(
-        (taken, again),
-        (
+        outcomes,
+        vec![
             (
-                vec![],
-                vec![QueuedNotice {
-                    id: RuntimeInputId("mm_new".to_owned()),
-                    kind: NoticeKind::MachineMessage,
-                    payload: replaced.to_owned(),
-                }],
+                "subagent",
+                (
+                    vec![],
+                    vec![notice("mm_new"), notice("mm_ended"), notice("mm_cancelled")],
+                ),
+                [
+                    Acceptance::Duplicate,
+                    Acceptance::Duplicate,
+                    Acceptance::Duplicate
+                ],
             ),
-            [Acceptance::Duplicate, Acceptance::Duplicate],
-        )
+            (
+                "main",
+                (vec![], vec![notice("mm_new")]),
+                [
+                    Acceptance::Duplicate,
+                    Acceptance::Duplicate,
+                    Acceptance::Accepted
+                ],
+            ),
+        ]
     );
 }
 
