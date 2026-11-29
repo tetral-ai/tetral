@@ -674,16 +674,17 @@ func TestAnAcceptedMachineMessageStaysThroughAnInterruptsCommitAndIsCancelledByT
 	}
 }
 
-func TestAColdLoadGivesAMachineMessageThePayloadJobRunnerDeliversForIt(t *testing.T) {
+func TestAColdLoadGivesAMachineMessageAndADriveSyncReportThePayloadsJobRunnerDeliversForThem(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
-	computerID, _ := s.preparedUserComputer("laptop")
+	computerID, stream := s.preparedUserComputer("laptop")
 	f.ownerTx(func(tx *dbconnect.Tx) error {
 		return computer.WriteMachineMessageTx(f.ctx, tx, f.ws, s.id, computerID, computer.ChangeReplaced, time.Now().UTC())
 	})
+	stream.driveSyncAcked(driveSyncReport(stream.connectionID, "dsync_cold", s.id, stream.bindingFor(s), "", rejectedWrite, ""), "dsync_cold")
 	sender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 	delivered := map[string]string{}
-	for _, kind := range []string{"machine_message"} {
+	for _, kind := range []string{"machine_message", "drive_sync"} {
 		input := f.row(`SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND input_kind=$2`, s.id, kind)["runtime_input_id"].(string)
 		f.deliverThrough(s.id, queue.FormatRuntimeInputDedupeKey(workspace.ID(f.ws), s.id, input), sender)
 		request := sender.requests[len(sender.requests)-1].(*agentruntimev1.AcceptNonStartingInputRequest)

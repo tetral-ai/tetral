@@ -585,7 +585,7 @@ func loadThreadInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 		input.RejectionReasonCode = nullStringPointer(rejection)
 		if content.Valid {
 			contents = append(contents, loadedInputContent{RuntimeInputID: input.RuntimeInputId, ContentJSON: content.String})
-		} else if input.InputKind == queue.RuntimeInputKindMachineMessage {
+		} else if queue.IsNonStartingRuntimeInputKind(input.InputKind) {
 			notices = append(notices, input)
 		}
 		inputs = append(inputs, input)
@@ -595,7 +595,7 @@ func loadThreadInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 	}
 	rows.Close()
 	for _, input := range notices {
-		payload, found, err := machineMessagePayloadTx(ctx, tx, scope, input.GetRuntimeInputId())
+		payload, found, err := storedNoticePayloadTx(ctx, tx, scope, input)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -607,11 +607,14 @@ func loadThreadInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 	return inputs, contents, nil
 }
 
-func machineMessagePayloadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID string) (string, bool, error) {
+func storedNoticePayloadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, input *bridgev1.LoadedInput) (string, bool, error) {
+	if input.GetInputKind() == queue.RuntimeInputKindDriveSync {
+		return runtimecontrol.DriveSyncPayloadTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), input.GetRuntimeInputId())
+	}
 	var payload string
 	err := tx.QueryRow(ctx,
 		`SELECT payload_json FROM session_machine_messages WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), runtimeInputID,
+		scope.GetWorkspaceId(), scope.GetSessionId(), input.GetRuntimeInputId(),
 	).Scan(&payload)
 	if dbconnect.IsNoRows(err) {
 		return "", false, nil

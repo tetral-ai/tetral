@@ -2703,3 +2703,58 @@ fn a_machine_notice_loaded_cold_is_the_same_notice_delivered_hot_and_only_the_ma
         pod.root.close().await;
     });
 }
+
+#[test]
+fn a_drive_sync_report_a_load_took_is_accepted_at_its_first_hot_delivery_and_duplicate_after_and_another_payload_conflicts()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":1,"deleted":0,"rejected":[],"not_synced":[]}}"#;
+        let mut load = committed_load("sthr_d", "main", "rin_done");
+        load.inputs.push(bridge::LoadedInput {
+            input_kind: "drive_sync".to_owned(),
+            ..loaded_row("drive_sync:dsr_1", "queued", None, report, true, 2)
+        });
+        let loaded = deliver_loaded(
+            &mut pod,
+            input_request("sesn_d", "sthr_d", "rin_done", &messages_command(&["done"])),
+            load,
+        )
+        .await;
+        let held = notices(&pod, "sesn_d", "sthr_d").await;
+        let mut hot = Vec::new();
+        for payload in [
+            report,
+            report,
+            r#"{"task_id":null,"computer_id":"comp_other","drive_sync":{}}"#,
+        ] {
+            hot.push(
+                pod.accept_non_starting(non_starting_request(
+                    "sesn_d",
+                    "sthr_d",
+                    "drive_sync:dsr_1",
+                    "drive_sync",
+                    payload,
+                ))
+                .answer()
+                .await,
+            );
+        }
+        assert_eq!(
+            (loaded, held, hot, pending_calls(&mut pod).len()),
+            (
+                duplicate(),
+                vec!["drive_sync:dsr_1".to_owned()],
+                vec![
+                    non_starting_accepted(),
+                    non_starting_duplicate(),
+                    non_starting_conflict()
+                ],
+                0,
+            )
+        );
+        pod.root.close().await;
+    });
+}
