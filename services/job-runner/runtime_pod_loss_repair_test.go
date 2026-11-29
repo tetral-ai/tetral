@@ -314,6 +314,7 @@ func TestPostgreSQLRuntimePodLossSweepReleasesAnIdleBindingAndTheNextInputBindsA
 		PayloadJSON:     `{"workspace_id":"default","session_id":"` + candidate.sessionID + `","session_thread_id":"` + candidate.threadID + `","runtime_input_id":"rin_idle_rebind","event_ids":["evt_idle_rebind_input"],"sequence_from":1,"sequence_to":1,"input_kind":"messages"}`,
 	}
 	seedRuntimeInboxBirthForJob(t, admin, job)
+	job = leasedRuntimeInputJob(t, admin, job)
 	plan, err := store.PrepareRuntimeCommand(context.Background(), job)
 	if err != nil {
 		t.Fatalf("idle input-triggered rebind: %v", err)
@@ -686,6 +687,7 @@ func TestPostgreSQLRuntimePodLossSweepRacingInputWritesOneCloseout(t *testing.T)
 		PayloadJSON:     `{"workspace_id":"default"}`,
 	}
 	seedRuntimeInboxBirthForJob(t, admin, job)
+	job = leasedRuntimeInputJob(t, admin, job)
 	go func() {
 		repaired, err := runRuntimePodLossRepair(context.Background(), store)
 		sweepResults <- sweepResult{repaired: repaired, err: err}

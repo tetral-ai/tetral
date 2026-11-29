@@ -23,6 +23,7 @@ func TestAnInputStartsItsRunWithNoToolListReported(t *testing.T) {
 		EventIDs: []string{"sevt_no_tool_list"}, SequenceFrom: sequence, SequenceTo: sequence, InputKind: "messages", PayloadJSON: `{"type":"messages"}`,
 	}
 	seedRuntimeInboxBirthForJob(t, f.admin, input)
+	input = leasedRuntimeInputJob(t, f.admin, input)
 	plan, err := f.store.PrepareRuntimeCommand(f.ctx, input)
 	if err != nil || plan.AcceptInput == nil || plan.AcceptInput.GetRuntimeInputId() != input.RuntimeInputID {
 		t.Fatalf("plan = %+v, %v; want the input accepted in the placement's attempt", plan, err)

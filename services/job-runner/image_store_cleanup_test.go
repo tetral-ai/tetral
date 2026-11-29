@@ -16,6 +16,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/imagestore"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -28,15 +29,11 @@ import (
 func TestSessionDeleteCleanupReleasesOnlyUnsharedAttachmentBytes(t *testing.T) {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
-		deleted   = "sesn_delete_attachments"
-		kept      = "sesn_keep_attachments"
-		cleanupID = "delcln_delete_attachments"
+		deleted = "sesn_delete_attachments"
+		kept    = "sesn_keep_attachments"
 	)
 	for _, session := range []string{deleted, kept} {
 		sessionfixture.SeedBridgeAPISession(t, admin, "default", session, "thr_"+session)
-	}
-	if _, err := admin.Exec(`UPDATE sessions SET lifecycle_state='deleted', delete_cleanup_id=$2 WHERE workspace_id='default' AND id=$1`, deleted, cleanupID); err != nil {
-		t.Fatal(err)
 	}
 	blobs := cleanupMinIO(t)
 	roles := storagetest.OpenWorkloadDB(t, admin, "job_runner")
@@ -62,10 +59,16 @@ func TestSessionDeleteCleanupReleasesOnlyUnsharedAttachmentBytes(t *testing.T) {
 
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(roles.DB), admin, 9090)
 	store.AttachmentBlobStore = blobs
-	result, err := store.finalizeSessionDeleteCleanup(context.Background(), RuntimeJob{
-		Kind: queue.KindSessionDeleteCleanup, WorkspaceID: "default", SessionID: deleted,
-		DeleteCleanupID: cleanupID, AttemptCount: 1, MaxAttempts: 5,
-	})
+	if err := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(roles.OpenWorkload(t, "api", nil))).WithWorkspaceTx(context.Background(), workspace.DefaultID, func(tx session.Transaction) error {
+		return tx.DeleteSession(context.Background(), deleted)
+	}); err != nil {
+		t.Fatalf("delete the Session: %v", err)
+	}
+	var cleanupID string
+	if err := admin.QueryRow(`SELECT delete_cleanup_id FROM sessions WHERE workspace_id='default' AND id=$1`, deleted).Scan(&cleanupID); err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.finalizeSessionDeleteCleanup(context.Background(), leasedQueueJob(t, admin, queue.FormatSessionDeleteCleanupDedupeKey(workspace.DefaultID, deleted, cleanupID)))
 	if err != nil || result.Status != RuntimeDeliveryAccepted {
 		t.Fatalf("cleanup = %+v, %v; want accepted", result, err)
 	}

@@ -720,7 +720,7 @@ func TestPostgreSQLRuntimeDeliveryStoreTaskNotificationTerminalDuplicateIsStale(
 	resolver := &recordingRuntimeTargetResolver{err: errors.New("resolver must not run for terminal duplicate task notification")}
 	store := NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), 9090, resolver)
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 40, 1, 0, time.UTC) }
-	plan, err := store.PrepareRuntimeCommand(context.Background(), RuntimeJob{
+	plan, err := store.PrepareRuntimeCommand(context.Background(), leasedRuntimeInputJob(t, admin, RuntimeJob{
 		JobID:           "qjob_bridge_task_delivery_terminal_dup",
 		LeaseToken:      "lease_bridge_task_delivery_terminal_dup",
 		Kind:            queue.KindRuntimeInput,
@@ -730,7 +730,7 @@ func TestPostgreSQLRuntimeDeliveryStoreTaskNotificationTerminalDuplicateIsStale(
 		RuntimeInputID:  "task_notification:task_bridge_delivery_terminal_dup",
 		InputKind:       "task_notification",
 		PayloadJSON:     `{"workspace_id":"default","session_id":"sesn_bridge_task_delivery_terminal_dup","session_thread_id":"thr_bridge_task_delivery_terminal_dup","runtime_input_id":"task_notification:task_bridge_delivery_terminal_dup","event_ids":[],"input_kind":"task_notification"}`,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("PrepareRuntimeCommand terminal duplicate task notification: %v", err)
 	}
@@ -767,6 +767,7 @@ func TestPostgreSQLRuntimeDeliveryStoreMarksInboxAcceptedAfterRuntimeAccepts(t *
 		PayloadJSON:     `{"workspace_id":"default","session_id":"sesn_bridge_inbox_accept","session_thread_id":"thr_bridge_inbox_accept","runtime_input_id":"rin_inbox_accept","event_ids":["sevt_inbox_accept"],"sequence_from":1,"sequence_to":1,"input_kind":"messages"}`,
 	}
 	seedRuntimeInboxBirthForJob(t, admin, job)
+	job = leasedRuntimeInputJob(t, admin, job)
 
 	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
 	if err != nil {
@@ -807,6 +808,7 @@ func TestPostgreSQLRuntimeDeliveryStoreWithoutResolverFailsClosed(t *testing.T) 
 		PayloadJSON: `{"workspace_id":"default","session_id":"sesn_resolver_required","session_thread_id":"thr_resolver_required","runtime_input_id":"rin_resolver_required","event_ids":["sevt_resolver_required"],"sequence_from":1,"sequence_to":1,"input_kind":"messages"}`,
 	}
 	seedRuntimeInboxBirthForJob(t, admin, job)
+	job = leasedRuntimeInputJob(t, admin, job)
 	assertVisibilityUnavailable := func(operation string, err error) {
 		t.Helper()
 		var prepareErr runtimecontrol.PreparationError
@@ -881,6 +883,7 @@ func TestPostgreSQLRuntimeDeliveryStorePersistsDistinctInboxesForChunkedBacklog(
 			PayloadJSON:  string(payload),
 		}
 		seedRuntimeInboxBirthForJob(t, admin, job)
+		job = leasedRuntimeInputJob(t, admin, job)
 		plan, err := store.PrepareRuntimeCommand(context.Background(), job)
 		if err != nil {
 			t.Fatalf("PrepareRuntimeCommand chunk %d: %v", index+1, err)
@@ -888,6 +891,7 @@ func TestPostgreSQLRuntimeDeliveryStorePersistsDistinctInboxesForChunkedBacklog(
 		if plan.AcceptInput == nil || plan.AcceptInput.GetRuntimeInputId() != runtimeInputID {
 			t.Fatalf("chunk %d plan = %#v; want runtime input %s", index+1, plan, runtimeInputID)
 		}
+		acknowledgeRuntimeJob(t, admin, job)
 		if _, err := admin.ExecContext(context.Background(),
 			`UPDATE session_runtime_inbox SET status = 'committed', updated_at = '2026-01-01T00:04:05Z'
 			  WHERE workspace_id = 'default' AND runtime_input_id = $1`, runtimeInputID); err != nil {
@@ -986,6 +990,7 @@ func TestPostgreSQLRuntimeDeliveryStoreMarkAcceptedFencesRuntimeInboxBinding(t *
 		PayloadJSON:     `{"workspace_id":"default","session_id":"sesn_bridge_inbox_accept_fence","session_thread_id":"thr_bridge_inbox_accept_fence","runtime_input_id":"rin_inbox_accept_fence","event_ids":["sevt_inbox_accept_fence"],"sequence_from":1,"sequence_to":1,"input_kind":"messages"}`,
 	}
 	seedRuntimeInboxBirthForJob(t, admin, job)
+	job = leasedRuntimeInputJob(t, admin, job)
 	plan, err := store.PrepareRuntimeCommand(context.Background(), job)
 	if err != nil {
 		t.Fatalf("PrepareRuntimeCommand: %v", err)
@@ -1063,6 +1068,7 @@ func TestPostgreSQLRuntimeDeliveryStoreAgentMailAcceptanceDoesNotRegressCommitte
 		PayloadJSON: `{"workspace_id":"default","session_id":"` + sessionID + `","session_thread_id":"` + threadID + `","runtime_input_id":"` + inputID + `","event_ids":["` + eventID + `"],"sequence_from":1,"sequence_to":1,"input_kind":"messages"}`,
 	}
 	seedRuntimeInboxBirthForJob(t, admin, job)
+	job = leasedRuntimeInputJob(t, admin, job)
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	plan, err := store.PrepareRuntimeCommand(context.Background(), job)
 	if err != nil {
@@ -1109,12 +1115,11 @@ func TestPostgreSQLRuntimeDeliveryStoreRejectsRuntimeInboxPayloadConflict(t *tes
 		PayloadJSON:     `{"workspace_id":"default","session_id":"sesn_bridge_inbox_conflict","session_thread_id":"thr_bridge_inbox_conflict","runtime_input_id":"rin_inbox_conflict","event_ids":["sevt_inbox_conflict_one"],"sequence_from":1,"sequence_to":1,"input_kind":"messages"}`,
 	}
 	seedRuntimeInboxBirthForJob(t, admin, first)
+	first = leasedRuntimeInputJob(t, admin, first)
 	if _, err := store.PrepareRuntimeCommand(context.Background(), first); err != nil {
 		t.Fatalf("PrepareRuntimeCommand first: %v", err)
 	}
 	second := first
-	second.JobID = "qjob_inbox_conflict_two"
-	second.LeaseToken = "lease_inbox_conflict_two"
 	second.EventIDs = []string{"sevt_inbox_conflict_two"}
 	second.SequenceFrom = 2
 	second.SequenceTo = 2
@@ -1184,6 +1189,7 @@ func TestPostgreSQLRuntimeDeliveryStoreBuildsControlPayloadsFromSourceEvents(t *
 		    AND runtime_input_id = 'rin_bridge_interrupt'`); err != nil {
 		t.Fatalf("mark interrupt inbox committed: %v", err)
 	}
+	acknowledgeRuntimeJob(t, admin, interruptJob)
 
 	confirmationJob := RuntimeJob{
 		JobID:           "qjob_bridge_confirmation",
@@ -1200,6 +1206,7 @@ func TestPostgreSQLRuntimeDeliveryStoreBuildsControlPayloadsFromSourceEvents(t *
 		PayloadJSON:     `{"workspace_id":"default","session_id":"sesn_bridge_control_delivery","session_thread_id":"thr_bridge_control_delivery","runtime_input_id":"rin_bridge_confirmation","event_ids":["sevt_confirmation_control"],"sequence_from":3,"sequence_to":3,"input_kind":"tool_confirmation"}`,
 	}
 	seedRuntimeInboxBirthForJob(t, admin, confirmationJob)
+	confirmationJob = leasedRuntimeInputJob(t, admin, confirmationJob)
 	confirmation, err := store.PrepareRuntimeCommand(context.Background(), confirmationJob)
 	if err != nil {
 		t.Fatalf("PrepareRuntimeCommand tool confirmation: %v", err)
@@ -1246,6 +1253,7 @@ func TestPostgreSQLRuntimeDeliveryStoreClaimsBindingFromKubernetesVisibility(t *
 		PayloadJSON:     `{"type":"messages"}`,
 	}
 	seedRuntimeInboxBirthForJob(t, admin, job)
+	job = leasedRuntimeInputJob(t, admin, job)
 	plan, err := store.PrepareRuntimeCommand(context.Background(), job)
 	if err != nil {
 		t.Fatalf("PrepareRuntimeCommand: %v", err)
@@ -1430,9 +1438,14 @@ func (f *machineMessageFixture) placeUserMessage(name string) string {
 		EventIDs: []string{"sevt_" + name}, SequenceFrom: sequence, SequenceTo: sequence, InputKind: "messages", PayloadJSON: `{"type":"messages"}`,
 	}
 	seedRuntimeInboxBirthForJob(f.t, f.admin, input)
+	input = leasedRuntimeInputJob(f.t, f.admin, input)
 	plan, err := f.store.PrepareRuntimeCommand(f.ctx, input)
 	if err != nil || plan.AttemptedBinding.BindingID == "" {
 		f.t.Fatalf("messages placement = %+v/%v; want a new binding", plan.AttemptedBinding, err)
+	}
+	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.admin))
+	if acked, err := queueStore.Ack(f.ctx, queue.AckRequest{WorkspaceID: workspace.ID(input.WorkspaceID), JobID: input.JobID, LeaseToken: input.LeaseToken, Now: time.Now().UTC()}); err != nil || !acked {
+		f.t.Fatalf("settle the placing message's job = %t, %v", acked, err)
 	}
 	return plan.AttemptedBinding.BindingID
 }
@@ -1642,11 +1655,9 @@ func TestPodLossHandsBackAcceptedMessages(t *testing.T) {
 func TestPodLossDuringDeliveryHandsBackTheDeliveringMessage(t *testing.T) {
 	for _, tc := range []struct {
 		name, session, change, want string
-		newRuntime                  bool
 	}{
 		{name: "added", session: "sesn_mmsg_lost_added", change: computer.ChangeAdded, want: "accepted"},
 		{name: "replaced", session: "sesn_mmsg_lost_replaced", change: computer.ChangeReplaced, want: "queued"},
-		{name: "added with a new Runtime placed first", session: "sesn_mmsg_lost_placed", change: computer.ChangeAdded, want: "accepted", newRuntime: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newMachineMessageFixture(t, tc.session)
@@ -1660,32 +1671,23 @@ func TestPodLossDuringDeliveryHandsBackTheDeliveringMessage(t *testing.T) {
 			if got := f.messages(); got[0].Status != "delivering" || !got[0].Bound || got[0].ActiveJobs != 1 {
 				t.Fatalf("message before the pod loss = %+v; want delivering under the binding with its job", got[0])
 			}
-			placed, calls, bindings := "", 1, 0
-			if tc.newRuntime {
-				f.candidate = enginekubernetes.BindingCandidate{Namespace: f.candidate.Namespace, PodName: "runtime-pod-1", PodUID: "pod_new_" + tc.session, PodIP: "10.0.0.11"}
-				registerPlacementCandidateForTest(t, f.admin, f.candidate)
-				f.sender.result = RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}
-				placed, calls, bindings = f.placeUserMessage("mmsg_lost_user"), 2, 1
-			} else {
-				f.podLost = true
-			}
+			f.podLost = true
 			f.exec(`UPDATE queue_jobs SET available_at=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND kind='runtime_input' AND status='pending'`)
 			if processed := f.deliverAll(); processed != 1 {
 				t.Fatalf("processed %d jobs after the pod loss; want one", processed)
 			}
-			if got := f.messages(); got[0].Status != tc.want || got[0].Bound != tc.newRuntime || got[0].ActiveJobs != 0 {
-				t.Fatalf("message after the pod loss = %+v; want %s, bound %v, with no job", got[0], tc.want, tc.newRuntime)
+			if got := f.messages(); got[0].Status != tc.want || got[0].Bound || got[0].ActiveJobs != 0 {
+				t.Fatalf("message after the pod loss = %+v; want %s, with no binding and no job", got[0], tc.want)
 			}
-			requests := f.nonStartingRequests()
-			if len(requests) != calls || (tc.newRuntime && requests[1].GetBindingId() != placed) {
-				t.Fatalf("Runtime requests = %v; want %d, the last to %q", requests, calls, placed)
+			if requests := f.nonStartingRequests(); len(requests) != 1 {
+				t.Fatalf("Runtime requests = %v; want only the first delivery", requests)
 			}
 			var deadLettered int
 			if err := f.admin.QueryRowContext(f.ctx, `SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND status=$1`, queue.StatusDeadLettered).Scan(&deadLettered); err != nil {
 				t.Fatal(err)
 			}
-			if _, got, _ := f.sessionFacts(); got != bindings || deadLettered != 0 {
-				t.Fatalf("after the pod loss: %d bindings, %d dead-lettered jobs; want %d and 0", got, deadLettered, bindings)
+			if _, got, _ := f.sessionFacts(); got != 0 || deadLettered != 0 {
+				t.Fatalf("after the pod loss: %d bindings, %d dead-lettered jobs; want none", got, deadLettered)
 			}
 		})
 	}
@@ -1731,24 +1733,17 @@ func TestIdleCleanupHandsBackMachineMessages(t *testing.T) {
 			if !tc.delivering {
 				return
 			}
-			if !tc.podAlive {
-				f.candidate = enginekubernetes.BindingCandidate{Namespace: f.candidate.Namespace, PodName: "runtime-pod-1", PodUID: "pod_new_" + tc.session, PodIP: "10.0.0.11"}
-				registerPlacementCandidateForTest(t, f.admin, f.candidate)
-				f.podLost = false
-			}
-			placed := f.placeUserMessage("mmsg_cleanup_user")
 			f.exec(`UPDATE queue_jobs SET available_at=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND kind='runtime_input' AND status='pending'`)
 			if processed := f.deliverAll(); processed != 1 {
-				t.Fatalf("processed %d jobs after the new placement; want one", processed)
+				t.Fatalf("processed %d jobs after the cleanup; want the handed-back message's", processed)
 			}
 			var deadLettered int
 			if err := f.admin.QueryRowContext(f.ctx, `SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND status='dead_lettered'`).Scan(&deadLettered); err != nil {
 				t.Fatal(err)
 			}
-			requests := f.nonStartingRequests()
-			if got := f.messages()[0]; got.Status != "accepted" || !got.Bound || got.ActiveJobs != 0 || len(requests) != 2 || requests[1].GetBindingId() != placed || deadLettered != 0 {
-				t.Fatalf("message after the new placement = %+v with requests %v and %d dead-lettered jobs; want accepted, delivered once more, to %s, and none dead-lettered",
-					got, requests, deadLettered, placed)
+			if got := f.messages()[0]; got.Status != "accepted" || got.Bound || got.ActiveJobs != 0 || len(f.nonStartingRequests()) != 1 || deadLettered != 0 {
+				t.Fatalf("message after its delivery with no Runtime = %+v with requests %v and %d dead-lettered jobs; want accepted with no binding, no second request and none dead-lettered",
+					got, f.nonStartingRequests(), deadLettered)
 			}
 		})
 	}

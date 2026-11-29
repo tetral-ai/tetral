@@ -115,13 +115,17 @@ func TestPostgreSQLCompletionMailWakeAcceptsEveryStaleRecipientArm(t *testing.T)
 				); err != nil {
 					t.Fatalf("seed absent-session workspace: %v", err)
 				}
+			}
+			var job RuntimeJob
+			if test.absent {
+				job = leasedRuntimeInputJob(t, admin, completionMailRuntimeJob(sessionID, threadID, "agent_mail:delivery_stale_"+suffix))
 			} else {
 				sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
+				job = leasedRuntimeInputJob(t, admin, completionMailRuntimeJob(sessionID, threadID, "agent_mail:delivery_stale_"+suffix))
 				test.mutate(t, admin, sessionID, threadID)
 			}
 			store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
-			plan, err := store.PrepareRuntimeCommand(context.Background(),
-				completionMailRuntimeJob(sessionID, threadID, "agent_mail:delivery_stale_"+suffix))
+			plan, err := store.PrepareRuntimeCommand(context.Background(), job)
 			if err != nil {
 				t.Fatalf("prepare stale completion-mail wake: %v", err)
 			}

@@ -100,6 +100,8 @@ func TestPostgreSQLRuntimeDeliveryStoreExhaustionFinalizesDeliveringInbox(t *tes
 	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_exhaust_delivering", "bind_exhaust_delivering", 1, "pod_exhaust_delivering")
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	job := exhaustionRuntimeJob("sesn_exhaust_delivering", "thr_exhaust_delivering", "rin_exhaust_delivering", "messages", []string{"evt_exhaust_delivering"})
+	leased := enqueueAndLeaseExhaustionJob(t, queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)), job, time.Now().UTC())
+	job.JobID, job.LeaseToken, job.PartitionKey, job.DedupeKey = leased.ID, leased.LeaseToken, leased.PartitionKey, leased.DedupeKey
 
 	result, err := store.FinalizeRuntimeDelivery(context.Background(), job, retryableExhaustionResultForBinding("bind_exhaust_delivering", 1, "pod_exhaust_delivering"))
 	if err != nil {
@@ -139,16 +141,15 @@ func TestPostgreSQLRuntimeDeliveryStoreExhaustionCancelledBeforeTransactionWrite
 	}
 }
 
-func TestPostgreSQLJobRunnerExhaustionCrashWindowsConvergeAcrossDatabases(t *testing.T) {
+func TestPostgreSQLJobRunnerExhaustionCrashWindowsConvergeAcrossItsTwoTransactions(t *testing.T) {
 	t.Run("failure before Bridge transaction leaves Queue lease recoverable", func(t *testing.T) {
 		bridgeRuntime, bridgeAdmin := storagetest.NewPostgreSQLDBWithAdmin(t)
-		queueRuntime, queueAdmin := storagetest.NewPostgreSQLDBWithAdmin(t)
-		job := seedCrossDatabaseExhaustionFixture(t, bridgeAdmin, "before_bridge", true)
+		queueRuntime, queueAdmin := bridgeRuntime, bridgeAdmin
+		job := seedTwoTransactionExhaustionFixture(t, bridgeAdmin, "before_bridge", true)
 		bridgeStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(bridgeRuntime), bridgeAdmin, 9090)
 		queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(queueRuntime))
 		leased := enqueueAndLeaseExhaustionJob(t, queueStore, job, time.Date(2026, 1, 1, 1, 59, 0, 0, time.UTC))
-		job.JobID = leased.ID
-		job.LeaseToken = leased.LeaseToken
+		job.JobID, job.LeaseToken, job.PartitionKey, job.DedupeKey = leased.ID, leased.LeaseToken, leased.PartitionKey, leased.DedupeKey
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
@@ -187,26 +188,25 @@ func TestPostgreSQLJobRunnerExhaustionCrashWindowsConvergeAcrossDatabases(t *tes
 		} {
 			t.Run(arm.name, func(t *testing.T) {
 				bridgeRuntime, bridgeAdmin := storagetest.NewPostgreSQLDBWithAdmin(t)
-				queueRuntime, queueAdmin := storagetest.NewPostgreSQLDBWithAdmin(t)
+				queueRuntime, queueAdmin := bridgeRuntime, bridgeAdmin
 				suffix := strings.NewReplacer("-", "_", " ", "_").Replace(arm.name)
-				job := seedCrossDatabaseExhaustionFixture(t, bridgeAdmin, suffix, true)
+				job := seedTwoTransactionExhaustionFixture(t, bridgeAdmin, suffix, true)
 				bridgeStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(bridgeRuntime), bridgeAdmin, 9090)
 				bridgeStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 2, 0, 0, 0, time.UTC) }
 				queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(queueRuntime))
 				leased := enqueueAndLeaseExhaustionJob(t, queueStore, job, time.Date(2026, 1, 1, 2, 0, 0, 0, time.UTC))
-				if _, err := queueAdmin.ExecContext(context.Background(), `UPDATE queue_jobs
-					SET max_attempts=2,
-					    leased_until=clock_timestamp() - interval '1 millisecond'
-				  WHERE workspace_id='default' AND id=$1`, leased.ID); err != nil {
+				if _, err := queueAdmin.ExecContext(context.Background(), `UPDATE queue_jobs SET max_attempts=2 WHERE workspace_id='default' AND id=$1`, leased.ID); err != nil {
 					t.Fatalf("extend Queue attempt bound for real reclaim: %v", err)
 				}
-				job.JobID = leased.ID
-				job.LeaseToken = leased.LeaseToken
+				job.JobID, job.LeaseToken, job.PartitionKey, job.DedupeKey = leased.ID, leased.LeaseToken, leased.PartitionKey, leased.DedupeKey
 				job.AttemptCount = 2
 				job.MaxAttempts = 2
 
 				if _, err := bridgeStore.FinalizeRuntimeDelivery(context.Background(), job, retryableExhaustionResult()); err != nil {
 					t.Fatalf("commit Bridge exhaustion fence: %v", err)
+				}
+				if _, err := queueAdmin.ExecContext(context.Background(), `UPDATE queue_jobs SET leased_until=clock_timestamp() - interval '1 millisecond' WHERE workspace_id='default' AND id=$1`, leased.ID); err != nil {
+					t.Fatalf("expire the lease for a real reclaim: %v", err)
 				}
 				reclaimed, err := queueStore.ReclaimExpiredLeases(context.Background(), queue.ReclaimExpiredLeasesRequest{
 					WorkspaceID: workspace.DefaultID,
@@ -226,15 +226,15 @@ func TestPostgreSQLJobRunnerExhaustionCrashWindowsConvergeAcrossDatabases(t *tes
 				if deliverer.deliveries != 0 {
 					t.Fatalf("Runtime deliveries after Bridge fence = %d; want zero", deliverer.deliveries)
 				}
-				assertCrossDatabaseExhaustionConverged(t, bridgeAdmin, queueAdmin, bridgeStore, job, arm.wantInbox)
+				assertTwoTransactionExhaustionConverged(t, bridgeAdmin, queueAdmin, bridgeStore, job, arm.wantInbox)
 			})
 		}
 	})
 
 	t.Run("Queue dead-letter commit with response loss", func(t *testing.T) {
 		bridgeRuntime, bridgeAdmin := storagetest.NewPostgreSQLDBWithAdmin(t)
-		queueRuntime, queueAdmin := storagetest.NewPostgreSQLDBWithAdmin(t)
-		job := seedCrossDatabaseExhaustionFixture(t, bridgeAdmin, "queue_response_loss", true)
+		queueRuntime, queueAdmin := bridgeRuntime, bridgeAdmin
+		job := seedTwoTransactionExhaustionFixture(t, bridgeAdmin, "queue_response_loss", true)
 		bridgeStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(bridgeRuntime), bridgeAdmin, 9090)
 		bridgeStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 2, 1, 0, 0, time.UTC) }
 		queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(queueRuntime))
@@ -250,8 +250,10 @@ func TestPostgreSQLJobRunnerExhaustionCrashWindowsConvergeAcrossDatabases(t *tes
 			t.Fatalf("Runtime deliveries before Queue response loss = %d; want one", deliverer.deliveries)
 		}
 		job.JobID = queueClient.deadLetteredJobID
+		job.PartitionKey = queue.FormatSessionPartitionKey(workspace.DefaultID, job.SessionID)
+		job.DedupeKey = queue.FormatRuntimeInputDedupeKey(workspace.DefaultID, job.SessionID, job.RuntimeInputID)
 		job.MaxAttempts = 1
-		assertCrossDatabaseExhaustionConverged(t, bridgeAdmin, queueAdmin, bridgeStore, job, "dead_lettered")
+		assertTwoTransactionExhaustionConverged(t, bridgeAdmin, queueAdmin, bridgeStore, job, "dead_lettered")
 		if err := acquireAndJoin(context.Background(), runner); err != nil {
 			t.Fatalf("acquire and join after terminal Queue row: %v", err)
 		}
@@ -270,7 +272,7 @@ func TestPostgreSQLJobRunnerInvalidRuntimeCustodyDeadLettersQueueWithoutBridgeMu
 		{
 			name: "missing generic Inbox",
 			setup: func(t *testing.T, admin *sql.DB, queueStore *queue.PostgreSQLQueueStore, now time.Time) (string, string) {
-				job := seedCrossDatabaseExhaustionFixture(t, admin, "missing_generic", false)
+				job := seedTwoTransactionExhaustionFixture(t, admin, "missing_generic", false)
 				queued := enqueueExhaustionJob(t, queueStore, job, now)
 				return job.SessionID, queued.ID
 			},
@@ -607,7 +609,7 @@ func (c *deadLetterResponseLossQueueClient) DeadLetter(ctx context.Context, requ
 	return nil, errSyntheticQueueResponseLoss
 }
 
-func seedCrossDatabaseExhaustionFixture(t *testing.T, bridgeAdmin *sql.DB, suffix string, existingInbox bool) RuntimeJob {
+func seedTwoTransactionExhaustionFixture(t *testing.T, bridgeAdmin *sql.DB, suffix string, existingInbox bool) RuntimeJob {
 	t.Helper()
 	sessionID := "sesn_cross_" + suffix
 	threadID := "thr_cross_" + suffix
@@ -671,7 +673,7 @@ func queueJobProto(job *queue.Job) *queuev1.QueueJob {
 	}
 }
 
-func assertCrossDatabaseExhaustionConverged(t *testing.T, bridgeAdmin *sql.DB, queueAdmin *sql.DB, store *PostgreSQLRuntimeDeliveryStore, job RuntimeJob, wantInbox string) {
+func assertTwoTransactionExhaustionConverged(t *testing.T, bridgeAdmin *sql.DB, queueAdmin *sql.DB, store *PostgreSQLRuntimeDeliveryStore, job RuntimeJob, wantInbox string) {
 	t.Helper()
 	assertRuntimeExhaustionRows(t, bridgeAdmin, job, wantInbox, 1, false)
 	assertIndependentQueueExhausted(t, queueAdmin, job.JobID, int(job.MaxAttempts))

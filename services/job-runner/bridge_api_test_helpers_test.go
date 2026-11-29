@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
+	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -279,4 +281,68 @@ func (r *recordingRuntimeTargetResolver) ResolveRuntimeTarget(_ context.Context,
 		return runtimecontrol.Binding{}, r.err
 	}
 	return r.binding, nil
+}
+
+func leasedRuntimeInputJob(t *testing.T, db *sql.DB, job RuntimeJob) RuntimeJob {
+	t.Helper()
+	eventIDs, err := json.Marshal(append([]string{}, job.EventIDs...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := runtimecontrol.AcceptedRuntimeInput{
+		SessionThreadID: job.SessionThreadID, RuntimeInputID: job.RuntimeInputID, InputKind: job.InputKind, EventIDsJSON: string(eventIDs),
+		RejectionReason: sql.NullString{String: job.RejectionReasonCode, Valid: job.RejectionReasonCode != ""},
+		SequenceFrom:    sql.NullInt64{Int64: job.SequenceFrom, Valid: job.SequenceFrom != 0},
+		SequenceTo:      sql.NullInt64{Int64: job.SequenceTo, Valid: job.SequenceTo != 0},
+	}
+	request, err := runtimecontrol.RuntimeInputEnqueueRequest(job.WorkspaceID, job.SessionID, input, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("the enqueue request of %s: %v", job.RuntimeInputID, err)
+	}
+	if _, err := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(db)).Enqueue(context.Background(), request); err != nil {
+		t.Fatalf("enqueue the job of %s: %v", job.RuntimeInputID, err)
+	}
+	return leasedQueueJob(t, db, request.DedupeKey)
+}
+
+func leasedQueueJob(t *testing.T, db *sql.DB, dedupeKey string) RuntimeJob {
+	t.Helper()
+	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(db))
+	var found *queue.Job
+	for deadline := time.Now().Add(10 * time.Second); found == nil; {
+		leased, err := queueStore.LeaseJobRunnerJobs(context.Background(), queue.LeaseJobRunnerJobsRequest{LeaseOwner: "test-lease", MaxJobs: 10, LeaseDuration: time.Minute})
+		if err != nil {
+			t.Fatalf("lease the job %s: %v", dedupeKey, err)
+		}
+		for _, other := range leased.Jobs {
+			if found == nil && other.DedupeKey == dedupeKey {
+				found = other
+				continue
+			}
+			if _, err := queueStore.ReleaseUnstartedJob(context.Background(), queue.ReleaseUnstartedJobRequest{WorkspaceID: other.WorkspaceID, JobID: other.ID, LeaseToken: other.LeaseToken}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if found == nil && time.Now().After(deadline) {
+			t.Fatalf("no lease of the job %s", dedupeKey)
+		}
+		if found == nil {
+			time.Sleep(leased.RetryAfter)
+		}
+	}
+	decoded, err := DecodeRuntimeJob(queueJobProto(found))
+	if err != nil {
+		t.Fatalf("decode the job %s: %v", dedupeKey, err)
+	}
+	return decoded
+}
+
+func acknowledgeRuntimeJob(t *testing.T, db *sql.DB, job RuntimeJob) {
+	t.Helper()
+	acked, err := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(db)).Ack(context.Background(), queue.AckRequest{
+		WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken, Now: time.Now().UTC(),
+	})
+	if err != nil || !acked {
+		t.Fatalf("acknowledge the job of %s = %t, %v", job.RuntimeInputID, acked, err)
+	}
 }
