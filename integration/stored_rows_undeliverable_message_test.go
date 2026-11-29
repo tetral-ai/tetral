@@ -349,6 +349,15 @@ func (s *rowsSession) publicAPI() *publicAPI {
 
 func (a *publicAPI) send(method, path string, body []byte) []byte {
 	a.s.t.Helper()
+	code, answer := a.do(method, path, body)
+	if code != http.StatusOK {
+		a.s.t.Fatalf("%s %s = %d: %.512s", method, path, code, answer)
+	}
+	return answer
+}
+
+func (a *publicAPI) do(method, path string, body []byte) (int, []byte) {
+	a.s.t.Helper()
 	separator := "?"
 	if strings.Contains(path, "?") {
 		separator = "&"
@@ -358,11 +367,8 @@ func (a *publicAPI) send(method, path string, body []byte) []byte {
 	request.Header.Set("x-api-key", "undeliverable-key")
 	recorder := httptest.NewRecorder()
 	a.handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusOK {
-		a.s.t.Fatalf("%s %s = %d: %.512s", method, path, recorder.Code, recorder.Body.String())
-	}
 	a.answers = append(a.answers, recorder.Body.String())
-	return recorder.Body.Bytes()
+	return recorder.Code, recorder.Body.Bytes()
 }
 
 func (a *publicAPI) post(messages ...message) (eventIDs, inputIDs []string) {
@@ -416,6 +422,8 @@ func (s *rowsSession) rowEvents(inputID string) string {
 type listedMessage struct {
 	ID             string  `json:"id"`
 	Type           string  `json:"type"`
+	ToolUseID      string  `json:"tool_use_id"`
+	DenyMessage    *string `json:"deny_message"`
 	ProcessedAt    *string `json:"processed_at"`
 	DeliveryStatus *string `json:"delivery_status"`
 	Content        []struct {
