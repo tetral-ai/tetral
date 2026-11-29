@@ -2616,3 +2616,90 @@ fn the_cleanup_of_a_deleted_session_ends_its_first_load_in_either_order_and_an_e
         });
     }
 }
+
+#[test]
+fn a_machine_notice_loaded_cold_is_the_same_notice_delivered_hot_and_only_the_main_thread_hands_its_replacement_back()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let payload = machine_message("replaced", "comp_laptop");
+        let with_notice = |thread: &str, role: &str, committed: &str| {
+            let mut load = committed_load(thread, role, committed);
+            load.inputs.push(bridge::LoadedInput {
+                input_kind: "machine_message".to_owned(),
+                ..loaded_row("mmsg_r", "accepted", None, &payload, true, 2)
+            });
+            load
+        };
+        let loaded = (
+            deliver_loaded(
+                &mut pod,
+                input_request("sesn_m", "sthr_m", "rin_done", &messages_command(&["done"])),
+                with_notice("sthr_m", "main", "rin_done"),
+            )
+            .await,
+            deliver_loaded(
+                &mut pod,
+                input_request(
+                    "sesn_m",
+                    "sthr_c",
+                    "rin_child",
+                    &messages_command(&["done"]),
+                ),
+                with_notice("sthr_c", "subagent", "rin_child"),
+            )
+            .await,
+        );
+        let held = (
+            notices(&pod, "sesn_m", "sthr_m").await,
+            notices(&pod, "sesn_m", "sthr_c").await,
+        );
+        let hot = (
+            pod.accept_non_starting(non_starting_request(
+                "sesn_m",
+                "sthr_m",
+                "mmsg_r",
+                "machine_message",
+                &payload,
+            ))
+            .answer()
+            .await,
+            pod.accept_non_starting(non_starting_request(
+                "sesn_m",
+                "sthr_m",
+                "mmsg_r",
+                "machine_message",
+                &machine_message("replaced", "comp_other"),
+            ))
+            .answer()
+            .await,
+        );
+        let cleanup = pod
+            .cleanup(cleanup_request("sesn_m", BINDING_GENERATION, "cleanup_m"))
+            .answer();
+        let (call, owed) = hand_back_held(&mut pod).await;
+        call.answer(&handed_back(owed.1.clone()));
+        let cleaned = cleanup.await;
+        assert_eq!(
+            (
+                loaded,
+                held,
+                hot,
+                owed,
+                cleaned,
+                pending_calls(&mut pod).len()
+            ),
+            (
+                (duplicate(), duplicate()),
+                (vec!["mmsg_r".to_owned()], vec!["mmsg_r".to_owned()]),
+                (non_starting_duplicate(), non_starting_conflict()),
+                ("sthr_m".to_owned(), vec!["mmsg_r".to_owned()]),
+                completed(),
+                0,
+            )
+        );
+        pod.root.close().await;
+    });
+}

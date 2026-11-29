@@ -574,6 +574,7 @@ func loadThreadInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 	defer func() { _ = rows.Close() }()
 	inputs := make([]*bridgev1.LoadedInput, 0)
 	contents := make([]loadedInputContent, 0)
+	var notices []*bridgev1.LoadedInput
 	for rows.Next() {
 		input := &bridgev1.LoadedInput{}
 		var runID, content, rejection sql.NullString
@@ -584,10 +585,38 @@ func loadThreadInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 		input.RejectionReasonCode = nullStringPointer(rejection)
 		if content.Valid {
 			contents = append(contents, loadedInputContent{RuntimeInputID: input.RuntimeInputId, ContentJSON: content.String})
+		} else if input.InputKind == queue.RuntimeInputKindMachineMessage {
+			notices = append(notices, input)
 		}
 		inputs = append(inputs, input)
 	}
-	return inputs, contents, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	rows.Close()
+	for _, input := range notices {
+		payload, found, err := machineMessagePayloadTx(ctx, tx, scope, input.GetRuntimeInputId())
+		if err != nil {
+			return nil, nil, err
+		}
+		if found {
+			input.ContentBytes = int64(len(payload))
+			contents = append(contents, loadedInputContent{RuntimeInputID: input.RuntimeInputId, ContentJSON: payload})
+		}
+	}
+	return inputs, contents, nil
+}
+
+func machineMessagePayloadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID string) (string, bool, error) {
+	var payload string
+	err := tx.QueryRow(ctx,
+		`SELECT payload_json FROM session_machine_messages WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), runtimeInputID,
+	).Scan(&payload)
+	if dbconnect.IsNoRows(err) {
+		return "", false, nil
+	}
+	return payload, err == nil, err
 }
 
 func (s *PostgreSQLBridgeAPIStore) ReadInputContent(ctx context.Context, request *bridgev1.ReadInputContentRequest) (*bridgev1.ReadInputContentResponse, error) {

@@ -673,3 +673,36 @@ func TestAnAcceptedMachineMessageStaysThroughAnInterruptsCommitAndIsCancelledByT
 		})
 	}
 }
+
+func TestAColdLoadGivesAMachineMessageThePayloadJobRunnerDeliversForIt(t *testing.T) {
+	f := newMachineTools(t)
+	s := f.session()
+	computerID, _ := s.preparedUserComputer("laptop")
+	f.ownerTx(func(tx *dbconnect.Tx) error {
+		return computer.WriteMachineMessageTx(f.ctx, tx, f.ws, s.id, computerID, computer.ChangeReplaced, time.Now().UTC())
+	})
+	sender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	delivered := map[string]string{}
+	for _, kind := range []string{"machine_message"} {
+		input := f.row(`SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND input_kind=$2`, s.id, kind)["runtime_input_id"].(string)
+		f.deliverThrough(s.id, queue.FormatRuntimeInputDedupeKey(workspace.ID(f.ws), s.id, input), sender)
+		request := sender.requests[len(sender.requests)-1].(*agentruntimev1.AcceptNonStartingInputRequest)
+		if request.GetRuntimeInputId() != input {
+			t.Fatalf("Job Runner delivered %s; want %s", request.GetRuntimeInputId(), input)
+		}
+		delivered[input] = fmt.Sprintf("%s %d %s", kind, len(request.GetPayloadJson()), request.GetPayloadJson())
+	}
+	loaded, err := f.runtime.Bridge.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: s.scope})
+	if err != nil {
+		t.Fatalf("the main thread's cold load: %v", err)
+	}
+	got := map[string]string{}
+	for _, input := range loaded.GetInputs() {
+		if _, ok := delivered[input.GetRuntimeInputId()]; ok {
+			got[input.GetRuntimeInputId()] = fmt.Sprintf("%s %d %s", input.GetInputKind(), input.GetContentBytes(), input.GetContentJson())
+		}
+	}
+	if !reflect.DeepEqual(got, delivered) {
+		t.Fatalf("the cold load's notice rows = %v; want the payloads Job Runner delivered %v", got, delivered)
+	}
+}
