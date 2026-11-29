@@ -1349,14 +1349,11 @@ impl<B: BridgeCalls> Session<B> {
                 };
                 let mut answer = Acceptance::Accepted;
                 for (_, handle) in self.resident() {
-                    let Ok(state) = handle.state(signal).await else {
-                        continue;
-                    };
-                    if notice_reach(&state, &notice) == NoticeReach::Skips {
+                    if notice_reach(handle.role(), &notice) == NoticeReach::Skips {
                         continue;
                     }
                     let accepted = handle.accept_notice(notice.clone(), signal, None).await;
-                    if state.thread.role == MAIN_ROLE
+                    if handle.role() == MAIN_ROLE
                         && let Ok(acceptance) = accepted
                     {
                         answer = acceptance;

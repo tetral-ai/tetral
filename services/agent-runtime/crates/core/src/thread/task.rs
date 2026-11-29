@@ -22,6 +22,7 @@ const REVIEWER_ROLE: &str = "reviewer";
 #[derive(Clone)]
 pub struct ThreadHandle {
     commands: QueueSender<ThreadCommand>,
+    role: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +78,10 @@ enum ThreadCommand {
 }
 
 impl ThreadHandle {
+    pub fn role(&self) -> &str {
+        &self.role
+    }
+
     pub async fn accept(
         &self,
         input: AcceptedInput,
@@ -153,9 +158,9 @@ impl ThreadHandle {
     }
 }
 
-pub fn notice_reach(thread: &StoredThread, notice: &QueuedNotice) -> NoticeReach {
+pub fn notice_reach(role: &str, notice: &QueuedNotice) -> NoticeReach {
     match notice.kind {
-        NoticeKind::MachineMessage if thread.thread.role != REVIEWER_ROLE => NoticeReach::Reaches,
+        NoticeKind::MachineMessage if role != REVIEWER_ROLE => NoticeReach::Reaches,
         NoticeKind::MachineMessage | NoticeKind::DriveSync => NoticeReach::Skips,
     }
 }
@@ -167,6 +172,7 @@ pub fn start_thread<B: BridgeCalls>(
     signal: StopSignal,
 ) -> (ThreadHandle, impl Future<Output = ()> + Send + 'static) {
     let (commands, receiver) = bounded_queue(THREAD_QUEUE_BOUND);
+    let role = stored.thread.role.clone();
     let thread = Thread {
         calls,
         scope,
@@ -175,7 +181,7 @@ pub fn start_thread<B: BridgeCalls>(
         last_activity: now(),
         admission: Admission::Open,
     };
-    (ThreadHandle { commands }, thread.run(receiver))
+    (ThreadHandle { commands, role }, thread.run(receiver))
 }
 
 enum Admission {
