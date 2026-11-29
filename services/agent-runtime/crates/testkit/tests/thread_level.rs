@@ -18,6 +18,7 @@ use tetral_runtime_testkit::vectors::{
 };
 
 const DELIVERY_BYTES: EncodedBytes = EncodedBytes(4_194_304);
+const HANDLER_TURNS: usize = 64;
 
 fn decoded(response: bridge::LoadContextResponse) -> StoredThread {
     let thread = response
@@ -1537,9 +1538,15 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
             "rin_x",
             &messages_command(&["after"]),
         ));
+        for _ in 0..HANDLER_TURNS {
+            tokio::task::yield_now().await;
+        }
+        let waiting_on_the_leaving_session = methods_of(&pending_calls(&mut pod));
         held.answer(&handed_back(vec!["machine_message:mmsg_s2".to_owned()]));
         let cleaned = cleanup.answer().await;
-        let reload = pod.bridge.next().await;
+        let reload = tokio::time::timeout(Duration::from_secs(5), pod.bridge.next())
+            .await
+            .expect("the delivery that held the ended residency asks readiness again");
         let reload_method = reload.method;
         reload.answer(&committed_load("sthr_s", "main", "rin_done"));
         let held_request = ended_residency.answer().await;
@@ -1571,6 +1578,7 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
                 ),
                 (
                     replaced_again,
+                    waiting_on_the_leaving_session,
                     cleaned,
                     reload_method,
                     held_request,
@@ -1592,6 +1600,7 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
                 ),
                 (
                     (duplicate(), non_starting_accepted()),
+                    vec![],
                     completed(),
                     "LoadContext",
                     accepted(),
