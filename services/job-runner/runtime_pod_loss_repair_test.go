@@ -145,7 +145,7 @@ func TestPostgreSQLRuntimePodLossPreservesRequestForExactInterruptOwner(t *testi
 	if requestEnds != 0 || bindingRows != 0 || interruptStatus != "queued" {
 		t.Fatalf("interrupt-owned pod-loss handoff = ends:%d bindings:%d interrupt:%s; want 0/0/queued", requestEnds, bindingRows, interruptStatus)
 	}
-	if err := store.repairLostRuntimeBinding(context.Background(), "default", fixture.sessionID, fixture.binding, time.Now().UTC()); err == nil {
+	if _, err := store.mutateLostRuntimeBinding(context.Background(), "default", fixture.sessionID, fixture.binding, time.Now().UTC(), false); err == nil {
 		t.Fatal("stale old-binding repair unexpectedly retained authority")
 	} else if runtimeJobPreparationErrorKind(err) != "runtime_pod_lost_claim_stale" {
 		t.Fatalf("stale old-binding repair error = %v; want pod-loss stale fence", err)
@@ -580,7 +580,8 @@ func TestPostgreSQLRuntimePodLossSweepTreatsADeletedFrozenCandidateAsStaleAndCon
 	if !deletedAfterCensus.Load() {
 		t.Fatal("pod-loss census did not run deletion race hook")
 	}
-	if err := store.repairLostRuntimeBinding(context.Background(), "default", deleted.sessionID, deleted.binding, time.Date(2026, 1, 1, 0, 10, 0, 0, time.UTC)); err == nil {
+	deletedJob := RuntimeJob{WorkspaceID: "default", SessionID: deleted.sessionID}
+	if err := store.repairLostRuntimeBinding(context.Background(), deletedJob, deleted.binding, time.Date(2026, 1, 1, 0, 10, 0, 0, time.UTC)); err == nil {
 		t.Fatal("input-triggered pod-loss repair accepted a deleted Session")
 	} else if code, ok := runtimecontrol.SentinelCode(err); !ok || code != runtimecontrol.ScopeSupersededCode || status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("input-triggered deleted-Session repair error = %v; want typed scope-superseded rejection", err)

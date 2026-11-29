@@ -1042,7 +1042,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 			if reentries >= maxRuntimePreparationReentries {
 				return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_invariant", Message: "runtime preparation did not converge after durable repair", Retryable: false}
 			}
-			if err := s.repairLostRuntimeBinding(ctx, job.WorkspaceID, job.SessionID, lostBinding.binding, now); err != nil {
+			if err := s.repairLostRuntimeBinding(ctx, job, lostBinding.binding, now); err != nil {
 				return RuntimeCommandPlan{}, err
 			}
 			return s.prepareRuntimeCommand(ctx, job, reentries+1)
@@ -2921,7 +2921,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) activateRuntimeRecovery(ctx context.Con
 		if reentries >= maxRuntimePreparationReentries {
 			return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_invariant", Message: "Runtime recovery failed to converge after loss repair", Retryable: false}
 		}
-		if repairErr := s.repairLostRuntimeBinding(ctx, job.WorkspaceID, job.SessionID, lost.binding, now); repairErr != nil {
+		if repairErr := s.repairLostRuntimeBinding(ctx, job, lost.binding, now); repairErr != nil {
 			return RuntimeCommandPlan{}, repairErr
 		}
 		return s.activateRuntimeRecovery(ctx, job, reentries+1)

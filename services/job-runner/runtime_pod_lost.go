@@ -293,8 +293,8 @@ type runtimePodLossMutationResult struct {
 	staleReason string
 }
 
-func (s *PostgreSQLRuntimeDeliveryStore) repairLostRuntimeBinding(ctx context.Context, workspaceID string, sessionID string, binding runtimecontrol.Binding, now time.Time) error {
-	result, err := s.mutateLostRuntimeBinding(ctx, workspaceID, sessionID, binding, now, false)
+func (s *PostgreSQLRuntimeDeliveryStore) repairLostRuntimeBinding(ctx context.Context, job RuntimeJob, binding runtimecontrol.Binding, now time.Time) error {
+	result, err := s.mutateLostRuntimeBindingUnder(ctx, job.WorkspaceID, job.SessionID, binding, now, false, &job)
 	if err != nil {
 		return err
 	}
@@ -312,6 +312,18 @@ func (s *PostgreSQLRuntimeDeliveryStore) mutateLostRuntimeBinding(
 	now time.Time,
 	fromSweep bool,
 ) (runtimePodLossMutationResult, error) {
+	return s.mutateLostRuntimeBindingUnder(ctx, workspaceID, sessionID, binding, now, fromSweep, nil)
+}
+
+func (s *PostgreSQLRuntimeDeliveryStore) mutateLostRuntimeBindingUnder(
+	ctx context.Context,
+	workspaceID string,
+	sessionID string,
+	binding runtimecontrol.Binding,
+	now time.Time,
+	fromSweep bool,
+	lease *RuntimeJob,
+) (runtimePodLossMutationResult, error) {
 	result := runtimePodLossMutationResult{status: runtimePodLossMutationRepaired}
 	handedOff := 0
 	err := s.Client.WithWorkspaceTx(ctx, workspaceID, "jobrunner.repair_lost_runtime_binding", func(tx *dbconnect.Tx) error {
@@ -321,6 +333,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) mutateLostRuntimeBinding(
 				return nil
 			}
 			return err
+		}
+		if lease != nil {
+			if err := requireRuntimeJobLeaseTx(ctx, tx, *lease); err != nil {
+				return err
+			}
 		}
 		current, found, err := runtimecontrol.ReadOptionalRuntimeBindingForDeliveryTx(ctx, tx, workspaceID, sessionID)
 		if err != nil {
@@ -397,7 +414,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) mutateLostRuntimeBinding(
 			if confirmErr != nil {
 				return runtimePodLossMutationResult{}, confirmErr
 			}
-			return s.mutateLostRuntimeBinding(context.WithValue(ctx, runtimePodObservationKey{}, observation), workspaceID, sessionID, binding, now, fromSweep)
+			return s.mutateLostRuntimeBindingUnder(context.WithValue(ctx, runtimePodObservationKey{}, observation), workspaceID, sessionID, binding, now, fromSweep, lease)
 		}
 		return runtimePodLossMutationResult{}, err
 	}

@@ -305,6 +305,15 @@ func leasedRuntimeInputJob(t *testing.T, db *sql.DB, job RuntimeJob) RuntimeJob 
 	return leasedQueueJob(t, db, request.DedupeKey)
 }
 
+func leasedLossRepairJob(t *testing.T, db *sql.DB, sessionID string) RuntimeJob {
+	t.Helper()
+	return leasedRuntimeInputJob(t, db, RuntimeJob{
+		WorkspaceID: "default", SessionID: sessionID, SessionThreadID: "thr_repair_" + sessionID,
+		RuntimeInputID: "rin_repair_" + sessionID, InputKind: "messages", SequenceFrom: 1, SequenceTo: 1,
+		EventIDs: []string{"evt_repair_" + sessionID},
+	})
+}
+
 func leasedQueueJob(t *testing.T, db *sql.DB, dedupeKey string) RuntimeJob {
 	t.Helper()
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(db))

@@ -12,10 +12,11 @@ func TestPostgreSQLInstalledJobRunnerPodLossRecordsTerminalUsage(t *testing.T) {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	serving := storagetest.OpenWorkloadDB(t, admin, "job_runner")
 	fixture := seedRuntimePodLostDeliveryFixture(t, admin, 181, "Write", "idle", false, false, false, false, true)
+	fixtureLease := leasedLossRepairJob(t, admin, fixture.sessionID)
 	store := runtimePodLossSweepStore(t, serving.DB, nil, func() enginekubernetes.BindingVisibilitySnapshot {
 		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
 	})
-	if err := store.repairLostRuntimeBinding(context.Background(), "default", fixture.sessionID, fixture.binding, fixture.now); err != nil {
+	if err := store.repairLostRuntimeBinding(context.Background(), fixtureLease, fixture.binding, fixture.now); err != nil {
 		t.Fatalf("installed job_runner fenced open-request repair: %v", err)
 	}
 	ended := func() (int, int64, int64, int) {
@@ -34,11 +35,12 @@ func TestPostgreSQLInstalledJobRunnerPodLossRecordsTerminalUsage(t *testing.T) {
 	if ends, input, output, bindings := ended(); ends != 1 || input != 0 || output != 0 || bindings != 0 {
 		t.Fatalf("terminal repair effects end=%d usage=%d/%d bindings=%d", ends, input, output, bindings)
 	}
-	assertRuntimePodLostRetryableError(t, store.repairLostRuntimeBinding(context.Background(), "default", fixture.sessionID, fixture.binding, fixture.now), "runtime_pod_lost_claim_stale")
+	assertRuntimePodLostRetryableError(t, store.repairLostRuntimeBinding(context.Background(), fixtureLease, fixture.binding, fixture.now), "runtime_pod_lost_claim_stale")
 	if ends, _, _, _ := ended(); ends != 1 {
 		t.Fatalf("replay changed the request end: %d", ends)
 	}
 	second := seedRuntimePodLostDeliveryFixture(t, admin, 182, "Write", "idle", false, false, false, false, true)
+	secondLease := leasedLossRepairJob(t, admin, second.sessionID)
 	snapshot := func() string {
 		t.Helper()
 		var value string
@@ -57,12 +59,12 @@ func TestPostgreSQLInstalledJobRunnerPodLossRecordsTerminalUsage(t *testing.T) {
 	}
 	before := snapshot()
 	serving.RequirePrivilege(t, "session_model_requests", "UPDATE", func() error {
-		return store.repairLostRuntimeBinding(context.Background(), "default", second.sessionID, second.binding, second.now)
+		return store.repairLostRuntimeBinding(context.Background(), secondLease, second.binding, second.now)
 	})
 	if snapshot() != before {
 		t.Fatal("a missing request privilege leaked partial repair rows")
 	}
-	if err := store.repairLostRuntimeBinding(context.Background(), "default", second.sessionID, second.binding, second.now); err != nil {
+	if err := store.repairLostRuntimeBinding(context.Background(), secondLease, second.binding, second.now); err != nil {
 		t.Fatalf("restored installed-role repair: %v", err)
 	}
 }

@@ -3,14 +3,18 @@ package jobrunner
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
+	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
+	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 func TestPostgreSQLRuntimePodLossDeliveryStaleBindingFencePreventsSettlement(t *testing.T) {
@@ -19,7 +23,7 @@ func TestPostgreSQLRuntimePodLossDeliveryStaleBindingFencePreventsSettlement(t *
 	stale := fixture.binding
 	stale.BindingGeneration--
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
-	err := store.repairLostRuntimeBinding(context.Background(), "default", fixture.sessionID, stale, fixture.now)
+	err := store.repairLostRuntimeBinding(context.Background(), leasedLossRepairJob(t, admin, fixture.sessionID), stale, fixture.now)
 	assertRuntimePodLostRetryableError(t, err, "runtime_pod_lost_claim_stale")
 	var resultCount int
 	if err := admin.QueryRowContext(context.Background(),
@@ -171,4 +175,36 @@ func runRuntimePodLostRepairTransaction(ctx context.Context, runtime *sql.DB, se
 		return err
 	})
 	return repaired, err
+}
+
+func TestTheDeliverysOwnLossRepairWritesNothingAfterItsLeaseWasTakenAndRepairsUnderTheHoldersLease(t *testing.T) {
+	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+	serving := storagetest.OpenWorkloadDB(t, admin, "job_runner")
+	fixture := seedRuntimePodLostDeliveryFixture(t, admin, 183, "Write", "idle", false, false, false, false, true)
+	store := runtimePodLossSweepStore(t, serving.DB, nil, func() enginekubernetes.BindingVisibilitySnapshot {
+		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
+	})
+	former := leasedLossRepairJob(t, admin, fixture.sessionID)
+	if released, err := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(admin)).ReleaseUnstartedJob(context.Background(), queue.ReleaseUnstartedJobRequest{
+		WorkspaceID: workspace.ID(former.WorkspaceID), JobID: former.JobID, LeaseToken: former.LeaseToken,
+	}); err != nil || !released {
+		t.Fatalf("release the former worker's lease = %t, %v", released, err)
+	}
+	holder := leasedQueueJob(t, admin, former.DedupeKey)
+	bindings := func() int {
+		t.Helper()
+		var count int
+		if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, fixture.sessionID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	before := bindings()
+	formerErr := store.repairLostRuntimeBinding(context.Background(), former, fixture.binding, fixture.now)
+	afterFormer := bindings()
+	holderErr := store.repairLostRuntimeBinding(context.Background(), holder, fixture.binding, fixture.now)
+	got := fmt.Sprintf("bindings=%d former=%t bindings=%d holder=%v bindings=%d", before, errors.Is(formerErr, errRuntimeDeliveryLeaseLost), afterFormer, holderErr, bindings())
+	if want := "bindings=1 former=true bindings=1 holder=<nil> bindings=0"; got != want {
+		t.Fatalf("the delivery's repair under a taken and a held lease = %s (former: %v); want %s", got, formerErr, want)
+	}
 }
