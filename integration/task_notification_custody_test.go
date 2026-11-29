@@ -382,8 +382,8 @@ func TestTheDeletedSessionsCleanupJobKeepsTheRowsOfItsTasks(t *testing.T) {
 	}
 }
 
-func TestAnIdleSessionWhoseOnlyRowsAreParkedOrDeadLetteredIsReleasedAndItsRowsStayAsTheyAre(t *testing.T) {
-	b := childWithBackgroundTask(t, withSessionIdle(1000*time.Millisecond))
+func (b childTask) parkNotificationByAClose(t *testing.T) {
+	t.Helper()
 	f, s := b.f, b.s
 	b.terminal()
 	b.c.finishIdle()
@@ -400,6 +400,40 @@ func TestAnIdleSessionWhoseOnlyRowsAreParkedOrDeadLetteredIsReleasedAndItsRowsSt
 		t.Fatalf("end the main thread's request = %v, %v", ended, err)
 	}
 	s.finishIdle()
+}
+
+func TestAnIdleSessionWhoseOnlyRowIsParkedIsArchivedAndTheRowStaysAsItIs(t *testing.T) {
+	b := childWithBackgroundTask(t)
+	f, s := b.f, b.s
+	b.parkNotificationByAClose(t)
+	row := func() map[string]any {
+		return f.row(`SELECT input_kind, status, updated_at::text AS updated_at, md5(content_json) AS content FROM session_runtime_inbox
+			WHERE session_id=$1 AND runtime_input_id=$2`, s.id, queue.FormatTaskNotificationRuntimeInputID(b.task))
+	}
+	before := row()
+	if before["status"] != "parked" {
+		t.Fatalf("the notification before the archive = %v; want it parked", before)
+	}
+	if owed := f.count(`SELECT count(*) FROM session_runtime_inbox WHERE session_id=$1 AND status IN ('queued','delivering','accepted')`, s.id); owed != 0 {
+		t.Fatalf("the Session owes %d rows before the archive; want none", owed)
+	}
+	client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
+	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client), nil)
+	if _, err := sessions.Archive(f.ctx, f.ws, s.id); err != nil {
+		t.Fatalf("the archive of a Session whose only row is parked = %v; want it archived", err)
+	}
+	if state := f.row(`SELECT lifecycle_state, archived_at IS NOT NULL AS archived FROM sessions WHERE id=$1`, s.id); state["lifecycle_state"] != "archived" || state["archived"] != true {
+		t.Fatalf("the Session after its archive = %v; want archived", state)
+	}
+	if after := row(); !reflect.DeepEqual(after, before) {
+		t.Fatalf("the parked notification after the archive = %v; want it unchanged: %v", after, before)
+	}
+}
+
+func TestAnIdleSessionWhoseOnlyRowsAreParkedOrDeadLetteredIsReleasedAndItsRowsStayAsTheyAre(t *testing.T) {
+	b := childWithBackgroundTask(t, withSessionIdle(1000*time.Millisecond))
+	f, s := b.f, b.s
+	b.parkNotificationByAClose(t)
 
 	message := f.queueMessage(s.id, "run-out-"+s.id)
 	dedupe := queue.FormatRuntimeInputDedupeKey(workspace.ID(f.ws), s.id, message)

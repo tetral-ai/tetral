@@ -291,12 +291,22 @@ func TestTheArchiveEndsBothApprovalsOfAThreadAndRefusesOneBesideAnAcceptedAnswer
 }
 
 func TestTheArchiveRefusesASessionThatOwesAnInputAndChangesNothing(t *testing.T) {
+	var owedMessage string
 	for _, owed := range []struct {
-		name string
-		kind string
-		set  func(s *rowsSession)
+		name  string
+		kind  string
+		set   func(s *rowsSession)
+		after func(s *rowsSession)
 	}{
-		{name: "a developer's message", kind: "messages", set: func(s *rowsSession) { s.message("one more thing") }},
+		{name: "a developer's message", kind: "messages", set: func(s *rowsSession) { owedMessage = s.message("one more thing") }, after: func(s *rowsSession) {
+			_, deliverer := s.podBehindTheCommandClient()
+			if result := s.deliver(deliverer, owedMessage); result.Status != jobrunner.RuntimeDeliveryAccepted {
+				s.t.Fatalf("the delivery of the message the archive was refused for = %+v; want it accepted", result)
+			}
+			if state := s.rowState(owedMessage); state != "messages accepted -" {
+				s.t.Fatalf("the message after its delivery = %s; want it accepted", state)
+			}
+		}},
 		{name: "a client's answer", kind: "tool_confirmation", set: func(s *rowsSession) {
 			_, call := s.waitForApproval(s.mainID, "read a file")
 			s.answerCall(call, "allow")
@@ -358,6 +368,9 @@ func TestTheArchiveRefusesASessionThatOwesAnInputAndChangesNothing(t *testing.T)
 			}
 			if state := s.queryString(`SELECT lifecycle_state || COALESCE(archived_at::text, '') FROM sessions WHERE workspace_id='default' AND id=$1`); state != "active" {
 				t.Fatalf("the Session after the refused archive is %s; want active", state)
+			}
+			if owed.after != nil {
+				owed.after(s)
 			}
 		})
 	}
