@@ -25,7 +25,9 @@ use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_se
 use tetral_runtime_kernel::{Instant, Scope, Spawner, now, race, sleep};
 use tetral_runtime_pod::SERVICE;
 use tetral_runtime_pod::config::{ServiceAccount, bridge_method_policies, settings};
-use tetral_runtime_pod::grpc_server::{PodHandlers, pod_grpc, pod_handlers, serve_pod_grpc};
+use tetral_runtime_pod::grpc_server::{
+    PodHandlers, RequestScope, pod_grpc, pod_handlers, serve_pod_grpc,
+};
 use tetral_runtime_pod::handlers::PodCommands;
 use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
@@ -244,7 +246,27 @@ fn agent_message(id: &str, text_bytes: usize) -> bridge::WriteEventRequest {
     }
 }
 
-struct Answering;
+struct Answering {
+    output: Output,
+}
+
+const WAITING_INPUT: &str = "wait";
+const PANICKING_EVENT: &str = "panic";
+
+impl Answering {
+    async fn wait_until_stopped(&self, input: &str, scope: Option<RequestScope>) {
+        let Some(scope) = scope else {
+            panic!("the pod's server gives each request its scope");
+        };
+        reply(&self.output, &format!("{input}:started"), json!({}));
+        let _ = race(&scope.spawner.signal(), std::future::pending::<()>()).await;
+        reply(
+            &self.output,
+            &format!("{input}:ended"),
+            json!({"ended": "stopped"}),
+        );
+    }
+}
 
 macro_rules! answering {
     ($( $method:ident : $request:ident => $response:ident ),* $(,)?) => {
@@ -256,13 +278,33 @@ macro_rules! answering {
                     Ok(Response::new(pod::$response::default()))
                 }
             )*
+
+            async fn accept_input(
+                &self,
+                request: Request<pod::AcceptInputRequest>,
+            ) -> Result<Response<pod::AcceptInputResponse>, Status> {
+                let input = request.get_ref().runtime_input_id.clone();
+                if input.starts_with(WAITING_INPUT) {
+                    self.wait_until_stopped(&input, request.extensions().get::<RequestScope>().cloned())
+                        .await;
+                }
+                Ok(Response::new(pod::AcceptInputResponse::default()))
+            }
+
+            async fn recover_thread(
+                &self,
+                request: Request<pod::RecoverThreadRequest>,
+            ) -> Result<Response<pod::RecoverThreadResponse>, Status> {
+                if request.get_ref().source_event_id == PANICKING_EVENT {
+                    panic!("the probe's handler panics when its request asks it to");
+                }
+                Ok(Response::new(pod::RecoverThreadResponse::default()))
+            }
         }
     };
 }
 
 answering!(
-    recover_thread: RecoverThreadRequest => RecoverThreadResponse,
-    accept_input: AcceptInputRequest => AcceptInputResponse,
     accept_agent_mail: AcceptAgentMailRequest => AcceptAgentMailResponse,
     accept_task_notification: AcceptTaskNotificationRequest => AcceptTaskNotificationResponse,
     accept_non_starting_input: AcceptNonStartingInputRequest => AcceptNonStartingInputResponse,
@@ -441,7 +483,11 @@ impl Probe {
                 reply(&self.output, &id, body);
             }
             "serve_pod" => {
-                let address = self.serve(pod_handlers(Answering)).await;
+                let address = self
+                    .serve(pod_handlers(Answering {
+                        output: self.output.clone(),
+                    }))
+                    .await;
                 reply(&self.output, &id, json!({"address": address}));
             }
             "exit" => return false,

@@ -80,6 +80,56 @@ func TestTransportProbePodServerAnswersJobRunnersClientAndTakesTheLargestRequest
 	}
 }
 
+func TestJobRunnersClientEndsTheHandlersWaitByCancelAndByDeadlineAndMeetsAPanicAsInternal(t *testing.T) {
+	probe := startTransportProbe(t)
+	served := probe.do(map[string]any{"id": "pod", "step": "serve_pod"})
+	address, _ := served["address"].(string)
+	if address == "" {
+		t.Fatalf("the probe served no pod: %v", served)
+	}
+	options := append(internalgrpc.RuntimeCommandRPCDialOptions(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	connection, err := grpc.NewClient(address, options...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connection.Close() })
+	client := agentruntimev1.NewAgentRuntimePodServiceClient(connection)
+	authorized := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer job-runner-token")
+
+	waited := func(input string, ctx context.Context, cancel context.CancelFunc) (codes.Code, any) {
+		t.Helper()
+		ended := make(chan error, 1)
+		go func() {
+			_, err := client.AcceptInput(ctx, &agentruntimev1.AcceptInputRequest{RuntimeInputId: input})
+			ended <- err
+		}()
+		probe.await(input+":started", time.Minute)
+		if cancel != nil {
+			cancel()
+		}
+		err := <-ended
+		handler := probe.await(input+":ended", time.Minute)
+		return status.Code(err), handler["ended"]
+	}
+	cancelled, cancel := context.WithCancel(authorized)
+	defer cancel()
+	cancelCode, cancelEnd := waited("wait-cancelled", cancelled, cancel)
+	late, lateCancel := context.WithTimeout(authorized, 500*time.Millisecond)
+	defer lateCancel()
+	lateCode, lateEnd := waited("wait-late", late, nil)
+
+	ctx, done := context.WithTimeout(authorized, time.Minute)
+	defer done()
+	_, panicked := client.RecoverThread(ctx, &agentruntimev1.RecoverThreadRequest{SourceEventId: "panic"})
+	_, after := client.RecoverThread(ctx, &agentruntimev1.RecoverThreadRequest{SourceEventId: "evt_after"})
+
+	got := fmt.Sprint(cancelCode, cancelEnd, lateCode, lateEnd, status.Code(panicked), status.Convert(panicked).Message(), after)
+	want := fmt.Sprint(codes.Canceled, "stopped", codes.DeadlineExceeded, "stopped", codes.Internal, "runtime pod command failed", nil)
+	if got != want {
+		t.Fatalf("cancel, deadline and panic ended %s; want %s", got, want)
+	}
+}
+
 func (f *machineTools) agentListing(listed int, schemaBytes int) string {
 	f.t.Helper()
 	agents := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(f.t, "api", nil))))
