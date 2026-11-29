@@ -956,6 +956,14 @@ func listedInputBytesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	rows.Close()
+	notices, err := missingNoticePayloadsTx(ctx, tx, scope, runtimeInputIDs, costs)
+	if err != nil {
+		return nil, err
+	}
+	for runtimeInputID, payload := range notices {
+		costs[runtimeInputID] = len(payload)
+	}
 	out := make([]int, 0, len(runtimeInputIDs))
 	for _, runtimeInputID := range runtimeInputIDs {
 		cost, ok := costs[runtimeInputID]
@@ -986,7 +994,63 @@ func listedInputContentsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev
 		}
 		contents[runtimeInputID] = content
 	}
-	return contents, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	notices, err := missingNoticePayloadsTx(ctx, tx, scope, runtimeInputIDs, contents)
+	if err != nil {
+		return nil, err
+	}
+	for runtimeInputID, payload := range notices {
+		contents[runtimeInputID] = payload
+	}
+	return contents, nil
+}
+
+func missingNoticePayloadsTx[V any](ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputIDs []string, found map[string]V) (map[string]string, error) {
+	var missing []string
+	for _, runtimeInputID := range runtimeInputIDs {
+		if _, ok := found[runtimeInputID]; !ok {
+			missing = append(missing, runtimeInputID)
+		}
+	}
+	payloads := make(map[string]string, len(missing))
+	if len(missing) == 0 {
+		return payloads, nil
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT runtime_input_id, input_kind FROM session_runtime_inbox
+		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = ANY($3::text[])
+		    AND input_kind = ANY($4::text[]) AND content_json IS NULL`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), missing, queue.NonStartingRuntimeInputKinds(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	var notices []*bridgev1.LoadedInput
+	for rows.Next() {
+		notice := &bridgev1.LoadedInput{}
+		if err := rows.Scan(&notice.RuntimeInputId, &notice.InputKind); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		notices = append(notices, notice)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, notice := range notices {
+		payload, ok, err := storedNoticePayloadTx(ctx, tx, scope, notice)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			payloads[notice.GetRuntimeInputId()] = payload
+		}
+	}
+	return payloads, nil
 }
 
 type inputContentContinuationEntry struct {

@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
@@ -705,5 +706,104 @@ func TestAColdLoadGivesAMachineMessageAndADriveSyncReportThePayloadsJobRunnerDel
 	}
 	if !reflect.DeepEqual(got, delivered) {
 		t.Fatalf("the cold load's notice rows = %v; want the payloads Job Runner delivered %v", got, delivered)
+	}
+}
+
+func TestANoticeAColdLoadDefersToAContinuationArrivesThereAsThePayloadJobRunnerDeliversForIt(t *testing.T) {
+	for _, c := range []struct{ name, kind, reader string }{
+		{"a drive sync report on the main thread", "drive_sync", "main"},
+		{"a machine replacement on the main thread", "machine_message", "main"},
+		{"the main thread's machine replacement on a child", "machine_message", "child"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newMachineTools(t)
+			s := f.session()
+			computerID, stream := s.preparedUserComputer("laptop")
+			reader := s
+			if c.reader == "child" {
+				reader, _ = s.child("catch_up")
+			}
+			events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))))
+			for request := range 23 {
+				if reader != s {
+					break
+				}
+				message := sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage,
+					Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: strings.Repeat("a", 1_000_000)}}}
+				if _, err := events.AppendClientEvents(f.ctx, f.ws, s.id, fmt.Sprintf("fill_%d", request), sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{message, message, message}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for write := range 5 {
+				if reader == s {
+					break
+				}
+				text := grownText(write)
+				written, err := f.runtime.Bridge.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{
+					Scope: reader.scope, RuntimeWriteId: fmt.Sprintf("rwrite_grown_%d", write), ModelRequestId: reader.request, EventType: "agent.message",
+					PayloadJson:           fmt.Sprintf(`{"type":"agent.message","content":[{"type":"text","text":%q}]}`, text),
+					AssistantContextDelta: sessionfixture.BridgeTextContextDeltaForTest(text),
+					PreallocatedEventId:   proto.String(fmt.Sprintf("evt_%032x", time.Now().UnixNano())),
+				})
+				if err != nil || written.GetCommitted() == nil {
+					t.Fatalf("the child's message %d = %v, %v", write, written, err)
+				}
+			}
+			if c.kind == "drive_sync" {
+				stream.driveSyncAcked(driveSyncReport(stream.connectionID, "dsync_tail", s.id, stream.bindingFor(s), "", rejectedWrite, ""), "dsync_tail")
+			} else {
+				f.ownerTx(func(tx *dbconnect.Tx) error {
+					return computer.WriteMachineMessageTx(f.ctx, tx, f.ws, s.id, computerID, computer.ChangeReplaced, time.Now().UTC())
+				})
+			}
+			input := f.row(`SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND input_kind=$2`, s.id, c.kind)["runtime_input_id"].(string)
+			sender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+			queued, err := f.admin.QueryContext(f.ctx, `SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND status='queued' ORDER BY accept_order`, s.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var owed []string
+			for queued.Next() {
+				var owedID string
+				if err := queued.Scan(&owedID); err != nil {
+					t.Fatal(err)
+				}
+				owed = append(owed, owedID)
+			}
+			if err := queued.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for _, owedID := range owed {
+				f.deliverThrough(s.id, queue.FormatRuntimeInputDedupeKey(workspace.ID(f.ws), s.id, owedID), sender)
+			}
+			request := sender.requests[len(sender.requests)-1].(*agentruntimev1.AcceptNonStartingInputRequest)
+			loaded, err := f.runtime.Bridge.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: reader.scope})
+			if err != nil {
+				t.Fatalf("the cold load: %v", err)
+			}
+			first := "absent"
+			for _, row := range loaded.GetInputs() {
+				if row.GetRuntimeInputId() == input {
+					first = fmt.Sprintf("%s %d given=%t", row.GetInputKind(), row.GetContentBytes(), row.ContentJson != nil)
+				}
+			}
+			content, pages := "", 0
+			for continuation := loaded.GetContinuation(); continuation != ""; pages++ {
+				read, err := f.runtime.Bridge.ReadInputContent(f.ctx, &bridgev1.ReadInputContentRequest{Scope: reader.scope, Continuation: continuation})
+				if err != nil {
+					t.Fatalf("the continuation page %d: %v", pages+1, err)
+				}
+				for _, given := range read.GetPage().GetContents() {
+					if given.GetRuntimeInputId() == input {
+						content += given.GetContentJson()
+					}
+				}
+				continuation = read.GetPage().GetContinuation()
+			}
+			got := fmt.Sprintf("%s paged=%t %s", first, pages > 0, content)
+			if want := fmt.Sprintf("%s %d given=false paged=true %s", c.kind, len(request.GetPayloadJson()), request.GetPayloadJson()); got != want {
+				t.Fatalf("the notice row of the paged load = %s; want %s", got, want)
+			}
+		})
 	}
 }
