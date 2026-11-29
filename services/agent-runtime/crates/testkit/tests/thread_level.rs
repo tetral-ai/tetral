@@ -2507,29 +2507,40 @@ fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LoadAnswer {
-    BeforeTheCleanup,
-    AfterTheDrain,
+enum FirstLoad {
+    HeldThroughTheDrain,
+    PublishedFirst,
 }
 
 #[test]
-fn the_cleanup_of_a_deleted_session_ends_its_first_load_in_either_order_and_an_expired_one_meets_it_busy()
+fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_published_and_an_expired_one_meets_it_busy()
  {
-    for order in [LoadAnswer::BeforeTheCleanup, LoadAnswer::AfterTheDrain] {
+    for order in [FirstLoad::HeldThroughTheDrain, FirstLoad::PublishedFirst] {
         let recorded = recorded_telemetry();
         let _installed = recorded.telemetry.install_scoped();
         run(TestClock::RealOnOneThread, async {
             let mut pod = start(&recorded);
             let resident = idle_thread_in_memory(&mut pod, "sesn_t", "sthr_t", "main").await;
-            let delivery = pod
-                .accept_input(input_request(
+            let mut delivery = Some(
+                pod.accept_input(input_request(
                     "sesn_s",
                     "sthr_s",
                     "rin_1",
                     &messages_command(&["hello"]),
                 ))
-                .answer();
-            let held = pod.bridge.next().await;
+                .answer(),
+            );
+            let mut held = Some(pod.bridge.next().await);
+            let mut load_end = None;
+            let mut answered = None;
+            if order == FirstLoad::PublishedFirst {
+                load_end = held
+                    .take()
+                    .map(|call| call.answer(&thread_load("sthr_s", "main")));
+                if let Some(delivery) = delivery.take() {
+                    answered = Some(delivery.await);
+                }
+            }
             let expired = pod
                 .cleanup(cleanup_request(
                     "sesn_s",
@@ -2549,22 +2560,14 @@ fn the_cleanup_of_a_deleted_session_ends_its_first_load_in_either_order_and_an_e
                 .await;
             let mut deletion = cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_deleted");
             deletion.reason = pod::CleanupSessionReason::OperatorRequested as i32;
-            let (load_end, deleted) = match order {
-                LoadAnswer::BeforeTheCleanup => {
-                    let load_end = held.answer(&thread_load("sthr_s", "main"));
-                    let deleted = pod.cleanup(deletion).answer();
-                    (
-                        load_end,
-                        tokio::time::timeout(Duration::from_secs(5), deleted).await,
-                    )
-                }
-                LoadAnswer::AfterTheDrain => {
-                    let deleted = pod.cleanup(deletion).answer();
-                    let deleted = tokio::time::timeout(Duration::from_secs(5), deleted).await;
-                    (held.answer(&thread_load("sthr_s", "main")), deleted)
-                }
-            };
-            let delivery = delivery.await;
+            let deleted =
+                tokio::time::timeout(Duration::from_secs(5), pod.cleanup(deletion).answer()).await;
+            if let Some(call) = held.take() {
+                load_end = Some(call.answer(&thread_load("sthr_s", "main")));
+            }
+            if let Some(delivery) = delivery.take() {
+                answered = Some(delivery.await);
+            }
             for _ in 0..HANDLER_TURNS {
                 tokio::task::yield_now().await;
             }
@@ -2581,9 +2584,12 @@ fn the_cleanup_of_a_deleted_session_ends_its_first_load_in_either_order_and_an_e
                 pod.active_sessions().await,
                 methods_of(&pending_calls(&mut pod)),
             );
-            let load_end_wanted = match order {
-                LoadAnswer::BeforeTheCleanup => CallEnd::RanToItsAnswer,
-                LoadAnswer::AfterTheDrain => CallEnd::Dropped,
+            let (load_end_wanted, answered_wanted) = match order {
+                FirstLoad::HeldThroughTheDrain => (
+                    CallEnd::Dropped,
+                    input_rejected(pod::AcceptInputFailure::ContextLoadFailed, true),
+                ),
+                FirstLoad::PublishedFirst => (CallEnd::RanToItsAnswer, accepted()),
             };
             assert_eq!(
                 (
@@ -2592,7 +2598,7 @@ fn the_cleanup_of_a_deleted_session_ends_its_first_load_in_either_order_and_an_e
                     expired,
                     neighbour,
                     deleted.ok(),
-                    delivery,
+                    answered,
                     load_end,
                     after
                 ),
@@ -2602,8 +2608,8 @@ fn the_cleanup_of_a_deleted_session_ends_its_first_load_in_either_order_and_an_e
                     cleanup_rejected(pod::CleanupSessionFailure::SessionBusy, true),
                     applied(),
                     Some(completed()),
-                    input_rejected(pod::AcceptInputFailure::ContextLoadFailed, true),
-                    load_end_wanted,
+                    Some(answered_wanted),
+                    Some(load_end_wanted),
                     (
                         Ok(false),
                         Ok(true),
