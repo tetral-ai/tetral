@@ -15,6 +15,8 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+
+	"google.golang.org/grpc/status"
 )
 
 type promptRow struct {
@@ -132,6 +134,19 @@ func TestAThreadKeepsOnePromptAndEachNoticeIsAppendedOnceFromTheStateItWasComput
 	}
 	if got := readPromptRow(t, admin, sessionID, threadID); got.version != 2 || got.segments != `["second"]` {
 		t.Fatalf("after the conflict the row is %+v; want it unchanged", got)
+	}
+
+	incomplete := func(scope *bridgev1.RuntimeScope) string {
+		t.Helper()
+		stored, storeErr := server.StoreThreadPrompt(ctx, &bridgev1.StoreThreadPromptRequest{Scope: scope, SystemSegmentsJson: `["third"]`, AnnouncedStateJson: `{}`, ExpectedPromptVersion: version(2)})
+		appended, appendErr := server.AppendRuntimeNotification(ctx, &bridgev1.AppendRuntimeNotificationRequest{Scope: scope, NoticeKey: "notice:incomplete", Text: "text", ExpectedPromptVersion: 2})
+		return fmt.Sprintf("store stale=%t %v; append stale=%t %v", stored.GetStale() != nil, status.Code(storeErr), appended.GetStale() != nil, status.Code(appendErr))
+	}
+	if got, want := incomplete(scope)+" | "+incomplete(stale), "store stale=false InvalidArgument; append stale=false InvalidArgument | store stale=true OK; append stale=true OK"; got != want {
+		t.Fatalf("an incomplete prompt and notice under the current and a stale binding = %s; want %s", got, want)
+	}
+	if got := readPromptRow(t, admin, sessionID, threadID); got.version != 2 || got.segments != `["second"]` {
+		t.Fatalf("after the incomplete writes the row is %+v; want it unchanged", got)
 	}
 
 	appendNotice := func(scope *bridgev1.RuntimeScope, key, text, announced string, expected int64) *bridgev1.AppendRuntimeNotificationResponse {

@@ -19,9 +19,6 @@ import (
 const inputNoticeKeyPrefix = "input:"
 
 func (s *PostgreSQLBridgeAPIStore) StoreThreadPrompt(ctx context.Context, request *bridgev1.StoreThreadPromptRequest) (*bridgev1.StoreThreadPromptResponse, error) {
-	if request.GetSystemSegmentsJson() == "" || request.GetToolDefinitionsJson() == "" || request.GetAnnouncedStateJson() == "" {
-		return nil, status.Error(codes.InvalidArgument, "thread prompt is incomplete")
-	}
 	scope := request.GetScope()
 	now := s.now()
 	var response *bridgev1.StoreThreadPromptResponse
@@ -32,6 +29,9 @@ func (s *PostgreSQLBridgeAPIStore) StoreThreadPrompt(ctx context.Context, reques
 		}
 		if err := proof.requireCurrent(tx); err != nil {
 			return err
+		}
+		if request.GetSystemSegmentsJson() == "" || request.GetToolDefinitionsJson() == "" || request.GetAnnouncedStateJson() == "" {
+			return status.Error(codes.InvalidArgument, "thread prompt is incomplete")
 		}
 		version, found, err := lockThreadPromptVersionTx(ctx, tx, scope)
 		if err != nil {
@@ -105,13 +105,7 @@ func lockNoticeMailboxRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridge
 
 func (s *PostgreSQLBridgeAPIStore) AppendRuntimeNotification(ctx context.Context, request *bridgev1.AppendRuntimeNotificationRequest) (*bridgev1.AppendRuntimeNotificationResponse, error) {
 	key := request.GetNoticeKey()
-	if key == "" || request.GetAnnouncedStateJson() == "" || request.GetExpectedPromptVersion() <= 0 {
-		return nil, status.Error(codes.InvalidArgument, "runtime notification is incomplete")
-	}
 	runtimeInputID, inputKey := strings.CutPrefix(key, inputNoticeKeyPrefix)
-	if inputKey && runtimeInputID == "" {
-		return nil, status.Error(codes.InvalidArgument, "runtime notification key is invalid")
-	}
 	scope := request.GetScope()
 	now := s.now()
 	var response *bridgev1.AppendRuntimeNotificationResponse
@@ -122,6 +116,12 @@ func (s *PostgreSQLBridgeAPIStore) AppendRuntimeNotification(ctx context.Context
 		}
 		if err := proof.requireCurrent(tx); err != nil {
 			return err
+		}
+		if key == "" || request.GetAnnouncedStateJson() == "" || request.GetExpectedPromptVersion() <= 0 {
+			return status.Error(codes.InvalidArgument, "runtime notification is incomplete")
+		}
+		if inputKey && runtimeInputID == "" {
+			return status.Error(codes.InvalidArgument, "runtime notification key is invalid")
 		}
 		var existing int64
 		err = tx.QueryRow(ctx,
