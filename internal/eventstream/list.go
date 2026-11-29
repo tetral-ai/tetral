@@ -53,58 +53,34 @@ type ListResult struct {
 	NextPage *string `json:"next_page"`
 }
 
-// StreamChange is one change-feed row. The model-request fields are internal
-// correlation for End-group publication and preview closure; they never reach
-// the public event projection.
 type StreamChange struct {
-	StreamPosition int64
-	Event          Event
-	// Sequence is the event's thread-local sequence.
-	Sequence int64
-	// ModelRequestID is the producing model request, empty for other events.
-	ModelRequestID string
-	// RequestStartStreamPosition and RequestStartEventID identify that
-	// request's span.model_request_start by insert position and event ID.
+	StreamPosition             int64
+	Event                      Event
+	Sequence                   int64
+	ModelRequestID             string
 	RequestStartStreamPosition int64
 	RequestStartEventID        string
-	// RequestKind is the request kind recorded on that Start.
-	RequestKind string
-	// ThreadRole is the event thread's role, empty for session-level events.
-	ThreadRole string
-	// DeferredMessage marks a generated agent.message selected without its
-	// payload; its body is published only within its request's End group.
-	DeferredMessage bool
+	RequestKind                string
+	ThreadRole                 string
+	DeferredMessage            bool
 }
 
-// ReadScope selects either the session-visible feed or one public thread.
 type ReadScope struct {
 	WorkspaceID workspace.ID
 	SessionID   string
 	ThreadID    string
 }
 
-// PreviewRequest is the database admission descriptor for a private
-// request_open frame, read from the exact scoped Start and its thread row.
 type PreviewRequest struct {
-	// StartStreamPosition is the Start's insert position, compared with a
-	// connection's opening mark.
 	StartStreamPosition int64
-	// RequestKind is the request kind recorded on the Start.
-	RequestKind string
-	// ThreadRole and ThreadVisibility come from the Start's thread row.
-	// ThreadVisibility is always public here because the thread readability
-	// gate admits only public threads, and IsPrimaryThread restates
-	// ThreadRole == "main"; both remain explicit admission facts.
-	ThreadRole       string
-	ThreadVisibility string
-	IsPrimaryThread  bool
-	// Ended reports whether the request's durable End exists.
-	Ended bool
+	RequestKind         string
+	ThreadRole          string
+	ThreadVisibility    string
+	IsPrimaryThread     bool
+	Ended               bool
 }
 
-// RequestFinalMessage is one complete committed agent.message of an End group.
 type RequestFinalMessage struct {
-	// Sequence is the message's thread-local sequence, used as the page cursor.
 	Sequence int64
 	Event    Event
 }
@@ -212,7 +188,6 @@ func decodeListOptions(request *http.Request, allowFilters bool) (ListOptions, e
 		}
 		limit = parsed
 	}
-	// An empty page is how the SDK sends a null cursor; it asks for the first page.
 	page := ""
 	if raw, ok := values["page"]; ok {
 		if len(raw) != 1 {
@@ -341,9 +316,6 @@ func createdAtQueryValue(values map[string][]string, key string) (string, error)
 
 const sessionEventCreatedAtFormat = "2006-01-02T15:04:05.000000000Z"
 
-// normalizeCreatedAtFilter returns the UTC text PostgreSQL parses. PostgreSQL
-// rejects year 0 and the format has four-digit years, so the UTC year must be
-// 1-9999.
 func normalizeCreatedAtFilter(raw string) (string, error) {
 	parsed, err := time.Parse(time.RFC3339Nano, raw)
 	utc := parsed.UTC()
