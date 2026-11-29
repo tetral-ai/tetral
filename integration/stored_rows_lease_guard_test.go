@@ -116,24 +116,25 @@ type leaseGuardCase struct {
 	set      func(s *rowsSession) (inputID string, lease func() *queue.Job)
 	requests int
 	kind     string
+	ended    guardedRows
 }
 
 func TestAWorkerWhoseLeaseIsGonePreparesNothingAndTheHoldersDeliveryEndsAsWithNoFormerWorker(t *testing.T) {
 	cases := []leaseGuardCase{
-		{name: "a message of an unbound Session", requests: 1, kind: "messages", set: func(s *rowsSession) (string, func() *queue.Job) {
+		{name: "a message of an unbound Session", requests: 1, kind: "messages", ended: guardedRows{bindings: 1, row: "accepted", claim: "- false", job: "acknowledged -"}, set: func(s *rowsSession) (string, func() *queue.Job) {
 			inputID := s.message("hello")
 			return inputID, func() *queue.Job { return s.leaseInput(inputID) }
 		}},
-		{name: "a configuration of an unbound Session", requests: 0, kind: "runtime_config", set: func(s *rowsSession) (string, func() *queue.Job) {
+		{name: "a configuration of an unbound Session", requests: 0, kind: "runtime_config", ended: guardedRows{bindings: 0, claim: "- false", job: "acknowledged -"}, set: func(s *rowsSession) (string, func() *queue.Job) {
 			s.changeTools("unbound_lookup")
 			return "", s.leaseConfig
 		}},
-		{name: "a configuration of a bound Session", requests: 1, kind: "runtime_config", set: func(s *rowsSession) (string, func() *queue.Job) {
+		{name: "a configuration of a bound Session", requests: 1, kind: "runtime_config", ended: guardedRows{bindings: 1, claim: "- false", job: "acknowledged -"}, set: func(s *rowsSession) (string, func() *queue.Job) {
 			s.bindWithAnEarlierTurn()
 			s.changeTools("bound_lookup")
 			return "", s.leaseConfig
 		}},
-		{name: "the cleanup of a deleted Session", requests: 1, kind: "cleanup", set: func(s *rowsSession) (string, func() *queue.Job) {
+		{name: "the cleanup of a deleted Session", requests: 1, kind: "cleanup", ended: guardedRows{bindings: 0, claim: "- false", job: "acknowledged -"}, set: func(s *rowsSession) (string, func() *queue.Job) {
 			s.acceptByTheRuntime(s.message("bind the Session"))
 			if _, err := s.sessions.Delete(s.ctx, workspace.DefaultID, s.sessionID); err != nil {
 				s.t.Fatalf("the deletion of the Session: %v", err)
@@ -193,8 +194,9 @@ func TestAWorkerWhoseLeaseIsGonePreparesNothingAndTheHoldersDeliveryEndsAsWithNo
 				if requests := len(pod.received()) - before; requests != c.requests || (result.Status != jobrunner.RuntimeDeliveryAccepted && result.Status != jobrunner.RuntimeDeliveryDuplicate) {
 					t.Fatalf("the second worker's delivery = %s with %d requests; want it to end with %d", result.Status, requests, c.requests)
 				}
-				ended := s.guardedRows(inputID, second)
-				t.Logf("the first worker left %+v; the second worker ended with %+v", untouched, ended)
+				if ended := s.guardedRows(inputID, second); ended != c.ended {
+					t.Fatalf("the second worker ended with the rows %+v; want %+v", ended, c.ended)
+				}
 			})
 		}
 	}
