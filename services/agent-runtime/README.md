@@ -420,8 +420,13 @@ row for the repeat and answers `CLEANUP_FAILED`, retryable; one answered
 `stale` ends the pod's hold: no further thread hands back, the Session's Scope
 drains and the cleanup, with each request that joined it, answers
 `CLEANUP_FAILED`, retryable. A cleanup whose reason is `OPERATOR_REQUESTED`
-belongs to a deleted Session: it asks no thread anything, hands nothing back,
-drains the Session and answers `completed`. A Session whose first load is
+belongs to a deleted Session: it ends the residency when the pod admits it,
+asks no thread anything, hands nothing back, stops the Session's work without
+waiting for any Bridge reply, and answers `completed` once the Scope has
+drained. An expired cleanup of that residency still in progress then starts no
+further hand-back, and it answers `CLEANUP_FAILED`, retryable, with each
+request that joined it, whatever a hand-back sent before the deletion is
+answered; one that had finished before the deletion keeps its `completed`. A Session whose first load is
 still in flight answers an expired cleanup `SESSION_BUSY`; a deleted Session's
 cleanup ends that load with the Session's Scope, answers each delivery that
 waits for it `CONTEXT_LOAD_FAILED`, retryable, and answers `completed` once

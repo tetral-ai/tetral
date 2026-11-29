@@ -235,7 +235,6 @@ enum SessionCommand {
     },
     Sweep,
     Leave {
-        reason: CleanupReason,
         reply: QueueSender<Leaving>,
     },
 }
@@ -456,12 +455,8 @@ impl SessionHandle {
         }
     }
 
-    async fn leave(
-        &self,
-        reason: CleanupReason,
-        signal: &StopSignal,
-    ) -> Result<Leaving, SessionGone> {
-        self.ask(|reply| SessionCommand::Leave { reason, reply }, signal)
+    async fn leave(&self, signal: &StopSignal) -> Result<Leaving, SessionGone> {
+        self.ask(|reply| SessionCommand::Leave { reply }, signal)
             .await
     }
 
@@ -1038,6 +1033,12 @@ impl<B: BridgeCalls> Registry<B> {
                 ..
             }) => return self.drop_loading(flight, request, reply, signal).await,
             Some(Entry {
+                state: EntryState::Resident(_),
+                ..
+            }) if request.reason == CleanupReason::OperatorRequested => {
+                return self.drop_resident(flight, request, reply);
+            }
+            Some(Entry {
                 state: EntryState::Resident(handle),
                 residency,
                 ..
@@ -1090,6 +1091,39 @@ impl<B: BridgeCalls> Registry<B> {
             let settled = Settled::Config(ConfigAnswer::NoResidency);
             self.settle(&config_flight(&config), settled, signal).await;
         }
+        let registry = self.messages.clone();
+        let pod_signal = self.pod.signal();
+        let scope = entry.scope;
+        drop(self.pod.spawn(async move {
+            scope.close().await;
+            let answer = CleanupAnswer::Completed;
+            let settled = RegistryMessage::CleanupSettled { flight, answer };
+            drop(registry.send(settled, &pod_signal, None).await);
+        }));
+    }
+
+    fn drop_resident(
+        &mut self,
+        flight: FlightKey,
+        request: CleanupRequest,
+        reply: QueueSender<CleanupAnswer>,
+    ) {
+        let Some(entry) = self.sessions.remove(&request.key) else {
+            panic!("a resident session is dropped only while the registry holds its entry");
+        };
+        let EntryState::Resident(handle) = entry.state else {
+            panic!("only a resident entry is dropped as resident");
+        };
+        handle.deleted.set();
+        self.active.add(-1.0, &[]);
+        self.flights.insert(
+            flight.clone(),
+            Flight {
+                identity: request.identity,
+                first: Waiter::Cleanup(reply),
+                waiters: Vec::new(),
+            },
+        );
         let registry = self.messages.clone();
         let pod_signal = self.pod.signal();
         let scope = entry.scope;
@@ -1370,8 +1404,8 @@ impl<B: BridgeCalls> Session<B> {
                     answer(&reply, acceptance, &signal).await;
                 }
                 SessionCommand::Sweep => self.sweep(&signal).await,
-                SessionCommand::Leave { reason, reply } => {
-                    let leaving = self.leave(reason, &signal).await;
+                SessionCommand::Leave { reply } => {
+                    let leaving = self.leave(&signal).await;
                     answer(&reply, leaving, &signal).await;
                     if matches!(leaving, Leaving::Left | Leaving::HoldEnded) {
                         return;
@@ -1541,11 +1575,7 @@ impl<B: BridgeCalls> Session<B> {
         }
     }
 
-    async fn leave(&mut self, reason: CleanupReason, signal: &StopSignal) -> Leaving {
-        if reason == CleanupReason::OperatorRequested {
-            self.deleted.set();
-            return Leaving::Left;
-        }
+    async fn leave(&mut self, signal: &StopSignal) -> Leaving {
         if self
             .threads
             .values()
@@ -1567,6 +1597,9 @@ impl<B: BridgeCalls> Session<B> {
         }
         let mut leaving = Leaving::Left;
         for handle in &closed {
+            if self.deleted.is_set() {
+                return Leaving::Failed;
+            }
             match handle.hand_back(signal).await {
                 Ok(HandBack::HandedBack) => {}
                 Ok(HandBack::Stale) => {
@@ -1578,6 +1611,9 @@ impl<B: BridgeCalls> Session<B> {
                     return Leaving::Failed;
                 }
             }
+        }
+        if self.deleted.is_set() {
+            return Leaving::Failed;
         }
         for (thread, handle) in resident {
             let _ = handle.leave(signal).await;
@@ -1791,11 +1827,17 @@ async fn leave_session(
     signal: &StopSignal,
 ) -> CleanupAnswer {
     let key = request.key.clone();
-    let answer = match handle.leave(request.reason, signal).await {
+    let answer = match handle.leave(signal).await {
         Ok(Leaving::Busy) => return CleanupAnswer::Rejected(CleanupRejection::SessionBusy),
         Ok(Leaving::Failed) => return CleanupAnswer::Rejected(CleanupRejection::CleanupFailed),
         Ok(Leaving::HoldEnded) => CleanupAnswer::Rejected(CleanupRejection::CleanupFailed),
-        Ok(Leaving::Left) | Err(_) => CleanupAnswer::Completed,
+        Ok(Leaving::Left) => CleanupAnswer::Completed,
+        Err(SessionGone) => match handle.ended() {
+            SessionEnd::Deleted => {
+                return CleanupAnswer::Rejected(CleanupRejection::CleanupFailed);
+            }
+            SessionEnd::Released => CleanupAnswer::Completed,
+        },
     };
     let release = |reply| RegistryMessage::Release {
         key,

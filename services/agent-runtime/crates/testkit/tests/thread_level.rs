@@ -400,7 +400,9 @@ use std::time::Duration;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 
-use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, ThreadReadiness};
+use tetral_runtime_core::session::{
+    RegistrySettings, SessionCapacity, SessionEnd, ThreadReadiness,
+};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_core::thread::task::ThreadHandle;
 use tetral_runtime_testkit::fake_bridge::{CallEnd, HeldCall};
@@ -2864,6 +2866,172 @@ fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_
 enum FirstLoad {
     HeldThroughTheDrain,
     PublishedFirst,
+}
+
+#[test]
+fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_the_release_fails_with_no_further_hand_back()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let session = "sesn_x";
+        let deletion = || {
+            let mut deletion = cleanup_request(session, BINDING_GENERATION, "cleanup_deleted");
+            deletion.reason = pod::CleanupSessionReason::OperatorRequested as i32;
+            deletion
+        };
+        let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}}"#;
+
+        let mut pod = start(&recorded);
+        let signal = pod.root.signal();
+        let owing = owing_a_hand_back(&mut pod, session).await;
+        let child = idle_thread_in_memory(&mut pod, session, "sthr_x_child", "subagent").await;
+        let child_report = pod
+            .accept_non_starting(non_starting_request(
+                session,
+                "sthr_x_child",
+                "drive_sync:dsr_child",
+                "drive_sync",
+                report,
+            ))
+            .answer()
+            .await;
+        let old = pod
+            .registry
+            .resident(key(session), &signal)
+            .await
+            .ok()
+            .flatten();
+        let waiter_scope = pod.root.child();
+        let mut request = tonic::Request::new(input_request(
+            session,
+            "sthr_x_child",
+            "rin_waiting",
+            &messages_command(&["waiting"]),
+        ));
+        request
+            .extensions_mut()
+            .insert(tetral_runtime_pod::grpc_server::RequestScope {
+                spawner: waiter_scope.spawner(),
+            });
+        let commands = std::sync::Arc::clone(&pod.commands);
+        let mut waiter = std::pin::pin!(commands.accept_input(request));
+        let mut waiting = vec![polled_once(waiter.as_mut()).await];
+        let _ = pod.registry.resident(key(session), &signal).await;
+        waiting.push(polled_once(waiter.as_mut()).await);
+        if let Some(old) = &old {
+            let _ = old.thread_context(&signal).await;
+        }
+        let expired = pod.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_idle"));
+        let (first, (first_thread, first_rows)) = hand_back_held(&mut pod).await;
+        let joined = pod.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_idle"));
+        let deleted =
+            tokio::time::timeout(Duration::from_millis(100), pod.cleanup(deletion()).answer())
+                .await
+                .ok();
+        let ended = old.as_ref().map(|old| old.ended());
+        let late_reply = first.answer(&handed_back(first_rows));
+        for _ in 0..HANDLER_TURNS {
+            tokio::task::yield_now().await;
+        }
+        let expired_answer = expired.answer().await;
+        let joined_answer = joined.answer().await;
+        let mut calls = Vec::new();
+        let waited = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                tokio::select! {
+                    end = &mut waiter => {
+                        break end
+                            .map(|answer| answer.into_inner())
+                            .map_err(|status| (status.code(), status.message().to_owned()));
+                    }
+                    call = pod.bridge.next() => {
+                        calls.push(call.method);
+                        call.fail(GrpcCode::FailedPrecondition);
+                    }
+                }
+            }
+        })
+        .await
+        .ok();
+        while let Some(call) = pod.bridge.try_next() {
+            calls.push(call.method);
+        }
+        let after = (
+            pod.registry
+                .resident(key(session), &signal)
+                .await
+                .map(|handle| handle.is_some()),
+            pod.active_sessions().await,
+        );
+        drop(waiter_scope);
+        pod.root.close().await;
+
+        let mut pod = start(&recorded);
+        let signal = pod.root.signal();
+        let finished_owing = owing_a_hand_back(&mut pod, session).await;
+        let finished = pod.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_idle"));
+        let (held, (_, rows)) = hand_back_held(&mut pod).await;
+        let finished_reply = held.answer(&handed_back(rows));
+        let mut released = false;
+        for _ in 0..HANDLER_TURNS {
+            released = matches!(pod.registry.resident(key(session), &signal).await, Ok(None));
+            if released {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let deleted_after = pod.cleanup(deletion()).answer().await;
+        let finished_answer = finished.answer().await;
+        pod.root.close().await;
+
+        let failed = cleanup_rejected(pod::CleanupSessionFailure::CleanupFailed, true);
+        assert_eq!(
+            (
+                (owing, child, child_report, waiting, first_thread),
+                (deleted, ended, late_reply, expired_answer, joined_answer),
+                (waited, calls, after),
+                (
+                    finished_owing,
+                    finished_reply,
+                    released,
+                    deleted_after,
+                    finished_answer
+                ),
+            ),
+            (
+                (
+                    (duplicate(), non_starting_accepted()),
+                    duplicate(),
+                    non_starting_accepted(),
+                    vec![true, true],
+                    "sthr_sesn_x".to_owned(),
+                ),
+                (
+                    Some(completed()),
+                    Some(SessionEnd::Deleted),
+                    CallEnd::Dropped,
+                    failed.clone(),
+                    failed,
+                ),
+                (
+                    Some(input_rejected(
+                        pod::AcceptInputFailure::ContextLoadFailed,
+                        true
+                    )),
+                    Vec::<&str>::new(),
+                    (Ok(false), "runtimepod_active_sessions 0".to_owned()),
+                ),
+                (
+                    (duplicate(), non_starting_accepted()),
+                    CallEnd::RanToItsAnswer,
+                    true,
+                    completed(),
+                    completed(),
+                ),
+            )
+        );
+    });
 }
 
 #[test]
