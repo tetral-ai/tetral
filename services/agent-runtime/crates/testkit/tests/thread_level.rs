@@ -395,7 +395,7 @@ use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 
 use tetral_runtime_core::session::{RegistrySettings, ThreadReadiness};
-use tetral_runtime_testkit::fake_bridge::HeldCall;
+use tetral_runtime_testkit::fake_bridge::{CallEnd, HeldCall};
 use tetral_runtime_testkit::pod_harness::recorded_telemetry;
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
 
@@ -2494,4 +2494,115 @@ fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_
         );
         pod.root.close().await;
     });
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoadAnswer {
+    BeforeTheCleanup,
+    AfterTheDrain,
+}
+
+#[test]
+fn the_cleanup_of_a_deleted_session_ends_its_first_load_in_either_order_and_an_expired_one_meets_it_busy()
+ {
+    for order in [LoadAnswer::BeforeTheCleanup, LoadAnswer::AfterTheDrain] {
+        let recorded = recorded_telemetry();
+        let _installed = recorded.telemetry.install_scoped();
+        run(TestClock::RealOnOneThread, async {
+            let mut pod = start(&recorded);
+            let resident = idle_thread_in_memory(&mut pod, "sesn_t", "sthr_t", "main").await;
+            let delivery = pod
+                .accept_input(input_request(
+                    "sesn_s",
+                    "sthr_s",
+                    "rin_1",
+                    &messages_command(&["hello"]),
+                ))
+                .answer();
+            let held = pod.bridge.next().await;
+            let expired = pod
+                .cleanup(cleanup_request(
+                    "sesn_s",
+                    BINDING_GENERATION,
+                    "cleanup_expired",
+                ))
+                .answer()
+                .await;
+            let neighbour = pod
+                .apply(apply_request(
+                    "sesn_t",
+                    BINDING_GENERATION,
+                    2,
+                    &config(2, "Operate.", true),
+                ))
+                .answer()
+                .await;
+            let mut deletion = cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_deleted");
+            deletion.reason = pod::CleanupSessionReason::OperatorRequested as i32;
+            let (load_end, deleted) = match order {
+                LoadAnswer::BeforeTheCleanup => {
+                    let load_end = held.answer(&thread_load("sthr_s", "main"));
+                    let deleted = pod.cleanup(deletion).answer();
+                    (
+                        load_end,
+                        tokio::time::timeout(Duration::from_secs(5), deleted).await,
+                    )
+                }
+                LoadAnswer::AfterTheDrain => {
+                    let deleted = pod.cleanup(deletion).answer();
+                    let deleted = tokio::time::timeout(Duration::from_secs(5), deleted).await;
+                    (held.answer(&thread_load("sthr_s", "main")), deleted)
+                }
+            };
+            let delivery = delivery.await;
+            for _ in 0..HANDLER_TURNS {
+                tokio::task::yield_now().await;
+            }
+            let signal = pod.root.signal();
+            let after = (
+                pod.registry
+                    .resident(key("sesn_s"), &signal)
+                    .await
+                    .map(|handle| handle.is_some()),
+                pod.registry
+                    .resident(key("sesn_t"), &signal)
+                    .await
+                    .map(|handle| handle.is_some()),
+                pod.active_sessions().await,
+                methods_of(&pending_calls(&mut pod)),
+            );
+            let load_end_wanted = match order {
+                LoadAnswer::BeforeTheCleanup => CallEnd::RanToItsAnswer,
+                LoadAnswer::AfterTheDrain => CallEnd::Dropped,
+            };
+            assert_eq!(
+                (
+                    order,
+                    resident,
+                    expired,
+                    neighbour,
+                    deleted.ok(),
+                    delivery,
+                    load_end,
+                    after
+                ),
+                (
+                    order,
+                    duplicate(),
+                    cleanup_rejected(pod::CleanupSessionFailure::SessionBusy, true),
+                    applied(),
+                    Some(completed()),
+                    input_rejected(pod::AcceptInputFailure::ContextLoadFailed, true),
+                    load_end_wanted,
+                    (
+                        Ok(false),
+                        Ok(true),
+                        "runtimepod_active_sessions 1".to_owned(),
+                        vec![]
+                    ),
+                )
+            );
+            pod.root.close().await;
+        });
+    }
 }

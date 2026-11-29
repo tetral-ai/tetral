@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -527,6 +527,7 @@ struct Registry<B> {
     settings: RegistrySettings,
     active: Gauge,
     next_residency: u64,
+    dropped: BTreeSet<Residency>,
     sessions: BTreeMap<SessionKey, Entry>,
     flights: BTreeMap<FlightKey, Flight>,
 }
@@ -548,6 +549,7 @@ impl<B: BridgeCalls> Registry<B> {
                 .registry()
                 .gauge(ACTIVE_SESSIONS.0, ACTIVE_SESSIONS.1, &[]),
             next_residency: 0,
+            dropped: BTreeSet::new(),
             sessions: BTreeMap::new(),
             flights: BTreeMap::new(),
         }
@@ -758,6 +760,9 @@ impl<B: BridgeCalls> Registry<B> {
         outcome: Result<SessionHandle, LoadEnd>,
         signal: &StopSignal,
     ) {
+        if self.dropped.remove(&residency) {
+            return;
+        }
         let loading = self.sessions.get(&key).is_some_and(|entry| {
             entry.residency == residency && matches!(entry.state, EntryState::Loading { .. })
         });
@@ -907,10 +912,14 @@ impl<B: BridgeCalls> Registry<B> {
             Some(Entry {
                 state: EntryState::Loading { .. },
                 ..
-            }) => {
+            }) if request.reason == CleanupReason::Expired => {
                 let rejected = CleanupAnswer::Rejected(CleanupRejection::SessionBusy);
                 return answer(&reply, rejected, signal).await;
             }
+            Some(Entry {
+                state: EntryState::Loading { .. },
+                ..
+            }) => return self.drop_loading(flight, request, reply, signal).await,
             Some(Entry {
                 state: EntryState::Resident(handle),
                 residency,
@@ -929,6 +938,47 @@ impl<B: BridgeCalls> Registry<B> {
         let pod_signal = self.pod.signal();
         drop(self.pod.spawn(async move {
             let answer = leave_session(handle, &request, residency, &registry, &pod_signal).await;
+            let settled = RegistryMessage::CleanupSettled { flight, answer };
+            drop(registry.send(settled, &pod_signal, None).await);
+        }));
+    }
+
+    async fn drop_loading(
+        &mut self,
+        flight: FlightKey,
+        request: CleanupRequest,
+        reply: QueueSender<CleanupAnswer>,
+        signal: &StopSignal,
+    ) {
+        let Some(entry) = self.sessions.remove(&request.key) else {
+            panic!("a loading session is dropped only while the registry holds its entry");
+        };
+        let EntryState::Loading { waiters, configs } = entry.state else {
+            panic!("only a loading entry is dropped before its load ends");
+        };
+        self.dropped.insert(entry.residency);
+        self.flights.insert(
+            flight.clone(),
+            Flight {
+                identity: request.identity,
+                first: Waiter::Cleanup(reply),
+                waiters: Vec::new(),
+            },
+        );
+        let failure = ReadinessFailure::Failed(RuntimeFailure::BridgeCall(GrpcCode::Cancelled));
+        for waiter in waiters {
+            answer(&waiter, Err(failure.clone()), signal).await;
+        }
+        for config in configs {
+            let settled = Settled::Config(ConfigAnswer::NoResidency);
+            self.settle(&config_flight(&config), settled, signal).await;
+        }
+        let registry = self.messages.clone();
+        let pod_signal = self.pod.signal();
+        let scope = entry.scope;
+        drop(self.pod.spawn(async move {
+            scope.close().await;
+            let answer = CleanupAnswer::Completed;
             let settled = RegistryMessage::CleanupSettled { flight, answer };
             drop(registry.send(settled, &pod_signal, None).await);
         }));
