@@ -641,7 +641,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeSessionDeleteCleanup(ctx contex
 	if stale {
 		return RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate}, nil
 	}
-	if err := imagestore.DeleteSession(ctx, s.Client, s.AttachmentBlobStore, workspace.ID(job.WorkspaceID), job.SessionID); err != nil {
+	underLease := func(ctx context.Context, tx *dbconnect.Tx) error { return requireRuntimeJobLeaseTx(ctx, tx, job) }
+	if err := imagestore.DeleteSession(ctx, s.Client, s.AttachmentBlobStore, workspace.ID(job.WorkspaceID), job.SessionID, underLease); err != nil {
+		if errors.Is(err, errRuntimeDeliveryLeaseLost) {
+			return RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}, nil
+		}
 		return RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: true, ErrorKind: "attachment_cleanup_failed", ErrorMessage: "attachment cleanup failed"}, nil
 	}
 	return RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}, nil

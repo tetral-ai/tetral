@@ -115,3 +115,97 @@ func cleanupMinIO(t *testing.T) *blob.S3BlobStore {
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
+
+type takingBlobStore struct {
+	blob.BlobStore
+	take func()
+}
+
+func (s *takingBlobStore) Delete(ctx context.Context, key string) error {
+	if take := s.take; take != nil {
+		s.take = nil
+		take()
+	}
+	return s.BlobStore.Delete(ctx, key)
+}
+
+func TestSessionDeleteCleanupRemovesNoAttachmentRowAfterItsLeaseWasTakenAndTheHolderFinishes(t *testing.T) {
+	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+	const deleted = "sesn_delete_attachments_taken"
+	sessionfixture.SeedBridgeAPISession(t, admin, "default", deleted, "thr_"+deleted)
+	blobs := cleanupMinIO(t)
+	roles := storagetest.OpenWorkloadDB(t, admin, "job_runner")
+	writer := dbconnect.NewClientForTesting(roles.OpenWorkload(t, "api", nil))
+	for _, data := range []string{"first attachment", "second attachment"} {
+		uploaded, err := imagestore.Upload(context.Background(), writer, blobs, workspace.DefaultID, "image/png", []byte(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.WithWorkspaceTx(context.Background(), "default", "test.store_attachment", func(tx *dbconnect.Tx) error {
+			_, err := imagestore.Store(context.Background(), tx, workspace.DefaultID, uploaded, deleted, "thr_"+deleted)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(roles.OpenWorkload(t, "api", nil))).WithWorkspaceTx(context.Background(), workspace.DefaultID, func(tx session.Transaction) error {
+		return tx.DeleteSession(context.Background(), deleted)
+	}); err != nil {
+		t.Fatalf("delete the Session: %v", err)
+	}
+	var cleanupID string
+	if err := admin.QueryRow(`SELECT delete_cleanup_id FROM sessions WHERE workspace_id='default' AND id=$1`, deleted).Scan(&cleanupID); err != nil {
+		t.Fatal(err)
+	}
+	former := leasedQueueJob(t, admin, queue.FormatSessionDeleteCleanupDedupeKey(workspace.DefaultID, deleted, cleanupID))
+	holder := former
+	holder.LeaseToken = "lease_of_the_holder"
+	taking := &takingBlobStore{BlobStore: blobs}
+	taking.take = func() {
+		taken := make(chan error, 1)
+		go func() {
+			_, err := admin.Exec(`UPDATE queue_jobs SET lease_token=$2 WHERE id=$1`, former.JobID, holder.LeaseToken)
+			taken <- err
+		}()
+		for deadline := time.Now().Add(10 * time.Second); ; {
+			var waiting bool
+			if err := admin.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'UPDATE queue_jobs SET lease_token%')`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting {
+				return
+			}
+			select {
+			case err := <-taken:
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			default:
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the takeover never waited for the former worker's transaction")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(roles.DB), admin, 9090)
+	store.AttachmentBlobStore = taking
+	rows := func() int {
+		t.Helper()
+		var count int
+		if err := admin.QueryRow(`SELECT count(*) FROM session_attachments WHERE session_id=$1`, deleted).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	formerResult, formerErr := store.finalizeSessionDeleteCleanup(context.Background(), former)
+	afterFormer := rows()
+	holderResult, holderErr := store.finalizeSessionDeleteCleanup(context.Background(), holder)
+	got := fmt.Sprintf("former %s %v rows=%d; holder %s %v rows=%d first=%t second=%t", formerResult.Status, formerErr, afterFormer, holderResult.Status, holderErr, rows(),
+		cleanupBlobExists(t, blobs, "first attachment"), cleanupBlobExists(t, blobs, "second attachment"))
+	want := fmt.Sprintf("former %s <nil> rows=1; holder %s <nil> rows=0 first=false second=false", RuntimeDeliveryAuthorityLost, RuntimeDeliveryAccepted)
+	if got != want {
+		t.Fatalf("the delete job's attachment removal under a taken and a held lease = %s; want %s", got, want)
+	}
+}

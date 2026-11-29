@@ -209,7 +209,7 @@ func releaseDueUploads(ctx context.Context, client *dbconnect.Client, blobs blob
 	return failed, firstFailure, nil
 }
 
-func DeleteSession(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, ws workspace.ID, sessionID string) error {
+func DeleteSession(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, ws workspace.ID, sessionID string, authority func(context.Context, *dbconnect.Tx) error) error {
 	var hashes []string
 	err := client.WithWorkspaceReadOnlyTx(ctx, string(ws), "imagestore.session_contents", func(tx *dbconnect.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT DISTINCT content_sha256 FROM session_attachments WHERE workspace_id=$1 AND session_id=$2`, string(ws), sessionID)
@@ -231,6 +231,9 @@ func DeleteSession(ctx context.Context, client *dbconnect.Client, blobs blob.Blo
 	}
 	for _, hash := range hashes {
 		if err := client.WithWorkspaceTx(ctx, string(ws), "imagestore.delete_session_content", func(tx *dbconnect.Tx) error {
+			if err := authority(ctx, tx); err != nil {
+				return err
+			}
 			if err := lockContent(ctx, tx, string(ws), hash); err != nil {
 				return err
 			}

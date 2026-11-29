@@ -373,7 +373,10 @@ remains the final authority.
 custody, then deletes the Session's image store attachments
 (`imagestore.DeleteSession`: every row, and the bytes no other Session's row and
 no upload entry names; a failure retries the job with
-`attachment_cleanup_failed`). It keeps the Session's `session_background_tasks`
+`attachment_cleanup_failed`). Each transaction that removes rows asserts the
+job's exact lease, and a worker whose lease is gone removes nothing more and
+answers that it lost its authority; the removal of the bytes is idempotent and
+the next holder repeats it. It keeps the Session's `session_background_tasks`
 rows, the history of its tasks.
 
 ## Delivery and custody
