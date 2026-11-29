@@ -15,8 +15,9 @@ use crate::bridge_policy::EncodedBytes;
 use crate::failures::RuntimeFailure;
 use crate::grpc_code::GrpcCode;
 use crate::ids::{
-    BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest,
-    RequestIdentity, RescheduleBudget, RuntimeInputId, SessionId, SessionThreadId, WorkspaceId,
+    BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest, PodUid,
+    RequestIdentity, RescheduleBudget, RuntimeInputId, RuntimeProcessId, SessionId,
+    SessionThreadId, WorkspaceId,
 };
 use crate::machine_table::{
     MachineMessage, MachineRow, apply_machine_message, parse_machine_table,
@@ -1493,6 +1494,8 @@ struct ScopeIds {
     thread: SessionThreadId,
     binding: BindingId,
     generation: BindingGeneration,
+    pod: PodUid,
+    process: RuntimeProcessId,
 }
 
 impl ScopeIds {
@@ -1504,6 +1507,8 @@ impl ScopeIds {
             thread: SessionThreadId(scope.session_thread_id.clone()),
             binding: BindingId(binding.binding_id),
             generation: BindingGeneration(binding.binding_generation),
+            pod: PodUid(binding.target_pod_uid),
+            process: RuntimeProcessId(binding.runtime_process_id),
         }
     }
 
@@ -1514,6 +1519,8 @@ impl ScopeIds {
             thread: &self.thread,
             binding: &self.binding,
             generation: &self.generation,
+            pod: &self.pod,
+            process: &self.process,
         }
     }
 }

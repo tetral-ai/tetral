@@ -5,7 +5,7 @@ use serde_json::Value;
 use tetral_runtime_core::bridge_policy::EncodedBytes;
 use tetral_runtime_core::ids::RuntimeInputId;
 use tetral_runtime_core::ids::{
-    BindingGeneration, BindingId, SessionId, SessionThreadId, WorkspaceId,
+    BindingGeneration, BindingId, PodUid, RuntimeProcessId, SessionId, SessionThreadId, WorkspaceId,
 };
 use tetral_runtime_core::thread::StoredThread;
 use tetral_runtime_core::thread::load::LoadAssembly;
@@ -30,12 +30,16 @@ fn decoded(response: bridge::LoadContextResponse) -> StoredThread {
     let session = SessionId("sesn_vector".to_owned());
     let binding = BindingId("bind_vector".to_owned());
     let generation = BindingGeneration(1);
+    let pod = PodUid(POD_UID.to_owned());
+    let process = RuntimeProcessId(PROCESS.to_owned());
     let scope = LoadScope {
         workspace: &workspace,
         session: &session,
         thread: &thread,
         binding: &binding,
         generation: &generation,
+        pod: &pod,
+        process: &process,
     };
     let whole = LoadAssembly::start(response)
         .and_then(LoadAssembly::finish)
@@ -351,6 +355,8 @@ fn the_draft_of_each_loaded_message_row_is_job_runners_command_and_its_widest_me
                 SessionThreadId(command.session_thread_id.clone()),
                 BindingId(command.binding_id.clone()),
                 BindingGeneration(command.binding_generation),
+                PodUid(command.target_pod_uid.clone()),
+                RuntimeProcessId(command.runtime_process_id.clone()),
             );
             let scope = LoadScope {
                 workspace: &scope_ids.0,
@@ -358,6 +364,8 @@ fn the_draft_of_each_loaded_message_row_is_job_runners_command_and_its_widest_me
                 thread: &scope_ids.2,
                 binding: &scope_ids.3,
                 generation: &scope_ids.4,
+                pod: &scope_ids.5,
+                process: &scope_ids.6,
             };
             let widest = widest_message_command_bytes(
                 &scope,
@@ -365,8 +373,6 @@ fn the_draft_of_each_loaded_message_row_is_job_runners_command_and_its_widest_me
                 &drafts,
             );
             let mut widened = command.clone();
-            widened.target_pod_uid = "p".repeat(253);
-            widened.runtime_process_id = "r".repeat(128);
             widened.input_order = (1 << 53) - 1;
             compared.push((
                 format!("{name} {}", command.runtime_input_id),
@@ -1966,15 +1972,19 @@ async fn replay(
             replayed.push(Replayed::Undelivered(role(undelivered)));
             continue;
         }
-        let mut command = accept_input_request(&step["command"]);
-        command.target_pod_uid = POD_UID.to_owned();
-        command.runtime_process_id = PROCESS.to_owned();
+        let command = accept_input_request(&step["command"]);
         let binding = (command.binding_id.clone(), command.binding_generation);
         if pod.as_ref().is_none_or(|(_, held)| *held != binding) {
             if let Some((old, _)) = pod.take() {
                 old.root.close().await;
             }
-            pod = Some((start(recorded), binding));
+            let serving = start_as(
+                recorded,
+                registry_settings(),
+                &command.target_pod_uid,
+                &command.runtime_process_id,
+            );
+            pod = Some((serving, binding));
         }
         let Some((pod, _)) = pod.as_mut() else {
             panic!("a pod serves each command");

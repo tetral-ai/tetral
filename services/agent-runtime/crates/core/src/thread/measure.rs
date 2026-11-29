@@ -3,11 +3,10 @@ use serde_json::{Map, Value};
 
 use crate::bridge_policy::EncodedBytes;
 use crate::ids::{
-    BindingGeneration, BindingId, RuntimeInputId, SessionId, SessionThreadId, WorkspaceId,
+    BindingGeneration, BindingId, PodUid, RuntimeInputId, RuntimeProcessId, SessionId,
+    SessionThreadId, WorkspaceId,
 };
 
-const WIDEST_ID_BYTES: usize = 128;
-const WIDEST_POD_UID_BYTES: usize = 253;
 const WIDEST_INPUT_ORDER: u64 = (1 << 53) - 1;
 const EMPTY_MESSAGES_COMMAND_BYTES: usize = r#"{"messages":[]}"#.len();
 const SIX_BYTE_ESCAPES: [char; 2] = ['\u{2028}', '\u{2029}'];
@@ -18,6 +17,8 @@ pub struct LoadScope<'a> {
     pub thread: &'a SessionThreadId,
     pub binding: &'a BindingId,
     pub generation: &'a BindingGeneration,
+    pub pod: &'a PodUid,
+    pub process: &'a RuntimeProcessId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,13 +38,13 @@ pub fn widest_message_command_bytes(
         + string_field(scope.thread.0.len())
         + string_field(scope.binding.0.len())
         + varint_field(u64::try_from(scope.generation.0).unwrap_or(u64::MAX))
-        + string_field(WIDEST_POD_UID_BYTES)
+        + string_field(scope.pod.0.len())
         + string_field(input.0.len())
         + varint_field(WIDEST_INPUT_ORDER)
         + 1
         + varint_bytes(messages as u64)
         + messages
-        + string_field(WIDEST_ID_BYTES);
+        + string_field(scope.process.0.len());
     EncodedBytes(bytes as u64)
 }
 

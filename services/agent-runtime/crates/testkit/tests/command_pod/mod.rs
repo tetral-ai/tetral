@@ -61,14 +61,18 @@ pub fn start(recorded: &Recorded) -> Pod {
 }
 
 pub fn start_with(recorded: &Recorded, settings: RegistrySettings) -> Pod {
+    start_as(recorded, settings, POD_UID, PROCESS)
+}
+
+pub fn start_as(recorded: &Recorded, settings: RegistrySettings, pod: &str, process: &str) -> Pod {
     let root = Scope::root();
     let (calls, bridge) = fake_bridge(bridge_method_policies());
     let metrics = recorded.telemetry.metrics();
     let registry = SessionRegistry::start(&root.spawner(), calls, &metrics, settings);
     let commands = Arc::new(PodCommands::new(
         registry.clone(),
-        POD_UID.to_owned(),
-        RuntimeProcessId(PROCESS.to_owned()),
+        pod.to_owned(),
+        RuntimeProcessId(process.to_owned()),
     ));
     Pod {
         root,

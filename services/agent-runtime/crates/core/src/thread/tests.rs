@@ -6,7 +6,8 @@ use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use crate::bridge_policy::EncodedBytes;
 use crate::failures::RuntimeFailure;
 use crate::ids::{
-    BindingGeneration, BindingId, EventId, RuntimeInputId, SessionId, SessionThreadId, WorkspaceId,
+    BindingGeneration, BindingId, EventId, PodUid, RuntimeInputId, RuntimeProcessId, SessionId,
+    SessionThreadId, WorkspaceId,
 };
 use crate::thread::StoredThread;
 use crate::thread::inputs::{
@@ -24,6 +25,8 @@ struct Ids {
     thread: SessionThreadId,
     binding: BindingId,
     generation: BindingGeneration,
+    pod: PodUid,
+    process: RuntimeProcessId,
 }
 
 fn ids() -> Ids {
@@ -33,6 +36,8 @@ fn ids() -> Ids {
         thread: SessionThreadId("sthr_01".to_owned()),
         binding: BindingId("bind_01".to_owned()),
         generation: BindingGeneration(7),
+        pod: PodUid("pod-uid-1".to_owned()),
+        process: RuntimeProcessId("process-1".to_owned()),
     }
 }
 
@@ -43,6 +48,8 @@ fn scope(ids: &Ids) -> LoadScope<'_> {
         thread: &ids.thread,
         binding: &ids.binding,
         generation: &ids.generation,
+        pod: &ids.pod,
+        process: &ids.process,
     }
 }
 
@@ -55,7 +62,7 @@ fn text_draft(text: &str) -> Value {
 }
 
 #[test]
-fn the_widest_measure_is_the_encoded_size_of_the_command_with_each_unstated_field_at_its_widest() {
+fn the_widest_measure_is_the_encoded_size_of_the_command_with_its_input_order_at_its_widest() {
     let ids = ids();
     let content = json!([
         {"type": "user.message", "content": [
@@ -78,13 +85,13 @@ fn the_widest_measure_is_the_encoded_size_of_the_command_with_each_unstated_fiel
         session_thread_id: ids.thread.0.clone(),
         binding_id: ids.binding.0.clone(),
         binding_generation: ids.generation.0,
-        target_pod_uid: "p".repeat(253),
+        target_pod_uid: ids.pod.0.clone(),
         runtime_input_id: "rin_01".to_owned(),
         input_order: (1 << 53) - 1,
         content: Some(pod::accept_input_request::Content::MessagesJson(
             go_encoded.to_owned(),
         )),
-        runtime_process_id: "r".repeat(128),
+        runtime_process_id: ids.process.0.clone(),
     };
     assert_eq!(
         (
@@ -103,17 +110,34 @@ fn the_widest_measure_is_the_encoded_size_of_the_command_with_each_unstated_fiel
 }
 
 #[test]
-fn a_command_fits_up_to_the_size_of_a_delivery_and_not_one_byte_beyond() {
+fn a_command_fits_up_to_the_size_of_a_delivery_and_is_held_where_only_its_input_order_could_pass_it()
+ {
     let ids = ids();
     let input = RuntimeInputId("rin_01".to_owned());
     let drafts = vec![text_draft(&"x".repeat(1000))];
     let measured = widest_message_command_bytes(&scope(&ids), &input, &drafts);
+    let sent = pod::AcceptInputRequest {
+        workspace_id: ids.workspace.0.clone(),
+        session_id: ids.session.0.clone(),
+        session_thread_id: ids.thread.0.clone(),
+        binding_id: ids.binding.0.clone(),
+        binding_generation: ids.generation.0,
+        target_pod_uid: ids.pod.0.clone(),
+        runtime_input_id: input.0.clone(),
+        input_order: 1,
+        content: Some(pod::accept_input_request::Content::MessagesJson(
+            json!({ "messages": drafts }).to_string(),
+        )),
+        runtime_process_id: ids.process.0.clone(),
+    };
+    let exact = EncodedBytes(sent.encoded_len() as u64);
     assert_eq!(
-        [
+        (
+            measured.0 - exact.0,
             fit_under_load(&scope(&ids), &input, &drafts, measured),
-            fit_under_load(&scope(&ids), &input, &drafts, EncodedBytes(measured.0 - 1)),
-        ],
-        [CommandFit::Fits, CommandFit::DoesNotFit]
+            fit_under_load(&scope(&ids), &input, &drafts, exact),
+        ),
+        (7, CommandFit::Fits, CommandFit::DoesNotFit)
     );
 }
 
