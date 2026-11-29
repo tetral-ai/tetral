@@ -130,15 +130,10 @@ impl ThreadHandle {
         signal: &StopSignal,
         deadline: Option<Instant>,
     ) -> Result<T, ThreadGone> {
-        let (reply, mut answer) = bounded_queue(1);
-        match self.commands.send(command(reply), signal, deadline).await {
-            Ok(()) => {}
-            Err((SendEnd::DeadlinePassed, _)) => return Err(ThreadGone::QueueFull),
-            Err((SendEnd::Closed | SendEnd::Stopped, _)) => return Err(ThreadGone::Gone),
-        }
-        match answer.receive(signal).await {
-            Ok(Some(value)) => Ok(value),
-            Ok(None) | Err(_) => Err(ThreadGone::Gone),
+        match self.commands.ask_before(command, signal, deadline).await {
+            Ok(value) => Ok(value),
+            Err(SendEnd::DeadlinePassed) => Err(ThreadGone::QueueFull),
+            Err(SendEnd::Closed | SendEnd::Stopped) => Err(ThreadGone::Gone),
         }
     }
 }

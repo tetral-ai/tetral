@@ -95,3 +95,49 @@ fn an_ask_whose_receiver_replies_and_stays_returns_the_reply() {
         scope.close().await;
     });
 }
+
+#[test]
+fn an_ask_before_a_deadline_is_refused_on_a_full_queue_at_the_deadline_and_ends_closed_when_its_receiver_ends_unanswered()
+ {
+    run(async {
+        let scope = Scope::root();
+        let signal = scope.signal();
+        let (sender, mut receiver) = bounded_queue::<Request>(1);
+        let (held, _held_answer) = bounded_queue(REPLY_BOUND);
+        let Ok(()) = sender.sender.try_send(Request(held)) else {
+            panic!("an empty queue takes the first request");
+        };
+        let started = crate::clock::now();
+        let deadline = started + std::time::Duration::from_millis(250);
+        let refused = sender.ask_before(Request, &signal, Some(deadline)).await;
+        let waited = crate::clock::now().saturating_duration_since(started);
+        let Ok(Some(Request(_))) = receiver.receive(&signal).await else {
+            panic!("the receiver takes the queued request");
+        };
+        let receiver_signal = signal.clone();
+        let ending = scope.spawn(async move {
+            let Ok(Some(Request(reply))) = receiver.receive(&receiver_signal).await else {
+                panic!("the receiver takes the late request");
+            };
+            drop(reply);
+            drop(receiver);
+        });
+        let unanswered = sender
+            .ask_before(
+                Request,
+                &signal,
+                Some(deadline + std::time::Duration::from_secs(60)),
+            )
+            .await;
+        let _ = ending.join().await;
+        assert_eq!(
+            (refused, waited, unanswered),
+            (
+                Err(SendEnd::DeadlinePassed),
+                std::time::Duration::from_millis(250),
+                Err(SendEnd::Closed)
+            )
+        );
+        scope.close().await;
+    });
+}

@@ -78,11 +78,27 @@ impl<T> QueueSender<T> {
         request: impl FnOnce(QueueSender<R>) -> T,
         signal: &StopSignal,
     ) -> Result<R, AskEnd> {
+        match self.ask_before(request, signal, None).await {
+            Ok(reply) => Ok(reply),
+            Err(SendEnd::Stopped) => Err(AskEnd::Stopped),
+            Err(SendEnd::Closed | SendEnd::DeadlinePassed) => Err(AskEnd::Gone),
+        }
+    }
+
+    pub async fn ask_before<R>(
+        &self,
+        request: impl FnOnce(QueueSender<R>) -> T,
+        signal: &StopSignal,
+        deadline: Option<Instant>,
+    ) -> Result<R, SendEnd> {
         let (reply, answer) = bounded_queue(REPLY_BOUND);
-        match self.send(request(reply), signal, None).await {
-            Ok(()) => self.reply(answer, signal).await,
-            Err((SendEnd::Stopped, _)) => Err(AskEnd::Stopped),
-            Err((SendEnd::Closed | SendEnd::DeadlinePassed, _)) => Err(AskEnd::Gone),
+        match self.send(request(reply), signal, deadline).await {
+            Ok(()) => match self.reply(answer, signal).await {
+                Ok(reply) => Ok(reply),
+                Err(AskEnd::Gone) => Err(SendEnd::Closed),
+                Err(AskEnd::Stopped) => Err(SendEnd::Stopped),
+            },
+            Err((end, _)) => Err(end),
         }
     }
 
