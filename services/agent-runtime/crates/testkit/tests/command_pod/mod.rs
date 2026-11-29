@@ -234,3 +234,112 @@ pub fn machines(computer: &str) -> String {
     }])
     .to_string()
 }
+
+pub fn apply_request(
+    session: &str,
+    binding_generation: i64,
+    generation: i64,
+    content: &str,
+) -> pod::ApplyRuntimeConfigRequest {
+    pod::ApplyRuntimeConfigRequest {
+        workspace_id: WORKSPACE.to_owned(),
+        session_id: session.to_owned(),
+        binding_id: format!("bind_{session}"),
+        binding_generation,
+        target_pod_uid: POD_UID.to_owned(),
+        runtime_process_id: PROCESS.to_owned(),
+        config: Some(pod::apply_runtime_config_request::Config::SessionConfig(
+            pod::RuntimeSessionConfig {
+                generation,
+                content_json: content.to_owned(),
+            },
+        )),
+    }
+}
+
+pub fn cleanup_request(
+    session: &str,
+    binding_generation: i64,
+    operation: &str,
+) -> pod::CleanupSessionRequest {
+    pod::CleanupSessionRequest {
+        workspace_id: WORKSPACE.to_owned(),
+        session_id: session.to_owned(),
+        binding_id: format!("bind_{session}"),
+        binding_generation,
+        target_pod_uid: POD_UID.to_owned(),
+        cleanup_operation_id: operation.to_owned(),
+        reason: pod::CleanupSessionReason::Expired as i32,
+        runtime_process_id: PROCESS.to_owned(),
+    }
+}
+
+pub fn applied() -> Answer<pod::ApplyRuntimeConfigResponse> {
+    config_outcome(pod::apply_runtime_config_response::Outcome::Applied(
+        pod::ApplyRuntimeConfigApplied {},
+    ))
+}
+
+pub fn config_duplicate() -> Answer<pod::ApplyRuntimeConfigResponse> {
+    config_outcome(pod::apply_runtime_config_response::Outcome::Duplicate(
+        pod::ApplyRuntimeConfigDuplicate {},
+    ))
+}
+
+pub fn no_residency() -> Answer<pod::ApplyRuntimeConfigResponse> {
+    config_outcome(pod::apply_runtime_config_response::Outcome::NoResidency(
+        pod::ApplyRuntimeConfigNoResidency {},
+    ))
+}
+
+pub fn config_rejected(
+    reason: pod::ApplyRuntimeConfigFailure,
+    retryable: bool,
+) -> Answer<pod::ApplyRuntimeConfigResponse> {
+    config_outcome(pod::apply_runtime_config_response::Outcome::Rejected(
+        pod::ApplyRuntimeConfigRejected {
+            reason: reason as i32,
+            retryable,
+        },
+    ))
+}
+
+pub fn config_outcome(
+    outcome: pod::apply_runtime_config_response::Outcome,
+) -> Answer<pod::ApplyRuntimeConfigResponse> {
+    Ok(pod::ApplyRuntimeConfigResponse {
+        outcome: Some(outcome),
+    })
+}
+
+pub fn completed() -> Answer<pod::CleanupSessionResponse> {
+    cleanup_outcome(pod::cleanup_session_response::Outcome::Completed(
+        pod::CleanupSessionCompleted {},
+    ))
+}
+
+pub fn cleanup_duplicate() -> Answer<pod::CleanupSessionResponse> {
+    cleanup_outcome(pod::cleanup_session_response::Outcome::Duplicate(
+        pod::CleanupSessionDuplicate {},
+    ))
+}
+
+pub fn cleanup_rejected(
+    reason: pod::CleanupSessionFailure,
+    retryable: bool,
+) -> Answer<pod::CleanupSessionResponse> {
+    cleanup_outcome(pod::cleanup_session_response::Outcome::Rejected(
+        pod::CleanupSessionRejected {
+            reason: reason as i32,
+            retryable,
+        },
+    ))
+}
+
+pub fn cleanup_outcome(
+    outcome: pod::cleanup_session_response::Outcome,
+) -> Answer<pod::CleanupSessionResponse> {
+    Ok(pod::CleanupSessionResponse {
+        outcome: Some(outcome),
+    })
+}

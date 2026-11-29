@@ -142,14 +142,14 @@ fn running() -> Held {
     }
 }
 
-fn completed(
+fn completed_request(
     request: &'static str,
 ) -> (Option<(&'static str, &'static str)>, Option<&'static str>) {
     (Some((request, "completed")), Some(request))
 }
 
 fn expectations() -> Vec<(&'static str, Held)> {
-    let (ended, estimate_base) = completed("request");
+    let (ended, estimate_base) = completed_request("request");
     let pending_read = vec![("evt_0000000000000004", "pending", None)];
     let child = Held {
         fork_copy: Some(vec![(1, "user")]),
@@ -244,7 +244,7 @@ fn expectations() -> Vec<(&'static str, Held)> {
             },
         ),
         ("mcp-five-tools-settled.json", {
-            let (ended, estimate_base) = completed("mreq_mcp_durable_claim");
+            let (ended, estimate_base) = completed_request("mreq_mcp_durable_claim");
             Held {
                 history: vec![(1, "assistant", 10)],
                 ended,
@@ -253,7 +253,7 @@ fn expectations() -> Vec<(&'static str, Held)> {
             }
         }),
         ("multi-tool-settled-out-of-order.json", {
-            let (ended, estimate_base) = completed("mreq_multi");
+            let (ended, estimate_base) = completed_request("mreq_multi");
             Held {
                 history: vec![(1, "assistant", 4)],
                 ended,
@@ -389,11 +389,13 @@ fn the_draft_of_each_loaded_message_row_is_job_runners_command_and_its_widest_me
 mod command_pod;
 
 use command_pod::*;
+use std::time::Duration;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::session::ThreadReadiness;
+
+use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, ThreadReadiness};
 use tetral_runtime_testkit::fake_bridge::HeldCall;
 use tetral_runtime_testkit::pod_harness::recorded_telemetry;
-use tetral_runtime_testkit::{TestClock, run};
+use tetral_runtime_testkit::{TestClock, registry_settings, run};
 
 const BINDING_GENERATION: i64 = 1;
 
@@ -1028,5 +1030,763 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
                 ),
             )
         );
+    });
+}
+
+async fn deliver_loaded(
+    pod: &mut Pod,
+    request: pod::AcceptInputRequest,
+    load: bridge::LoadContextResponse,
+) -> Answer<pod::AcceptInputResponse> {
+    let call = pod.accept_input(request);
+    let held = pod.bridge.next().await;
+    assert_eq!(
+        held.method, "LoadContext",
+        "a delivery for a thread that is not in memory loads it"
+    );
+    held.answer(&load);
+    call.answer().await
+}
+
+fn committed_load(thread: &str, role: &str, committed: &str) -> bridge::LoadContextResponse {
+    let mut load = thread_load(thread, role);
+    load.inputs = vec![loaded_row(
+        committed,
+        "committed",
+        Some("evt_run_0"),
+        &stored_message("done"),
+        true,
+        1,
+    )];
+    load
+}
+
+async fn idle_thread_in_memory(
+    pod: &mut Pod,
+    session: &str,
+    thread: &str,
+    role: &str,
+) -> Answer<pod::AcceptInputResponse> {
+    let request = input_request(session, thread, "rin_done", &messages_command(&["done"]));
+    deliver_loaded(pod, request, committed_load(thread, role, "rin_done")).await
+}
+
+fn non_starting_request(
+    session: &str,
+    thread: &str,
+    input: &str,
+    kind: &str,
+    payload: &str,
+) -> pod::AcceptNonStartingInputRequest {
+    pod::AcceptNonStartingInputRequest {
+        workspace_id: WORKSPACE.to_owned(),
+        session_id: session.to_owned(),
+        session_thread_id: thread.to_owned(),
+        binding_id: binding(session),
+        binding_generation: BINDING_GENERATION,
+        target_pod_uid: POD_UID.to_owned(),
+        runtime_input_id: input.to_owned(),
+        input_order: 1,
+        runtime_process_id: PROCESS.to_owned(),
+        input_kind: kind.to_owned(),
+        payload_json: payload.to_owned(),
+    }
+}
+
+fn machine_message(change: &str, computer: &str) -> String {
+    serde_json::json!({
+        "change": change,
+        "row": {
+            "computerId": computer,
+            "kind": "user",
+            "workingDirectory": "/home/dev",
+            "networking": null,
+            "repositories": [],
+            "driveExclude": [],
+        },
+    })
+    .to_string()
+}
+
+fn non_starting(
+    outcome: pod::accept_non_starting_input_response::Outcome,
+) -> Answer<pod::AcceptNonStartingInputResponse> {
+    Ok(pod::AcceptNonStartingInputResponse {
+        outcome: Some(outcome),
+    })
+}
+
+fn non_starting_accepted() -> Answer<pod::AcceptNonStartingInputResponse> {
+    non_starting(pod::accept_non_starting_input_response::Outcome::Accepted(
+        pod::AcceptNonStartingInputAccepted {},
+    ))
+}
+
+fn non_starting_duplicate() -> Answer<pod::AcceptNonStartingInputResponse> {
+    non_starting(pod::accept_non_starting_input_response::Outcome::Duplicate(
+        pod::AcceptNonStartingInputDuplicate {},
+    ))
+}
+
+fn non_starting_conflict() -> Answer<pod::AcceptNonStartingInputResponse> {
+    non_starting(pod::accept_non_starting_input_response::Outcome::Rejected(
+        pod::AcceptNonStartingInputRejected {
+            reason: pod::AcceptNonStartingInputFailure::IdentityConflict as i32,
+            retryable: false,
+        },
+    ))
+}
+
+async fn computers(pod: &Pod, session: &str) -> Option<Vec<String>> {
+    let signal = pod.root.signal();
+    let handle = pod.registry.resident(key(session), &signal).await.ok()??;
+    let context = handle.thread_context(&signal).await.ok()?;
+    Some(
+        context
+            .machine_table
+            .iter()
+            .map(|row| row.computer_id.0.clone())
+            .collect(),
+    )
+}
+
+async fn notices(pod: &Pod, session: &str, thread: &str) -> Vec<String> {
+    thread_state(pod, session, thread)
+        .await
+        .map(|state| {
+            state
+                .inputs
+                .notices()
+                .iter()
+                .map(|notice| notice.id.0.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_machine_message_changes_the_table_of_its_session_in_memory_and_reaches_each_thread_but_the_reviewer()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let resident = (
+            idle_thread_in_memory(&mut pod, "sesn_m", "sthr_main", "main").await,
+            idle_thread_in_memory(&mut pod, "sesn_m", "sthr_child", "subagent").await,
+            idle_thread_in_memory(&mut pod, "sesn_m", "sthr_reviewer", "reviewer").await,
+            idle_thread_in_memory(&mut pod, "sesn_n", "sthr_n_child", "subagent").await,
+        );
+        let send = |session: &str, thread: &str, input: &str, kind: &str, payload: &str| {
+            pod.accept_non_starting(non_starting_request(session, thread, input, kind, payload))
+        };
+        let added = send(
+            "sesn_m",
+            "sthr_main",
+            "machine_message:mmsg_1",
+            "machine_message",
+            &machine_message("added", "comp_desk"),
+        )
+        .answer()
+        .await;
+        let table_after_added = computers(&pod, "sesn_m").await;
+        let reached = (
+            notices(&pod, "sesn_m", "sthr_main").await,
+            notices(&pod, "sesn_m", "sthr_child").await,
+            notices(&pod, "sesn_m", "sthr_reviewer").await,
+        );
+        let again = send(
+            "sesn_m",
+            "sthr_main",
+            "machine_message:mmsg_1",
+            "machine_message",
+            &machine_message("added", "comp_desk"),
+        )
+        .answer()
+        .await;
+        let other = send(
+            "sesn_m",
+            "sthr_main",
+            "machine_message:mmsg_1",
+            "machine_message",
+            &machine_message("added", "comp_other"),
+        )
+        .answer()
+        .await;
+        let removed = send(
+            "sesn_m",
+            "sthr_main",
+            "machine_message:mmsg_2",
+            "machine_message",
+            &machine_message("removed", "comp_laptop"),
+        )
+        .answer()
+        .await;
+        let table_after_removed = computers(&pod, "sesn_m").await;
+        let without_main = send(
+            "sesn_n",
+            "sthr_n_main",
+            "machine_message:mmsg_3",
+            "machine_message",
+            &machine_message("added", "comp_desk"),
+        )
+        .answer()
+        .await;
+        let table_without_main = (
+            computers(&pod, "sesn_n").await,
+            notices(&pod, "sesn_n", "sthr_n_child").await,
+        );
+        let not_in_memory = send(
+            "sesn_gone",
+            "sthr_gone",
+            "machine_message:mmsg_4",
+            "machine_message",
+            &machine_message("added", "comp_desk"),
+        )
+        .answer()
+        .await;
+        let report = r#"{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}"#;
+        let to_child = send(
+            "sesn_m",
+            "sthr_child",
+            "drive_sync:msg_1",
+            "drive_sync",
+            report,
+        )
+        .answer()
+        .await;
+        let to_absent = send(
+            "sesn_m",
+            "sthr_absent",
+            "drive_sync:msg_2",
+            "drive_sync",
+            report,
+        )
+        .answer()
+        .await;
+        let child_notices = notices(&pod, "sesn_m", "sthr_child").await;
+        let unparsed = send(
+            "sesn_m",
+            "sthr_main",
+            "machine_message:mmsg_5",
+            "machine_message",
+            "{}",
+        )
+        .answer()
+        .await;
+        let loads = pending_calls(&mut pod);
+        assert_eq!(
+            (
+                resident,
+                (added, table_after_added, reached),
+                (again, other, removed, table_after_removed),
+                (without_main, table_without_main, not_in_memory),
+                (to_child, to_absent, child_notices, unparsed),
+                methods_of(&loads),
+            ),
+            (
+                (duplicate(), duplicate(), duplicate(), duplicate()),
+                (
+                    non_starting_accepted(),
+                    Some(vec!["comp_laptop".to_owned(), "comp_desk".to_owned()]),
+                    (
+                        vec!["machine_message:mmsg_1".to_owned()],
+                        vec!["machine_message:mmsg_1".to_owned()],
+                        vec![],
+                    ),
+                ),
+                (
+                    non_starting_duplicate(),
+                    non_starting_conflict(),
+                    non_starting_accepted(),
+                    Some(vec!["comp_desk".to_owned()]),
+                ),
+                (
+                    non_starting_accepted(),
+                    (
+                        Some(vec!["comp_laptop".to_owned(), "comp_desk".to_owned()]),
+                        vec!["machine_message:mmsg_3".to_owned()],
+                    ),
+                    non_starting_accepted(),
+                ),
+                (
+                    non_starting_accepted(),
+                    non_starting_accepted(),
+                    vec![
+                        "machine_message:mmsg_1".to_owned(),
+                        "machine_message:mmsg_2".to_owned(),
+                        "drive_sync:msg_1".to_owned(),
+                    ],
+                    invalid(),
+                ),
+                vec![],
+            )
+        );
+        pod.root.close().await;
+    });
+}
+
+fn handed_back(ids: Vec<String>) -> bridge::HandBackThreadInputsResponse {
+    bridge::HandBackThreadInputsResponse {
+        outcome: Some(
+            bridge::hand_back_thread_inputs_response::Outcome::HandedBack(
+                bridge::HandBackThreadInputsHandedBack {
+                    runtime_input_ids: ids,
+                },
+            ),
+        ),
+    }
+}
+
+async fn hand_back_held(pod: &mut Pod) -> (HeldCall, (String, Vec<String>)) {
+    let held = pod.bridge.next().await;
+    assert_eq!(
+        held.method, "HandBackThreadInputs",
+        "a leaving thread hands back its own rows"
+    );
+    let request: bridge::HandBackThreadInputsRequest = held.request();
+    let thread = request
+        .scope
+        .map(|scope| scope.session_thread_id)
+        .unwrap_or_default();
+    (held, (thread, request.runtime_input_ids))
+}
+
+#[test]
+fn a_cleanup_is_busy_while_a_thread_loads_or_holds_an_input_and_otherwise_each_thread_hands_back_its_own_rows()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let holding = pod
+            .accept_input(input_request(
+                "sesn_b",
+                "sthr_b",
+                "rin_1",
+                &messages_command(&["hello"]),
+            ))
+            .answer();
+        pod.bridge
+            .next()
+            .await
+            .answer(&thread_load("sthr_b", "main"));
+        let holding = holding.await;
+        let busy = pod
+            .cleanup(cleanup_request("sesn_b", BINDING_GENERATION, "cleanup_b"))
+            .answer()
+            .await;
+        let kept = (
+            pod.active_sessions().await,
+            accepted_ids(&thread_state(&pod, "sesn_b", "sthr_b").await),
+        );
+
+        let first_thread = idle_thread_in_memory(&mut pod, "sesn_l", "sthr_l_main", "main").await;
+        let loading = pod.accept_input(input_request(
+            "sesn_l",
+            "sthr_l_child",
+            "rin_done",
+            &messages_command(&["done"]),
+        ));
+        let held_load = pod.bridge.next().await;
+        let while_loading = pod
+            .cleanup(cleanup_request("sesn_l", BINDING_GENERATION, "cleanup_l"))
+            .answer()
+            .await;
+        held_load.answer(&committed_load("sthr_l_child", "subagent", "rin_done"));
+        let loaded = loading.answer().await;
+
+        let threads = (
+            idle_thread_in_memory(&mut pod, "sesn_h", "sthr_h_main", "main").await,
+            idle_thread_in_memory(&mut pod, "sesn_h", "sthr_h_child", "subagent").await,
+        );
+        let report = r#"{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}"#;
+        let delivered = (
+            pod.accept_non_starting(non_starting_request(
+                "sesn_h",
+                "sthr_h_main",
+                "machine_message:mmsg_r",
+                "machine_message",
+                &machine_message("replaced", "comp_laptop"),
+            ))
+            .answer()
+            .await,
+            pod.accept_non_starting(non_starting_request(
+                "sesn_h",
+                "sthr_h_main",
+                "machine_message:mmsg_a",
+                "machine_message",
+                &machine_message("added", "comp_desk"),
+            ))
+            .answer()
+            .await,
+            pod.accept_non_starting(non_starting_request(
+                "sesn_h",
+                "sthr_h_main",
+                "drive_sync:msg_main",
+                "drive_sync",
+                report,
+            ))
+            .answer()
+            .await,
+            pod.accept_non_starting(non_starting_request(
+                "sesn_h",
+                "sthr_h_child",
+                "drive_sync:msg_child",
+                "drive_sync",
+                report,
+            ))
+            .answer()
+            .await,
+        );
+        let before = pod.active_sessions().await;
+        let cleanup = pod.cleanup(cleanup_request("sesn_h", BINDING_GENERATION, "cleanup_h"));
+        let mut hand_backs = Vec::new();
+        for _ in 0..2 {
+            let (held, request) = hand_back_held(&mut pod).await;
+            held.answer(&handed_back(request.1.clone()));
+            hand_backs.push(request);
+        }
+        let completed_cleanup = cleanup.answer().await;
+        let after = (
+            pod.active_sessions().await,
+            pod.registry
+                .resident(key("sesn_h"), &pod.root.signal())
+                .await
+                .map(|handle| handle.is_some()),
+            methods_of(&pending_calls(&mut pod)),
+        );
+        assert_eq!(
+            (
+                (holding, busy, kept),
+                (first_thread, while_loading, loaded),
+                (
+                    threads,
+                    delivered,
+                    before,
+                    hand_backs,
+                    completed_cleanup,
+                    after
+                ),
+            ),
+            (
+                (
+                    accepted(),
+                    cleanup_rejected(pod::CleanupSessionFailure::SessionBusy, true),
+                    (
+                        "runtimepod_active_sessions 1".to_owned(),
+                        vec!["rin_1".to_owned()]
+                    ),
+                ),
+                (
+                    duplicate(),
+                    cleanup_rejected(pod::CleanupSessionFailure::SessionBusy, true),
+                    duplicate(),
+                ),
+                (
+                    (duplicate(), duplicate()),
+                    (
+                        non_starting_accepted(),
+                        non_starting_accepted(),
+                        non_starting_accepted(),
+                        non_starting_accepted(),
+                    ),
+                    "runtimepod_active_sessions 3".to_owned(),
+                    vec![
+                        (
+                            "sthr_h_child".to_owned(),
+                            vec!["drive_sync:msg_child".to_owned()]
+                        ),
+                        (
+                            "sthr_h_main".to_owned(),
+                            vec![
+                                "machine_message:mmsg_r".to_owned(),
+                                "drive_sync:msg_main".to_owned()
+                            ],
+                        ),
+                    ],
+                    completed(),
+                    ("runtimepod_active_sessions 2".to_owned(), Ok(false), vec![]),
+                ),
+            )
+        );
+        pod.root.close().await;
+    });
+}
+
+#[test]
+fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_ended_residency_loads_the_session_anew()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let t_thread = idle_thread_in_memory(&mut pod, "sesn_t", "sthr_t", "main").await;
+        let tasks_with_t = pod.root.running_tasks();
+        let s_thread = idle_thread_in_memory(&mut pod, "sesn_s", "sthr_s", "main").await;
+        let replaced = pod
+            .accept_non_starting(non_starting_request(
+                "sesn_s",
+                "sthr_s",
+                "machine_message:mmsg_s",
+                "machine_message",
+                &machine_message("replaced", "comp_laptop"),
+            ))
+            .answer()
+            .await;
+        let first = pod.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"));
+        let (held, _) = hand_back_held(&mut pod).await;
+        let t_update = pod
+            .apply(apply_request(
+                "sesn_t",
+                BINDING_GENERATION,
+                2,
+                &config(2, "Operate again.", false),
+            ))
+            .answer()
+            .await;
+        let second = pod.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"));
+        held.answer(&handed_back(vec!["machine_message:mmsg_s".to_owned()]));
+        let (first, second) = (first.answer().await, second.answer().await);
+        let third = pod
+            .cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"))
+            .answer()
+            .await;
+        let tasks_after = pod.root.running_tasks();
+        let t_input = pod
+            .accept_input(input_request(
+                "sesn_t",
+                "sthr_t",
+                "rin_t",
+                &messages_command(&["for t"]),
+            ))
+            .answer()
+            .await;
+        let left_calls = methods_of(&pending_calls(&mut pod));
+
+        let replaced_again = {
+            let again = idle_thread_in_memory(&mut pod, "sesn_s", "sthr_s", "main").await;
+            let notice = pod
+                .accept_non_starting(non_starting_request(
+                    "sesn_s",
+                    "sthr_s",
+                    "machine_message:mmsg_s2",
+                    "machine_message",
+                    &machine_message("replaced", "comp_laptop"),
+                ))
+                .answer()
+                .await;
+            (again, notice)
+        };
+        let cleanup = pod.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s2"));
+        let (held, _) = hand_back_held(&mut pod).await;
+        let ended_residency = pod.accept_input(input_request(
+            "sesn_s",
+            "sthr_s",
+            "rin_x",
+            &messages_command(&["after"]),
+        ));
+        held.answer(&handed_back(vec!["machine_message:mmsg_s2".to_owned()]));
+        let cleaned = cleanup.answer().await;
+        let reload = pod.bridge.next().await;
+        let reload_method = reload.method;
+        reload.answer(&committed_load("sthr_s", "main", "rin_done"));
+        let held_request = ended_residency.answer().await;
+        let other = pod
+            .accept_input(input_request(
+                "sesn_s",
+                "sthr_s",
+                "rin_y",
+                &messages_command(&["other"]),
+            ))
+            .answer()
+            .await;
+        let s_inputs = accepted_ids(&thread_state(&pod, "sesn_s", "sthr_s").await);
+        let after_reload = (
+            pod.active_sessions().await,
+            methods_of(&pending_calls(&mut pod)),
+        );
+        assert_eq!(
+            (
+                (t_thread, s_thread, replaced),
+                (
+                    t_update,
+                    first,
+                    second,
+                    third,
+                    tasks_after == tasks_with_t,
+                    t_input,
+                    left_calls
+                ),
+                (
+                    replaced_again,
+                    cleaned,
+                    reload_method,
+                    held_request,
+                    other,
+                    s_inputs,
+                    after_reload
+                ),
+            ),
+            (
+                (duplicate(), duplicate(), non_starting_accepted()),
+                (
+                    applied(),
+                    completed(),
+                    cleanup_duplicate(),
+                    completed(),
+                    true,
+                    accepted(),
+                    vec![]
+                ),
+                (
+                    (duplicate(), non_starting_accepted()),
+                    completed(),
+                    "LoadContext",
+                    accepted(),
+                    accepted(),
+                    vec!["rin_x".to_owned(), "rin_y".to_owned()],
+                    ("runtimepod_active_sessions 2".to_owned(), vec![]),
+                ),
+            )
+        );
+        pod.root.close().await;
+    });
+}
+
+#[test]
+fn a_thread_load_that_two_deliveries_wait_for_runs_once_and_outlives_the_first_one_cancelled() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let main = idle_thread_in_memory(&mut pod, "sesn_w", "sthr_w_main", "main").await;
+        let first = pod.accept_input(input_request(
+            "sesn_w",
+            "sthr_w_child",
+            "rin_1",
+            &messages_command(&["one"]),
+        ));
+        let held = pod.bridge.next().await;
+        let second = pod.accept_input(input_request(
+            "sesn_w",
+            "sthr_w_child",
+            "rin_2",
+            &messages_command(&["two"]),
+        ));
+        tokio::task::yield_now().await;
+        first.scope.close().await;
+        let first_ended = match first.task.join().await {
+            Ok(Err(status)) => Some(status.code()),
+            Ok(Ok(_)) | Err(_) => None,
+        };
+        held.answer(&thread_load("sthr_w_child", "subagent"));
+        let second = second.answer().await;
+        let loads = methods_of(&pending_calls(&mut pod));
+        let held_inputs = accepted_ids(&thread_state(&pod, "sesn_w", "sthr_w_child").await);
+        assert_eq!(
+            (main, first_ended, second, loads, held_inputs),
+            (
+                duplicate(),
+                Some(tonic::Code::Cancelled),
+                accepted(),
+                vec![],
+                vec!["rin_2".to_owned()]
+            )
+        );
+        pod.root.close().await;
+    });
+}
+
+#[test]
+fn a_delivery_for_a_session_beyond_the_pods_capacity_is_refused_before_any_load() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let settings = RegistrySettings {
+            capacity: SessionCapacity(2),
+            ..registry_settings()
+        };
+        let mut pod = start_with(&recorded, settings);
+        let held = (
+            idle_thread_in_memory(&mut pod, "sesn_1", "sthr_1", "main").await,
+            idle_thread_in_memory(&mut pod, "sesn_2", "sthr_2", "main").await,
+        );
+        let third = pod
+            .accept_input(input_request(
+                "sesn_3",
+                "sthr_3",
+                "rin_1",
+                &messages_command(&["hello"]),
+            ))
+            .answer()
+            .await;
+        let loads = methods_of(&pending_calls(&mut pod));
+        assert_eq!(
+            (held, third, loads, pod.active_sessions().await),
+            (
+                (duplicate(), duplicate()),
+                Err((
+                    tonic::Code::ResourceExhausted,
+                    "local runtime capacity exceeded".to_owned()
+                )),
+                vec![],
+                "runtimepod_active_sessions 2".to_owned(),
+            )
+        );
+        pod.root.close().await;
+    });
+}
+
+#[test]
+fn a_thread_with_nothing_pending_leaves_memory_after_its_idle_time_and_its_next_input_loads_it_again()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let settings = RegistrySettings {
+            thread_sweep_interval: Duration::from_millis(1000),
+            thread_idle: Duration::from_millis(5000),
+            ..registry_settings()
+        };
+        let mut pod = start_with(&recorded, settings);
+        let idle = idle_thread_in_memory(&mut pod, "sesn_i", "sthr_i_idle", "main").await;
+        let holding = pod
+            .accept_input(input_request(
+                "sesn_i",
+                "sthr_i_busy",
+                "rin_1",
+                &messages_command(&["hello"]),
+            ))
+            .answer();
+        pod.bridge
+            .next()
+            .await
+            .answer(&thread_load("sthr_i_busy", "subagent"));
+        let holding = holding.await;
+        tokio::time::sleep(Duration::from_millis(4000)).await;
+        let before_idle_time = (
+            accepted_ids(&thread_state(&pod, "sesn_i", "sthr_i_idle").await),
+            methods_of(&pending_calls(&mut pod)),
+        );
+        tokio::time::sleep(Duration::from_millis(7000)).await;
+        let busy_kept = tokio::time::timeout(
+            Duration::from_millis(500),
+            thread_state(&pod, "sesn_i", "sthr_i_busy"),
+        )
+        .await
+        .map(|state| accepted_ids(&state));
+        let reloaded = idle_thread_in_memory(&mut pod, "sesn_i", "sthr_i_idle", "main").await;
+        assert_eq!(
+            (idle, holding, before_idle_time, busy_kept, reloaded),
+            (
+                duplicate(),
+                accepted(),
+                (vec![], vec![]),
+                Ok(vec!["rin_1".to_owned()]),
+                duplicate(),
+            )
+        );
+        pod.root.close().await;
     });
 }
