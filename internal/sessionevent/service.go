@@ -79,22 +79,6 @@ func NewService(store Store, options ...Option) *Service {
 const NoIdempotencyKey = ""
 
 func (s *Service) AppendClientEvents(ctx context.Context, workspaceID workspace.ID, sessionID string, idempotencyKey string, request AppendRequest) (*AppendResult, error) {
-	return s.appendClientEvents(ctx, workspaceID, sessionID, idempotencyKey, request, denialBoundChecked)
-}
-
-func (s *Service) AcceptEarlierClientDenialForTest(ctx context.Context, workspaceID workspace.ID, sessionID string, toolUseID string, reason string) (*AppendResult, error) {
-	request := AppendRequest{Events: []IncomingEvent{{Type: EventTypeUserToolConfirmation, ToolUseID: toolUseID, Result: ToolConfirmationResultDeny, DenyMessage: reason}}}
-	return s.appendClientEvents(ctx, workspaceID, sessionID, "", request, denialBoundSkipped)
-}
-
-type denialBound int
-
-const (
-	denialBoundChecked denialBound = iota
-	denialBoundSkipped
-)
-
-func (s *Service) appendClientEvents(ctx context.Context, workspaceID workspace.ID, sessionID string, idempotencyKey string, request AppendRequest, bound denialBound) (*AppendResult, error) {
 	if workspaceID == "" {
 		return nil, &ValidationError{Message: "workspace_id is required"}
 	}
@@ -108,7 +92,7 @@ func (s *Service) appendClientEvents(ctx context.Context, workspaceID workspace.
 	if err != nil {
 		return nil, err
 	}
-	prepared, err := prepareIncomingEvents(request, s.limits, bound)
+	prepared, err := prepareIncomingEvents(request, s.limits)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +149,7 @@ type toolConfirmationPayload struct {
 	DenyMessage string `json:"deny_message,omitempty"`
 }
 
-func prepareIncomingEvents(request AppendRequest, limits Limits, bound denialBound) ([]preparedEvent, error) {
+func prepareIncomingEvents(request AppendRequest, limits Limits) ([]preparedEvent, error) {
 	if err := validateLimits(limits); err != nil {
 		return nil, err
 	}
@@ -223,7 +207,7 @@ func prepareIncomingEvents(request AppendRequest, limits Limits, bound denialBou
 			if event.Result == ToolConfirmationResultAllow && event.DenyMessage != "" {
 				return nil, &ValidationError{Message: "deny_message is only valid with deny"}
 			}
-			if bound == denialBoundChecked && event.Result == ToolConfirmationResultDeny && !runtimecontrol.StoredToolErrorWithinBound(map[string]any{"type": "tool_denied", "message": event.DenyMessage}) {
+			if event.Result == ToolConfirmationResultDeny && !runtimecontrol.StoredToolErrorWithinBound(map[string]any{"type": "tool_denied", "message": event.DenyMessage}) {
 				return nil, &ValidationError{Message: "deny_message is too long; shorten the denial reason"}
 			}
 			payload, err := json.Marshal(toolConfirmationPayload{
