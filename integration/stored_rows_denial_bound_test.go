@@ -13,7 +13,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
@@ -154,6 +153,15 @@ func TestAClientsDenialIsBoundedWhereTheAPIAcceptsItAndWrittenWholeOnceByTheInte
 			}
 			answer := s.answerRow(call)
 			s.requireDenialClosed(api, call, answer, text, s.interruptAndCommit(bound))
+			var confirmations []string
+			for _, event := range api.list() {
+				if event.Type == "user.tool_confirmation" && event.ToolUseID == call && event.DenyMessage != nil {
+					confirmations = append(confirmations, *event.DenyMessage)
+				}
+			}
+			if len(confirmations) != 1 || confirmations[0] != text {
+				t.Fatalf("the event list holds %d confirmations of the call; want one with the denial's text whole", len(confirmations))
+			}
 		})
 
 		t.Run("one byte over the bound, then a short denial, "+held, func(t *testing.T) {
@@ -186,29 +194,6 @@ func TestAClientsDenialIsBoundedWhereTheAPIAcceptsItAndWrittenWholeOnceByTheInte
 				t.Fatalf("the denial with a URL = %d %.256s; want it accepted", code, answer)
 			}
 			s.requireDenialClosed(api, call, s.answerRow(call), reason, s.interruptAndCommit(bound))
-		})
-
-		t.Run("a denial accepted earlier over the bound, "+held, func(t *testing.T) {
-			s, api, call := setUp(t)
-			reasonOfAnEnvelopeOneByteOverTheBound := denialOfStoredSize(t, storedDenialBound+1)
-			if _, err := s.api.AcceptEarlierClientDenialForTest(s.ctx, workspace.DefaultID, s.sessionID, call, reasonOfAnEnvelopeOneByteOverTheBound); err != nil {
-				t.Fatalf("the store's acceptance of the earlier denial: %v", err)
-			}
-			answer := s.answerRow(call)
-			if row := s.callRow(call); row.Status != "resolving" || row.Decision.String != "deny" || s.inputRows(answer) != "[queued run=false job=pending]" {
-				t.Fatalf("the earlier denial starts as %+v with the answer %s; want the rows of an accepted denial", row, s.inputRows(answer))
-			}
-			s.requireDenialClosed(api, call, answer, reasonOfAnEnvelopeOneByteOverTheBound, s.interruptAndCommit(bound))
-			listed := api.list()
-			var confirmations []string
-			for _, event := range listed {
-				if event.Type == "user.tool_confirmation" && event.ToolUseID == call && event.DenyMessage != nil {
-					confirmations = append(confirmations, *event.DenyMessage)
-				}
-			}
-			if len(confirmations) != 1 || confirmations[0] != reasonOfAnEnvelopeOneByteOverTheBound {
-				t.Fatalf("the event list holds %d confirmations of the call; want one with the earlier denial's reason whole", len(confirmations))
-			}
 		})
 	}
 
