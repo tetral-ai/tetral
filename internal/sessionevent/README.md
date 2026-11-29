@@ -5,14 +5,17 @@ admission transaction validates the Session and target Thread, allocates ledger
 sequences, records idempotency, settles approval decisions, writes each
 mailbox row, its `content_json` the events' payloads in the stored form of
 `runtimecontrol.InputContentJSON`, and enqueues its `runtime_input` job. The
-consecutive events of one kind and thread in a request become rows cut between
-events by `runtimecontrol.InputContentRowEnds`, in accept order. The events are
-first cut into windows of 512 from the start of the segment, as before the cut
-by bytes, and every window's end stays a boundary. Bytes only add boundaries
-inside a window: a row holds at most `InputContentRowTargetBytes` (32 MiB, half
-of one Bridge answer) of stored content, except that an event larger than that
-stands alone in its row. So the cut by bytes never moves a boundary of the cut
-by 512 alone. Each row has its own runtime input ID, sequence range and
+consecutive messages of one thread in a request become rows cut between
+messages by `runtimecontrol.MessageRowEnds`, in accept order; any other event
+makes a row of its own. The messages are first cut into windows of 512 from the
+start of the segment, and every window's end stays a boundary. Inside a window
+a row ends before a message that would bring the row's command above one
+delivery of a runtime command (`runtimecontrol.RuntimeCommandDeliveryBytes`,
+4 MiB). The writer knows no binding, so it measures the command with every
+field of the binding and the runtime input ID at the widest that the pod
+accepts; a row it cuts fits under every binding. A message whose own command
+cannot fit stands alone in its row, which Job Runner then ends. So the cut by
+size never moves a boundary of the cut by 512 alone. Each row has its own runtime input ID, sequence range and
 job, so an interrupt, a commit, a hand-back or a dead letter acts on each row
 of a request as on its own input. The job's payload names the
 Workspace, Session, Thread, source event IDs, ledger sequence range and input

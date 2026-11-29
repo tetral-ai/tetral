@@ -13,7 +13,9 @@ import (
 	"testing"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/auth"
@@ -141,16 +143,13 @@ func (s *rowsSession) requireRowsOfOneRequest(rows []requestRow, eventIDs, texts
 		if len(row.eventIDs) != len(row.texts) {
 			s.t.Fatalf("the row %s names %d events for %d messages", row.inputID, len(row.eventIDs), len(row.texts))
 		}
-		if row.bytes > runtimecontrol.InputContentRowTargetBytes {
-			s.t.Fatalf("the row %s stores %d bytes; a row holds at most %d", row.inputID, row.bytes, runtimecontrol.InputContentRowTargetBytes)
+		if len(row.texts) > 1 && !s.rowCommand(row.texts, row.eventIDs).FitsOneDelivery() {
+			s.t.Fatalf("the row %s of %d messages travels in a command above one delivery", row.inputID, len(row.texts))
 		}
-		if index < len(rows)-1 {
-			next, err := runtimecontrol.StoredJSON(mustMessagePayload(s.t, rows[index+1].texts[0]))
-			if err != nil {
-				s.t.Fatal(err)
-			}
-			if offset%queue.MaxRuntimeInputEventRefsPerJob != 0 && row.bytes+1+len(next) <= runtimecontrol.InputContentRowTargetBytes {
-				s.t.Fatalf("the row %s ends at %d bytes though the next message of %d bytes fits it", row.inputID, row.bytes, len(next))
+		if index < len(rows)-1 && offset%queue.MaxRuntimeInputEventRefsPerJob != 0 {
+			withNext := append(append([]string(nil), row.texts...), rows[index+1].texts[0])
+			if s.rowCommand(withNext, append(append([]string(nil), row.eventIDs...), rows[index+1].eventIDs[0])).FitsOneDelivery() {
+				s.t.Fatalf("the row %s ends though the next message fits its command", row.inputID)
 			}
 		}
 		dedupe := queue.FormatRuntimeInputDedupeKey(workspace.DefaultID, s.sessionID, row.inputID)
@@ -175,6 +174,22 @@ func (s *rowsSession) requireRowsOfOneRequest(rows []requestRow, eventIDs, texts
 			s.t.Fatalf("the stored message %d differs from the accepted one", index)
 		}
 	}
+}
+
+func (s *rowsSession) rowCommand(texts, eventIDs []string) runtimecontrol.MessageCommandShape {
+	s.t.Helper()
+	items := make([]json.RawMessage, 0, len(texts))
+	for _, text := range texts {
+		items = append(items, mustMessagePayload(s.t, text))
+	}
+	messages, err := runtimecontrol.MessagesCommandJSON(items)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	last := s.count(`SELECT sequence FROM session_events WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`, eventIDs[len(eventIDs)-1])
+	shape := runtimecontrol.WidestUnboundMessageCommand("default", s.sessionID, s.mainID, int64(last))
+	shape.MessagesJSONBytes = len(messages)
+	return shape
 }
 
 func mustMessagePayload(t *testing.T, text string) json.RawMessage {
@@ -206,8 +221,9 @@ type podCommand struct {
 
 type fakeRuntimePod struct {
 	agentruntimev1.UnimplementedAgentRuntimePodServiceServer
-	mu       sync.Mutex
-	commands []podCommand
+	mu             sync.Mutex
+	commands       []podCommand
+	refuseMessages bool
 }
 
 func (p *fakeRuntimePod) record(kind string, request interface {
@@ -241,7 +257,11 @@ func (p *fakeRuntimePod) AcceptInput(_ context.Context, request *agentruntimev1.
 	}
 	p.mu.Lock()
 	p.commands = append(p.commands, command)
+	refuse := p.refuseMessages && command.kind == "messages"
 	p.mu.Unlock()
+	if refuse {
+		return nil, status.Error(codes.InvalidArgument, "invalid internal request")
+	}
 	return &agentruntimev1.AcceptInputResponse{Outcome: &agentruntimev1.AcceptInputResponse_Accepted{Accepted: &agentruntimev1.AcceptInputAccepted{}}}, nil
 }
 
@@ -355,35 +375,32 @@ func (s *rowsSession) loadsEveryMessageOnce(when string, inputIDs, texts []strin
 	}
 }
 
+func rowsOfFour(messages int) []int {
+	var counts []int
+	for ; messages > 4; messages -= 4 {
+		counts = append(counts, 4)
+	}
+	return append(counts, messages)
+}
+
 func TestARequestOfMessagesLargerThanOneAnswerIsStoredInRowsThatLoadWholeThroughGRPCBeforeAndAfterJobRunnerDeliversEachRow(t *testing.T) {
-	for _, c := range []struct {
-		messages int
-		rows     []int
-	}{
-		{67, []int{33, 33, 1}},
-		{68, []int{33, 33, 2}},
-	} {
-		t.Run(fmt.Sprintf("%d messages of 1,000,000 bytes", c.messages), func(t *testing.T) {
+	for _, messages := range []int{67, 68} {
+		t.Run(fmt.Sprintf("%d messages of 1,000,000 bytes", messages), func(t *testing.T) {
 			s := newRowsSession(t)
 			s.configure()
-			limits := s.raisedLimits(c.messages)
-			texts := largeTexts(c.messages)
+			limits := s.raisedLimits(messages)
+			texts := largeTexts(messages)
 			eventIDs := s.postMessages(limits, texts)
 			rows := s.rowsOfEvents(eventIDs)
-			s.requireRowsOfOneRequest(rows, eventIDs, texts, c.rows)
-			var inputIDs, queuedKinds, deliveredKinds []string
+			s.requireRowsOfOneRequest(rows, eventIDs, texts, rowsOfFour(messages))
+			var inputIDs, kinds []string
 			digests := map[string]string{}
-			for index, row := range rows {
+			for _, row := range rows {
 				inputIDs = append(inputIDs, row.inputID)
-				queuedKinds = append(queuedKinds, "messages")
-				kind := "messages"
-				if index < len(rows)-1 {
-					kind = "rejection"
-				}
-				deliveredKinds = append(deliveredKinds, kind)
+				kinds = append(kinds, "messages")
 				digests[row.inputID] = s.contentDigest(row.inputID)
 			}
-			s.loadsEveryMessageOnce("before any delivery", inputIDs, texts, queuedKinds, "queued")
+			s.loadsEveryMessageOnce("before any delivery", inputIDs, texts, kinds, "queued")
 
 			pod, deliverer := s.podBehindTheCommandClient()
 			for index, row := range rows {
@@ -391,24 +408,17 @@ func TestARequestOfMessagesLargerThanOneAnswerIsStoredInRowsThatLoadWholeThrough
 				received := pod.received()
 				command := received[len(received)-1]
 				state := s.rowState(row.inputID)
-				t.Logf("the row %s of %d messages: delivery %s, the pod received one %s command of %d bytes, the row is %s", row.inputID, len(row.texts), result.Status, command.kind, command.bytes, state)
-				if len(received) != index+1 || command.inputID != row.inputID || command.kind != deliveredKinds[index] {
-					t.Fatalf("the pod received %d commands, the last a %s command of %s; want one %s command of %s", len(received), command.kind, command.inputID, deliveredKinds[index], row.inputID)
+				if len(received) != index+1 || command.inputID != row.inputID || command.kind != "messages" || fmt.Sprint(command.texts) != fmt.Sprint(row.texts) {
+					t.Fatalf("the pod received %d commands, the last a %s command of %s; want one command of %s with its %d messages in order", len(received), command.kind, command.inputID, row.inputID, len(row.texts))
 				}
-				want := "messages accepted -"
-				if deliveredKinds[index] == "rejection" {
-					want = "rejection accepted runtime_command_payload_too_large"
-				} else if fmt.Sprint(command.texts) != fmt.Sprint(row.texts) {
-					t.Fatalf("the pod received %d messages of %s; want its %d messages in order", len(command.texts), row.inputID, len(row.texts))
-				}
-				if state != want || result.Status != jobrunner.RuntimeDeliveryAccepted {
-					t.Fatalf("the row %s after its delivery = %s, delivery %s; want %s and accepted", row.inputID, state, result.Status, want)
+				if command.bytes > sessionrpc.MaxRuntimeCommandGRPCMessageBytes || state != "messages accepted -" || result.Status != jobrunner.RuntimeDeliveryAccepted {
+					t.Fatalf("the row %s: a command of %d bytes, the row %s, delivery %s; want one delivery, accepted", row.inputID, command.bytes, state, result.Status)
 				}
 				if digest := s.contentDigest(row.inputID); digest != digests[row.inputID] {
 					t.Fatalf("the row %s changed its content at its delivery", row.inputID)
 				}
 			}
-			s.loadsEveryMessageOnce("after each row's delivery", inputIDs, texts, deliveredKinds, "accepted")
+			s.loadsEveryMessageOnce("after each row's delivery", inputIDs, texts, kinds, "accepted")
 
 			s.running(s.mainID, inputIDs...)
 			for _, inputID := range inputIDs {
@@ -416,20 +426,16 @@ func TestARequestOfMessagesLargerThanOneAnswerIsStoredInRowsThatLoadWholeThrough
 					t.Fatalf("the commit of %s = %v", inputID, committed)
 				}
 			}
-			last := rows[len(rows)-1]
 			keys, stored := s.userInputEntries(s.mainID)
 			var wantKeys []string
-			for index := range last.texts {
-				wantKeys = append(wantKeys, fmt.Sprintf("%s:%d", last.inputID, index))
+			for _, row := range rows {
+				for index := range row.texts {
+					wantKeys = append(wantKeys, fmt.Sprintf("%s:%d", row.inputID, index))
+				}
 			}
-			if fmt.Sprint(keys) != fmt.Sprint(wantKeys) || fmt.Sprint(stored) != fmt.Sprint(last.texts) {
-				t.Fatalf("the main thread's user entries have the keys %v; want only the messages of the delivered row %v", keys, wantKeys)
+			if fmt.Sprint(keys) != fmt.Sprint(wantKeys) || fmt.Sprint(stored) != fmt.Sprint(texts) || len(s.rejectionEntries(s.mainID)) != 0 {
+				t.Fatalf("the main thread's user entries have the keys %v; want every message of every row once, in order, and no rejection", keys)
 			}
-			rejected := s.rejectionEntries(s.mainID)
-			if fmt.Sprint(rejected) != fmt.Sprint(inputIDs[:len(inputIDs)-1]) {
-				t.Fatalf("the main thread's rejection entries are keyed %v; want %v", rejected, inputIDs[:len(inputIDs)-1])
-			}
-			t.Logf("the history holds the messages of the events %v and a rejection for the rows %v", last.eventIDs, rejected)
 		})
 	}
 }
@@ -487,9 +493,8 @@ func TestTheMessagesAfterThe512thOfARequestStartTheirOwnRowAndReachTheHistoryWhe
 		}
 		reached = append(reached, row.eventIDs[at])
 	}
-	t.Logf("the events %v reach the history as user entries; rejection entries %v", reached, s.rejectionEntries(s.mainID))
-	if fmt.Sprint(reached) != fmt.Sprint(eventIDs[messages-1:]) || fmt.Sprint(stored) != "[last-item]" {
-		t.Fatalf("the events %v reach the history as user entries; want the last message's event %s once", reached, eventIDs[messages-1])
+	if fmt.Sprint(reached) != fmt.Sprint(eventIDs) || fmt.Sprint(stored) != fmt.Sprint(texts) || len(s.rejectionEntries(s.mainID)) != 0 {
+		t.Fatalf("%d events reach the history as user entries; want each of the %d messages once, in order, and no rejection", len(reached), messages)
 	}
 }
 
@@ -517,7 +522,7 @@ func (s *rowsSession) rejectionEntries(threadID string) []string {
 }
 
 func TestTheRowsOfOneRequestAreCancelledCommittedAndHandedBackInTheirAcceptOrder(t *testing.T) {
-	const messages = 34
+	const messages = 5
 	t.Run("an interrupt cancels every row of the request below it", func(t *testing.T) {
 		s := newRowsSession(t)
 		s.raisedLimits(messages)
@@ -528,7 +533,7 @@ func TestTheRowsOfOneRequestAreCancelledCommittedAndHandedBackInTheirAcceptOrder
 		accepted, queued := rows[0], rows[1]
 		_, deliverer := s.podBehindTheCommandClient()
 		s.deliver(deliverer, accepted)
-		if got := s.rowState(accepted); got != "rejection accepted runtime_command_payload_too_large" {
+		if got := s.rowState(accepted); got != "messages accepted -" {
 			t.Fatalf("the first row after its delivery = %s", got)
 		}
 		interrupt := s.interrupt(s.mainID)
@@ -557,7 +562,7 @@ func TestTheRowsOfOneRequestAreCancelledCommittedAndHandedBackInTheirAcceptOrder
 		}
 	})
 
-	t.Run("the commits give the first row's rejection and the second row's message with its key", func(t *testing.T) {
+	t.Run("the commits give each row's messages with their keys", func(t *testing.T) {
 		s := newRowsSession(t)
 		s.configure()
 		s.raisedLimits(messages)
@@ -574,8 +579,9 @@ func TestTheRowsOfOneRequestAreCancelledCommittedAndHandedBackInTheirAcceptOrder
 			s.deliver(deliverer, row)
 		}
 		received := pod.received()
-		if len(received) != 2 || received[0].kind != "rejection" || received[1].kind != "messages" || fmt.Sprint(received[1].texts) != fmt.Sprint(texts[33:]) {
-			t.Fatalf("the pod received %d commands; want the first row's rejection, then the second row's message as accepted", len(received))
+		if len(received) != 2 || received[0].kind != "messages" || received[1].kind != "messages" ||
+			fmt.Sprint(received[0].texts) != fmt.Sprint(texts[:4]) || fmt.Sprint(received[1].texts) != fmt.Sprint(texts[4:]) {
+			t.Fatalf("the pod received %d commands; want each row's messages, in order, as stored", len(received))
 		}
 		s.running(s.mainID, rows...)
 		for _, row := range rows {
@@ -587,11 +593,9 @@ func TestTheRowsOfOneRequestAreCancelledCommittedAndHandedBackInTheirAcceptOrder
 			t.Fatalf("the repeated commit of %s = %v", rows[1], committed)
 		}
 		keys, stored := s.userInputEntries(s.mainID)
-		if fmt.Sprint(keys) != fmt.Sprint([]string{rows[1] + ":0"}) || len(stored) != 1 || stored[0] != texts[33] {
-			t.Fatalf("the main thread's user entries have the keys %v; want %s:0 with the accepted text", keys, rows[1])
-		}
-		if rejected := s.rejectionEntries(s.mainID); fmt.Sprint(rejected) != fmt.Sprint([]string{rows[0]}) {
-			t.Fatalf("the main thread's rejection entries are keyed %v; want %s", rejected, rows[0])
+		wantKeys := []string{rows[0] + ":0", rows[0] + ":1", rows[0] + ":2", rows[0] + ":3", rows[1] + ":0"}
+		if fmt.Sprint(keys) != fmt.Sprint(wantKeys) || fmt.Sprint(stored) != fmt.Sprint(texts) {
+			t.Fatalf("the main thread's user entries have the keys %v; want %v with the accepted texts", keys, wantKeys)
 		}
 	})
 
@@ -606,7 +610,7 @@ func TestTheRowsOfOneRequestAreCancelledCommittedAndHandedBackInTheirAcceptOrder
 		for _, row := range rows {
 			s.deliver(deliverer, row)
 		}
-		if got := s.rowState(rows[0]) + " / " + s.rowState(rows[1]); got != "rejection accepted runtime_command_payload_too_large / messages accepted -" {
+		if got := s.rowState(rows[0]) + " / " + s.rowState(rows[1]); got != "messages accepted - / messages accepted -" {
 			t.Fatalf("the rows after their deliveries = %s", got)
 		}
 		s.repairThePod()

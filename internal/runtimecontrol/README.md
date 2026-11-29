@@ -128,13 +128,18 @@ rows are joined in index order only when they are exactly `0..next-1`, and
 `StoredMessageContentJSON` turns any other shape into the durable-context
 `FailedPrecondition`. `DecodeStoredRuntimeContextParts` validates the assembled
 document and returns each part at its stored bytes, never re-encoded.
-`InputContentRowEnds` cuts the items of one client request into mailbox rows by
-the same stored bytes: it starts a new row at every multiple of the given item
-count from the first item, as the cut by count alone does, and inside each such
-window before an item that would bring the row's `content_json` above
-`InputContentRowTargetBytes`, half of `sessionrpc.MaxBridgeAPIGRPCMessageBytes`;
-an item larger than the target stands alone. Every boundary of the cut by count
-alone is a boundary of this cut. Settlement and termination write feed events through
+`MessagesCommandJSON` is the `messages_json` that Job Runner sends for a
+message row: the stored items turned into user message drafts.
+`MessageCommandShape` measures the encoded `AcceptInputRequest` of a message
+row from the lengths of its fields, and `MessageRowEnds` cuts the messages of
+one client request with it: it starts a new row at every multiple of the given
+item count from the first message, and inside each such window before a
+message that would bring the row's command, measured by
+`WidestUnboundMessageCommand` with the binding's fields and the runtime input
+ID at the widest the pod accepts, above `RuntimeCommandDeliveryBytes`. A message
+whose own command cannot fit stands alone. `CountRowEnds` is the cut by count
+alone, and each of its boundaries is a boundary of `MessageRowEnds`.
+Settlement and termination write feed events through
 `internal/sessioneventwrite`.
 
 Moved literal SQL and payload values are conserved from the accepted extraction

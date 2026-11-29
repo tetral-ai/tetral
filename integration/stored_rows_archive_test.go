@@ -307,14 +307,11 @@ func TestTheArchiveRefusesASessionThatOwesAnInputAndChangesNothing(t *testing.T)
 			s.interrupt(s.mainID)
 		}},
 		{name: "a rejection of Engine's own", kind: "rejection", set: func(s *rowsSession) {
-			s.raisedLimits(33)
-			rows := s.accept(textEvents(largeTexts(33))...)
-			if len(rows) != 1 {
-				s.t.Fatalf("the request's rows = %v; want one", rows)
-			}
-			_, deliverer := s.podBehindTheCommandClient()
-			s.deliver(deliverer, rows[0])
-			if got := s.rowState(rows[0]); got != "rejection accepted runtime_command_payload_too_large" {
+			refused := s.message("a message that the Runtime refuses")
+			pod, deliverer := s.podBehindTheCommandClient()
+			pod.refuseMessages = true
+			s.deliver(deliverer, refused)
+			if got := s.rowState(refused); got != "rejection accepted runtime_command_rejected" {
 				s.t.Fatalf("the row after its delivery = %s; want it the Runtime's rejection", got)
 			}
 		}},

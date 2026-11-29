@@ -292,11 +292,7 @@ func (s *PostgreSQLSessionEventStore) enqueueRuntimeInputJobs(ctx context.Contex
 		if len(segment.events) == 0 {
 			continue
 		}
-		items := make([]json.RawMessage, 0, len(segment.events))
-		for _, event := range segment.events {
-			items = append(items, event.Payload)
-		}
-		ends, err := runtimecontrol.InputContentRowEnds(items, queue.MaxRuntimeInputEventRefsPerJob)
+		ends, err := runtimeInputRowEnds(workspaceID, sessionID, segment)
 		if err != nil {
 			return err
 		}
@@ -518,6 +514,19 @@ type runtimeInputQueuePayload struct {
 type runtimeInputSegment struct {
 	inputKind string
 	events    []*Event
+}
+
+func runtimeInputRowEnds(workspaceID workspace.ID, sessionID string, segment runtimeInputSegment) ([]int, error) {
+	if segment.inputKind != RuntimeInputKindMessages {
+		return runtimecontrol.CountRowEnds(len(segment.events), queue.MaxRuntimeInputEventRefsPerJob), nil
+	}
+	items := make([]json.RawMessage, 0, len(segment.events))
+	sequences := make([]int64, 0, len(segment.events))
+	for _, event := range segment.events {
+		items = append(items, event.Payload)
+		sequences = append(sequences, event.Sequence)
+	}
+	return runtimecontrol.MessageRowEnds(string(workspaceID), sessionID, segment.events[0].ThreadID, items, sequences, queue.MaxRuntimeInputEventRefsPerJob)
 }
 
 func runtimeInputSegments(events []*Event) []runtimeInputSegment {
