@@ -368,8 +368,11 @@ and `IDENTITY_CONFLICT` for other content under the key. A failed load answers
 a load or the config does not parse, retryable for every failure a call of
 the load returns. A Session the pod cannot hold is refused with
 `RESOURCE_EXHAUSTED` (`local runtime capacity exceeded`) before any load; a
-thread whose bounded command queue stays full until the request's
-`grpc-timeout` answers `DEADLINE_EXCEEDED` (`thread command queue is full`); a
+thread whose 64 places for deliveries stay taken until the request's
+`grpc-timeout` answers `DEADLINE_EXCEEDED` (`thread command queue is full`),
+and the delivery has no later effect. A delivery that a thread closed for a
+cleanup keeps waiting still holds its place, so a closed thread holds at most
+64 of them; the cleanup's own commands to the thread take no place; a
 delivery that finds its Session gone asks readiness again.
 
 Each thread runs its agent's config, taken from the config its Session has

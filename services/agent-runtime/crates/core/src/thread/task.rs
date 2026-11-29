@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tetral_runtime_kernel::{
-    DEFAULT_QUEUE_BOUND, Instant, QueueReceiver, QueueSender, SendEnd, StopSignal, bounded_queue,
-    now, race,
+    DEFAULT_QUEUE_BOUND, Instant, QueueReceiver, QueueSender, SendEnd, Slot, Slots, StopSignal,
+    bounded_queue, now, race, slots,
 };
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
@@ -18,12 +18,14 @@ use crate::thread::StoredThread;
 use crate::thread::inputs::{Acceptance, AcceptedInput, NoticeKind, QueuedNotice};
 
 pub const THREAD_QUEUE_BOUND: usize = DEFAULT_QUEUE_BOUND;
+const THREAD_CONTROL_BOUND: usize = 8;
 const MAIN_ROLE: &str = "main";
 const REVIEWER_ROLE: &str = "reviewer";
 
 #[derive(Clone)]
 pub struct ThreadHandle {
     commands: QueueSender<ThreadCommand>,
+    places: Slots,
     role: String,
 }
 
@@ -76,10 +78,12 @@ enum ThreadCommand {
     Accept {
         input: AcceptedInput,
         reply: QueueSender<Acceptance>,
+        slot: Slot,
     },
     AcceptNotice {
         notice: QueuedNotice,
         reply: QueueSender<Acceptance>,
+        slot: Slot,
     },
     LeaveIfIdle {
         idle: Duration,
@@ -108,8 +112,8 @@ impl ThreadHandle {
         signal: &StopSignal,
         deadline: Option<Instant>,
     ) -> Result<Acceptance, ThreadGone> {
-        self.ask(
-            |reply| ThreadCommand::Accept { input, reply },
+        self.ask_in_slot(
+            |reply, slot| ThreadCommand::Accept { input, reply, slot },
             signal,
             deadline,
         )
@@ -122,8 +126,12 @@ impl ThreadHandle {
         signal: &StopSignal,
         deadline: Option<Instant>,
     ) -> Result<Acceptance, ThreadGone> {
-        self.ask(
-            |reply| ThreadCommand::AcceptNotice { notice, reply },
+        self.ask_in_slot(
+            |reply, slot| ThreadCommand::AcceptNotice {
+                notice,
+                reply,
+                slot,
+            },
             signal,
             deadline,
         )
@@ -186,12 +194,29 @@ impl ThreadHandle {
         signal: &StopSignal,
         deadline: Option<Instant>,
     ) -> Result<T, ThreadGone> {
-        match self.commands.ask_before(command, signal, deadline).await {
-            Ok(value) => Ok(value),
-            Err(SendEnd::DeadlinePassed) => Err(ThreadGone::QueueFull),
-            Err(SendEnd::Closed | SendEnd::Stopped) => Err(ThreadGone::Gone),
-            Err(SendEnd::Unanswered) => Err(ThreadGone::Ended),
-        }
+        thread_gone(self.commands.ask_before(command, signal, deadline).await)
+    }
+
+    async fn ask_in_slot<T>(
+        &self,
+        command: impl FnOnce(QueueSender<T>, Slot) -> ThreadCommand,
+        signal: &StopSignal,
+        deadline: Option<Instant>,
+    ) -> Result<T, ThreadGone> {
+        thread_gone(
+            self.commands
+                .ask_in_slot(&self.places, command, signal, deadline)
+                .await,
+        )
+    }
+}
+
+fn thread_gone<T>(answered: Result<T, SendEnd>) -> Result<T, ThreadGone> {
+    match answered {
+        Ok(value) => Ok(value),
+        Err(SendEnd::DeadlinePassed) => Err(ThreadGone::QueueFull),
+        Err(SendEnd::Closed | SendEnd::Stopped) => Err(ThreadGone::Gone),
+        Err(SendEnd::Unanswered) => Err(ThreadGone::Ended),
     }
 }
 
@@ -209,7 +234,7 @@ pub fn start_thread<B: BridgeCalls>(
     session_config: &Arc<SessionConfig>,
     signal: StopSignal,
 ) -> (ThreadHandle, impl Future<Output = ()> + Send + 'static) {
-    let (commands, receiver) = bounded_queue(THREAD_QUEUE_BOUND);
+    let (commands, receiver) = bounded_queue(THREAD_QUEUE_BOUND + THREAD_CONTROL_BOUND);
     let role = stored.thread.role.clone();
     let agent = ThreadAgent::Main;
     let thread = Thread {
@@ -222,7 +247,14 @@ pub fn start_thread<B: BridgeCalls>(
         last_activity: now(),
         admission: Admission::Open,
     };
-    (ThreadHandle { commands, role }, thread.run(receiver))
+    (
+        ThreadHandle {
+            commands,
+            places: slots(THREAD_QUEUE_BOUND),
+            role,
+        },
+        thread.run(receiver),
+    )
 }
 
 enum Admission {
@@ -268,14 +300,20 @@ impl<B: BridgeCalls> Thread<B> {
                     held.push(command);
                 }
             }
-            ThreadCommand::Accept { input, reply } => {
+            ThreadCommand::Accept { input, reply, slot } => {
                 let acceptance = self.stored.inputs.accept(input);
                 self.admitted(acceptance);
+                drop(slot);
                 answer(&reply, acceptance, signal).await;
             }
-            ThreadCommand::AcceptNotice { notice, reply } => {
+            ThreadCommand::AcceptNotice {
+                notice,
+                reply,
+                slot,
+            } => {
                 let acceptance = self.stored.inputs.accept_notice(notice);
                 self.admitted(acceptance);
+                drop(slot);
                 answer(&reply, acceptance, signal).await;
             }
             ThreadCommand::LeaveIfIdle { idle, reply } => {

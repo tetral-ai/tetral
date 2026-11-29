@@ -2401,7 +2401,9 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
  {
     run(TestClock::Paused, async {
         use tetral_runtime_core::thread::inputs::{Acceptance, AcceptedInput, InputContent};
-        use tetral_runtime_core::thread::task::{THREAD_QUEUE_BOUND, ThreadGone, start_thread};
+        use tetral_runtime_core::thread::task::{
+            Occupancy, THREAD_QUEUE_BOUND, ThreadGone, start_thread,
+        };
         let root = tetral_runtime_kernel::Scope::root();
         let (calls, _bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
             tetral_runtime_pod::config::bridge_method_policies(),
@@ -2460,16 +2462,113 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
         let expected: Vec<String> = (0..THREAD_QUEUE_BOUND)
             .map(|index| format!("rin_{index:03}"))
             .collect();
+        drop(task);
+        let (calls, _bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
+            tetral_runtime_pod::config::bridge_method_policies(),
+        );
+        let (closing, commands) = start_thread(
+            calls,
+            bridge::RuntimeScope::default(),
+            decoded(thread_load("sthr_c", "main")),
+            &session_config(),
+            root.signal(),
+        );
+        let closed_task = root.spawn(commands);
+        let closed = closing.close(&root.signal()).await;
+        let mut held_while_closed = Vec::new();
+        for index in 0..THREAD_QUEUE_BOUND {
+            let handle = closing.clone();
+            let signal = root.signal();
+            let accepted = input(index);
+            held_while_closed
+                .push(root.spawn(async move { handle.accept(accepted, &signal, None).await }));
+            tokio::task::yield_now().await;
+        }
+        let accepted_ids = |handle: ThreadHandle, signal: tetral_runtime_kernel::StopSignal| async move {
+            handle
+                .state(&signal)
+                .await
+                .map(|state| {
+                    state
+                        .inputs
+                        .accepted()
+                        .iter()
+                        .map(|input| input.id.0.clone())
+                        .collect::<Vec<String>>()
+                })
+                .unwrap_or_default()
+        };
+        let before_reopen = accepted_ids(closing.clone(), root.signal()).await;
+        let closed_started = tetral_runtime_kernel::now();
+        let closed_refused = tokio::time::timeout(
+            Duration::from_secs(1),
+            closing.accept(
+                input(THREAD_QUEUE_BOUND),
+                &root.signal(),
+                Some(closed_started + Duration::from_millis(250)),
+            ),
+        )
+        .await;
+        let closed_waited = tetral_runtime_kernel::now().saturating_duration_since(closed_started);
+        let freed_started = tetral_runtime_kernel::now();
+        let freed_in_time = root.spawn({
+            let handle = closing.clone();
+            let signal = root.signal();
+            let accepted = input(THREAD_QUEUE_BOUND + 1);
+            async move {
+                handle
+                    .accept(
+                        accepted,
+                        &signal,
+                        Some(freed_started + Duration::from_millis(250)),
+                    )
+                    .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let reopened = closing.reopen(&root.signal()).await;
+        let mut closed_answers = Vec::new();
+        for waiter in held_while_closed {
+            closed_answers.push(waiter.join().await.ok());
+        }
+        let freed_answer = freed_in_time.join().await.ok();
+        let after_reopen = accepted_ids(closing.clone(), root.signal()).await;
+        let mut expected_after_reopen = expected.clone();
+        expected_after_reopen.push(format!("rin_{:03}", THREAD_QUEUE_BOUND + 1));
         assert_eq!(
-            (refused, waited, answers, held),
             (
-                Ok(Err(ThreadGone::QueueFull)),
-                Duration::from_millis(250),
-                vec![Some(Ok(Acceptance::Accepted)); THREAD_QUEUE_BOUND],
-                expected,
+                (refused, waited, answers, held),
+                (
+                    closed,
+                    before_reopen,
+                    closed_refused,
+                    closed_waited,
+                    reopened,
+                    closed_answers,
+                    freed_answer,
+                    after_reopen,
+                ),
+            ),
+            (
+                (
+                    Ok(Err(ThreadGone::QueueFull)),
+                    Duration::from_millis(250),
+                    vec![Some(Ok(Acceptance::Accepted)); THREAD_QUEUE_BOUND],
+                    expected,
+                ),
+                (
+                    Ok(Occupancy::Free),
+                    Vec::<String>::new(),
+                    Ok(Err(ThreadGone::QueueFull)),
+                    Duration::from_millis(250),
+                    Ok(()),
+                    vec![Some(Ok(Acceptance::Accepted)); THREAD_QUEUE_BOUND],
+                    Some(Ok(Acceptance::Accepted)),
+                    expected_after_reopen,
+                ),
             )
         );
-        drop(task);
+        drop(closed_task);
         root.close().await;
     });
 }
