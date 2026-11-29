@@ -62,6 +62,14 @@ func TestACleanupClaimIsStaleWhileAMessageWaitsInTheMailbox(t *testing.T) {
 			if status := s.mailbox(next); status != held {
 				t.Fatalf("the next message's row after the claim = %s; want %s", status, held)
 			}
+			s.ack(job)
+			if held != "accepted" {
+				s.exec(`UPDATE queue_jobs SET available_at=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND status='pending' AND payload_json::jsonb->>'session_id'=$1`, s.sessionID)
+				s.acceptByTheRuntime(next)
+			}
+			if status := s.mailbox(next); status != "accepted" || s.bindings() != 1 {
+				t.Fatalf("after the claim the next message's row is %s with %d bindings; want it delivered to the Runtime that still holds the Session", status, s.bindings())
+			}
 		})
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
+	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
@@ -378,5 +379,70 @@ func TestTheDeletedSessionsCleanupJobKeepsTheRowsOfItsTasks(t *testing.T) {
 		if after := taskRow(); !reflect.DeepEqual(after, before) {
 			t.Fatalf("after run %d of the deletion's cleanup the child's task row is %v; want it as before: %v", round, after, before)
 		}
+	}
+}
+
+func TestAnIdleSessionWhoseOnlyRowsAreParkedOrDeadLetteredIsReleasedAndItsRowsStayAsTheyAre(t *testing.T) {
+	b := childWithBackgroundTask(t, withSessionIdle(1000*time.Millisecond))
+	f, s := b.f, b.s
+	b.terminal()
+	b.c.finishIdle()
+	closeAction := bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE
+	control := ""
+	runtimePod := &admittingRuntimeCommandSender{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}}
+	runtimePod.beforeAnswer = func() { control = b.admitStop(t, closeAction) }
+	if dispatched, err := acquireAndJoinJobRunnerJobs(f.ctx, b.runner(runtimePod), 1); err != nil || dispatched != 1 {
+		t.Fatalf("the notification's delivery during the close = %d, %v", dispatched, err)
+	}
+	b.finishStop(t, closeAction, control)
+	if ended, err := f.runtime.Bridge.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{Scope: s.scope, RuntimeWriteId: "rwrite_end_" + s.request,
+		ModelRequestId: s.request, FinishReason: "stop"}); err != nil || ended.GetCommitted() == nil {
+		t.Fatalf("end the main thread's request = %v, %v", ended, err)
+	}
+	s.finishIdle()
+
+	message := f.queueMessage(s.id, "run-out-"+s.id)
+	dedupe := queue.FormatRuntimeInputDedupeKey(workspace.ID(f.ws), s.id, message)
+	unavailable := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryRejected, Retryable: true,
+		ErrorKind: "runtime_transport_unavailable", ErrorMessage: "runtime transport unavailable"}}
+	for deadline := time.Now().Add(time.Minute); f.count(`SELECT count(*) FROM queue_jobs WHERE dedupe_key=$1 AND status='dead_lettered'`, dedupe) == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the message's job did not run out of deliveries")
+		}
+		if _, err := acquireAndJoinJobRunnerJobs(f.ctx, b.runner(unavailable), 1); err != nil {
+			t.Fatalf("Job Runner: %v", err)
+		}
+	}
+	rows := func() string {
+		t.Helper()
+		var out string
+		if err := f.admin.QueryRowContext(f.ctx, `SELECT string_agg(i.input_kind || ' ' || i.status || ' jobs=' || COALESCE((SELECT string_agg(j.status, ',' ORDER BY j.created_at, j.id)
+			FROM queue_jobs j WHERE j.workspace_id=i.workspace_id AND j.dedupe_key='runtime_input:'||i.workspace_id||':'||i.session_id||':'||i.runtime_input_id), ''), '; ' ORDER BY i.accept_order)
+			FROM session_runtime_inbox i WHERE i.session_id=$1 AND i.runtime_input_id IN ($2, $3)`, s.id, message, queue.FormatTaskNotificationRuntimeInputID(b.task)).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := rows()
+	if want := "task_notification parked jobs=acknowledged; messages dead_lettered jobs=dead_lettered"; before != want {
+		t.Fatalf("the Session's rows before the cleanup are %q; want %q", before, want)
+	}
+	if bindings := f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, s.id); bindings != 1 {
+		t.Fatalf("the Session has %d bindings before the cleanup; want one", bindings)
+	}
+
+	f.exec(`UPDATE session_runtime_status SET cleanup_after=clock_timestamp()-interval '1 second' WHERE session_id=$1`, s.id)
+	if scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "cleanup", nil)), 10).RunSchedulingPhase(f.ctx); err != nil || scheduled.Claimed != 1 {
+		t.Fatalf("the cleanup scheduling = %+v, %v; want one claim", scheduled, err)
+	}
+	released := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	if dispatched, err := acquireAndJoinJobRunnerJobs(f.ctx, b.runner(released), 1); err != nil || dispatched != 1 {
+		t.Fatalf("Job Runner's cleanup phase = %d, %v", dispatched, err)
+	}
+	if bindings := f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, s.id); bindings != 0 || len(released.requests) != 1 {
+		t.Fatalf("after the cleanup phase the Session has %d bindings after %d Runtime requests; want it released after one CleanupSession", bindings, len(released.requests))
+	}
+	if after := rows(); after != before {
+		t.Fatalf("the Session's rows after the release are %q; want them unchanged: %q", after, before)
 	}
 }
