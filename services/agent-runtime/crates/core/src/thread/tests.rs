@@ -592,3 +592,57 @@ fn a_stored_thread_starts_its_history_at_its_latest_compaction_and_names_its_thr
         )
     );
 }
+
+#[test]
+fn a_stored_thread_keeps_each_requests_identity_and_counts_and_not_the_providers_raw_usage() {
+    let ids = ids();
+    let request = |id: &str, sequence: i64| bridge::LoadedModelRequest {
+        model_request_id: id.to_owned(),
+        start_sequence: sequence,
+        state: "completed".to_owned(),
+        usage: Some(bridge::RequestUsage {
+            input_tokens: 45,
+            output_tokens: 12,
+            cache_read_input_tokens: Some(3),
+            provider_usage_json: Some(
+                r#"{"input_tokens":45,"output_tokens":12,"vendor":{}}"#.to_owned(),
+            ),
+            ..bridge::RequestUsage::default()
+        }),
+        ..bridge::LoadedModelRequest::default()
+    };
+    let stored = StoredThread::decode(
+        bridge::LoadContextResponse {
+            thread: Some(bridge::LoadedThread {
+                session_thread_id: ids.thread.0.clone(),
+                ..bridge::LoadedThread::default()
+            }),
+            open_requests: vec![request("mreq_open", 9)],
+            latest_ended_request: Some(request("mreq_ended", 7)),
+            latest_completed_request: Some(request("mreq_completed", 5)),
+            ..bridge::LoadContextResponse::default()
+        },
+        &scope(&ids),
+        EncodedBytes(4096),
+    )
+    .unwrap();
+    let counted = |id: &str, sequence: i64| bridge::LoadedModelRequest {
+        usage: Some(bridge::RequestUsage {
+            provider_usage_json: None,
+            ..request(id, sequence).usage.unwrap()
+        }),
+        ..request(id, sequence)
+    };
+    assert_eq!(
+        (
+            stored.open_requests,
+            stored.latest_ended_request,
+            stored.estimate_base
+        ),
+        (
+            vec![counted("mreq_open", 9)],
+            Some(counted("mreq_ended", 7)),
+            Some(counted("mreq_completed", 5)),
+        )
+    );
+}

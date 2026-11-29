@@ -54,15 +54,28 @@ impl StoredThread {
             thread,
             history,
             fork_copy,
-            open_requests: response.open_requests,
-            latest_ended_request: response.latest_ended_request,
-            estimate_base: response.latest_completed_request,
+            open_requests: response
+                .open_requests
+                .into_iter()
+                .map(without_provider_usage)
+                .collect(),
+            latest_ended_request: response.latest_ended_request.map(without_provider_usage),
+            estimate_base: response
+                .latest_completed_request
+                .map(without_provider_usage),
             waiting_calls: response.waiting_calls,
             machine_calls: response.machine_calls,
             prompt: response.thread_prompt,
             inputs,
         })
     }
+}
+
+fn without_provider_usage(mut request: bridge::LoadedModelRequest) -> bridge::LoadedModelRequest {
+    if let Some(usage) = request.usage.as_mut() {
+        usage.provider_usage_json = None;
+    }
+    request
 }
 
 #[cfg(test)]
