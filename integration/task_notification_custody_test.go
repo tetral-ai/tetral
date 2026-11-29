@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/agent"
+	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/session"
@@ -478,5 +480,52 @@ func TestAnIdleSessionWhoseOnlyRowsAreParkedOrDeadLetteredIsReleasedAndItsRowsSt
 	}
 	if after := rows(); after != before {
 		t.Fatalf("the Session's rows after the release are %q; want them unchanged: %q", after, before)
+	}
+}
+
+func TestAHandBackRepeatedAfterItsAnswerWasLostLeavesTheMachineMessageOneJobAndItIsDeliveredOnce(t *testing.T) {
+	f := newMachineTools(t)
+	s := f.session()
+	computerID, _ := s.preparedUserComputer("laptop")
+	f.ownerTx(func(tx *dbconnect.Tx) error {
+		return computer.WriteMachineMessageTx(f.ctx, tx, f.ws, s.id, computerID, computer.ChangeReplaced, time.Now().UTC())
+	})
+	input := f.row(`SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND input_kind='machine_message' ORDER BY accept_order LIMIT 1`, s.id)["runtime_input_id"].(string)
+	dedupe := queue.FormatRuntimeInputDedupeKey(workspace.ID(f.ws), s.id, input)
+	state := func() string {
+		t.Helper()
+		row := f.row(`SELECT i.status || ' live=' || (SELECT count(*) FROM queue_jobs j WHERE j.dedupe_key=$2 AND j.status IN ('pending','leased')) AS state
+			FROM session_runtime_inbox i WHERE i.session_id=$1 AND i.runtime_input_id=$3`, s.id, dedupe, input)
+		return row["state"].(string)
+	}
+	deliveries := func(sender *recordingRuntimeCommandSender) int {
+		count := 0
+		for _, request := range sender.requests {
+			if delivered, ok := request.(*agentruntimev1.AcceptNonStartingInputRequest); ok && delivered.GetRuntimeInputId() == input {
+				count++
+			}
+		}
+		return count
+	}
+	first := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	f.deliverThrough(s.id, dedupe, first)
+	accepted := state()
+	handBack := func() []string {
+		t.Helper()
+		response, err := f.runtime.Bridge.HandBackThreadInputs(f.ctx, &bridgev1.HandBackThreadInputsRequest{Scope: s.scope, RuntimeInputIds: []string{input}})
+		if err != nil || response.GetHandedBack() == nil {
+			t.Fatalf("the hand-back of the machine message = %v, %v; want handed back", response, err)
+		}
+		return response.GetHandedBack().GetRuntimeInputIds()
+	}
+	written := handBack()
+	repeated := handBack()
+	afterRepeat := state()
+	second := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	f.deliverThrough(s.id, dedupe, second)
+	got := fmt.Sprint(deliveries(first), accepted, written, len(repeated), afterRepeat, deliveries(second), state())
+	want := fmt.Sprint(1, "accepted live=0", []string{input}, 0, "queued live=1", 1, "accepted live=0")
+	if got != want {
+		t.Fatalf("the machine message through a hand-back and its repeat: %s; want %s", got, want)
 	}
 }
