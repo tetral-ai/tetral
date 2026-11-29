@@ -225,15 +225,34 @@ type fakeRuntimePod struct {
 	commands       []podCommand
 	refuseMessages bool
 	beforeAnswer   func(*agentruntimev1.AcceptInputRequest)
+	gate           func(kind string)
 }
 
 func (p *fakeRuntimePod) record(kind string, request interface {
 	proto.Message
 	GetRuntimeInputId() string
 }) {
+	p.recordAs(kind, request.GetRuntimeInputId(), request)
+}
+
+func (p *fakeRuntimePod) recordAs(kind, inputID string, request proto.Message) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.commands = append(p.commands, podCommand{inputID: request.GetRuntimeInputId(), kind: kind, bytes: proto.Size(request), request: request})
+	p.commands = append(p.commands, podCommand{inputID: inputID, kind: kind, bytes: proto.Size(request), request: request})
+	gate := p.gate
+	p.mu.Unlock()
+	if gate != nil {
+		gate(kind)
+	}
+}
+
+func (p *fakeRuntimePod) ApplyRuntimeConfig(_ context.Context, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
+	p.recordAs("runtime_config", "", request)
+	return &agentruntimev1.ApplyRuntimeConfigResponse{Outcome: &agentruntimev1.ApplyRuntimeConfigResponse_Applied{Applied: &agentruntimev1.ApplyRuntimeConfigApplied{}}}, nil
+}
+
+func (p *fakeRuntimePod) CleanupSession(_ context.Context, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
+	p.recordAs("cleanup", "", request)
+	return &agentruntimev1.CleanupSessionResponse{Outcome: &agentruntimev1.CleanupSessionResponse_Completed{Completed: &agentruntimev1.CleanupSessionCompleted{}}}, nil
 }
 
 func (p *fakeRuntimePod) AcceptInput(_ context.Context, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
@@ -259,10 +278,13 @@ func (p *fakeRuntimePod) AcceptInput(_ context.Context, request *agentruntimev1.
 	p.mu.Lock()
 	p.commands = append(p.commands, command)
 	refuse := p.refuseMessages && command.kind == "messages"
-	beforeAnswer := p.beforeAnswer
+	beforeAnswer, gate := p.beforeAnswer, p.gate
 	p.mu.Unlock()
 	if beforeAnswer != nil {
 		beforeAnswer(request)
+	}
+	if gate != nil {
+		gate(command.kind)
 	}
 	if refuse {
 		return nil, status.Error(codes.InvalidArgument, "invalid internal request")
