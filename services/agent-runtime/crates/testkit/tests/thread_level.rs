@@ -877,7 +877,7 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
         let cut = paged_load(whole_tail);
         let mut cut_pages = cut.pages;
         cut_pages.truncate(1);
-        cut_pages.push(Answered::Fails(GrpcCode::Unavailable));
+        cut_pages.push(Answered::Fails(GrpcCode::FailedPrecondition));
         let (cut_answer, cut_calls) =
             deliver_through(&mut pod, delivery(), Some(cut.load), cut_pages).await;
         let again = paged_load(whole_tail);
