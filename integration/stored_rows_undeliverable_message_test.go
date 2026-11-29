@@ -810,3 +810,58 @@ func requireUndeliveredFrames(t *testing.T, served []servedFrame, undelivered st
 		t.Fatalf("the stream served B's event as %v; want it pending, then once undelivered and processed", states)
 	}
 }
+
+func (s *rowsSession) endedAt(eventID string) time.Time {
+	s.t.Helper()
+	var at time.Time
+	if err := s.admin.QueryRowContext(s.ctx, `SELECT processed_at FROM session_events WHERE workspace_id='default' AND event_id=$1 AND delivery_status='undelivered'`, eventID).Scan(&at); err != nil {
+		s.t.Fatalf("read the end of B's delivery: %v", err)
+	}
+	return at
+}
+
+func TestAMessageEndedForItsSizeLeavesTheSessionAsAnyOwedInputThatEnds(t *testing.T) {
+	limit := sessionrpc.MaxRuntimeCommandGRPCMessageBytes
+	for _, c := range []struct {
+		name  string
+		bound bool
+		after bool
+	}{
+		{name: "the only owed input of a bound Session", bound: true},
+		{name: "the only owed input of an unbound Session, whose delivery binds it"},
+		{name: "an owed input with a message after it", bound: true, after: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newRowsSession(t)
+			pod, deliverer := s.podBehindTheCommandClient()
+			s.pod, s.sender = pod, &deliverer
+			if c.bound {
+				s.bindWithAnEarlierTurn()
+			}
+			api := s.publicAPI()
+			messages := []message{s.commandSizedMessage('B', limit+1)}
+			if c.after {
+				messages = append(messages, message{text: "message C"})
+			}
+			events, rows := api.post(messages...)
+			if owed := s.cleanupAfter(); owed.Valid {
+				t.Fatalf("with B accepted the due time is %v; want none while B is owed", owed.Time)
+			}
+			before := len(pod.received())
+			if result, err := deliverer.DeliverRuntimeJob(s.ctx, s.runtimeJob(s.leaseInput(rows[0]))); err != nil || len(pod.received()) != before {
+				t.Fatalf("the delivery of B = %+v, %v with %d requests; want no command", result, err, len(pod.received())-before)
+			}
+			s.requireEndedForItsSize(rows[0], s.contentDigest(rows[0]))
+			due := s.cleanupAfter()
+			if c.after {
+				if due.Valid || s.bindings() != 1 {
+					t.Fatalf("with C owed the due time is %v and the bindings %d; want no due time and the binding kept", due, s.bindings())
+				}
+				return
+			}
+			if want := s.endedAt(events[0]).Add(s.runner.SessionIdleCleanup); !due.Valid || !due.Time.Equal(want) || s.bindings() != 1 {
+				t.Fatalf("after B's end the due time is %v and the bindings %d; want %v, the end's transaction time plus the Session idle time, and one binding", due, s.bindings(), want)
+			}
+		})
+	}
+}

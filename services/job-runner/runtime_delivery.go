@@ -1001,7 +1001,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 			proto.Size(plan.AcceptInput) <= runtimecontrol.RuntimeCommandDeliveryBytes {
 			return err
 		}
-		ended, err := endUndeliverableMessageTx(ctx, tx, job, sessionThreadID, now)
+		ended, err := endUndeliverableMessageTx(ctx, tx, job, sessionThreadID, s.SessionIdleCleanup, now)
 		if err != nil || !ended {
 			return err
 		}
@@ -2986,7 +2986,7 @@ func runtimeSessionConfigCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx,
 	return config.Text, runtimeConfigUpdateInputID(job.SessionID, strconv.FormatInt(config.Generation, 10)), nil
 }
 
-func endUndeliverableMessageTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, sessionThreadID string, now time.Time) (bool, error) {
+func endUndeliverableMessageTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, sessionThreadID string, sessionIdle time.Duration, now time.Time) (bool, error) {
 	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
 	if err != nil || !found || mailbox.RunID.Valid {
 		return false, err
@@ -3010,7 +3010,7 @@ func endUndeliverableMessageTx(ctx context.Context, tx *dbconnect.Tx, job Runtim
 			return false, err
 		}
 	}
-	return true, nil
+	return true, runtimecontrol.EnsureIdleCleanupScheduledTx(ctx, tx, job.WorkspaceID, job.SessionID, sessionIdle, now)
 }
 
 func acceptedMessageCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, error) {
