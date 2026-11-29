@@ -16,6 +16,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
@@ -527,5 +528,90 @@ func TestAHandBackRepeatedAfterItsAnswerWasLostLeavesTheMachineMessageOneJobAndI
 	want := fmt.Sprint(1, "accepted live=0", []string{input}, 0, "queued live=1", 1, "accepted live=0")
 	if got != want {
 		t.Fatalf("the machine message through a hand-back and its repeat: %s; want %s", got, want)
+	}
+}
+
+func TestAParkedRowStaysThroughAFailedTurnAndAPodLossAndIsCancelledByTheMainThreadsTerminationOrTheDeletion(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		event  func(t *testing.T, b childTask)
+		ending string
+	}{
+		{name: "a failed turn that ends idle", ending: "unchanged", event: func(t *testing.T, b childTask) {
+			f, s := b.f, b.s
+			message := f.queueMessage(s.id, "failed-turn-"+s.id)
+			f.deliverThrough(s.id, queue.FormatRuntimeInputDedupeKey(workspace.ID(f.ws), s.id, message), &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}})
+			running, err := f.runtime.Bridge.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{Scope: s.scope, RuntimeWriteId: "rwrite_running_failed_" + s.thread,
+				EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`, RunInputIds: []string{message}})
+			if err != nil || running.GetCommitted() == nil {
+				t.Fatalf("the run of the message = %v, %v", running, err)
+			}
+			if committed, err := f.runtime.Bridge.CommitInputs(f.ctx, &bridgev1.CommitInputsRequest{Scope: s.scope, RuntimeInputId: message}); err != nil || committed.GetCommitted() == nil {
+				t.Fatalf("the commit of the message = %v, %v", committed, err)
+			}
+			request := "mreq_failed_" + s.id
+			if err := f.runtime.StartModelRequest(f.ctx, s.scope, "rwrite_start_"+request, request); err != nil {
+				t.Fatal(err)
+			}
+			if ended, err := f.runtime.Bridge.WriteRequestEnd(f.ctx, &bridgev1.WriteRequestEndRequest{Scope: s.scope, RuntimeWriteId: "rwrite_end_" + request,
+				ModelRequestId: request, FinishReason: "error", IsError: true, ErrorKind: "provider_error",
+				TurnError: &bridgev1.TurnError{ErrorType: "provider_error", Message: "The provider failed.", RetryStatus: "terminal", StopReason: "retries_exhausted"}}); err != nil || ended.GetCommitted() == nil {
+				t.Fatalf("the failed end of the run's request = %v, %v", ended, err)
+			}
+			if idled, err := f.runtime.Bridge.FinishIdle(f.ctx, &bridgev1.FinishIdleRequest{Scope: s.scope, RunId: running.GetCommitted().GetEventId(),
+				StopReason: &bridgev1.IdleStopReason{Type: "retries_exhausted"}}); err != nil || idled.GetCommitted() == nil {
+				t.Fatalf("the closing write of the failed run = %v, %v", idled, err)
+			}
+		}},
+		{name: "the loss of the pod", ending: "unchanged", event: func(t *testing.T, b childTask) {
+			store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads.DB), b.f.admin, 9090)
+			store.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod, Snapshot: func() kubernetes.BindingVisibilitySnapshot {
+				return kubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
+			}}
+			if err := jobrunner.NewRuntimePodLossRepair(store, nil, nil).RepairRun(b.f.ctx).Err(); err != nil {
+				t.Fatalf("the pod-loss repair: %v", err)
+			}
+			if bindings := b.f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, b.s.id); bindings != 0 {
+				t.Fatalf("the repair left %d bindings", bindings)
+			}
+		}},
+		{name: "the main thread's termination", ending: "cancelled live=0", event: func(t *testing.T, b childTask) {
+			if terminated := b.s.terminate("rwrite_terminate_" + b.s.id); terminated.GetCommitted() == nil {
+				t.Fatalf("the main thread's termination = %v", terminated)
+			}
+		}},
+		{name: "the deletion of the Session", ending: "cancelled live=0", event: func(t *testing.T, b childTask) {
+			client := dbconnect.NewClientForTesting(b.f.workloads.OpenWorkload(t, "api", nil))
+			sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client), nil)
+			if _, err := sessions.Delete(b.f.ctx, b.f.ws, b.s.id); err != nil {
+				t.Fatalf("the API's deletion: %v", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := childWithBackgroundTask(t)
+			b.parkNotificationByAClose(t)
+			input := queue.FormatTaskNotificationRuntimeInputID(b.task)
+			dedupe := queue.FormatRuntimeInputDedupeKey(workspace.ID(b.f.ws), b.s.id, input)
+			row := func() string {
+				t.Helper()
+				got := b.f.row(`SELECT i.status || ' live=' || (SELECT count(*) FROM queue_jobs j WHERE j.dedupe_key=$3 AND j.status IN ('pending','leased'))
+					|| ' updated=' || i.updated_at::text || ' content=' || COALESCE(md5(i.content_json), '-') AS state
+					FROM session_runtime_inbox i WHERE i.session_id=$1 AND i.runtime_input_id=$2`, b.s.id, input, dedupe)
+				return got["state"].(string)
+			}
+			before := row()
+			if !strings.HasPrefix(before, "parked live=0 ") {
+				t.Fatalf("the notification before the event = %s; want parked with no live job", before)
+			}
+			tc.event(t, b)
+			after := row()
+			if tc.ending == "unchanged" && after != before {
+				t.Fatalf("the parked notification after %s = %s; want it unchanged: %s", tc.name, after, before)
+			}
+			if tc.ending != "unchanged" && !strings.HasPrefix(after, tc.ending+" ") {
+				t.Fatalf("the parked notification after %s = %s; want %s", tc.name, after, tc.ending)
+			}
+		})
 	}
 }
