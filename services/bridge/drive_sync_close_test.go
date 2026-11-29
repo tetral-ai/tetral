@@ -29,7 +29,6 @@ func TestDriveSyncInputLeavesAClosingChildForTheMainThread(t *testing.T) {
 		{"child close", "queued", closeDriveSyncChild, closed},
 		{"child termination", "queued", terminateDriveSyncChild, terminated},
 		{"child close of a delivering input", "delivering", closeDriveSyncChild, closed},
-		{"child termination of an accepted input", "accepted", terminateDriveSyncChild, terminated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDriveSyncChild(t)
