@@ -400,7 +400,7 @@ use std::time::Duration;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 
-use tetral_runtime_core::session::{RegistrySettings, ThreadReadiness};
+use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, ThreadReadiness};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_core::thread::task::ThreadHandle;
 use tetral_runtime_testkit::fake_bridge::{CallEnd, HeldCall};
@@ -2647,12 +2647,18 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
         let deleting = |session: &str| {
             let mut deletion = cleanup_request(session, BINDING_GENERATION, "cleanup_deleted");
             deletion.reason = pod::CleanupSessionReason::OperatorRequested as i32;
             deletion
         };
+        let mut pod = start_with(
+            &recorded,
+            RegistrySettings {
+                capacity: SessionCapacity(1),
+                ..registry_settings()
+            },
+        );
         let resident = idle_thread_in_memory(&mut pod, "sesn_l", "sthr_l_main", "main").await;
         let delivery = pod
             .accept_input(input_request(
@@ -2676,12 +2682,27 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
         let load_end = held.answer(&thread_load("sthr_l_second", "subagent"));
         let mut delivery = std::pin::pin!(delivery);
         let mut later_calls = Vec::new();
+        let mut neighbour_while_held = Vec::new();
         let waited = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 tokio::select! {
                     answered = &mut delivery => break answered,
                     call = pod.bridge.next() => {
                         later_calls.push(call.method);
+                        neighbour_while_held.push(
+                            tokio::time::timeout(
+                                Duration::from_secs(1),
+                                pod.accept_input(input_request(
+                                    "sesn_t",
+                                    "sthr_t",
+                                    "rin_t_held",
+                                    &messages_command(&["neighbour"]),
+                                ))
+                                .answer(),
+                            )
+                            .await
+                            .ok(),
+                        );
                         call.fail(GrpcCode::FailedPrecondition);
                     }
                 }
@@ -2689,7 +2710,10 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
         })
         .await
         .ok();
+        let neighbour = idle_thread_in_memory(&mut pod, "sesn_t", "sthr_t", "main").await;
+        pod.root.close().await;
 
+        let mut pod = start(&recorded);
         let at_thread = idle_thread_in_memory(&mut pod, "sesn_h", "sthr_h", "main").await;
         let signal = pod.root.signal();
         let session = pod
@@ -2749,7 +2773,9 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                     deleted,
                     load_end,
                     waited,
-                    later_calls
+                    later_calls,
+                    neighbour_while_held,
+                    neighbour
                 ),
                 (
                     at_thread,
@@ -2768,6 +2794,8 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                     CallEnd::Dropped,
                     Some(failed_load.clone()),
                     Vec::<&str>::new(),
+                    Vec::new(),
+                    duplicate(),
                 ),
                 (
                     duplicate(),
