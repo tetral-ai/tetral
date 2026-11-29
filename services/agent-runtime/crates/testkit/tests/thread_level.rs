@@ -14,7 +14,7 @@ use tetral_runtime_core::thread::measure::{message_drafts, widest_message_comman
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_testkit::vectors::{
-    accept_input_request, load_context_response, read_vector, vector_files,
+    accept_input_request, input_content_page, load_context_response, read_vector, vector_files,
 };
 
 const DELIVERY_BYTES: EncodedBytes = EncodedBytes(4_194_304);
@@ -391,6 +391,7 @@ mod command_pod;
 use command_pod::*;
 use std::time::Duration;
 use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 
 use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, ThreadReadiness};
 use tetral_runtime_testkit::fake_bridge::HeldCall;
@@ -1788,5 +1789,374 @@ fn a_thread_with_nothing_pending_leaves_memory_after_its_idle_time_and_its_next_
             )
         );
         pod.root.close().await;
+    });
+}
+
+macro_rules! fenced {
+    ($request:ident, $generation:expr, { $($field:ident: $value:expr),* $(,)? }) => {{
+        #[allow(
+            clippy::needless_update,
+            reason = "some requests hold no field beyond the scope and the fields given"
+        )]
+        let request = pod::$request {
+            workspace_id: WORKSPACE.to_owned(),
+            session_id: "sesn_f".to_owned(),
+            session_thread_id: "sthr_f".to_owned(),
+            binding_id: binding("sesn_f"),
+            binding_generation: $generation,
+            target_pod_uid: POD_UID.to_owned(),
+            runtime_process_id: PROCESS.to_owned(),
+            $($field: $value,)*
+            ..pod::$request::default()
+        };
+        request
+    }};
+}
+
+macro_rules! rejection {
+    ($answer:expr, $outcome:ident) => {
+        match $answer {
+            Ok(response) => match response.outcome {
+                Some(pod::$outcome::Outcome::Rejected(rejected)) => {
+                    Ok((rejected.reason, rejected.retryable))
+                }
+                other => Err(format!("{other:?}")),
+            },
+            Err(status) => Err(format!("{status:?}")),
+        }
+    };
+}
+
+fn job_lease() -> (String, String, String, String) {
+    (
+        "job_1".to_owned(),
+        "lease_1".to_owned(),
+        "partition".to_owned(),
+        "dedupe".to_owned(),
+    )
+}
+
+async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, bool), String>> {
+    let (job_id, lease_token, partition_key, dedupe_key) = job_lease();
+    let recovery = Some(pod::RecoveryLeaseRef {
+        job_id: job_id.clone(),
+        lease_token: lease_token.clone(),
+        partition_key: partition_key.clone(),
+        dedupe_key: dedupe_key.clone(),
+    });
+    let interrupt = Some(pod::InterruptLeaseRef {
+        job_id,
+        lease_token,
+        partition_key,
+        dedupe_key,
+    });
+    let mut input = input_request("sesn_f", "sthr_f", "rin_f2", &messages_command(&["hello"]));
+    input.binding_generation = generation;
+    let mut non_starting =
+        non_starting_request("sesn_f", "sthr_f", "drive_sync:msg_f", "drive_sync", "{}");
+    non_starting.binding_generation = generation;
+    vec![
+        rejection!(
+            pod.served(
+                fenced!(RecoverThreadRequest, generation, { source_event_id: "evt_1".to_owned(), recovery_lease_ref: recovery }),
+                |commands, request| async move { commands.recover_thread(request).await },
+            )
+            .answer()
+            .await,
+            recover_thread_response
+        ),
+        rejection!(pod.accept_input(input).answer().await, accept_input_response),
+        rejection!(
+            pod.served(
+                fenced!(AcceptAgentMailRequest, generation, {
+                    runtime_input_id: "rin_mail".to_owned(),
+                    delivery_id: "delivery_1".to_owned(),
+                    content: "{}".to_owned(),
+                }),
+                |commands, request| async move { commands.accept_agent_mail(request).await },
+            )
+            .answer()
+            .await,
+            accept_agent_mail_response
+        ),
+        rejection!(
+            pod.served(
+                fenced!(AcceptTaskNotificationRequest, generation, {
+                    runtime_input_id: "rin_task".to_owned(),
+                    notification_json: "{}".to_owned(),
+                }),
+                |commands, request| async move { commands.accept_task_notification(request).await },
+            )
+            .answer()
+            .await,
+            accept_task_notification_response
+        ),
+        rejection!(pod.accept_non_starting(non_starting).answer().await, accept_non_starting_input_response),
+        rejection!(
+            pod.served(
+                fenced!(InterruptRequest, generation, {
+                    runtime_input_id: "rin_interrupt".to_owned(),
+                    origin: pod::InterruptOrigin::User as i32,
+                    interrupt_lease_ref: interrupt,
+                }),
+                |commands, request| async move { commands.interrupt(request).await },
+            )
+            .answer()
+            .await,
+            interrupt_response
+        ),
+        rejection!(
+            pod.served(
+                fenced!(ResolveToolConfirmationRequest, generation, {
+                    runtime_input_id: "rin_confirmation".to_owned(),
+                    tool_use_event_id: "evt_tool".to_owned(),
+                    decision: pod::ToolConfirmationDecision::Allow as i32,
+                }),
+                |commands, request| async move { commands.resolve_tool_confirmation(request).await },
+            )
+            .answer()
+            .await,
+            resolve_tool_confirmation_response
+        ),
+        rejection!(
+            pod.apply(apply_request("sesn_f", generation, 2, &config(2, "Operate.", true))).answer().await,
+            apply_runtime_config_response
+        ),
+        rejection!(
+            pod.cleanup(cleanup_request("sesn_f", generation, "cleanup_f")).answer().await,
+            cleanup_session_response
+        ),
+    ]
+}
+
+#[test]
+fn a_control_request_of_another_binding_reaches_no_session_and_the_checks_keep_the_servers_order() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let held = idle_thread_in_memory(&mut pod, "sesn_f", "sthr_f", "main").await;
+        let other_binding = each_control_method(&pod, BINDING_GENERATION + 1).await;
+        let mut other_pod =
+            input_request("sesn_f", "sthr_f", "rin_f2", &messages_command(&["hello"]));
+        other_pod.binding_generation = BINDING_GENERATION + 1;
+        other_pod.target_pod_uid = "pod-uid-other".to_owned();
+        let mut other_process = other_pod.clone();
+        other_process.target_pod_uid = POD_UID.to_owned();
+        other_process.runtime_process_id = "process-other".to_owned();
+        let earlier_checks = (
+            rejection!(
+                pod.accept_input(other_pod).answer().await,
+                accept_input_response
+            ),
+            pod.accept_input(other_process).answer().await,
+        );
+        let loads = methods_of(&pending_calls(&mut pod));
+        let cleanup = pod
+            .cleanup(cleanup_request("sesn_f", BINDING_GENERATION, "cleanup_f"))
+            .answer()
+            .await;
+        let mut later = input_request("sesn_f", "sthr_f", "rin_f2", &messages_command(&["hello"]));
+        later.binding_generation = BINDING_GENERATION + 1;
+        let after_cleanup = deliver_loaded(&mut pod, later, thread_load("sthr_f", "main")).await;
+        let mismatch = |reason: i32| Ok((reason, true));
+        assert_eq!(
+            (
+                held,
+                other_binding,
+                earlier_checks,
+                loads,
+                cleanup,
+                after_cleanup
+            ),
+            (
+                duplicate(),
+                vec![
+                    mismatch(pod::RecoverThreadFailure::BindingMismatch as i32),
+                    mismatch(pod::AcceptInputFailure::BindingMismatch as i32),
+                    mismatch(pod::AcceptAgentMailFailure::BindingMismatch as i32),
+                    mismatch(pod::AcceptTaskNotificationFailure::BindingMismatch as i32),
+                    mismatch(pod::AcceptNonStartingInputFailure::BindingMismatch as i32),
+                    mismatch(pod::InterruptFailure::BindingMismatch as i32),
+                    mismatch(pod::ResolveToolConfirmationFailure::BindingMismatch as i32),
+                    mismatch(pod::ApplyRuntimeConfigFailure::BindingMismatch as i32),
+                    mismatch(pod::CleanupSessionFailure::BindingMismatch as i32),
+                ],
+                (
+                    Ok((pod::AcceptInputFailure::SelectedPodMismatch as i32, true)),
+                    Err((
+                        tonic::Code::FailedPrecondition,
+                        "runtime process is stale".to_owned()
+                    )),
+                ),
+                vec![],
+                completed(),
+                accepted(),
+            )
+        );
+        pod.root.close().await;
+    });
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Replayed {
+    Answered(&'static str, Vec<String>),
+    Undelivered(String),
+}
+
+fn answer_name(answer: &Answer<pod::AcceptInputResponse>) -> &'static str {
+    match answer {
+        Ok(pod::AcceptInputResponse {
+            outcome: Some(pod::accept_input_response::Outcome::Accepted(_)),
+        }) => "accepted",
+        Ok(pod::AcceptInputResponse {
+            outcome: Some(pod::accept_input_response::Outcome::Duplicate(_)),
+        }) => "duplicate",
+        Ok(_) => "rejected",
+        Err(_) => "refused",
+    }
+}
+
+async fn replay(
+    recorded: &tetral_runtime_testkit::pod_harness::Recorded,
+    name: &str,
+) -> Vec<Replayed> {
+    let vector = read_vector("queued-input", name);
+    let roles: std::collections::BTreeMap<String, String> = vector["inputs"]
+        .as_array()
+        .expect("a vector lists its inputs")
+        .iter()
+        .map(|input| {
+            (
+                input["runtime_input_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                input["role"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    let role = |id: &str| roles.get(id).cloned().unwrap_or_else(|| id.to_owned());
+    let mut pod: Option<(Pod, (String, i64))> = None;
+    let mut replayed = Vec::new();
+    for step in vector["steps"]
+        .as_array()
+        .expect("a vector lists its steps")
+    {
+        if let Some(undelivered) = step["undelivered"].as_str() {
+            replayed.push(Replayed::Undelivered(role(undelivered)));
+            continue;
+        }
+        let mut command = accept_input_request(&step["command"]);
+        command.target_pod_uid = POD_UID.to_owned();
+        command.runtime_process_id = PROCESS.to_owned();
+        let binding = (command.binding_id.clone(), command.binding_generation);
+        if pod.as_ref().is_none_or(|(_, held)| *held != binding) {
+            if let Some((old, _)) = pod.take() {
+                old.root.close().await;
+            }
+            pod = Some((start(recorded), binding));
+        }
+        let Some((pod, _)) = pod.as_mut() else {
+            panic!("a pod serves each command");
+        };
+        let (session, thread) = (
+            command.session_id.clone(),
+            command.session_thread_id.clone(),
+        );
+        let call = pod.accept_input(command);
+        for load in step["loads"].as_array().cloned().unwrap_or_default() {
+            let held = pod.bridge.next().await;
+            assert_eq!(
+                held.method, "LoadContext",
+                "a recorded load starts with LoadContext"
+            );
+            held.answer(&load_context_response(&load["context"]));
+            for page in load["pages"].as_array().cloned().unwrap_or_default() {
+                let held = pod.bridge.next().await;
+                assert_eq!(
+                    held.method, "ReadInputContent",
+                    "a recorded page answers ReadInputContent"
+                );
+                held.answer(&bridge::ReadInputContentResponse {
+                    outcome: Some(bridge::read_input_content_response::Outcome::Page(
+                        input_content_page(&page),
+                    )),
+                });
+            }
+        }
+        let answer = call.answer().await;
+        let held = accepted_ids(&thread_state(pod, &session, &thread).await);
+        assert!(
+            pending_calls(pod).is_empty(),
+            "a step makes only its recorded calls"
+        );
+        replayed.push(Replayed::Answered(
+            answer_name(&answer),
+            held.iter().map(|id| role(id)).collect(),
+        ));
+    }
+    if let Some((pod, _)) = pod {
+        pod.root.close().await;
+    }
+    replayed
+}
+
+#[test]
+fn the_runtime_given_job_runners_recorded_commands_and_bridges_recorded_loads_never_takes_the_message_that_cannot_fit()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let roles = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>()
+        };
+        let expected = vec![
+            (
+                "held-exactly-one-delivery.json",
+                vec![
+                    Replayed::Answered("accepted", roles(&["A"])),
+                    Replayed::Answered("accepted", roles(&["A", "B"])),
+                    Replayed::Answered("accepted", roles(&["A", "B", "C"])),
+                ],
+            ),
+            (
+                "held-one-byte-over.json",
+                vec![
+                    Replayed::Answered("accepted", roles(&["A"])),
+                    Replayed::Undelivered("B".to_owned()),
+                    Replayed::Answered("accepted", roles(&["A", "C"])),
+                    Replayed::Answered("accepted", roles(&["D"])),
+                ],
+            ),
+            (
+                "in-memory.json",
+                vec![
+                    Replayed::Answered("accepted", roles(&["five-1", "five-2"])),
+                    Replayed::Answered("accepted", roles(&["five-1", "five-2"])),
+                    Replayed::Answered("accepted", roles(&["five-1", "five-2", "large"])),
+                    Replayed::Answered("accepted", roles(&["five-1", "five-2", "large", "A"])),
+                    Replayed::Undelivered("B".to_owned()),
+                    Replayed::Answered("accepted", roles(&["five-1", "five-2", "large", "A", "C"])),
+                ],
+            ),
+        ];
+        let named: BTreeSet<String> = expected
+            .iter()
+            .map(|(name, _)| (*name).to_owned())
+            .collect();
+        assert_eq!(
+            vector_files("queued-input"),
+            named,
+            "each vector has one expectation"
+        );
+        let mut observed = Vec::new();
+        for (name, _) in &expected {
+            observed.push((*name, replay(&recorded, name).await));
+        }
+        assert_eq!(observed, expected);
     });
 }
