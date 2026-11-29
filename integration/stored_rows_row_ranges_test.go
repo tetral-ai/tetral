@@ -272,6 +272,15 @@ func TestAMailboxRowLargerThanOneAnswerTravelsInRangesBetweenOrdinaryRowsUntilJo
 	loads("after Job Runner's deliveries", []string{before, after}, []string{"messages accepted ", "messages accepted "})
 }
 
+func (s *rowsSession) bindWithAnEarlierTurn() string {
+	s.t.Helper()
+	run, inputID := s.openRun(s.mainID, "an earlier turn")
+	if idle := s.idle(s.mainID, run, "end_turn"); idle.GetCommitted() == nil {
+		s.t.Fatalf("the earlier turn's idle = %v", idle)
+	}
+	return inputID
+}
+
 func TestAMailboxRowThatFitsOneAnswerExactlyTravelsWholeAndOneByteLargerInRangesFromTheOffsetZero(t *testing.T) {
 	limit := sessionrpc.MaxBridgeAPIGRPCMessageBytes
 	for _, c := range []struct {
@@ -286,6 +295,7 @@ func TestAMailboxRowThatFitsOneAnswerExactlyTravelsWholeAndOneByteLargerInRanges
 		t.Run(c.name, func(t *testing.T) {
 			s := newRowsSession(t)
 			s.configure()
+			earlier := s.bindWithAnEarlierTurn()
 			row := s.postUnderTheBodyCapOfItsBody(oneMessageOfManyBlocks(2_542_647, strings.Repeat("a", c.text), false))
 			if len(row.content) != c.row {
 				t.Fatalf("the row stores %d bytes; want %d", len(row.content), c.row)
@@ -294,7 +304,7 @@ func TestAMailboxRowThatFitsOneAnswerExactlyTravelsWholeAndOneByteLargerInRanges
 			for attempt := range 2 {
 				loaded, _ := s.loadInRanges(ctx, reader, s.scope(s.mainID), 0)
 				label := fmt.Sprintf("load %d", attempt+1)
-				s.requireTheStoredContents(label, loaded, []string{row.inputID})
+				s.requireTheStoredContents(label, loaded, []string{earlier, row.inputID})
 				reads := loaded.reads[row.inputID]
 				t.Logf("%s answers %v; the row's reads %+v", label, loaded.answers, reads)
 				if c.ranges {
@@ -315,11 +325,12 @@ func TestEveryRangeOfAMailboxRowEndsBetweenTwoCharactersOfFourBytesAtEitherAlign
 		t.Run(fmt.Sprintf("%d bytes of ASCII before characters of four bytes", prefix), func(t *testing.T) {
 			s := newRowsSession(t)
 			s.configure()
+			earlier := s.bindWithAnEarlierTurn()
 			text := strings.Repeat("p", prefix) + strings.Repeat("\U0001F600", 249_997)
 			row := s.postUnderTheBodyCapOfItsBody(oneMessageOfManyBlocks(2_542_700, text, true))
 			reader, ctx := s.overGRPC()
 			loaded, _ := s.loadInRanges(ctx, reader, s.scope(s.mainID), 0)
-			s.requireTheStoredContents("the load", loaded, []string{row.inputID})
+			s.requireTheStoredContents("the load", loaded, []string{earlier, row.inputID})
 			reads := loaded.reads[row.inputID]
 			requireRanges(t, "the load", reads)
 			for _, read := range reads[:len(reads)-1] {
@@ -337,6 +348,7 @@ func TestEveryRangeOfAMailboxRowEndsBetweenTwoCharactersOfFourBytesAtEitherAlign
 func TestAReadBetweenTwoRangesOfAMailboxRowIsStaleForALostBindingAndRefusedForADeletedSession(t *testing.T) {
 	s := newRowsSession(t)
 	s.configure()
+	s.bindWithAnEarlierTurn()
 	row := s.postUnderTheBodyCapOfItsBody(oneMessageOfManyBlocks(2_542_647, strings.Repeat("a", 999_991), false))
 	reader, ctx := s.overGRPC()
 	scope := s.scope(s.mainID)

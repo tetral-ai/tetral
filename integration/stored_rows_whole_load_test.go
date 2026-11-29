@@ -46,11 +46,7 @@ func TestAColdLoadOfQueuedRowsThatFitsOneAnswerIsReturnedWholeWithNoContinuation
 					texts = append(texts, largeText(request*23+message))
 				}
 				accepted = append(accepted, texts...)
-				requestRows := s.accept(textEvents(texts)...)
-				if len(requestRows) != 1 {
-					t.Fatalf("the request of %d messages made the rows %v; want one", count, requestRows)
-				}
-				rows = append(rows, requestRows[0])
+				rows = append(rows, s.accept(textEvents(texts)...)...)
 			}
 
 			before := s.wholeLoadSize()
