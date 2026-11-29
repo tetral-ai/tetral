@@ -86,7 +86,19 @@ func InsertHistoryEntryTx(ctx context.Context, tx *dbconnect.Tx, entry HistoryEn
 	return sequence, true, nil
 }
 
+const entryPartsPerInsert = 8192
+
 func insertEntryPartsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, messageID string, firstIndex int64, parts []map[string]any) error {
+	for start := 0; start < len(parts); start += entryPartsPerInsert {
+		end := min(start+entryPartsPerInsert, len(parts))
+		if err := insertEntryPartRowsTx(ctx, tx, scope, messageID, firstIndex+int64(start), parts[start:end]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func insertEntryPartRowsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, messageID string, firstIndex int64, parts []map[string]any) error {
 	values := make([]string, 0, len(parts))
 	args := []any{scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), messageID}
 	for offset, part := range parts {
