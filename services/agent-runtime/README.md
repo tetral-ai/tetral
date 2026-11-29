@@ -342,13 +342,17 @@ connectors have no control authority. Every inbound method-specific request must
 non-empty current binding id and a non-zero binding generation, and authenticate
 through TokenReview to the closed RPC set; a mismatch is a retryable rejection,
 never a processed command. Each Session in memory is one residency of the
-Session, holding the binding fence that its last accepted input brought. An
-input request's binding is checked in the same step that finds the residency
-it goes to, and everything the request does afterwards is tied to that
-residency: an answer it earns there may stand for that residency, but it
-changes neither the state nor the fence of a residency that replaced it. A
+Session. A residency holds the binding of the request that started its load
+from the moment the load starts, and every request that meets it, loading or
+resident, is checked against that binding in the same step that finds it: a
+request of another binding is rejected as a binding mismatch, retryable,
+neither waits on the load nor changes anything, and requests of the same
+binding share the load. An answer a request earns from a residency may stand
+for that residency, but it changes nothing of a residency that replaced it; a
 request that finds its residency gone asks again and is checked against the
-residency it then finds. The Runtime Pod does not accept or echo Pod
+residency it then finds. Once a config update is answered no residency, the
+residency's Session takes no further command and a later request meets the
+Session as one that is not in memory. The Runtime Pod does not accept or echo Pod
 namespace, name, or IP as command payload. The pod queries no
 database, terminates no public HTTP, and holds no
 secret material.

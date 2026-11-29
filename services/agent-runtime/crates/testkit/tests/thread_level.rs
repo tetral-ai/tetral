@@ -1899,6 +1899,12 @@ enum LateRequest {
     DriveSync,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LateMeets {
+    TheReplacement,
+    TheReplacementsLoad,
+}
+
 #[test]
 fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fence_of_the_residency_that_replaced_it()
  {
@@ -1908,17 +1914,51 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
         let (session, thread) = ("sesn_late", "sthr_late");
         let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":1,"deleted":0,"rejected":[],"not_synced":[]}}"#;
         let mut cells = Vec::new();
-        for (late, resident_before, steps) in [
-            (LateRequest::Ordinary, true, 0),
-            (LateRequest::Ordinary, true, 1),
-            (LateRequest::Ordinary, true, 2),
-            (LateRequest::SameSource, true, 1),
-            (LateRequest::SameSource, true, 3),
-            (LateRequest::MachineMessage, true, 1),
-            (LateRequest::MachineMessage, true, 2),
-            (LateRequest::DriveSync, true, 1),
-            (LateRequest::DriveSync, false, 0),
-            (LateRequest::DriveSync, false, 1),
+        for (late, resident_before, steps, meets) in [
+            (LateRequest::Ordinary, true, 0, LateMeets::TheReplacement),
+            (LateRequest::Ordinary, true, 1, LateMeets::TheReplacement),
+            (LateRequest::Ordinary, true, 2, LateMeets::TheReplacement),
+            (LateRequest::SameSource, true, 1, LateMeets::TheReplacement),
+            (LateRequest::SameSource, true, 3, LateMeets::TheReplacement),
+            (
+                LateRequest::MachineMessage,
+                true,
+                1,
+                LateMeets::TheReplacement,
+            ),
+            (
+                LateRequest::MachineMessage,
+                true,
+                2,
+                LateMeets::TheReplacement,
+            ),
+            (LateRequest::DriveSync, true, 1, LateMeets::TheReplacement),
+            (LateRequest::DriveSync, false, 0, LateMeets::TheReplacement),
+            (LateRequest::DriveSync, false, 1, LateMeets::TheReplacement),
+            (
+                LateRequest::Ordinary,
+                true,
+                1,
+                LateMeets::TheReplacementsLoad,
+            ),
+            (
+                LateRequest::SameSource,
+                true,
+                1,
+                LateMeets::TheReplacementsLoad,
+            ),
+            (
+                LateRequest::MachineMessage,
+                true,
+                0,
+                LateMeets::TheReplacementsLoad,
+            ),
+            (
+                LateRequest::DriveSync,
+                true,
+                0,
+                LateMeets::TheReplacementsLoad,
+            ),
         ] {
             let mut pod = start(&recorded);
             let signal = pod.root.signal();
@@ -2012,12 +2052,15 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                 input_request(session, thread, committed, &messages_command(&["new"]));
             current.binding_id = "bind_replacement".to_owned();
             current.binding_generation = BINDING_GENERATION + 1;
-            let loaded = deliver_loaded(
-                &mut pod,
-                current.clone(),
-                committed_load(thread, "main", committed),
-            )
-            .await;
+            let call = pod.accept_input(current.clone());
+            let held = pod.bridge.next().await;
+            assert_eq!(held.method, "LoadContext");
+            if meets == LateMeets::TheReplacementsLoad {
+                pending.push(polled_once(handler.as_mut()).await);
+                let _ = pod.registry.resident(key(session), &signal).await;
+            }
+            held.answer(&committed_load(thread, "main", committed));
+            let loaded = call.answer().await;
             let replayed = pod.accept_input(current.clone()).answer().await;
             let before = (
                 thread_state(&pod, session, thread).await.map(|state| {
@@ -2047,6 +2090,7 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                 late,
                 resident_before,
                 steps,
+                meets,
                 pending,
                 released,
                 loaded,
@@ -2072,30 +2116,92 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                 },
             ),
         ));
+        let replacement = LateMeets::TheReplacement;
+        let load = LateMeets::TheReplacementsLoad;
         let expected = [
-            (LateRequest::Ordinary, true, 0, mismatch.clone()),
-            (LateRequest::Ordinary, true, 1, mismatch.clone()),
-            (LateRequest::Ordinary, true, 2, mismatch.clone()),
-            (LateRequest::SameSource, true, 1, mismatch),
+            (
+                LateRequest::Ordinary,
+                true,
+                0,
+                replacement,
+                mismatch.clone(),
+            ),
+            (
+                LateRequest::Ordinary,
+                true,
+                1,
+                replacement,
+                mismatch.clone(),
+            ),
+            (
+                LateRequest::Ordinary,
+                true,
+                2,
+                replacement,
+                mismatch.clone(),
+            ),
+            (
+                LateRequest::SameSource,
+                true,
+                1,
+                replacement,
+                mismatch.clone(),
+            ),
             (
                 LateRequest::SameSource,
                 true,
                 3,
+                replacement,
                 LateAnswer::Input(duplicate()),
             ),
-            (LateRequest::MachineMessage, true, 1, accepted.clone()),
-            (LateRequest::MachineMessage, true, 2, accepted.clone()),
-            (LateRequest::DriveSync, true, 1, accepted.clone()),
-            (LateRequest::DriveSync, false, 0, notice_mismatch),
-            (LateRequest::DriveSync, false, 1, accepted),
+            (
+                LateRequest::MachineMessage,
+                true,
+                1,
+                replacement,
+                accepted.clone(),
+            ),
+            (
+                LateRequest::MachineMessage,
+                true,
+                2,
+                replacement,
+                accepted.clone(),
+            ),
+            (
+                LateRequest::DriveSync,
+                true,
+                1,
+                replacement,
+                accepted.clone(),
+            ),
+            (
+                LateRequest::DriveSync,
+                false,
+                0,
+                replacement,
+                notice_mismatch.clone(),
+            ),
+            (LateRequest::DriveSync, false, 1, replacement, accepted),
+            (LateRequest::Ordinary, true, 1, load, mismatch.clone()),
+            (LateRequest::SameSource, true, 1, load, mismatch),
+            (
+                LateRequest::MachineMessage,
+                true,
+                0,
+                load,
+                notice_mismatch.clone(),
+            ),
+            (LateRequest::DriveSync, true, 0, load, notice_mismatch),
         ]
         .into_iter()
-        .map(|(late, resident_before, steps, old_answer)| {
+        .map(|(late, resident_before, steps, meets, old_answer)| {
             (
                 late,
                 resident_before,
                 steps,
-                vec![true; steps],
+                meets,
+                vec![true; steps + usize::from(meets == LateMeets::TheReplacementsLoad)],
                 resident_before.then(completed),
                 duplicate(),
                 duplicate(),

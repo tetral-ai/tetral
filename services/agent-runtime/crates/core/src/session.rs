@@ -81,7 +81,7 @@ pub enum ReadinessFailure {
 pub enum Admission {
     Mismatch,
     Absent,
-    Loading(Residency),
+    Loading,
     Resident(SessionHandle),
 }
 
@@ -200,7 +200,6 @@ pub enum SessionEnd {
 #[derive(Clone)]
 pub struct SessionHandle {
     commands: QueueSender<SessionCommand>,
-    residency: Residency,
     deleted: Mark,
 }
 
@@ -254,7 +253,7 @@ enum Installed {
 type ReadyReply = Result<SessionHandle, ReadinessFailure>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Residency(u64);
+struct Residency(u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Memo {
@@ -287,16 +286,14 @@ struct Flight {
 
 struct Entry {
     residency: Residency,
+    fence: BindingFence,
     scope: Scope,
     custody: Custody,
     state: EntryState,
 }
 
 enum Custody {
-    Held {
-        fence: Option<BindingFence>,
-        memo: Option<Memo>,
-    },
+    Held { memo: Option<Memo> },
     Ended,
 }
 
@@ -344,11 +341,6 @@ enum RegistryMessage {
         fence: BindingFence,
         reply: QueueSender<FenceCheck>,
     },
-    Hold {
-        key: SessionKey,
-        residency: Residency,
-        fence: BindingFence,
-    },
     Resident {
         key: SessionKey,
         reply: QueueSender<Option<SessionHandle>>,
@@ -389,10 +381,6 @@ enum RegistryMessage {
 }
 
 impl SessionHandle {
-    pub fn residency(&self) -> Residency {
-        self.residency
-    }
-
     pub fn ended(&self) -> SessionEnd {
         if self.deleted.is_set() {
             SessionEnd::Deleted
@@ -545,21 +533,6 @@ impl SessionRegistry {
             .await
     }
 
-    pub async fn hold(
-        &self,
-        key: SessionKey,
-        residency: Residency,
-        fence: BindingFence,
-        signal: &StopSignal,
-    ) {
-        let hold = RegistryMessage::Hold {
-            key,
-            residency,
-            fence,
-        };
-        drop(self.messages.send(hold, signal, None).await);
-    }
-
     pub async fn resident(
         &self,
         key: SessionKey,
@@ -650,7 +623,7 @@ impl<B: BridgeCalls> Registry<B> {
                 reply,
             } => {
                 if self.fence_holds(&key, &fence) {
-                    self.ready(key, load, reply, signal).await
+                    self.ready(key, fence, load, reply, signal).await
                 } else {
                     answer(&reply, Err(ReadinessFailure::BindingMismatch), signal).await;
                 }
@@ -666,9 +639,8 @@ impl<B: BridgeCalls> Registry<B> {
                         }) => Admission::Resident(handle.clone()),
                         Some(Entry {
                             state: EntryState::Loading { .. },
-                            residency,
                             ..
-                        }) => Admission::Loading(*residency),
+                        }) => Admission::Loading,
                         None => Admission::Absent,
                     }
                 };
@@ -681,20 +653,6 @@ impl<B: BridgeCalls> Registry<B> {
                     FenceCheck::Mismatch
                 };
                 answer(&reply, check, signal).await;
-            }
-            RegistryMessage::Hold {
-                key,
-                residency,
-                fence,
-            } => {
-                if let Some(entry) = self.entry_of(&key, residency)
-                    && let Custody::Held { memo, .. } = &entry.custody
-                {
-                    entry.custody = Custody::Held {
-                        fence: Some(fence),
-                        memo: *memo,
-                    };
-                }
             }
             RegistryMessage::Resident { key, reply } => {
                 let handle = match self.sessions.get(&key).map(|entry| &entry.state) {
@@ -742,7 +700,6 @@ impl<B: BridgeCalls> Registry<B> {
                         ConfigOutcome::Applied | ConfigOutcome::Current | ConfigOutcome::Stale => {
                             if let Custody::Held { .. } = entry.custody {
                                 entry.custody = Custody::Held {
-                                    fence: Some(request.fence.clone()),
                                     memo: Some(Memo {
                                         generation: request.generation,
                                         digest: request.digest,
@@ -796,16 +753,16 @@ impl<B: BridgeCalls> Registry<B> {
     fn fence_holds(&self, key: &SessionKey, fence: &BindingFence) -> bool {
         self.sessions
             .get(key)
-            .and_then(|entry| match &entry.custody {
-                Custody::Held { fence, .. } => fence.as_ref(),
-                Custody::Ended => None,
+            .is_none_or(|entry| match entry.custody {
+                Custody::Held { .. } => entry.fence == *fence,
+                Custody::Ended => true,
             })
-            .is_none_or(|held| held == fence)
     }
 
     async fn ready(
         &mut self,
         key: SessionKey,
+        fence: BindingFence,
         load: bridge::LoadContextRequest,
         reply: QueueSender<ReadyReply>,
         signal: &StopSignal,
@@ -820,13 +777,14 @@ impl<B: BridgeCalls> Registry<B> {
             None if full => {
                 answer(&reply, Err(ReadinessFailure::CapacityExceeded), signal).await;
             }
-            None => self.start_load(key, load, reply),
+            None => self.start_load(key, fence, load, reply),
         }
     }
 
     fn start_load(
         &mut self,
         key: SessionKey,
+        fence: BindingFence,
         load: bridge::LoadContextRequest,
         reply: QueueSender<ReadyReply>,
     ) {
@@ -836,7 +794,6 @@ impl<B: BridgeCalls> Registry<B> {
         let task = scope.spawn(load_session(
             self.calls.clone(),
             key.clone(),
-            residency,
             load,
             scope.spawner(),
             self.settings,
@@ -852,11 +809,9 @@ impl<B: BridgeCalls> Registry<B> {
             key,
             Entry {
                 residency,
+                fence,
                 scope,
-                custody: Custody::Held {
-                    fence: None,
-                    memo: None,
-                },
+                custody: Custody::Held { memo: None },
                 state: EntryState::Loading {
                     waiters: vec![reply],
                     configs: Vec::new(),
@@ -945,17 +900,13 @@ impl<B: BridgeCalls> Registry<B> {
         let Some(entry) = self.sessions.get_mut(&request.key) else {
             return answer(&reply, ConfigAnswer::NoResidency, signal).await;
         };
-        let Custody::Held { memo, .. } = &entry.custody else {
+        let Custody::Held { memo } = &entry.custody else {
             return answer(&reply, ConfigAnswer::NoResidency, signal).await;
         };
         if let Some(memo) = memo.as_ref().copied()
             && memo.generation == request.generation
         {
             if memo.digest == request.digest {
-                entry.custody = Custody::Held {
-                    fence: Some(request.fence.clone()),
-                    memo: Some(memo),
-                };
                 return answer(&reply, ConfigAnswer::Duplicate, signal).await;
             }
             record_identity_conflict(&request.key, request.generation);
@@ -1242,7 +1193,6 @@ async fn watch_session(
 async fn load_session<B: BridgeCalls>(
     calls: B,
     key: SessionKey,
-    residency: Residency,
     load: bridge::LoadContextRequest,
     session: Spawner,
     settings: RegistrySettings,
@@ -1253,7 +1203,7 @@ async fn load_session<B: BridgeCalls>(
         .as_ref()
         .map(|scope| SessionThreadId(scope.session_thread_id.clone()));
     match race(&signal, calls.call::<LoadContext>(load, None)).await {
-        Ok(Ok(response)) => install(calls, &session, &key, residency, thread, response, settings)
+        Ok(Ok(response)) => install(calls, &session, &key, thread, response, settings)
             .map_err(ReadinessFailure::Failed),
         Ok(Err(failure)) => Err(ReadinessFailure::Failed(failure)),
         Err(Stopped) => Err(ReadinessFailure::Aborted),
@@ -1264,7 +1214,6 @@ fn install<B: BridgeCalls>(
     calls: B,
     session: &Spawner,
     key: &SessionKey,
-    residency: Residency,
     thread: Option<SessionThreadId>,
     response: bridge::LoadContextResponse,
     settings: RegistrySettings,
@@ -1303,11 +1252,7 @@ fn install<B: BridgeCalls>(
     };
     let task = session.spawn(state.run(receiver));
     Ok(LoadedSession {
-        handle: SessionHandle {
-            commands,
-            residency,
-            deleted,
-        },
+        handle: SessionHandle { commands, deleted },
         task,
     })
 }

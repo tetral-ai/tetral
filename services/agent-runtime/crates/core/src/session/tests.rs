@@ -59,7 +59,6 @@ fn kind(message: &RegistryMessage) -> Kind {
         RegistryMessage::CleanupSettled { .. } => Kind::CleanupSettled,
         RegistryMessage::Ready { .. }
         | RegistryMessage::Sweep
-        | RegistryMessage::Hold { .. }
         | RegistryMessage::Resident { .. }
         | RegistryMessage::Admit { .. }
         | RegistryMessage::CheckFence { .. }
@@ -199,11 +198,11 @@ impl Harness {
         }
     }
 
-    async fn ready(&mut self) -> QueueReceiver<ReadyReply> {
+    async fn ready(&mut self, binding_generation: i64) -> QueueReceiver<ReadyReply> {
         let (reply, answer) = bounded_queue(REPLY_BOUND);
         let ready = RegistryMessage::Ready {
             key: session(),
-            fence: fence(1),
+            fence: fence(binding_generation),
             load: bridge::LoadContextRequest::default(),
             reply,
         };
@@ -222,7 +221,7 @@ impl Harness {
     }
 
     async fn resident(&mut self) {
-        let mut answer = self.ready().await;
+        let mut answer = self.ready(1).await;
         self.settle_all(Kind::Loaded, 1).await;
         assert_eq!(self.readiness(&mut answer).await, Readiness::Resident);
     }
@@ -287,7 +286,7 @@ impl Harness {
     async fn resident_with_its_queue(
         &mut self,
     ) -> (SessionKey, Residency, QueueReceiver<SessionCommand>) {
-        let ready = self.ready().await;
+        let ready = self.ready(1).await;
         let RegistryMessage::Loaded { key, residency, .. } = self.take(Kind::Loaded).await else {
             panic!("the harness takes a Loaded message");
         };
@@ -297,7 +296,6 @@ impl Harness {
             residency,
             outcome: Ok(SessionHandle {
                 commands,
-                residency,
                 deleted: Mark::default(),
             }),
         };
@@ -360,7 +358,7 @@ fn a_config_that_outlives_the_cleanup_of_its_residency_leaves_no_fence_and_no_me
             let mut gone = h.config(2, 5).await;
             let gone_for_good = (h.answer(&mut gone).await, h.check_fence(2).await);
 
-            let mut again = h.ready().await;
+            let mut again = h.ready(2).await;
             h.settle_all(Kind::Loaded, 1).await;
             let loaded_again = h.readiness(&mut again).await;
             if let Some(message) = late.take() {
@@ -412,7 +410,7 @@ fn a_second_release_of_an_old_residency_leaves_the_new_load_of_its_session() {
             let release = h.take(Kind::Release).await;
             let old_release = h.take(Kind::Release).await;
             h.hand(release).await;
-            let mut again = h.ready().await;
+            let mut again = h.ready(2).await;
             match second {
                 SecondRelease::BeforeTheNewLoadEnds => {
                     h.hand(old_release).await;
@@ -426,7 +424,7 @@ fn a_second_release_of_an_old_residency_leaves_the_new_load_of_its_session() {
             let loaded_again = h.readiness(&mut again).await;
             h.settle_all(Kind::CleanupSettled, 2).await;
             let cleanups = (h.answer(&mut first).await, h.answer(&mut other).await);
-            let mut resident = h.ready().await;
+            let mut resident = h.ready(2).await;
             let still_resident = h.readiness(&mut resident).await;
             let mut update = h.config(2, 3).await;
             h.settle_all(Kind::ConfigSettled, 1).await;
@@ -457,7 +455,6 @@ fn a_panic_of_a_resident_sessions_task_ends_its_residency_and_the_session_loads_
             Ok(LoadedSession {
                 handle: SessionHandle {
                     commands,
-                    residency: Residency(1),
                     deleted: Mark::default(),
                 },
                 task: spawner.spawn(async { panic!("the test's session task panics") }),
@@ -488,7 +485,7 @@ fn a_panic_of_a_resident_sessions_task_ends_its_residency_and_the_session_loads_
         h.hand(ended).await;
         let mut after = h.cleanup(2, "cleanup_after_the_panic").await;
         let cleanup_after = h.answer(&mut after).await;
-        let mut again = h.ready().await;
+        let mut again = h.ready(1).await;
         h.settle_all(Kind::Loaded, 1).await;
         let loaded_again = h.readiness(&mut again).await;
         assert_eq!(

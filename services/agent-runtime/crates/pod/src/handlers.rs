@@ -620,14 +620,7 @@ impl AgentRuntimePodService for PodCommands {
                 },
             };
             match thread.accept(input.clone(), &signal, deadline).await {
-                Ok(acceptance) => {
-                    if acceptance != Acceptance::IdentityConflict {
-                        self.registry
-                            .hold(key, session.residency(), fence, &signal)
-                            .await;
-                    }
-                    return Ok(Response::new(input_answer(acceptance)));
-                }
+                Ok(acceptance) => return Ok(Response::new(input_answer(acceptance))),
                 Err(ThreadGone::QueueFull) => {
                     return Err(Status::deadline_exceeded(QUEUE_FULL));
                 }
@@ -695,36 +688,30 @@ impl AgentRuntimePodService for PodCommands {
         };
         let admission = self
             .registry
-            .admit(key.clone(), fence.clone(), &signal)
+            .admit(key, fence, &signal)
             .await
             .map_err(stopped)?;
         let Some(input) = non_starting_input(message) else {
             panic!("a validated non-starting input holds its kind and payload");
         };
-        let (acceptance, residency) = match admission {
+        let acceptance = match admission {
             Admission::Mismatch => {
                 return Ok(Response::new(non_starting_rejected(
                     Failure::BindingMismatch,
                     true,
                 )));
             }
-            Admission::Absent => {
-                return Ok(Response::new(non_starting_answer(Acceptance::Accepted)));
-            }
-            Admission::Loading(residency) => (Acceptance::Accepted, residency),
+            Admission::Absent | Admission::Loading => Acceptance::Accepted,
             Admission::Resident(session) => {
                 match session.accept_non_starting(input, &signal, deadline).await {
-                    Ok(acceptance) => (acceptance, session.residency()),
-                    Err(NonStartingEnd::Gone) => (Acceptance::Accepted, session.residency()),
+                    Ok(acceptance) => acceptance,
+                    Err(NonStartingEnd::Gone) => Acceptance::Accepted,
                     Err(NonStartingEnd::DeadlinePassed) => {
                         return Err(Status::deadline_exceeded(QUEUE_FULL));
                     }
                 }
             }
         };
-        if acceptance != Acceptance::IdentityConflict {
-            self.registry.hold(key, residency, fence, &signal).await;
-        }
         Ok(Response::new(non_starting_answer(acceptance)))
     }
 
