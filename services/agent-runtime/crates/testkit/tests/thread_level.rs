@@ -2951,39 +2951,152 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
             pod.root.close().await;
         });
     }
+    let queued_at_the_fault = {
+        let recorded = recorded_telemetry();
+        let _installed = recorded.telemetry.install_scoped();
+        run(TestClock::RealOnOneThread, async {
+            let mut pod = start(&recorded);
+            let owing = owing_a_hand_back(&mut pod, "sesn_q").await;
+            let signal = pod.root.signal();
+            let session = pod
+                .registry
+                .resident(key("sesn_q"), &signal)
+                .await
+                .ok()
+                .flatten();
+            let thread = thread_handle(&pod, "sesn_q", "sthr_sesn_q").await;
+            let hand_back = pod.root.spawn({
+                let signal = signal.clone();
+                async move {
+                    match thread {
+                        Some(thread) => Some(thread.hand_back(&signal).await),
+                        None => None,
+                    }
+                }
+            });
+            let (held, _) = hand_back_held(&mut pod).await;
+            let delivery_scope = pod.root.child();
+            let mut request = tonic::Request::new(input_request(
+                "sesn_q",
+                "sthr_sesn_q",
+                "rin_queued",
+                &messages_command(&["queued"]),
+            ));
+            request
+                .extensions_mut()
+                .insert(tetral_runtime_pod::grpc_server::RequestScope {
+                    spawner: delivery_scope.spawner(),
+                });
+            let mut handler = std::pin::pin!(pod.commands.accept_input(request));
+            let mut pending = vec![polled_once(handler.as_mut()).await];
+            let _ = pod.registry.resident(key("sesn_q"), &signal).await;
+            pending.push(polled_once(handler.as_mut()).await);
+            let _ = pod.registry.resident(key("sesn_q"), &signal).await;
+            pending.push(polled_once(handler.as_mut()).await);
+            if let Some(session) = &session {
+                let _ = session.thread_context(&signal).await;
+            }
+            pending.push(polled_once(handler.as_mut()).await);
+            held.panic();
+            let handed = hand_back.join().await.ok().flatten();
+            let mut loads = Vec::new();
+            let queued = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    tokio::select! {
+                        end = &mut handler => {
+                            break end
+                                .map(|answer| answer.into_inner())
+                                .map_err(|status| (status.code(), status.message().to_owned()));
+                        }
+                        call = pod.bridge.next() => {
+                            loads.push(call.method);
+                            call.answer(&committed_load("sthr_sesn_q", "main", "rin_done"));
+                        }
+                    }
+                }
+            })
+            .await
+            .ok();
+            drop(delivery_scope);
+            let fresh = pod
+                .accept_input(input_request(
+                    "sesn_q",
+                    "sthr_sesn_q",
+                    "rin_fresh",
+                    &messages_command(&["fresh"]),
+                ))
+                .answer();
+            let (fresh, reload) = tokio::join!(fresh, async {
+                let call = pod.bridge.next().await;
+                let method = call.method;
+                call.answer(&committed_load("sthr_sesn_q", "main", "rin_done"));
+                method
+            });
+            let defects = config_records(&recorded)
+                .iter()
+                .filter(|record| record["event"] == "task.defect")
+                .count();
+            pod.root.close().await;
+            (
+                owing, pending, handed, queued, loads, fresh, reload, defects,
+            )
+        })
+    };
     let (file, line) = tetral_runtime_testkit::fake_bridge::panic_site();
     let failed = cleanup_rejected(pod::CleanupSessionFailure::CleanupFailed, true);
     assert_eq!(
-        outcomes,
-        vec![
+        (outcomes, queued_at_the_fault),
+        (
+            vec![
+                (
+                    (duplicate(), non_starting_accepted()),
+                    failed.clone(),
+                    vec!["LoadContext"],
+                    Some(accepted()),
+                    vec![serde_json::json!({
+                        "event": "task.defect",
+                        "event.kind": "task.defect",
+                        "operation": "task",
+                        "component": "agent-runtime",
+                        "session.id": "sesn_p",
+                        "workspace.id": WORKSPACE,
+                        "error.class": "defect",
+                        "error.code": "panic",
+                        "error.message_safe": "internal defect",
+                        "code.file.path": file,
+                        "code.line.number": line,
+                    })],
+                ),
+                (
+                    (duplicate(), non_starting_accepted()),
+                    failed,
+                    vec![],
+                    Some(accepted()),
+                    vec![]
+                ),
+            ],
             (
                 (duplicate(), non_starting_accepted()),
-                failed.clone(),
-                vec!["LoadContext"],
-                Some(accepted()),
-                vec![serde_json::json!({
-                    "event": "task.defect",
-                    "event.kind": "task.defect",
-                    "operation": "task",
-                    "component": "agent-runtime",
-                    "session.id": "sesn_p",
-                    "workspace.id": WORKSPACE,
-                    "error.class": "defect",
-                    "error.code": "panic",
-                    "error.message_safe": "internal defect",
-                    "code.file.path": file,
-                    "code.line.number": line,
-                })],
-            ),
-            (
-                (duplicate(), non_starting_accepted()),
-                failed,
-                vec![],
-                Some(accepted()),
-                vec![]
-            ),
-        ]
+                vec![true, true, true, true],
+                Some(Err(tetral_runtime_core::thread::task::ThreadGone::Ended)),
+                Some(Err((
+                    tonic::Code::Internal,
+                    "runtime pod command failed".to_owned()
+                ))),
+                Vec::<&str>::new(),
+                accepted(),
+                "LoadContext",
+                1,
+            )
+        )
     );
+}
+
+async fn polled_once<F: Future>(mut future: std::pin::Pin<&mut F>) -> bool {
+    std::future::poll_fn(|context| {
+        std::task::Poll::Ready(future.as_mut().poll(context).is_pending())
+    })
+    .await
 }
 
 #[test]
