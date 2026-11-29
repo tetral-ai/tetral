@@ -1184,6 +1184,7 @@ dependencies = [
  "opentelemetry_sdk",
  "prost",
  "rcgen",
+ "ring",
  "serde_json",
  "tetral-observability",
  "tetral-runtime-core",

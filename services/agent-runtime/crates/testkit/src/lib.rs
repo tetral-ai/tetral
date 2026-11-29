@@ -3,6 +3,7 @@ pub mod fake_proxy;
 pub mod fake_tokens;
 pub mod held_server;
 pub mod pod_harness;
+pub mod vectors;
 
 use std::future::Future;
 use std::sync::Once;
