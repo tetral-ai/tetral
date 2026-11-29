@@ -13,7 +13,9 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
+	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
@@ -190,23 +192,11 @@ func TestAClientsDenialIsBoundedWhereTheAPIAcceptsItAndWrittenWholeOnceByTheInte
 
 		t.Run("a denial accepted earlier over the bound, "+held, func(t *testing.T) {
 			s, api, call := setUp(t)
-			const marker = "earlier-denial-marker"
-			if code, answer := api.answer(call, "deny", marker); code != http.StatusOK {
-				t.Fatalf("the earlier denial = %d %.256s", code, answer)
-			}
 			text := denialOfStoredSize(t, storedDenialBound+1)
-			for _, stored := range []string{
-				`UPDATE session_tool_calls SET deny_message=$2 WHERE workspace_id='default' AND session_id=$1 AND deny_message=$3`,
-				`UPDATE session_events SET payload_json=replace(payload_json, $3, $2) WHERE workspace_id='default' AND session_id=$1 AND type='user.tool_confirmation' AND payload_json LIKE '%' || $3 || '%'`,
-				`UPDATE session_runtime_inbox SET content_json=replace(content_json, $3, $2) WHERE workspace_id='default' AND session_id=$1 AND content_json LIKE '%' || $3 || '%'`,
-			} {
-				s.exec(stored, s.sessionID, text, marker)
-			}
-			if left := s.count(`SELECT (SELECT count(*) FROM session_tool_calls WHERE session_id=$1 AND deny_message LIKE '%' || $2 || '%')
-				+ (SELECT count(*) FROM session_events WHERE session_id=$1 AND payload_json LIKE '%' || $2 || '%')
-				+ (SELECT count(*) FROM session_runtime_inbox WHERE session_id=$1 AND content_json LIKE '%' || $2 || '%')
-				+ (SELECT count(*) FROM queue_jobs WHERE payload_json::jsonb->>'session_id'=$1 AND payload_json LIKE '%' || $2 || '%')`, marker); left != 0 {
-				t.Fatalf("the earlier denial's short text is still stored in %d rows", left)
+			if _, err := s.api.AppendClientEventsWithoutTheDenialBoundForTest(s.ctx, workspace.DefaultID, s.sessionID, "", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{
+				Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: call, Result: sessionevent.ToolConfirmationResultDeny, DenyMessage: text,
+			}}}); err != nil {
+				t.Fatalf("the store's acceptance of the earlier denial: %v", err)
 			}
 			answer := s.answerRow(call)
 			if row := s.callRow(call); row.Status != "resolving" || row.Decision.String != "deny" || s.inputRows(answer) != "[queued run=false job=pending]" {
