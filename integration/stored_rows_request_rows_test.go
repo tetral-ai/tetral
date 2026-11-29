@@ -224,6 +224,7 @@ type fakeRuntimePod struct {
 	mu             sync.Mutex
 	commands       []podCommand
 	refuseMessages bool
+	beforeAnswer   func(*agentruntimev1.AcceptInputRequest)
 }
 
 func (p *fakeRuntimePod) record(kind string, request interface {
@@ -258,7 +259,11 @@ func (p *fakeRuntimePod) AcceptInput(_ context.Context, request *agentruntimev1.
 	p.mu.Lock()
 	p.commands = append(p.commands, command)
 	refuse := p.refuseMessages && command.kind == "messages"
+	beforeAnswer := p.beforeAnswer
 	p.mu.Unlock()
+	if beforeAnswer != nil {
+		beforeAnswer(request)
+	}
 	if refuse {
 		return nil, status.Error(codes.InvalidArgument, "invalid internal request")
 	}

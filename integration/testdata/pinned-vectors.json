@@ -1,1 +1,14 @@
-[]
+[
+  {
+    "path": "services/agent-runtime/testdata/queued-input/held-exactly-one-delivery.json",
+    "test": "TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder"
+  },
+  {
+    "path": "services/agent-runtime/testdata/queued-input/held-one-byte-over.json",
+    "test": "TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder"
+  },
+  {
+    "path": "services/agent-runtime/testdata/queued-input/in-memory.json",
+    "test": "TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder"
+  }
+]

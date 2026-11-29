@@ -1,0 +1,229 @@
+{
+  "inputs": [
+    {
+      "role": "five-1",
+      "runtime_input_id": "rin_0000000000000001"
+    },
+    {
+      "role": "five-2",
+      "runtime_input_id": "rin_0000000000000002"
+    },
+    {
+      "role": "large",
+      "runtime_input_id": "rin_0000000000000003"
+    },
+    {
+      "role": "A",
+      "runtime_input_id": "rin_0000000000000004"
+    },
+    {
+      "role": "B",
+      "runtime_input_id": "rin_0000000000000005"
+    },
+    {
+      "role": "C",
+      "runtime_input_id": "rin_0000000000000006"
+    }
+  ],
+  "steps": [
+    {
+      "command": {
+        "binding_generation": "1",
+        "binding_id": "bind_0000000000000007",
+        "input_order": "5",
+        "messages_json": {
+          "bytes": 4000238,
+          "runs": [
+            "{\"messages\":[{\"parts\":[{\"text\":\"",
+            {
+              "count": 1000000,
+              "repeat": "a"
+            },
+            "\",\"truncated\":false,\"type\":\"text\"}]},{\"parts\":[{\"text\":\"",
+            {
+              "count": 1000000,
+              "repeat": "b"
+            },
+            "\",\"truncated\":false,\"type\":\"text\"}]},{\"parts\":[{\"text\":\"",
+            {
+              "count": 1000000,
+              "repeat": "c"
+            },
+            "\",\"truncated\":false,\"type\":\"text\"}]},{\"parts\":[{\"text\":\"",
+            {
+              "count": 1000000,
+              "repeat": "d"
+            },
+            "\",\"truncated\":false,\"type\":\"text\"}]}]}"
+          ],
+          "sha256": "b677569a48e3084edf9695cde5c7078f062fb675c96603579d0f7bc02c202e3d"
+        },
+        "runtime_input_id": "rin_0000000000000001",
+        "runtime_process_id": "process_pod_0000000000000008",
+        "session_id": "sesn_0000000000000009",
+        "session_thread_id": "thread_000000000000000a",
+        "target_pod_uid": "pod_0000000000000008",
+        "workspace_id": "default"
+      },
+      "loads": [
+        {
+          "context": {
+            "inputs": [
+              {
+                "accept_order": "1",
+                "content_bytes": "4000161",
+                "content_json": {
+                  "bytes": 4000161,
+                  "runs": [
+                    "[{\"content\":[{\"type\":\"text\",\"text\":\"",
+                    {
+                      "count": 1000000,
+                      "repeat": "a"
+                    },
+                    "\"}]},{\"content\":[{\"type\":\"text\",\"text\":\"",
+                    {
+                      "count": 1000000,
+                      "repeat": "b"
+                    },
+                    "\"}]},{\"content\":[{\"type\":\"text\",\"text\":\"",
+                    {
+                      "count": 1000000,
+                      "repeat": "c"
+                    },
+                    "\"}]},{\"content\":[{\"type\":\"text\",\"text\":\"",
+                    {
+                      "count": 1000000,
+                      "repeat": "d"
+                    },
+                    "\"}]}]"
+                  ],
+                  "sha256": "ef63b4287146b5ae460abe72f10cf8441ad61943d1b9f7a394d7d0831d2f87ca"
+                },
+                "input_kind": "messages",
+                "runtime_input_id": "rin_0000000000000001",
+                "status": "delivering"
+              },
+              {
+                "accept_order": "2",
+                "content_bytes": "1000041",
+                "content_json": {
+                  "bytes": 1000041,
+                  "runs": [
+                    "[{\"content\":[{\"type\":\"text\",\"text\":\"",
+                    {
+                      "count": 1000000,
+                      "repeat": "e"
+                    },
+                    "\"}]}]"
+                  ],
+                  "sha256": "98363ef46f35d120b404ce31fd2ea180fa06a1bfab48b2e881974e75b1b13767"
+                },
+                "input_kind": "messages",
+                "runtime_input_id": "rin_0000000000000002",
+                "status": "queued"
+              }
+            ],
+            "machine_table_json": "[{\"computerId\":\"comp_000000000000000b\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"networking\":{\"type\":\"unrestricted\"},\"repositories\":[],\"driveExclude\":[]}]",
+            "retry_budgets": {
+              "compaction_reschedule": "2",
+              "provider_reschedule": "3"
+            },
+            "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
+            "thread": {
+              "agent_type": "default",
+              "role": "main",
+              "session_thread_id": "thread_000000000000000a",
+              "status": "idle",
+              "visibility": "public"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "command": {
+        "binding_generation": "1",
+        "binding_id": "bind_0000000000000007",
+        "input_order": "6",
+        "messages_json": {
+          "bytes": 1000070,
+          "runs": [
+            "{\"messages\":[{\"parts\":[{\"text\":\"",
+            {
+              "count": 1000000,
+              "repeat": "e"
+            },
+            "\",\"truncated\":false,\"type\":\"text\"}]}]}"
+          ],
+          "sha256": "afef013226b36f68e42ce0685efd3e1780dea9167940e2fabf9d92cac5a54b58"
+        },
+        "runtime_input_id": "rin_0000000000000002",
+        "runtime_process_id": "process_pod_0000000000000008",
+        "session_id": "sesn_0000000000000009",
+        "session_thread_id": "thread_000000000000000a",
+        "target_pod_uid": "pod_0000000000000008",
+        "workspace_id": "default"
+      }
+    },
+    {
+      "command": {
+        "binding_generation": "1",
+        "binding_id": "bind_0000000000000007",
+        "input_order": "9",
+        "messages_json": {
+          "bytes": 3540070,
+          "runs": [
+            "{\"messages\":[{\"parts\":[{\"text\":\"",
+            {
+              "count": 900000,
+              "repeat": "l"
+            },
+            {
+              "count": 60000,
+              "repeat": "\",\"truncated\":false,\"type\":\"text\"},{\"text\":\""
+            },
+            "\",\"truncated\":false,\"type\":\"text\"}]}]}"
+          ],
+          "sha256": "b1f6c96c80a6a8a401759900e81c35ad0ee56e9c11f6515215aff92631cae5a5"
+        },
+        "runtime_input_id": "rin_0000000000000003",
+        "runtime_process_id": "process_pod_0000000000000008",
+        "session_id": "sesn_0000000000000009",
+        "session_thread_id": "thread_000000000000000a",
+        "target_pod_uid": "pod_0000000000000008",
+        "workspace_id": "default"
+      }
+    },
+    {
+      "command": {
+        "binding_generation": "1",
+        "binding_id": "bind_0000000000000007",
+        "input_order": "12",
+        "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message A\",\"truncated\":false,\"type\":\"text\"}]}]}",
+        "runtime_input_id": "rin_0000000000000004",
+        "runtime_process_id": "process_pod_0000000000000008",
+        "session_id": "sesn_0000000000000009",
+        "session_thread_id": "thread_000000000000000a",
+        "target_pod_uid": "pod_0000000000000008",
+        "workspace_id": "default"
+      }
+    },
+    {
+      "undelivered": "rin_0000000000000005"
+    },
+    {
+      "command": {
+        "binding_generation": "1",
+        "binding_id": "bind_0000000000000007",
+        "input_order": "14",
+        "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message C\",\"truncated\":false,\"type\":\"text\"}]}]}",
+        "runtime_input_id": "rin_0000000000000006",
+        "runtime_process_id": "process_pod_0000000000000008",
+        "session_id": "sesn_0000000000000009",
+        "session_thread_id": "thread_000000000000000a",
+        "target_pod_uid": "pod_0000000000000008",
+        "workspace_id": "default"
+      }
+    }
+  ]
+}

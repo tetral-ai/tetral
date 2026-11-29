@@ -7,6 +7,7 @@ the other side's tests without running the two together.
 |---|---|---|
 | `installed-builtin-policy.json` | by hand | Bridge `content_context_test.go` |
 | `bridge-context/*.json` | Bridge's tests: each is the envelope `LoadContext` returned for one stored state | no reader yet |
+| `queued-input/*.json` | `integration`'s undeliverable-message test: each lists a Session's runtime inputs by role and, step by step, the `AcceptInput` command Job Runner sent with the `LoadContext` and `ReadInputContent` answers Bridge gave a pod that loaded while answering it, or the input whose delivery Job Runner ended with no command | no reader yet |
 
 A vector stays where its writer is. A vector written by hand or by a test
 that is kept stays here with its writer; a vector whose writer is removed is
@@ -18,7 +19,12 @@ these outputs, brings its reader or writer back as a test of that code.
 A vector a test writes is the producer's real output, with generated
 identifiers renamed in order of first appearance. A `LoadContext` envelope
 leaves out its binding token and its continuation, which are signed for one
-binding, and its times are numbered in order of first appearance. The producer's test
+binding, and its times are numbered in order of first appearance. In
+`queued-input`, a continuation is renamed `continuation-<n>` in order instead,
+and a string longer than 4,096 bytes is stored as an object: its `bytes`, its
+`sha256` in hex, and `runs`, which joined in order give the string, each run a
+literal string or `{"repeat": <unit>, "count": <n>}`; a reader rebuilds the
+string and checks both. The producer's test
 compares its output with the file and fails on any difference. It rewrites
 the file only when `TETRAL_UPDATE_VECTORS=1` is set, which CI never does; run
 the readers after a rewrite. A reader fails on a vector it has no expectation

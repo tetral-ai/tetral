@@ -1,0 +1,199 @@
+{
+  "inputs": [
+    {
+      "role": "A",
+      "runtime_input_id": "rin_0000000000000001"
+    },
+    {
+      "role": "B",
+      "runtime_input_id": "rin_0000000000000002"
+    },
+    {
+      "role": "C",
+      "runtime_input_id": "rin_0000000000000003"
+    },
+    {
+      "role": "D",
+      "runtime_input_id": "rin_0000000000000004"
+    }
+  ],
+  "steps": [
+    {
+      "command": {
+        "binding_generation": "1",
+        "binding_id": "bind_0000000000000005",
+        "input_order": "2",
+        "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message A\",\"truncated\":false,\"type\":\"text\"}]}]}",
+        "runtime_input_id": "rin_0000000000000001",
+        "runtime_process_id": "process_pod_0000000000000006",
+        "session_id": "sesn_0000000000000007",
+        "session_thread_id": "thread_0000000000000008",
+        "target_pod_uid": "pod_0000000000000006",
+        "workspace_id": "default"
+      },
+      "loads": [
+        {
+          "context": {
+            "inputs": [
+              {
+                "accept_order": "1",
+                "content_bytes": "50",
+                "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message A\"}]}]",
+                "input_kind": "messages",
+                "runtime_input_id": "rin_0000000000000001",
+                "status": "delivering"
+              },
+              {
+                "accept_order": "2",
+                "content_bytes": "2846543",
+                "content_json": {
+                  "bytes": 2846543,
+                  "runs": [
+                    "[{\"content\":[{\"type\":\"text\",\"text\":\"",
+                    {
+                      "count": 900012,
+                      "repeat": "B"
+                    },
+                    {
+                      "count": 74865,
+                      "repeat": "\"},{\"type\":\"text\",\"text\":\""
+                    },
+                    "\"}]}]"
+                  ],
+                  "sha256": "cf0a565991e682fd5877ab22e351fb6a4722df063837cfb4e6f06fab27a561cd"
+                },
+                "input_kind": "messages",
+                "runtime_input_id": "rin_0000000000000002",
+                "status": "queued"
+              },
+              {
+                "accept_order": "3",
+                "content_bytes": "50",
+                "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message C\"}]}]",
+                "input_kind": "messages",
+                "runtime_input_id": "rin_0000000000000003",
+                "status": "queued"
+              }
+            ],
+            "machine_table_json": "[{\"computerId\":\"comp_0000000000000009\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"networking\":{\"type\":\"unrestricted\"},\"repositories\":[],\"driveExclude\":[]}]",
+            "retry_budgets": {
+              "compaction_reschedule": "2",
+              "provider_reschedule": "3"
+            },
+            "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
+            "thread": {
+              "agent_type": "default",
+              "role": "main",
+              "session_thread_id": "thread_0000000000000008",
+              "status": "idle",
+              "visibility": "public"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "undelivered": "rin_0000000000000002"
+    },
+    {
+      "command": {
+        "binding_generation": "1",
+        "binding_id": "bind_0000000000000005",
+        "input_order": "4",
+        "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message C\",\"truncated\":false,\"type\":\"text\"}]}]}",
+        "runtime_input_id": "rin_0000000000000003",
+        "runtime_process_id": "process_pod_0000000000000006",
+        "session_id": "sesn_0000000000000007",
+        "session_thread_id": "thread_0000000000000008",
+        "target_pod_uid": "pod_0000000000000006",
+        "workspace_id": "default"
+      }
+    },
+    {
+      "command": {
+        "binding_generation": "2",
+        "binding_id": "bind_000000000000000a",
+        "input_order": "7",
+        "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message after the new binding\",\"truncated\":false,\"type\":\"text\"}]}]}",
+        "runtime_input_id": "rin_0000000000000004",
+        "runtime_process_id": "process_pod_000000000000000b",
+        "session_id": "sesn_0000000000000007",
+        "session_thread_id": "thread_0000000000000008",
+        "target_pod_uid": "pod_000000000000000b",
+        "workspace_id": "default"
+      },
+      "loads": [
+        {
+          "context": {
+            "entries": [
+              {
+                "content_bytes": "34",
+                "input_key": "rin_0000000000000001:0",
+                "kind": "user",
+                "parts_json": [
+                  "{\"text\":\"message A\",\"type\":\"text\"}"
+                ],
+                "sequence": "1",
+                "source": "user"
+              },
+              {
+                "content_bytes": "34",
+                "input_key": "rin_0000000000000003:0",
+                "kind": "user",
+                "parts_json": [
+                  "{\"text\":\"message C\",\"type\":\"text\"}"
+                ],
+                "sequence": "2",
+                "source": "user"
+              }
+            ],
+            "inputs": [
+              {
+                "accept_order": "1",
+                "content_bytes": "50",
+                "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message A\"}]}]",
+                "input_kind": "messages",
+                "run_id": "evt_000000000000000c",
+                "runtime_input_id": "rin_0000000000000001",
+                "status": "committed"
+              },
+              {
+                "accept_order": "3",
+                "content_bytes": "50",
+                "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message C\"}]}]",
+                "input_kind": "messages",
+                "run_id": "evt_000000000000000c",
+                "runtime_input_id": "rin_0000000000000003",
+                "status": "committed"
+              },
+              {
+                "accept_order": "4",
+                "content_bytes": "70",
+                "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message after the new binding\"}]}]",
+                "input_kind": "messages",
+                "runtime_input_id": "rin_0000000000000004",
+                "status": "delivering"
+              }
+            ],
+            "machine_table_json": "[{\"computerId\":\"comp_0000000000000009\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"networking\":{\"type\":\"unrestricted\"},\"repositories\":[],\"driveExclude\":[]}]",
+            "retry_budgets": {
+              "compaction_reschedule": "2",
+              "provider_reschedule": "3"
+            },
+            "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
+            "thread": {
+              "agent_type": "default",
+              "role": "main",
+              "session_thread_id": "thread_0000000000000008",
+              "status": "idle",
+              "stop_reason": {
+                "type": "end_turn"
+              },
+              "visibility": "public"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

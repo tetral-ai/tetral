@@ -20,9 +20,11 @@ import (
 )
 
 type servedFrame struct {
-	ID          string  `json:"id"`
-	Type        string  `json:"type"`
-	ProcessedAt *string `json:"processed_at"`
+	ID             string  `json:"id"`
+	Type           string  `json:"type"`
+	ProcessedAt    *string `json:"processed_at"`
+	DeliveryStatus *string `json:"delivery_status"`
+	raw            string
 }
 
 func subscribeToSessionStream(t *testing.T, s *rowsSession) <-chan servedFrame {
@@ -84,13 +86,13 @@ func subscribeToSessionStreamOf(t *testing.T, s *rowsSession, reader streamSourc
 	go func() {
 		defer close(frames)
 		scanner := bufio.NewScanner(response.Body)
-		scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+		scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 		for scanner.Scan() {
 			data, ok := strings.CutPrefix(scanner.Text(), "data: ")
 			if !ok {
 				continue
 			}
-			var frame servedFrame
+			frame := servedFrame{raw: data}
 			if json.Unmarshal([]byte(data), &frame) == nil && frame.ID != "" {
 				frames <- frame
 			}
