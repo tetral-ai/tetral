@@ -128,8 +128,8 @@ func TestPostgreSQLRuntimePodLossPreservesActiveQueueCustody(t *testing.T) {
 			if test.name == "accepted leased" {
 				staleAttempt := retryableExhaustionResultForBinding(bindingID, 1, podUID)
 				deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
-				if _, err := deliveryStore.FinalizeRuntimeDelivery(context.Background(), leasedRuntimeJob, staleAttempt); !invalidRuntimeJobPayload(err) {
-					t.Fatalf("stale finalization error = %v; want invalid_runtime_job_payload", err)
+				if finalized, err := deliveryStore.FinalizeRuntimeDelivery(context.Background(), leasedRuntimeJob, staleAttempt); err != nil || finalized.Status != RuntimeDeliveryAuthorityLost {
+					t.Fatalf("stale finalization = %+v, %v; want its authority lost", finalized, err)
 				}
 				var exhaustionEvents int
 				if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_events
@@ -359,12 +359,11 @@ func TestPostgreSQLRuntimeDeliveryAcknowledgesReclaimedJobAlreadyAcceptedByLiveB
 	store := NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), 9090, resolver)
 	store.Clock = func() time.Time { return now.Add(2 * time.Second) }
 	sender := &recordingRuntimeCommandSender{}
-	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), RuntimeJob{
-		JobID: jobID, LeaseToken: leased[0].LeaseToken, Kind: queue.KindRuntimeInput,
-		WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID, RuntimeInputID: runtimeInputID,
-		EventIDs: []string{"evt_reclaimed_live_binding"}, SequenceFrom: 1, SequenceTo: 1, InputKind: "messages",
-		PayloadJSON: string(request.PayloadJSON),
-	})
+	reclaimed, err := DecodeRuntimeJob(queueJobProto(leased[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), reclaimed)
 	if err != nil {
 		t.Fatalf("deliver reclaimed Queue job: %v", err)
 	}

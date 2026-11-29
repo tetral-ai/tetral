@@ -2,11 +2,14 @@ package jobrunner
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -15,17 +18,41 @@ import (
 
 func TestPostgreSQLRuntimeDeliveryStoreDeletedSessionSilentlyStalesOrdinaryJobs(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	const sessionID = "sesn_bridge_deleted_job_gate"
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, "thr_bridge_deleted_job_gate")
-	if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET lifecycle_state='deleted' WHERE id=$1`, sessionID); err != nil {
-		t.Fatalf("mark session deleted: %v", err)
-	}
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
-	for _, job := range []RuntimeJob{
-		{JobID: "qjob_deleted_input", LeaseToken: "lease_deleted_input", Kind: queue.KindRuntimeInput, WorkspaceID: "default", SessionID: sessionID, RuntimeInputID: "rin_deleted_input", InputKind: "messages"},
-		{JobID: "qjob_deleted_config", LeaseToken: "lease_deleted_config", Kind: queue.KindRuntimeConfigUpdate, WorkspaceID: "default", SessionID: sessionID, RuntimeInputID: "config_deleted", ConfigGeneration: "2"},
-		{JobID: "qjob_deleted_cleanup", LeaseToken: "lease_deleted_cleanup", Kind: queue.KindCleanupSession, WorkspaceID: "default", SessionID: sessionID, RuntimeInputID: "cleanup_session:cleanup_deleted", CleanupJobID: "cleanup_deleted"},
-	} {
+	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(admin))
+	for _, kind := range []string{queue.KindRuntimeInput, queue.KindRuntimeConfigUpdate, queue.KindCleanupSession} {
+		sessionID := "sesn_deleted_job_gate_" + kind
+		sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, "thr_deleted_job_gate_"+kind)
+		var request queue.EnqueueRequest
+		switch kind {
+		case queue.KindRuntimeInput:
+			built, err := runtimecontrol.RuntimeInputEnqueueRequest("default", sessionID, runtimecontrol.AcceptedRuntimeInput{
+				SessionThreadID: "thr_deleted_job_gate_" + kind, RuntimeInputID: "rin_deleted_input", InputKind: "messages", EventIDsJSON: `["evt_deleted_input"]`,
+				SequenceFrom: sql.NullInt64{Int64: 1, Valid: true}, SequenceTo: sql.NullInt64{Int64: 1, Valid: true},
+			}, time.Now().UTC())
+			if err != nil {
+				t.Fatal(err)
+			}
+			request = built
+		case queue.KindRuntimeConfigUpdate:
+			request = queue.EnqueueRequest{WorkspaceID: workspace.DefaultID, Kind: kind, PartitionKey: queue.FormatSessionPartitionKey(workspace.DefaultID, sessionID),
+				DedupeKey: queue.FormatRuntimeConfigUpdateDedupeKey(workspace.DefaultID, sessionID, "2"), PayloadVersion: 2,
+				PayloadJSON: []byte(`{"workspace_id":"default","session_id":"` + sessionID + `","config_generation":2}`)}
+		case queue.KindCleanupSession:
+			payload, err := json.Marshal(map[string]string{"workspace_id": "default", "session_id": sessionID, "cleanup_job_id": "cleanup_deleted"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request = queue.EnqueueRequest{WorkspaceID: workspace.DefaultID, Kind: kind, PartitionKey: queue.FormatSessionPartitionKey(workspace.DefaultID, sessionID),
+				DedupeKey: queue.FormatCleanupSessionDedupeKey(workspace.DefaultID, sessionID, "cleanup_deleted"), PayloadVersion: 1, PayloadJSON: payload}
+		}
+		if _, err := queueStore.Enqueue(context.Background(), request); err != nil {
+			t.Fatalf("enqueue the %s job: %v", kind, err)
+		}
+		job := leasedQueueJob(t, admin, request.DedupeKey)
+		if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET lifecycle_state='deleted' WHERE id=$1`, sessionID); err != nil {
+			t.Fatalf("mark session deleted: %v", err)
+		}
 		plan, err := store.PrepareRuntimeCommand(context.Background(), job)
 		if err != nil {
 			t.Fatalf("PrepareRuntimeCommand %s: %v", job.Kind, err)

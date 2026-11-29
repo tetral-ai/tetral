@@ -140,9 +140,9 @@ func TestJobRunnerEndsAMessageWhoseOwnCommandCannotFitOneDeliveryAndSendsOneThat
 		if got := f.facts(); got != want {
 			t.Fatalf("facts = %+v; want %+v", got, want)
 		}
-		again, err := f.store.PrepareRuntimeCommand(f.ctx, job)
-		if err != nil || again.hasCommand() {
-			t.Fatalf("the same job again = %#v/%v; want no command", again, err)
+		again, _ := (RuntimePodDirectDeliverer{Store: f.store}).DeliverRuntimeJob(f.ctx, job)
+		if again.Status != RuntimeDeliveryAuthorityLost {
+			t.Fatalf("the same job again = %#v; want its settled lease to refuse it", again)
 		}
 		if got := f.facts(); got != want {
 			t.Fatalf("facts after the same job again = %+v; want %+v", got, want)
