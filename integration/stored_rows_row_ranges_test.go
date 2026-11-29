@@ -24,7 +24,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
-	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
 func oneMessageOfManyBlocks(blocks int, text string, textLast bool) []byte {
@@ -218,7 +217,7 @@ func requireRanges(t *testing.T, when string, reads []rangedRead) {
 	}
 }
 
-func TestAMailboxRowLargerThanOneAnswerTravelsInRangesOfItsStoredContentBetweenOrdinaryRowsBeforeAndAfterJobRunnerRejectsIt(t *testing.T) {
+func TestAMailboxRowLargerThanOneAnswerTravelsInRangesBetweenOrdinaryRowsUntilJobRunnerEndsItAndKeepsItsContent(t *testing.T) {
 	s := newRowsSession(t)
 	s.configure()
 	before := s.message("the message before")
@@ -227,9 +226,8 @@ func TestAMailboxRowLargerThanOneAnswerTravelsInRangesOfItsStoredContentBetweenO
 		t.Fatalf("the row stores %d bytes; want a row larger than the largest message of ReadInputContent, %d", len(large.content), limit)
 	}
 	after := s.message("the message after")
-	order := []string{before, large.inputID, after}
 	reader, ctx := s.overGRPC()
-	loads := func(when string, states []string) {
+	loads := func(when string, order, states []string) {
 		t.Helper()
 		for attempt := range 2 {
 			loaded, _ := s.loadInRanges(ctx, reader, s.scope(s.mainID), 0)
@@ -240,7 +238,9 @@ func TestAMailboxRowLargerThanOneAnswerTravelsInRangesOfItsStoredContentBetweenO
 					t.Fatalf("%s: the row %s is %q; want %q", label, inputID, loaded.states[inputID], states[index])
 				}
 			}
-			requireRanges(t, label, loaded.reads[large.inputID])
+			if _, held := loaded.contents[large.inputID]; held {
+				requireRanges(t, label, loaded.reads[large.inputID])
+			}
 			if !loaded.reads[before][0].whole || !loaded.reads[after][0].whole || len(loaded.reads[before])+len(loaded.reads[after]) != 2 {
 				t.Fatalf("%s: the ordinary rows are read as %+v and %+v; want each whole", label, loaded.reads[before], loaded.reads[after])
 			}
@@ -248,26 +248,28 @@ func TestAMailboxRowLargerThanOneAnswerTravelsInRangesOfItsStoredContentBetweenO
 		}
 	}
 	s.observeBinding()
-	loads("queued", []string{"messages " + s.waitingStatus(before) + " ", "messages " + s.waitingStatus(large.inputID) + " ", "messages " + s.waitingStatus(after) + " "})
+	loads("queued", []string{before, large.inputID, after},
+		[]string{"messages " + s.waitingStatus(before) + " ", "messages " + s.waitingStatus(large.inputID) + " ", "messages " + s.waitingStatus(after) + " "})
 
 	pod, deliverer := s.podBehindTheCommandClient()
-	want := []string{"messages accepted ", "rejection accepted runtime_command_payload_too_large", "messages accepted "}
-	for index, inputID := range order {
+	for _, inputID := range []string{before, large.inputID, after} {
 		result := s.deliver(deliverer, inputID)
-		received := pod.received()
-		command := received[len(received)-1]
-		if result.Status != jobrunner.RuntimeDeliveryAccepted || len(received) != index+1 || command.inputID != inputID {
-			t.Fatalf("Job Runner's delivery of %s = %s, the pod received %d commands, the last of %s", inputID, result.Status, len(received), command.inputID)
-		}
-		t.Logf("Job Runner's delivery of %s: the pod received one %s command of %d bytes; the row is %s", inputID, command.kind, command.bytes, s.rowState(inputID))
+		t.Logf("Job Runner's delivery of %s: %s; the row is %s", inputID, result.Status, s.rowState(inputID))
 	}
-	if state := s.rowState(large.inputID); state != "rejection accepted runtime_command_payload_too_large" {
-		t.Fatalf("the large row after its delivery = %s; want the rejection of its command", state)
+	var commands []string
+	for _, command := range pod.received() {
+		commands = append(commands, command.kind+" "+command.inputID)
+	}
+	if fmt.Sprint(commands) != fmt.Sprint([]string{"messages " + before, "messages " + after}) {
+		t.Fatalf("the pod received %v; want the commands of the two ordinary rows and none of the large row", commands)
+	}
+	if state := s.rowState(large.inputID); state != "messages dead_lettered runtime_command_payload_too_large" {
+		t.Fatalf("the large row after its delivery = %s; want it ended for the size of its command", state)
 	}
 	if stored := s.queryString(`SELECT content_json FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`, large.inputID); stored != large.content {
-		t.Fatal("the large row changed its content at its rejection")
+		t.Fatal("the large row changed its content at its end")
 	}
-	loads("after Job Runner's delivery", want)
+	loads("after Job Runner's deliveries", []string{before, after}, []string{"messages accepted ", "messages accepted "})
 }
 
 func TestAMailboxRowThatFitsOneAnswerExactlyTravelsWholeAndOneByteLargerInRangesFromTheOffsetZero(t *testing.T) {

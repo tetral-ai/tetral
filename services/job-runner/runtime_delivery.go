@@ -715,13 +715,15 @@ func (d RuntimePodDirectDeliverer) prepareRuntimeInputRejection(ctx context.Cont
 	return d.Store.PrepareRuntimeInputRejection(ctx, job, result)
 }
 
+const runtimeCommandPayloadTooLarge = "runtime_command_payload_too_large"
+
 func runtimeDeliveryResultFromSendError(err error) (RuntimeDeliveryResult, error) {
 	var tooLarge *runtimeCommandPayloadTooLargeError
 	if errors.As(err, &tooLarge) {
 		return RuntimeDeliveryResult{
 			Status:       RuntimeDeliveryRejected,
 			Retryable:    false,
-			ErrorKind:    "runtime_command_payload_too_large",
+			ErrorKind:    runtimeCommandPayloadTooLarge,
 			ErrorMessage: "runtime command exceeds the transport fuse",
 		}, nil
 	}
@@ -990,7 +992,16 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 			return err
 		}
 		plan, err = runtimeCommandPlanForPayload(job, sessionThreadID, runtimeInputID, payloadJSON, binding, port)
-		return err
+		if err != nil || plan.AcceptInput == nil || job.InputKind != "messages" ||
+			proto.Size(plan.AcceptInput) <= runtimecontrol.RuntimeCommandDeliveryBytes {
+			return err
+		}
+		ended, err := endUndeliverableMessageTx(ctx, tx, job, sessionThreadID, now)
+		if err != nil || !ended {
+			return err
+		}
+		plan = RuntimeCommandPlan{StaleAccepted: true, QueueLeaseSettled: true}
+		return nil
 	})
 	if err != nil {
 		var confirmation runtimePodConfirmationRequired
@@ -1446,8 +1457,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) PrepareRuntimeInputRejection(ctx contex
 
 func boundedRuntimeRejectionReason(result RuntimeDeliveryResult) (string, bool) {
 	switch result.ErrorKind {
-	case "runtime_command_payload_too_large":
-		return "runtime_command_payload_too_large", true
 	case "runtime_contract_failure", "runtime_command_invalid_argument", "runtime_rejected_input":
 		return "runtime_command_rejected", true
 	default:
@@ -2699,7 +2708,7 @@ func runtimeCommandPlanForPayload(job RuntimeJob, sessionThreadID, runtimeInputI
 			request.Content = &agentruntimev1.AcceptInputRequest_MessagesJson{MessagesJson: contentJSON}
 		} else {
 			reason := agentruntimev1.AcceptInputRejectionReason_ACCEPT_INPUT_REJECTION_REASON_RUNTIME_REJECTED
-			if job.RejectionReasonCode == "runtime_command_payload_too_large" {
+			if job.RejectionReasonCode == runtimeCommandPayloadTooLarge {
 				reason = agentruntimev1.AcceptInputRejectionReason_ACCEPT_INPUT_REJECTION_REASON_PAYLOAD_TOO_LARGE
 			}
 			request.Content = &agentruntimev1.AcceptInputRequest_Rejection{Rejection: &agentruntimev1.AcceptInputRejection{Reason: reason}}
@@ -2946,7 +2955,7 @@ func effectiveRuntimeInputJobTx(ctx context.Context, tx *dbconnect.Tx, job Runti
 		return job, nil
 	}
 	if !rejectionReason.Valid ||
-		(rejectionReason.String != "runtime_command_payload_too_large" &&
+		(rejectionReason.String != runtimeCommandPayloadTooLarge &&
 			rejectionReason.String != "runtime_command_rejected") {
 		return RuntimeJob{}, runtimecontrol.PreparationError{
 			Kind:      "runtime_inbox_payload_conflict",
@@ -2970,6 +2979,33 @@ func runtimeSessionConfigCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx,
 	return config.Text, runtimeConfigUpdateInputID(job.SessionID, strconv.FormatInt(config.Generation, 10)), nil
 }
 
+func endUndeliverableMessageTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, sessionThreadID string, now time.Time) (bool, error) {
+	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID)
+	if err != nil || !found || mailbox.RunID.Valid {
+		return false, err
+	}
+	acked, err := queue.AckTx(ctx, tx, queue.AckRequest{
+		WorkspaceID: workspace.ID(job.WorkspaceID), JobID: job.JobID, LeaseToken: job.LeaseToken, Now: now,
+	})
+	if err != nil {
+		return false, err
+	}
+	if !acked {
+		return false, errRuntimeDeliveryLeaseLost
+	}
+	if _, err := runtimecontrol.DeadLetterInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID, runtimeCommandPayloadTooLarge, now); err != nil {
+		return false, err
+	}
+	for _, eventID := range mailbox.EventIDs {
+		if _, _, err := sessioneventwrite.RecordUndeliveredRevisionTx(ctx, tx, sessioneventwrite.ProcessedRevision{
+			WorkspaceID: job.WorkspaceID, SessionID: job.SessionID, SessionThreadID: sessionThreadID, EventID: eventID, ProcessedAt: now,
+		}); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 func acceptedMessageCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, error) {
 	if job.RuntimeInputID == "" || job.SessionThreadID == "" {
 		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "message runtime input is incomplete", Retryable: false}
@@ -2985,15 +3021,7 @@ func acceptedMessageCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job 
 	if err != nil {
 		return "", err
 	}
-	messages := make([]json.RawMessage, 0, len(items))
-	for _, item := range items {
-		messageJSON, err := runtimecontrol.UserMessageDraftJSON(item)
-		if err != nil {
-			return "", err
-		}
-		messages = append(messages, json.RawMessage(messageJSON))
-	}
-	return runtimecontrol.MarshalDataJSON(map[string]any{"messages": messages})
+	return runtimecontrol.MessagesCommandJSON(items)
 }
 
 func interruptControlCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (string, error) {
@@ -3239,25 +3267,25 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareTaskNotificationCommandTx(ctx co
 		return nil, RuntimeCommandPlan{}, err
 	}
 	return &RuntimeTaskNotificationPlan{
-			TaskID:               taskID,
-			SourceToolUseEventID: sourceToolUseEventID,
-			ResultJSON:           payloadJSON,
-		}, RuntimeCommandPlan{
-			Target: RuntimePodTarget{
-				Namespace:        binding.Namespace,
-				PodName:          binding.PodName,
-				PodUID:           binding.PodUID,
-				RuntimeProcessID: binding.RuntimeProcessID,
-				PodIP:            binding.PodIP,
-				Port:             port,
-			},
-			AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetPodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID},
-			AcceptTask: &agentruntimev1.AcceptTaskNotificationRequest{
-				WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
-				BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: binding.PodUID,
-				RuntimeInputId: job.RuntimeInputID, InputOrder: job.SequenceTo, NotificationJson: payloadJSON,
-			},
-		}, nil
+		TaskID:               taskID,
+		SourceToolUseEventID: sourceToolUseEventID,
+		ResultJSON:           payloadJSON,
+	}, RuntimeCommandPlan{
+		Target: RuntimePodTarget{
+			Namespace:        binding.Namespace,
+			PodName:          binding.PodName,
+			PodUID:           binding.PodUID,
+			RuntimeProcessID: binding.RuntimeProcessID,
+			PodIP:            binding.PodIP,
+			Port:             port,
+		},
+		AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetPodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID},
+		AcceptTask: &agentruntimev1.AcceptTaskNotificationRequest{
+			WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
+			BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: binding.PodUID,
+			RuntimeInputId: job.RuntimeInputID, InputOrder: job.SequenceTo, NotificationJson: payloadJSON,
+		},
+	}, nil
 }
 
 func settleCurrentBindingAcceptedRuntimeInputTx(
@@ -3866,7 +3894,12 @@ func (*runtimeCommandPayloadTooLargeError) Error() string {
 	return "runtime command exceeds the transport fuse"
 }
 
+var errRuntimeDeliveryLeaseLost = errors.New("runtime delivery lease is lost")
+
 func runtimeDeliveryResultFromPrepareError(err error) RuntimeDeliveryResult {
+	if errors.Is(err, errRuntimeDeliveryLeaseLost) {
+		return RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}
+	}
 	if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
 		return RuntimeDeliveryResult{Status: RuntimeDeliveryBarrierStale}
 	}
