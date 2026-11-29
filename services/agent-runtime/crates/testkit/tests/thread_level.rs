@@ -2347,3 +2347,80 @@ fn the_cleanup_of_a_deleted_session_drops_it_and_hands_nothing_back() {
         pod.root.close().await;
     });
 }
+
+#[test]
+fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles_the_queued_ones_in_their_order()
+ {
+    run(TestClock::Paused, async {
+        use tetral_runtime_core::thread::inputs::{Acceptance, AcceptedInput, InputContent};
+        use tetral_runtime_core::thread::task::{THREAD_QUEUE_BOUND, ThreadGone, start_thread};
+        let root = tetral_runtime_kernel::Scope::root();
+        let (calls, _bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
+            tetral_runtime_pod::config::bridge_method_policies(),
+        );
+        let stored = decoded(thread_load("sthr_q", "main"));
+        let (handle, commands) = start_thread(
+            calls,
+            bridge::RuntimeScope::default(),
+            stored,
+            root.signal(),
+        );
+        let input = |index: usize| AcceptedInput {
+            id: RuntimeInputId(format!("rin_{index:03}")),
+            content: InputContent::Messages(vec![
+                serde_json::json!({"parts": [{"text": "queued", "type": "text"}]}),
+            ]),
+            run: None,
+        };
+        let mut waiting = Vec::new();
+        for index in 0..THREAD_QUEUE_BOUND {
+            let handle = handle.clone();
+            let signal = root.signal();
+            let accepted = input(index);
+            waiting.push(root.spawn(async move { handle.accept(accepted, &signal, None).await }));
+            tokio::task::yield_now().await;
+        }
+        let started = tetral_runtime_kernel::now();
+        let refused = tokio::time::timeout(
+            Duration::from_secs(1),
+            handle.accept(
+                input(THREAD_QUEUE_BOUND),
+                &root.signal(),
+                Some(started + Duration::from_millis(250)),
+            ),
+        )
+        .await;
+        let waited = tetral_runtime_kernel::now().saturating_duration_since(started);
+        let task = root.spawn(commands);
+        let mut answers = Vec::new();
+        for waiter in waiting {
+            answers.push(waiter.join().await.ok());
+        }
+        let held: Vec<String> = handle
+            .state(&root.signal())
+            .await
+            .map(|state| {
+                state
+                    .inputs
+                    .accepted()
+                    .iter()
+                    .map(|input| input.id.0.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let expected: Vec<String> = (0..THREAD_QUEUE_BOUND)
+            .map(|index| format!("rin_{index:03}"))
+            .collect();
+        assert_eq!(
+            (refused, waited, answers, held),
+            (
+                Ok(Err(ThreadGone::QueueFull)),
+                Duration::from_millis(250),
+                vec![Some(Ok(Acceptance::Accepted)); THREAD_QUEUE_BOUND],
+                expected,
+            )
+        );
+        drop(task);
+        root.close().await;
+    });
+}
