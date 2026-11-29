@@ -61,6 +61,7 @@ fn kind(message: &RegistryMessage) -> Kind {
         | RegistryMessage::Sweep
         | RegistryMessage::Hold { .. }
         | RegistryMessage::Resident { .. }
+        | RegistryMessage::Admit { .. }
         | RegistryMessage::CheckFence { .. }
         | RegistryMessage::Config { .. }
         | RegistryMessage::Cleanup { .. } => {
@@ -202,6 +203,7 @@ impl Harness {
         let (reply, answer) = bounded_queue(REPLY_BOUND);
         let ready = RegistryMessage::Ready {
             key: session(),
+            fence: fence(1),
             load: bridge::LoadContextRequest::default(),
             reply,
         };
@@ -295,6 +297,7 @@ impl Harness {
             residency,
             outcome: Ok(SessionHandle {
                 commands,
+                residency,
                 deleted: Mark::default(),
             }),
         };
@@ -454,6 +457,7 @@ fn a_panic_of_a_resident_sessions_task_ends_its_residency_and_the_session_loads_
             Ok(LoadedSession {
                 handle: SessionHandle {
                     commands,
+                    residency: Residency(1),
                     deleted: Mark::default(),
                 },
                 task: spawner.spawn(async { panic!("the test's session task panics") }),

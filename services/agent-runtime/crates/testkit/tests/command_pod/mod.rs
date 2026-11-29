@@ -8,9 +8,11 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tetral_observability::Metrics;
-use tetral_runtime_core::ids::{RescheduleBudget, RuntimeProcessId, SessionId, WorkspaceId};
+use tetral_runtime_core::ids::{
+    BindingGeneration, BindingId, RescheduleBudget, RuntimeProcessId, SessionId, WorkspaceId,
+};
 use tetral_runtime_core::session::{
-    RegistrySettings, RetryBudgets, SessionHandle, SessionKey, SessionRegistry,
+    BindingFence, RegistrySettings, RetryBudgets, SessionHandle, SessionKey, SessionRegistry,
 };
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 use tetral_runtime_kernel::{Scope, Task};
@@ -140,7 +142,7 @@ impl Pod {
         let session = session.to_owned();
         scope.spawn(async move {
             registry
-                .ready(key(&session), load(&session), &signal)
+                .ready(key(&session), fence(&session), load(&session), &signal)
                 .await
                 .ok()
         })
@@ -360,6 +362,13 @@ pub fn messages_command(texts: &[&str]) -> String {
         .map(|text| json!({"parts": [{"text": text, "truncated": false, "type": "text"}]}))
         .collect();
     json!({ "messages": drafts }).to_string()
+}
+
+pub fn fence(session: &str) -> BindingFence {
+    BindingFence {
+        binding: BindingId(binding(session)),
+        generation: BindingGeneration(BINDING_GENERATION),
+    }
 }
 
 pub fn input_request(

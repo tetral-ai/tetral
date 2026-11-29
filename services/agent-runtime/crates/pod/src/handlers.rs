@@ -10,9 +10,9 @@ use tetral_runtime_core::ids::{
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
 use tetral_runtime_core::session::{
-    BindingFence, CleanupAnswer, CleanupReason, CleanupRejection, CleanupRequest, ConfigAnswer,
-    ConfigRejection, ConfigRequest, FenceCheck, NonStartingEnd, NonStartingInput, ReadinessFailure,
-    SessionEnd, SessionGone, SessionKey, SessionRegistry, ThreadReadiness,
+    Admission, BindingFence, CleanupAnswer, CleanupReason, CleanupRejection, CleanupRequest,
+    ConfigAnswer, ConfigRejection, ConfigRequest, FenceCheck, NonStartingEnd, NonStartingInput,
+    ReadinessFailure, SessionEnd, SessionGone, SessionKey, SessionRegistry, ThreadReadiness,
 };
 use tetral_runtime_core::thread::inputs::{
     Acceptance, AcceptedInput, InputContent, delivered_messages,
@@ -577,23 +577,22 @@ impl AgentRuntimePodService for PodCommands {
         let scope = load_scope(&message.scope());
         let input = accepted_input(message);
         loop {
-            let fenced = self
-                .registry
-                .check_fence(key.clone(), fence.clone(), &signal)
-                .await
-                .map_err(stopped)?;
-            if fenced == FenceCheck::Mismatch {
-                return Ok(Response::new(input_rejected(
-                    Failure::BindingMismatch,
-                    true,
-                )));
-            }
             let load = bridge::LoadContextRequest {
                 scope: Some(scope.clone()),
                 ..bridge::LoadContextRequest::default()
             };
-            let session = match self.registry.ready(key.clone(), load, &signal).await {
+            let ready = self
+                .registry
+                .ready(key.clone(), fence.clone(), load, &signal)
+                .await;
+            let session = match ready {
                 Ok(session) => session,
+                Err(ReadinessFailure::BindingMismatch) => {
+                    return Ok(Response::new(input_rejected(
+                        Failure::BindingMismatch,
+                        true,
+                    )));
+                }
                 Err(ReadinessFailure::Failed(failure)) => {
                     let retryable = retryable_load(&failure);
                     return Ok(Response::new(input_rejected(
@@ -623,7 +622,9 @@ impl AgentRuntimePodService for PodCommands {
             match thread.accept(input.clone(), &signal, deadline).await {
                 Ok(acceptance) => {
                     if acceptance != Acceptance::IdentityConflict {
-                        self.registry.hold(key, fence, &signal).await;
+                        self.registry
+                            .hold(key, session.residency(), fence, &signal)
+                            .await;
                     }
                     return Ok(Response::new(input_answer(acceptance)));
                 }
@@ -635,7 +636,10 @@ impl AgentRuntimePodService for PodCommands {
                     SessionEnd::Deleted => return Ok(Response::new(deleted_while_waiting())),
                     SessionEnd::Released => continue,
                 },
-                Err(ThreadGone::Ended) => return Err(Status::internal(DEFECT_MESSAGE)),
+                Err(ThreadGone::Ended) => match session.ended() {
+                    SessionEnd::Deleted => return Ok(Response::new(deleted_while_waiting())),
+                    SessionEnd::Released => return Err(Status::internal(DEFECT_MESSAGE)),
+                },
             }
         }
     }
@@ -689,37 +693,37 @@ impl AgentRuntimePodService for PodCommands {
             }
             Checked::Passed(key, fence) => (key, fence),
         };
-        let fenced = self
+        let admission = self
             .registry
-            .check_fence(key.clone(), fence.clone(), &signal)
+            .admit(key.clone(), fence.clone(), &signal)
             .await
             .map_err(stopped)?;
-        if fenced == FenceCheck::Mismatch {
-            return Ok(Response::new(non_starting_rejected(
-                Failure::BindingMismatch,
-                true,
-            )));
-        }
         let Some(input) = non_starting_input(message) else {
             panic!("a validated non-starting input holds its kind and payload");
         };
-        let resident = self
-            .registry
-            .resident(key.clone(), &signal)
-            .await
-            .map_err(stopped)?;
-        let acceptance = match resident {
-            Some(session) => match session.accept_non_starting(input, &signal, deadline).await {
-                Ok(acceptance) => acceptance,
-                Err(NonStartingEnd::Gone) => Acceptance::Accepted,
-                Err(NonStartingEnd::DeadlinePassed) => {
-                    return Err(Status::deadline_exceeded(QUEUE_FULL));
+        let (acceptance, residency) = match admission {
+            Admission::Mismatch => {
+                return Ok(Response::new(non_starting_rejected(
+                    Failure::BindingMismatch,
+                    true,
+                )));
+            }
+            Admission::Absent => {
+                return Ok(Response::new(non_starting_answer(Acceptance::Accepted)));
+            }
+            Admission::Loading(residency) => (Acceptance::Accepted, residency),
+            Admission::Resident(session) => {
+                match session.accept_non_starting(input, &signal, deadline).await {
+                    Ok(acceptance) => (acceptance, session.residency()),
+                    Err(NonStartingEnd::Gone) => (Acceptance::Accepted, session.residency()),
+                    Err(NonStartingEnd::DeadlinePassed) => {
+                        return Err(Status::deadline_exceeded(QUEUE_FULL));
+                    }
                 }
-            },
-            None => Acceptance::Accepted,
+            }
         };
         if acceptance != Acceptance::IdentityConflict {
-            self.registry.hold(key, fence, &signal).await;
+            self.registry.hold(key, residency, fence, &signal).await;
         }
         Ok(Response::new(non_starting_answer(acceptance)))
     }

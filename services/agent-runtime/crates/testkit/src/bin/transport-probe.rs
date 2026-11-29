@@ -17,9 +17,11 @@ use tetral_runtime_core::bridge_methods::{
 };
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ids::{RuntimeProcessId, SessionId, WorkspaceId};
+use tetral_runtime_core::ids::{
+    BindingGeneration, BindingId, RuntimeProcessId, SessionId, WorkspaceId,
+};
 use tetral_runtime_core::ports::{BridgeCalls, GatewayClient, ProviderEvents, SessionEventWriter};
-use tetral_runtime_core::session::{SessionHandle, SessionKey, SessionRegistry};
+use tetral_runtime_core::session::{BindingFence, SessionHandle, SessionKey, SessionRegistry};
 use tetral_runtime_core::session_config::parse_session_config;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 use tetral_runtime_kernel::{Instant, Scope, Spawner, now, race, sleep};
@@ -455,7 +457,15 @@ impl Probe {
                 };
                 let ready = served
                     .registry
-                    .ready(key, bridge::LoadContextRequest::default(), &signal)
+                    .ready(
+                        key,
+                        BindingFence {
+                            binding: BindingId(format!("bind_{session}")),
+                            generation: BindingGeneration(1),
+                        },
+                        bridge::LoadContextRequest::default(),
+                        &signal,
+                    )
                     .await;
                 let resident = ready.is_ok();
                 if let Ok(handle) = ready {

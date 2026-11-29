@@ -1883,6 +1883,231 @@ async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, boo
     ]
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum LateAnswer {
+    Input(Answer<pod::AcceptInputResponse>),
+    NonStarting(Answer<pod::AcceptNonStartingInputResponse>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LateRequest {
+    Ordinary,
+    SameSource,
+    MachineMessage,
+    DriveSync,
+}
+
+#[test]
+fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fence_of_the_residency_that_replaced_it()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let (session, thread) = ("sesn_late", "sthr_late");
+        let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":1,"deleted":0,"rejected":[],"not_synced":[]}}"#;
+        let mut cells = Vec::new();
+        for (late, resident_before, steps) in [
+            (LateRequest::Ordinary, true, 0),
+            (LateRequest::Ordinary, true, 1),
+            (LateRequest::Ordinary, true, 2),
+            (LateRequest::SameSource, true, 1),
+            (LateRequest::SameSource, true, 3),
+            (LateRequest::MachineMessage, true, 1),
+            (LateRequest::MachineMessage, true, 2),
+            (LateRequest::DriveSync, true, 1),
+            (LateRequest::DriveSync, false, 0),
+            (LateRequest::DriveSync, false, 1),
+        ] {
+            let mut pod = start(&recorded);
+            let signal = pod.root.signal();
+            let mut old = None;
+            let mut old_thread = None;
+            if resident_before {
+                let _ = idle_thread_in_memory(&mut pod, session, thread, "main").await;
+                old = pod
+                    .registry
+                    .resident(key(session), &signal)
+                    .await
+                    .ok()
+                    .flatten();
+                old_thread = thread_handle(&pod, session, thread).await;
+            }
+            let late_input = match late {
+                LateRequest::Ordinary => "rin_late",
+                LateRequest::SameSource => "rin_done",
+                LateRequest::MachineMessage => "mmsg_late",
+                LateRequest::DriveSync => "drive_sync:dsr_late",
+            };
+            let scope = pod.root.child();
+            let commands = std::sync::Arc::clone(&pod.commands);
+            let spawner = scope.spawner();
+            let mut handler = Box::pin(async move {
+                let scoped = tetral_runtime_pod::grpc_server::RequestScope { spawner };
+                match late {
+                    LateRequest::Ordinary | LateRequest::SameSource => {
+                        let mut request = tonic::Request::new(input_request(
+                            session,
+                            thread,
+                            late_input,
+                            &messages_command(&["late"]),
+                        ));
+                        request.set_timeout(Duration::from_secs(30));
+                        request.extensions_mut().insert(scoped);
+                        LateAnswer::Input(
+                            commands
+                                .accept_input(request)
+                                .await
+                                .map(|answer| answer.into_inner())
+                                .map_err(|status| (status.code(), status.message().to_owned())),
+                        )
+                    }
+                    LateRequest::MachineMessage | LateRequest::DriveSync => {
+                        let (kind, payload) = match late {
+                            LateRequest::MachineMessage => {
+                                ("machine_message", machine_message("added", "comp_late"))
+                            }
+                            _ => ("drive_sync", report.to_owned()),
+                        };
+                        let mut request = tonic::Request::new(non_starting_request(
+                            session, thread, late_input, kind, &payload,
+                        ));
+                        request.set_timeout(Duration::from_secs(30));
+                        request.extensions_mut().insert(scoped);
+                        LateAnswer::NonStarting(
+                            commands
+                                .accept_non_starting_input(request)
+                                .await
+                                .map(|answer| answer.into_inner())
+                                .map_err(|status| (status.code(), status.message().to_owned())),
+                        )
+                    }
+                }
+            });
+            let mut pending = Vec::new();
+            for _ in 0..steps {
+                pending.push(polled_once(handler.as_mut()).await);
+                let _ = pod.registry.resident(key(session), &signal).await;
+                if let Some(old) = &old {
+                    let _ = old.thread_context(&signal).await;
+                }
+                if let Some(old_thread) = &old_thread {
+                    let _ = old_thread.state(&signal).await;
+                }
+            }
+            let released = match resident_before {
+                true => Some(
+                    pod.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_old"))
+                        .answer()
+                        .await,
+                ),
+                false => None,
+            };
+            let committed = match late {
+                LateRequest::SameSource => "rin_done",
+                _ => "rin_new",
+            };
+            let mut current =
+                input_request(session, thread, committed, &messages_command(&["new"]));
+            current.binding_id = "bind_replacement".to_owned();
+            current.binding_generation = BINDING_GENERATION + 1;
+            let loaded = deliver_loaded(
+                &mut pod,
+                current.clone(),
+                committed_load(thread, "main", committed),
+            )
+            .await;
+            let replayed = pod.accept_input(current.clone()).answer().await;
+            let before = (
+                thread_state(&pod, session, thread).await.map(|state| {
+                    state
+                        .inputs
+                        .accepted()
+                        .iter()
+                        .map(|row| row.id.0.clone())
+                        .collect::<Vec<_>>()
+                }),
+                notices(&pod, session, thread).await,
+            );
+            let old_answer = handler.await;
+            let after = (
+                thread_state(&pod, session, thread).await.map(|state| {
+                    state
+                        .inputs
+                        .accepted()
+                        .iter()
+                        .map(|row| row.id.0.clone())
+                        .collect::<Vec<_>>()
+                }),
+                notices(&pod, session, thread).await,
+            );
+            let replay_after = pod.accept_input(current).answer().await;
+            cells.push((
+                late,
+                resident_before,
+                steps,
+                pending,
+                released,
+                loaded,
+                replayed,
+                before == after,
+                after,
+                old_answer,
+                replay_after,
+            ));
+            scope.close().await;
+            pod.root.close().await;
+        }
+        let mismatch = LateAnswer::Input(input_rejected(
+            pod::AcceptInputFailure::BindingMismatch,
+            true,
+        ));
+        let accepted = LateAnswer::NonStarting(non_starting_accepted());
+        let notice_mismatch = LateAnswer::NonStarting(non_starting(
+            pod::accept_non_starting_input_response::Outcome::Rejected(
+                pod::AcceptNonStartingInputRejected {
+                    reason: pod::AcceptNonStartingInputFailure::BindingMismatch as i32,
+                    retryable: true,
+                },
+            ),
+        ));
+        let expected = [
+            (LateRequest::Ordinary, true, 0, mismatch.clone()),
+            (LateRequest::Ordinary, true, 1, mismatch.clone()),
+            (LateRequest::Ordinary, true, 2, mismatch.clone()),
+            (LateRequest::SameSource, true, 1, mismatch),
+            (
+                LateRequest::SameSource,
+                true,
+                3,
+                LateAnswer::Input(duplicate()),
+            ),
+            (LateRequest::MachineMessage, true, 1, accepted.clone()),
+            (LateRequest::MachineMessage, true, 2, accepted.clone()),
+            (LateRequest::DriveSync, true, 1, accepted.clone()),
+            (LateRequest::DriveSync, false, 0, notice_mismatch),
+            (LateRequest::DriveSync, false, 1, accepted),
+        ]
+        .into_iter()
+        .map(|(late, resident_before, steps, old_answer)| {
+            (
+                late,
+                resident_before,
+                steps,
+                vec![true; steps],
+                resident_before.then(completed),
+                duplicate(),
+                duplicate(),
+                true,
+                (Some(Vec::<String>::new()), Vec::<String>::new()),
+                old_answer,
+                duplicate(),
+            )
+        })
+        .collect::<Vec<_>>();
+        assert_eq!(cells, expected);
+    });
+}
+
 #[test]
 fn a_control_request_of_another_binding_reaches_no_session_and_the_checks_keep_the_servers_order() {
     let recorded = recorded_telemetry();
@@ -2714,55 +2939,87 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
         pod.root.close().await;
 
         let mut pod = start(&recorded);
-        let at_thread = idle_thread_in_memory(&mut pod, "sesn_h", "sthr_h", "main").await;
         let signal = pod.root.signal();
-        let session = pod
-            .registry
-            .resident(key("sesn_h"), &signal)
-            .await
-            .ok()
-            .flatten();
-        let delivery_scope = pod.root.child();
-        let mut request = tonic::Request::new(input_request(
-            "sesn_h",
-            "sthr_h",
-            "rin_at_thread",
-            &messages_command(&["at the thread"]),
-        ));
-        request
-            .extensions_mut()
-            .insert(tetral_runtime_pod::grpc_server::RequestScope {
-                spawner: delivery_scope.spawner(),
-            });
-        let mut handler = std::pin::pin!(pod.commands.accept_input(request));
-        let mut pending = vec![polled_once(handler.as_mut()).await];
-        let _ = pod.registry.resident(key("sesn_h"), &signal).await;
-        pending.push(polled_once(handler.as_mut()).await);
-        let _ = pod.registry.resident(key("sesn_h"), &signal).await;
-        pending.push(polled_once(handler.as_mut()).await);
-        if let Some(session) = &session {
-            let _ = session.thread_context(&signal).await;
-        }
-        let deleted_at_thread = pod.cleanup(deleting("sesn_h")).answer().await;
-        let mut calls_at_thread = Vec::new();
-        let answered_at_thread = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                tokio::select! {
-                    end = &mut handler => {
-                        break end
-                            .map(|answer| answer.into_inner())
-                            .map_err(|status| (status.code(), status.message().to_owned()));
-                    }
-                    call = pod.bridge.next() => {
-                        calls_at_thread.push(call.method);
-                        call.fail(GrpcCode::FailedPrecondition);
-                    }
+        let mut at_thread = Vec::new();
+        for (session, thread, input) in [
+            ("sesn_h", "sthr_h", "rin_before_its_send"),
+            ("sesn_q", "sthr_q", "rin_queued_at_its_thread"),
+        ] {
+            let resident = idle_thread_in_memory(&mut pod, session, thread, "main").await;
+            let handle = pod
+                .registry
+                .resident(key(session), &signal)
+                .await
+                .ok()
+                .flatten();
+            let held_thread = thread_handle(&pod, session, thread).await;
+            let queued = input == "rin_queued_at_its_thread";
+            if queued && let Some(held_thread) = &held_thread {
+                let _ = held_thread.close(&signal).await;
+            }
+            let delivery_scope = pod.root.child();
+            let mut request = tonic::Request::new(input_request(
+                session,
+                thread,
+                input,
+                &messages_command(&["at the thread"]),
+            ));
+            request
+                .extensions_mut()
+                .insert(tetral_runtime_pod::grpc_server::RequestScope {
+                    spawner: delivery_scope.spawner(),
+                });
+            let mut handler = std::pin::pin!(pod.commands.accept_input(request));
+            let mut pending = vec![polled_once(handler.as_mut()).await];
+            let _ = pod.registry.resident(key(session), &signal).await;
+            pending.push(polled_once(handler.as_mut()).await);
+            if let Some(handle) = &handle {
+                let _ = handle.thread_context(&signal).await;
+            }
+            let mut taken_before = None;
+            if queued {
+                pending.push(polled_once(handler.as_mut()).await);
+                if let Some(held_thread) = &held_thread {
+                    taken_before =
+                        held_thread.state(&signal).await.ok().map(|state| {
+                            state.inputs.accepted().iter().any(|row| row.id.0 == input)
+                        });
                 }
             }
-        })
-        .await
-        .ok();
-        drop(delivery_scope);
+            let deleted = pod.cleanup(deleting(session)).answer().await;
+            let mut calls = Vec::new();
+            let answered = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    tokio::select! {
+                        end = &mut handler => {
+                            break end
+                                .map(|answer| answer.into_inner())
+                                .map_err(|status| (status.code(), status.message().to_owned()));
+                        }
+                        call = pod.bridge.next() => {
+                            calls.push(call.method);
+                            call.fail(GrpcCode::FailedPrecondition);
+                        }
+                    }
+                }
+            })
+            .await
+            .ok();
+            drop(delivery_scope);
+            at_thread.push((
+                input,
+                resident,
+                pending,
+                taken_before,
+                deleted,
+                answered,
+                calls,
+            ));
+        }
+        let defects = config_records(&recorded)
+            .into_iter()
+            .filter(|record| record["event"] == "task.defect")
+            .count();
         let failed_load = input_rejected(pod::AcceptInputFailure::ContextLoadFailed, true);
         assert_eq!(
             (
@@ -2777,13 +3034,8 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                     neighbour_while_held,
                     neighbour
                 ),
-                (
-                    at_thread,
-                    pending,
-                    deleted_at_thread,
-                    answered_at_thread,
-                    calls_at_thread
-                ),
+                at_thread,
+                defects,
             ),
             (
                 (
@@ -2797,13 +3049,27 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                     Vec::new(),
                     duplicate(),
                 ),
-                (
-                    duplicate(),
-                    vec![true, true, true],
-                    completed(),
-                    Some(failed_load),
-                    Vec::<&str>::new(),
-                ),
+                vec![
+                    (
+                        "rin_before_its_send",
+                        duplicate(),
+                        vec![true, true],
+                        None,
+                        completed(),
+                        Some(failed_load.clone()),
+                        Vec::<&str>::new(),
+                    ),
+                    (
+                        "rin_queued_at_its_thread",
+                        duplicate(),
+                        vec![true, true, true],
+                        Some(false),
+                        completed(),
+                        Some(failed_load),
+                        Vec::<&str>::new(),
+                    ),
+                ],
+                0,
             )
         );
         pod.root.close().await;
@@ -3066,11 +3332,8 @@ fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refuse
                 pod.commands
                     .accept_non_starting_input(request(id.clone(), &scope)),
             );
-            let mut pending = Vec::new();
-            for _ in 0..2 {
-                pending.push(polled_once(handler.as_mut()).await);
-                let _ = pod.registry.resident(key("sesn_n"), &signal).await;
-            }
+            let pending = vec![polled_once(handler.as_mut()).await];
+            let _ = pod.registry.resident(key("sesn_n"), &signal).await;
             tokio::time::advance(Duration::from_millis(after)).await;
             let end = answered(handler.await);
             let held = notices(thread.clone(), signal.clone()).await.contains(&id);
@@ -3147,8 +3410,8 @@ fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refuse
             (
                 (duplicate(), non_starting_accepted()),
                 vec![
-                    (100, vec![true, true], non_starting_accepted(), true),
-                    (260, vec![true, true], late_answer.clone(), false),
+                    (100, vec![true], non_starting_accepted(), true),
+                    (260, vec![true], late_answer.clone(), false),
                 ],
                 true,
                 Some(late_answer),

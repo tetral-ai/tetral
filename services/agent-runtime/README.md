@@ -341,7 +341,14 @@ The deployed control caller is `tetral-system/job-runner`; Bridge and the tool
 connectors have no control authority. Every inbound method-specific request must select this exact Pod UID and boot-scoped Runtime process ID, carry a
 non-empty current binding id and a non-zero binding generation, and authenticate
 through TokenReview to the closed RPC set; a mismatch is a retryable rejection,
-never a processed command. The Runtime Pod does not accept or echo Pod
+never a processed command. Each Session in memory is one residency of the
+Session, holding the binding fence that its last accepted input brought. An
+input request's binding is checked in the same step that finds the residency
+it goes to, and everything the request does afterwards is tied to that
+residency: an answer it earns there may stand for that residency, but it
+changes neither the state nor the fence of a residency that replaced it. A
+request that finds its residency gone asks again and is checked against the
+residency it then finds. The Runtime Pod does not accept or echo Pod
 namespace, name, or IP as command payload. The pod queries no
 database, terminates no public HTTP, and holds no
 secret material.
@@ -375,8 +382,10 @@ cleanup keeps waiting still holds its place, so a closed thread holds at most
 64 of them; the cleanup's own commands to the thread take no place; a
 delivery that finds its Session gone asks readiness again, unless the Session
 left for its deletion: a delivery that waited for one of its threads, to load
-or to take the input, then answers `CONTEXT_LOAD_FAILED`, retryable, and calls
-Bridge no more. A delivery that arrives after the deletion is a new request.
+or to take the input, or whose command a thread held, then answers
+`CONTEXT_LOAD_FAILED`, retryable, and calls Bridge no more. Only a thread that
+fails with no deletion answers `INTERNAL`. A delivery that arrives after the
+deletion is a new request.
 
 Each thread runs its agent's config, taken from the config its Session has
 installed, not from the config its own load carries. A finished load first
