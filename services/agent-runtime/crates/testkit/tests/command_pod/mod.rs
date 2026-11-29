@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tetral_observability::Metrics;
 use tetral_runtime_core::ids::{RescheduleBudget, RuntimeProcessId, SessionId, WorkspaceId};
 use tetral_runtime_core::session::{
@@ -21,7 +21,7 @@ use tetral_runtime_pod::placement::Placement;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_testkit::fake_bridge::{FakeBridge, fake_bridge};
-use tetral_runtime_testkit::pod_harness::Recorded;
+use tetral_runtime_testkit::pod_harness::{FLUSH_BUDGET, Recorded, shaped};
 use tetral_runtime_testkit::registry_settings;
 use tonic::{Response, Status};
 
@@ -342,4 +342,71 @@ pub fn cleanup_outcome(
     Ok(pod::CleanupSessionResponse {
         outcome: Some(outcome),
     })
+}
+
+pub const BINDING_GENERATION: i64 = 1;
+
+pub fn binding(session: &str) -> String {
+    format!("bind_{session}")
+}
+
+pub fn messages_command(texts: &[&str]) -> String {
+    let drafts: Vec<serde_json::Value> = texts
+        .iter()
+        .map(|text| json!({"parts": [{"text": text, "truncated": false, "type": "text"}]}))
+        .collect();
+    json!({ "messages": drafts }).to_string()
+}
+
+pub fn input_request(
+    session: &str,
+    thread: &str,
+    input: &str,
+    messages_json: &str,
+) -> pod::AcceptInputRequest {
+    pod::AcceptInputRequest {
+        workspace_id: WORKSPACE.to_owned(),
+        session_id: session.to_owned(),
+        session_thread_id: thread.to_owned(),
+        binding_id: binding(session),
+        binding_generation: BINDING_GENERATION,
+        target_pod_uid: POD_UID.to_owned(),
+        runtime_input_id: input.to_owned(),
+        input_order: 1,
+        content: Some(pod::accept_input_request::Content::MessagesJson(
+            messages_json.to_owned(),
+        )),
+        runtime_process_id: PROCESS.to_owned(),
+    }
+}
+
+pub fn thread_load(thread: &str, role: &str) -> bridge::LoadContextResponse {
+    bridge::LoadContextResponse {
+        thread: Some(bridge::LoadedThread {
+            session_thread_id: thread.to_owned(),
+            role: role.to_owned(),
+            status: "idle".to_owned(),
+            ..bridge::LoadedThread::default()
+        }),
+        ..loaded(
+            &config(1, "Operate.", true),
+            &machines("comp_laptop"),
+            budgets(3, 2),
+        )
+    }
+}
+
+pub fn config_records(recorded: &Recorded) -> Vec<Value> {
+    recorded.telemetry.flush_records(FLUSH_BUDGET);
+    recorded
+        .lines
+        .records()
+        .into_iter()
+        .filter(|record| {
+            record["msg"] == "config.parse_failed"
+                || record["msg"] == "config.identity_conflict"
+                || record["msg"] == "task.defect"
+        })
+        .map(shaped)
+        .collect()
 }

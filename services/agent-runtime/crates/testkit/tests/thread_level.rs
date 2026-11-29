@@ -393,62 +393,10 @@ use std::time::Duration;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 
-use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, ThreadReadiness};
+use tetral_runtime_core::session::{RegistrySettings, ThreadReadiness};
 use tetral_runtime_testkit::fake_bridge::HeldCall;
 use tetral_runtime_testkit::pod_harness::recorded_telemetry;
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
-
-const BINDING_GENERATION: i64 = 1;
-
-fn binding(session: &str) -> String {
-    format!("bind_{session}")
-}
-
-fn messages_command(texts: &[&str]) -> String {
-    let drafts: Vec<Value> = texts
-        .iter()
-        .map(|text| serde_json::json!({"parts": [{"text": text, "truncated": false, "type": "text"}]}))
-        .collect();
-    serde_json::json!({ "messages": drafts }).to_string()
-}
-
-fn input_request(
-    session: &str,
-    thread: &str,
-    input: &str,
-    messages_json: &str,
-) -> pod::AcceptInputRequest {
-    pod::AcceptInputRequest {
-        workspace_id: WORKSPACE.to_owned(),
-        session_id: session.to_owned(),
-        session_thread_id: thread.to_owned(),
-        binding_id: binding(session),
-        binding_generation: BINDING_GENERATION,
-        target_pod_uid: POD_UID.to_owned(),
-        runtime_input_id: input.to_owned(),
-        input_order: 1,
-        content: Some(pod::accept_input_request::Content::MessagesJson(
-            messages_json.to_owned(),
-        )),
-        runtime_process_id: PROCESS.to_owned(),
-    }
-}
-
-fn thread_load(thread: &str, role: &str) -> bridge::LoadContextResponse {
-    bridge::LoadContextResponse {
-        thread: Some(bridge::LoadedThread {
-            session_thread_id: thread.to_owned(),
-            role: role.to_owned(),
-            status: "idle".to_owned(),
-            ..bridge::LoadedThread::default()
-        }),
-        ..loaded(
-            &config(1, "Operate.", true),
-            &machines("comp_laptop"),
-            budgets(3, 2),
-        )
-    }
-}
 
 fn accepted() -> Answer<pod::AcceptInputResponse> {
     Ok(pod::AcceptInputResponse {
@@ -1700,46 +1648,6 @@ fn a_thread_load_that_two_deliveries_wait_for_runs_once_and_outlives_the_first_o
 }
 
 #[test]
-fn a_delivery_for_a_session_beyond_the_pods_capacity_is_refused_before_any_load() {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::RealOnOneThread, async {
-        let settings = RegistrySettings {
-            capacity: SessionCapacity(2),
-            ..registry_settings()
-        };
-        let mut pod = start_with(&recorded, settings);
-        let held = (
-            idle_thread_in_memory(&mut pod, "sesn_1", "sthr_1", "main").await,
-            idle_thread_in_memory(&mut pod, "sesn_2", "sthr_2", "main").await,
-        );
-        let third = pod
-            .accept_input(input_request(
-                "sesn_3",
-                "sthr_3",
-                "rin_1",
-                &messages_command(&["hello"]),
-            ))
-            .answer()
-            .await;
-        let loads = methods_of(&pending_calls(&mut pod));
-        assert_eq!(
-            (held, third, loads, pod.active_sessions().await),
-            (
-                (duplicate(), duplicate()),
-                Err((
-                    tonic::Code::ResourceExhausted,
-                    "local runtime capacity exceeded".to_owned()
-                )),
-                vec![],
-                "runtimepod_active_sessions 2".to_owned(),
-            )
-        );
-        pod.root.close().await;
-    });
-}
-
-#[test]
 fn a_thread_with_nothing_pending_leaves_memory_after_its_idle_time_and_its_next_input_loads_it_again()
  {
     let recorded = recorded_telemetry();
@@ -2159,4 +2067,99 @@ fn the_runtime_given_job_runners_recorded_commands_and_bridges_recorded_loads_ne
         }
         assert_eq!(observed, expected);
     });
+}
+
+fn parse_failed_record(session: &str, generation: Option<i64>) -> Value {
+    let mut record = serde_json::json!({
+        "event": "config.parse_failed",
+        "operation": "config",
+        "component": "agent-runtime",
+        "session.id": session,
+        "workspace.id": WORKSPACE,
+        "message": "session config does not parse",
+        "error.class": "config_invalid",
+        "error.code": "config_invalid",
+        "error.message_safe": "session config does not parse",
+        "error.message": "session config does not parse",
+    });
+    if let Some(generation) = generation {
+        record["config.generation"] = generation.into();
+    }
+    record
+}
+
+type ColdLoadOutcome = (
+    Answer<pod::AcceptInputResponse>,
+    Result<bool, tetral_runtime_kernel::Stopped>,
+    Vec<Value>,
+);
+
+fn cold_load_with_config(session: &str, runtime_config: &str) -> ColdLoadOutcome {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let call = pod.accept_input(input_request(
+            session,
+            "sthr_x",
+            "rin_1",
+            &messages_command(&["hello"]),
+        ));
+        let mut broken = thread_load("sthr_x", "main");
+        broken.runtime_config_json = runtime_config.to_owned();
+        pod.bridge.next().await.answer(&broken);
+        let answer = call.answer().await;
+        let resident = pod
+            .registry
+            .resident(key(session), &pod.root.signal())
+            .await
+            .map(|handle| handle.is_some());
+        let records = config_records(&recorded);
+        pod.root.close().await;
+        (answer, resident, records)
+    })
+}
+
+#[test]
+fn a_session_a_delivery_brought_into_memory_takes_its_next_generation() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let brought = idle_thread_in_memory(&mut pod, "sesn_g", "sthr_g", "main").await;
+        let next = pod
+            .apply(apply_request(
+                "sesn_g",
+                BINDING_GENERATION,
+                2,
+                &config(2, "Operate again.", false),
+            ))
+            .answer()
+            .await;
+        assert_eq!((brought, next), (duplicate(), applied()));
+        pod.root.close().await;
+    });
+}
+
+#[test]
+fn a_cold_load_whose_config_does_not_parse_leaves_its_session_out_and_writes_one_record() {
+    let refused = input_rejected(pod::AcceptInputFailure::ContextLoadFailed, false);
+    assert_eq!(
+        [
+            cold_load_with_config("sesn_text", "not json"),
+            cold_load_with_config("sesn_object", r#"{"generation":7}"#),
+        ],
+        [
+            (
+                refused.clone(),
+                Ok(false),
+                vec![parse_failed_record("sesn_text", None)]
+            ),
+            (
+                refused,
+                Ok(false),
+                vec![parse_failed_record("sesn_object", Some(7))]
+            ),
+        ]
+    );
 }

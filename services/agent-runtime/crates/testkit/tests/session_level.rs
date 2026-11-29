@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::json;
 use tetral_runtime_core::ids::RescheduleBudget;
 use tetral_runtime_core::machine_table::{MachineRow, parse_machine_table};
 use tetral_runtime_core::session::{RetryBudgets, SessionGone, SessionHandle};
@@ -6,7 +6,7 @@ use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_testkit::fake_bridge::panic_site;
-use tetral_runtime_testkit::pod_harness::{FLUSH_BUDGET, Recorded, recorded_telemetry, shaped};
+use tetral_runtime_testkit::pod_harness::recorded_telemetry;
 use tetral_runtime_testkit::{TestClock, run};
 
 mod command_pod;
@@ -41,21 +41,6 @@ async fn read(handle: &SessionHandle, pod: &Pod) -> Result<Resident, SessionGone
         context.machine_table.to_vec(),
         context.retry_budgets,
     ))
-}
-
-fn config_records(recorded: &Recorded) -> Vec<Value> {
-    recorded.telemetry.flush_records(FLUSH_BUDGET);
-    recorded
-        .lines
-        .records()
-        .into_iter()
-        .filter(|record| {
-            record["msg"] == "config.parse_failed"
-                || record["msg"] == "config.identity_conflict"
-                || record["msg"] == "task.defect"
-        })
-        .map(shaped)
-        .collect()
 }
 
 #[test]
