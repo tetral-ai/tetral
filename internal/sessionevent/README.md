@@ -21,8 +21,13 @@ of a request as on its own input. The job's payload names the
 Workspace, Session, Thread, source event IDs, ledger sequence range and input
 kind; it is admitted in the same transaction as the events, so the Runtime never
 receives an input without durable custody and a replayable source. The package
-also owns the public bound on the event count of one request; invalid input is
-refused before any ledger, idempotency or Queue row is written.
+also owns the public bound on the event count of one request, and the bound on
+a client's denial: a `user.tool_confirmation` with `deny` is admitted only
+while the tool error that its closeout writes, `{"type": "tool_denied",
+"message": <deny_message>}`, fits the stored tool error bound
+(`runtimecontrol.StoredToolErrorWithinBound`); its text is otherwise the
+developer's and is stored unchanged. Invalid input is refused before any
+ledger, idempotency or Queue row is written.
 
 ## Runtime input custody
 

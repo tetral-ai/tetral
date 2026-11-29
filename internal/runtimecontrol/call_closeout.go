@@ -105,7 +105,7 @@ func CloseOutCallTx(
 	if err != nil {
 		return ClosedCall{}, err
 	}
-	if _, err := SettleRuntimeToolPartTx(ctx, tx, scope, call.ModelRequestID, settlement, now); err != nil {
+	if _, err := settleToolPartTx(ctx, tx, scope, call.ModelRequestID, settlement, now, resolved); err != nil {
 		return ClosedCall{}, err
 	}
 	visibility, sessionVisible := thread.PublicProjection(resultEventType)

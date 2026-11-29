@@ -83,6 +83,14 @@ refs-only wake notice in the settling transaction through
 [`resultnotify`](resultnotify), a leaf package that imports only the database
 client, so every settling writer can import it.
 
+A tool error that a request supplies (a Runtime's settlement or a declared
+tool result) is checked for its shape, for internal text and for the stored
+bound (`StoredToolErrorWithinBound`, 512 KiB of `{"error": …}` in stored JSON);
+its type exempts none. A stored part is checked for its shape alone. The
+closeout of a call whose row holds the client's decision `deny` writes the
+stored `deny_message` as the `tool_denied` error exactly, with no other check,
+so a denial the API accepted is always written once.
+
 Tool closeout writes the scalar Tool relation of `session_events`: the
 termination and shared terminal result writers set `tool_use_event_id` to the
 Tool Use they answer and emit the public `tool_use_id` (or `mcp_tool_use_id`)

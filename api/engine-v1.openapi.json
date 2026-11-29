@@ -20035,7 +20035,7 @@
               "string",
               "null"
             ],
-            "description": "Only with result deny; null or empty means none."
+            "description": "Only with result deny; null or empty means none. Engine keeps the text as sent and returns it to the agent as the reason of the denial. A deny_message whose stored tool error, `{\"error\":{\"type\":\"tool_denied\",\"message\":...}}` in compact JSON, is longer than 524,288 bytes is refused with 400 and nothing of the request is stored."
           }
         },
         "required": [

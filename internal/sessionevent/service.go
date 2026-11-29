@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/eventwire"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage"
 
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -205,6 +206,9 @@ func prepareIncomingEvents(request AppendRequest, limits Limits) ([]preparedEven
 			}
 			if event.Result == ToolConfirmationResultAllow && event.DenyMessage != "" {
 				return nil, &ValidationError{Message: "deny_message is only valid with deny"}
+			}
+			if event.Result == ToolConfirmationResultDeny && !runtimecontrol.StoredToolErrorWithinBound(map[string]any{"type": "tool_denied", "message": event.DenyMessage}) {
+				return nil, &ValidationError{Message: "deny_message is too long; shorten the denial reason"}
 			}
 			payload, err := json.Marshal(toolConfirmationPayload{
 				ToolUseID:   strings.TrimSpace(event.ToolUseID),

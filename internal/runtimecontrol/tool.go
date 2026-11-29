@@ -91,6 +91,18 @@ func SettleRuntimeToolPartTx(
 	settlement *bridgev1.RuntimeToolSettlement,
 	now time.Time,
 ) (ToolProjection, error) {
+	return settleToolPartTx(ctx, tx, scope, modelRequestID, settlement, now, false)
+}
+
+func settleToolPartTx(
+	ctx context.Context,
+	tx *dbconnect.Tx,
+	scope *bridgev1.RuntimeScope,
+	modelRequestID string,
+	settlement *bridgev1.RuntimeToolSettlement,
+	now time.Time,
+	clientDenial bool,
+) (ToolProjection, error) {
 	if modelRequestID == "" || settlement == nil || settlement.GetToolUseEventId() == "" {
 		return ToolProjection{}, status.Error(codes.InvalidArgument, "runtime Tool settlement is incomplete")
 	}
@@ -133,8 +145,14 @@ func SettleRuntimeToolPartTx(
 	default:
 		return ToolProjection{}, status.Error(codes.InvalidArgument, "Tool settlement outcome is missing")
 	}
-	resultValue, err := CanonicalRuntimeToolResultOutcome(result)
-	if err != nil {
+	var resultValue map[string]any
+	if clientDenial {
+		denial, err := DecodeRuntimeDeclarationObject(settlement.GetError().GetErrorJson())
+		if err != nil || validateStoredToolError(denial) != nil {
+			return ToolProjection{}, status.Error(codes.Internal, "client denial is malformed")
+		}
+		resultValue = map[string]any{"type": "error", "error": denial}
+	} else if resultValue, err = CanonicalRuntimeToolResultOutcome(result); err != nil {
 		return ToolProjection{}, err
 	}
 	resultPart := map[string]any{"type": "tool_result", "modelToolCallId": tool.ModelToolCallID, "result": resultValue}
@@ -153,6 +171,9 @@ func SettleRuntimeToolPartTx(
 		Parts: []AssistantPart{{Value: resultPart}}, Now: now,
 	}); err != nil {
 		return ToolProjection{}, err
+	}
+	if clientDenial {
+		return RuntimeToolProjectionFromDurableTool(tool, resultValue), nil
 	}
 	return runtimeToolProjectionFromSettlement(tool, settlement)
 }

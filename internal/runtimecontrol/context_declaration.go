@@ -162,7 +162,7 @@ func validateStoredRuntimeToolResult(result map[string]any) error {
 			return fmt.Errorf("invalid completion")
 		}
 	case "error":
-		if RequireRuntimeObjectFields(result, []string{"type", "error"}, []string{"type", "error"}) != nil || validateRuntimeToolError(result["error"]) != nil {
+		if RequireRuntimeObjectFields(result, []string{"type", "error"}, []string{"type", "error"}) != nil || validateStoredToolError(result["error"]) != nil {
 			return fmt.Errorf("invalid error")
 		}
 	case "cancelled":
@@ -200,11 +200,28 @@ func validateRuntimeContextToolOutput(value any) error {
 	return nil
 }
 
+func StoredToolErrorWithinBound(toolError map[string]any) bool {
+	return RuntimeJSONBytes(map[string]any{"error": toolError}) <= RuntimeToolOutputJSONMaxBytes
+}
+
 func validateRuntimeToolError(value any) error {
+	if err := validateStoredToolError(value); err != nil {
+		return err
+	}
+	toolError := value.(map[string]any)
+	if !runtimeAlreadyCanonicalText(toolError["message"]) || !StoredToolErrorWithinBound(toolError) {
+		return fmt.Errorf("invalid Tool error")
+	}
+	return nil
+}
+
+func validateStoredToolError(value any) error {
 	toolError, ok := value.(map[string]any)
 	if !ok || RequireRuntimeObjectFields(toolError, []string{"type", "message"}, []string{"type", "message", "retryable"}) != nil ||
-		!RuntimeAlreadyCanonicalIdentifier(toolError["type"]) || !runtimeAlreadyCanonicalText(toolError["message"]) ||
-		RuntimeJSONBytes(map[string]any{"error": toolError}) > RuntimeToolOutputJSONMaxBytes {
+		!RuntimeAlreadyCanonicalIdentifier(toolError["type"]) {
+		return fmt.Errorf("invalid Tool error")
+	}
+	if _, ok := toolError["message"].(string); !ok {
 		return fmt.Errorf("invalid Tool error")
 	}
 	if retryable, exists := toolError["retryable"]; exists {
