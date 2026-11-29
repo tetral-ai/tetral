@@ -2433,3 +2433,65 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
         root.close().await;
     });
 }
+
+#[test]
+fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_deleted_session_drops_it_with_no_call()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let neighbour = idle_thread_in_memory(&mut pod, "sesn_n", "sthr_n", "main").await;
+        let holding = pod
+            .accept_input(input_request(
+                "sesn_d",
+                "sthr_d",
+                "rin_1",
+                &messages_command(&["hello"]),
+            ))
+            .answer();
+        pod.bridge
+            .next()
+            .await
+            .answer(&thread_load("sthr_d", "main"));
+        let holding = holding.await;
+        let expired = pod
+            .cleanup(cleanup_request(
+                "sesn_d",
+                BINDING_GENERATION,
+                "cleanup_expired",
+            ))
+            .answer()
+            .await;
+        let mut deletion = cleanup_request("sesn_d", BINDING_GENERATION, "cleanup_deleted");
+        deletion.reason = pod::CleanupSessionReason::OperatorRequested as i32;
+        let deleted = tokio::time::timeout(Duration::from_secs(5), pod.cleanup(deletion).answer())
+            .await
+            .expect("the cleanup of a deleted Session waits for none of its work");
+        let after = (
+            pod.registry
+                .resident(key("sesn_d"), &pod.root.signal())
+                .await
+                .map(|handle| handle.is_some()),
+            accepted_ids(&thread_state(&pod, "sesn_n", "sthr_n").await),
+            pod.active_sessions().await,
+            methods_of(&pending_calls(&mut pod)),
+        );
+        assert_eq!(
+            (neighbour, holding, expired, deleted, after),
+            (
+                duplicate(),
+                accepted(),
+                cleanup_rejected(pod::CleanupSessionFailure::SessionBusy, true),
+                completed(),
+                (
+                    Ok(false),
+                    vec![],
+                    "runtimepod_active_sessions 1".to_owned(),
+                    vec![]
+                ),
+            )
+        );
+        pod.root.close().await;
+    });
+}

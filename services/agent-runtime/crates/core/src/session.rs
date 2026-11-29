@@ -1346,6 +1346,9 @@ impl<B: BridgeCalls> Session<B> {
     }
 
     async fn leave(&mut self, reason: CleanupReason, signal: &StopSignal) -> Leaving {
+        if reason == CleanupReason::OperatorRequested {
+            return Leaving::Left;
+        }
         if self
             .threads
             .values()
@@ -1360,11 +1363,7 @@ impl<B: BridgeCalls> Session<B> {
             }
         }
         let mut leaving = Leaving::Left;
-        let owed = match reason {
-            CleanupReason::Expired => &resident[..],
-            CleanupReason::OperatorRequested => &[],
-        };
-        for (_, handle) in owed {
+        for (_, handle) in &resident {
             match handle.hand_back(signal).await {
                 Ok(HandBack::HandedBack) => {}
                 Ok(HandBack::Stale) => {
