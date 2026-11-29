@@ -1,8 +1,9 @@
 use std::future::{Future, poll_fn};
 use std::pin::pin;
+use std::sync::Arc;
 use std::task::Poll;
 
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::clock::{Instant, within};
@@ -34,6 +35,21 @@ pub enum SendEnd {
     Stopped,
     Closed,
     Unanswered,
+}
+
+#[derive(Clone)]
+pub struct Slots {
+    places: Arc<Semaphore>,
+}
+
+pub struct Slot {
+    _place: OwnedSemaphorePermit,
+}
+
+pub fn slots(count: usize) -> Slots {
+    Slots {
+        places: Arc::new(Semaphore::new(count)),
+    }
 }
 
 impl<T> Clone for QueueSender<T> {
@@ -115,6 +131,32 @@ impl<T> QueueSender<T> {
             },
             Err((end, _)) => Err(end),
         }
+    }
+
+    pub async fn ask_in_slot<R>(
+        &self,
+        slots: &Slots,
+        request: impl FnOnce(QueueSender<R>, Slot) -> T,
+        signal: &StopSignal,
+        deadline: Option<Instant>,
+    ) -> Result<R, SendEnd> {
+        let place = async {
+            let acquired = Arc::clone(&slots.places).acquire_owned();
+            match deadline {
+                Some(deadline) => within(deadline, acquired)
+                    .await
+                    .map_err(|_| SendEnd::DeadlinePassed)?
+                    .map_err(|_| SendEnd::Closed),
+                None => acquired.await.map_err(|_| SendEnd::Closed),
+            }
+        };
+        let slot = match race(signal, place).await {
+            Ok(Ok(place)) => Slot { _place: place },
+            Ok(Err(end)) => return Err(end),
+            Err(Stopped) => return Err(SendEnd::Stopped),
+        };
+        self.ask_before(|reply| request(reply, slot), signal, deadline)
+            .await
     }
 
     async fn reply<R>(&self, answer: QueueReceiver<R>, signal: &StopSignal) -> Result<R, AskEnd> {
