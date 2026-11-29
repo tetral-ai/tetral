@@ -10,9 +10,9 @@ use tetral_runtime_core::ids::{
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
 use tetral_runtime_core::session::{
-    BindingFence, CleanupAnswer, CleanupRejection, CleanupRequest, ConfigAnswer, ConfigRejection,
-    ConfigRequest, FenceCheck, NonStartingInput, ReadinessFailure, SessionGone, SessionKey,
-    SessionRegistry, ThreadReadiness,
+    BindingFence, CleanupAnswer, CleanupReason, CleanupRejection, CleanupRequest, ConfigAnswer,
+    ConfigRejection, ConfigRequest, FenceCheck, NonStartingInput, ReadinessFailure, SessionGone,
+    SessionKey, SessionRegistry, ThreadReadiness,
 };
 use tetral_runtime_core::thread::inputs::{
     Acceptance, AcceptedInput, InputContent, delivered_messages,
@@ -515,6 +515,9 @@ fn cleanup_response(answer: CleanupAnswer) -> pod::CleanupSessionResponse {
         CleanupAnswer::Rejected(CleanupRejection::IdentityConflict) => {
             return cleanup_rejected(Failure::CleanupFailed, false);
         }
+        CleanupAnswer::Rejected(CleanupRejection::CleanupFailed) => {
+            return cleanup_rejected(Failure::CleanupFailed, true);
+        }
     };
     pod::CleanupSessionResponse {
         outcome: Some(outcome),
@@ -783,12 +786,14 @@ impl AgentRuntimePodService for PodCommands {
     ) -> Result<Response<pod::CleanupSessionResponse>, Status> {
         let signal = request_signal(&request)?;
         let message = request.get_ref();
-        let valid = valid_id(&message.cleanup_operation_id)
-            && matches!(
-                pod::CleanupSessionReason::try_from(message.reason),
-                Ok(pod::CleanupSessionReason::Expired
-                    | pod::CleanupSessionReason::OperatorRequested)
-            );
+        let reason = match pod::CleanupSessionReason::try_from(message.reason) {
+            Ok(pod::CleanupSessionReason::Expired) => Some(CleanupReason::Expired),
+            Ok(pod::CleanupSessionReason::OperatorRequested) => {
+                Some(CleanupReason::OperatorRequested)
+            }
+            Ok(pod::CleanupSessionReason::Unspecified) | Err(_) => None,
+        };
+        let valid = valid_id(&message.cleanup_operation_id) && reason.is_some();
         let (key, fence) = match self.check(message, valid)? {
             Checked::SelectedPodMismatch => {
                 return Ok(Response::new(cleanup_rejected(
@@ -805,6 +810,9 @@ impl AgentRuntimePodService for PodCommands {
                     key,
                     fence,
                     operation: CleanupOperationId(message.cleanup_operation_id.clone()),
+                    reason: reason.unwrap_or_else(|| {
+                        panic!("a cleanup that passed its checks names a valid reason")
+                    }),
                     identity: identity(message),
                 },
                 &signal,

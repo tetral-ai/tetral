@@ -1288,7 +1288,9 @@ fn handed_back(ids: Vec<String>) -> bridge::HandBackThreadInputsResponse {
 }
 
 async fn hand_back_held(pod: &mut Pod) -> (HeldCall, (String, Vec<String>)) {
-    let held = pod.bridge.next().await;
+    let held = tokio::time::timeout(Duration::from_secs(5), pod.bridge.next())
+        .await
+        .expect("a leaving thread that owes rows hands them back");
     assert_eq!(
         held.method, "HandBackThreadInputs",
         "a leaving thread hands back its own rows"
@@ -2162,4 +2164,186 @@ fn a_cold_load_whose_config_does_not_parse_leaves_its_session_out_and_writes_one
             ),
         ]
     );
+}
+
+async fn owing_a_hand_back(
+    pod: &mut Pod,
+    session: &str,
+) -> (
+    Answer<pod::AcceptInputResponse>,
+    Answer<pod::AcceptNonStartingInputResponse>,
+) {
+    let thread = format!("sthr_{session}");
+    let loaded = idle_thread_in_memory(pod, session, &thread, "main").await;
+    let replaced = pod
+        .accept_non_starting(non_starting_request(
+            session,
+            &thread,
+            "machine_message:mmsg_owed",
+            "machine_message",
+            &machine_message("replaced", "comp_laptop"),
+        ))
+        .answer()
+        .await;
+    (loaded, replaced)
+}
+
+fn hand_back_stale() -> bridge::HandBackThreadInputsResponse {
+    bridge::HandBackThreadInputsResponse {
+        outcome: Some(bridge::hand_back_thread_inputs_response::Outcome::Stale(
+            bridge::HandBackThreadInputsStale {},
+        )),
+    }
+}
+
+#[test]
+fn a_cleanup_whose_owed_hand_back_fails_keeps_everything_for_its_repeat_and_one_answered_stale_ends_the_sessions_hold()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let owing = owing_a_hand_back(&mut pod, "sesn_f").await;
+        let first = pod.cleanup(cleanup_request("sesn_f", BINDING_GENERATION, "cleanup_f"));
+        let (held, first_rows) = hand_back_held(&mut pod).await;
+        held.fail(GrpcCode::Unavailable);
+        let first = first.answer().await;
+        let kept = (
+            pod.registry
+                .resident(key("sesn_f"), &pod.root.signal())
+                .await
+                .map(|handle| handle.is_some()),
+            notices(&pod, "sesn_f", "sthr_sesn_f").await,
+        );
+        let repeat = pod.cleanup(cleanup_request("sesn_f", BINDING_GENERATION, "cleanup_f"));
+        let (held, repeat_rows) = hand_back_held(&mut pod).await;
+        held.answer(&handed_back(repeat_rows.1.clone()));
+        let repeat = repeat.answer().await;
+        let gone = pod
+            .registry
+            .resident(key("sesn_f"), &pod.root.signal())
+            .await
+            .map(|handle| handle.is_some());
+
+        let stale_owing = (
+            owing_a_hand_back(&mut pod, "sesn_s").await,
+            idle_thread_in_memory(&mut pod, "sesn_s", "sthr_s_child", "subagent").await,
+            pod.accept_non_starting(non_starting_request(
+                "sesn_s",
+                "sthr_s_child",
+                "drive_sync:msg_child",
+                "drive_sync",
+                r#"{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}"#,
+            ))
+            .answer()
+            .await,
+        );
+        let stale = pod.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"));
+        let (held, stale_rows) = hand_back_held(&mut pod).await;
+        held.answer(&hand_back_stale());
+        let stale = tokio::time::timeout(Duration::from_secs(5), stale.answer())
+            .await
+            .expect("no thread writes after a stale hand-back, so the cleanup answers");
+        let stale_gone = pod
+            .registry
+            .resident(key("sesn_s"), &pod.root.signal())
+            .await
+            .map(|handle| handle.is_some());
+        let after_stale = methods_of(&pending_calls(&mut pod));
+        let stale_repeat = pod
+            .cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"))
+            .answer()
+            .await;
+        let calls = (after_stale, methods_of(&pending_calls(&mut pod)));
+
+        let drain_owing = owing_a_hand_back(&mut pod, "sesn_d").await;
+        let drained = pod.cleanup(cleanup_request("sesn_d", BINDING_GENERATION, "cleanup_d"));
+        let (held, _) = hand_back_held(&mut pod).await;
+        pod.root.close().await;
+        drop(held);
+        let drained = drained.task.join().await.ok().map(|answer| {
+            answer
+                .map(|response| response.into_inner())
+                .map_err(|status| status.code())
+        });
+        let rows = vec!["machine_message:mmsg_owed".to_owned()];
+        assert_eq!(
+            (
+                (owing, first, first_rows, kept),
+                (repeat, repeat_rows, gone),
+                (
+                    stale_owing,
+                    stale,
+                    stale_rows,
+                    stale_gone,
+                    stale_repeat,
+                    calls
+                ),
+                (drain_owing, drained),
+            ),
+            (
+                (
+                    (duplicate(), non_starting_accepted()),
+                    cleanup_rejected(pod::CleanupSessionFailure::CleanupFailed, true),
+                    ("sthr_sesn_f".to_owned(), rows.clone()),
+                    (Ok(true), rows.clone()),
+                ),
+                (
+                    completed(),
+                    ("sthr_sesn_f".to_owned(), rows.clone()),
+                    Ok(false)
+                ),
+                (
+                    (
+                        (duplicate(), non_starting_accepted()),
+                        duplicate(),
+                        non_starting_accepted()
+                    ),
+                    cleanup_rejected(pod::CleanupSessionFailure::CleanupFailed, true),
+                    (
+                        "sthr_s_child".to_owned(),
+                        vec!["drive_sync:msg_child".to_owned()]
+                    ),
+                    Ok(false),
+                    completed(),
+                    (vec![], vec![])
+                ),
+                (
+                    (duplicate(), non_starting_accepted()),
+                    Some(Err(tonic::Code::Cancelled))
+                ),
+            )
+        );
+    });
+}
+
+#[test]
+fn the_cleanup_of_a_deleted_session_drops_it_and_hands_nothing_back() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut pod = start(&recorded);
+        let owing = owing_a_hand_back(&mut pod, "sesn_x").await;
+        let mut deletion = cleanup_request("sesn_x", BINDING_GENERATION, "cleanup_x");
+        deletion.reason = pod::CleanupSessionReason::OperatorRequested as i32;
+        let answered = tokio::time::timeout(Duration::from_secs(5), pod.cleanup(deletion).answer())
+            .await
+            .expect("the cleanup of a deleted Session waits for no hand-back");
+        let resident = pod
+            .registry
+            .resident(key("sesn_x"), &pod.root.signal())
+            .await
+            .map(|handle| handle.is_some());
+        let calls = methods_of(&pending_calls(&mut pod));
+        assert_eq!(
+            (owing, answered, resident, calls),
+            (
+                (duplicate(), non_starting_accepted()),
+                completed(),
+                Ok(false),
+                vec![]
+            )
+        );
+        pod.root.close().await;
+    });
 }

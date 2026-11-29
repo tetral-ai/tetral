@@ -28,7 +28,7 @@ use crate::thread::inputs::{Acceptance, NoticeKind, QueuedNotice};
 use crate::thread::load::LoadAssembly;
 use crate::thread::measure::LoadScope;
 use crate::thread::task::{
-    Departure, NoticeReach, Occupancy, ThreadHandle, notice_reach, start_thread,
+    HandBack, NoticeReach, Occupancy, ThreadHandle, notice_reach, start_thread,
 };
 
 const COMPONENT: &str = "agent-runtime";
@@ -110,6 +110,8 @@ pub enum NonStartingInput {
 enum Leaving {
     Left,
     Busy,
+    Failed,
+    HoldEnded,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,7 +129,14 @@ pub struct CleanupRequest {
     pub key: SessionKey,
     pub fence: BindingFence,
     pub operation: CleanupOperationId,
+    pub reason: CleanupReason,
     pub identity: RequestIdentity,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CleanupReason {
+    Expired,
+    OperatorRequested,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,6 +166,7 @@ pub enum CleanupRejection {
     BindingMismatch,
     SessionBusy,
     IdentityConflict,
+    CleanupFailed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,7 +209,10 @@ enum SessionCommand {
         reply: QueueSender<Acceptance>,
     },
     Sweep,
-    Leave(QueueSender<Leaving>),
+    Leave {
+        reason: CleanupReason,
+        reply: QueueSender<Leaving>,
+    },
 }
 
 enum ThreadSlotAnswer {
@@ -385,8 +398,13 @@ impl SessionHandle {
             .await
     }
 
-    async fn leave(&self, signal: &StopSignal) -> Result<Leaving, SessionGone> {
-        self.ask(SessionCommand::Leave, signal).await
+    async fn leave(
+        &self,
+        reason: CleanupReason,
+        signal: &StopSignal,
+    ) -> Result<Leaving, SessionGone> {
+        self.ask(|reply| SessionCommand::Leave { reason, reply }, signal)
+            .await
     }
 
     async fn sweep(&self, signal: &StopSignal) {
@@ -910,8 +928,7 @@ impl<B: BridgeCalls> Registry<B> {
         let registry = self.messages.clone();
         let pod_signal = self.pod.signal();
         drop(self.pod.spawn(async move {
-            let answer =
-                leave_session(handle, request.key, residency, &registry, &pod_signal).await;
+            let answer = leave_session(handle, &request, residency, &registry, &pod_signal).await;
             let settled = RegistryMessage::CleanupSettled { flight, answer };
             drop(registry.send(settled, &pod_signal, None).await);
         }));
@@ -1162,12 +1179,12 @@ impl<B: BridgeCalls> Session<B> {
                     answer(&reply, acceptance, &signal).await;
                 }
                 SessionCommand::Sweep => self.sweep(&signal).await,
-                SessionCommand::Leave(reply) => {
-                    if self.leave(&signal).await == Leaving::Left {
-                        answer(&reply, Leaving::Left, &signal).await;
+                SessionCommand::Leave { reason, reply } => {
+                    let leaving = self.leave(reason, &signal).await;
+                    answer(&reply, leaving, &signal).await;
+                    if matches!(leaving, Leaving::Left | Leaving::HoldEnded) {
                         return;
                     }
-                    answer(&reply, Leaving::Busy, &signal).await;
                 }
             }
         }
@@ -1322,13 +1339,13 @@ impl<B: BridgeCalls> Session<B> {
     async fn sweep(&mut self, signal: &StopSignal) {
         for (thread, handle) in self.resident() {
             if let Ok(Occupancy::Free) = handle.idle_for(self.settings.thread_idle, signal).await {
-                let _ = handle.leave(Departure::KeepRows, signal).await;
+                let _ = handle.leave(signal).await;
                 self.drop_thread(&thread);
             }
         }
     }
 
-    async fn leave(&mut self, signal: &StopSignal) -> Leaving {
+    async fn leave(&mut self, reason: CleanupReason, signal: &StopSignal) -> Leaving {
         if self
             .threads
             .values()
@@ -1342,11 +1359,26 @@ impl<B: BridgeCalls> Session<B> {
                 return Leaving::Busy;
             }
         }
+        let mut leaving = Leaving::Left;
+        let owed = match reason {
+            CleanupReason::Expired => &resident[..],
+            CleanupReason::OperatorRequested => &[],
+        };
+        for (_, handle) in owed {
+            match handle.hand_back(signal).await {
+                Ok(HandBack::HandedBack) => {}
+                Ok(HandBack::Stale) => {
+                    leaving = Leaving::HoldEnded;
+                    break;
+                }
+                Ok(HandBack::Failed) | Err(_) => return Leaving::Failed,
+            }
+        }
         for (thread, handle) in resident {
-            let _ = handle.leave(Departure::HandBack, signal).await;
+            let _ = handle.leave(signal).await;
             self.drop_thread(&thread);
         }
-        Leaving::Left
+        leaving
     }
 }
 
@@ -1507,14 +1539,18 @@ async fn sweep_threads(
 
 async fn leave_session(
     handle: SessionHandle,
-    key: SessionKey,
+    request: &CleanupRequest,
     residency: Residency,
     registry: &QueueSender<RegistryMessage>,
     signal: &StopSignal,
 ) -> CleanupAnswer {
-    if let Ok(Leaving::Busy) = handle.leave(signal).await {
-        return CleanupAnswer::Rejected(CleanupRejection::SessionBusy);
-    }
+    let key = request.key.clone();
+    let answer = match handle.leave(request.reason, signal).await {
+        Ok(Leaving::Busy) => return CleanupAnswer::Rejected(CleanupRejection::SessionBusy),
+        Ok(Leaving::Failed) => return CleanupAnswer::Rejected(CleanupRejection::CleanupFailed),
+        Ok(Leaving::HoldEnded) => CleanupAnswer::Rejected(CleanupRejection::CleanupFailed),
+        Ok(Leaving::Left) | Err(_) => CleanupAnswer::Completed,
+    };
     let release = |reply| RegistryMessage::Release {
         key,
         residency,
@@ -1523,7 +1559,7 @@ async fn leave_session(
     if let Ok(scope) = registry.ask(release, signal).await {
         scope.close().await;
     }
-    CleanupAnswer::Completed
+    answer
 }
 
 fn record_session_defect(key: &SessionKey, defect: &Defect) {

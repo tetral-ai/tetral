@@ -263,6 +263,7 @@ impl Harness {
             key: session(),
             fence: fence(binding_generation),
             operation: CleanupOperationId(operation.to_owned()),
+            reason: CleanupReason::Expired,
             identity: RequestIdentity([0; 32]),
         };
         let (reply, answer) = bounded_queue(REPLY_BOUND);
@@ -510,7 +511,8 @@ fn a_config_whose_ask_outlives_the_task_of_its_session_settles_as_no_residency()
             let cleanup = match end {
                 SessionEnd::ByLeave => {
                     let mut cleanup = h.cleanup(1, "cleanup_1").await;
-                    let SessionCommand::Leave(reply) = received(&mut session_task, &h.signal).await
+                    let SessionCommand::Leave { reply, .. } =
+                        received(&mut session_task, &h.signal).await
                     else {
                         panic!("the cleanup asks the session to leave");
                     };

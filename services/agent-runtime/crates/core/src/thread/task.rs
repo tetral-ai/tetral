@@ -37,9 +37,10 @@ pub enum Occupancy {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Departure {
-    HandBack,
-    KeepRows,
+pub enum HandBack {
+    HandedBack,
+    Stale,
+    Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,10 +64,8 @@ enum ThreadCommand {
         reply: QueueSender<Occupancy>,
     },
     State(QueueSender<StoredThread>),
-    Leave {
-        departure: Departure,
-        reply: QueueSender<()>,
-    },
+    HandBack(QueueSender<HandBack>),
+    Leave(QueueSender<()>),
 }
 
 impl ThreadHandle {
@@ -115,13 +114,12 @@ impl ThreadHandle {
         self.ask(ThreadCommand::State, signal, None).await
     }
 
-    pub async fn leave(&self, departure: Departure, signal: &StopSignal) -> Result<(), ThreadGone> {
-        self.ask(
-            |reply| ThreadCommand::Leave { departure, reply },
-            signal,
-            None,
-        )
-        .await
+    pub async fn hand_back(&self, signal: &StopSignal) -> Result<HandBack, ThreadGone> {
+        self.ask(ThreadCommand::HandBack, signal, None).await
+    }
+
+    pub async fn leave(&self, signal: &StopSignal) -> Result<(), ThreadGone> {
+        self.ask(ThreadCommand::Leave, signal, None).await
     }
 
     async fn ask<T>(
@@ -207,10 +205,11 @@ impl<B: BridgeCalls> Thread<B> {
                 ThreadCommand::State(reply) => {
                     answer(&reply, self.stored.clone(), &signal).await;
                 }
-                ThreadCommand::Leave { departure, reply } => {
-                    if departure == Departure::HandBack {
-                        drop(self.hand_back().await);
-                    }
+                ThreadCommand::HandBack(reply) => {
+                    let handed = self.hand_back().await;
+                    answer(&reply, handed, &signal).await;
+                }
+                ThreadCommand::Leave(reply) => {
                     answer(&reply, (), &signal).await;
                     return;
                 }
@@ -226,25 +225,30 @@ impl<B: BridgeCalls> Thread<B> {
         }
     }
 
-    async fn hand_back(&self) -> Result<(), RuntimeFailure> {
+    async fn hand_back(&self) -> HandBack {
+        use bridge::hand_back_thread_inputs_response::Outcome;
         let runtime_input_ids: Vec<String> = handed_back(&self.stored)
             .into_iter()
             .map(|input| input.0)
             .collect();
         if runtime_input_ids.is_empty() {
-            return Ok(());
+            return HandBack::HandedBack;
         }
         let request = bridge::HandBackThreadInputsRequest {
             scope: Some(self.scope.clone()),
             runtime_input_ids,
         };
-        race(
+        let answered = race(
             &self.signal,
             self.calls.call::<HandBackThreadInputs>(request, None),
         )
         .await
-        .unwrap_or(Err(RuntimeFailure::BridgeCall(GrpcCode::Cancelled)))
-        .map(drop)
+        .unwrap_or(Err(RuntimeFailure::BridgeCall(GrpcCode::Cancelled)));
+        match answered.map(|response| response.outcome) {
+            Ok(Some(Outcome::HandedBack(_))) => HandBack::HandedBack,
+            Ok(Some(Outcome::Stale(_))) => HandBack::Stale,
+            Ok(None) | Err(_) => HandBack::Failed,
+        }
     }
 }
 
