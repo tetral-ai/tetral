@@ -213,3 +213,54 @@ func TestTheSessionRunsExactlyWhileOneOfItsThreadsRunsOrWaitsForARetry(t *testin
 		t.Fatalf("the Session's idle after the termination has the stop reason %s; want the main thread's end_turn", got.lastIdleStopType)
 	}
 }
+
+func TestARowNoRunTookStaysThroughTheTurnsEndAndAFailedRunAndTheMainThreadsTerminationCancelsItAndTheOneItsRunTook(t *testing.T) {
+	row := func(s *rowsSession, inputID string) string {
+		s.t.Helper()
+		return s.queryString(`SELECT i.status || ' run=' || COALESCE(i.run_id, '-') || ' live=' || (SELECT count(*) FROM queue_jobs j
+			WHERE j.dedupe_key='runtime_input:default:'||i.session_id||':'||i.runtime_input_id AND j.status IN ('pending','leased'))
+			FROM session_runtime_inbox i WHERE i.workspace_id='default' AND i.session_id=$1 AND i.runtime_input_id=$2`, inputID)
+	}
+	t.Run("the turn's end", func(t *testing.T) {
+		s := newRowsSession(t)
+		run, _ := s.openRun(s.mainID, "start")
+		later := s.message("accepted during the run")
+		before := row(s, later)
+		if response := s.idle(s.mainID, run, "end_turn"); response.GetCommitted() == nil {
+			t.Fatalf("the turn's end = %v", response)
+		}
+		if after := row(s, later); !strings.HasSuffix(before, " run=- live=1") || after != before {
+			t.Fatalf("the row no run took, before and after the turn's end = %s, %s; want it unchanged, with no run and one job", before, after)
+		}
+	})
+	t.Run("a failed run that ends idle", func(t *testing.T) {
+		s := newRowsSession(t)
+		run, _ := s.openRun(s.mainID, "start")
+		later := s.message("accepted during the run")
+		before := row(s, later)
+		s.exhaustRetries(s.mainID, run)
+		if after := row(s, later); !strings.HasSuffix(before, " run=- live=1") || after != before {
+			t.Fatalf("the row no run took, before and after the failed run's idle = %s, %s; want it unchanged, with no run and one job", before, after)
+		}
+	})
+	t.Run("the main thread's termination", func(t *testing.T) {
+		s := newRowsSession(t)
+		taken := s.message("taken by the run")
+		s.acceptByTheRuntime(taken)
+		run := s.running(s.mainID, taken)
+		later := s.message("accepted during the run")
+		before := []string{row(s, taken), row(s, later)}
+		if want := "accepted run=" + run + " live=0"; before[0] != want {
+			t.Fatalf("the row the run took = %s; want %s", before[0], want)
+		}
+		terminated, err := s.bridge.CommitRuntimeTermination(s.ctx, &bridgev1.CommitRuntimeTerminationRequest{Scope: s.scope(s.mainID), RuntimeWriteId: s.writeID("terminate"),
+			Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"}})
+		if err != nil || terminated.GetCommitted() == nil {
+			t.Fatalf("the main thread's termination = %v, %v", terminated, err)
+		}
+		after := []string{row(s, taken), row(s, later)}
+		if !strings.HasPrefix(after[0], "cancelled run="+run+" live=0") || after[1] != "cancelled run=- live=0" {
+			t.Fatalf("the rows after the main thread's termination = %v (before %v); want both cancelled with no live job", after, before)
+		}
+	})
+}
