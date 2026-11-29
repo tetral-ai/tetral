@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -200,5 +202,122 @@ func terminateDriveSyncChild(t *testing.T, f driveSyncChild) {
 		Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"},
 	}); err != nil {
 		t.Fatalf("terminate the child: %v", err)
+	}
+}
+
+func (f driveSyncChild) addChild(t *testing.T, childID string) driveSyncChild {
+	t.Helper()
+	sessionfixture.SeedBridgeAPIChildThread(t, f.admin, "default", f.sessionID, f.mainID, childID)
+	seedBridgeAPIEvent(t, f.admin, "default", f.sessionID, childID, "evt_created_"+childID,
+		sessionfixture.NextBridgeAPIEventSequenceForTest(t, f.admin, f.sessionID, childID), "session.thread_created", `{"type":"session.thread_created"}`)
+	sessionfixture.SeedChildLineageForTest(t, f.admin, "default", f.sessionID, childID, "sevt_spawn_"+childID)
+	f.childID = childID
+	return f
+}
+
+func (f driveSyncChild) addReport(t *testing.T, threadID, messageID string) string {
+	t.Helper()
+	if err := dbconnect.NewClientForTesting(f.admin).WithWorkspaceTx(f.ctx, "default", "test.drive_sync_report", func(tx *dbconnect.Tx) error {
+		return runtimecontrol.StoreDriveSyncReportTx(f.ctx, tx, workspace.DefaultID, runtimecontrol.DriveSyncReport{
+			SessionID: f.sessionID, ConnectionID: "conn_0000000000000000000000000000d5c1", MessageID: messageID, BindingID: "bind_cli_dsync_close",
+			ComputerID: "comp_dsync_close", DriveSyncJSON: `{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}`,
+		}, threadID, time.Now().UTC())
+	}); err != nil {
+		t.Fatalf("store the drive sync report %s: %v", messageID, err)
+	}
+	var inputID string
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT runtime_input_id FROM session_drive_sync_reports WHERE workspace_id='default' AND session_id=$1 AND message_id=$2`,
+		f.sessionID, messageID).Scan(&inputID); err != nil {
+		t.Fatal(err)
+	}
+	return inputID
+}
+
+func (f driveSyncChild) acceptPending(t *testing.T, inputIDs ...string) {
+	t.Helper()
+	client := dbconnect.NewClientForTesting(f.runtime)
+	queueStore := queue.NewPostgreSQLStore(client)
+	binding := runtimecontrol.Binding{BindingID: f.bindingID, BindingGeneration: 1, PodUID: f.podUID}
+	for range inputIDs {
+		job := mustLeaseBridgeQueueJob(t, queueStore, "drive-sync-delivery")
+		var claim runtimecontrol.InputDeliveryClaim
+		if err := f.admin.QueryRowContext(f.ctx, `SELECT session_thread_id, runtime_input_id, input_kind FROM session_runtime_inbox
+			WHERE workspace_id='default' AND 'runtime_input:default:' || session_id || ':' || runtime_input_id = $1`, job.DedupeKey,
+		).Scan(&claim.SessionThreadID, &claim.RuntimeInputID, &claim.InputKind); err != nil {
+			t.Fatalf("read the row of the job %s: %v", job.DedupeKey, err)
+		}
+		claim.WorkspaceID, claim.SessionID, claim.EventIDsJSON = "default", f.sessionID, "[]"
+		now := time.Now().UTC()
+		if err := client.WithWorkspaceTx(f.ctx, "default", "test.accept_drive_sync", func(tx *dbconnect.Tx) error {
+			if claimed, err := runtimecontrol.ClaimInputDeliveryTx(f.ctx, tx, claim, binding, now); err != nil || !claimed {
+				return fmt.Errorf("claim %s = %t, %v", claim.RuntimeInputID, claimed, err)
+			}
+			if accepted, err := runtimecontrol.AcceptDeliveredInputTx(f.ctx, tx, "default", f.sessionID, claim.RuntimeInputID, binding, now); err != nil || !accepted {
+				return fmt.Errorf("accept %s = %t, %v", claim.RuntimeInputID, accepted, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("deliver the drive sync report: %v", err)
+		}
+		if acked, err := queueStore.Ack(f.ctx, queue.AckRequest{WorkspaceID: job.WorkspaceID, JobID: job.ID, LeaseToken: job.LeaseToken, Now: now}); err != nil || !acked {
+			t.Fatalf("acknowledge the drive sync job = %t, %v", acked, err)
+		}
+	}
+}
+
+func (f driveSyncChild) reportState(t *testing.T, inputID string) string {
+	t.Helper()
+	var state string
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT i.status || ' on ' || i.session_thread_id || ' bound=' || (i.binding_id IS NOT NULL)::text
+		|| ' report of ' || r.session_thread_id || ' jobs=' || (SELECT string_agg(j.status || ':' || (j.payload_json::jsonb->>'session_thread_id'), ',' ORDER BY j.created_at, j.id)
+		     FROM queue_jobs j WHERE j.workspace_id = i.workspace_id AND j.dedupe_key = 'runtime_input:' || i.workspace_id || ':' || i.session_id || ':' || i.runtime_input_id)
+		FROM session_runtime_inbox i JOIN session_drive_sync_reports r ON r.workspace_id = i.workspace_id AND r.runtime_input_id = i.runtime_input_id
+		WHERE i.workspace_id='default' AND i.runtime_input_id=$1`, inputID).Scan(&state); err != nil {
+		t.Fatalf("read the report %s: %v", inputID, err)
+	}
+	return state
+}
+
+func TestAReportOfAChildThatLeavesMovesToTheMainThreadAndTheMainThreadsTerminationCancelsEveryReport(t *testing.T) {
+	f := newDriveSyncChild(t)
+	first := f
+	second := f.addChild(t, "thr_dsync_close_second")
+	firstReport := f.inputID
+	secondReport := f.addReport(t, second.childID, "msg_dsync_second")
+	mainReport := f.addReport(t, f.mainID, "msg_dsync_main")
+	f.acceptPending(t, firstReport, secondReport, mainReport)
+	for inputID, thread := range map[string]string{firstReport: first.childID, secondReport: second.childID, mainReport: f.mainID} {
+		if got, want := f.reportState(t, inputID), "accepted on "+thread+" bound=true report of "+thread+" jobs=acknowledged:"+thread; got != want {
+			t.Fatalf("the report %s before any thread leaves is %s; want %s", inputID, got, want)
+		}
+	}
+
+	moved := func(report, child string) string {
+		return "queued on " + f.mainID + " bound=false report of " + child + " jobs=acknowledged:" + child + ",pending:" + f.mainID
+	}
+	closeDriveSyncChild(t, first)
+	if got := f.reportState(t, firstReport); got != moved(firstReport, first.childID) {
+		t.Fatalf("the first child's report after its close is %s; want %s", got, moved(firstReport, first.childID))
+	}
+	terminateDriveSyncChild(t, second)
+	if got := f.reportState(t, secondReport); got != moved(secondReport, second.childID) {
+		t.Fatalf("the second child's report after its termination is %s; want %s", got, moved(secondReport, second.childID))
+	}
+	if got, want := f.reportState(t, mainReport), "accepted on "+f.mainID+" bound=true report of "+f.mainID+" jobs=acknowledged:"+f.mainID; got != want {
+		t.Fatalf("the main thread's report after the children left is %s; want it unchanged: %s", got, want)
+	}
+
+	mainScope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, f.bindingID, 1, f.podUID)
+	sessionfixture.SeedBridgeAPIDurableToolMessage(t, f.admin, "default", f.sessionID, f.mainID, "mreq_evt_dsync_close", "evt_dsync_close", "call_evt_dsync_close", "close_agent")
+	seedBridgeAPIOpenDurableTurn(t, f.admin, mainScope, "rwrite_dsync_main")
+	if _, err := f.store.CommitRuntimeTermination(f.ctx, &bridgev1.CommitRuntimeTerminationRequest{Scope: mainScope, RuntimeWriteId: "rwrite_dsync_main",
+		Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"},
+	}); err != nil {
+		t.Fatalf("terminate the main thread: %v", err)
+	}
+	for inputID, thread := range map[string]string{firstReport: first.childID, secondReport: second.childID, mainReport: f.mainID} {
+		if got := f.reportState(t, inputID); !strings.HasPrefix(got, "cancelled on ") || !strings.Contains(got, " report of "+thread+" ") || strings.Contains(got, "pending") {
+			t.Fatalf("the report %s after the main thread's termination is %s; want cancelled with no pending job and its report row naming %s", inputID, got, thread)
+		}
 	}
 }
