@@ -97,7 +97,7 @@ fn an_ask_whose_receiver_replies_and_stays_returns_the_reply() {
 }
 
 #[test]
-fn an_ask_before_a_deadline_is_refused_on_a_full_queue_at_the_deadline_and_ends_closed_when_its_receiver_ends_unanswered()
+fn an_ask_before_a_deadline_is_refused_on_a_full_queue_at_the_deadline_and_ends_unanswered_when_its_receiver_ends_without_answering()
  {
     run(async {
         let scope = Scope::root();
@@ -137,9 +137,41 @@ fn an_ask_before_a_deadline_is_refused_on_a_full_queue_at_the_deadline_and_ends_
             (
                 Err(SendEnd::DeadlinePassed),
                 std::time::Duration::from_millis(250),
-                Ok(Err(SendEnd::Closed)),
+                Ok(Err(SendEnd::Unanswered)),
                 true
             )
+        );
+        scope.close().await;
+    });
+}
+
+#[test]
+fn an_ask_before_queued_at_a_receiver_that_departs_ends_closed_and_at_one_that_is_dropped_ends_unanswered()
+ {
+    run(async {
+        let scope = Scope::root();
+        let signal = scope.signal();
+        let mut ends = Vec::new();
+        for departs in [true, false] {
+            let (sender, receiver) = bounded_queue::<Request>(1);
+            let asking = sender.ask_before(Request, &signal, None);
+            let ending = async move {
+                tokio::task::yield_now().await;
+                if departs {
+                    receiver.depart();
+                } else {
+                    drop(receiver);
+                }
+            };
+            let (asked, ()) = tokio::join!(
+                tokio::time::timeout(std::time::Duration::from_secs(1), asking),
+                ending
+            );
+            ends.push(asked);
+        }
+        assert_eq!(
+            ends,
+            vec![Ok(Err(SendEnd::Closed)), Ok(Err(SendEnd::Unanswered))]
         );
         scope.close().await;
     });

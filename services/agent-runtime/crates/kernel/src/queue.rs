@@ -3,6 +3,7 @@ use std::pin::pin;
 use std::task::Poll;
 
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 use crate::clock::{Instant, within};
 use crate::stop::{StopSignal, Stopped, race};
@@ -13,10 +14,12 @@ const REPLY_BOUND: usize = 1;
 
 pub struct QueueSender<T> {
     sender: mpsc::Sender<T>,
+    departed: CancellationToken,
 }
 
 pub struct QueueReceiver<T> {
     receiver: mpsc::Receiver<T>,
+    departed: CancellationToken,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,19 +33,28 @@ pub enum SendEnd {
     DeadlinePassed,
     Stopped,
     Closed,
+    Unanswered,
 }
 
 impl<T> Clone for QueueSender<T> {
     fn clone(&self) -> QueueSender<T> {
         QueueSender {
             sender: self.sender.clone(),
+            departed: self.departed.clone(),
         }
     }
 }
 
 pub fn bounded_queue<T>(bound: usize) -> (QueueSender<T>, QueueReceiver<T>) {
     let (sender, receiver) = mpsc::channel(bound);
-    (QueueSender { sender }, QueueReceiver { receiver })
+    let departed = CancellationToken::new();
+    (
+        QueueSender {
+            sender,
+            departed: departed.clone(),
+        },
+        QueueReceiver { receiver, departed },
+    )
 }
 
 impl<T> QueueSender<T> {
@@ -81,7 +93,9 @@ impl<T> QueueSender<T> {
         match self.ask_before(request, signal, None).await {
             Ok(reply) => Ok(reply),
             Err(SendEnd::Stopped) => Err(AskEnd::Stopped),
-            Err(SendEnd::Closed | SendEnd::DeadlinePassed) => Err(AskEnd::Gone),
+            Err(SendEnd::Closed | SendEnd::DeadlinePassed | SendEnd::Unanswered) => {
+                Err(AskEnd::Gone)
+            }
         }
     }
 
@@ -95,7 +109,8 @@ impl<T> QueueSender<T> {
         match self.send(request(reply), signal, deadline).await {
             Ok(()) => match self.reply(answer, signal).await {
                 Ok(reply) => Ok(reply),
-                Err(AskEnd::Gone) => Err(SendEnd::Closed),
+                Err(AskEnd::Gone) if self.departed.is_cancelled() => Err(SendEnd::Closed),
+                Err(AskEnd::Gone) => Err(SendEnd::Unanswered),
                 Err(AskEnd::Stopped) => Err(SendEnd::Stopped),
             },
             Err((end, _)) => Err(end),
@@ -137,6 +152,10 @@ impl<T> QueueSender<T> {
 impl<T> QueueReceiver<T> {
     pub async fn receive(&mut self, signal: &StopSignal) -> Result<Option<T>, Stopped> {
         race(signal, self.receiver.recv()).await
+    }
+
+    pub fn depart(self) {
+        self.departed.cancel();
     }
 }
 
