@@ -1,0 +1,68 @@
+use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+
+use crate::bridge_policy::EncodedBytes;
+use crate::failures::RuntimeFailure;
+use crate::thread::inputs::ThreadInputs;
+use crate::thread::measure::LoadScope;
+
+pub mod inputs;
+pub mod load;
+pub mod measure;
+
+const COMPACTION_KIND: &str = "compaction";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredThread {
+    pub thread: bridge::LoadedThread,
+    pub history: Vec<bridge::LoadedEntry>,
+    pub fork_copy: Option<bridge::LoadedForkCopy>,
+    pub open_requests: Vec<bridge::LoadedModelRequest>,
+    pub latest_ended_request: Option<bridge::LoadedModelRequest>,
+    pub estimate_base: Option<bridge::LoadedModelRequest>,
+    pub waiting_calls: Vec<bridge::LoadedToolCall>,
+    pub machine_calls: Vec<bridge::LoadedMachineCall>,
+    pub prompt: Option<bridge::LoadedThreadPrompt>,
+    pub inputs: ThreadInputs,
+}
+
+impl StoredThread {
+    pub fn decode(
+        response: bridge::LoadContextResponse,
+        scope: &LoadScope<'_>,
+        delivery: EncodedBytes,
+    ) -> Result<StoredThread, RuntimeFailure> {
+        let thread = response
+            .thread
+            .clone()
+            .filter(|thread| thread.session_thread_id == scope.thread.0)
+            .ok_or(RuntimeFailure::MalformedBridgeAnswer)?;
+        let inputs = ThreadInputs::from_load(&response, scope, delivery);
+        let compaction = response
+            .entries
+            .iter()
+            .rposition(|entry| entry.kind == COMPACTION_KIND);
+        let mut history = response.entries;
+        let fork_copy = match compaction {
+            Some(start) => {
+                history.drain(..start);
+                None
+            }
+            None => response.fork_copy,
+        };
+        Ok(StoredThread {
+            thread,
+            history,
+            fork_copy,
+            open_requests: response.open_requests,
+            latest_ended_request: response.latest_ended_request,
+            estimate_base: response.latest_completed_request,
+            waiting_calls: response.waiting_calls,
+            machine_calls: response.machine_calls,
+            prompt: response.thread_prompt,
+            inputs,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

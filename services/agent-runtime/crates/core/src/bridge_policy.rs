@@ -47,7 +47,7 @@ pub enum PolicyError {
     NotOverridable(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EncodedBytes(pub u64);
 
 #[derive(Deserialize)]

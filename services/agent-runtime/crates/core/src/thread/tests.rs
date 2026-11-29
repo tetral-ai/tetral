@@ -1,0 +1,494 @@
+use prost::Message;
+use serde_json::{Value, json};
+use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
+use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+
+use crate::bridge_policy::EncodedBytes;
+use crate::failures::RuntimeFailure;
+use crate::ids::{
+    BindingGeneration, BindingId, EventId, RuntimeInputId, SessionId, SessionThreadId, WorkspaceId,
+};
+use crate::thread::StoredThread;
+use crate::thread::inputs::{
+    Acceptance, AcceptedInput, InputContent, NoticeKind, QueuedNotice, ThreadInputs,
+};
+use crate::thread::load::LoadAssembly;
+use crate::thread::measure::{
+    CommandFit, DraftFailure, LoadScope, fit_under_load, message_drafts,
+    widest_message_command_bytes,
+};
+
+struct Ids {
+    workspace: WorkspaceId,
+    session: SessionId,
+    thread: SessionThreadId,
+    binding: BindingId,
+    generation: BindingGeneration,
+}
+
+fn ids() -> Ids {
+    Ids {
+        workspace: WorkspaceId("default".to_owned()),
+        session: SessionId("sesn_01".to_owned()),
+        thread: SessionThreadId("sthr_01".to_owned()),
+        binding: BindingId("bind_01".to_owned()),
+        generation: BindingGeneration(7),
+    }
+}
+
+fn scope(ids: &Ids) -> LoadScope<'_> {
+    LoadScope {
+        workspace: &ids.workspace,
+        session: &ids.session,
+        thread: &ids.thread,
+        binding: &ids.binding,
+        generation: &ids.generation,
+    }
+}
+
+fn text_message(text: &str) -> String {
+    json!([{"type": "user.message", "content": [{"type": "text", "text": text}]}]).to_string()
+}
+
+fn text_draft(text: &str) -> Value {
+    json!({"parts": [{"text": text, "truncated": false, "type": "text"}]})
+}
+
+#[test]
+fn the_widest_measure_is_the_encoded_size_of_the_command_with_each_unstated_field_at_its_widest() {
+    let ids = ids();
+    let content = json!([
+        {"type": "user.message", "content": [
+            {"type": "text", "text": "line\u{2028}break \"quoted\" \\ \u{1} \u{8}\t"},
+            {"type": "image", "source": {"type": "attachment", "attachment_id": "file_01", "media_type": "image/png"}},
+            {"type": "tool_result", "text": "dropped"}
+        ]},
+        {"content": [{"type": "document", "source": {"type": "attachment", "attachment_id": "file_02", "media_type": "application/pdf"}}]}
+    ])
+    .to_string();
+    let drafts = message_drafts(&content).unwrap();
+    let go_encoded = concat!(
+        r#"{"messages":[{"parts":[{"text":"line\u2028break \"quoted\" \\ \u0001 \b\t","truncated":false,"type":"text"},"#,
+        r#"{"attachmentRef":"file_01","mimeType":"image/png","type":"media"}]},"#,
+        r#"{"parts":[{"attachmentRef":"file_02","mimeType":"application/pdf","type":"media"}]}]}"#
+    );
+    let command = pod::AcceptInputRequest {
+        workspace_id: ids.workspace.0.clone(),
+        session_id: ids.session.0.clone(),
+        session_thread_id: ids.thread.0.clone(),
+        binding_id: ids.binding.0.clone(),
+        binding_generation: ids.generation.0,
+        target_pod_uid: "p".repeat(253),
+        runtime_input_id: "rin_01".to_owned(),
+        input_order: (1 << 53) - 1,
+        content: Some(pod::accept_input_request::Content::MessagesJson(
+            go_encoded.to_owned(),
+        )),
+        runtime_process_id: "r".repeat(128),
+    };
+    assert_eq!(
+        (
+            widest_message_command_bytes(
+                &scope(&ids),
+                &RuntimeInputId("rin_01".to_owned()),
+                &drafts
+            ),
+            serde_json::from_str::<Value>(go_encoded).unwrap()["messages"].clone(),
+        ),
+        (
+            EncodedBytes(command.encoded_len() as u64),
+            Value::Array(drafts),
+        )
+    );
+}
+
+#[test]
+fn a_command_fits_up_to_the_size_of_a_delivery_and_not_one_byte_beyond() {
+    let ids = ids();
+    let input = RuntimeInputId("rin_01".to_owned());
+    let drafts = vec![text_draft(&"x".repeat(1000))];
+    let measured = widest_message_command_bytes(&scope(&ids), &input, &drafts);
+    assert_eq!(
+        [
+            fit_under_load(&scope(&ids), &input, &drafts, measured),
+            fit_under_load(&scope(&ids), &input, &drafts, EncodedBytes(measured.0 - 1)),
+        ],
+        [CommandFit::Fits, CommandFit::DoesNotFit]
+    );
+}
+
+#[test]
+fn a_message_without_a_part_or_with_an_unstored_attachment_has_no_draft() {
+    let outcomes: Vec<_> = [
+        "not json".to_owned(),
+        json!([{"type": "user.interrupt", "content": []}]).to_string(),
+        json!([{"content": [{"type": "tool_result"}]}]).to_string(),
+        json!([{"content": [{"type": "image", "source": {"type": "base64", "data": "AA"}}]}])
+            .to_string(),
+    ]
+    .iter()
+    .map(|content| message_drafts(content).err())
+    .collect();
+    assert_eq!(
+        outcomes,
+        [
+            Some(DraftFailure::Malformed),
+            Some(DraftFailure::Malformed),
+            Some(DraftFailure::Empty),
+            Some(DraftFailure::Attachment),
+        ]
+    );
+}
+
+fn entry(sequence: i64, parts: &[&str], kind: &str) -> bridge::LoadedEntry {
+    bridge::LoadedEntry {
+        sequence,
+        kind: kind.to_owned(),
+        parts_json: parts.iter().map(|part| (*part).to_owned()).collect(),
+        content_bytes: parts.iter().map(|part| part.len() as i64).sum(),
+        ..bridge::LoadedEntry::default()
+    }
+}
+
+fn input(id: &str, status: &str, content: &str) -> bridge::LoadedInput {
+    bridge::LoadedInput {
+        runtime_input_id: id.to_owned(),
+        input_kind: "messages".to_owned(),
+        status: status.to_owned(),
+        content_bytes: content.len() as i64,
+        content_json: Some(content.to_owned()),
+        ..bridge::LoadedInput::default()
+    }
+}
+
+fn without_content(mut entry: bridge::LoadedEntry) -> bridge::LoadedEntry {
+    entry.parts_json.clear();
+    entry
+}
+
+fn input_without_content(mut input: bridge::LoadedInput) -> bridge::LoadedInput {
+    input.content_json = None;
+    input
+}
+
+fn page(
+    entries: Vec<bridge::EntryContent>,
+    contents: Vec<bridge::InputContent>,
+    continuation: &str,
+) -> bridge::InputContentPage {
+    bridge::InputContentPage {
+        entries,
+        contents,
+        continuation: continuation.to_owned(),
+    }
+}
+
+fn parts(sequence: i64, first: i64, parts: &[&str]) -> bridge::EntryContent {
+    bridge::EntryContent {
+        sequence,
+        parts_json: parts.iter().map(|part| (*part).to_owned()).collect(),
+        fork_copy: false,
+        first_part_index: first,
+    }
+}
+
+fn range(id: &str, offset: Option<i64>, content: &str) -> bridge::InputContent {
+    bridge::InputContent {
+        runtime_input_id: id.to_owned(),
+        content_json: content.to_owned(),
+        content_offset: offset,
+    }
+}
+
+fn assemble(
+    response: bridge::LoadContextResponse,
+    pages: Vec<bridge::InputContentPage>,
+) -> Result<bridge::LoadContextResponse, RuntimeFailure> {
+    let mut load = LoadAssembly::start(response)?;
+    for page in pages {
+        load.apply(page)?;
+    }
+    load.finish()
+}
+
+#[test]
+fn a_load_is_whole_only_when_every_part_and_every_range_came_in_order_at_its_stated_size() {
+    let first = entry(1, &[r#"{"type":"text","text":"one"}"#], "user");
+    let second = entry(
+        2,
+        &[
+            r#"{"type":"text","text":"a"}"#,
+            r#"{"type":"text","text":"b"}"#,
+        ],
+        "assistant",
+    );
+    let content = text_message("a long message");
+    let (head, tail) = content.split_at(10);
+    let whole = bridge::LoadContextResponse {
+        entries: vec![first.clone(), second.clone()],
+        inputs: vec![input("rin_01", "queued", &content)],
+        ..bridge::LoadContextResponse::default()
+    };
+    let owing = bridge::LoadContextResponse {
+        entries: vec![first.clone(), without_content(second.clone())],
+        inputs: vec![input_without_content(input("rin_01", "queued", &content))],
+        continuation: "c1".to_owned(),
+        ..bridge::LoadContextResponse::default()
+    };
+    let in_order = vec![
+        page(
+            vec![parts(2, 0, &[r#"{"type":"text","text":"a"}"#])],
+            vec![],
+            "c2",
+        ),
+        page(
+            vec![parts(2, 1, &[r#"{"type":"text","text":"b"}"#])],
+            vec![range("rin_01", Some(0), head)],
+            "c3",
+        ),
+        page(vec![], vec![range("rin_01", Some(10), tail)], ""),
+    ];
+    let cases: Vec<(&str, Vec<bridge::InputContentPage>)> = vec![
+        ("in order", in_order.clone()),
+        (
+            "a part out of order",
+            vec![page(vec![parts(2, 1, &["{}"])], vec![], "")],
+        ),
+        ("a range at another offset", {
+            let mut pages = in_order.clone();
+            pages[2] = page(vec![], vec![range("rin_01", Some(9), tail)], "");
+            pages
+        }),
+        ("a range that ends at another size", {
+            let mut pages = in_order.clone();
+            pages[2] = page(vec![], vec![range("rin_01", Some(10), &tail[1..])], "");
+            pages
+        }),
+        ("a content of no listed row", {
+            let mut pages = in_order.clone();
+            pages[2].contents.push(range("rin_99", None, "[]"));
+            pages
+        }),
+        ("a load cut before its last answer", in_order[..2].to_vec()),
+        ("an answer after the last", {
+            let mut pages = in_order.clone();
+            pages.push(page(vec![], vec![], ""));
+            pages
+        }),
+    ];
+    let outcomes: Vec<_> = cases
+        .into_iter()
+        .map(|(name, pages)| (name, assemble(owing.clone(), pages)))
+        .collect();
+    let malformed = Err(RuntimeFailure::MalformedBridgeAnswer);
+    assert_eq!(
+        outcomes,
+        vec![
+            ("in order", Ok(whole)),
+            ("a part out of order", malformed.clone()),
+            ("a range at another offset", malformed.clone()),
+            ("a range that ends at another size", malformed.clone()),
+            ("a content of no listed row", malformed.clone()),
+            ("a load cut before its last answer", malformed.clone()),
+            ("an answer after the last", malformed),
+        ]
+    );
+}
+
+fn accepted(id: &str, content: InputContent, run: Option<&str>) -> AcceptedInput {
+    AcceptedInput {
+        id: RuntimeInputId(id.to_owned()),
+        content,
+        run: run.map(|run| EventId(run.to_owned())),
+    }
+}
+
+#[test]
+fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_not() {
+    let ids = ids();
+    let big = text_message(&"B".repeat(5000));
+    let committed_by_history = bridge::LoadedEntry {
+        input_key: Some("rin_00:0".to_owned()),
+        ..entry(1, &["{}"], "user")
+    };
+    let mut response = bridge::LoadContextResponse {
+        entries: vec![committed_by_history],
+        inputs: vec![
+            input("rin_00", "accepted", &text_message("in the history")),
+            input("rin_0c", "committed", &text_message("committed")),
+            input("rin_01", "delivering", &text_message("A")),
+            input("rin_02", "queued", &big),
+            input("rin_03", "queued", &text_message("C")),
+            input("rin_04", "accepted", &text_message("D")),
+            bridge::LoadedInput {
+                input_kind: "machine_message".to_owned(),
+                ..input("rin_05", "queued", r#"{"change":"replaced"}"#)
+            },
+            bridge::LoadedInput {
+                run_id: Some("evt_run".to_owned()),
+                ..input("rin_06", "queued", &big)
+            },
+        ],
+        ..bridge::LoadContextResponse::default()
+    };
+    let taken = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
+    assert_eq!(
+        (taken.accepted().to_vec(), taken.notices().to_vec()),
+        (
+            vec![
+                accepted(
+                    "rin_01",
+                    InputContent::Messages(vec![text_draft("A")]),
+                    None
+                ),
+                accepted(
+                    "rin_04",
+                    InputContent::Messages(vec![text_draft("D")]),
+                    None
+                ),
+                accepted(
+                    "rin_06",
+                    InputContent::Messages(vec![text_draft(&"B".repeat(5000))]),
+                    Some("evt_run")
+                ),
+            ],
+            vec![],
+        )
+    );
+    response.inputs.remove(3);
+    let after_the_end = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
+    assert_eq!(
+        (
+            after_the_end
+                .accepted()
+                .iter()
+                .map(|input| input.id.0.as_str())
+                .collect::<Vec<_>>(),
+            after_the_end.notices().to_vec(),
+        ),
+        (
+            vec!["rin_01", "rin_03", "rin_04", "rin_06"],
+            vec![QueuedNotice {
+                id: RuntimeInputId("rin_05".to_owned()),
+                kind: NoticeKind::MachineMessage,
+                payload: r#"{"change":"replaced"}"#.to_owned(),
+            }],
+        )
+    );
+}
+
+#[test]
+fn a_held_or_committed_input_is_a_duplicate_and_another_content_under_its_key_a_conflict() {
+    let ids = ids();
+    let response = bridge::LoadContextResponse {
+        entries: vec![bridge::LoadedEntry {
+            notice_key: Some("input:rin_n0".to_owned()),
+            ..entry(1, &["{}"], "runtime_notification")
+        }],
+        inputs: vec![
+            input("rin_01", "accepted", &text_message("A")),
+            input("rin_0c", "committed", &text_message("C")),
+        ],
+        ..bridge::LoadContextResponse::default()
+    };
+    let mut inputs = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
+    let notice = |id: &str, payload: &str| QueuedNotice {
+        id: RuntimeInputId(id.to_owned()),
+        kind: NoticeKind::DriveSync,
+        payload: payload.to_owned(),
+    };
+    assert_eq!(
+        [
+            inputs.accept(accepted(
+                "rin_01",
+                InputContent::Messages(vec![text_draft("A")]),
+                None
+            )),
+            inputs.accept(accepted(
+                "rin_01",
+                InputContent::Messages(vec![text_draft("other")]),
+                None
+            )),
+            inputs.accept(accepted("rin_0c", InputContent::Rejection, None)),
+            inputs.accept(accepted("rin_02", InputContent::Rejection, None)),
+            inputs.accept(accepted("rin_02", InputContent::Rejection, None)),
+            inputs.accept_notice(notice("rin_n0", "{}")),
+            inputs.accept_notice(notice("rin_n1", "{}")),
+            inputs.accept_notice(notice("rin_n1", "{}")),
+            inputs.accept_notice(notice("rin_n1", r#"{"other":1}"#)),
+        ],
+        [
+            Acceptance::Duplicate,
+            Acceptance::IdentityConflict,
+            Acceptance::Duplicate,
+            Acceptance::Accepted,
+            Acceptance::Duplicate,
+            Acceptance::Duplicate,
+            Acceptance::Accepted,
+            Acceptance::Duplicate,
+            Acceptance::IdentityConflict,
+        ]
+    );
+}
+
+#[test]
+fn a_stored_thread_starts_its_history_at_its_latest_compaction_and_names_its_thread() {
+    let ids = ids();
+    let thread = bridge::LoadedThread {
+        session_thread_id: ids.thread.0.clone(),
+        status: "idle".to_owned(),
+        ..bridge::LoadedThread::default()
+    };
+    let fork_copy = bridge::LoadedForkCopy {
+        parent_thread_id: "sthr_parent".to_owned(),
+        entries: vec![entry(1, &["{}"], "user")],
+        ..bridge::LoadedForkCopy::default()
+    };
+    let entries = vec![
+        entry(1, &["{}"], "user"),
+        entry(2, &["{}"], "compaction"),
+        entry(3, &["{}"], "assistant"),
+        entry(4, &["{}"], "compaction"),
+        entry(5, &["{}"], "user"),
+    ];
+    let response = bridge::LoadContextResponse {
+        thread: Some(thread.clone()),
+        entries: entries.clone(),
+        fork_copy: Some(fork_copy.clone()),
+        ..bridge::LoadContextResponse::default()
+    };
+    let compacted =
+        StoredThread::decode(response.clone(), &scope(&ids), EncodedBytes(4096)).unwrap();
+    let uncompacted = StoredThread::decode(
+        bridge::LoadContextResponse {
+            entries: entries[..1].to_vec(),
+            ..response.clone()
+        },
+        &scope(&ids),
+        EncodedBytes(4096),
+    )
+    .unwrap();
+    let other_thread = StoredThread::decode(
+        bridge::LoadContextResponse {
+            thread: Some(bridge::LoadedThread {
+                session_thread_id: "sthr_other".to_owned(),
+                ..thread
+            }),
+            ..response
+        },
+        &scope(&ids),
+        EncodedBytes(4096),
+    );
+    assert_eq!(
+        (
+            (compacted.history, compacted.fork_copy),
+            (uncompacted.history, uncompacted.fork_copy),
+            other_thread.err(),
+        ),
+        (
+            (entries[3..].to_vec(), None),
+            (entries[..1].to_vec(), Some(fork_copy)),
+            Some(RuntimeFailure::MalformedBridgeAnswer),
+        )
+    );
+}

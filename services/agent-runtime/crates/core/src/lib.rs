@@ -11,3 +11,4 @@ pub mod ports;
 pub mod retry_policies;
 pub mod session;
 pub mod session_config;
+pub mod thread;

@@ -1,0 +1,195 @@
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+
+use crate::bridge_policy::EncodedBytes;
+use crate::ids::{EventId, RuntimeInputId};
+use crate::thread::measure::{CommandFit, LoadScope, fit_under_load, message_drafts};
+
+const NOTICE_KEY_PREFIX: &str = "input:";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InputContent {
+    Messages(Vec<Value>),
+    Rejection,
+    Stored { kind: String, content: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptedInput {
+    pub id: RuntimeInputId,
+    pub content: InputContent,
+    pub run: Option<EventId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKind {
+    MachineMessage,
+    DriveSync,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueuedNotice {
+    pub id: RuntimeInputId,
+    pub kind: NoticeKind,
+    pub payload: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Acceptance {
+    Accepted,
+    Duplicate,
+    IdentityConflict,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThreadInputs {
+    accepted: Vec<AcceptedInput>,
+    notices: Vec<QueuedNotice>,
+    committed: BTreeSet<RuntimeInputId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    Taking,
+    HeldBack,
+}
+
+impl ThreadInputs {
+    pub fn from_load(
+        response: &bridge::LoadContextResponse,
+        scope: &LoadScope<'_>,
+        delivery: EncodedBytes,
+    ) -> ThreadInputs {
+        let mut inputs = ThreadInputs {
+            committed: committed_inputs(&response.entries),
+            ..ThreadInputs::default()
+        };
+        let mut selection = Selection::Taking;
+        for row in &response.inputs {
+            let id = RuntimeInputId(row.runtime_input_id.clone());
+            if row.status == "committed" {
+                inputs.committed.insert(id);
+                continue;
+            }
+            if !matches!(row.status.as_str(), "queued" | "delivering" | "accepted")
+                || inputs.committed.contains(&id)
+            {
+                continue;
+            }
+            let accepted_by_a_pod = row.status == "accepted" || row.run_id.is_some();
+            if selection == Selection::HeldBack && !accepted_by_a_pod {
+                continue;
+            }
+            let content = row.content_json.clone().unwrap_or_default();
+            if let Some(kind) = notice_kind(&row.input_kind) {
+                inputs.notices.push(QueuedNotice {
+                    id,
+                    kind,
+                    payload: content,
+                });
+                continue;
+            }
+            let content = match row.input_kind.as_str() {
+                "messages" => match message_drafts(&content) {
+                    Ok(drafts)
+                        if accepted_by_a_pod
+                            || fit_under_load(scope, &id, &drafts, delivery)
+                                == CommandFit::Fits =>
+                    {
+                        InputContent::Messages(drafts)
+                    }
+                    Ok(_) | Err(_) if accepted_by_a_pod => InputContent::Stored {
+                        kind: row.input_kind.clone(),
+                        content,
+                    },
+                    Ok(_) | Err(_) => {
+                        selection = Selection::HeldBack;
+                        continue;
+                    }
+                },
+                "rejection" => InputContent::Rejection,
+                kind => InputContent::Stored {
+                    kind: kind.to_owned(),
+                    content,
+                },
+            };
+            inputs.accepted.push(AcceptedInput {
+                id,
+                content,
+                run: row.run_id.clone().map(EventId),
+            });
+        }
+        inputs
+    }
+
+    pub fn accept(&mut self, input: AcceptedInput) -> Acceptance {
+        if self.committed.contains(&input.id) {
+            return Acceptance::Duplicate;
+        }
+        match self.accepted.iter().find(|held| held.id == input.id) {
+            Some(held) if held.content == input.content => Acceptance::Duplicate,
+            Some(_) => Acceptance::IdentityConflict,
+            None => {
+                self.accepted.push(input);
+                Acceptance::Accepted
+            }
+        }
+    }
+
+    pub fn accept_notice(&mut self, notice: QueuedNotice) -> Acceptance {
+        if self.committed.contains(&notice.id) {
+            return Acceptance::Duplicate;
+        }
+        match self.notices.iter().find(|held| held.id == notice.id) {
+            Some(held) if held.kind == notice.kind && held.payload == notice.payload => {
+                Acceptance::Duplicate
+            }
+            Some(_) => Acceptance::IdentityConflict,
+            None => {
+                self.notices.push(notice);
+                Acceptance::Accepted
+            }
+        }
+    }
+
+    pub fn accepted(&self) -> &[AcceptedInput] {
+        &self.accepted
+    }
+
+    pub fn notices(&self) -> &[QueuedNotice] {
+        &self.notices
+    }
+}
+
+fn notice_kind(input_kind: &str) -> Option<NoticeKind> {
+    match input_kind {
+        "machine_message" => Some(NoticeKind::MachineMessage),
+        "drive_sync" => Some(NoticeKind::DriveSync),
+        _ => None,
+    }
+}
+
+fn committed_inputs(entries: &[bridge::LoadedEntry]) -> BTreeSet<RuntimeInputId> {
+    let mut committed = BTreeSet::new();
+    for entry in entries {
+        if let Some(key) = &entry.input_key {
+            if let Some((input, position)) = key.rsplit_once(':')
+                && !position.is_empty()
+                && position.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                committed.insert(RuntimeInputId(input.to_owned()));
+            }
+            committed.insert(RuntimeInputId(key.clone()));
+        }
+        if let Some(input) = entry
+            .notice_key
+            .as_deref()
+            .and_then(|key| key.strip_prefix(NOTICE_KEY_PREFIX))
+        {
+            committed.insert(RuntimeInputId(input.to_owned()));
+        }
+    }
+    committed
+}
