@@ -206,7 +206,7 @@ func closeoutOutcomeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Ru
 }
 
 func closeoutErrorSettlement(toolUseEventID, errorType, message string) (*bridgev1.RuntimeToolSettlement, error) {
-	errorJSON, err := MarshalJSON(map[string]any{"type": errorType, "message": message})
+	errorJSON, err := StoredJSON(map[string]any{"type": errorType, "message": message})
 	if err != nil {
 		return nil, err
 	}

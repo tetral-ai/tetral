@@ -4,14 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
+	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
@@ -239,4 +242,57 @@ func TestAClientsDenialIsBoundedWhereTheAPIAcceptsItAndWrittenWholeOnceByTheInte
 			t.Fatalf("the call after the refused settlement has the result %q; want none", row.Result)
 		}
 	})
+}
+
+func TestTwentyTwoDenialsOfAngleBracketsReachTheRuntimeWholeInTheInterruptsCommitAndItsReplayThroughGRPC(t *testing.T) {
+	s := newRowsSession(t)
+	run, _ := s.openRun(s.mainID, "read the files")
+	request := id.New("mreq_")
+	s.start(s.mainID, request, s.through(s.mainID))
+	calls := make([]string, 22)
+	for index := range calls {
+		calls[index] = s.call(s.mainID, request, id.New("call_"), "Read", fmt.Sprintf(`{"file_path":"file%d"}`, index), "ask")
+	}
+	if s.end(s.mainID, &bridgev1.WriteRequestEndRequest{ModelRequestId: request, FinishReason: "tool_calls"}).GetCommitted() == nil ||
+		s.idle(s.mainID, run, "requires_action", calls...).GetCommitted() == nil {
+		t.Fatal("the run does not wait for the 22 approvals")
+	}
+	api := s.publicAPI()
+	text := strings.Repeat("<", 520_000)
+	want := make([]string, 0, len(calls))
+	for _, call := range calls {
+		if code, answer := api.answer(call, "deny", text); code != http.StatusOK {
+			t.Fatalf("the denial of %s = %d %.256s; want it accepted", call, code, answer)
+		}
+		want = append(want, call+" tool_denied whole")
+	}
+	slices.Sort(want)
+	endpoint := serveContentBridge(t, s.store, map[string]string{"denials-runtime-token": s.scope(s.mainID).GetBinding().GetTargetPodUid()}, nil)
+	ctx := metadata.AppendToOutgoingContext(s.ctx, "authorization", "Bearer denials-runtime-token")
+	interrupt := s.interrupt(s.mainID)
+	leased := s.leaseInput(interrupt)
+	if plan, err := s.runner.PrepareRuntimeCommand(s.ctx, s.runtimeJob(leased)); err != nil || plan.Interrupt == nil {
+		t.Fatalf("the interrupt's preparation = %+v, %v", plan, err)
+	}
+	for _, attempt := range []string{"commit", "replay"} {
+		reply, err := endpoint.Client.CommitInputs(ctx, commitInterruptRequest(s, interrupt, interruptLease(leased)))
+		if err != nil {
+			t.Fatalf("the interrupt's %s through gRPC: %v", attempt, err)
+		}
+		var got []string
+		for _, result := range reply.GetCommitted().GetInterrupt().GetInterruptToolResults() {
+			var stored struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			}
+			if err := json.Unmarshal([]byte(result.GetError().GetErrorJson()), &stored); err != nil {
+				t.Fatalf("the %s's result of %s: %v", attempt, result.GetToolUseEventId(), err)
+			}
+			got = append(got, fmt.Sprintf("%s %s %s", result.GetToolUseEventId(), stored.Type, map[bool]string{true: "whole", false: "changed"}[stored.Message == text]))
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Fatalf("the interrupt's %s gives the results %v; want %v", attempt, got, want)
+		}
+	}
 }

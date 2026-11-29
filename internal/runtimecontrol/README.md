@@ -97,7 +97,9 @@ bound (`StoredToolErrorWithinBound`, 512 KiB of `{"error": …}` in stored JSON)
 its type exempts none. A stored part is checked for its shape alone. The
 closeout of a call whose row holds the client's decision `deny` writes the
 stored `deny_message` as the `tool_denied` error exactly, with no other check,
-so a denial the API accepted is always written once.
+so a denial the API accepted is always written once. Every error a closeout
+writes, and the one it answers the interrupt's commit with, is encoded with
+`StoredJSON`.
 
 Tool closeout writes the scalar Tool relation of `session_events`: the
 termination and shared terminal result writers set `tool_use_event_id` to the
