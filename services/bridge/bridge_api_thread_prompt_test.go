@@ -312,11 +312,16 @@ func TestALeavingThreadHandsBackOnlyItsOwnAcceptedRows(t *testing.T) {
 	}); err != nil || committed.GetCommitted() == nil {
 		t.Fatalf("commit the second machine message = %v, %v", committed, err)
 	}
+	otherBindingID := acceptedMachineMessage(t, runtime, mainID, staleScope, "mmsg_hand_back_other_binding")
+	const messagesID = "rin_hand_back_messages"
+	seedBridgeAPIEvent(t, admin, "default", sessionID, mainID, "evt_hand_back_messages", 1, "user.message", `{"type":"user.message","content":[{"type":"text","text":"hello"}]}`)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, mainID, messagesID, "messages", `["evt_hand_back_messages"]`, "accepted", bindingID, podUID, 1, 1)
 	before := map[string]string{handedID: inboxRow(t, admin, handedID), committedID: inboxRow(t, admin, committedID)}
+	untouched := map[string]string{otherBindingID: inboxRow(t, admin, otherBindingID), messagesID: inboxRow(t, admin, messagesID)}
 
 	handBack := func(scope *bridgev1.RuntimeScope) *bridgev1.HandBackThreadInputsResponse {
 		t.Helper()
-		response, err := server.HandBackThreadInputs(ctx, &bridgev1.HandBackThreadInputsRequest{Scope: scope, RuntimeInputIds: []string{handedID, committedID}})
+		response, err := server.HandBackThreadInputs(ctx, &bridgev1.HandBackThreadInputsRequest{Scope: scope, RuntimeInputIds: []string{handedID, committedID, otherBindingID, messagesID}})
 		if err != nil {
 			t.Fatalf("the hand-back of %s: %v", scope.GetSessionThreadId(), err)
 		}
@@ -341,6 +346,11 @@ func TestALeavingThreadHandsBackOnlyItsOwnAcceptedRows(t *testing.T) {
 	}
 	if got := inboxRow(t, admin, committedID); got != before[committedID] {
 		t.Fatalf("the committed row after the hand-back is %s; want it unchanged from %s", got, before[committedID])
+	}
+	for inputID, row := range untouched {
+		if got := inboxRow(t, admin, inputID); got != row {
+			t.Fatalf("after the main thread's hand-back %s is %s; want it unchanged from %s", inputID, got, row)
+		}
 	}
 	if again := handBack(mainScope); len(again.GetHandedBack().GetRuntimeInputIds()) != 0 || inboxRow(t, admin, handedID) != "queued "+mainID+" bound=false committed_at=- jobs=acknowledged,pending" {
 		t.Fatalf("the repeated hand-back = %v with the row %s; want nothing handed back and no second job", again, inboxRow(t, admin, handedID))

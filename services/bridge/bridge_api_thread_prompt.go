@@ -232,38 +232,19 @@ func (s *PostgreSQLBridgeAPIStore) HandBackThreadInputs(ctx context.Context, req
 		if err := proof.requireCurrent(tx); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx,
-			`UPDATE session_runtime_inbox
-			    SET status = 'queued', binding_id = NULL, binding_generation = NULL, target_pod_uid = NULL, updated_at = $6
-			  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-			    AND runtime_input_id = ANY($4) AND input_kind = ANY($5) AND status = 'accepted'
-			  RETURNING runtime_input_id, input_kind`,
-			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), request.GetRuntimeInputIds(), queue.NonStartingRuntimeInputKinds(), now,
-		)
-		if err != nil {
-			return err
+		binding := runtimecontrol.Binding{
+			BindingID:         scope.GetBinding().GetBindingId(),
+			BindingGeneration: scope.GetBinding().GetBindingGeneration(),
+			PodUID:            scope.GetBinding().GetTargetPodUid(),
 		}
-		var inputs []runtimecontrol.AcceptedRuntimeInput
-		for rows.Next() {
-			input := runtimecontrol.AcceptedRuntimeInput{SessionThreadID: scope.GetSessionThreadId(), EventIDsJSON: "[]"}
-			if err := rows.Scan(&input.RuntimeInputID, &input.InputKind); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			inputs = append(inputs, input)
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		for _, input := range inputs {
-			enqueue, err := runtimecontrol.RuntimeInputEnqueueRequest(scope.GetWorkspaceId(), scope.GetSessionId(), input, now)
+		for _, runtimeInputID := range request.GetRuntimeInputIds() {
+			moved, err := runtimecontrol.HandBackAcceptedNoticeTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputID, binding, now)
 			if err != nil {
 				return err
 			}
-			if _, err := queue.EnqueueTx(ctx, tx, enqueue); err != nil {
-				return err
+			if moved {
+				handedBack = append(handedBack, runtimeInputID)
 			}
-			handedBack = append(handedBack, input.RuntimeInputID)
 		}
 		return nil
 	})

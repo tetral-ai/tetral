@@ -45,40 +45,70 @@ func ClaimInputDeliveryTx(ctx context.Context, tx *dbconnect.Tx, claim InputDeli
 }
 
 type unboundRequeue struct {
-	WorkspaceID    string
-	SessionID      string
-	RuntimeInputID string
-	From           []string
-	InputKind      string
-	Binding        *Binding
-	Now            time.Time
+	WorkspaceID     string
+	SessionID       string
+	SessionThreadID string
+	RuntimeInputID  string
+	From            []string
+	InputKinds      []string
+	Binding         *Binding
+	Now             time.Time
 }
 
-func requeueInputUnboundTx(ctx context.Context, tx *dbconnect.Tx, request unboundRequeue) (bool, error) {
+func requeueInputUnboundTx(ctx context.Context, tx *dbconnect.Tx, request unboundRequeue) (string, bool, error) {
 	var binding Binding
 	if request.Binding != nil {
 		binding = *request.Binding
 	}
-	result, err := tx.Exec(ctx,
+	kinds := request.InputKinds
+	if kinds == nil {
+		kinds = []string{}
+	}
+	var inputKind string
+	err := tx.QueryRow(ctx,
 		`UPDATE session_runtime_inbox
 		    SET status = 'queued', binding_id = NULL, binding_generation = NULL,
 		        target_pod_uid = NULL, updated_at = $4
 		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3
 		    AND status = ANY($5::text[])
-		    AND ($6::text = '' OR input_kind = $6::text)
-		    AND (NOT $7::boolean OR (binding_id = $8 AND binding_generation = $9 AND target_pod_uid = $10))`,
+		    AND (cardinality($6::text[]) = 0 OR input_kind = ANY($6::text[]))
+		    AND (NOT $7::boolean OR (binding_id = $8 AND binding_generation = $9 AND target_pod_uid = $10))
+		    AND ($11::text = '' OR session_thread_id = $11::text)
+		  RETURNING input_kind`,
 		request.WorkspaceID, request.SessionID, request.RuntimeInputID, request.Now,
-		request.From, request.InputKind,
+		request.From, kinds,
 		request.Binding != nil, binding.BindingID, binding.BindingGeneration, binding.PodUID,
-	)
+		request.SessionThreadID,
+	).Scan(&inputKind)
+	if dbconnect.IsNoRows(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return inputKind, true, nil
+}
+
+func HandBackAcceptedNoticeTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID, runtimeInputID string, binding Binding, now time.Time) (bool, error) {
+	inputKind, moved, err := requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, SessionThreadID: threadID,
+		RuntimeInputID: runtimeInputID, From: []string{"accepted"}, InputKinds: queue.NonStartingRuntimeInputKinds(), Binding: &binding, Now: now})
+	if err != nil || !moved {
+		return false, err
+	}
+	request, err := RuntimeInputEnqueueRequest(workspaceID, sessionID, AcceptedRuntimeInput{
+		SessionThreadID: threadID, RuntimeInputID: runtimeInputID, InputKind: inputKind, EventIDsJSON: "[]",
+	}, now)
 	if err != nil {
 		return false, err
 	}
-	return RowsAffected(result), nil
+	if _, err := queue.EnqueueTx(ctx, tx, request); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func ReturnUnboundInputToQueueTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID string, now time.Time) error {
-	_, err := requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
+	_, _, err := requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
 		From: []string{"delivering"}, Now: now})
 	return err
 }
@@ -163,8 +193,9 @@ func DeferInputDeliveryTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, se
 	if inputKind == "" {
 		return false, &queue.ValidationError{Message: "deferred runtime input kind is required"}
 	}
-	return requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
-		From: []string{"queued", "delivering"}, InputKind: inputKind, Now: now})
+	_, deferred, err := requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
+		From: []string{"queued", "delivering"}, InputKinds: []string{inputKind}, Now: now})
+	return deferred, err
 }
 
 func CancelDeletedSessionInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {

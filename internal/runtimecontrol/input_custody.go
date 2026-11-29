@@ -236,7 +236,7 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 				return 0, err
 			}
 		}
-		if _, err := requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, RuntimeInputID: input.RuntimeInputID,
+		if _, _, err := requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, RuntimeInputID: input.RuntimeInputID,
 			From: []string{"delivering", "accepted"}, Binding: &binding, Now: now}); err != nil {
 			return 0, err
 		}
