@@ -686,6 +686,14 @@ export interface InputContentPage {
   contents: InputContent[];
   continuation: string;
   entries: EntryContent[];
+  receipt: ReceiptRange | undefined;
+}
+
+export interface ReceiptRange {
+  data: Uint8Array;
+  offset: number;
+  totalBytes: number;
+  digest: Uint8Array;
 }
 
 export interface EntryContent {
@@ -763,6 +771,7 @@ export interface CommitInputsInterruptApplication {
 export interface CommitInputsCommitted {
   context?: CommitInputsContextApplication | undefined;
   interrupt?: CommitInputsInterruptApplication | undefined;
+  receiptContinuation?: string | undefined;
 }
 
 export interface CommitInputsStale {
@@ -5992,7 +6001,7 @@ export const ReadInputContentResponse: MessageFns<ReadInputContentResponse> = {
 };
 
 function createBaseInputContentPage(): InputContentPage {
-  return { contents: [], continuation: "", entries: [] };
+  return { contents: [], continuation: "", entries: [], receipt: undefined };
 }
 
 export const InputContentPage: MessageFns<InputContentPage> = {
@@ -6005,6 +6014,9 @@ export const InputContentPage: MessageFns<InputContentPage> = {
     }
     for (const v of message.entries) {
       EntryContent.encode(v!, writer.uint32(26).fork()).join();
+    }
+    if (message.receipt !== undefined) {
+      ReceiptRange.encode(message.receipt, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -6040,6 +6052,14 @@ export const InputContentPage: MessageFns<InputContentPage> = {
           message.entries.push(EntryContent.decode(reader, reader.uint32()));
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.receipt = ReceiptRange.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -6058,6 +6078,7 @@ export const InputContentPage: MessageFns<InputContentPage> = {
       entries: globalThis.Array.isArray(object?.entries)
         ? object.entries.map((e: any) => EntryContent.fromJSON(e))
         : [],
+      receipt: isSet(object.receipt) ? ReceiptRange.fromJSON(object.receipt) : undefined,
     };
   },
 
@@ -6072,6 +6093,9 @@ export const InputContentPage: MessageFns<InputContentPage> = {
     if (message.entries?.length) {
       obj.entries = message.entries.map((e) => EntryContent.toJSON(e));
     }
+    if (message.receipt !== undefined) {
+      obj.receipt = ReceiptRange.toJSON(message.receipt);
+    }
     return obj;
   },
 
@@ -6083,6 +6107,121 @@ export const InputContentPage: MessageFns<InputContentPage> = {
     message.contents = object.contents?.map((e) => InputContent.fromPartial(e)) || [];
     message.continuation = object.continuation ?? "";
     message.entries = object.entries?.map((e) => EntryContent.fromPartial(e)) || [];
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? ReceiptRange.fromPartial(object.receipt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseReceiptRange(): ReceiptRange {
+  return { data: new Uint8Array(0), offset: 0, totalBytes: 0, digest: new Uint8Array(0) };
+}
+
+export const ReceiptRange: MessageFns<ReceiptRange> = {
+  encode(message: ReceiptRange, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.data.length !== 0) {
+      writer.uint32(10).bytes(message.data);
+    }
+    if (message.offset !== 0) {
+      writer.uint32(16).int64(message.offset);
+    }
+    if (message.totalBytes !== 0) {
+      writer.uint32(24).int64(message.totalBytes);
+    }
+    if (message.digest.length !== 0) {
+      writer.uint32(34).bytes(message.digest);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReceiptRange {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseReceiptRange();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.data = reader.bytes();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.offset = longToNumber(reader.int64());
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.totalBytes = longToNumber(reader.int64());
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.digest = reader.bytes();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ReceiptRange {
+    return {
+      data: isSet(object.data) ? bytesFromBase64(object.data) : new Uint8Array(0),
+      offset: isSet(object.offset) ? globalThis.Number(object.offset) : 0,
+      totalBytes: isSet(object.totalBytes)
+        ? globalThis.Number(object.totalBytes)
+        : isSet(object.total_bytes)
+        ? globalThis.Number(object.total_bytes)
+        : 0,
+      digest: isSet(object.digest) ? bytesFromBase64(object.digest) : new Uint8Array(0),
+    };
+  },
+
+  toJSON(message: ReceiptRange): unknown {
+    const obj: any = {};
+    if (message.data.length !== 0) {
+      obj.data = base64FromBytes(message.data);
+    }
+    if (message.offset !== 0) {
+      obj.offset = Math.round(message.offset);
+    }
+    if (message.totalBytes !== 0) {
+      obj.totalBytes = Math.round(message.totalBytes);
+    }
+    if (message.digest.length !== 0) {
+      obj.digest = base64FromBytes(message.digest);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ReceiptRange>, I>>(base?: I): ReceiptRange {
+    return ReceiptRange.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReceiptRange>, I>>(object: I): ReceiptRange {
+    const message = createBaseReceiptRange();
+    message.data = object.data ?? new Uint8Array(0);
+    message.offset = object.offset ?? 0;
+    message.totalBytes = object.totalBytes ?? 0;
+    message.digest = object.digest ?? new Uint8Array(0);
     return message;
   },
 };
@@ -7317,7 +7456,7 @@ export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptA
 };
 
 function createBaseCommitInputsCommitted(): CommitInputsCommitted {
-  return { context: undefined, interrupt: undefined };
+  return { context: undefined, interrupt: undefined, receiptContinuation: undefined };
 }
 
 export const CommitInputsCommitted: MessageFns<CommitInputsCommitted> = {
@@ -7327,6 +7466,9 @@ export const CommitInputsCommitted: MessageFns<CommitInputsCommitted> = {
     }
     if (message.interrupt !== undefined) {
       CommitInputsInterruptApplication.encode(message.interrupt, writer.uint32(42).fork()).join();
+    }
+    if (message.receiptContinuation !== undefined) {
+      writer.uint32(50).string(message.receiptContinuation);
     }
     return writer;
   },
@@ -7354,6 +7496,14 @@ export const CommitInputsCommitted: MessageFns<CommitInputsCommitted> = {
           message.interrupt = CommitInputsInterruptApplication.decode(reader, reader.uint32());
           continue;
         }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.receiptContinuation = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -7367,6 +7517,11 @@ export const CommitInputsCommitted: MessageFns<CommitInputsCommitted> = {
     return {
       context: isSet(object.context) ? CommitInputsContextApplication.fromJSON(object.context) : undefined,
       interrupt: isSet(object.interrupt) ? CommitInputsInterruptApplication.fromJSON(object.interrupt) : undefined,
+      receiptContinuation: isSet(object.receiptContinuation)
+        ? globalThis.String(object.receiptContinuation)
+        : isSet(object.receipt_continuation)
+        ? globalThis.String(object.receipt_continuation)
+        : undefined,
     };
   },
 
@@ -7377,6 +7532,9 @@ export const CommitInputsCommitted: MessageFns<CommitInputsCommitted> = {
     }
     if (message.interrupt !== undefined) {
       obj.interrupt = CommitInputsInterruptApplication.toJSON(message.interrupt);
+    }
+    if (message.receiptContinuation !== undefined) {
+      obj.receiptContinuation = message.receiptContinuation;
     }
     return obj;
   },
@@ -7392,6 +7550,7 @@ export const CommitInputsCommitted: MessageFns<CommitInputsCommitted> = {
     message.interrupt = (object.interrupt !== undefined && object.interrupt !== null)
       ? CommitInputsInterruptApplication.fromPartial(object.interrupt)
       : undefined;
+    message.receiptContinuation = object.receiptContinuation ?? undefined;
     return message;
   },
 };

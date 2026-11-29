@@ -429,6 +429,19 @@ pub struct InputContentPage {
     pub continuation: ::prost::alloc::string::String,
     #[prost(message, repeated, tag="3")]
     pub entries: ::prost::alloc::vec::Vec<EntryContent>,
+    #[prost(message, optional, tag="4")]
+    pub receipt: ::core::option::Option<ReceiptRange>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReceiptRange {
+    #[prost(bytes="vec", tag="1")]
+    pub data: ::prost::alloc::vec::Vec<u8>,
+    #[prost(int64, tag="2")]
+    pub offset: i64,
+    #[prost(int64, tag="3")]
+    pub total_bytes: i64,
+    #[prost(bytes="vec", tag="4")]
+    pub digest: ::prost::alloc::vec::Vec<u8>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct EntryContent {
@@ -550,7 +563,7 @@ pub struct CommitInputsInterruptApplication {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CommitInputsCommitted {
-    #[prost(oneof="commit_inputs_committed::Application", tags="4, 5")]
+    #[prost(oneof="commit_inputs_committed::Application", tags="4, 5, 6")]
     pub application: ::core::option::Option<commit_inputs_committed::Application>,
 }
 /// Nested message and enum types in `CommitInputsCommitted`.
@@ -561,6 +574,8 @@ pub mod commit_inputs_committed {
         Context(super::CommitInputsContextApplication),
         #[prost(message, tag="5")]
         Interrupt(super::CommitInputsInterruptApplication),
+        #[prost(string, tag="6")]
+        ReceiptContinuation(::prost::alloc::string::String),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

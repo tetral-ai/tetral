@@ -204,6 +204,7 @@ fn page(
         entries,
         contents,
         continuation: continuation.to_owned(),
+        receipt: None,
     }
 }
 

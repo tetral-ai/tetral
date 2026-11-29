@@ -337,6 +337,14 @@ message InputContentPage {
   repeated InputContent contents = 1;
   string continuation = 2;
   repeated EntryContent entries = 3;
+  ReceiptRange receipt = 4;
+}
+
+message ReceiptRange {
+  bytes data = 1;
+  int64 offset = 2;
+  int64 total_bytes = 3;
+  bytes digest = 4;
 }
 
 message EntryContent {
@@ -422,6 +430,7 @@ message CommitInputsCommitted {
   oneof application {
     CommitInputsContextApplication context = 4;
     CommitInputsInterruptApplication interrupt = 5;
+    string receipt_continuation = 6;
   }
 }
 message CommitInputsStale {}

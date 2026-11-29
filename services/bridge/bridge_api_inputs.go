@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -167,9 +168,19 @@ func (s *PostgreSQLBridgeAPIStore) CommitInputs(ctx context.Context, request *br
 	if typedResult == nil {
 		return nil, status.Error(codes.Internal, "commit inputs result is unavailable")
 	}
-	return &bridgev1.CommitInputsResponse{Outcome: &bridgev1.CommitInputsResponse_Committed{
+	whole := &bridgev1.CommitInputsResponse{Outcome: &bridgev1.CommitInputsResponse_Committed{
 		Committed: commitInputsCommittedResult(inputKind, typedResult),
-	}}, nil
+	}}
+	if proto.Size(whole) <= loadAnswerLimitBytes {
+		return whole, nil
+	}
+	continuation, err := s.commitReceiptContinuation(request.GetScope(), key, inputKind, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &bridgev1.CommitInputsResponse{Outcome: &bridgev1.CommitInputsResponse_Committed{Committed: &bridgev1.CommitInputsCommitted{
+		Application: &bridgev1.CommitInputsCommitted_ReceiptContinuation{ReceiptContinuation: continuation},
+	}}}, nil
 }
 
 func validateApprovalReviewText(text []string) error {

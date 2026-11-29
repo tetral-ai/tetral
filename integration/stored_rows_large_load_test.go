@@ -1,7 +1,9 @@
 package integration
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -9,11 +11,15 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
@@ -402,5 +408,260 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 	}
 	if _, err := s.bridge.ReadInputContent(s.ctx, &bridgev1.ReadInputContentRequest{Scope: fresh, Continuation: pending}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("the read of the deleted Session: %v; want FailedPrecondition", err)
+	}
+}
+
+type receiptReader struct {
+	t     *testing.T
+	s     *rowsSession
+	ctx   context.Context
+	grpc  bridgev1.AgentRuntimeBridgeServiceClient
+	scope *bridgev1.RuntimeScope
+}
+
+func (s *rowsSession) receiptReaderOverGRPC(token string) *receiptReader {
+	s.t.Helper()
+	scope := s.scope(s.mainID)
+	endpoint := serveContentBridge(s.t, s.store, map[string]string{token: scope.GetBinding().GetTargetPodUid()}, nil)
+	return &receiptReader{t: s.t, s: s, ctx: metadata.AppendToOutgoingContext(s.ctx, "authorization", "Bearer "+token), grpc: endpoint.Client, scope: scope}
+}
+
+func (r *receiptReader) commit(interrupt string, lease *queue.Job) *bridgev1.CommitInputsCommitted {
+	r.t.Helper()
+	request := commitInterruptRequest(r.s, interrupt, interruptLease(lease))
+	request.Scope = r.scope
+	reply, err := r.grpc.CommitInputs(r.ctx, request)
+	if err != nil || reply.GetCommitted() == nil {
+		r.t.Fatalf("the interrupt's commit through gRPC = %v, %v; want committed", reply, err)
+	}
+	return reply.GetCommitted()
+}
+
+func (r *receiptReader) read(continuation string) (*bridgev1.CommitInputsCommitted, []int) {
+	r.t.Helper()
+	var joined []byte
+	var sizes []int
+	var total int64
+	var digest []byte
+	for continuation != "" {
+		reply, err := r.grpc.ReadInputContent(r.ctx, &bridgev1.ReadInputContentRequest{Scope: r.scope, Continuation: continuation})
+		if err != nil || reply.GetPage().GetReceipt() == nil {
+			r.t.Fatalf("the receipt read %d = %v, %v; want a range", len(sizes)+1, reply, err)
+		}
+		sizes = append(sizes, proto.Size(reply))
+		receipt := reply.GetPage().GetReceipt()
+		if len(sizes) == 1 {
+			total, digest = receipt.GetTotalBytes(), receipt.GetDigest()
+		}
+		if receipt.GetOffset() != int64(len(joined)) || receipt.GetTotalBytes() != total || !bytes.Equal(receipt.GetDigest(), digest) {
+			r.t.Fatalf("the receipt range %d starts at %d of %d; want it at %d of %d under one digest", len(sizes), receipt.GetOffset(), receipt.GetTotalBytes(), len(joined), total)
+		}
+		joined = append(joined, receipt.GetData()...)
+		continuation = reply.GetPage().GetContinuation()
+	}
+	if sum := sha256.Sum256(joined); int64(len(joined)) != total || !bytes.Equal(sum[:], digest) {
+		r.t.Fatalf("the joined receipt holds %d of %d bytes or another digest", len(joined), total)
+	}
+	decoded := &bridgev1.CommitInputsCommitted{}
+	if err := proto.Unmarshal(joined, decoded); err != nil {
+		r.t.Fatal(err)
+	}
+	return decoded, sizes
+}
+
+func (s *rowsSession) storedReceipt(interrupt string) *bridgev1.CommitInputsCommitted {
+	s.t.Helper()
+	stored := &bridgev1.CommitInputsCommitted{}
+	if err := protojson.Unmarshal([]byte(s.queryString(`SELECT receipt_json FROM session_bridge_operations WHERE workspace_id='default' AND session_id=$1 AND operation='commit_inputs' AND idempotency_key=$2`, interrupt)), stored); err != nil {
+		s.t.Fatal(err)
+	}
+	return stored
+}
+
+type takenMessages struct {
+	s         *rowsSession
+	texts     []string
+	rows      []string
+	interrupt string
+	leased    *queue.Job
+	call      string
+	cancelled string
+}
+
+type besideTheTaken int
+
+const (
+	takenAlone besideTheTaken = iota
+	withACallAndAnUntakenRow
+)
+
+func (s *rowsSession) interruptTaking(large int, extra int, beside besideTheTaken) *takenMessages {
+	s.t.Helper()
+	taken := &takenMessages{s: s}
+	accept := func(texts ...string) {
+		events := make([]sessionevent.IncomingEvent, 0, len(texts))
+		for _, text := range texts {
+			taken.texts = append(taken.texts, text)
+			events = append(events, sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: "text", Text: text}}})
+		}
+		taken.rows = append(taken.rows, s.accept(events...)...)
+	}
+	for start := 0; start < large; start += 3 {
+		var texts []string
+		for index := start; index < min(start+3, large); index++ {
+			texts = append(texts, largeText(index))
+		}
+		accept(texts...)
+	}
+	if extra > 0 {
+		accept(strings.Repeat("x", extra))
+	}
+	for _, row := range taken.rows {
+		s.acceptByTheRuntime(row)
+	}
+	s.running(s.mainID, taken.rows...)
+	if beside == withACallAndAnUntakenRow {
+		request := id.New("mreq_")
+		s.start(s.mainID, request, s.through(s.mainID))
+		taken.call = s.call(s.mainID, request, id.New("call_"), "Read", `{"file_path":"notes"}`, "allow")
+		taken.cancelled = s.message("a message no run took")
+		s.acceptByTheRuntime(taken.cancelled)
+	}
+	taken.interrupt = s.interrupt(s.mainID)
+	taken.leased = s.leaseInput(taken.interrupt)
+	if plan, err := s.runner.PrepareRuntimeCommand(s.ctx, s.runtimeJob(taken.leased)); err != nil || plan.Interrupt == nil {
+		s.t.Fatalf("the interrupt's preparation = %+v, %v", plan, err)
+	}
+	return taken
+}
+
+func (m *takenMessages) requireEachEffectOnce(later int) {
+	s := m.s
+	s.t.Helper()
+	for _, row := range m.rows {
+		if status, entries := s.mailbox(row), s.count(`SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND input_key LIKE $2 || ':%'`, row); status != "committed" || entries == 0 {
+			s.t.Fatalf("the taken row %s is %s with %d history entries; want it committed with its entries", row, status, entries)
+		}
+	}
+	if entries := s.count(`SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND kind='user' AND input_key IS NOT NULL`); entries != len(m.texts)+later {
+		s.t.Fatalf("the history holds %d user entries; want each of the %d taken messages once and %d later", entries, len(m.texts), later)
+	}
+}
+
+func (m *takenMessages) requireEntriesOfTheTakenMessages(committed *bridgev1.CommitInputsCommitted) {
+	m.s.t.Helper()
+	entries := committed.GetInterrupt().GetCommittedEntries()
+	if len(entries) != len(m.texts) {
+		m.s.t.Fatalf("the receipt holds %d entries; want the %d taken messages", len(entries), len(m.texts))
+	}
+	for index, entry := range entries {
+		var block struct {
+			Text string `json:"text"`
+		}
+		if len(entry.GetPartsJson()) != 1 || json.Unmarshal([]byte(entry.GetPartsJson()[0]), &block) != nil || block.Text != m.texts[index] {
+			m.s.t.Fatalf("the receipt's entry %d is not the message taken in its place", index)
+		}
+	}
+}
+
+func (r *receiptReader) answered(committed *bridgev1.CommitInputsCommitted, stored *bridgev1.CommitInputsCommitted) (string, *bridgev1.CommitInputsCommitted) {
+	r.t.Helper()
+	if continuation := committed.GetReceiptContinuation(); continuation != "" {
+		decoded, sizes := r.read(continuation)
+		over := 0
+		for _, size := range sizes {
+			if size > sessionrpc.MaxBridgeAPIGRPCMessageBytes {
+				over++
+			}
+		}
+		return fmt.Sprintf("by %d reads, %d over the limit, equal=%t", len(sizes), over, proto.Equal(decoded, stored)), decoded
+	}
+	return fmt.Sprintf("in one answer, equal=%t", proto.Equal(committed, stored)), committed
+}
+
+func TestAnInterruptsCommitThatDoesNotFitOneAnswerIsCompletedFromItsStoredReceiptOnTheCommitAndItsRepeat(t *testing.T) {
+	limit := sessionrpc.MaxBridgeAPIGRPCMessageBytes
+	const probe = 100_000
+	probed := 0
+	for _, c := range []struct {
+		name  string
+		large int
+		extra func() int
+		want  string
+	}{
+		{"67 messages", 67, func() int { return 0 }, "in one answer, equal=true"},
+		{"67 messages and a probe of 100,000 bytes", 67, func() int { return probe }, "in one answer, equal=true"},
+		{"67 messages and one that makes the answer exactly the largest message", 67, func() int { return probe + limit - probed }, "in one answer, equal=true"},
+		{"67 messages and one that makes the answer a byte larger", 67, func() int { return probe + limit - probed + 1 }, "by 2 reads, 0 over the limit, equal=true"},
+		{"68 messages", 68, func() int { return 0 }, "by 2 reads, 0 over the limit, equal=true"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newRowsSession(t)
+			s.configure()
+			beside := takenAlone
+			if c.large == 68 {
+				beside = withACallAndAnUntakenRow
+			}
+			taken := s.interruptTaking(c.large, c.extra(), beside)
+			reader := s.receiptReaderOverGRPC("receipt-runtime-a")
+			first := reader.commit(taken.interrupt, taken.leased)
+			s.ack(taken.leased)
+			stored := s.storedReceipt(taken.interrupt)
+			whole := proto.Size(&bridgev1.CommitInputsResponse{Outcome: &bridgev1.CommitInputsResponse_Committed{Committed: stored}})
+			if c.extra() == probe {
+				probed = whole
+			}
+			firstAnswer, firstApplied := reader.answered(first, stored)
+			if runID, _ := s.openRun(s.mainID, "a message after the commit"); runID == "" {
+				t.Fatal("no run took the later message")
+			}
+			againAnswer, _ := reader.answered(reader.commit(taken.interrupt, taken.leased), stored)
+			if got := firstAnswer + " | " + againAnswer; got != c.want+" | "+c.want {
+				t.Fatalf("the commit and its repeat of an answer of %d bytes answered %s; want %s on both", whole, got, c.want)
+			}
+			if strings.Contains(c.name, "exactly") && whole != limit {
+				t.Fatalf("the answer holds %d bytes; want exactly %d", whole, limit)
+			}
+			taken.requireEntriesOfTheTakenMessages(firstApplied)
+			if beside == withACallAndAnUntakenRow {
+				var closed []string
+				for _, result := range firstApplied.GetInterrupt().GetInterruptToolResults() {
+					closed = append(closed, result.GetToolUseEventId())
+				}
+				got := fmt.Sprintf("closed %v cancelled %v", closed, firstApplied.GetInterrupt().GetCancelledRuntimeInputIds())
+				if want := fmt.Sprintf("closed [%s] cancelled [%s]", taken.call, taken.cancelled); got != want {
+					t.Fatalf("the joined receipt holds %s; want %s beside the taken entries", got, want)
+				}
+				if status := s.mailbox(taken.cancelled); status != "cancelled" {
+					t.Fatalf("the untaken row is %s; want cancelled", status)
+				}
+			}
+			if c.large == 68 {
+				continuation := first.GetReceiptContinuation()
+				s.unbind()
+				s.startNewPod()
+				recovery := s.leaseRecovery()
+				s.prepare(recovery)
+				s.ack(recovery)
+				podB := s.receiptReaderOverGRPC("receipt-runtime-b")
+				stale, staleErr := reader.grpc.ReadInputContent(reader.ctx, &bridgev1.ReadInputContentRequest{Scope: reader.scope, Continuation: continuation})
+				_, foreignErr := podB.grpc.ReadInputContent(podB.ctx, &bridgev1.ReadInputContentRequest{Scope: podB.scope, Continuation: continuation})
+				repeated := podB.commit(taken.interrupt, taken.leased)
+				ownFirst := int64(-1)
+				if own := repeated.GetReceiptContinuation(); own != "" {
+					read, err := podB.grpc.ReadInputContent(podB.ctx, &bridgev1.ReadInputContentRequest{Scope: podB.scope, Continuation: own})
+					if err != nil {
+						t.Fatalf("pod B's read of its own continuation: %v", err)
+					}
+					ownFirst = read.GetPage().GetReceipt().GetOffset()
+				}
+				repeatedAnswer, _ := podB.answered(repeated, stored)
+				got := fmt.Sprintf("A stale=%t %v; B with A's continuation %v; B's repeat %s from byte %d", stale.GetStale() != nil, staleErr, status.Code(foreignErr), repeatedAnswer, ownFirst)
+				if want := "A stale=true <nil>; B with A's continuation FailedPrecondition; B's repeat by 2 reads, 0 over the limit, equal=true from byte 0"; got != want {
+					t.Fatalf("after the Session moved from pod A to pod B: %s; want %s", got, want)
+				}
+			}
+			taken.requireEachEffectOnce(1)
+		})
 	}
 }

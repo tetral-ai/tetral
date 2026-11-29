@@ -396,6 +396,7 @@ pub fn input_content_page(value: &Value) -> bridge::InputContentPage {
             fields.done();
             content
         }),
+        receipt: None,
     };
     fields.done();
     page

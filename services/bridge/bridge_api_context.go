@@ -21,6 +21,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
@@ -650,6 +651,10 @@ func (s *PostgreSQLBridgeAPIStore) ReadInputContent(ctx context.Context, request
 			return err
 		}
 		var err error
+		if listed.Receipt != nil {
+			page, err = s.receiptPageTx(ctx, tx, request.GetScope(), listed)
+			return err
+		}
 		page, err = s.readContentPageTx(ctx, tx, request.GetScope(), listed)
 		return err
 	}); err != nil {
@@ -1072,6 +1077,13 @@ type inputContentContinuationPayload struct {
 	Entries            []inputContentContinuationEntry `json:"entries,omitempty"`
 	RuntimeInputIDs    []string                        `json:"runtime_input_ids,omitempty"`
 	FirstInputFromByte int64                           `json:"first_input_from_byte,omitempty"`
+	Receipt            *receiptContinuation            `json:"receipt,omitempty"`
+}
+
+type receiptContinuation struct {
+	Operation string `json:"operation"`
+	InputKind string `json:"input_kind"`
+	Offset    int64  `json:"offset"`
 }
 
 func continuationPayloadForScope(scope *bridgev1.RuntimeScope, entries []inputContentContinuationEntry, runtimeInputIDs []string) inputContentContinuationPayload {
@@ -1099,6 +1111,19 @@ func (s *PostgreSQLBridgeAPIStore) inputContentContinuationFrom(scope *bridgev1.
 	}
 	listed := continuationPayloadForScope(scope, entries, runtimeInputIDs)
 	listed.FirstInputFromByte = firstInputFromByte
+	return s.signedContinuation(listed)
+}
+
+func (s *PostgreSQLBridgeAPIStore) commitReceiptContinuation(scope *bridgev1.RuntimeScope, operation, inputKind string, offset int64) (string, error) {
+	if len(s.RuntimeBindingTokenHMACKey) == 0 {
+		return "", status.Error(codes.FailedPrecondition, "runtime binding token signer is unavailable")
+	}
+	listed := continuationPayloadForScope(scope, nil, nil)
+	listed.Receipt = &receiptContinuation{Operation: operation, InputKind: inputKind, Offset: offset}
+	return s.signedContinuation(listed)
+}
+
+func (s *PostgreSQLBridgeAPIStore) signedContinuation(listed inputContentContinuationPayload) (string, error) {
 	payload, err := runtimecontrol.MarshalJSON(listed)
 	if err != nil {
 		return "", err
@@ -1128,7 +1153,11 @@ func (s *PostgreSQLBridgeAPIStore) verifyInputContentContinuation(scope *bridgev
 		return inputContentContinuationPayload{}, invalid
 	}
 	var payload inputContentContinuationPayload
-	if err := json.Unmarshal(raw, &payload); err != nil || len(payload.Entries)+len(payload.RuntimeInputIDs) == 0 {
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return inputContentContinuationPayload{}, invalid
+	}
+	listsContent := len(payload.Entries)+len(payload.RuntimeInputIDs) > 0
+	if listsContent == (payload.Receipt != nil) || (payload.Receipt != nil && (payload.Receipt.Operation == "" || payload.Receipt.Offset < 0)) {
 		return inputContentContinuationPayload{}, invalid
 	}
 	if payload.Version != 1 || payload.WorkspaceID != scope.GetWorkspaceId() || payload.SessionID != scope.GetSessionId() || payload.SessionThreadID != scope.GetSessionThreadId() {
@@ -1320,4 +1349,47 @@ func (s *PostgreSQLBridgeAPIStore) runtimeBindingToken(scope *bridgev1.RuntimeSc
 	_, _ = mac.Write([]byte(payloadPart))
 	signaturePart := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	return "rtbt_v1." + payloadPart + "." + signaturePart, nil
+}
+
+func (s *PostgreSQLBridgeAPIStore) receiptPageTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, listed inputContentContinuationPayload) (*bridgev1.InputContentPage, error) {
+	receipt := listed.Receipt
+	stored, found, err := readBridgeDeclarationOperationTx(ctx, tx, scope, runtimecontrol.OperationCommitInputs, receipt.InputKind, receipt.Operation)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, status.Error(codes.FailedPrecondition, "input content continuation names rows that are gone")
+	}
+	committed := &bridgev1.CommitInputsCommitted{}
+	if stored.ReceiptJSON == "" || protojson.Unmarshal([]byte(stored.ReceiptJSON), committed) != nil {
+		return nil, status.Error(codes.FailedPrecondition, "commit inputs replay facts are invalid")
+	}
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(committed)
+	if err != nil {
+		return nil, err
+	}
+	if receipt.Offset >= int64(len(encoded)) {
+		return nil, status.Error(codes.FailedPrecondition, "input content continuation names rows that changed")
+	}
+	digest := sha256.Sum256(encoded)
+	from := int(receipt.Offset)
+	end := min(len(encoded), from+loadAnswerLimitBytes)
+	for {
+		if end <= from {
+			return nil, status.Error(codes.ResourceExhausted, "input content does not fit its transport")
+		}
+		page := &bridgev1.InputContentPage{Receipt: &bridgev1.ReceiptRange{
+			Data: encoded[from:end], Offset: int64(from), TotalBytes: int64(len(encoded)), Digest: digest[:],
+		}}
+		if end < len(encoded) {
+			if page.Continuation, err = s.commitReceiptContinuation(scope, receipt.Operation, receipt.InputKind, int64(end)); err != nil {
+				return nil, err
+			}
+		}
+		size := proto.Size(&bridgev1.ReadInputContentResponse{Outcome: &bridgev1.ReadInputContentResponse_Page{Page: page}})
+		if size <= loadAnswerLimitBytes {
+			return page, nil
+		}
+		end -= size - loadAnswerLimitBytes
+	}
 }
