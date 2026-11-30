@@ -391,9 +391,7 @@ changes provider-context eligibility while retaining the original audit events.
   provider-visible outcome, while Bridge resolves the immutable Tool Call from
   its direct Tool Event/execution facts and appends a separate terminal Tool
   Result paired by call id. The Tool Call is never rewritten. Bridge derives the
-  public result Event and Tool family from those direct facts. Web usage is
-  part of the bounded outcome and increments `sessions.usage` exactly once.
-  The settlement payload is not returned to Runtime.
+  public result Event and Tool family from those direct facts. The settlement payload is not returned to Runtime.
 - **Tool relation.** Every Tool event writer stores its relation in scalar
   `session_events` columns derived, together with the payload and projection,
   from the one validated fact it is writing. A Tool Use or MCP Tool Use row
@@ -453,7 +451,7 @@ changes provider-context eligibility while retaining the original audit events.
   without returning the existing event or choosing a replacement ID. Bridge
   assigns event IDs for other event types and all database sequences.
   `SettleToolResult` hashes its
-  bounded outcome, including optional web usage, under the Tool Use identity. Runtime updates
+  bounded outcome under the Tool Use identity. Runtime updates
   hot state from the immutable declaration and operation-specific result. An unknown transport
   result retries the same frozen declaration and receives the duplicate
   variant without reconstructing content. `SettleToolResult` is keyed by the
@@ -567,8 +565,7 @@ changes provider-context eligibility while retaining the original audit events.
   is mechanically gone, the pod-loss and cleanup repair paths own the
   postmortem closeout.
 - **Invariants a replacement must preserve.** The request-end transaction is
-  the sole provider/model-usage writer (web `server_tool_use` counters arrive
-  on `SettleToolResult`, not here); cumulative usage never double-counts; current-thread live closeout is
+  the sole provider/model-usage writer; cumulative usage never double-counts; current-thread live closeout is
   atomic, and postmortem writers remain disjoint from live loop authorship.
 - **Conformance.** `bridge_api_settlement_test.go`, Runtime termination tests,
   and `closeout_sentinel_test.go`.

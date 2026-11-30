@@ -215,13 +215,13 @@ pub fn loaded(config: &str, machines: &str, budgets: RetryBudgets) -> bridge::Lo
     }
 }
 
-pub fn config(generation: i64, system: &str, web: bool) -> String {
+pub fn config(generation: i64, system: &str, edit: bool) -> String {
     json!({
         "generation": generation,
         "model": MODEL,
         "system": system,
         "drives": [],
-        "tools": [{"type": "tetral_agent_toolset", "configs": [{"name": "web_fetch", "enabled": web}]}],
+        "tools": [{"type": "tetral_agent_toolset", "configs": [{"name": "edit", "enabled": edit}]}],
         "mcpServers": [],
         "agents": [],
         "inlineAgents": false,

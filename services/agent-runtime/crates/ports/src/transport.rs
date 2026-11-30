@@ -53,7 +53,6 @@ const SIZE_CLASSES: &[(&str, SizeClass)] = &[
     ("AdmitChildInterrupt", SizeClass::Attachment),
     ("AwaitChildInterrupt", SizeClass::Attachment),
     ("CloseChildControl", SizeClass::Attachment),
-    ("AuthorizeWebToolExecution", SizeClass::Attachment),
     ("LoadContext", SizeClass::DurableContext),
     ("ReadInputContent", SizeClass::DurableContext),
     ("RefreshRuntimeBindingToken", SizeClass::DurableContext),

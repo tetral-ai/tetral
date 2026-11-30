@@ -1,4 +1,3 @@
-import { registeredServer } from "../fixtures/registered-server.js";
 import { fixtureServerResolver } from "../fixtures/registered-server.js";
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";

@@ -8,8 +8,6 @@ import {
   status,
 } from "@grpc/grpc-js";
 import type {
-  sendUnaryData,
-  ServerUnaryCall,
   ServerWritableStream,
   ServiceError,
 } from "@grpc/grpc-js";
@@ -20,8 +18,6 @@ import type {
   ProviderGatewayServiceServer,
   ProviderRequest,
   ProviderStreamEvent,
-  RunWebRequest,
-  RunWebResponse,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { continueGrpcTraces } from "@tetral/ts-observability";
 import { grpcServerOptions } from "./bounds.js";
@@ -34,7 +30,7 @@ export interface GatewayGrpcServer {
   readonly shutdown: (deadline?: Date) => Promise<void>;
 }
 
-export type GatewayGrpcService = Pick<ProviderGatewayServiceShell, "streamProviderRequest" | "providerFrameDeadline" | "recordProviderWriteTimeout" | "recordCompleteFrameWriteStarted" | "recordCompleteFrameWriteCallback" | "recordCompleteFrameWrite" | "runWeb">;
+export type GatewayGrpcService = Pick<ProviderGatewayServiceShell, "streamProviderRequest" | "providerFrameDeadline" | "recordProviderWriteTimeout" | "recordCompleteFrameWriteStarted" | "recordCompleteFrameWriteCallback" | "recordCompleteFrameWrite">;
 
 export function createGatewayGrpcServer(service: GatewayGrpcService): GatewayGrpcServer {
   const server = new Server(grpcServerOptions());
@@ -45,7 +41,6 @@ export function createGatewayGrpcServer(service: GatewayGrpcService): GatewayGrp
       handlers.add(handler);
       void handler.then(() => handlers.delete(handler), () => handlers.delete(handler));
     },
-    runWeb: unaryHandler((request, metadata) => service.runWeb(request, metadata)),
   };
   server.addService(ProviderGatewayServiceService, continueGrpcTraces(ProviderGatewayServiceService, implementation));
   return {
@@ -211,25 +206,6 @@ function writeFrame(
     }
   });
   return { result, custody };
-}
-
-function unaryHandler<Request, Response>(
-  handler: (request: Request, metadata: Metadata) => Promise<Response>,
-): (call: ServerUnaryCall<Request, Response>, callback: sendUnaryData<Response>) => void {
-  return (call, callback) => {
-    void unary(() => handler(call.request, call.metadata), callback);
-  };
-}
-
-async function unary<Response>(
-  handler: () => Promise<Response>,
-  callback: sendUnaryData<Response>,
-): Promise<void> {
-  try {
-    callback(null, await handler());
-  } catch (error) {
-    callback(toServiceError(error), null);
-  }
 }
 
 function toServiceError(error: unknown): ServiceError {

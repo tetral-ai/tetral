@@ -58,7 +58,7 @@ describe("MCP connector TokenReview caller authentication", () => {
 
   test("rejects unrecognized methods and callers on the wrong connector method", async () => {
     for (const input of [
-      { method: "/tetral.provider_gateway.v1.ProviderGatewayService/RunWeb", username: RuntimeUsername },
+      { method: "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest", username: RuntimeUsername },
       { method: RunMcpToolMethod, username: BridgeUsername },
       { method: ListMcpToolsMethod, username: RuntimeUsername },
       { method: ListMcpToolsMethod, username: "system:serviceaccount:tetral-system:api" },
@@ -114,7 +114,6 @@ describe("auth file reads", () => {
     const present = join(dir, "present");
     await writeFile(present, "token\n", { mode: 0o600 });
     const missing = join(dir, "missing");
-    // The mounted path stays out of the cause.
     for (const [read, cause] of [
       [() => buildOutboundBearerMetadata({ tokenPath: missing }), "service account token unavailable: ENOENT: no such file or directory, open"],
       [() => validateKubernetesTokenReviewReviewerMaterial({ reviewerTokenPath: missing, apiServerCaCertPath: present }), "service account token unavailable: ENOENT: no such file or directory, open"],

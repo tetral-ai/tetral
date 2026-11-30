@@ -36,7 +36,6 @@ pub struct ProviderRequest {
     pub output_schema_json: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(string, tag="18")]
     pub runtime_process_id: ::prost::alloc::string::String,
-    /// Version 2 is mandatory; there is no fragment-wire fallback.
     #[prost(uint32, tag="19")]
     pub output_contract_version: u32,
     #[prost(string, tag="20")]
@@ -213,7 +212,6 @@ pub struct ProviderRequestLimits {
 pub struct ProviderStreamEvent {
     #[prost(enumeration="ProviderStreamEventType", tag="3")]
     pub r#type: i32,
-    /// Consecutive from one across every frame of this RPC, including controls.
     #[prost(uint32, tag="11")]
     pub frame_sequence: u32,
     #[prost(oneof="provider_stream_event::Payload", tags="12, 13, 14, 15, 8, 9, 10")]
@@ -259,7 +257,6 @@ pub struct ProviderAttachmentRejectionsPayload {
     #[prost(message, repeated, tag="1")]
     pub rejections: ::prost::alloc::vec::Vec<ProviderAttachmentRejection>,
 }
-/// Public progress control: no reasoning body or provider metadata.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProviderThinkingStartedPayload {
     #[prost(string, tag="1")]
@@ -353,108 +350,6 @@ pub struct ProviderErrorPayload {
     pub error: ::core::option::Option<ProviderError>,
     #[prost(string, tag="2")]
     pub metadata_json: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct RunWebRequest {
-    #[prost(string, tag="1")]
-    pub workspace_id: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub session_id: ::prost::alloc::string::String,
-    #[prost(string, tag="3")]
-    pub session_thread_id: ::prost::alloc::string::String,
-    #[prost(string, tag="4")]
-    pub tool_use_event_id: ::prost::alloc::string::String,
-    #[prost(message, optional, tag="5")]
-    pub input: ::core::option::Option<WebToolInput>,
-    #[prost(string, tag="6")]
-    pub binding_id: ::prost::alloc::string::String,
-    #[prost(int64, tag="7")]
-    pub binding_generation: i64,
-    #[prost(string, tag="8")]
-    pub runtime_binding_token: ::prost::alloc::string::String,
-    #[prost(string, tag="9")]
-    pub runtime_process_id: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct RunWebResponse {
-    #[prost(enumeration="RunWebStatus", tag="1")]
-    pub status: i32,
-    #[prost(string, tag="2")]
-    pub result_text: ::prost::alloc::string::String,
-    #[prost(message, repeated, tag="3")]
-    pub refs: ::prost::alloc::vec::Vec<WebRef>,
-    #[prost(int32, optional, tag="4")]
-    pub next_lineno: ::core::option::Option<i32>,
-    #[prost(bool, tag="5")]
-    pub window_truncated: bool,
-    #[prost(bool, tag="6")]
-    pub source_incomplete: bool,
-    #[prost(message, optional, tag="7")]
-    pub usage: ::core::option::Option<WebUsage>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WebUsage {
-    #[prost(string, tag="1")]
-    pub operation: ::prost::alloc::string::String,
-    #[prost(int64, tag="2")]
-    pub backend_tokens: i64,
-    #[prost(int32, optional, tag="3")]
-    pub target_http_status: ::core::option::Option<i32>,
-    #[prost(int64, tag="4")]
-    pub stored_bytes: i64,
-    #[prost(int64, tag="5")]
-    pub duration_ms: i64,
-    #[prost(int64, tag="6")]
-    pub web_search_requests: i64,
-    #[prost(int64, tag="7")]
-    pub web_fetch_requests: i64,
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct WebToolInput {
-    #[prost(message, repeated, tag="1")]
-    pub search_query: ::prost::alloc::vec::Vec<WebSearchQuery>,
-    #[prost(message, repeated, tag="2")]
-    pub open: ::prost::alloc::vec::Vec<WebOpenRequest>,
-    #[prost(message, repeated, tag="3")]
-    pub find: ::prost::alloc::vec::Vec<WebFindRequest>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WebSearchQuery {
-    #[prost(string, tag="1")]
-    pub q: ::prost::alloc::string::String,
-    #[prost(string, repeated, tag="2")]
-    pub domains: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WebOpenRequest {
-    #[prost(string, optional, tag="1")]
-    pub url: ::core::option::Option<::prost::alloc::string::String>,
-    #[prost(string, optional, tag="2")]
-    pub ref_id: ::core::option::Option<::prost::alloc::string::String>,
-    #[prost(int32, optional, tag="3")]
-    pub lineno: ::core::option::Option<i32>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WebFindRequest {
-    #[prost(string, tag="1")]
-    pub ref_id: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub pattern: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WebRef {
-    #[prost(string, tag="1")]
-    pub ref_id: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub url: ::prost::alloc::string::String,
-    #[prost(string, optional, tag="3")]
-    pub title: ::core::option::Option<::prost::alloc::string::String>,
-    #[prost(int32, optional, tag="4")]
-    pub line_start: ::core::option::Option<i32>,
-    #[prost(int32, optional, tag="5")]
-    pub line_end: ::core::option::Option<i32>,
-    #[prost(int32, optional, tag="6")]
-    pub total_lines: ::core::option::Option<i32>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RunMcpToolRequest {
@@ -708,7 +603,6 @@ impl ProviderStreamEventType {
         }
     }
 }
-/// Loaded thread identity; unspecified values never authorize previews.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum ProviderThreadRole {
@@ -839,38 +733,6 @@ impl ProviderFinishReason {
             "PROVIDER_FINISH_REASON_ERROR" => Some(Self::Error),
             "PROVIDER_FINISH_REASON_OTHER" => Some(Self::Other),
             "PROVIDER_FINISH_REASON_UNKNOWN" => Some(Self::Unknown),
-            _ => None,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
-#[repr(i32)]
-pub enum RunWebStatus {
-    Unspecified = 0,
-    Completed = 1,
-    ToolError = 2,
-    RuntimeError = 3,
-}
-impl RunWebStatus {
-    /// String value of the enum field names used in the ProtoBuf definition.
-    ///
-    /// The values are not transformed in any way and thus are considered stable
-    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
-    pub fn as_str_name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "RUN_WEB_STATUS_UNSPECIFIED",
-            Self::Completed => "RUN_WEB_STATUS_COMPLETED",
-            Self::ToolError => "RUN_WEB_STATUS_TOOL_ERROR",
-            Self::RuntimeError => "RUN_WEB_STATUS_RUNTIME_ERROR",
-        }
-    }
-    /// Creates an enum from field names used in the ProtoBuf definition.
-    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
-        match value {
-            "RUN_WEB_STATUS_UNSPECIFIED" => Some(Self::Unspecified),
-            "RUN_WEB_STATUS_COMPLETED" => Some(Self::Completed),
-            "RUN_WEB_STATUS_TOOL_ERROR" => Some(Self::ToolError),
-            "RUN_WEB_STATUS_RUNTIME_ERROR" => Some(Self::RuntimeError),
             _ => None,
         }
     }

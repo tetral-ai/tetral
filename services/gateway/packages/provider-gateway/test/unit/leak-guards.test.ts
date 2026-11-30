@@ -10,7 +10,7 @@ import { ProviderGatewayServiceShell } from "../../src/service.js";
 import { validProviderRequest, writtenLogs } from "./fixtures.js";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import type { GatewayAuthenticator } from "../../src/service.js";
-import type { ProviderRequest, ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ResolvedProviderCredential } from "../../src/providers/credentials.js";
 
 const RuntimePodUid = "pod_uid_leak_guard";

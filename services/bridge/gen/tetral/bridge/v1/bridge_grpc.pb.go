@@ -48,7 +48,6 @@ const (
 	AgentRuntimeBridgeService_AdmitToolControl_FullMethodName              = "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitToolControl"
 	AgentRuntimeBridgeService_CancelToolCall_FullMethodName                = "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelToolCall"
 	AgentRuntimeBridgeService_AwaitToolCall_FullMethodName                 = "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall"
-	AgentRuntimeBridgeService_AuthorizeWebToolExecution_FullMethodName     = "/tetral.bridge.v1.AgentRuntimeBridgeService/AuthorizeWebToolExecution"
 	AgentRuntimeBridgeService_ResolveTransientAttachment_FullMethodName    = "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveTransientAttachment"
 	AgentRuntimeBridgeService_ResolveAttachment_FullMethodName             = "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveAttachment"
 	AgentRuntimeBridgeService_ClaimMcpToolResult_FullMethodName            = "/tetral.bridge.v1.AgentRuntimeBridgeService/ClaimMcpToolResult"
@@ -93,7 +92,6 @@ type AgentRuntimeBridgeServiceClient interface {
 	AdmitToolControl(ctx context.Context, in *AdmitToolControlRequest, opts ...grpc.CallOption) (*AdmitToolControlResponse, error)
 	CancelToolCall(ctx context.Context, in *CancelToolCallRequest, opts ...grpc.CallOption) (*CancelToolCallResponse, error)
 	AwaitToolCall(ctx context.Context, in *AwaitToolCallRequest, opts ...grpc.CallOption) (*AwaitToolCallResponse, error)
-	AuthorizeWebToolExecution(ctx context.Context, in *AuthorizeWebToolExecutionRequest, opts ...grpc.CallOption) (*AuthorizeWebToolExecutionResponse, error)
 	ResolveTransientAttachment(ctx context.Context, in *ResolveTransientAttachmentRequest, opts ...grpc.CallOption) (*ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(ctx context.Context, in *ResolveAttachmentRequest, opts ...grpc.CallOption) (*ResolveAttachmentResponse, error)
 	ClaimMcpToolResult(ctx context.Context, in *ClaimMcpToolResultRequest, opts ...grpc.CallOption) (*ClaimMcpToolResultResponse, error)
@@ -403,16 +401,6 @@ func (c *agentRuntimeBridgeServiceClient) AwaitToolCall(ctx context.Context, in 
 	return out, nil
 }
 
-func (c *agentRuntimeBridgeServiceClient) AuthorizeWebToolExecution(ctx context.Context, in *AuthorizeWebToolExecutionRequest, opts ...grpc.CallOption) (*AuthorizeWebToolExecutionResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(AuthorizeWebToolExecutionResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimeBridgeService_AuthorizeWebToolExecution_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *agentRuntimeBridgeServiceClient) ResolveTransientAttachment(ctx context.Context, in *ResolveTransientAttachmentRequest, opts ...grpc.CallOption) (*ResolveTransientAttachmentResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ResolveTransientAttachmentResponse)
@@ -536,7 +524,6 @@ type AgentRuntimeBridgeServiceServer interface {
 	AdmitToolControl(context.Context, *AdmitToolControlRequest) (*AdmitToolControlResponse, error)
 	CancelToolCall(context.Context, *CancelToolCallRequest) (*CancelToolCallResponse, error)
 	AwaitToolCall(context.Context, *AwaitToolCallRequest) (*AwaitToolCallResponse, error)
-	AuthorizeWebToolExecution(context.Context, *AuthorizeWebToolExecutionRequest) (*AuthorizeWebToolExecutionResponse, error)
 	ResolveTransientAttachment(context.Context, *ResolveTransientAttachmentRequest) (*ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(context.Context, *ResolveAttachmentRequest) (*ResolveAttachmentResponse, error)
 	ClaimMcpToolResult(context.Context, *ClaimMcpToolResultRequest) (*ClaimMcpToolResultResponse, error)
@@ -642,9 +629,6 @@ func (UnimplementedAgentRuntimeBridgeServiceServer) CancelToolCall(context.Conte
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) AwaitToolCall(context.Context, *AwaitToolCallRequest) (*AwaitToolCallResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AwaitToolCall not implemented")
-}
-func (UnimplementedAgentRuntimeBridgeServiceServer) AuthorizeWebToolExecution(context.Context, *AuthorizeWebToolExecutionRequest) (*AuthorizeWebToolExecutionResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method AuthorizeWebToolExecution not implemented")
 }
 func (UnimplementedAgentRuntimeBridgeServiceServer) ResolveTransientAttachment(context.Context, *ResolveTransientAttachmentRequest) (*ResolveTransientAttachmentResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveTransientAttachment not implemented")
@@ -1217,24 +1201,6 @@ func _AgentRuntimeBridgeService_AwaitToolCall_Handler(srv interface{}, ctx conte
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimeBridgeService_AuthorizeWebToolExecution_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AuthorizeWebToolExecutionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentRuntimeBridgeServiceServer).AuthorizeWebToolExecution(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentRuntimeBridgeService_AuthorizeWebToolExecution_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimeBridgeServiceServer).AuthorizeWebToolExecution(ctx, req.(*AuthorizeWebToolExecutionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _AgentRuntimeBridgeService_ResolveTransientAttachment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ResolveTransientAttachmentRequest)
 	if err := dec(in); err != nil {
@@ -1519,10 +1485,6 @@ var AgentRuntimeBridgeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AwaitToolCall",
 			Handler:    _AgentRuntimeBridgeService_AwaitToolCall_Handler,
-		},
-		{
-			MethodName: "AuthorizeWebToolExecution",
-			Handler:    _AgentRuntimeBridgeService_AuthorizeWebToolExecution_Handler,
 		},
 		{
 			MethodName: "ResolveTransientAttachment",

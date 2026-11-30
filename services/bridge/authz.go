@@ -66,7 +66,6 @@ func isRuntimePodBridgeAPIMethod(method string) bool {
 		bridgev1.AgentRuntimeBridgeService_AdmitToolControl_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_CancelToolCall_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AwaitToolCall_FullMethodName,
-		bridgev1.AgentRuntimeBridgeService_AuthorizeWebToolExecution_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_CommitRuntimeTermination_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_StoreThreadPrompt_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AppendRuntimeNotification_FullMethodName,

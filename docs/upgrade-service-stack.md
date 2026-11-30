@@ -155,7 +155,7 @@ unchanged (1800 seconds). Pre-release builds of this stack read
 `TETRAL_QUEUE_DRAIN_TIMEOUT_MS` for Queue and `TETRAL_SERVICE_DRAIN_TIMEOUT_MS`
 for Web Connector, Provider Gateway and MCP Connector.
 
-The six workloads in the table below now read one drain key,
+The five workloads in the table below now read one drain key,
 `TETRAL_DRAIN_TIMEOUT_MS`. API, Auth and Event Stream keep their fixed
 10-second drain windows, and Git Proxy keeps its own seconds key. The
 cancellation-join keys stay distinct: the Go workloads in the table read
@@ -168,7 +168,6 @@ milliseconds, and an invalid value is a startup error.
 | [Bridge](../services/bridge/README.md#lifecycle-settings) | 40000, positive; must exceed the admission and release attempt timeouts (3000 and 5000 by default) | `TETRAL_CANCEL_JOIN_TIMEOUT_MS`, 5000 | drain + join ≤ 50000 | `lifecycle.bridgeDrainMs`, `lifecycle.cancelJoinMs` |
 | [Job Runner](../services/job-runner/README.md#process-lifecycle) | 30000, positive | `TETRAL_CANCEL_JOIN_TIMEOUT_MS`, 5000 | drain + join ≤ 35000 | `lifecycle.runnerDrainMs`, `lifecycle.cancelJoinMs` |
 | [Queue](../services/queue/README.md#startup-configuration) | 10000, 1–25000 | `TETRAL_CANCEL_JOIN_TIMEOUT_MS`, 5000 | drain + join ≤ 25000 | `lifecycle.queueDrainMs`, `lifecycle.cancelJoinMs` |
-| [Web Connector](../services/web-connector/README.md#process-diagnostics) | 10000, 1–20000 | `TETRAL_CANCEL_JOIN_TIMEOUT_MS`, 5000 (1–25000) | drain + join ≤ 25000 | `lifecycle.webDrainMs`, `lifecycle.cancelJoinMs` |
 | [Provider Gateway](../services/gateway/README.md#process-lifecycle) | 30000, positive | `TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS`, 5000 | drain + join + 5000 < 60000 | `lifecycle.providerDrainMs`, `lifecycle.providerJoinMs` |
 | MCP Connector (same section) | 30000, positive | `TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS`, 5000 | drain + join + 5000 < 60000 | `lifecycle.mcpDrainMs`, `lifecycle.mcpJoinMs` |
 
@@ -209,7 +208,7 @@ windows.
 | Istio images | none | the unmodified upstream `istio/proxyv2` and `istio/pilot` 1.31.1 images, pinned by digest in [`deploy/dependencies.lock.json`](../deploy/dependencies.lock.json); no custom or patched Istio image is used |
 | `routing.*` values | none | `routing.revision` must be `1-31-1`, and any other value fails rendering; `routing.trustDomain` must equal the mesh trust domain used to render Istiod. Pre-release `routing.enabled` and `routing.version` are not values; routing is not optional. |
 | Public edge | ingress-nginx Ingresses `tetral-public-api`, `tetral-event-stream` and `git-proxy`, with `edge.tlsSecretName` | Envoy Gateway resources rendered when `edge.enabled=true`, with `edge.gatewayClassName`, `edge.apiHost`, `edge.apiTLSSecretName`, `edge.gitTLSSecretName` and the native trust references; `edge.tlsSecretName` is not read |
-| Gateway workload | one combined `gateway` Deployment, HPA, Service, ServiceAccount, ConfigMap, NetworkPolicies and TokenReview RBAC | independent Provider Gateway, MCP Connector and Web Connector Deployments, each with its own ServiceAccount, Service and `replicas.*` value; the Provider Gateway HPA is `autoscaling.providerGateway` |
+| Gateway workload | one combined `gateway` Deployment, HPA, Service, ServiceAccount, ConfigMap, NetworkPolicies and TokenReview RBAC | independent Provider Gateway and MCP Connector Deployments, each with its own ServiceAccount, Service and `replicas.*` value; the Provider Gateway HPA is `autoscaling.providerGateway` |
 | Job Runner | a `job-runner` container in the Bridge Pod, sized by `resources.bridgeJobRunner`, with the `bridge-visibility` Role and RoleBinding | its own Deployment sized by `resources.jobRunner` and `replicas.jobRunner`, with the `job-runner-visibility` Role and RoleBinding |
 | `cilium.enabled` default | `true` | `false`: six ordinary NetworkPolicies carry the API-server path, so set `network.apiServerPeers` and `network.apiServerPort` to the endpoint NetworkPolicy evaluates after Service translation, typically the control-plane endpoint addresses and their port rather than the `kubernetes` ClusterIP. A mismatch surfaces as stalled work, not as a failed install. Set `cilium.enabled=true` explicitly to keep the six API-server Cilium policies. |
 | `network.publicIngressPeers` | the default selector admitted the ingress-nginx controller namespace labelled `tetral.ai/network-role=public-ingress` on port 8080 | it must select the Envoy Gateway data plane, which it admits on business HTTP 8080 and on Auth's Check port 9095. Under the default selector, label `envoy-gateway-system` and remove the label from the ingress-nginx namespace; otherwise replace the value with a peer that describes the Envoy Gateway data plane. |

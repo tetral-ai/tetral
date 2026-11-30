@@ -39,7 +39,6 @@ describe("McpConnectorServiceShell", () => {
     const observed=shutdown.then(()=>{completed=true;},error=>{completed=true;return error;});
     await new Promise(resolve=>setTimeout(resolve,45));expect(completed).toBe(false);
     release();
-    // Metrics must not claim a worker joined before the held SDK operation returns.
 expect(await observed).toBeInstanceOf(Error);
     expect(service.metricsText()).toContain('operation="shutdown_drain",outcome="timeout"} 1');
     expect(service.metricsText()).toContain('operation="shutdown_cancel_join",outcome="timeout"} 1');await worker;
@@ -53,8 +52,6 @@ expect(await observed).toBeInstanceOf(Error);
     }
     logger.close();
     await service.shutdown(new Date(Date.now()+30));
-    // Post-drain admission records exactly one rejected sample per RPC and no
-    // other change, so relabeling as error or double counting is visible.
     const operationCounts=(text:string)=>Object.fromEntries(text.split("\n")
       .filter(line=>line.startsWith("tetral_long_operation_duration_seconds_count{")&&/operation="(ListMcpTools|RunMcpTool)"/.test(line))
       .map(line=>[line.slice(0,line.lastIndexOf(" ")),Number(line.slice(line.lastIndexOf(" ")+1))]));
@@ -87,7 +84,6 @@ expect(await observed).toBeInstanceOf(Error);
   test("omits platform collisions while leaving family collisions to Bridge", async () => {
     const client = new RecordingMcpClient();
     const platformNames = [
-      "web",
       "memory",
       "spawn_agent",
       "send_message",
@@ -580,7 +576,7 @@ expect(await observed).toBeInstanceOf(Error);
       readonly ready?: boolean;
       readonly idempotencyStore?: McpIdempotencyStore;
       readonly errorKind: string;
-      readonly cause: string; // the record's error.message
+      readonly cause: string;
     }> = [
       {
         name: "authentication",
@@ -592,7 +588,6 @@ expect(await observed).toBeInstanceOf(Error);
       { name: "readiness", ready: false, errorKind: "mcp_not_ready", cause: "mcp connector not ready" },
       { name: "validation", request: validRunRequest({ toolUseEventId: "" }), errorKind: "mcp_invalid_input", cause: "invalid internal request" },
       { name: "claim transport", idempotencyStore: new ThrowingClaimIdempotencyStore(), errorKind: "mcp_connection_failed", cause: "claim transport unavailable" },
-      // The stored result is tool output; the JSON parser's own error would quote it.
       {
         name: "claim of a stored result that is not JSON",
         idempotencyStore: new ThrowingClaimIdempotencyStore(() => parseStoredRunMcpToolResponse('{"response": canary_tool_output}')),
@@ -1418,7 +1413,6 @@ class AllowingAuthenticator implements McpAuthenticator {
   }
 }
 
-/** Holds each record as it is written, at DEBUG and with every repeat, so a test reads what an operator would. */
 class MemoryLogger implements McpConnectorLogger {
   readonly records: unknown[] = [];
   readonly levels: Array<"info" | "warn" | "error"> = [];

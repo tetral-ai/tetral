@@ -568,10 +568,6 @@ func TestGetProjectsPublicSessionUsageDTO(t *testing.T) {
 			Ephemeral1hInputTokens: &ephemeral1h,
 			Ephemeral5mInputTokens: &ephemeral5m,
 		},
-		ServerToolUse: UsageServerToolUse{
-			WebSearchRequests: 2,
-			WebFetchRequests:  1,
-		},
 	}
 	store.sessions[stored.ID] = stored
 
@@ -585,9 +581,6 @@ func TestGetProjectsPublicSessionUsageDTO(t *testing.T) {
 	if response.Usage.CacheCreation.Ephemeral1hInputTokens == nil || *response.Usage.CacheCreation.Ephemeral1hInputTokens != 2 {
 		t.Fatalf("usage cache_creation 1h = %v; want 2", response.Usage.CacheCreation.Ephemeral1hInputTokens)
 	}
-	if response.Usage.ServerToolUse.WebSearchRequests != 2 || response.Usage.ServerToolUse.WebFetchRequests != 1 {
-		t.Fatalf("usage server_tool_use = %+v; want web search/fetch counts", response.Usage.ServerToolUse)
-	}
 	encoded, err := json.Marshal(response)
 	if err != nil {
 		t.Fatalf("Marshal response: %v", err)
@@ -599,8 +592,7 @@ func TestGetProjectsPublicSessionUsageDTO(t *testing.T) {
 		`"usage":{"input_tokens":11`,
 		`"output_tokens":7`,
 		`"cache_creation":{"ephemeral_1h_input_tokens":2,"ephemeral_5m_input_tokens":0}`,
-		`"cache_read_input_tokens":3`,
-		`"server_tool_use":{"web_search_requests":2,"web_fetch_requests":1}`,
+		`"cache_read_input_tokens":3}`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("response JSON missing %s: %s", want, body)
@@ -649,10 +641,6 @@ func TestThreadResponseProjectsThreadUsageDTO(t *testing.T) {
 			CacheReadInputTokens: 5,
 			CacheCreation: UsageCacheCreation{
 				Ephemeral1hInputTokens: &ephemeral1h,
-			},
-			ServerToolUse: UsageServerToolUse{
-				WebSearchRequests: 3,
-				WebFetchRequests:  2,
 			},
 		},
 	}

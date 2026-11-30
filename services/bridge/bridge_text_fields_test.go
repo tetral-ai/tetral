@@ -259,7 +259,6 @@ var bridgeTextFields = map[string]string{
 	"CancelToolCallRequest.tool_use_event_id":                      "identifier",
 	"AwaitToolCallRequest.tool_use_event_id":                       "identifier",
 	"ToolCallSettled.settlement_json":                              "removed:RS-20",
-	"AuthorizeWebToolExecutionRequest.tool_use_event_id":           "identifier",
 	"RegisterRuntimeProcessRequest.runtime_process_id":             "identifier",
 	"RegisterRuntimeProcessResponse.runtime_process_id":            "identifier",
 	"RegisterRuntimeProcessResponse.registration_receipt":          "identifier",

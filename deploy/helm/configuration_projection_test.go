@@ -26,7 +26,6 @@ import (
 	gitproxy "github.com/tetral-ai/tetral/services/git-proxy"
 	runner "github.com/tetral-ai/tetral/services/job-runner"
 	queueservice "github.com/tetral-ai/tetral/services/queue"
-	webconnector "github.com/tetral-ai/tetral/services/web-connector"
 )
 
 func configurationMap(value any) map[string]any { result, _ := value.(map[string]any); return result }
@@ -426,7 +425,7 @@ func TestConfigurationInventoryHasCurrentOwnerSources(t *testing.T) {
 			}
 		}
 	}
-	expected := strings.Fields("go-database-pool bun-database-pool resource-metadata diagnostics auth-listeners-and-exchange internal-authentication runtime-process-custody job-runner bridge queue cleanup computer-hub blob-transport provider-gateway mcp-connector runtime-pod runtime-bridge-rpc-deadlines event-stream git-proxy web-connector api-and-bootstrap kubernetes-visibility runtime-installed-configuration domain-protocol-storage deployment-policy build-release-verification documentation-workflow preview-broker transport-security")
+	expected := strings.Fields("go-database-pool bun-database-pool resource-metadata diagnostics auth-listeners-and-exchange internal-authentication runtime-process-custody job-runner bridge queue cleanup computer-hub blob-transport provider-gateway mcp-connector runtime-pod runtime-bridge-rpc-deadlines event-stream git-proxy api-and-bootstrap kubernetes-visibility runtime-installed-configuration domain-protocol-storage deployment-policy build-release-verification documentation-workflow preview-broker transport-security")
 	if catalog.SchemaVersion != 1 || len(seen) != len(expected) {
 		t.Fatal("configuration semantic coverage differs")
 	}
@@ -592,13 +591,6 @@ func checkGoOwningParsers(t *testing.T, envs map[string]projectionEnv) {
 	}
 	if g.DrainGrace != 1800*time.Second {
 		t.Fatal("Git drain/rotation mirror differs")
-	}
-	w, err := webconnector.LoadConfig(envs["web-connector"])
-	if err != nil {
-		t.Fatalf("Web parser: %v", err)
-	}
-	if w.DrainTimeout != 10*time.Second || w.CancelJoinTimeout != 5*time.Second {
-		t.Fatal("Web join projection differs")
 	}
 }
 

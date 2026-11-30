@@ -64,7 +64,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
                 },
                 configs: BTreeMap::from([
                     (
-                        "web_fetch".to_owned(),
+                        "edit".to_owned(),
                         ToolConfig {
                             enabled: Some(false),
                             permission_policy: None,

@@ -497,12 +497,10 @@ export interface RuntimeToolSettlement {
 
 export interface RuntimeToolCompleted {
   outputJson: string;
-  serverToolUse: ServerToolUseUsage | undefined;
 }
 
 export interface RuntimeToolError {
   errorJson: string;
-  serverToolUse: ServerToolUseUsage | undefined;
 }
 
 export interface RuntimeToolCancelled {
@@ -994,11 +992,6 @@ export interface RuntimeToolDeclaration {
   routeCapability: string;
   mcpServerName?: string | undefined;
   leadingReasoning: RuntimeContextReasoning[];
-}
-
-export interface ServerToolUseUsage {
-  webSearchRequests: number;
-  webFetchRequests: number;
 }
 
 export interface WriteEventResponse {
@@ -1500,22 +1493,6 @@ export interface AwaitToolCallResponse {
 
 export interface ToolCallSettled {
   settlementJson: string;
-}
-
-export interface AuthorizeWebToolExecutionRequest {
-  scope: RuntimeScope | undefined;
-  toolUseEventId: string;
-}
-
-export interface AuthorizeWebToolExecutionResponse {
-  authorized?: WebToolExecutionAuthorized | undefined;
-  stale?: WebToolExecutionStale | undefined;
-}
-
-export interface WebToolExecutionAuthorized {
-}
-
-export interface WebToolExecutionStale {
 }
 
 export interface RegisterRuntimeProcessRequest {
@@ -2575,16 +2552,13 @@ export const RuntimeToolSettlement: MessageFns<RuntimeToolSettlement> = {
 };
 
 function createBaseRuntimeToolCompleted(): RuntimeToolCompleted {
-  return { outputJson: "", serverToolUse: undefined };
+  return { outputJson: "" };
 }
 
 export const RuntimeToolCompleted: MessageFns<RuntimeToolCompleted> = {
   encode(message: RuntimeToolCompleted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.outputJson !== "") {
       writer.uint32(10).string(message.outputJson);
-    }
-    if (message.serverToolUse !== undefined) {
-      ServerToolUseUsage.encode(message.serverToolUse, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -2604,14 +2578,6 @@ export const RuntimeToolCompleted: MessageFns<RuntimeToolCompleted> = {
           message.outputJson = reader.string();
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.serverToolUse = ServerToolUseUsage.decode(reader, reader.uint32());
-          continue;
-        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2628,11 +2594,6 @@ export const RuntimeToolCompleted: MessageFns<RuntimeToolCompleted> = {
         : isSet(object.output_json)
         ? globalThis.String(object.output_json)
         : "",
-      serverToolUse: isSet(object.serverToolUse)
-        ? ServerToolUseUsage.fromJSON(object.serverToolUse)
-        : isSet(object.server_tool_use)
-        ? ServerToolUseUsage.fromJSON(object.server_tool_use)
-        : undefined,
     };
   },
 
@@ -2640,9 +2601,6 @@ export const RuntimeToolCompleted: MessageFns<RuntimeToolCompleted> = {
     const obj: any = {};
     if (message.outputJson !== "") {
       obj.outputJson = message.outputJson;
-    }
-    if (message.serverToolUse !== undefined) {
-      obj.serverToolUse = ServerToolUseUsage.toJSON(message.serverToolUse);
     }
     return obj;
   },
@@ -2653,24 +2611,18 @@ export const RuntimeToolCompleted: MessageFns<RuntimeToolCompleted> = {
   fromPartial<I extends Exact<DeepPartial<RuntimeToolCompleted>, I>>(object: I): RuntimeToolCompleted {
     const message = createBaseRuntimeToolCompleted();
     message.outputJson = object.outputJson ?? "";
-    message.serverToolUse = (object.serverToolUse !== undefined && object.serverToolUse !== null)
-      ? ServerToolUseUsage.fromPartial(object.serverToolUse)
-      : undefined;
     return message;
   },
 };
 
 function createBaseRuntimeToolError(): RuntimeToolError {
-  return { errorJson: "", serverToolUse: undefined };
+  return { errorJson: "" };
 }
 
 export const RuntimeToolError: MessageFns<RuntimeToolError> = {
   encode(message: RuntimeToolError, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.errorJson !== "") {
       writer.uint32(10).string(message.errorJson);
-    }
-    if (message.serverToolUse !== undefined) {
-      ServerToolUseUsage.encode(message.serverToolUse, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -2690,14 +2642,6 @@ export const RuntimeToolError: MessageFns<RuntimeToolError> = {
           message.errorJson = reader.string();
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.serverToolUse = ServerToolUseUsage.decode(reader, reader.uint32());
-          continue;
-        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2714,11 +2658,6 @@ export const RuntimeToolError: MessageFns<RuntimeToolError> = {
         : isSet(object.error_json)
         ? globalThis.String(object.error_json)
         : "",
-      serverToolUse: isSet(object.serverToolUse)
-        ? ServerToolUseUsage.fromJSON(object.serverToolUse)
-        : isSet(object.server_tool_use)
-        ? ServerToolUseUsage.fromJSON(object.server_tool_use)
-        : undefined,
     };
   },
 
@@ -2726,9 +2665,6 @@ export const RuntimeToolError: MessageFns<RuntimeToolError> = {
     const obj: any = {};
     if (message.errorJson !== "") {
       obj.errorJson = message.errorJson;
-    }
-    if (message.serverToolUse !== undefined) {
-      obj.serverToolUse = ServerToolUseUsage.toJSON(message.serverToolUse);
     }
     return obj;
   },
@@ -2739,9 +2675,6 @@ export const RuntimeToolError: MessageFns<RuntimeToolError> = {
   fromPartial<I extends Exact<DeepPartial<RuntimeToolError>, I>>(object: I): RuntimeToolError {
     const message = createBaseRuntimeToolError();
     message.errorJson = object.errorJson ?? "";
-    message.serverToolUse = (object.serverToolUse !== undefined && object.serverToolUse !== null)
-      ? ServerToolUseUsage.fromPartial(object.serverToolUse)
-      : undefined;
     return message;
   },
 };
@@ -11293,90 +11226,6 @@ export const RuntimeToolDeclaration: MessageFns<RuntimeToolDeclaration> = {
   },
 };
 
-function createBaseServerToolUseUsage(): ServerToolUseUsage {
-  return { webSearchRequests: 0, webFetchRequests: 0 };
-}
-
-export const ServerToolUseUsage: MessageFns<ServerToolUseUsage> = {
-  encode(message: ServerToolUseUsage, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.webSearchRequests !== 0) {
-      writer.uint32(8).int64(message.webSearchRequests);
-    }
-    if (message.webFetchRequests !== 0) {
-      writer.uint32(16).int64(message.webFetchRequests);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ServerToolUseUsage {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseServerToolUseUsage();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 8) {
-            break;
-          }
-
-          message.webSearchRequests = longToNumber(reader.int64());
-          continue;
-        }
-        case 2: {
-          if (tag !== 16) {
-            break;
-          }
-
-          message.webFetchRequests = longToNumber(reader.int64());
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ServerToolUseUsage {
-    return {
-      webSearchRequests: isSet(object.webSearchRequests)
-        ? globalThis.Number(object.webSearchRequests)
-        : isSet(object.web_search_requests)
-        ? globalThis.Number(object.web_search_requests)
-        : 0,
-      webFetchRequests: isSet(object.webFetchRequests)
-        ? globalThis.Number(object.webFetchRequests)
-        : isSet(object.web_fetch_requests)
-        ? globalThis.Number(object.web_fetch_requests)
-        : 0,
-    };
-  },
-
-  toJSON(message: ServerToolUseUsage): unknown {
-    const obj: any = {};
-    if (message.webSearchRequests !== 0) {
-      obj.webSearchRequests = Math.round(message.webSearchRequests);
-    }
-    if (message.webFetchRequests !== 0) {
-      obj.webFetchRequests = Math.round(message.webFetchRequests);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ServerToolUseUsage>, I>>(base?: I): ServerToolUseUsage {
-    return ServerToolUseUsage.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ServerToolUseUsage>, I>>(object: I): ServerToolUseUsage {
-    const message = createBaseServerToolUseUsage();
-    message.webSearchRequests = object.webSearchRequests ?? 0;
-    message.webFetchRequests = object.webFetchRequests ?? 0;
-    return message;
-  },
-};
-
 function createBaseWriteEventResponse(): WriteEventResponse {
   return { committed: undefined, duplicate: undefined, stale: undefined };
 }
@@ -19703,262 +19552,6 @@ export const ToolCallSettled: MessageFns<ToolCallSettled> = {
   },
 };
 
-function createBaseAuthorizeWebToolExecutionRequest(): AuthorizeWebToolExecutionRequest {
-  return { scope: undefined, toolUseEventId: "" };
-}
-
-export const AuthorizeWebToolExecutionRequest: MessageFns<AuthorizeWebToolExecutionRequest> = {
-  encode(message: AuthorizeWebToolExecutionRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.scope !== undefined) {
-      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
-    }
-    if (message.toolUseEventId !== "") {
-      writer.uint32(18).string(message.toolUseEventId);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): AuthorizeWebToolExecutionRequest {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseAuthorizeWebToolExecutionRequest();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.scope = RuntimeScope.decode(reader, reader.uint32());
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.toolUseEventId = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): AuthorizeWebToolExecutionRequest {
-    return {
-      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
-      toolUseEventId: isSet(object.toolUseEventId)
-        ? globalThis.String(object.toolUseEventId)
-        : isSet(object.tool_use_event_id)
-        ? globalThis.String(object.tool_use_event_id)
-        : "",
-    };
-  },
-
-  toJSON(message: AuthorizeWebToolExecutionRequest): unknown {
-    const obj: any = {};
-    if (message.scope !== undefined) {
-      obj.scope = RuntimeScope.toJSON(message.scope);
-    }
-    if (message.toolUseEventId !== "") {
-      obj.toolUseEventId = message.toolUseEventId;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<AuthorizeWebToolExecutionRequest>, I>>(
-    base?: I,
-  ): AuthorizeWebToolExecutionRequest {
-    return AuthorizeWebToolExecutionRequest.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<AuthorizeWebToolExecutionRequest>, I>>(
-    object: I,
-  ): AuthorizeWebToolExecutionRequest {
-    const message = createBaseAuthorizeWebToolExecutionRequest();
-    message.scope = (object.scope !== undefined && object.scope !== null)
-      ? RuntimeScope.fromPartial(object.scope)
-      : undefined;
-    message.toolUseEventId = object.toolUseEventId ?? "";
-    return message;
-  },
-};
-
-function createBaseAuthorizeWebToolExecutionResponse(): AuthorizeWebToolExecutionResponse {
-  return { authorized: undefined, stale: undefined };
-}
-
-export const AuthorizeWebToolExecutionResponse: MessageFns<AuthorizeWebToolExecutionResponse> = {
-  encode(message: AuthorizeWebToolExecutionResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.authorized !== undefined) {
-      WebToolExecutionAuthorized.encode(message.authorized, writer.uint32(10).fork()).join();
-    }
-    if (message.stale !== undefined) {
-      WebToolExecutionStale.encode(message.stale, writer.uint32(18).fork()).join();
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): AuthorizeWebToolExecutionResponse {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseAuthorizeWebToolExecutionResponse();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.authorized = WebToolExecutionAuthorized.decode(reader, reader.uint32());
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.stale = WebToolExecutionStale.decode(reader, reader.uint32());
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): AuthorizeWebToolExecutionResponse {
-    return {
-      authorized: isSet(object.authorized) ? WebToolExecutionAuthorized.fromJSON(object.authorized) : undefined,
-      stale: isSet(object.stale) ? WebToolExecutionStale.fromJSON(object.stale) : undefined,
-    };
-  },
-
-  toJSON(message: AuthorizeWebToolExecutionResponse): unknown {
-    const obj: any = {};
-    if (message.authorized !== undefined) {
-      obj.authorized = WebToolExecutionAuthorized.toJSON(message.authorized);
-    }
-    if (message.stale !== undefined) {
-      obj.stale = WebToolExecutionStale.toJSON(message.stale);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<AuthorizeWebToolExecutionResponse>, I>>(
-    base?: I,
-  ): AuthorizeWebToolExecutionResponse {
-    return AuthorizeWebToolExecutionResponse.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<AuthorizeWebToolExecutionResponse>, I>>(
-    object: I,
-  ): AuthorizeWebToolExecutionResponse {
-    const message = createBaseAuthorizeWebToolExecutionResponse();
-    message.authorized = (object.authorized !== undefined && object.authorized !== null)
-      ? WebToolExecutionAuthorized.fromPartial(object.authorized)
-      : undefined;
-    message.stale = (object.stale !== undefined && object.stale !== null)
-      ? WebToolExecutionStale.fromPartial(object.stale)
-      : undefined;
-    return message;
-  },
-};
-
-function createBaseWebToolExecutionAuthorized(): WebToolExecutionAuthorized {
-  return {};
-}
-
-export const WebToolExecutionAuthorized: MessageFns<WebToolExecutionAuthorized> = {
-  encode(_: WebToolExecutionAuthorized, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): WebToolExecutionAuthorized {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseWebToolExecutionAuthorized();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(_: any): WebToolExecutionAuthorized {
-    return {};
-  },
-
-  toJSON(_: WebToolExecutionAuthorized): unknown {
-    const obj: any = {};
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<WebToolExecutionAuthorized>, I>>(base?: I): WebToolExecutionAuthorized {
-    return WebToolExecutionAuthorized.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<WebToolExecutionAuthorized>, I>>(_: I): WebToolExecutionAuthorized {
-    const message = createBaseWebToolExecutionAuthorized();
-    return message;
-  },
-};
-
-function createBaseWebToolExecutionStale(): WebToolExecutionStale {
-  return {};
-}
-
-export const WebToolExecutionStale: MessageFns<WebToolExecutionStale> = {
-  encode(_: WebToolExecutionStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): WebToolExecutionStale {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseWebToolExecutionStale();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(_: any): WebToolExecutionStale {
-    return {};
-  },
-
-  toJSON(_: WebToolExecutionStale): unknown {
-    const obj: any = {};
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<WebToolExecutionStale>, I>>(base?: I): WebToolExecutionStale {
-    return WebToolExecutionStale.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<WebToolExecutionStale>, I>>(_: I): WebToolExecutionStale {
-    const message = createBaseWebToolExecutionStale();
-    return message;
-  },
-};
-
 function createBaseRegisterRuntimeProcessRequest(): RegisterRuntimeProcessRequest {
   return { runtimeProcessId: "" };
 }
@@ -22275,19 +21868,6 @@ export const AgentRuntimeBridgeServiceService = {
       Buffer.from(AwaitToolCallResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): AwaitToolCallResponse => AwaitToolCallResponse.decode(value),
   },
-  authorizeWebToolExecution: {
-    path: "/tetral.bridge.v1.AgentRuntimeBridgeService/AuthorizeWebToolExecution" as const,
-    requestStream: false as const,
-    responseStream: false as const,
-    requestSerialize: (value: AuthorizeWebToolExecutionRequest): Buffer =>
-      Buffer.from(AuthorizeWebToolExecutionRequest.encode(value).finish()),
-    requestDeserialize: (value: Buffer): AuthorizeWebToolExecutionRequest =>
-      AuthorizeWebToolExecutionRequest.decode(value),
-    responseSerialize: (value: AuthorizeWebToolExecutionResponse): Buffer =>
-      Buffer.from(AuthorizeWebToolExecutionResponse.encode(value).finish()),
-    responseDeserialize: (value: Buffer): AuthorizeWebToolExecutionResponse =>
-      AuthorizeWebToolExecutionResponse.decode(value),
-  },
   resolveTransientAttachment: {
     path: "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveTransientAttachment" as const,
     requestStream: false as const,
@@ -22432,7 +22012,6 @@ export interface AgentRuntimeBridgeServiceServer extends UntypedServiceImplement
   admitToolControl: handleUnaryCall<AdmitToolControlRequest, AdmitToolControlResponse>;
   cancelToolCall: handleUnaryCall<CancelToolCallRequest, CancelToolCallResponse>;
   awaitToolCall: handleUnaryCall<AwaitToolCallRequest, AwaitToolCallResponse>;
-  authorizeWebToolExecution: handleUnaryCall<AuthorizeWebToolExecutionRequest, AuthorizeWebToolExecutionResponse>;
   resolveTransientAttachment: handleUnaryCall<ResolveTransientAttachmentRequest, ResolveTransientAttachmentResponse>;
   resolveAttachment: handleUnaryCall<ResolveAttachmentRequest, ResolveAttachmentResponse>;
   claimMcpToolResult: handleUnaryCall<ClaimMcpToolResultRequest, ClaimMcpToolResultResponse>;
@@ -22879,21 +22458,6 @@ export interface AgentRuntimeBridgeServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: AwaitToolCallResponse) => void,
-  ): ClientUnaryCall;
-  authorizeWebToolExecution(
-    request: AuthorizeWebToolExecutionRequest,
-    callback: (error: ServiceError | null, response: AuthorizeWebToolExecutionResponse) => void,
-  ): ClientUnaryCall;
-  authorizeWebToolExecution(
-    request: AuthorizeWebToolExecutionRequest,
-    metadata: Metadata,
-    callback: (error: ServiceError | null, response: AuthorizeWebToolExecutionResponse) => void,
-  ): ClientUnaryCall;
-  authorizeWebToolExecution(
-    request: AuthorizeWebToolExecutionRequest,
-    metadata: Metadata,
-    options: Partial<CallOptions>,
-    callback: (error: ServiceError | null, response: AuthorizeWebToolExecutionResponse) => void,
   ): ClientUnaryCall;
   resolveTransientAttachment(
     request: ResolveTransientAttachmentRequest,

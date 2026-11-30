@@ -416,30 +416,6 @@
       "field_presence": "Only names backed by the listed owning emitters/builders are mapped here. Shared failure/resource fields may be added by the common diagnostic sink; canonical permission alone does not imply emission."
     },
     {
-      "id": "web-connector",
-      "owner": "services/web-connector",
-      "sources": [
-        "services/web-connector/config.go",
-        "services/web-connector/service.go",
-        "services/web-connector/backend.go",
-        "internal/workload/failure.go"
-      ],
-      "optional_fields": [
-        "backend.api",
-        "backend.error.name",
-        "backend.error.status",
-        "error.class",
-        "error.code",
-        "error.message_safe",
-        "error.message"
-      ],
-      "emission_policy": "Normalized backend taxonomy and fixed safe text for a backend failure; no full URLs/key material/raw backend JSON/backend errors. A failure of the job store records its cause as error.message. Tool-visible page text/references are tool results, never stderr.",
-      "proofs": [
-        "services/web-connector/metrics_test.go"
-      ],
-      "field_presence": "Only names backed by the listed owning emitters/builders are mapped here. Shared failure/resource fields may be added by the common diagnostic sink; canonical permission alone does not imply emission."
-    },
-    {
       "id": "storage-cli-and-protocol-output",
       "owner": "owning storage and command boundaries",
       "sources": [
@@ -6891,29 +6867,6 @@
           "level": "ERROR",
           "log_type": "app"
         },
-        "gateway_web_misrouted": {
-          "audience": "operators",
-          "errors": {
-            "web_not_served_here": {
-              "class": "runtime_error",
-              "message_safe": "web execution is served by the web-connector port",
-              "cause": true
-            }
-          },
-          "fields": {
-            "caller.service_account": "string",
-            "component": "string",
-            "error.class": "string",
-            "error.code": "string",
-            "error.message": "string",
-            "error.message_safe": "string",
-            "event.kind": "string",
-            "grpc.method": "string",
-            "operation": "string"
-          },
-          "level": "INFO",
-          "log_type": "app"
-        },
         "platform_provider_key_quarantined": {
           "audience": "operators",
           "errors": {
@@ -8426,90 +8379,6 @@
           },
           "level": "ERROR",
           "log_type": "app"
-        }
-      }
-    },
-    "web-connector": {
-      "source": "services/web-connector/observability.json",
-      "events": {
-        "web.backend.unmatched_client_error": {
-          "level": "WARN",
-          "log_type": "app",
-          "audience": "operators",
-          "fields": {
-            "backend.api": "string",
-            "backend.error.name": "string",
-            "backend.error.status": "integer",
-            "error.class": "string",
-            "error.code": "string",
-            "error.message_safe": "string",
-            "operation": "string"
-          },
-          "errors": {
-            "unmatched_client_error": {
-              "class": "backend_error",
-              "message_safe": "web backend rejected the request",
-              "no_cause": "web_backend_response"
-            }
-          }
-        },
-        "web.drain.joined": {
-          "level": "INFO",
-          "log_type": "app",
-          "audience": "operators",
-          "fields": {
-            "closeout.active_count": "integer",
-            "operation": "string",
-            "shutdown.phase": "string"
-          }
-        },
-        "web.drain.started": {
-          "level": "INFO",
-          "log_type": "app",
-          "audience": "operators",
-          "fields": {
-            "closeout.active_count": "integer",
-            "operation": "string",
-            "shutdown.phase": "string"
-          }
-        },
-        "web.idempotency.conflict": {
-          "level": "WARN",
-          "log_type": "app",
-          "audience": "operators",
-          "fields": {
-            "error.class": "string",
-            "error.code": "string",
-            "error.message": "string",
-            "error.message_safe": "string",
-            "operation": "string"
-          },
-          "errors": {
-            "idempotency_conflict": {
-              "class": "idempotency_error",
-              "message_safe": "web tool delivery conflict",
-              "cause": true
-            }
-          }
-        },
-        "web.idempotency.lookup_failed": {
-          "level": "WARN",
-          "log_type": "app",
-          "audience": "operators",
-          "fields": {
-            "error.class": "string",
-            "error.code": "string",
-            "error.message": "string",
-            "error.message_safe": "string",
-            "operation": "string"
-          },
-          "errors": {
-            "cache_unavailable": {
-              "class": "storage_error",
-              "message_safe": "web idempotency lookup unavailable",
-              "cause": true
-            }
-          }
         }
       }
     },

@@ -12,7 +12,7 @@ import { CachedPlatformCredentialPool, ProviderCredentialResolver, SQLGatewayCre
 import { createPlatformKeyPhaseObserver, parsePlatformKeyArgs, runPlatformKeyCLI } from "../../../../scripts/platform-key.js";
 import { validProviderRequest } from "./fixtures.js";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
-import type { ProviderRequest, ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { PlatformKeyPhase, PlatformKeySQL } from "../../../../scripts/platform-key.js";
 
 const MasterKeyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

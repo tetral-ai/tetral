@@ -80,7 +80,6 @@ pub enum NoCauseSource {
     ToolOutput,
     McpServerResponse,
     ModelResponse,
-    WebBackendResponse,
     RemoteGitOutput,
     CliReport,
     PanicMessage,

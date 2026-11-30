@@ -37,10 +37,6 @@ func (s *PostgreSQLBridgeAPIStore) SettleToolResult(
 	if err != nil {
 		return nil, err
 	}
-	serverToolUse, err := runtimeToolSettlementServerUsage(settlement)
-	if err != nil {
-		return nil, err
-	}
 	requestJSON, err := json.Marshal(map[string]any{
 		"operation_kind": bridgeOpSettleToolResult,
 		"settlement":     canonicalSettlement,
@@ -104,9 +100,6 @@ func (s *PostgreSQLBridgeAPIStore) SettleToolResult(
 		if toolEventType == "agent.mcp_tool_use" {
 			resultEventType = "agent.mcp_tool_result"
 		}
-		if serverToolUse.Present && (resultEventType != "agent.tool_result" || tool.ToolName != "web" || tool.MCPServerName != "") {
-			return status.Error(codes.InvalidArgument, "server tool usage requires a web tool result")
-		}
 
 		projection, err := runtimecontrol.SettleRuntimeToolPartTx(ctx, tx, request.GetScope(), tool.ModelRequestID, settlement, now)
 		if err != nil {
@@ -143,11 +136,6 @@ func (s *PostgreSQLBridgeAPIStore) SettleToolResult(
 				return err
 			}
 			stagedMCPResultUsed = stagedMCPResult.ToolUseEventID != ""
-		}
-		if serverToolUse.Present {
-			if err := incrementSessionServerToolUsageTx(ctx, tx, request.GetScope(), serverToolUse, now); err != nil {
-				return err
-			}
 		}
 		if err := runtimecontrol.InsertOperationTx(ctx, tx, request.GetScope(), runtimecontrol.OperationInsert{
 			Operation: bridgeOpSettleToolResult, SourceKind: bridgeOpSettleToolResult,
@@ -199,20 +187,6 @@ func durableToolResultExistsTx(
 
 func toolSettlementStaleResponse() *bridgev1.SettleToolResultResponse {
 	return &bridgev1.SettleToolResultResponse{Outcome: &bridgev1.SettleToolResultResponse_Stale{Stale: &bridgev1.ToolResultStale{}}}
-}
-
-func runtimeToolSettlementServerUsage(settlement *bridgev1.RuntimeToolSettlement) (normalizedServerToolUseUsage, error) {
-	if settlement == nil {
-		return normalizedServerToolUseUsage{CanonicalJSON: "null"}, nil
-	}
-	switch outcome := settlement.GetOutcome().(type) {
-	case *bridgev1.RuntimeToolSettlement_Completed:
-		return normalizeServerToolUseUsage(outcome.Completed.GetServerToolUse())
-	case *bridgev1.RuntimeToolSettlement_Error:
-		return normalizeServerToolUseUsage(outcome.Error.GetServerToolUse())
-	default:
-		return normalizedServerToolUseUsage{CanonicalJSON: "null"}, nil
-	}
 }
 
 func loadDurableToolSettlementTargetTx(

@@ -296,7 +296,7 @@ func TestPostgreSQLSessionStoreProjectsSessionUsageJSON(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	usageJSON := `{"request_count":4,"input_tokens":11,"output_tokens":7,"cache_read_input_tokens":3,"cache_creation":{"ephemeral_1h_input_tokens":2,"ephemeral_5m_input_tokens":0},"web_search_requests":6,"web_fetch_requests":5,"reasoning_output_tokens":99,"provider_usage_json":{"opaque":true}}`
+	usageJSON := `{"request_count":4,"input_tokens":11,"output_tokens":7,"cache_read_input_tokens":3,"cache_creation":{"ephemeral_1h_input_tokens":2,"ephemeral_5m_input_tokens":0},"reasoning_output_tokens":99,"provider_usage_json":{"opaque":true}}`
 	if _, err := admin.ExecContext(ctx,
 		`UPDATE sessions
 		    SET usage_json = $3
@@ -335,9 +335,6 @@ func assertSessionUsageProjection(t *testing.T, usage session.Usage) {
 	}
 	if usage.CacheCreation.Ephemeral5mInputTokens == nil || *usage.CacheCreation.Ephemeral5mInputTokens != 0 {
 		t.Fatalf("usage cache_creation 5m = %v; want 0", usage.CacheCreation.Ephemeral5mInputTokens)
-	}
-	if usage.ServerToolUse.WebSearchRequests != 6 || usage.ServerToolUse.WebFetchRequests != 5 {
-		t.Fatalf("usage server_tool_use = %+v; want projected web counts", usage.ServerToolUse)
 	}
 }
 
@@ -1111,8 +1108,8 @@ func TestPostgreSQLSessionStorePublicThreadUsageIsScopedToThread(t *testing.T) {
 	now := time.Date(2026, 6, 9, 15, 30, 0, 0, time.UTC)
 	createStoreSessionWithPrimaryThread(t, store, "sesn_thread_usage", "thread_usage_main", "agent_thread_usage", "env_thread_usage", now)
 	seedSessionThread(t, admin, workspace.DefaultID, "sesn_thread_usage", "thread_usage_child", "thread_usage_main", "subagent", "public", "idle", now.Add(time.Minute), nil)
-	seedThreadRequestUsage(t, admin, "sesn_thread_usage", "thread_usage_main", "mreq_usage_main", 11, 7, 3, 2, 1, 2)
-	seedThreadRequestUsage(t, admin, "sesn_thread_usage", "thread_usage_child", "mreq_usage_child", 29, 13, 5, 4, 3, 4)
+	seedThreadRequestUsage(t, admin, "sesn_thread_usage", "thread_usage_main", "mreq_usage_main", 11, 7, 3, 2)
+	seedThreadRequestUsage(t, admin, "sesn_thread_usage", "thread_usage_child", "mreq_usage_child", 29, 13, 5, 4)
 
 	listed, err := store.ListThreads(ctx, workspace.DefaultID, "sesn_thread_usage", session.ThreadListOptions{Limit: 10})
 	if err != nil {
@@ -1136,7 +1133,7 @@ func TestPostgreSQLSessionStorePublicThreadUsageIsScopedToThread(t *testing.T) {
 	assertThreadUsage(t, archived.Usage, 29, 13, 5, 4)
 }
 
-func seedThreadRequestUsage(t *testing.T, db *sql.DB, sessionID string, threadID string, modelRequestID string, inputTokens int64, outputTokens int64, cacheRead int64, cacheWrite int64, webSearch int64, webFetch int64) {
+func seedThreadRequestUsage(t *testing.T, db *sql.DB, sessionID string, threadID string, modelRequestID string, inputTokens int64, outputTokens int64, cacheRead int64, cacheWrite int64) {
 	t.Helper()
 	runtimeWriteID := "rwrite_" + modelRequestID
 	if _, err := db.ExecContext(context.Background(),
@@ -1150,10 +1147,7 @@ func seedThreadRequestUsage(t *testing.T, db *sql.DB, sessionID string, threadID
 		t.Fatalf("seed thread request usage: %v", err)
 	}
 	payload, err := json.Marshal(map[string]any{
-		"model_usage": map[string]any{
-			"web_search_requests": webSearch,
-			"web_fetch_requests":  webFetch,
-		},
+		"model_usage": map[string]any{},
 	})
 	if err != nil {
 		t.Fatalf("marshal thread request-end payload: %v", err)
@@ -1175,9 +1169,6 @@ func assertThreadUsage(t *testing.T, got session.Usage, inputTokens int64, outpu
 	}
 	if got.CacheCreation.Ephemeral1hInputTokens == nil || *got.CacheCreation.Ephemeral1hInputTokens != cacheWrite {
 		t.Fatalf("thread cache creation = %+v; want %d", got.CacheCreation, cacheWrite)
-	}
-	if got.ServerToolUse.WebSearchRequests != 0 || got.ServerToolUse.WebFetchRequests != 0 {
-		t.Fatalf("thread usage retained session-only server tool counters: %+v", got.ServerToolUse)
 	}
 }
 

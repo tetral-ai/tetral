@@ -3,8 +3,6 @@
 build:
 	go build ./...
 
-# The runner is built first and run as the recipe's own command, so the
-# SIGTERM that make passes on reaches it; go run does not pass it on.
 TEST_RUNNER := .test-results/bin/tetral-test
 
 test-runner:
@@ -24,15 +22,10 @@ lint:
 	golangci-lint run ./...
 	cd services/agent-runtime && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
 
-# vulncheck is the full symbol-level vulnerability gate; CI runs the same scan
-# one package tree per process. The scanner binary is run directly because go
-# tool exits 0 when the tool it runs dies of a signal, which would pass a
-# killed scan.
 vulncheck:
 	"$$(go tool -n govulncheck)" ./...
 	python3 scripts/check-envoy-secret-helper.py
 
-# run is an alias for the public API workload.
 run: run-api
 
 run-api:
@@ -62,9 +55,5 @@ run-auth:
 run-queue:
 	go run ./services/queue/cmd/tetral-queue
 
-run-web-connector:
-	go run ./services/web-connector/cmd/web-connector
-
-# integration-test runs the Engine integration package directly.
 integration-test:
 	go test -race ./integration

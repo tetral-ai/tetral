@@ -1157,69 +1157,6 @@ func incrementSessionUsageJSON(current string, usage runtimecontrol.Usage) (stri
 	return runtimecontrol.MarshalJSON(payload)
 }
 
-func incrementSessionServerToolUsageJSON(current string, usage normalizedServerToolUseUsage) (string, error) {
-	payload := make(map[string]any)
-	if strings.TrimSpace(current) != "" {
-		decoder := json.NewDecoder(strings.NewReader(current))
-		decoder.UseNumber()
-		if err := decoder.Decode(&payload); err != nil {
-			return "", status.Error(codes.FailedPrecondition, "session usage projection is malformed")
-		}
-	}
-	serverToolUse := make(map[string]any)
-	if existing, ok := payload["server_tool_use"].(map[string]any); ok {
-		serverToolUse = existing
-	} else if payload["server_tool_use"] != nil {
-		return "", status.Error(codes.FailedPrecondition, "session usage projection is malformed")
-	}
-	webSearch, err := checkedUsageCounterAdd(payload["web_search_requests"], usage.WebSearchRequests)
-	if err != nil {
-		return "", err
-	}
-	webFetch, err := checkedUsageCounterAdd(payload["web_fetch_requests"], usage.WebFetchRequests)
-	if err != nil {
-		return "", err
-	}
-	publicSearch, err := checkedUsageCounterAdd(serverToolUse["web_search_requests"], usage.WebSearchRequests)
-	if err != nil {
-		return "", err
-	}
-	publicFetch, err := checkedUsageCounterAdd(serverToolUse["web_fetch_requests"], usage.WebFetchRequests)
-	if err != nil {
-		return "", err
-	}
-	payload["web_search_requests"] = webSearch
-	payload["web_fetch_requests"] = webFetch
-	serverToolUse["web_search_requests"] = publicSearch
-	serverToolUse["web_fetch_requests"] = publicFetch
-	payload["server_tool_use"] = serverToolUse
-	return runtimecontrol.MarshalJSON(payload)
-}
-
-func checkedUsageCounterAdd(current any, delta int64) (int64, error) {
-	value := int64(0)
-	switch typed := current.(type) {
-	case nil:
-	case json.Number:
-		parsed, err := typed.Int64()
-		if err != nil || parsed < 0 {
-			return 0, status.Error(codes.FailedPrecondition, "session usage projection is malformed")
-		}
-		value = parsed
-	case float64:
-		if typed < 0 || typed != float64(int64(typed)) {
-			return 0, status.Error(codes.FailedPrecondition, "session usage projection is malformed")
-		}
-		value = int64(typed)
-	default:
-		return 0, status.Error(codes.FailedPrecondition, "session usage projection is malformed")
-	}
-	if delta < 0 || value > int64(^uint64(0)>>1)-delta {
-		return 0, status.Error(codes.InvalidArgument, "server tool usage counters overflow")
-	}
-	return value + delta, nil
-}
-
 func jsonNumberAsInt64(value any) int64 {
 	switch typed := value.(type) {
 	case int64:

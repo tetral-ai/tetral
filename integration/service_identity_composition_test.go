@@ -2,11 +2,8 @@ package integration
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -29,7 +26,6 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
 	grpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
@@ -41,9 +37,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
-	gatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
-	web "github.com/tetral-ai/tetral/services/web-connector"
 )
 
 const identityBindingKey = "service-identity-binding-key-at-least-32-bytes"
@@ -209,48 +203,6 @@ func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 		goOutcomes = append(goOutcomes, map[string]any{"receiver": "bridge", "method": "cross-role method", "caller": edge.token, "code": codes.PermissionDenied.String(), "receiverEntered": false})
 	}
 
-	blobs := blob.NewFakeBlobStore()
-	backend := &identityWebBackend{}
-	service := web.NewService(blobs, backend, web.NewBindingVerifier([]byte(identityBindingKey), time.Now), web.NewMetrics(), time.Now, nil)
-	var webEntries atomic.Int64
-	webConn := startIdentityReceiver(t, internalgrpc.Config{ServiceName: "web-connector", Authenticator: authenticator(account("tetral-agent-runtime", "agent-runtime")), MethodAuthorizer: web.MethodAuthorizer, Register: func(s *grpc.Server) { web.Register(s, service) }, ServerOptions: []grpc.ServerOption{grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		webEntries.Add(1)
-		return handler(ctx, req)
-	})}})
-	webClient := gatewayv1.NewProviderGatewayServiceClient(webConn)
-	request := &gatewayv1.RunWebRequest{WorkspaceId: "default", SessionId: "sesn_identity", SessionThreadId: "thrd_identity", BindingId: scope.Binding.BindingId, BindingGeneration: scope.Binding.BindingGeneration, RuntimeProcessId: scope.Binding.RuntimeProcessId, ToolUseEventId: "sevt_identity", Input: &gatewayv1.WebToolInput{SearchQuery: []*gatewayv1.WebSearchQuery{{Q: "identity fixture"}}}}
-	request.RuntimeBindingToken = issued.GetRuntimeBindingToken()
-	response, err := webClient.RunWeb(identityContext("runtime"), request)
-	if err != nil || response.GetStatus() != gatewayv1.RunWebStatus_RUN_WEB_STATUS_COMPLETED || backend.calls.Load() != 1 || blobs.Len() == 0 {
-		t.Fatalf("authorized web outcome=%v error=%v calls=%d objects=%d", response, err, backend.calls.Load(), blobs.Len())
-	}
-	goOutcomes = append(goOutcomes, map[string]any{"receiver": "web", "method": "RunWeb", "caller": "runtime", "business": "completed", "backendCalls": 1, "blobPersisted": true, "bindingVerified": true})
-	for _, token := range []string{"runner", "bridge", "provider", "mcp", "oldgateway", "wrongns", "expired", "wrongaud"} {
-		beforeEntry, beforeCalls, beforeObjects := webEntries.Load(), backend.calls.Load(), blobs.Len()
-		_, err := webClient.RunWeb(identityContext(token), request)
-		want := codes.PermissionDenied
-		if token == "expired" || token == "wrongaud" {
-			want = codes.Unauthenticated
-		}
-		if status.Code(err) != want || webEntries.Load() != beforeEntry || backend.calls.Load() != beforeCalls || blobs.Len() != beforeObjects {
-			t.Fatalf("denied Web token=%s error=%v changed business effects", token, err)
-		}
-		goOutcomes = append(goOutcomes, map[string]any{"receiver": "web", "method": "RunWeb", "caller": token, "code": want.String(), "receiverEntered": false, "backendAndBlobsUnchanged": true})
-	}
-	request.RuntimeBindingToken = identitySignedBinding(request, "other-pod", time.Now().Add(time.Minute).Unix())
-	beforeCalls, beforeObjects := backend.calls.Load(), blobs.Len()
-	_, err = webClient.RunWeb(identityContext("runtime"), request)
-	if status.Code(err) != codes.PermissionDenied || backend.calls.Load() != beforeCalls || blobs.Len() != beforeObjects {
-		t.Fatalf("wrong Web binding bypassed fence: %v", err)
-	}
-	goOutcomes = append(goOutcomes, map[string]any{"receiver": "web", "method": "RunWeb", "caller": "runtime", "binding": "wrong reviewed pod", "code": codes.PermissionDenied.String(), "backendAndBlobsUnchanged": true})
-	request.RuntimeBindingToken = issued.GetRuntimeBindingToken()
-	request.RuntimeProcessId = "retired-process"
-	_, err = webClient.RunWeb(identityContext("runtime"), request)
-	if status.Code(err) != codes.PermissionDenied || backend.calls.Load() != beforeCalls || blobs.Len() != beforeObjects {
-		t.Fatalf("wrong Web process bypassed binding fence: %v", err)
-	}
-	goOutcomes = append(goOutcomes, map[string]any{"receiver": "web", "method": "RunWeb", "caller": "runtime", "binding": "wrong process", "code": codes.PermissionDenied.String(), "backendAndBlobsUnchanged": true})
 	if receipts() != initialReceipts {
 		t.Fatal("identity composition changed durable Bridge receipts")
 	}
@@ -275,7 +227,7 @@ func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 	if err := json.Unmarshal(output, &proof); err != nil {
 		t.Fatalf("Bun identity proof decode: %v\n%s", err, output)
 	}
-	if len(proof.Rows) < 30 || proof.ToolEffects != 1 || proof.ProviderCredentialReads != 1 || proof.ProviderPoolSelections != 1 || proof.Cleanup != "all receivers stopped" || reviews.Load() < 40 {
+	if len(proof.Rows) < 30 || proof.ToolEffects != 1 || proof.ProviderCredentialReads != 1 || proof.ProviderPoolSelections != 1 || proof.Cleanup != "all receivers stopped" || reviews.Load() < 31 {
 		t.Fatalf("incomplete receiver proof: %s reviews=%d", output, reviews.Load())
 	}
 	goProof, err := json.Marshal(goOutcomes)
@@ -284,7 +236,7 @@ func TestSeparatedServiceWorkloadAuthentication(t *testing.T) {
 	}
 	t.Logf("Go identity outcomes: %s", goProof)
 	t.Logf("Bun identity outcomes: %s", output)
-	t.Logf("real Go Bridge/Web and Bun Provider/MCP receivers accepted exact owners; %d Bun outcomes; TokenReviews=%d", len(proof.Rows), reviews.Load())
+	t.Logf("real Go Bridge and Bun Provider/MCP receivers accepted exact owners; %d Bun outcomes; TokenReviews=%d", len(proof.Rows), reviews.Load())
 }
 
 func identityContext(token string) context.Context {
@@ -336,24 +288,6 @@ func startIdentityReceiver(t *testing.T, cfg internalgrpc.Config) *grpc.ClientCo
 		t.Fatal(err)
 	}
 	return conn
-}
-
-type identityWebBackend struct{ calls atomic.Int64 }
-
-func (b *identityWebBackend) MaxAttemptsPerCall() int { return 1 }
-func (b *identityWebBackend) Search(context.Context, string, []string) ([]web.SearchHit, web.BackendOutcome) {
-	b.calls.Add(1)
-	return []web.SearchHit{{URL: "https://example.com/", Title: "identity fixture", Description: "controlled search"}}, web.BackendOutcome{Kind: web.BackendSuccess, Requests: 1}
-}
-func (b *identityWebBackend) Fetch(context.Context, string) (web.Page, web.BackendOutcome) {
-	panic("unexpected identity fixture fetch")
-}
-func identitySignedBinding(request *gatewayv1.RunWebRequest, pod string, expiry int64) string {
-	payload, _ := json.Marshal(map[string]any{"v": 1, "workspace_id": request.GetWorkspaceId(), "session_id": request.GetSessionId(), "session_thread_id": request.GetSessionThreadId(), "binding_id": request.GetBindingId(), "binding_generation": request.GetBindingGeneration(), "runtime_pod_uid": pod, "runtime_process_id": request.GetRuntimeProcessId(), "exp": expiry})
-	encoded := base64.RawURLEncoding.EncodeToString(payload)
-	mac := hmac.New(sha256.New, []byte(identityBindingKey))
-	_, _ = mac.Write([]byte(encoded))
-	return fmt.Sprintf("rtbt_v1.%s.%s", encoded, base64.RawURLEncoding.EncodeToString(mac.Sum(nil)))
 }
 
 func seedIdentitySession(t *testing.T, db *sql.DB) {

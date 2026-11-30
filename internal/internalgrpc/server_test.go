@@ -26,13 +26,10 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-// newTestLogger captures the records the boundary writes, DEBUG included.
 func newTestLogger(t *testing.T, buffer *bytes.Buffer) *slog.Logger {
 	return workloadtest.Logger(t, buffer, "test-service", "")
 }
 
-// assertNothingAboveDebug checks that the boundary left a failed call's
-// record to the component that handles it.
 func assertNothingAboveDebug(t *testing.T, output string) {
 	t.Helper()
 	for _, level := range []string{`"level":"INFO"`, `"level":"WARN"`, `"level":"ERROR"`} {
@@ -71,9 +68,7 @@ func TestInternalGRPCRegistersCallbackAndHealthService(t *testing.T) {
 	}
 }
 
-// Only Run binds: the constructors return a server for a caller-owned listener
-// and never open one that nothing serves or closes.
-func TestInternalGRPCConstructorsNeverBind(t *testing.T) {
+func TestOnlyRunBindsAListener(t *testing.T) {
 	binds := 0
 	cfg := Config{
 		ServiceName:   "test-service",
@@ -87,11 +82,8 @@ func TestInternalGRPCConstructorsNeverBind(t *testing.T) {
 	if _, err := NewServer(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := NewServerWithHealth(cfg); err != nil {
-		t.Fatal(err)
-	}
 	if binds != 0 {
-		t.Fatalf("constructors bound %d listeners", binds)
+		t.Fatalf("NewServer bound %d listeners", binds)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -104,8 +96,6 @@ func TestInternalGRPCConstructorsNeverBind(t *testing.T) {
 	}
 }
 
-// A handler's own failure is recorded by the component that handles it, so
-// the boundary keeps even Internal and ResourceExhausted at DEBUG.
 func TestInternalGRPCRecordsHandlerFailuresOnlyAtDebug(t *testing.T) {
 	for _, code := range []codes.Code{codes.Internal, codes.ResourceExhausted} {
 		var buffer bytes.Buffer
@@ -407,8 +397,7 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 	defer func() { _ = conn.Close() }()
 
 	authCtx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", "Bearer health-token"))
-	// A health Watch opened before shutdown stays open through GracefulStop and
-	// receives status transitions, so it can observe NOT_SERVING during the drain.
+
 	watchStream, err := healthv1.NewHealthClient(conn).Watch(authCtx, &healthv1.HealthCheckRequest{})
 	if err != nil {
 		t.Fatalf("health Watch: %v", err)
@@ -418,7 +407,6 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 		t.Fatalf("initial health status = %v err=%v; want SERVING", first.GetStatus(), err)
 	}
 
-	// Keep one unary RPC in flight so GracefulStop cannot complete until released.
 	callDone := make(chan error, 1)
 	go func() {
 		callDone <- conn.Invoke(authCtx, testMethod, &emptypb.Empty{}, &emptypb.Empty{})
@@ -429,7 +417,6 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 		t.Fatal("in-flight handler did not start")
 	}
 
-	// Begin shutdown: Run must flip health NOT_SERVING before GracefulStop blocks on the drain.
 	cancelRun()
 	for {
 		next, recvErr := watchStream.Recv()
@@ -441,7 +428,6 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 		}
 	}
 
-	// GracefulStop is still draining: the in-flight call has not completed yet.
 	select {
 	case err := <-callDone:
 		t.Fatalf("in-flight call completed before release; GracefulStop already finished: %v", err)
@@ -452,8 +438,7 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 	if err := <-callDone; err != nil {
 		t.Fatalf("in-flight call error after release: %v", err)
 	}
-	// Close the client so the long-lived health Watch stream ends; GracefulStop
-	// also waits on open streams, so leaving it open would pin the drain open.
+
 	_ = conn.Close()
 	select {
 	case err := <-runDone:

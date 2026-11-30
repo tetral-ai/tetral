@@ -46,7 +46,7 @@ func TestBuildSessionConfigMatchesItsGoldenTextOnEveryBuild(t *testing.T) {
 		{
 			name:      "toolsets",
 			mainAgent: `{"name":"operator","model":"anthropic/claude-sonnet-5-5","system":"Operate.","tools":[{"type":"tetral_agent_toolset"}],"mcp_servers":[]}`,
-			installed: `{"tools":[{"type":"tetral_agent_toolset","default_config":{"enabled":true,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"web_fetch","enabled":false},{"name":"bash","permission_policy":{"type":"always_allow"}}]},` +
+			installed: `{"tools":[{"type":"tetral_agent_toolset","default_config":{"enabled":true,"permission_policy":{"type":"always_ask"}},"configs":[{"name":"edit","enabled":false},{"name":"bash","permission_policy":{"type":"always_allow"}}]},` +
 				`{"type":"mcp_toolset", "mcp_server_name":"github","default_config":{"enabled":false}},{"type":"mcp_toolset","mcp_server_name":"cua","configs":[{"name":"click","enabled":true}]},` +
 				`{"type":"custom","name":"lookup_ticket","description":"Find a ticket.","input_schema":{"type":"object","properties":{"id":{"type":"string"}}}},{"type":"custom","name":"page_oncall","input_schema":{"type":"object"}}],` +
 				`"mcp_servers":[{"type":"url","name":"github","url":"https://mcp.github.example/sse","authorization_token":"secret"},{"type":"local","name":"cua","command":"cua-driver"}]}`,

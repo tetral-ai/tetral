@@ -34,7 +34,6 @@ service AgentRuntimeBridgeService {
   rpc AdmitToolControl(AdmitToolControlRequest) returns (AdmitToolControlResponse);
   rpc CancelToolCall(CancelToolCallRequest) returns (CancelToolCallResponse);
   rpc AwaitToolCall(AwaitToolCallRequest) returns (AwaitToolCallResponse);
-  rpc AuthorizeWebToolExecution(AuthorizeWebToolExecutionRequest) returns (AuthorizeWebToolExecutionResponse);
   rpc ResolveTransientAttachment(ResolveTransientAttachmentRequest) returns (ResolveTransientAttachmentResponse);
   rpc ResolveAttachment(ResolveAttachmentRequest) returns (ResolveAttachmentResponse);
   rpc ClaimMcpToolResult(ClaimMcpToolResultRequest) returns (ClaimMcpToolResultResponse);
@@ -142,12 +141,10 @@ message RuntimeToolSettlement {
 
 message RuntimeToolCompleted {
   string output_json = 1;
-  ServerToolUseUsage server_tool_use = 2;
 }
 
 message RuntimeToolError {
   string error_json = 1;
-  ServerToolUseUsage server_tool_use = 2;
 }
 
 message RuntimeToolCancelled {
@@ -654,7 +651,6 @@ message WriteEventRequest {
   reserved 7;
   reserved "session_visible";
   reserved 8, 9;
-  reserved "server_tool_use";
   RuntimeContextDelta assistant_context_delta = 10;
   reserved 11, 12;
   reserved "mcp_materialization_handle", "sandbox_result_digest";
@@ -689,11 +685,6 @@ message RuntimeToolDeclaration {
   repeated RuntimeContextReasoning leading_reasoning = 9;
 }
 
-message ServerToolUseUsage {
-  int64 web_search_requests = 1;
-  int64 web_fetch_requests = 2;
-}
-
 message WriteEventResponse {
   oneof outcome {
     WriteEventCommitted committed = 1;
@@ -723,7 +714,6 @@ message SettleToolResultRequest {
   RuntimeScope scope = 1;
   RuntimeToolSettlement settlement = 2;
   reserved 3;
-  reserved "server_tool_use";
 }
 
 message SettleToolResultResponse {
@@ -1208,21 +1198,6 @@ message AwaitToolCallResponse {
 message ToolCallSettled {
   string settlement_json = 1;
 }
-
-message AuthorizeWebToolExecutionRequest {
-  RuntimeScope scope = 1;
-  string tool_use_event_id = 2;
-}
-
-message AuthorizeWebToolExecutionResponse {
-  oneof outcome {
-    WebToolExecutionAuthorized authorized = 1;
-    WebToolExecutionStale stale = 2;
-  }
-}
-
-message WebToolExecutionAuthorized {}
-message WebToolExecutionStale {}
 
 enum RuntimeProcessPhase {
   RUNTIME_PROCESS_PHASE_UNSPECIFIED = 0;

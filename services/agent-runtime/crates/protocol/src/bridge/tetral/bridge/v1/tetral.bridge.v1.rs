@@ -109,15 +109,11 @@ pub mod runtime_tool_settlement {
 pub struct RuntimeToolCompleted {
     #[prost(string, tag="1")]
     pub output_json: ::prost::alloc::string::String,
-    #[prost(message, optional, tag="2")]
-    pub server_tool_use: ::core::option::Option<ServerToolUseUsage>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RuntimeToolError {
     #[prost(string, tag="1")]
     pub error_json: ::prost::alloc::string::String,
-    #[prost(message, optional, tag="2")]
-    pub server_tool_use: ::core::option::Option<ServerToolUseUsage>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RuntimeToolCancelled {
@@ -951,13 +947,6 @@ pub struct RuntimeToolDeclaration {
     pub mcp_server_name: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(message, repeated, tag="9")]
     pub leading_reasoning: ::prost::alloc::vec::Vec<RuntimeContextReasoning>,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ServerToolUseUsage {
-    #[prost(int64, tag="1")]
-    pub web_search_requests: i64,
-    #[prost(int64, tag="2")]
-    pub web_fetch_requests: i64,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WriteEventResponse {
@@ -1847,34 +1836,6 @@ pub mod await_tool_call_response {
 pub struct ToolCallSettled {
     #[prost(string, tag="1")]
     pub settlement_json: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct AuthorizeWebToolExecutionRequest {
-    #[prost(message, optional, tag="1")]
-    pub scope: ::core::option::Option<RuntimeScope>,
-    #[prost(string, tag="2")]
-    pub tool_use_event_id: ::prost::alloc::string::String,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct AuthorizeWebToolExecutionResponse {
-    #[prost(oneof="authorize_web_tool_execution_response::Outcome", tags="1, 2")]
-    pub outcome: ::core::option::Option<authorize_web_tool_execution_response::Outcome>,
-}
-/// Nested message and enum types in `AuthorizeWebToolExecutionResponse`.
-pub mod authorize_web_tool_execution_response {
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(message, tag="1")]
-        Authorized(super::WebToolExecutionAuthorized),
-        #[prost(message, tag="2")]
-        Stale(super::WebToolExecutionStale),
-    }
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WebToolExecutionAuthorized {
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WebToolExecutionStale {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RegisterRuntimeProcessRequest {

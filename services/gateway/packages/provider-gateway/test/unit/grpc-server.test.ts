@@ -131,9 +131,9 @@ describe("Gateway gRPC streaming transport", () => {
         }),
       },
       {
-        name: "web-eight-operations",
+        name: "eight-escaped-strings",
         inputJson: JSON.stringify({
-          search_query: Array.from({ length: 8 }, () => ({ q: "\u0001".repeat(64 * 1024), domains: ["example.test"] })),
+          items: Array.from({ length: 8 }, () => ({ q: "\u0001".repeat(64 * 1024), domains: ["example.test"] })),
         }),
       },
     ];

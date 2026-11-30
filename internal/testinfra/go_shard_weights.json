@@ -193,7 +193,6 @@
         "TestRemovedDriveIsWritableUntilItsAppliedReport": 1410,
         "TestRemovingAComputerAnswersFromItsClosure": 2782,
         "TestRemovingOneComputerLeavesTheOthersOnTheirBindings": 1990,
-        "TestReplicaWebSharedStore": 8237,
         "TestReportSizesFollowTheCallsTool": 13562,
         "TestReportsAndProtocolErrorsNeverShareAnIdentity": 1371,
         "TestReportsForOtherInstructionsChangeNothing": 1494,
@@ -856,7 +855,6 @@
         "TestPostgreSQLAtomicSubagentCreationRollsBackEveryOwnedFact": 313,
         "TestPostgreSQLBridgeAPIStoreApplyPatchInputSplitRoundTrips": 323,
         "TestPostgreSQLBridgeAPIStoreAttachmentResolversClassifyStaleScopeAsInvalidArgument": 706,
-        "TestPostgreSQLBridgeAPIStoreAuthorizesOnlyExecutableWebRoute": 216,
         "TestPostgreSQLBridgeAPIStoreCommitInputsFencesRuntimeInboxBinding": 242,
         "TestPostgreSQLBridgeAPIStoreCommitInputsProjectsAcceptedMessage": 330,
         "TestPostgreSQLBridgeAPIStoreCommitInputsProjectsCompletionMailOnMainExactlyOnce": 272,
@@ -1238,14 +1236,6 @@
     "github.com/tetral-ai/tetral/services/queue/gen/tetral/queue/v1": {
       "elapsed_ms": 0,
       "overhead_ms": 152
-    },
-    "github.com/tetral-ai/tetral/services/web-connector": {
-      "elapsed_ms": 6500,
-      "overhead_ms": 3005
-    },
-    "github.com/tetral-ai/tetral/services/web-connector/cmd/web-connector": {
-      "elapsed_ms": 0,
-      "overhead_ms": 294
     }
   },
   "cpu_models": {

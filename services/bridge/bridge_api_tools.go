@@ -79,34 +79,6 @@ func lockExecutableToolRouteTx(
 	return nil
 }
 
-func (s *PostgreSQLBridgeAPIStore) AuthorizeWebToolExecution(ctx context.Context, request *bridgev1.AuthorizeWebToolExecutionRequest) (*bridgev1.AuthorizeWebToolExecutionResponse, error) {
-	if err := validateDurableToolTarget(request.GetScope(), request.GetToolUseEventId()); err != nil {
-		return nil, err
-	}
-	var response *bridgev1.AuthorizeWebToolExecutionResponse
-	err := s.withScopeTx(ctx, request.GetScope(), "agentruntimebridge.authorize_web_tool_execution", func(tx *dbconnect.Tx) error {
-		if err := verifyRuntimeScopeTx(ctx, tx, request.GetScope()); err != nil {
-			return err
-		}
-		if err := lockExecutableToolRouteTx(ctx, tx, request.GetScope(), request.GetToolUseEventId(), "web_execute"); err != nil {
-			if status.Code(err) == codes.FailedPrecondition {
-				response = &bridgev1.AuthorizeWebToolExecutionResponse{Outcome: &bridgev1.AuthorizeWebToolExecutionResponse_Stale{Stale: &bridgev1.WebToolExecutionStale{}}}
-				return nil
-			}
-			return err
-		}
-		response = &bridgev1.AuthorizeWebToolExecutionResponse{Outcome: &bridgev1.AuthorizeWebToolExecutionResponse_Authorized{Authorized: &bridgev1.WebToolExecutionAuthorized{}}}
-		return nil
-	})
-	if err != nil {
-		if runtimecontrol.IsScopeSupersededError(err) {
-			return &bridgev1.AuthorizeWebToolExecutionResponse{Outcome: &bridgev1.AuthorizeWebToolExecutionResponse_Stale{Stale: &bridgev1.WebToolExecutionStale{}}}, nil
-		}
-		return nil, err
-	}
-	return response, nil
-}
-
 func lockSettleableToolRouteTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,

@@ -36,7 +36,6 @@ func TestSeparatedServiceAffectedSelectionIncludesBothOwnersAndConsumers(t *test
 		"integration/replica_attachments_test.go",
 		"integration/replica_public_api_test.go",
 		"integration/replica_public_faults_test.go",
-		"integration/replica_web_connector_test.go",
 		"services/gateway/packages/provider-gateway/test/fixtures/replica-attachments.ts",
 		"internal/runtimecontrol/control.go",
 		"internal/internalgrpc/auth/config.go",
@@ -46,8 +45,6 @@ func TestSeparatedServiceAffectedSelectionIncludesBothOwnersAndConsumers(t *test
 		"services/job-runner/cmd/job-runner/main.go",
 		"services/bridge/k8s/deployment.yaml",
 		"services/job-runner/k8s/deployment.yaml",
-		"services/web-connector/authz.go",
-		"services/web-connector/k8s/deployment.yaml",
 		"services/agent-runtime/k8s/deployment.yaml",
 		"services/gateway/k8s/provider-gateway/configmap.yaml",
 		"services/gateway/k8s/mcp-connector/configmap.yaml",
@@ -95,10 +92,6 @@ func TestSeparatedServiceAffectedSelectionIncludesBothOwnersAndConsumers(t *test
 	}
 }
 
-// Integration compositions render the Helm chart and execute Bun drivers,
-// inputs that Go import traversal cannot see, so a chart-only or driver-only
-// change also selects the integration package. Chart changes keep their
-// deployment checks.
 func TestIntegrationInputSelectionIncludesIntegrationPackage(t *testing.T) {
 	root := serviceSelectionFixture(t)
 	inventory, err := LoadInventory()
@@ -165,8 +158,6 @@ func TestSeparatedServiceManifestSelectionExecutesRawAndHelmInvariants(t *testin
 			raw = raw || slices.Contains(command.Arguments, "./deploy/kubernetes")
 			rendered = rendered || slices.Contains(command.Arguments, "./deploy/helm")
 			issuer = issuer || slices.Contains(command.Arguments, "./deploy/istio")
-			// The nested SecretType helper module is outside the root package
-			// listing, so deployment evidence runs its tests with the locked toolchain.
 			if command.WorkingDir == "integration/envoy-gateway-secret-helper" {
 				helper++
 				if !slices.Equal(command.Environment, []string{"GOTOOLCHAIN=" + lock.Gateway.SecretHelper.Toolchain}) {
@@ -203,8 +194,6 @@ func TestSharedTypeScriptOwnersSelectTheirRuntimeConsumers(t *testing.T) {
 			}
 		}
 	}
-	// Explicit known ownership must not turn unrelated paths into a silent
-	// partial run; uncertainty still selects the complete inventory.
 	revision := Revision{ChangedPaths: []string{"unknown-service/settings.yaml"}}
 	selected, err := affectedSelections(t.Context(), t.TempDir(), inventory, &revision)
 	if err != nil || revision.FullFallbackCause == "" || len(selected) != len(inventory.GroupsForProfile("full")) {
@@ -224,8 +213,6 @@ func serviceSelectionFixture(t *testing.T) string {
 		if err := os.MkdirAll(directory, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		// No fixture import edge connects the owners: the cross-service/RPC
-		// relation must be selected explicitly, not accidentally by Go imports.
 		writeTestFile(t, directory, "owner.go", "package owner\n")
 	}
 	return root

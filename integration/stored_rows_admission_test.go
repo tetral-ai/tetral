@@ -148,7 +148,7 @@ func TestAnAnsweredCallIsAdmittedFromItsStoredDecisionBeforeItsCommit(t *testing
 		"denied":                  s.declare(protocol.ToolExecCommand, "machine_tool", "deny"),
 		"with its result":         s.deniedWithResult(protocol.ToolExecCommand, "machine_tool"),
 		"allowed with its result": s.withResult(protocol.ToolExecCommand, "machine_tool", "allow"),
-		"another route":           s.declare(protocol.ToolExecCommand, "web_execute", "allow"),
+		"another route":           s.declare(protocol.ToolExecCommand, "mcp_execute", "allow"),
 	}
 	want := map[string]string{"pending": "pending/", "denied": "resolving/deny", "with its result": "resolved/deny", "allowed with its result": "resolved/allow", "another route": "resolving/allow"}
 	for name, use := range refused {

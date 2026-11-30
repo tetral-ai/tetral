@@ -4,11 +4,11 @@ This workspace owns the Provider Gateway and MCP Connector Bun processes in
 `packages/provider-gateway` and `packages/mcp-connector`. Each runs in its own
 Deployment with its own ServiceAccount, credentials, probes, metrics Service and
 replica setting. Package-owned manifests live under `k8s/provider-gateway/` and
-`k8s/mcp-connector/`. The Go Web Connector runs independently under
-`services/web-connector`; its implementation and manifests belong there.
-Shared protocol, lowering and schema packages remain in this workspace.
+`k8s/mcp-connector/`. Shared protocol, lowering and schema packages remain in
+this workspace; dependencies run one way, `provider-gateway` → `lowering` →
+`protocol`, and nothing in `lowering` or `protocol` imports the process package.
 
-Provider Gateway, MCP, and Web each use an ordinary ClusterIP Service. Routed
+Provider Gateway and MCP each use an ordinary ClusterIP Service. Routed
 mesh upstreams select replicas for each new request while preserving an admitted
 stream on its original upstream. Provider autoscaling targets only `provider-gateway`, with
 its existing minimum of two, maximum of ten and CPU target of 70 percent.
@@ -68,7 +68,7 @@ runs only after the prior succeeds.
 
 | Stage | Action | Failure |
 | --- | --- | --- |
-| Authenticate | Verify the runtime workload token and the per-thread `runtime_binding_token` (scope triple, binding id/generation, pod UID, Runtime process ID, expiry) | gRPC `UNAUTHENTICATED`/`PERMISSION_DENIED` before any credential is resolved |
+| Authenticate | Verify the runtime workload token and the per-thread `runtime_binding_token` (scope triple, binding id/generation, pod UID, Runtime process ID, expiry) | gRPC `UNAUTHENTICATED`/`PERMISSION_DENIED` before any credential is resolved; a failed TokenReview answers `UNAUTHENTICATED` and its own error reaches only the operator record |
 | Readiness | Reject if the process is not ready | gRPC `UNAVAILABLE` ("gateway service not ready") — transient, runtime retries |
 | Admission | Bounded concurrent in-flight turns (`TurnAdmissionGate`, default 8, `TETRAL_GATEWAY_MAX_CONCURRENT_TURNS`) | fast retryable `provider-error` rather than event-loop queueing |
 | Validate | `validateProviderRequest` (pure, in `packages/protocol`) | deterministic `INVALID_ARGUMENT` — **non-retryable** for that turn |
@@ -83,7 +83,8 @@ report. Every frame has a consecutive `frame_sequence` beginning at one. Request
 must explicitly set `output_contract_version = 2`; absent, older, or unknown
 versions fail before attachment, credential, or provider work. There is no fragment
 wire fallback. Runtime supplies the acknowledged `model_request_start_event_id`,
-thread role, and visibility from its loaded identity.
+thread role, and visibility from its loaded identity; an unspecified thread role
+never authorizes a preview.
 
 Fragment starts, deltas, ends, and streamed tool arguments stay inside Gateway's
 private normalized union. The assembler checks their lifecycle, immutable tool
@@ -359,7 +360,13 @@ it preserves the stated invariants and passes the named suites.
   independent 32 MiB encoded protobuf carrier, prechecked before send. The response
   server explicitly sets the native HTTP2 session accounting budget to 256 MiB;
   grpc-js's MAX_SAFE_INTEGER default resets multiplexed large responses on declared
-  Bun 1.3.14 in the bounded primitive control. This budget is not a JavaScript heap/RSS cap. Complete text
+  Bun 1.3.14 in the bounded primitive control. This budget is not a JavaScript heap/RSS cap; a change of
+  message size or concurrency recalibrates it. The server retires a connection
+  after five minutes with a thirty-minute grace for its admitted streams, so a
+  Runtime client re-resolves the Service without severing a turn; replica
+  selection stays with the mesh route of
+  `deploy/helm/tetral/templates/internal-routing.yaml`. Keepalive pings go every
+  thirty seconds and close the connection after ten without an answer. Complete text
   retains the 16 MiB canonical JSON limit, tool input 4 MiB, metadata 16 KiB, and
   reasoning 16 parts / 2 MiB per request. These shared contracts are defined once in
   `packages/protocol/src/content-limits.json`, imported by TS, read by the
@@ -575,8 +582,7 @@ it preserves the stated invariants and passes the named suites.
 - **Invariants.** Raw-wire access is confined to the enumerated file-and-purpose
   points — a raw-wire mutation elsewhere is a boundary violation. Provider
   fetches may target only catalog base URLs plus the OAuth issuer/subscription
-  endpoints (the app-layer allowlist, fully separate from the web tool's
-  SSRF classification, which lives in the `web-connector` service). AI SDK
+  endpoints (the app-layer allowlist). AI SDK
   versions are pinned; workspace overrides keep the patched provider utilities
   and their matching provider types consistent across the pinned adapters. Abort
   must deterministically error the stream so the official adapter stream cannot hang.
@@ -996,6 +1002,12 @@ it preserves the stated invariants and passes the named suites.
   tuple. Omitted platform-name collisions are WARN records subject to the
   shared repeated-warning limiter. `RunMcpToolResponse.attachments[]` carry refs
   only — raw/base64 media bytes never appear.
+  An MCP server's own error is the tool's output and never enters a record; a
+  record's message is the connector's own text, followed by the error of an
+  Engine dependency or a typed error's cause. A log or metric sink that fails
+  never changes discovery or a tool settlement. A call forcibly cancelled at
+  shutdown stays owned until it joins, and a command closes the clients it
+  requires only after that.
 - **Conformance.** `service.test.ts`, `bounds.test.ts`, `auth.test.ts`,
   `http-server.test.ts`.
 
@@ -1107,12 +1119,7 @@ conformance suites.
 Neither Gateway process writes `session_events`, `session_messages`, or
 `sessions.usage`; usage rides the `finish` event and Bridge commits it. The
 gateway never chooses or replaces a model. `provider-gateway` contains no MCP
-branch; `mcp-connector` contains no lowering; neither touches sandboxes. The
-`provider-gateway` gRPC service also carries the shared
-`ProviderGatewayService.RunWeb` method but rejects it with `UNIMPLEMENTED`,
-because web execution is served by the independent `web-connector` Service and
-the Runtime Pod dials that port directly. A call arriving on the provider port
-is a misrouted client, not a deferred feature.
+branch; `mcp-connector` contains no lowering; neither touches sandboxes.
 
 ## Operations: platform provider keys
 

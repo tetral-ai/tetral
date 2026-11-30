@@ -68,15 +68,6 @@ impl ProviderGatewayService for AnsweringGateway {
         };
         Ok(Response::new(Box::pin(tokio_stream::iter(events))))
     }
-
-    async fn run_web(
-        &self,
-        _request: Request<gateway::RunWebRequest>,
-    ) -> Result<Response<gateway::RunWebResponse>, Status> {
-        Err(Status::unimplemented(
-            "the test's Gateway runs no web request",
-        ))
-    }
 }
 
 async fn serve(gateway: AnsweringGateway, scope: &Scope) -> SocketAddr {

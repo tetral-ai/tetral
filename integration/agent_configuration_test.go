@@ -96,7 +96,7 @@ func TestTheAPIRefusesEveryUnusableAgentConfigurationAndAcceptsItsValidTwin(t *t
 		{"a built-in config named execute", agent(tools(toolset(configs(named("execute"))))), agent(tools(toolset(configs(named("exec_command")))))},
 		{"a built-in config named bash", agent(tools(toolset(configs(named("bash"))))), agent(tools(toolset(configs(named("write_stdin")))))},
 		{"a built-in config named list_computers", agent(tools(toolset(configs(named("list_computers"))))), agent(tools(toolset(configs(named("view_image")))))},
-		{"a config name listed twice", agent(tools(toolset(configs(named("edit"), named("edit"))))), agent(tools(toolset(configs(named("edit"), named("web")))))},
+		{"a config name listed twice", agent(tools(toolset(configs(named("edit"), named("edit"))))), agent(tools(toolset(configs(named("edit"), named("view_image")))))},
 		{"the policy always_deny", agent(tools(toolset(map[string]any{"default_config": map[string]any{"permission_policy": map[string]any{"type": "always_deny"}}}))),
 			agent(tools(toolset(map[string]any{"default_config": map[string]any{"permission_policy": map[string]any{"type": "always_ask"}}})))},
 		{"an mcp_toolset that names no server", agent(tools(mcpToolset("docs", nil))),

@@ -20,7 +20,7 @@ const (
 	maxCustomToolNameBytes = 128
 )
 
-var coreToolNames = [...]string{"exec_command", "write_stdin", "edit", "view_image", "web"}
+var coreToolNames = [...]string{"exec_command", "write_stdin", "edit", "view_image"}
 
 func CoreToolNames() []string { return slices.Clone(coreToolNames[:]) }
 
@@ -239,7 +239,7 @@ func decodeToolConfigs(raw json.RawMessage, path string, mcp bool) ([]toolConfig
 				return nil, &ValidationError{Message: fmt.Sprintf("%s.name must be 1-%d Unicode code points", itemPath, maxMCPToolConfigNameCodePoints)}
 			}
 		} else if !slices.Contains(coreToolNames[:], name) {
-			return nil, &ValidationError{Message: fmt.Sprintf("%s.name must be one of exec_command, write_stdin, edit, view_image, web", itemPath)}
+			return nil, &ValidationError{Message: fmt.Sprintf("%s.name must be one of exec_command, write_stdin, edit, view_image", itemPath)}
 		}
 		if _, duplicate := seen[name]; duplicate {
 			return nil, &ValidationError{Message: itemPath + ".name is listed more than once"}

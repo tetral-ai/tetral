@@ -1049,39 +1049,6 @@ pub mod agent_runtime_bridge_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
-        pub async fn authorize_web_tool_execution(
-            &mut self,
-            request: impl tonic::IntoRequest<
-                ::tetral_runtime_protocol::tetral::bridge::v1::AuthorizeWebToolExecutionRequest,
-            >,
-        ) -> std::result::Result<
-            tonic::Response<
-                ::tetral_runtime_protocol::tetral::bridge::v1::AuthorizeWebToolExecutionResponse,
-            >,
-            tonic::Status,
-        > {
-            self.inner
-                .ready()
-                .await
-                .map_err(|e| {
-                    tonic::Status::unknown(
-                        format!("Service was not ready: {}", e.into()),
-                    )
-                })?;
-            let codec = tonic_prost::ProstCodec::default();
-            let path = http::uri::PathAndQuery::from_static(
-                "/tetral.bridge.v1.AgentRuntimeBridgeService/AuthorizeWebToolExecution",
-            );
-            let mut req = request.into_request();
-            req.extensions_mut()
-                .insert(
-                    GrpcMethod::new(
-                        "tetral.bridge.v1.AgentRuntimeBridgeService",
-                        "AuthorizeWebToolExecution",
-                    ),
-                );
-            self.inner.unary(req, path, codec).await
-        }
         pub async fn resolve_transient_attachment(
             &mut self,
             request: impl tonic::IntoRequest<
@@ -1710,17 +1677,6 @@ pub mod agent_runtime_bridge_service_server {
         ) -> std::result::Result<
             tonic::Response<
                 ::tetral_runtime_protocol::tetral::bridge::v1::AwaitToolCallResponse,
-            >,
-            tonic::Status,
-        >;
-        async fn authorize_web_tool_execution(
-            &self,
-            request: tonic::Request<
-                ::tetral_runtime_protocol::tetral::bridge::v1::AuthorizeWebToolExecutionRequest,
-            >,
-        ) -> std::result::Result<
-            tonic::Response<
-                ::tetral_runtime_protocol::tetral::bridge::v1::AuthorizeWebToolExecutionResponse,
             >,
             tonic::Status,
         >;
@@ -3428,60 +3384,6 @@ pub mod agent_runtime_bridge_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = AwaitToolCallSvc(inner);
-                        let codec = tonic_prost::ProstCodec::default();
-                        let mut grpc = tonic::server::Grpc::new(codec)
-                            .apply_compression_config(
-                                accept_compression_encodings,
-                                send_compression_encodings,
-                            )
-                            .apply_max_message_size_config(
-                                max_decoding_message_size,
-                                max_encoding_message_size,
-                            );
-                        let res = grpc.unary(method, req).await;
-                        Ok(res)
-                    };
-                    Box::pin(fut)
-                }
-                "/tetral.bridge.v1.AgentRuntimeBridgeService/AuthorizeWebToolExecution" => {
-                    #[allow(non_camel_case_types)]
-                    struct AuthorizeWebToolExecutionSvc<T: AgentRuntimeBridgeService>(
-                        pub Arc<T>,
-                    );
-                    impl<
-                        T: AgentRuntimeBridgeService,
-                    > tonic::server::UnaryService<
-                        ::tetral_runtime_protocol::tetral::bridge::v1::AuthorizeWebToolExecutionRequest,
-                    > for AuthorizeWebToolExecutionSvc<T> {
-                        type Response = ::tetral_runtime_protocol::tetral::bridge::v1::AuthorizeWebToolExecutionResponse;
-                        type Future = BoxFuture<
-                            tonic::Response<Self::Response>,
-                            tonic::Status,
-                        >;
-                        fn call(
-                            &mut self,
-                            request: tonic::Request<
-                                ::tetral_runtime_protocol::tetral::bridge::v1::AuthorizeWebToolExecutionRequest,
-                            >,
-                        ) -> Self::Future {
-                            let inner = Arc::clone(&self.0);
-                            let fut = async move {
-                                <T as AgentRuntimeBridgeService>::authorize_web_tool_execution(
-                                        &inner,
-                                        request,
-                                    )
-                                    .await
-                            };
-                            Box::pin(fut)
-                        }
-                    }
-                    let accept_compression_encodings = self.accept_compression_encodings;
-                    let send_compression_encodings = self.send_compression_encodings;
-                    let max_decoding_message_size = self.max_decoding_message_size;
-                    let max_encoding_message_size = self.max_encoding_message_size;
-                    let inner = self.inner.clone();
-                    let fut = async move {
-                        let method = AuthorizeWebToolExecutionSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

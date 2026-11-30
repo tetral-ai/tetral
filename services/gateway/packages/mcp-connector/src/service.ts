@@ -1,15 +1,3 @@
-/**
- * @packageDocumentation
- *
- * Implements the gRPC-facing orchestration shell for MCP tool discovery and
- * execution. It authenticates internal callers, verifies Runtime bindings for
- * tool calls, enforces readiness and installed Server admission, coordinates durable
- * claim and commit, and gives every tool call one terminal settlement record.
- *
- * The gRPC server calls this module. It delegates MCP I/O to `McpClient`,
- * durable result ownership to `McpIdempotencyStore`, and binding checks to
- * `RuntimeBindingTokenVerifier`.
- */
 import type { McpExecutionObservation } from "./logger.js";
 import { mcpPhaseCompletedLogRecord } from "./logger.js";
 import { McpExecutionBudget, MCP_EXECUTION_TIMEOUT_MS, MCP_FIRST_COMMIT_RESERVE_MS } from "./execution-budget.js";
@@ -46,13 +34,6 @@ import type { McpCallToolResult } from "./formatter.js";
 import type { McpIdempotencyContext, McpIdempotencyStore, PendingRunMcpToolResponse } from "./idempotency.js";
 import type { McpConnectorRunToolMetric } from "./metrics.js";
 
-/**
- * Authenticates an internal gRPC request before its readiness, configured Server,
- * credential, or MCP work.
- *
- * A successful result supplies the workload identity and pod UID used to bind
- * tool execution to the authenticated Runtime pod.
- */
 export interface McpAuthenticator {
   authenticate(input: { readonly metadata: Metadata; readonly method: string }): Promise<{
     readonly ok: true;
@@ -65,12 +46,6 @@ export interface McpAuthenticator {
   }>;
 }
 
-/**
- * Supplies MCP discovery and execution after the service admits a request.
- *
- * Implementations own MCP connection, credential, and transport-retry behavior;
- * the service shell owns durable call coordination and outward settlement.
- */
 export interface McpClient {
   listTools(
     input: {
@@ -94,10 +69,6 @@ export interface McpClient {
   connectionCount?: (() => number) | undefined;
 }
 
-/**
- * Describes one server-discovered MCP tool before platform collision filtering
- * and manifest serialization.
- */
 export interface McpClientTool {
   readonly name: string;
   readonly description: string;
@@ -105,21 +76,14 @@ export interface McpClientTool {
   readonly enabled?: boolean | undefined;
 }
 
-/**
- * Receives structured manifest lifecycle records and terminal tool-call
- * operation records from the service shell.
- */
 export interface McpConnectorLogger {
   readonly info: (record: McpLogRecord) => void;
-  /** Supplied by the process logger; an injected logger without it records warnings through `info`. */
   readonly warn?: (record: McpLogRecord) => void;
   readonly error: (record: McpLogRecord) => void;
 }
 
-/** Private trailing metadata that classifies a failed `ListMcpTools` discovery. */
 export const MCP_FAILURE_KIND_METADATA_KEY = "tetral-mcp-failure-kind";
 
-/** Represents the structured scalar fields accepted by the connector logger. */
 export type McpLogRecord = TetralLogRecord;
 
 type RunMcpToolLogRecordFields = {
@@ -149,10 +113,6 @@ type ResolvedMcpToolRequest = RunMcpToolRequest & {
   readonly inputJson: string;
 };
 
-/**
- * Collects the admission, execution, durability, observability,
- * and readiness dependencies required by the MCP service shell.
- */
 export interface McpConnectorServiceOptions {
   readonly authenticator: McpAuthenticator;
   readonly runtimeBindingTokenVerifier: RuntimeBindingTokenVerifier;
@@ -167,15 +127,6 @@ export interface McpConnectorServiceOptions {
   readonly claimIdFactory?: (() => string) | undefined;
 }
 
-/**
- * Orchestrates MCP discovery and execution for the gRPC server.
- *
- * The shell admits requests before calling MCP, coordinates Bridge-backed
- * tool result claims and commits, and centralizes terminal metrics and logs.
- * MCP connection and authentication retries remain owned by `McpClient`;
- * durable tool-result replay and post-effect commit remain owned by
- * `McpIdempotencyStore`.
- */
 export class McpConnectorServiceShell {
   private stopping = false;
   private shutdownDeadline: number | undefined;
@@ -218,7 +169,7 @@ export class McpConnectorServiceShell {
   ): Promise<ListMcpToolsResponse> {
     if (this.stopping) {
       const started = performance.now();
-      try { this.#metrics.operations.observe("ListMcpTools", "rejected", (performance.now()-started)/1000); } catch { /* Metrics cannot change admission. */ }
+      try { this.#metrics.operations.observe("ListMcpTools", "rejected", (performance.now()-started)/1000); } catch { }
     }
     return this.track(
       async (signal) => {
@@ -232,7 +183,7 @@ export class McpConnectorServiceShell {
           outcome = mcpOperationFailureOutcome(error);
           throw error;
         } finally {
-          try { this.#metrics.operations.observe("ListMcpTools", outcome !== "success" && signal.aborted ? "cancelled" : outcome, (performance.now()-started)/1000); } catch { /* Metrics are best effort. */ }
+          try { this.#metrics.operations.observe("ListMcpTools", outcome !== "success" && signal.aborted ? "cancelled" : outcome, (performance.now()-started)/1000); } catch { }
         }
       },
       options?.signal,
@@ -245,7 +196,7 @@ export class McpConnectorServiceShell {
   ): Promise<RunMcpToolResponse> {
     if (this.stopping) {
       const started = performance.now();
-      try { this.#metrics.operations.observe("RunMcpTool", "rejected", (performance.now()-started)/1000); } catch { /* Metrics cannot change admission. */ }
+      try { this.#metrics.operations.observe("RunMcpTool", "rejected", (performance.now()-started)/1000); } catch { }
     }
     const callerDeadline = options?.timeoutMs === undefined ? Infinity : (this.options.monotonicNow ?? (() => performance.now()))() + options.timeoutMs;
     return this.track((signal) =>
@@ -269,7 +220,7 @@ export class McpConnectorServiceShell {
     });
     const result = await Promise.race([joined, cutoff]);
     if (timer !== undefined) clearTimeout(timer);
-    try { this.#metrics.operations.observeShutdown("shutdown_drain", result === "cutoff" ? "timeout" : "success", (performance.now()-drainStarted)/1000, this.options.logger); } catch { /* Metrics are best effort. */ }
+    try { this.#metrics.operations.observeShutdown("shutdown_drain", result === "cutoff" ? "timeout" : "success", (performance.now()-drainStarted)/1000, this.options.logger); } catch { }
     if (result === "cutoff") {
       const joinStarted = performance.now();
       for (const controller of this.workers.keys())
@@ -289,21 +240,15 @@ export class McpConnectorServiceShell {
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }
-      // Keep ownership through forced cancellation even when a dependency ignores it.
-      // Commands may close required clients only after this promise has joined.
       if (expired) {
         await joined;
-        try { this.#metrics.operations.observeShutdown("shutdown_cancel_join", "timeout", (performance.now()-joinStarted)/1000, this.options.logger); } catch { /* Metrics are best effort. */ }
+        try { this.#metrics.operations.observeShutdown("shutdown_cancel_join", "timeout", (performance.now()-joinStarted)/1000, this.options.logger); } catch { }
         throw new Error("MCP workers did not join before shutdown deadline");
       }
-      try { this.#metrics.operations.observeShutdown("shutdown_cancel_join", "success", (performance.now()-joinStarted)/1000, this.options.logger); } catch { /* Metrics are best effort. */ }
+      try { this.#metrics.operations.observeShutdown("shutdown_cancel_join", "success", (performance.now()-joinStarted)/1000, this.options.logger); } catch { }
     }
   }
 
-  /**
-   * Lists one configured server's enabled tools, removes platform tool
-   * collisions, and validates the candidate response. Listing is capture only.
-   */
   private async listMcpToolsCore(
     request: ListMcpToolsRequest,
     metadata: Metadata,
@@ -333,8 +278,6 @@ export class McpConnectorServiceShell {
       }
       throw error;
     }
-    // The connector does not own the session's pinned builtin family, so only
-    // platform tool names, which are family-independent, are omitted here.
     const { tools, omittedTools } = filterManifestTools(listed, PlatformBuiltinToolNames);
     const response: ListMcpToolsResponse = {
       tools,
@@ -379,14 +322,6 @@ export class McpConnectorServiceShell {
     return response;
   }
 
-  /**
-   * Runs one Runtime MCP tool request behind caller authentication, binding
-   * verification, configured Server admission, and Bridge-backed idempotency.
-   *
-   * Each returned response or thrown terminal failure records exactly one
-   * terminal metric and log. The MCP client owns connection retries, while the
-   * idempotency store owns durable claim, replay, and commit.
-   */
   private async runMcpToolTracked(
     request: RunMcpToolRequest,
     metadata: Metadata,
@@ -413,7 +348,7 @@ export class McpConnectorServiceShell {
       outcome = mcpOperationFailureOutcome(error);
       throw error;
     } finally {
-      try { this.#metrics.operations.observe("RunMcpTool", outcome !== "success" && signal.aborted ? "cancelled" : outcome, (performance.now()-started)/1000); } catch { /* Metrics cannot replace Tool settlement. */ }
+      try { this.#metrics.operations.observe("RunMcpTool", outcome !== "success" && signal.aborted ? "cancelled" : outcome, (performance.now()-started)/1000); } catch { }
     }
   }
 
@@ -634,7 +569,6 @@ export class McpConnectorServiceShell {
     }
   }
 
-  /** Renders connector metrics after refreshing the active-session gauge. */
   metricsText(): string {
     const activeSessionCount = this.options.activeSessionCount ?? this.options.client.connectionCount;
     if (activeSessionCount !== undefined) {
@@ -679,8 +613,6 @@ export class McpConnectorServiceShell {
   }
 }
 
-// Connector telemetry observes a completed owner decision; sink failure may
-// never rewrite discovery or Tool settlement semantics.
 function safeConnectorLog(logger: McpConnectorLogger, level: "info" | "warn" | "error", record: McpLogRecord): void {
   try {
     if (level === "warn") {
@@ -689,7 +621,6 @@ function safeConnectorLog(logger: McpConnectorLogger, level: "info" | "warn" | "
     }
     logger[level](record);
   } catch {
-    // Business results and retries do not depend on observability.
   }
 }
 
@@ -742,10 +673,6 @@ function runMcpToolLogRecord(
     "mcp.result.attachment_count": response.attachments.length,
   };
   if (errorCode !== "") {
-    // An MCP server's own error is the tool's output, which a record never
-    // holds; every other failure's result text is this connector's, followed
-    // by the error behind it when the connector holds one: an Engine
-    // dependency's (the database, the result store) or a typed error's cause.
     const cause = errorCode === "mcp_tool_error" ? noCause : causeOf(failure === undefined ? response.resultText : new Error(response.resultText.replace(/\.$/, ""), { cause: failure }));
     return { ...record, ...semanticErrorFields({ errorCode, cause }) };
   }
@@ -778,12 +705,10 @@ function runMcpToolFailureLogRecord(
   };
 }
 
-/** {@link mcpFailureCause} with this service's own status errors and discovery errors as its own. */
 export function connectorCause(error: unknown): FailureCause {
   return mcpFailureCause(error, (own) => own instanceof GrpcStatusError || own instanceof McpDiscoveryError);
 }
 
-/** Carries an explicit gRPC status from service admission to the server adapter. */
 export class GrpcStatusError extends Error {
   constructor(
     readonly code: status,
@@ -848,7 +773,6 @@ function logInitialDiscoveryFailure(
       ...semanticErrorFields({ errorCode: failure?.kind ?? "internal", cause }),
     });
   } catch {
-    // Discovery classification must not depend on observability.
   }
 }
 
@@ -865,7 +789,6 @@ function mcpIdempotencyContext(request: RunMcpToolRequest, runtimePodUid: string
   };
 }
 
-/** A tool call's response, with the error behind its failure (an Engine dependency's, or a typed error's cause), which the record names and the response does not. */
 type McpToolExecution = {
   readonly response: PendingRunMcpToolResponse;
   readonly contentItems: number;
@@ -900,12 +823,6 @@ function resolvedMcpRequest(
   };
 }
 
-/**
- * Produces the connector-owned manifest subset from discovered tools.
- *
- * Disabled tools are absent, platform-name collisions are reported as
- * omissions, and family-specific names pass through.
- */
 export function filterManifestTools(
   tools: readonly McpClientTool[],
   builtinToolNames: ReadonlySet<string>,
@@ -929,7 +846,6 @@ export function filterManifestTools(
   return { tools: emitted, omittedTools };
 }
 
-/** Computes a stable SHA-256 identity over the canonical logical tool manifest. */
 export function manifestEtag(tools: readonly McpToolDefinition[]): string {
   return createHash("sha256").update(canonicalJson(tools.map((tool) => ({
     name: tool.name,
@@ -939,7 +855,6 @@ export function manifestEtag(tools: readonly McpToolDefinition[]): string {
 }
 
 const PlatformBuiltinToolNames = new Set([
-  "web",
   "memory",
   "spawn_agent",
   "send_message",
@@ -1033,7 +948,6 @@ function metricErrorKind(errorKind: McpErrorKind | undefined): string {
   return mcpErrorKindName(errorKind);
 }
 
-/** Classifies the owning failure, without deriving labels from exception text. */
 function mcpOperationFailureOutcome(error: unknown): "error" | "cancelled" | "timeout" | "rejected" {
   if (error instanceof GrpcStatusError) {
     if (error.code === status.CANCELLED) return "cancelled";

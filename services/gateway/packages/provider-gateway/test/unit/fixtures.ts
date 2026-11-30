@@ -7,18 +7,12 @@ import {
 import type {
   ProviderRequestAttachment,
   ProviderRequest,
-  RunWebRequest,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import { diagnosticDefaults } from "@tetral/ts-observability";
 import { createJsonLogger } from "../../src/logger.js";
 import type { GatewayLogger } from "../../src/logger.js";
 
-/**
- * A Gateway logger that appends each record as it is written, at DEBUG and
- * with every repeat, so a test reads what an operator would. Records at ERROR
- * go to `errors` when it is given.
- */
 export function writtenLogs(records: unknown[], errors: unknown[] = records): GatewayLogger {
   return createJsonLogger({
     write: (line) => {
@@ -97,29 +91,6 @@ export function validProviderAttachment(overrides: Partial<ProviderRequestAttach
   };
 }
 
-export function validRunWebRequest(): RunWebRequest {
-  return {
-    workspaceId: "wksp_1",
-    sessionId: "sesn_1",
-    sessionThreadId: "thrd_1",
-    bindingId: "bind_1",
-    bindingGeneration: 42,
-    runtimeProcessId: "process-test",
-    runtimeBindingToken: "binding-token",
-    toolUseEventId: "sevt_tool_1",
-    input: {
-      searchQuery: [{ q: "tetral", domains: [] }],
-      open: [],
-      find: [],
-    },
-  };
-}
-
-/**
- * Provider fetch for registries whose cases inject the model stream or stop
- * before provider HTTP. Production injects the command-owned transport; a call
- * here means a case reached the network boundary it does not control.
- */
 export const unusedProviderFetch: FetchFunction = Object.assign(
   async (): Promise<Response> => {
     throw new Error("fixture provider fetch is not configured for this case");

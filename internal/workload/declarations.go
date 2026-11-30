@@ -34,7 +34,7 @@ type ErrorDeclaration struct {
 	NoCause     string `json:"no_cause,omitempty"`
 }
 
-var NoCauseSources = []string{"command_output", "tool_output", "mcp_server_response", "model_response", "web_backend_response", "remote_git_output", "cli_report", "panic_message"}
+var NoCauseSources = []string{"command_output", "tool_output", "mcp_server_response", "model_response", "remote_git_output", "cli_report", "panic_message"}
 
 type OperationDeclaration struct {
 	Long   bool     `json:"long"`

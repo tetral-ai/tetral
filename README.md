@@ -46,7 +46,7 @@ Tetral is compatible and complete:
   catalog live in one gateway package — adding a model or provider is a
   catalog-and-lowering change.
 - **A full agent toolbelt**: per-session computers, drives that carry files,
-  memory and skills, MCP connectors, web search and fetch, and
+  memory and skills, MCP connectors, and
   credential-injecting Git — computers never hold repository credentials.
 - **Storage you choose**: one S3-compatible configuration surface across
   Cloudflare R2, AWS S3, MinIO, and B2.
@@ -120,8 +120,8 @@ lives in `services/<name>/README.md`.
 
 Bridge handles Runtime RPCs and durable settlement; Job Runner consumes Queue
 work and owns Runtime placement, delivery and recovery. They run in separate
-workloads with separate database pools and process resources. Provider Gateway,
-MCP Connector and Web Connector also deploy independently. See the
+workloads with separate database pools and process resources. Provider Gateway
+and MCP Connector also deploy independently. See the
 [service map](AGENTS.md#service-map) for their owning packages and contracts.
 
 Repository test profiles, CI ownership, and evidence artifacts are documented

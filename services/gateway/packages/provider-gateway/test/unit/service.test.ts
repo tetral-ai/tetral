@@ -10,7 +10,6 @@ import {
   ProviderFinishReason,
   ProviderRequestKind,
   ProviderStreamEventType,
-  RunWebStatus,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { createRuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
 import { GrpcStatusError } from "../../src/errors.js";
@@ -21,7 +20,7 @@ import { classifyProviderFailure, PlatformKeyPool, ProviderKeyFailureError } fro
 import { ProviderRequestLoweringError, ProviderStreamTimeoutError } from "@tetral/gateway-lowering/src/errors.js";
 import { ProviderGatewayServiceShell } from "../../src/service.js";
 import { writeProviderStreamEvents } from "../../src/grpc-server.js";
-import { unusedProviderFetch, validProviderAttachment, validProviderRequest, validRunWebRequest, writtenLogs } from "./fixtures.js";
+import { unusedProviderFetch, validProviderAttachment, validProviderRequest, writtenLogs } from "./fixtures.js";
 import { createJsonLogger, providerGatewayDeclarations } from "../../src/logger.js";
 import { recordingTelemetry } from "@tetral/ts-observability/test-support/recording-telemetry";
 import type { GatewayLogger } from "../../src/logger.js";
@@ -367,7 +366,7 @@ describe("ProviderGatewayServiceShell", () => {
     expect(JSON.stringify(logs)).not.toContain("sk-platform-openai");
   });
 
-  test("stream and web logs emit shared safe fields", async () => {
+  test("stream logs emit shared safe fields", async () => {
     const logs: unknown[] = [];
     const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     const request = validProviderRequest({
@@ -386,14 +385,7 @@ describe("ProviderGatewayServiceShell", () => {
       },
     );
 
-    const webBase = validRunWebRequest();
-    const webRequest = {
-      ...webBase,
-      runtimeBindingToken: signedRuntimeBindingToken(webBase, RuntimePodUid),
-    };
-
     await collectEvents(service.streamProviderRequest(request, metadata()));
-    await service.runWeb(webRequest, metadata()).catch(() => undefined);
 
     expect(logs).toEqual([
       expect.objectContaining({
@@ -408,16 +400,6 @@ describe("ProviderGatewayServiceShell", () => {
         "request.id": request.requestId,
         "model_request.id": request.modelRequestId,
         "duration.ms": expect.any(Number),
-      }),
-      expect.objectContaining({
-        event: "gateway_web_misrouted",
-        "event.kind": "gateway_web_misrouted",
-        operation: "RunWeb",
-        component: "gateway",
-        "error.class": "runtime_error",
-        "error.code": "web_not_served_here",
-        "error.message": "web execution is served by the web-connector port",
-        "error.message_safe": "web execution is served by the web-connector port",
       }),
     ]);
   });
@@ -1834,23 +1816,6 @@ describe("ProviderGatewayServiceShell", () => {
       ...request,
       runtimeBindingToken: signedRuntimeBindingToken(request, RuntimePodUid, "2025-12-31T23:59:59Z"),
     }, metadata())), status.PERMISSION_DENIED);
-  });
-
-  test("RunWeb on the provider port is unimplemented and never executes web work", async () => {
-    const request = validRunWebRequest();
-    const service = createService(
-      new RecordingAuthenticator(),
-      true,
-      createRuntimeBindingTokenVerifier({
-        hmacKey: BindingTokenKey,
-        now: () => new Date("2026-01-01T00:00:00Z"),
-      }),
-    );
-
-    await expectGrpcCode(service.runWeb({
-      ...request,
-      runtimeBindingToken: signedRuntimeBindingToken(request, RuntimePodUid),
-    }, metadata()), status.UNIMPLEMENTED);
   });
 
   test("resolves transient attachments before provider streaming and passes bytes once", async () => {

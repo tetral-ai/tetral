@@ -42,34 +42,13 @@ func TestFakeBlobStorePutCreateOnlyRejectsDuplicate(t *testing.T) {
 	if !errors.As(err, &dupErr) {
 		t.Fatalf("expected *blob.DuplicateKeyError, got %T (%v)", err, err)
 	}
-	// Existing bytes must not be overwritten by the rejected attempt.
+
 	got, ok := store.Bytes("skills/ws/skl/v1.tar.gz")
 	if !ok {
 		t.Fatal("after duplicate Put the original object should still exist")
 	}
 	if !bytes.Equal(got, body) {
 		t.Errorf("after duplicate Put bytes = %q; want %q (original)", got, body)
-	}
-}
-
-func TestFakeBlobStoreCompareAndSwapRequiresExactETag(t *testing.T) {
-	store := blob.NewFakeBlobStore()
-	if err := store.Put(context.Background(), "job", bytes.NewReader([]byte("claim")), int64(len("claim"))); err != nil {
-		t.Fatalf("Put: %v", err)
-	}
-	metadata, err := store.HeadObject(context.Background(), "job")
-	if err != nil {
-		t.Fatalf("HeadObject: %v", err)
-	}
-	if err = store.CompareAndSwap(context.Background(), "job", metadata.ETag, bytes.NewReader([]byte("result")), int64(len("result"))); err != nil {
-		t.Fatalf("CompareAndSwap exact ETag: %v", err)
-	}
-	if err = store.CompareAndSwap(context.Background(), "job", metadata.ETag, bytes.NewReader([]byte("stale")), int64(len("stale"))); !errors.As(err, new(*blob.DuplicateKeyError)) {
-		t.Fatalf("CompareAndSwap stale ETag = %v; want DuplicateKeyError", err)
-	}
-	got, ok := store.Bytes("job")
-	if !ok || string(got) != "result" {
-		t.Fatalf("stored bytes = %q/%t; want result/true", got, ok)
 	}
 }
 
@@ -126,8 +105,8 @@ func TestFakeBlobStoreHeadObjectReportsExistenceWithoutBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HeadObject present: %v", err)
 	}
-	if meta.ETag == "" || meta.SizeBytes != int64(len("payload")) {
-		t.Fatalf("HeadObject metadata = %+v; want stable etag and size", meta)
+	if meta.SizeBytes != int64(len("payload")) {
+		t.Fatalf("HeadObject metadata = %+v; want its size", meta)
 	}
 	_, err = store.HeadObject(context.Background(), "missing")
 	if err == nil {

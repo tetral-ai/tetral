@@ -479,15 +479,6 @@ function optionalPositiveInteger(value: number | undefined): boolean {
 	return value === undefined || (Number.isInteger(value) && value > 0);
 }
 
-function validateIdFields(...values: readonly string[]): ValidationResult {
-	for (const value of values) {
-		if (invalidBytes(value, MaxIdBytes)) {
-			return invalidRequest();
-		}
-	}
-	return { ok: true };
-}
-
 function invalidBytes(value: string, limit: number): boolean {
 	return value.length === 0 || exceedsBytes(value, limit);
 }

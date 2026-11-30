@@ -18027,24 +18027,6 @@
           }
         }
       },
-      "BetaManagedAgentsServerToolUsage": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "web_search_requests": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "web_fetch_requests": {
-            "type": "integer",
-            "format": "int64"
-          }
-        },
-        "required": [
-          "web_search_requests",
-          "web_fetch_requests"
-        ]
-      },
       "BetaManagedAgentsSession": {
         "description": "A Managed Agents `session`.",
         "type": "object",
@@ -19213,17 +19195,13 @@
           "cache_read_input_tokens": {
             "type": "integer",
             "format": "int64"
-          },
-          "server_tool_use": {
-            "$ref": "#/components/schemas/BetaManagedAgentsServerToolUsage"
           }
         },
         "required": [
           "input_tokens",
           "output_tokens",
           "cache_creation",
-          "cache_read_input_tokens",
-          "server_tool_use"
+          "cache_read_input_tokens"
         ]
       },
       "BetaManagedAgentsSpanModelRequestEndEvent": {
@@ -21173,8 +21151,7 @@
               "exec_command",
               "write_stdin",
               "edit",
-              "view_image",
-              "web"
+              "view_image"
             ]
           },
           "enabled": {
@@ -21198,8 +21175,7 @@
               "exec_command",
               "write_stdin",
               "edit",
-              "view_image",
-              "web"
+              "view_image"
             ],
             "description": "At most once within `configs`."
           },

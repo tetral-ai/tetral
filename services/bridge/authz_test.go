@@ -65,7 +65,6 @@ func TestBridgeAPIMethodAuthorizerPreservesRuntimePrivileges(t *testing.T) {
 		bridgev1.AgentRuntimeBridgeService_RefreshRuntimeBindingToken_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AdmitChildInterrupt_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AwaitChildInterrupt_FullMethodName,
-		bridgev1.AgentRuntimeBridgeService_AuthorizeWebToolExecution_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AdmitToolCall_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_AdmitToolControl_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_CancelToolCall_FullMethodName,

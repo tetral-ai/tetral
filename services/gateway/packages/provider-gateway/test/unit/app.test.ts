@@ -1,5 +1,5 @@
 import { NormalizedProviderEventType as FragmentType } from "@tetral/gateway-lowering/src/normalized-stream.js";
-import type { NormalizedProviderEvent, NormalizedTextEventType } from "@tetral/gateway-lowering/src/normalized-stream.js";
+import type { NormalizedProviderEvent } from "@tetral/gateway-lowering/src/normalized-stream.js";
 import { describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { credentials, Metadata, status } from "@grpc/grpc-js";
@@ -197,20 +197,6 @@ function metadata(): Metadata {
   const value = new Metadata();
   value.set("authorization", "bearer request-token");
   return value;
-}
-
-function textEvent(
-  type: NormalizedTextEventType,
-  text: string,
-): NormalizedProviderEvent {
-  return {
-    type,
-    text: {
-      id: "text_1",
-      text,
-      metadataJson: "{}",
-    },
-  };
 }
 
 function finishEvent(): NormalizedProviderEvent {

@@ -6,7 +6,6 @@ option go_package = "github.com/tetral-ai/tetral/services/gateway/gen/tetral/pro
 
 service ProviderGatewayService {
   rpc StreamProviderRequest(ProviderRequest) returns (stream ProviderStreamEvent);
-  rpc RunWeb(RunWebRequest) returns (RunWebResponse);
 }
 
 service McpConnectorService {
@@ -58,7 +57,6 @@ enum ProviderStreamEventType {
   PROVIDER_STREAM_EVENT_TYPE_TOOL_CALL_COMPLETE = 17;
 }
 
-// Loaded thread identity; unspecified values never authorize previews.
 enum ProviderThreadRole {
   PROVIDER_THREAD_ROLE_UNSPECIFIED = 0;
   PROVIDER_THREAD_ROLE_MAIN = 1;
@@ -87,13 +85,6 @@ enum ProviderFinishReason {
   PROVIDER_FINISH_REASON_ERROR = 5;
   PROVIDER_FINISH_REASON_OTHER = 6;
   PROVIDER_FINISH_REASON_UNKNOWN = 7;
-}
-
-enum RunWebStatus {
-  RUN_WEB_STATUS_UNSPECIFIED = 0;
-  RUN_WEB_STATUS_COMPLETED = 1;
-  RUN_WEB_STATUS_TOOL_ERROR = 2;
-  RUN_WEB_STATUS_RUNTIME_ERROR = 3;
 }
 
 enum RunMcpToolStatus {
@@ -145,7 +136,6 @@ message ProviderRequest {
   ProviderRequestLimits limits = 16;
   optional string output_schema_json = 17;
   string runtime_process_id = 18;
-  // Version 2 is mandatory; there is no fragment-wire fallback.
   uint32 output_contract_version = 19;
   string model_request_start_event_id = 20;
   ProviderThreadRole thread_role = 21;
@@ -258,7 +248,6 @@ message ProviderStreamEvent {
   reserved 4 to 7;
   reserved "text", "reasoning", "tool_input", "tool_call";
   ProviderStreamEventType type = 3;
-  // Consecutive from one across every frame of this RPC, including controls.
   uint32 frame_sequence = 11;
   oneof payload {
     ProviderThinkingStartedPayload thinking_started = 12;
@@ -284,7 +273,6 @@ message ProviderAttachmentRejectionsPayload {
   repeated ProviderAttachmentRejection rejections = 1;
 }
 
-// Public progress control: no reasoning body or provider metadata.
 message ProviderThinkingStartedPayload {
   string provider_part_id = 1;
   string event_id = 2;
@@ -342,69 +330,6 @@ message ProviderError {
 message ProviderErrorPayload {
   ProviderError error = 1;
   string metadata_json = 2;
-}
-
-message RunWebRequest {
-  string workspace_id = 1;
-  string session_id = 2;
-  string session_thread_id = 3;
-  string tool_use_event_id = 4;
-  WebToolInput input = 5;
-  string binding_id = 6;
-  int64 binding_generation = 7;
-  string runtime_binding_token = 8;
-  string runtime_process_id = 9;
-}
-
-message RunWebResponse {
-  RunWebStatus status = 1;
-  string result_text = 2;
-  repeated WebRef refs = 3;
-  optional int32 next_lineno = 4;
-  bool window_truncated = 5;
-  bool source_incomplete = 6;
-  optional WebUsage usage = 7;
-}
-
-message WebUsage {
-  string operation = 1;
-  int64 backend_tokens = 2;
-  optional int32 target_http_status = 3;
-  int64 stored_bytes = 4;
-  int64 duration_ms = 5;
-  int64 web_search_requests = 6;
-  int64 web_fetch_requests = 7;
-}
-
-message WebToolInput {
-  repeated WebSearchQuery search_query = 1;
-  repeated WebOpenRequest open = 2;
-  repeated WebFindRequest find = 3;
-}
-
-message WebSearchQuery {
-  string q = 1;
-  repeated string domains = 2;
-}
-
-message WebOpenRequest {
-  optional string url = 1;
-  optional string ref_id = 2;
-  optional int32 lineno = 3;
-}
-
-message WebFindRequest {
-  string ref_id = 1;
-  string pattern = 2;
-}
-
-message WebRef {
-  string ref_id = 1;
-  string url = 2;
-  optional string title = 3;
-  optional int32 line_start = 4;
-  optional int32 line_end = 5;
-  optional int32 total_lines = 6;
 }
 
 message RunMcpToolRequest {

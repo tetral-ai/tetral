@@ -16,9 +16,6 @@ import (
 	"time"
 )
 
-// BuildPlan builds the plan of profile. Its git and go list commands end with
-// ctx, and a plan that ctx stopped fails with what stopped it: a signal or the
-// run's limit.
 func BuildPlan(ctx context.Context, root string, profile Profile, base string) (Plan, error) {
 	plan, err := buildPlan(ctx, root, profile, base)
 	if ctx.Err() != nil {
@@ -115,7 +112,6 @@ func expandGatewaySelection(root string, profile Profile, selections []Selection
 			exclusions = append(exclusions, item)
 		}
 		for _, file := range selected {
-			// Files are enumerated beneath the repository-owned Gateway test root.
 			//nolint:gosec
 			body, err := os.ReadFile(filepath.Join(root, "services", "gateway", filepath.FromSlash(file)))
 			if err != nil {
@@ -340,9 +336,6 @@ func affectedSelections(ctx context.Context, root string, inventory Inventory, r
 			selected[group.ID] = group
 		}
 	}
-	// These owners share durable configuration and control contracts.
-	// Go import traversal cannot see RPC edges or the Bun children in their
-	// composition tests. Keep that evidence relation explicit after separation.
 	serviceContract := separatedServiceContractChange(revision.ChangedPaths)
 	authContract := authenticationContractChange(revision.ChangedPaths)
 	if serviceContract {
@@ -378,12 +371,9 @@ func affectedSelections(ctx context.Context, root string, inventory Inventory, r
 				paths = append(paths, "integration")
 			}
 			if brokerPolicy {
-				// The runner's broker and its ACL proof project the same values.
 				paths = append(paths, "internal/testinfra")
 			}
 			if authContract {
-				// Signed identity and authority cross process/HTTP boundaries
-				// that Go imports do not fully describe.
 				paths = append(paths, "internal/auth", "services/auth", "internal/httpapi", "internal/eventstream", "services/event-stream", "integration")
 			}
 			packages, err := affectedGoPackages(ctx, root, paths)
@@ -427,7 +417,6 @@ func separatedServiceContractChange(paths []string) bool {
 			"services/queue", "internal/kubernetes",
 			"deploy/istio",
 			"services/bridge", "services/job-runner",
-			"services/web-connector",
 			"services/agent-runtime/k8s", "services/gateway/k8s",
 			"services/agent-runtime/proto",
 			"services/gateway/packages/provider-gateway", "services/gateway/packages/mcp-connector",
@@ -453,11 +442,6 @@ func separatedServiceContractChange(paths []string) bool {
 	return false
 }
 
-// integrationInputChange reports non-Go inputs that integration compositions
-// render or execute, which Go import traversal cannot see: the Envoy Gateway
-// fixtures render deploy/helm/tetral, the Envoy Gateway
-// translation reads the deploy/envoy-gateway prerequisite resources, and every
-// local NATS broker projects its client policy from the NATS release values.
 func integrationInputChange(paths []string) bool {
 	for _, path := range paths {
 		for _, prefix := range []string{"deploy/helm/tetral/", "deploy/envoy-gateway/"} {
@@ -472,8 +456,6 @@ func integrationInputChange(paths []string) bool {
 	return false
 }
 
-// natsBrokerPolicyInput reports the NATS release values that testinfra
-// projects into the runner's broker and the integration TLS cluster.
 func natsBrokerPolicyInput(path string) bool {
 	return path == "deploy/nats/values.yaml" || path == "deploy/nats/values-hardened.yaml"
 }

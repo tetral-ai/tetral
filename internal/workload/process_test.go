@@ -25,11 +25,9 @@ import (
 	grpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/workload"
-	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 	queuev1 "github.com/tetral-ai/tetral/services/queue/gen/tetral/queue/v1"
-	webconnector "github.com/tetral-ai/tetral/services/web-connector"
 )
 
 type processTestSink string
@@ -44,14 +42,12 @@ func (s processTestSink) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// A real executable must leave even if its live handler never cooperates. The
-// child cannot reach resource cleanup until the actual HTTP owner joins.
 func TestProcessShutdownBoundsExecutable(t *testing.T) {
 	if mode := os.Getenv("TETRAL_PROCESS_TEST_CHILD"); mode != "" {
 		runProcessTestChild(t, mode)
 		return
 	}
-	for _, mode := range []string{"signal", "silent", "throw", "blocked", "listener-failure", "cooperative", "grpc", "grpc-listener-failure", "grpc-cooperative", "queue", "queue-cooperative", "runner", "runner-cooperative", "web", "web-cooperative"} {
+	for _, mode := range []string{"signal", "silent", "throw", "blocked", "listener-failure", "cooperative", "grpc", "grpc-listener-failure", "grpc-cooperative", "queue", "queue-cooperative", "runner", "runner-cooperative", "auth", "auth-cooperative"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -124,11 +120,8 @@ func runProcessTestChild(t *testing.T, mode string) {
 	if mode == "throw" || mode == "blocked" {
 		sink = processTestSink(mode)
 	}
-	// A hosted service writes its failure records under its own table.
 	service := "test-process"
 	switch {
-	case strings.HasPrefix(mode, "web"):
-		service = webconnector.ServiceName
 	case strings.HasPrefix(mode, "queue"):
 		service = "queue"
 	case strings.HasPrefix(mode, "runner"):
@@ -143,8 +136,6 @@ func runProcessTestChild(t *testing.T, mode string) {
 				panic(err)
 			}
 		})
-		// A real second listener failure three seconds later cannot reset the
-		// process deadline started by the first listener's signal.
 		if mode == "signal" {
 			second, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
@@ -177,7 +168,7 @@ func runProcessTestChild(t *testing.T, mode string) {
 				}
 			}
 		}()
-		if strings.HasPrefix(mode, "web") {
+		if strings.HasPrefix(mode, "auth") {
 			conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 			if err != nil {
 				return err
@@ -185,14 +176,9 @@ func runProcessTestChild(t *testing.T, mode string) {
 			defer func() { _ = conn.Close() }()
 			go func() {
 				callCtx := metadata.NewOutgoingContext(context.WithoutCancel(ctx), metadata.Pairs("authorization", "Bearer fixture"))
-				_, _ = providergatewayv1.NewProviderGatewayServiceClient(conn).RunWeb(callCtx, &providergatewayv1.RunWebRequest{})
+				_ = conn.Invoke(callCtx, "/test.Process/Call", &emptypb.Empty{}, &emptypb.Empty{})
 			}()
-			return webconnector.Run(ctx, webconnector.Config{GRPCAddress: "rpc.test:0", MetricsAddress: "127.0.0.1:0", DrainTimeout: 2 * time.Second, CancelJoinTimeout: 3 * time.Second}, &webconnector.Service{}, webconnector.NewMetrics(), webconnector.RuntimeConfig{Logger: owner.Logger, Authenticator: processWebAuthenticator{hold: hold}, Listen: func(network, address string) (net.Listener, error) {
-				if address == "rpc.test:0" {
-					return listener, nil
-				}
-				return net.Listen(network, address)
-			}})
+			return internalgrpc.Run(ctx, internalgrpc.Config{ServiceName: "test-process", Listener: listener, Authenticator: processStalledAuthenticator{hold: hold}, ShutdownTimeout: 2 * time.Second, CancelJoinTimeout: 3 * time.Second, Logger: owner.Logger, Register: func(server *grpc.Server) { registerProcessCall(server, func() {}) }})
 		}
 		if strings.HasPrefix(mode, "queue") {
 			store := &processQueueStore{hold: hold}
@@ -230,8 +216,6 @@ func runProcessTestChild(t *testing.T, mode string) {
 func processTestHold(ctx context.Context, mode string, entered chan struct{}) func() {
 	var admitted sync.Once
 	return func() {
-		// Maintenance can call again after the cooperative first cycle returns.
-		// Readiness witnesses first admission, not a one-call service contract.
 		admitted.Do(func() { close(entered) })
 		if strings.HasSuffix(mode, "cooperative") {
 			<-ctx.Done()
@@ -282,18 +266,14 @@ type processRunnerQueue struct {
 }
 type processRunnerDeliverer struct{ jobrunner.RuntimeJobDeliverer }
 
-// LeaseJobRunnerJobs is the Runner's acquisition dependency; a stalled Queue
-// call must hold the process like any other owned dependency.
 func (q *processRunnerQueue) LeaseJobRunnerJobs(context.Context, *queuev1.LeaseJobRunnerJobsRequest) (*queuev1.LeaseJobRunnerJobsResponse, error) {
 	q.hold()
 	return &queuev1.LeaseJobRunnerJobsResponse{}, nil
 }
 
-// Authentication is an owned external dependency: a stalled TokenReview must
-// retain the Web handler and command dependencies just like a stalled backend.
-type processWebAuthenticator struct{ hold func() }
+type processStalledAuthenticator struct{ hold func() }
 
-func (a processWebAuthenticator) Authenticate(context.Context, string) (grpcauth.Identity, error) {
+func (a processStalledAuthenticator) Authenticate(context.Context, string) (grpcauth.Identity, error) {
 	a.hold()
 	return grpcauth.Identity{}, context.Canceled
 }

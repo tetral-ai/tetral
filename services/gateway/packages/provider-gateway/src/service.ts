@@ -6,8 +6,6 @@ import type {
   ProviderRequest,
   ProviderStreamEvent,
   RequestUsage,
-  RunWebRequest,
-  RunWebResponse,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { NormalizedProviderEventType, validateNormalizedProviderEvent } from "@tetral/gateway-lowering/src/normalized-stream.js";
 import type { NormalizedProviderEvent } from "@tetral/gateway-lowering/src/normalized-stream.js";
@@ -371,20 +369,6 @@ export class ProviderGatewayServiceShell {
 
   metricsText(): string {
     return this.metrics.render({ ready: this.options.ready() });
-  }
-
-  async runWeb(_request: RunWebRequest, metadata: Metadata): Promise<RunWebResponse> {
-    const caller = await this.authorize(metadata, "/tetral.provider_gateway.v1.ProviderGatewayService/RunWeb");
-    this.options.logger.info({
-      event: "gateway_web_misrouted",
-      "event.kind": "gateway_web_misrouted",
-      operation: "RunWeb",
-      component: "gateway",
-      "grpc.method": "/tetral.provider_gateway.v1.ProviderGatewayService/RunWeb",
-      "caller.service_account": `${caller.serviceAccount.namespace}/${caller.serviceAccount.name}`,
-      ...semanticErrorFields({ errorCode: "web_not_served_here", cause: causeOf("web execution is served by the web-connector port") }),
-    });
-    throw new GrpcStatusError(status.UNIMPLEMENTED, "web execution is served by the web-connector port");
   }
 
   private async authorize(metadata: Metadata, method: string): Promise<{ readonly serviceAccount: { readonly namespace: string; readonly name: string; readonly podUid: string } }> {

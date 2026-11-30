@@ -6,7 +6,6 @@ import {
 } from "../../src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type {
   ProviderRequest,
-  RunWebRequest,
 } from "../../src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 
 export function validProviderRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
@@ -74,20 +73,3 @@ export function validProviderRequest(overrides: Partial<ProviderRequest> = {}): 
   return { ...request, ...overrides };
 }
 
-export function validRunWebRequest(): RunWebRequest {
-  return {
-    workspaceId: "wksp_1",
-    sessionId: "sesn_1",
-    sessionThreadId: "thrd_1",
-    bindingId: "bind_1",
-    bindingGeneration: 42,
-    runtimeProcessId: "process-test",
-    runtimeBindingToken: "binding-token",
-    toolUseEventId: "sevt_tool_1",
-    input: {
-      searchQuery: [{ q: "tetral", domains: [] }],
-      open: [],
-      find: [],
-    },
-  };
-}

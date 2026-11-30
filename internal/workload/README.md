@@ -185,8 +185,8 @@ from the event's declaration of the code, never from the caller.
   which leaves out of the error's text the path of every file system error it
   wraps and each path it is given, as a library may quote one in its own
   words; `errors.Is` and `errors.As` still see the error.
-- **No cause.** The output of a command, a tool, an MCP server, a model, a web
-  backend or a remote Git server, and the message of a CLI report, are never
+- **No cause.** The output of a command, a tool, an MCP server, a model or a
+  remote Git server, and the message of a CLI report, are never
   a cause: they are what the work of a Session or a peer product returned. A
   failure whose only text is of that kind is written with `NoCause` and its
   record names the tool, the size or the exit code instead. A panic's message
@@ -198,7 +198,7 @@ from the event's declaration of the code, never from the caller.
 - **Declaration.** Each code of an event declares exactly one of
   `"cause": true` and `"no_cause": "<source>"`, the source being
   `command_output`, `tool_output`, `mcp_server_response`, `model_response`,
-  `web_backend_response`, `remote_git_output`, `cli_report` or
+  `remote_git_output`, `cli_report` or
   `panic_message`. A table whose code declares neither, both or another
   source is refused when it is registered.
 - **Shaping.** The entry keeps of each URL in a cause its scheme, host and
@@ -262,7 +262,12 @@ or `error`. `EndHandled(err)` also writes the declared `<operation>.failed`
 record, for the component that handles the failure. `OperationMetrics`, the
 per-owner recorder of shutdown phases and service-named operations, records in
 the same families under the same rule: `success` is `ok`, and an outcome such as
-`timeout` is kept only when the operation declares it as a code.
+`timeout` is kept only when the operation declares it as a code. Its operation
+label takes values only from the owner's declared operations and the
+registered RPC methods, any other method being `unknown_method`; a service
+name outside the workload domain panics at construction; and a log sink that
+fails while `ObserveShutdown` writes leaves the completed phase and the cleanup
+after it unchanged.
 
 ### Metrics
 

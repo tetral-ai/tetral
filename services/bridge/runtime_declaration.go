@@ -383,27 +383,13 @@ func canonicalRuntimeToolSettlement(settlement *bridgev1.RuntimeToolSettlement) 
 		if err != nil {
 			return nil, status.Error(codes.InvalidArgument, "runtime tool completion is invalid")
 		}
-		usage, err := normalizeServerToolUseUsage(outcome.Completed.GetServerToolUse())
-		if err != nil {
-			return nil, err
-		}
-		value["completed"] = map[string]any{
-			"output":          json.RawMessage(canonical),
-			"server_tool_use": json.RawMessage(usage.CanonicalJSON),
-		}
+		value["completed"] = map[string]any{"output": json.RawMessage(canonical)}
 	case *bridgev1.RuntimeToolSettlement_Error:
 		toolError, err := runtimecontrol.DecodeRuntimeToolErrorJSON(outcome.Error.GetErrorJson())
 		if err != nil {
 			return nil, status.Error(codes.InvalidArgument, "runtime tool error is invalid")
 		}
-		usage, err := normalizeServerToolUseUsage(outcome.Error.GetServerToolUse())
-		if err != nil {
-			return nil, err
-		}
-		value["error"] = map[string]any{
-			"error":           toolError,
-			"server_tool_use": json.RawMessage(usage.CanonicalJSON),
-		}
+		value["error"] = map[string]any{"error": toolError}
 	case *bridgev1.RuntimeToolSettlement_Cancelled:
 		var errorValue any
 		if outcome.Cancelled.ErrorJson != nil {

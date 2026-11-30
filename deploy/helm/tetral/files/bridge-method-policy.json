@@ -158,12 +158,6 @@
     "kind": "no_deadline"
   },
   {
-    "method": "AuthorizeWebToolExecution",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AuthorizeWebToolExecution",
-    "timeoutMs": 3000,
-    "kind": "fixed"
-  },
-  {
     "method": "ResolveTransientAttachment",
     "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveTransientAttachment",
     "timeoutMs": null,

@@ -25,9 +25,6 @@ import (
 
 var _ blob.BlobStore = (*blob.S3BlobStore)(nil)
 
-// requestRecorder is a thread-safe log of HTTP requests an
-// httptest-driven S3 server received. Tests assert on captured
-// method/path/headers/body.
 type requestRecorder struct {
 	mu       sync.Mutex
 	requests []capturedRequest
@@ -104,9 +101,6 @@ func (r *requestRecorder) snapshot() []capturedRequest {
 	return out
 }
 
-// newTestS3Server builds an httptest server that responds with the
-// supplied handler and a real *s3.Client pointed at it. Path-style
-// addressing is enabled so paths look like /<bucket>/<key>.
 func newTestS3Server(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *s3.Client) {
 	t.Helper()
 	server := httptest.NewServer(handler)
@@ -199,35 +193,6 @@ func TestS3BlobStorePutBuildsObjectInputWithCallerSuppliedSize(t *testing.T) {
 	}
 }
 
-func TestS3BlobStoreCompareAndSwapSendsExactIfMatch(t *testing.T) {
-	const (
-		bucket = "tetral-bucket"
-		key    = "default/session/thread/jobs/event.job"
-		etag   = "claim-etag"
-	)
-	body := []byte("completed job")
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		putObject: func(ctx context.Context, in *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
-			if got := aws.ToString(in.Bucket); got != bucket {
-				t.Errorf("Bucket = %q; want %q", got, bucket)
-			}
-			if got := aws.ToString(in.Key); got != key {
-				t.Errorf("Key = %q; want %q", got, key)
-			}
-			if got := aws.ToString(in.IfMatch); got != `"claim-etag"` {
-				t.Errorf("IfMatch = %q; want quoted ETag", got)
-			}
-			if in.IfNoneMatch != nil {
-				t.Errorf("IfNoneMatch = %q; want unset", aws.ToString(in.IfNoneMatch))
-			}
-			return &s3.PutObjectOutput{}, nil
-		},
-	}, bucket)
-	if err := store.CompareAndSwap(context.Background(), key, etag, bytes.NewReader(body), int64(len(body))); err != nil {
-		t.Fatalf("CompareAndSwap: %v", err)
-	}
-}
-
 func TestS3BlobStoreHeadObjectBuildsProviderInputWithoutBody(t *testing.T) {
 	const (
 		bucket = "tetral-bucket"
@@ -241,7 +206,7 @@ func TestS3BlobStoreHeadObjectBuildsProviderInputWithoutBody(t *testing.T) {
 			if got := aws.ToString(in.Key); got != key {
 				t.Errorf("Key = %q; want %q", got, key)
 			}
-			return &s3.HeadObjectOutput{ETag: aws.String(`"etag-value"`), ContentLength: aws.Int64(12)}, nil
+			return &s3.HeadObjectOutput{ContentLength: aws.Int64(12)}, nil
 		},
 	}, bucket)
 
@@ -249,8 +214,8 @@ func TestS3BlobStoreHeadObjectBuildsProviderInputWithoutBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HeadObject: %v", err)
 	}
-	if meta.ETag != "etag-value" || meta.SizeBytes != 12 {
-		t.Fatalf("HeadObject metadata = %+v; want normalized etag and size", meta)
+	if meta.SizeBytes != 12 {
+		t.Fatalf("HeadObject metadata = %+v; want its size", meta)
 	}
 }
 
@@ -304,7 +269,7 @@ func TestS3BlobStoreHeadObjectMissingMapsToNotFound(t *testing.T) {
 
 func TestS3BlobStorePutDuplicateMaps412ToTypedError(t *testing.T) {
 	server, client := newTestS3Server(t, func(w http.ResponseWriter, r *http.Request) {
-		// Real S3 sends 412 PreconditionFailed on If-None-Match collision.
+
 		w.WriteHeader(http.StatusPreconditionFailed)
 		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>PreconditionFailed</Code><Message>conditional create failed</Message></Error>`))
 	})
@@ -322,7 +287,7 @@ func TestS3BlobStorePutDuplicateMaps412ToTypedError(t *testing.T) {
 
 func TestS3BlobStorePutDuplicateMaps409ConflictToTypedError(t *testing.T) {
 	server, client := newTestS3Server(t, func(w http.ResponseWriter, r *http.Request) {
-		// Some S3-compatible providers send 409 Conflict.
+
 		w.WriteHeader(http.StatusConflict)
 		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>Conflict</Code><Message>already exists</Message></Error>`))
 	})
@@ -556,9 +521,7 @@ func TestS3BlobStoreGetNon404FailureDoesNotLeakProviderText(t *testing.T) {
 }
 
 func TestS3BlobStorePutErrorDoesNotLeakSecretsInTypedReturn(t *testing.T) {
-	// Even when the provider returns a body containing what looks like
-	// secret material, the typed *DuplicateKeyError surface contains
-	// no provider strings — the message is hard-coded.
+
 	server, client := newTestS3Server(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusPreconditionFailed)
 		_, _ = w.Write([]byte(`<Error><Code>PreconditionFailed</Code><Message>` + testSecretSentinel + `</Message></Error>`))
@@ -575,8 +538,6 @@ func TestS3BlobStorePutErrorDoesNotLeakSecretsInTypedReturn(t *testing.T) {
 	}
 }
 
-// TestBlobPackageImportsAreConfined ensures the blob package's only
-// non-stdlib imports are the AWS SDK family and smithy-go.
 func TestBlobPackageImportsAreConfined(t *testing.T) {
 	pkg, err := build.Default.Import("github.com/tetral-ai/tetral/internal/blob", "", 0)
 	if err != nil {

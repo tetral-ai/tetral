@@ -27,8 +27,6 @@ import (
 	bridge "github.com/tetral-ai/tetral/services/bridge"
 )
 
-// These clients intentionally use explicit replica addresses. Distribution by
-// the deployment transport is covered separately by the Envoy compositions.
 func TestPostgreSQLReplicaAttachmentReads(t *testing.T) {
 	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	newBlob := replicaMinIOStores(t)
@@ -47,7 +45,6 @@ func TestPostgreSQLReplicaAttachmentReads(t *testing.T) {
 		t.Run(variant, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 			defer cancel()
-			// Every Bridge process owns a separate role pool and storage client.
 			poolA := storagetest.OpenRuntimeRoleDBWithTracer(t, runtimeDB, nil)
 			poolB := storagetest.OpenRuntimeRoleDBWithTracer(t, runtimeDB, nil)
 			storeA := bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(poolA))
@@ -141,12 +138,7 @@ func serveReplicaAttachmentBridge(t *testing.T, store bridge.BridgeAPIStore, rep
 	return listener.Addr().String()
 }
 
-// A shared isolated bucket with independently constructed real S3 clients.
 func replicaMinIOStores(t *testing.T) func() *blob.S3BlobStore {
-	stores, _ := replicaMinIOStoresWithConfig(t)
-	return stores
-}
-func replicaMinIOStoresWithConfig(t *testing.T) (func() *blob.S3BlobStore, *blob.Config) {
 	t.Helper()
 	endpoint := os.Getenv("TETRAL_TEST_MINIO_ENDPOINT")
 	if endpoint == "" {
@@ -179,5 +171,5 @@ func replicaMinIOStoresWithConfig(t *testing.T) (func() *blob.S3BlobStore, *blob
 			}
 		})
 		return store
-	}, cfg
+	}
 }

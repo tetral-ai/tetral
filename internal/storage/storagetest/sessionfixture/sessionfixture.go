@@ -46,8 +46,6 @@ func BridgeToolDeclarationWithRouteForTest(modelToolCallID, toolName, inputJSON,
 		routeCapability = "child_list"
 	case "write_stdin":
 		routeCapability = "machine_control"
-	case "web", "web_search", "web_fetch":
-		routeCapability = "web_execute"
 	}
 	return BridgeToolDeclarationForTest(modelToolCallID, toolName, inputJSON, permission, routeCapability)
 }
@@ -346,7 +344,6 @@ func SeedBridgeAPIAllowedToolRoute(
 		       e.payload_json::jsonb ->> 'name',
 		       CASE
 		         WHEN e.type='agent.mcp_tool_use' THEN 'mcp_execute'
-		         WHEN e.payload_json::jsonb ->> 'name' IN ('web_search','web_fetch') THEN 'web_execute'
 		         WHEN e.payload_json::jsonb ->> 'name'='write_stdin' THEN 'machine_control'
 		         WHEN e.payload_json::jsonb ->> 'name'='spawn_agent' THEN 'child_create'
 		         WHEN e.payload_json::jsonb ->> 'name' IN ('send_message','send_input') THEN 'child_message'

@@ -1,15 +1,3 @@
-/**
- * @packageDocumentation
- *
- * Authenticates internal callers of the provider-gateway process and creates
- * bearer metadata for its outbound Bridge attachment calls. Application
- * composition invokes the inbound authenticator, attachment resolution uses
- * the outbound metadata helper, and process bootstrap validates the projected
- * reviewer token and Kubernetes CA material. The module calls the Kubernetes
- * TokenReview API and guards a fixed audience, a closed RPC method allowlist,
- * an exact Runtime service account, a reviewed pod UID, and bounded failure
- * messages without exposing either caller or reviewer bearer tokens.
- */
 
 import { readFile } from "node:fs/promises";
 import { Metadata } from "@grpc/grpc-js";
@@ -18,22 +6,18 @@ import { withoutPath } from "@tetral/ts-observability";
 const Audience = "tetral-internal-grpc";
 const GatewayMethods = new Set([
   "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest",
-  "/tetral.provider_gateway.v1.ProviderGatewayService/RunWeb",
 ]);
 
-/** Identifies a Kubernetes service account and the pod that presents its bound token. */
 export interface ServiceAccountIdentity {
   readonly namespace: string;
   readonly name: string;
   readonly podUid: string;
 }
 
-/** Locates the projected service-account token used for an outbound internal RPC. */
 export interface ServiceAccountTokenConfig {
   readonly tokenPath: string;
 }
 
-/** Supplies the metadata, method, TokenReview client, and allowed identity for one inbound RPC. */
 export interface GatewayCallerAuthInput {
   readonly metadata: Metadata;
   readonly method: string;
@@ -41,7 +25,6 @@ export interface GatewayCallerAuthInput {
   readonly allowedRuntimePod: Pick<ServiceAccountIdentity, "namespace" | "name">;
 }
 
-/** Abstracts Kubernetes TokenReview for fail-closed provider-gateway caller authentication. */
 export interface GatewayTokenReviewClient {
   createTokenReview(input: { readonly token: string; readonly audiences: readonly string[] }): Promise<{
     readonly authenticated: boolean;
@@ -51,7 +34,6 @@ export interface GatewayTokenReviewClient {
   }>;
 }
 
-/** Configures Kubernetes TokenReview transport, reviewer credentials, CA trust, and test injection. */
 export interface KubernetesTokenReviewClientOptions {
   readonly apiServerUrl: string;
   readonly reviewerTokenPath: string;
@@ -59,24 +41,16 @@ export interface KubernetesTokenReviewClientOptions {
   readonly fetchImpl?: (url: string, init: BunTokenReviewRequestInit) => Promise<Response>;
 }
 
-/** Adds Bun's per-request TLS CA material to a standard fetch request initializer. */
 export type BunTokenReviewRequestInit = RequestInit & {
   readonly tls: {
     readonly ca: readonly Blob[];
   };
 };
 
-/** Reports either the verified caller identity or a bounded gRPC authentication decision. */
 export type GatewayCallerAuthResult =
   | { readonly ok: true; readonly serviceAccount: ServiceAccountIdentity }
   | { readonly ok: false; readonly code: "Unauthenticated" | "PermissionDenied"; readonly message: string; readonly cause?: unknown };
 
-/**
- * Reads a projected service-account token and returns bearer metadata for an internal RPC.
- *
- * @throws A generic error when the token file is unavailable, is empty after
- * trimming, or still contains whitespace after trimming.
- */
 export async function buildOutboundBearerMetadata(config: ServiceAccountTokenConfig): Promise<Metadata> {
   let token: string;
   try {
@@ -92,14 +66,6 @@ export async function buildOutboundBearerMetadata(config: ServiceAccountTokenCon
   return metadata;
 }
 
-/**
- * Authenticates and authorizes one provider-gateway RPC caller.
- *
- * The function accepts exactly one bearer token, verifies the fixed internal
- * audience, requires a reviewed pod UID, parses a Kubernetes service-account
- * username, and admits only the configured Runtime identity on a recognized
- * method. Missing metadata and TokenReview failures return bounded decisions.
- */
 export async function authenticateGatewayCaller(input: GatewayCallerAuthInput): Promise<GatewayCallerAuthResult> {
   const token = bearerToken(input.metadata);
   if (token === undefined) {
@@ -109,7 +75,6 @@ export async function authenticateGatewayCaller(input: GatewayCallerAuthInput): 
   try {
     response = await input.tokenReviewClient.createTokenReview({ token, audiences: [Audience] });
   } catch (error) {
-    // The caller is answered as unauthenticated; the record gets the review's error.
     return { ...unauthenticated(), cause: error };
   }
   if (!response.authenticated || !response.audiences.includes(Audience)) {
@@ -132,7 +97,6 @@ export async function authenticateGatewayCaller(input: GatewayCallerAuthInput): 
   return { ok: true, serviceAccount: { ...serviceAccount, podUid: response.podUid } };
 }
 
-/** Calls the Kubernetes TokenReview API with projected reviewer credentials and pinned CA material. */
 export class KubernetesTokenReviewClient implements GatewayTokenReviewClient {
   private readonly fetchImpl: (url: string, init: BunTokenReviewRequestInit) => Promise<Response>;
 
@@ -168,7 +132,6 @@ export class KubernetesTokenReviewClient implements GatewayTokenReviewClient {
         }),
       });
     } catch (error) {
-      // Bun reads the CA file here, and its error names the mounted path.
       throw withoutPath(error);
     }
     if (!response.ok) {
@@ -193,11 +156,6 @@ export class KubernetesTokenReviewClient implements GatewayTokenReviewClient {
   }
 }
 
-/**
- * Verifies that TokenReview reviewer credentials and Kubernetes CA material are readable and non-empty.
- *
- * Provider-gateway bootstrap calls this before accepting RPC traffic.
- */
 export async function validateKubernetesTokenReviewReviewerMaterial(
   options: Pick<KubernetesTokenReviewClientOptions, "reviewerTokenPath" | "apiServerCaCertPath">,
 ): Promise<void> {

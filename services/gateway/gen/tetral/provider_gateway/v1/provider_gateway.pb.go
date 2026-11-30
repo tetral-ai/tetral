@@ -296,7 +296,6 @@ func (ProviderStreamEventType) EnumDescriptor() ([]byte, []int) {
 	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{4}
 }
 
-// Loaded thread identity; unspecified values never authorize previews.
 type ProviderThreadRole int32
 
 const (
@@ -511,58 +510,6 @@ func (ProviderFinishReason) EnumDescriptor() ([]byte, []int) {
 	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{8}
 }
 
-type RunWebStatus int32
-
-const (
-	RunWebStatus_RUN_WEB_STATUS_UNSPECIFIED   RunWebStatus = 0
-	RunWebStatus_RUN_WEB_STATUS_COMPLETED     RunWebStatus = 1
-	RunWebStatus_RUN_WEB_STATUS_TOOL_ERROR    RunWebStatus = 2
-	RunWebStatus_RUN_WEB_STATUS_RUNTIME_ERROR RunWebStatus = 3
-)
-
-// Enum value maps for RunWebStatus.
-var (
-	RunWebStatus_name = map[int32]string{
-		0: "RUN_WEB_STATUS_UNSPECIFIED",
-		1: "RUN_WEB_STATUS_COMPLETED",
-		2: "RUN_WEB_STATUS_TOOL_ERROR",
-		3: "RUN_WEB_STATUS_RUNTIME_ERROR",
-	}
-	RunWebStatus_value = map[string]int32{
-		"RUN_WEB_STATUS_UNSPECIFIED":   0,
-		"RUN_WEB_STATUS_COMPLETED":     1,
-		"RUN_WEB_STATUS_TOOL_ERROR":    2,
-		"RUN_WEB_STATUS_RUNTIME_ERROR": 3,
-	}
-)
-
-func (x RunWebStatus) Enum() *RunWebStatus {
-	p := new(RunWebStatus)
-	*p = x
-	return p
-}
-
-func (x RunWebStatus) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (RunWebStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[9].Descriptor()
-}
-
-func (RunWebStatus) Type() protoreflect.EnumType {
-	return &file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[9]
-}
-
-func (x RunWebStatus) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use RunWebStatus.Descriptor instead.
-func (RunWebStatus) EnumDescriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{9}
-}
-
 type RunMcpToolStatus int32
 
 const (
@@ -599,11 +546,11 @@ func (x RunMcpToolStatus) String() string {
 }
 
 func (RunMcpToolStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[10].Descriptor()
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[9].Descriptor()
 }
 
 func (RunMcpToolStatus) Type() protoreflect.EnumType {
-	return &file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[10]
+	return &file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[9]
 }
 
 func (x RunMcpToolStatus) Number() protoreflect.EnumNumber {
@@ -612,7 +559,7 @@ func (x RunMcpToolStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RunMcpToolStatus.Descriptor instead.
 func (RunMcpToolStatus) EnumDescriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{10}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{9}
 }
 
 type McpErrorKind int32
@@ -675,11 +622,11 @@ func (x McpErrorKind) String() string {
 }
 
 func (McpErrorKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[11].Descriptor()
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[10].Descriptor()
 }
 
 func (McpErrorKind) Type() protoreflect.EnumType {
-	return &file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[11]
+	return &file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[10]
 }
 
 func (x McpErrorKind) Number() protoreflect.EnumNumber {
@@ -688,7 +635,7 @@ func (x McpErrorKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use McpErrorKind.Descriptor instead.
 func (McpErrorKind) EnumDescriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{11}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{10}
 }
 
 type McpRetryStatus int32
@@ -727,11 +674,11 @@ func (x McpRetryStatus) String() string {
 }
 
 func (McpRetryStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[12].Descriptor()
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[11].Descriptor()
 }
 
 func (McpRetryStatus) Type() protoreflect.EnumType {
-	return &file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[12]
+	return &file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes[11]
 }
 
 func (x McpRetryStatus) Number() protoreflect.EnumNumber {
@@ -740,33 +687,32 @@ func (x McpRetryStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use McpRetryStatus.Descriptor instead.
 func (McpRetryStatus) EnumDescriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{12}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{11}
 }
 
 type ProviderRequest struct {
-	state               protoimpl.MessageState       `protogen:"open.v1"`
-	RequestId           string                       `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	ModelRequestId      string                       `protobuf:"bytes,2,opt,name=model_request_id,json=modelRequestId,proto3" json:"model_request_id,omitempty"`
-	RequestKind         ProviderRequestKind          `protobuf:"varint,3,opt,name=request_kind,json=requestKind,proto3,enum=tetral.provider_gateway.v1.ProviderRequestKind" json:"request_kind,omitempty"`
-	WorkspaceId         string                       `protobuf:"bytes,4,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
-	SessionId           string                       `protobuf:"bytes,5,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	SessionThreadId     string                       `protobuf:"bytes,6,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
-	BindingId           string                       `protobuf:"bytes,8,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
-	BindingGeneration   int64                        `protobuf:"varint,9,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	RuntimeBindingToken string                       `protobuf:"bytes,10,opt,name=runtime_binding_token,json=runtimeBindingToken,proto3" json:"runtime_binding_token,omitempty"`
-	Model               *ModelRef                    `protobuf:"bytes,11,opt,name=model,proto3" json:"model,omitempty"`
-	System              []*SystemSegment             `protobuf:"bytes,12,rep,name=system,proto3" json:"system,omitempty"`
-	Context             []*ProviderContextEntry      `protobuf:"bytes,13,rep,name=context,proto3" json:"context,omitempty"`
-	Tools               []*RuntimeToolDefinition     `protobuf:"bytes,14,rep,name=tools,proto3" json:"tools,omitempty"`
-	Attachments         []*ProviderRequestAttachment `protobuf:"bytes,15,rep,name=attachments,proto3" json:"attachments,omitempty"`
-	Limits              *ProviderRequestLimits       `protobuf:"bytes,16,opt,name=limits,proto3" json:"limits,omitempty"`
-	OutputSchemaJson    *string                      `protobuf:"bytes,17,opt,name=output_schema_json,json=outputSchemaJson,proto3,oneof" json:"output_schema_json,omitempty"`
-	RuntimeProcessId    string                       `protobuf:"bytes,18,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
-	// Version 2 is mandatory; there is no fragment-wire fallback.
-	OutputContractVersion    uint32                   `protobuf:"varint,19,opt,name=output_contract_version,json=outputContractVersion,proto3" json:"output_contract_version,omitempty"`
-	ModelRequestStartEventId string                   `protobuf:"bytes,20,opt,name=model_request_start_event_id,json=modelRequestStartEventId,proto3" json:"model_request_start_event_id,omitempty"`
-	ThreadRole               ProviderThreadRole       `protobuf:"varint,21,opt,name=thread_role,json=threadRole,proto3,enum=tetral.provider_gateway.v1.ProviderThreadRole" json:"thread_role,omitempty"`
-	ThreadVisibility         ProviderThreadVisibility `protobuf:"varint,22,opt,name=thread_visibility,json=threadVisibility,proto3,enum=tetral.provider_gateway.v1.ProviderThreadVisibility" json:"thread_visibility,omitempty"`
+	state                    protoimpl.MessageState       `protogen:"open.v1"`
+	RequestId                string                       `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	ModelRequestId           string                       `protobuf:"bytes,2,opt,name=model_request_id,json=modelRequestId,proto3" json:"model_request_id,omitempty"`
+	RequestKind              ProviderRequestKind          `protobuf:"varint,3,opt,name=request_kind,json=requestKind,proto3,enum=tetral.provider_gateway.v1.ProviderRequestKind" json:"request_kind,omitempty"`
+	WorkspaceId              string                       `protobuf:"bytes,4,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	SessionId                string                       `protobuf:"bytes,5,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	SessionThreadId          string                       `protobuf:"bytes,6,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
+	BindingId                string                       `protobuf:"bytes,8,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
+	BindingGeneration        int64                        `protobuf:"varint,9,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
+	RuntimeBindingToken      string                       `protobuf:"bytes,10,opt,name=runtime_binding_token,json=runtimeBindingToken,proto3" json:"runtime_binding_token,omitempty"`
+	Model                    *ModelRef                    `protobuf:"bytes,11,opt,name=model,proto3" json:"model,omitempty"`
+	System                   []*SystemSegment             `protobuf:"bytes,12,rep,name=system,proto3" json:"system,omitempty"`
+	Context                  []*ProviderContextEntry      `protobuf:"bytes,13,rep,name=context,proto3" json:"context,omitempty"`
+	Tools                    []*RuntimeToolDefinition     `protobuf:"bytes,14,rep,name=tools,proto3" json:"tools,omitempty"`
+	Attachments              []*ProviderRequestAttachment `protobuf:"bytes,15,rep,name=attachments,proto3" json:"attachments,omitempty"`
+	Limits                   *ProviderRequestLimits       `protobuf:"bytes,16,opt,name=limits,proto3" json:"limits,omitempty"`
+	OutputSchemaJson         *string                      `protobuf:"bytes,17,opt,name=output_schema_json,json=outputSchemaJson,proto3,oneof" json:"output_schema_json,omitempty"`
+	RuntimeProcessId         string                       `protobuf:"bytes,18,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
+	OutputContractVersion    uint32                       `protobuf:"varint,19,opt,name=output_contract_version,json=outputContractVersion,proto3" json:"output_contract_version,omitempty"`
+	ModelRequestStartEventId string                       `protobuf:"bytes,20,opt,name=model_request_start_event_id,json=modelRequestStartEventId,proto3" json:"model_request_start_event_id,omitempty"`
+	ThreadRole               ProviderThreadRole           `protobuf:"varint,21,opt,name=thread_role,json=threadRole,proto3,enum=tetral.provider_gateway.v1.ProviderThreadRole" json:"thread_role,omitempty"`
+	ThreadVisibility         ProviderThreadVisibility     `protobuf:"varint,22,opt,name=thread_visibility,json=threadVisibility,proto3,enum=tetral.provider_gateway.v1.ProviderThreadVisibility" json:"thread_visibility,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -2017,10 +1963,9 @@ func (x *ProviderRequestLimits) GetTimeoutMs() int32 {
 }
 
 type ProviderStreamEvent struct {
-	state protoimpl.MessageState  `protogen:"open.v1"`
-	Type  ProviderStreamEventType `protobuf:"varint,3,opt,name=type,proto3,enum=tetral.provider_gateway.v1.ProviderStreamEventType" json:"type,omitempty"`
-	// Consecutive from one across every frame of this RPC, including controls.
-	FrameSequence uint32 `protobuf:"varint,11,opt,name=frame_sequence,json=frameSequence,proto3" json:"frame_sequence,omitempty"`
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Type          ProviderStreamEventType `protobuf:"varint,3,opt,name=type,proto3,enum=tetral.provider_gateway.v1.ProviderStreamEventType" json:"type,omitempty"`
+	FrameSequence uint32                  `protobuf:"varint,11,opt,name=frame_sequence,json=frameSequence,proto3" json:"frame_sequence,omitempty"`
 	// Types that are valid to be assigned to Payload:
 	//
 	//	*ProviderStreamEvent_ThinkingStarted
@@ -2313,7 +2258,6 @@ func (x *ProviderAttachmentRejectionsPayload) GetRejections() []*ProviderAttachm
 	return nil
 }
 
-// Public progress control: no reasoning body or provider metadata.
 type ProviderThinkingStartedPayload struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	ProviderPartId string                 `protobuf:"bytes,1,opt,name=provider_part_id,json=providerPartId,proto3" json:"provider_part_id,omitempty"`
@@ -2882,606 +2826,6 @@ func (x *ProviderErrorPayload) GetMetadataJson() string {
 	return ""
 }
 
-type RunWebRequest struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	WorkspaceId         string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
-	SessionId           string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	SessionThreadId     string                 `protobuf:"bytes,3,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
-	ToolUseEventId      string                 `protobuf:"bytes,4,opt,name=tool_use_event_id,json=toolUseEventId,proto3" json:"tool_use_event_id,omitempty"`
-	Input               *WebToolInput          `protobuf:"bytes,5,opt,name=input,proto3" json:"input,omitempty"`
-	BindingId           string                 `protobuf:"bytes,6,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
-	BindingGeneration   int64                  `protobuf:"varint,7,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	RuntimeBindingToken string                 `protobuf:"bytes,8,opt,name=runtime_binding_token,json=runtimeBindingToken,proto3" json:"runtime_binding_token,omitempty"`
-	RuntimeProcessId    string                 `protobuf:"bytes,9,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
-}
-
-func (x *RunWebRequest) Reset() {
-	*x = RunWebRequest{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[29]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RunWebRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RunWebRequest) ProtoMessage() {}
-
-func (x *RunWebRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[29]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RunWebRequest.ProtoReflect.Descriptor instead.
-func (*RunWebRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{29}
-}
-
-func (x *RunWebRequest) GetWorkspaceId() string {
-	if x != nil {
-		return x.WorkspaceId
-	}
-	return ""
-}
-
-func (x *RunWebRequest) GetSessionId() string {
-	if x != nil {
-		return x.SessionId
-	}
-	return ""
-}
-
-func (x *RunWebRequest) GetSessionThreadId() string {
-	if x != nil {
-		return x.SessionThreadId
-	}
-	return ""
-}
-
-func (x *RunWebRequest) GetToolUseEventId() string {
-	if x != nil {
-		return x.ToolUseEventId
-	}
-	return ""
-}
-
-func (x *RunWebRequest) GetInput() *WebToolInput {
-	if x != nil {
-		return x.Input
-	}
-	return nil
-}
-
-func (x *RunWebRequest) GetBindingId() string {
-	if x != nil {
-		return x.BindingId
-	}
-	return ""
-}
-
-func (x *RunWebRequest) GetBindingGeneration() int64 {
-	if x != nil {
-		return x.BindingGeneration
-	}
-	return 0
-}
-
-func (x *RunWebRequest) GetRuntimeBindingToken() string {
-	if x != nil {
-		return x.RuntimeBindingToken
-	}
-	return ""
-}
-
-func (x *RunWebRequest) GetRuntimeProcessId() string {
-	if x != nil {
-		return x.RuntimeProcessId
-	}
-	return ""
-}
-
-type RunWebResponse struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	Status           RunWebStatus           `protobuf:"varint,1,opt,name=status,proto3,enum=tetral.provider_gateway.v1.RunWebStatus" json:"status,omitempty"`
-	ResultText       string                 `protobuf:"bytes,2,opt,name=result_text,json=resultText,proto3" json:"result_text,omitempty"`
-	Refs             []*WebRef              `protobuf:"bytes,3,rep,name=refs,proto3" json:"refs,omitempty"`
-	NextLineno       *int32                 `protobuf:"varint,4,opt,name=next_lineno,json=nextLineno,proto3,oneof" json:"next_lineno,omitempty"`
-	WindowTruncated  bool                   `protobuf:"varint,5,opt,name=window_truncated,json=windowTruncated,proto3" json:"window_truncated,omitempty"`
-	SourceIncomplete bool                   `protobuf:"varint,6,opt,name=source_incomplete,json=sourceIncomplete,proto3" json:"source_incomplete,omitempty"`
-	Usage            *WebUsage              `protobuf:"bytes,7,opt,name=usage,proto3,oneof" json:"usage,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
-}
-
-func (x *RunWebResponse) Reset() {
-	*x = RunWebResponse{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[30]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RunWebResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RunWebResponse) ProtoMessage() {}
-
-func (x *RunWebResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[30]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RunWebResponse.ProtoReflect.Descriptor instead.
-func (*RunWebResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{30}
-}
-
-func (x *RunWebResponse) GetStatus() RunWebStatus {
-	if x != nil {
-		return x.Status
-	}
-	return RunWebStatus_RUN_WEB_STATUS_UNSPECIFIED
-}
-
-func (x *RunWebResponse) GetResultText() string {
-	if x != nil {
-		return x.ResultText
-	}
-	return ""
-}
-
-func (x *RunWebResponse) GetRefs() []*WebRef {
-	if x != nil {
-		return x.Refs
-	}
-	return nil
-}
-
-func (x *RunWebResponse) GetNextLineno() int32 {
-	if x != nil && x.NextLineno != nil {
-		return *x.NextLineno
-	}
-	return 0
-}
-
-func (x *RunWebResponse) GetWindowTruncated() bool {
-	if x != nil {
-		return x.WindowTruncated
-	}
-	return false
-}
-
-func (x *RunWebResponse) GetSourceIncomplete() bool {
-	if x != nil {
-		return x.SourceIncomplete
-	}
-	return false
-}
-
-func (x *RunWebResponse) GetUsage() *WebUsage {
-	if x != nil {
-		return x.Usage
-	}
-	return nil
-}
-
-type WebUsage struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Operation         string                 `protobuf:"bytes,1,opt,name=operation,proto3" json:"operation,omitempty"`
-	BackendTokens     int64                  `protobuf:"varint,2,opt,name=backend_tokens,json=backendTokens,proto3" json:"backend_tokens,omitempty"`
-	TargetHttpStatus  *int32                 `protobuf:"varint,3,opt,name=target_http_status,json=targetHttpStatus,proto3,oneof" json:"target_http_status,omitempty"`
-	StoredBytes       int64                  `protobuf:"varint,4,opt,name=stored_bytes,json=storedBytes,proto3" json:"stored_bytes,omitempty"`
-	DurationMs        int64                  `protobuf:"varint,5,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
-	WebSearchRequests int64                  `protobuf:"varint,6,opt,name=web_search_requests,json=webSearchRequests,proto3" json:"web_search_requests,omitempty"`
-	WebFetchRequests  int64                  `protobuf:"varint,7,opt,name=web_fetch_requests,json=webFetchRequests,proto3" json:"web_fetch_requests,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
-}
-
-func (x *WebUsage) Reset() {
-	*x = WebUsage{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[31]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WebUsage) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WebUsage) ProtoMessage() {}
-
-func (x *WebUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[31]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WebUsage.ProtoReflect.Descriptor instead.
-func (*WebUsage) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{31}
-}
-
-func (x *WebUsage) GetOperation() string {
-	if x != nil {
-		return x.Operation
-	}
-	return ""
-}
-
-func (x *WebUsage) GetBackendTokens() int64 {
-	if x != nil {
-		return x.BackendTokens
-	}
-	return 0
-}
-
-func (x *WebUsage) GetTargetHttpStatus() int32 {
-	if x != nil && x.TargetHttpStatus != nil {
-		return *x.TargetHttpStatus
-	}
-	return 0
-}
-
-func (x *WebUsage) GetStoredBytes() int64 {
-	if x != nil {
-		return x.StoredBytes
-	}
-	return 0
-}
-
-func (x *WebUsage) GetDurationMs() int64 {
-	if x != nil {
-		return x.DurationMs
-	}
-	return 0
-}
-
-func (x *WebUsage) GetWebSearchRequests() int64 {
-	if x != nil {
-		return x.WebSearchRequests
-	}
-	return 0
-}
-
-func (x *WebUsage) GetWebFetchRequests() int64 {
-	if x != nil {
-		return x.WebFetchRequests
-	}
-	return 0
-}
-
-type WebToolInput struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SearchQuery   []*WebSearchQuery      `protobuf:"bytes,1,rep,name=search_query,json=searchQuery,proto3" json:"search_query,omitempty"`
-	Open          []*WebOpenRequest      `protobuf:"bytes,2,rep,name=open,proto3" json:"open,omitempty"`
-	Find          []*WebFindRequest      `protobuf:"bytes,3,rep,name=find,proto3" json:"find,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *WebToolInput) Reset() {
-	*x = WebToolInput{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[32]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WebToolInput) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WebToolInput) ProtoMessage() {}
-
-func (x *WebToolInput) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[32]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WebToolInput.ProtoReflect.Descriptor instead.
-func (*WebToolInput) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{32}
-}
-
-func (x *WebToolInput) GetSearchQuery() []*WebSearchQuery {
-	if x != nil {
-		return x.SearchQuery
-	}
-	return nil
-}
-
-func (x *WebToolInput) GetOpen() []*WebOpenRequest {
-	if x != nil {
-		return x.Open
-	}
-	return nil
-}
-
-func (x *WebToolInput) GetFind() []*WebFindRequest {
-	if x != nil {
-		return x.Find
-	}
-	return nil
-}
-
-type WebSearchQuery struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Q             string                 `protobuf:"bytes,1,opt,name=q,proto3" json:"q,omitempty"`
-	Domains       []string               `protobuf:"bytes,2,rep,name=domains,proto3" json:"domains,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *WebSearchQuery) Reset() {
-	*x = WebSearchQuery{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[33]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WebSearchQuery) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WebSearchQuery) ProtoMessage() {}
-
-func (x *WebSearchQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[33]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WebSearchQuery.ProtoReflect.Descriptor instead.
-func (*WebSearchQuery) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{33}
-}
-
-func (x *WebSearchQuery) GetQ() string {
-	if x != nil {
-		return x.Q
-	}
-	return ""
-}
-
-func (x *WebSearchQuery) GetDomains() []string {
-	if x != nil {
-		return x.Domains
-	}
-	return nil
-}
-
-type WebOpenRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Url           *string                `protobuf:"bytes,1,opt,name=url,proto3,oneof" json:"url,omitempty"`
-	RefId         *string                `protobuf:"bytes,2,opt,name=ref_id,json=refId,proto3,oneof" json:"ref_id,omitempty"`
-	Lineno        *int32                 `protobuf:"varint,3,opt,name=lineno,proto3,oneof" json:"lineno,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *WebOpenRequest) Reset() {
-	*x = WebOpenRequest{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[34]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WebOpenRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WebOpenRequest) ProtoMessage() {}
-
-func (x *WebOpenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[34]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WebOpenRequest.ProtoReflect.Descriptor instead.
-func (*WebOpenRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{34}
-}
-
-func (x *WebOpenRequest) GetUrl() string {
-	if x != nil && x.Url != nil {
-		return *x.Url
-	}
-	return ""
-}
-
-func (x *WebOpenRequest) GetRefId() string {
-	if x != nil && x.RefId != nil {
-		return *x.RefId
-	}
-	return ""
-}
-
-func (x *WebOpenRequest) GetLineno() int32 {
-	if x != nil && x.Lineno != nil {
-		return *x.Lineno
-	}
-	return 0
-}
-
-type WebFindRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RefId         string                 `protobuf:"bytes,1,opt,name=ref_id,json=refId,proto3" json:"ref_id,omitempty"`
-	Pattern       string                 `protobuf:"bytes,2,opt,name=pattern,proto3" json:"pattern,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *WebFindRequest) Reset() {
-	*x = WebFindRequest{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[35]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WebFindRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WebFindRequest) ProtoMessage() {}
-
-func (x *WebFindRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[35]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WebFindRequest.ProtoReflect.Descriptor instead.
-func (*WebFindRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{35}
-}
-
-func (x *WebFindRequest) GetRefId() string {
-	if x != nil {
-		return x.RefId
-	}
-	return ""
-}
-
-func (x *WebFindRequest) GetPattern() string {
-	if x != nil {
-		return x.Pattern
-	}
-	return ""
-}
-
-type WebRef struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RefId         string                 `protobuf:"bytes,1,opt,name=ref_id,json=refId,proto3" json:"ref_id,omitempty"`
-	Url           string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
-	Title         *string                `protobuf:"bytes,3,opt,name=title,proto3,oneof" json:"title,omitempty"`
-	LineStart     *int32                 `protobuf:"varint,4,opt,name=line_start,json=lineStart,proto3,oneof" json:"line_start,omitempty"`
-	LineEnd       *int32                 `protobuf:"varint,5,opt,name=line_end,json=lineEnd,proto3,oneof" json:"line_end,omitempty"`
-	TotalLines    *int32                 `protobuf:"varint,6,opt,name=total_lines,json=totalLines,proto3,oneof" json:"total_lines,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *WebRef) Reset() {
-	*x = WebRef{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[36]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WebRef) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WebRef) ProtoMessage() {}
-
-func (x *WebRef) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[36]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WebRef.ProtoReflect.Descriptor instead.
-func (*WebRef) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{36}
-}
-
-func (x *WebRef) GetRefId() string {
-	if x != nil {
-		return x.RefId
-	}
-	return ""
-}
-
-func (x *WebRef) GetUrl() string {
-	if x != nil {
-		return x.Url
-	}
-	return ""
-}
-
-func (x *WebRef) GetTitle() string {
-	if x != nil && x.Title != nil {
-		return *x.Title
-	}
-	return ""
-}
-
-func (x *WebRef) GetLineStart() int32 {
-	if x != nil && x.LineStart != nil {
-		return *x.LineStart
-	}
-	return 0
-}
-
-func (x *WebRef) GetLineEnd() int32 {
-	if x != nil && x.LineEnd != nil {
-		return *x.LineEnd
-	}
-	return 0
-}
-
-func (x *WebRef) GetTotalLines() int32 {
-	if x != nil && x.TotalLines != nil {
-		return *x.TotalLines
-	}
-	return 0
-}
-
 type RunMcpToolRequest struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	WorkspaceId         string                 `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
@@ -3498,7 +2842,7 @@ type RunMcpToolRequest struct {
 
 func (x *RunMcpToolRequest) Reset() {
 	*x = RunMcpToolRequest{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[37]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3510,7 +2854,7 @@ func (x *RunMcpToolRequest) String() string {
 func (*RunMcpToolRequest) ProtoMessage() {}
 
 func (x *RunMcpToolRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[37]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3523,7 +2867,7 @@ func (x *RunMcpToolRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunMcpToolRequest.ProtoReflect.Descriptor instead.
 func (*RunMcpToolRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{37}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RunMcpToolRequest) GetWorkspaceId() string {
@@ -3595,7 +2939,7 @@ type RunMcpToolResponse struct {
 
 func (x *RunMcpToolResponse) Reset() {
 	*x = RunMcpToolResponse{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[38]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3607,7 +2951,7 @@ func (x *RunMcpToolResponse) String() string {
 func (*RunMcpToolResponse) ProtoMessage() {}
 
 func (x *RunMcpToolResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[38]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3620,7 +2964,7 @@ func (x *RunMcpToolResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunMcpToolResponse.ProtoReflect.Descriptor instead.
 func (*RunMcpToolResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{38}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RunMcpToolResponse) GetStatus() RunMcpToolStatus {
@@ -3670,7 +3014,7 @@ type McpAttachmentRef struct {
 
 func (x *McpAttachmentRef) Reset() {
 	*x = McpAttachmentRef{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[39]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3682,7 +3026,7 @@ func (x *McpAttachmentRef) String() string {
 func (*McpAttachmentRef) ProtoMessage() {}
 
 func (x *McpAttachmentRef) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[39]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3695,7 +3039,7 @@ func (x *McpAttachmentRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpAttachmentRef.ProtoReflect.Descriptor instead.
 func (*McpAttachmentRef) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{39}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *McpAttachmentRef) GetAttachmentRef() string {
@@ -3737,7 +3081,7 @@ type ListMcpToolsRequest struct {
 
 func (x *ListMcpToolsRequest) Reset() {
 	*x = ListMcpToolsRequest{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[40]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3749,7 +3093,7 @@ func (x *ListMcpToolsRequest) String() string {
 func (*ListMcpToolsRequest) ProtoMessage() {}
 
 func (x *ListMcpToolsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[40]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3762,7 +3106,7 @@ func (x *ListMcpToolsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMcpToolsRequest.ProtoReflect.Descriptor instead.
 func (*ListMcpToolsRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{40}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ListMcpToolsRequest) GetWorkspaceId() string {
@@ -3797,7 +3141,7 @@ type ListMcpToolsResponse struct {
 
 func (x *ListMcpToolsResponse) Reset() {
 	*x = ListMcpToolsResponse{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[41]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3809,7 +3153,7 @@ func (x *ListMcpToolsResponse) String() string {
 func (*ListMcpToolsResponse) ProtoMessage() {}
 
 func (x *ListMcpToolsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[41]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3822,7 +3166,7 @@ func (x *ListMcpToolsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMcpToolsResponse.ProtoReflect.Descriptor instead.
 func (*ListMcpToolsResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{41}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ListMcpToolsResponse) GetTools() []*McpToolDefinition {
@@ -3857,7 +3201,7 @@ type McpToolDefinition struct {
 
 func (x *McpToolDefinition) Reset() {
 	*x = McpToolDefinition{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[42]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3869,7 +3213,7 @@ func (x *McpToolDefinition) String() string {
 func (*McpToolDefinition) ProtoMessage() {}
 
 func (x *McpToolDefinition) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[42]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3882,7 +3226,7 @@ func (x *McpToolDefinition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpToolDefinition.ProtoReflect.Descriptor instead.
 func (*McpToolDefinition) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{42}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *McpToolDefinition) GetName() string {
@@ -3916,7 +3260,7 @@ type McpOmittedTool struct {
 
 func (x *McpOmittedTool) Reset() {
 	*x = McpOmittedTool{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[43]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3928,7 +3272,7 @@ func (x *McpOmittedTool) String() string {
 func (*McpOmittedTool) ProtoMessage() {}
 
 func (x *McpOmittedTool) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[43]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3941,7 +3285,7 @@ func (x *McpOmittedTool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpOmittedTool.ProtoReflect.Descriptor instead.
 func (*McpOmittedTool) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{43}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *McpOmittedTool) GetName() string {
@@ -4137,71 +3481,7 @@ const file_tetral_provider_gateway_v1_provider_gateway_proto_rawDesc = "" +
 	"\x0eretry_after_ms\x18\x06 \x01(\x05R\fretryAfterMs\"|\n" +
 	"\x14ProviderErrorPayload\x12?\n" +
 	"\x05error\x18\x01 \x01(\v2).tetral.provider_gateway.v1.ProviderErrorR\x05error\x12#\n" +
-	"\rmetadata_json\x18\x02 \x01(\tR\fmetadataJson\"\x98\x03\n" +
-	"\rRunWebRequest\x12!\n" +
-	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
-	"\n" +
-	"session_id\x18\x02 \x01(\tR\tsessionId\x12*\n" +
-	"\x11session_thread_id\x18\x03 \x01(\tR\x0fsessionThreadId\x12)\n" +
-	"\x11tool_use_event_id\x18\x04 \x01(\tR\x0etoolUseEventId\x12>\n" +
-	"\x05input\x18\x05 \x01(\v2(.tetral.provider_gateway.v1.WebToolInputR\x05input\x12\x1d\n" +
-	"\n" +
-	"binding_id\x18\x06 \x01(\tR\tbindingId\x12-\n" +
-	"\x12binding_generation\x18\a \x01(\x03R\x11bindingGeneration\x122\n" +
-	"\x15runtime_binding_token\x18\b \x01(\tR\x13runtimeBindingToken\x12,\n" +
-	"\x12runtime_process_id\x18\t \x01(\tR\x10runtimeProcessId\"\x84\x03\n" +
-	"\x0eRunWebResponse\x12@\n" +
-	"\x06status\x18\x01 \x01(\x0e2(.tetral.provider_gateway.v1.RunWebStatusR\x06status\x12\x1f\n" +
-	"\vresult_text\x18\x02 \x01(\tR\n" +
-	"resultText\x126\n" +
-	"\x04refs\x18\x03 \x03(\v2\".tetral.provider_gateway.v1.WebRefR\x04refs\x12$\n" +
-	"\vnext_lineno\x18\x04 \x01(\x05H\x00R\n" +
-	"nextLineno\x88\x01\x01\x12)\n" +
-	"\x10window_truncated\x18\x05 \x01(\bR\x0fwindowTruncated\x12+\n" +
-	"\x11source_incomplete\x18\x06 \x01(\bR\x10sourceIncomplete\x12?\n" +
-	"\x05usage\x18\a \x01(\v2$.tetral.provider_gateway.v1.WebUsageH\x01R\x05usage\x88\x01\x01B\x0e\n" +
-	"\f_next_linenoB\b\n" +
-	"\x06_usage\"\xbb\x02\n" +
-	"\bWebUsage\x12\x1c\n" +
-	"\toperation\x18\x01 \x01(\tR\toperation\x12%\n" +
-	"\x0ebackend_tokens\x18\x02 \x01(\x03R\rbackendTokens\x121\n" +
-	"\x12target_http_status\x18\x03 \x01(\x05H\x00R\x10targetHttpStatus\x88\x01\x01\x12!\n" +
-	"\fstored_bytes\x18\x04 \x01(\x03R\vstoredBytes\x12\x1f\n" +
-	"\vduration_ms\x18\x05 \x01(\x03R\n" +
-	"durationMs\x12.\n" +
-	"\x13web_search_requests\x18\x06 \x01(\x03R\x11webSearchRequests\x12,\n" +
-	"\x12web_fetch_requests\x18\a \x01(\x03R\x10webFetchRequestsB\x15\n" +
-	"\x13_target_http_status\"\xdd\x01\n" +
-	"\fWebToolInput\x12M\n" +
-	"\fsearch_query\x18\x01 \x03(\v2*.tetral.provider_gateway.v1.WebSearchQueryR\vsearchQuery\x12>\n" +
-	"\x04open\x18\x02 \x03(\v2*.tetral.provider_gateway.v1.WebOpenRequestR\x04open\x12>\n" +
-	"\x04find\x18\x03 \x03(\v2*.tetral.provider_gateway.v1.WebFindRequestR\x04find\"8\n" +
-	"\x0eWebSearchQuery\x12\f\n" +
-	"\x01q\x18\x01 \x01(\tR\x01q\x12\x18\n" +
-	"\adomains\x18\x02 \x03(\tR\adomains\"~\n" +
-	"\x0eWebOpenRequest\x12\x15\n" +
-	"\x03url\x18\x01 \x01(\tH\x00R\x03url\x88\x01\x01\x12\x1a\n" +
-	"\x06ref_id\x18\x02 \x01(\tH\x01R\x05refId\x88\x01\x01\x12\x1b\n" +
-	"\x06lineno\x18\x03 \x01(\x05H\x02R\x06lineno\x88\x01\x01B\x06\n" +
-	"\x04_urlB\t\n" +
-	"\a_ref_idB\t\n" +
-	"\a_lineno\"A\n" +
-	"\x0eWebFindRequest\x12\x15\n" +
-	"\x06ref_id\x18\x01 \x01(\tR\x05refId\x12\x18\n" +
-	"\apattern\x18\x02 \x01(\tR\apattern\"\xec\x01\n" +
-	"\x06WebRef\x12\x15\n" +
-	"\x06ref_id\x18\x01 \x01(\tR\x05refId\x12\x10\n" +
-	"\x03url\x18\x02 \x01(\tR\x03url\x12\x19\n" +
-	"\x05title\x18\x03 \x01(\tH\x00R\x05title\x88\x01\x01\x12\"\n" +
-	"\n" +
-	"line_start\x18\x04 \x01(\x05H\x01R\tlineStart\x88\x01\x01\x12\x1e\n" +
-	"\bline_end\x18\x05 \x01(\x05H\x02R\alineEnd\x88\x01\x01\x12$\n" +
-	"\vtotal_lines\x18\x06 \x01(\x05H\x03R\n" +
-	"totalLines\x88\x01\x01B\b\n" +
-	"\x06_titleB\r\n" +
-	"\v_line_startB\v\n" +
-	"\t_line_endB\x0e\n" +
-	"\f_total_lines\"\xa8\x03\n" +
+	"\rmetadata_json\x18\x02 \x01(\tR\fmetadataJson\"\xa8\x03\n" +
 	"\x11RunMcpToolRequest\x12!\n" +
 	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4300,12 +3580,7 @@ const file_tetral_provider_gateway_v1_provider_gateway_proto_rawDesc = "" +
 	"%PROVIDER_FINISH_REASON_CONTENT_FILTER\x10\x04\x12 \n" +
 	"\x1cPROVIDER_FINISH_REASON_ERROR\x10\x05\x12 \n" +
 	"\x1cPROVIDER_FINISH_REASON_OTHER\x10\x06\x12\"\n" +
-	"\x1ePROVIDER_FINISH_REASON_UNKNOWN\x10\a*\x8d\x01\n" +
-	"\fRunWebStatus\x12\x1e\n" +
-	"\x1aRUN_WEB_STATUS_UNSPECIFIED\x10\x00\x12\x1c\n" +
-	"\x18RUN_WEB_STATUS_COMPLETED\x10\x01\x12\x1d\n" +
-	"\x19RUN_WEB_STATUS_TOOL_ERROR\x10\x02\x12 \n" +
-	"\x1cRUN_WEB_STATUS_RUNTIME_ERROR\x10\x03*\xa5\x01\n" +
+	"\x1ePROVIDER_FINISH_REASON_UNKNOWN\x10\a*\xa5\x01\n" +
 	"\x10RunMcpToolStatus\x12#\n" +
 	"\x1fRUN_MCP_TOOL_STATUS_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dRUN_MCP_TOOL_STATUS_COMPLETED\x10\x01\x12\"\n" +
@@ -4329,10 +3604,9 @@ const file_tetral_provider_gateway_v1_provider_gateway_proto_rawDesc = "" +
 	"\x1cMCP_RETRY_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19MCP_RETRY_STATUS_RETRYING\x10\x01\x12\x1e\n" +
 	"\x1aMCP_RETRY_STATUS_EXHAUSTED\x10\x02\x12\x1d\n" +
-	"\x19MCP_RETRY_STATUS_TERMINAL\x10\x032\xf2\x01\n" +
+	"\x19MCP_RETRY_STATUS_TERMINAL\x10\x032\x91\x01\n" +
 	"\x16ProviderGatewayService\x12w\n" +
-	"\x15StreamProviderRequest\x12+.tetral.provider_gateway.v1.ProviderRequest\x1a/.tetral.provider_gateway.v1.ProviderStreamEvent0\x01\x12_\n" +
-	"\x06RunWeb\x12).tetral.provider_gateway.v1.RunWebRequest\x1a*.tetral.provider_gateway.v1.RunWebResponse2\xf5\x01\n" +
+	"\x15StreamProviderRequest\x12+.tetral.provider_gateway.v1.ProviderRequest\x1a/.tetral.provider_gateway.v1.ProviderStreamEvent0\x012\xf5\x01\n" +
 	"\x13McpConnectorService\x12k\n" +
 	"\n" +
 	"RunMcpTool\x12-.tetral.provider_gateway.v1.RunMcpToolRequest\x1a..tetral.provider_gateway.v1.RunMcpToolResponse\x12q\n" +
@@ -4350,8 +3624,8 @@ func file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP() []byte
 	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescData
 }
 
-var file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
+var file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
+var file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
 var file_tetral_provider_gateway_v1_provider_gateway_proto_goTypes = []any{
 	(ProviderRequestKind)(0),                    // 0: tetral.provider_gateway.v1.ProviderRequestKind
 	(SystemSegmentKind)(0),                      // 1: tetral.provider_gateway.v1.SystemSegmentKind
@@ -4362,118 +3636,100 @@ var file_tetral_provider_gateway_v1_provider_gateway_proto_goTypes = []any{
 	(ProviderThreadVisibility)(0),               // 6: tetral.provider_gateway.v1.ProviderThreadVisibility
 	(ProviderAttachmentRejectionReason)(0),      // 7: tetral.provider_gateway.v1.ProviderAttachmentRejectionReason
 	(ProviderFinishReason)(0),                   // 8: tetral.provider_gateway.v1.ProviderFinishReason
-	(RunWebStatus)(0),                           // 9: tetral.provider_gateway.v1.RunWebStatus
-	(RunMcpToolStatus)(0),                       // 10: tetral.provider_gateway.v1.RunMcpToolStatus
-	(McpErrorKind)(0),                           // 11: tetral.provider_gateway.v1.McpErrorKind
-	(McpRetryStatus)(0),                         // 12: tetral.provider_gateway.v1.McpRetryStatus
-	(*ProviderRequest)(nil),                     // 13: tetral.provider_gateway.v1.ProviderRequest
-	(*ModelRef)(nil),                            // 14: tetral.provider_gateway.v1.ModelRef
-	(*SystemSegment)(nil),                       // 15: tetral.provider_gateway.v1.SystemSegment
-	(*ProviderContextEntry)(nil),                // 16: tetral.provider_gateway.v1.ProviderContextEntry
-	(*ProviderContextItem)(nil),                 // 17: tetral.provider_gateway.v1.ProviderContextItem
-	(*ProviderContextText)(nil),                 // 18: tetral.provider_gateway.v1.ProviderContextText
-	(*ProviderContextReasoning)(nil),            // 19: tetral.provider_gateway.v1.ProviderContextReasoning
-	(*ProviderToolCall)(nil),                    // 20: tetral.provider_gateway.v1.ProviderToolCall
-	(*ProviderToolResult)(nil),                  // 21: tetral.provider_gateway.v1.ProviderToolResult
-	(*ProviderCompletedToolResult)(nil),         // 22: tetral.provider_gateway.v1.ProviderCompletedToolResult
-	(*ProviderErrorToolResult)(nil),             // 23: tetral.provider_gateway.v1.ProviderErrorToolResult
-	(*ProviderCancelledToolResult)(nil),         // 24: tetral.provider_gateway.v1.ProviderCancelledToolResult
-	(*RuntimeToolDefinition)(nil),               // 25: tetral.provider_gateway.v1.RuntimeToolDefinition
-	(*RuntimeFunctionToolDefinition)(nil),       // 26: tetral.provider_gateway.v1.RuntimeFunctionToolDefinition
-	(*RuntimeFreeformToolDefinition)(nil),       // 27: tetral.provider_gateway.v1.RuntimeFreeformToolDefinition
-	(*ProviderRequestAttachment)(nil),           // 28: tetral.provider_gateway.v1.ProviderRequestAttachment
-	(*ProviderRequestTransientAttachment)(nil),  // 29: tetral.provider_gateway.v1.ProviderRequestTransientAttachment
-	(*ProviderRequestLimits)(nil),               // 30: tetral.provider_gateway.v1.ProviderRequestLimits
-	(*ProviderStreamEvent)(nil),                 // 31: tetral.provider_gateway.v1.ProviderStreamEvent
-	(*ProviderAttachmentRejection)(nil),         // 32: tetral.provider_gateway.v1.ProviderAttachmentRejection
-	(*ProviderAttachmentRejectionsPayload)(nil), // 33: tetral.provider_gateway.v1.ProviderAttachmentRejectionsPayload
-	(*ProviderThinkingStartedPayload)(nil),      // 34: tetral.provider_gateway.v1.ProviderThinkingStartedPayload
-	(*ProviderTextCompletePayload)(nil),         // 35: tetral.provider_gateway.v1.ProviderTextCompletePayload
-	(*ProviderReasoningCompletePayload)(nil),    // 36: tetral.provider_gateway.v1.ProviderReasoningCompletePayload
-	(*ProviderToolCallCompletePayload)(nil),     // 37: tetral.provider_gateway.v1.ProviderToolCallCompletePayload
-	(*RequestUsage)(nil),                        // 38: tetral.provider_gateway.v1.RequestUsage
-	(*ProviderFinishPayload)(nil),               // 39: tetral.provider_gateway.v1.ProviderFinishPayload
-	(*ProviderError)(nil),                       // 40: tetral.provider_gateway.v1.ProviderError
-	(*ProviderErrorPayload)(nil),                // 41: tetral.provider_gateway.v1.ProviderErrorPayload
-	(*RunWebRequest)(nil),                       // 42: tetral.provider_gateway.v1.RunWebRequest
-	(*RunWebResponse)(nil),                      // 43: tetral.provider_gateway.v1.RunWebResponse
-	(*WebUsage)(nil),                            // 44: tetral.provider_gateway.v1.WebUsage
-	(*WebToolInput)(nil),                        // 45: tetral.provider_gateway.v1.WebToolInput
-	(*WebSearchQuery)(nil),                      // 46: tetral.provider_gateway.v1.WebSearchQuery
-	(*WebOpenRequest)(nil),                      // 47: tetral.provider_gateway.v1.WebOpenRequest
-	(*WebFindRequest)(nil),                      // 48: tetral.provider_gateway.v1.WebFindRequest
-	(*WebRef)(nil),                              // 49: tetral.provider_gateway.v1.WebRef
-	(*RunMcpToolRequest)(nil),                   // 50: tetral.provider_gateway.v1.RunMcpToolRequest
-	(*RunMcpToolResponse)(nil),                  // 51: tetral.provider_gateway.v1.RunMcpToolResponse
-	(*McpAttachmentRef)(nil),                    // 52: tetral.provider_gateway.v1.McpAttachmentRef
-	(*ListMcpToolsRequest)(nil),                 // 53: tetral.provider_gateway.v1.ListMcpToolsRequest
-	(*ListMcpToolsResponse)(nil),                // 54: tetral.provider_gateway.v1.ListMcpToolsResponse
-	(*McpToolDefinition)(nil),                   // 55: tetral.provider_gateway.v1.McpToolDefinition
-	(*McpOmittedTool)(nil),                      // 56: tetral.provider_gateway.v1.McpOmittedTool
+	(RunMcpToolStatus)(0),                       // 9: tetral.provider_gateway.v1.RunMcpToolStatus
+	(McpErrorKind)(0),                           // 10: tetral.provider_gateway.v1.McpErrorKind
+	(McpRetryStatus)(0),                         // 11: tetral.provider_gateway.v1.McpRetryStatus
+	(*ProviderRequest)(nil),                     // 12: tetral.provider_gateway.v1.ProviderRequest
+	(*ModelRef)(nil),                            // 13: tetral.provider_gateway.v1.ModelRef
+	(*SystemSegment)(nil),                       // 14: tetral.provider_gateway.v1.SystemSegment
+	(*ProviderContextEntry)(nil),                // 15: tetral.provider_gateway.v1.ProviderContextEntry
+	(*ProviderContextItem)(nil),                 // 16: tetral.provider_gateway.v1.ProviderContextItem
+	(*ProviderContextText)(nil),                 // 17: tetral.provider_gateway.v1.ProviderContextText
+	(*ProviderContextReasoning)(nil),            // 18: tetral.provider_gateway.v1.ProviderContextReasoning
+	(*ProviderToolCall)(nil),                    // 19: tetral.provider_gateway.v1.ProviderToolCall
+	(*ProviderToolResult)(nil),                  // 20: tetral.provider_gateway.v1.ProviderToolResult
+	(*ProviderCompletedToolResult)(nil),         // 21: tetral.provider_gateway.v1.ProviderCompletedToolResult
+	(*ProviderErrorToolResult)(nil),             // 22: tetral.provider_gateway.v1.ProviderErrorToolResult
+	(*ProviderCancelledToolResult)(nil),         // 23: tetral.provider_gateway.v1.ProviderCancelledToolResult
+	(*RuntimeToolDefinition)(nil),               // 24: tetral.provider_gateway.v1.RuntimeToolDefinition
+	(*RuntimeFunctionToolDefinition)(nil),       // 25: tetral.provider_gateway.v1.RuntimeFunctionToolDefinition
+	(*RuntimeFreeformToolDefinition)(nil),       // 26: tetral.provider_gateway.v1.RuntimeFreeformToolDefinition
+	(*ProviderRequestAttachment)(nil),           // 27: tetral.provider_gateway.v1.ProviderRequestAttachment
+	(*ProviderRequestTransientAttachment)(nil),  // 28: tetral.provider_gateway.v1.ProviderRequestTransientAttachment
+	(*ProviderRequestLimits)(nil),               // 29: tetral.provider_gateway.v1.ProviderRequestLimits
+	(*ProviderStreamEvent)(nil),                 // 30: tetral.provider_gateway.v1.ProviderStreamEvent
+	(*ProviderAttachmentRejection)(nil),         // 31: tetral.provider_gateway.v1.ProviderAttachmentRejection
+	(*ProviderAttachmentRejectionsPayload)(nil), // 32: tetral.provider_gateway.v1.ProviderAttachmentRejectionsPayload
+	(*ProviderThinkingStartedPayload)(nil),      // 33: tetral.provider_gateway.v1.ProviderThinkingStartedPayload
+	(*ProviderTextCompletePayload)(nil),         // 34: tetral.provider_gateway.v1.ProviderTextCompletePayload
+	(*ProviderReasoningCompletePayload)(nil),    // 35: tetral.provider_gateway.v1.ProviderReasoningCompletePayload
+	(*ProviderToolCallCompletePayload)(nil),     // 36: tetral.provider_gateway.v1.ProviderToolCallCompletePayload
+	(*RequestUsage)(nil),                        // 37: tetral.provider_gateway.v1.RequestUsage
+	(*ProviderFinishPayload)(nil),               // 38: tetral.provider_gateway.v1.ProviderFinishPayload
+	(*ProviderError)(nil),                       // 39: tetral.provider_gateway.v1.ProviderError
+	(*ProviderErrorPayload)(nil),                // 40: tetral.provider_gateway.v1.ProviderErrorPayload
+	(*RunMcpToolRequest)(nil),                   // 41: tetral.provider_gateway.v1.RunMcpToolRequest
+	(*RunMcpToolResponse)(nil),                  // 42: tetral.provider_gateway.v1.RunMcpToolResponse
+	(*McpAttachmentRef)(nil),                    // 43: tetral.provider_gateway.v1.McpAttachmentRef
+	(*ListMcpToolsRequest)(nil),                 // 44: tetral.provider_gateway.v1.ListMcpToolsRequest
+	(*ListMcpToolsResponse)(nil),                // 45: tetral.provider_gateway.v1.ListMcpToolsResponse
+	(*McpToolDefinition)(nil),                   // 46: tetral.provider_gateway.v1.McpToolDefinition
+	(*McpOmittedTool)(nil),                      // 47: tetral.provider_gateway.v1.McpOmittedTool
 }
 var file_tetral_provider_gateway_v1_provider_gateway_proto_depIdxs = []int32{
 	0,  // 0: tetral.provider_gateway.v1.ProviderRequest.request_kind:type_name -> tetral.provider_gateway.v1.ProviderRequestKind
-	14, // 1: tetral.provider_gateway.v1.ProviderRequest.model:type_name -> tetral.provider_gateway.v1.ModelRef
-	15, // 2: tetral.provider_gateway.v1.ProviderRequest.system:type_name -> tetral.provider_gateway.v1.SystemSegment
-	16, // 3: tetral.provider_gateway.v1.ProviderRequest.context:type_name -> tetral.provider_gateway.v1.ProviderContextEntry
-	25, // 4: tetral.provider_gateway.v1.ProviderRequest.tools:type_name -> tetral.provider_gateway.v1.RuntimeToolDefinition
-	28, // 5: tetral.provider_gateway.v1.ProviderRequest.attachments:type_name -> tetral.provider_gateway.v1.ProviderRequestAttachment
-	30, // 6: tetral.provider_gateway.v1.ProviderRequest.limits:type_name -> tetral.provider_gateway.v1.ProviderRequestLimits
+	13, // 1: tetral.provider_gateway.v1.ProviderRequest.model:type_name -> tetral.provider_gateway.v1.ModelRef
+	14, // 2: tetral.provider_gateway.v1.ProviderRequest.system:type_name -> tetral.provider_gateway.v1.SystemSegment
+	15, // 3: tetral.provider_gateway.v1.ProviderRequest.context:type_name -> tetral.provider_gateway.v1.ProviderContextEntry
+	24, // 4: tetral.provider_gateway.v1.ProviderRequest.tools:type_name -> tetral.provider_gateway.v1.RuntimeToolDefinition
+	27, // 5: tetral.provider_gateway.v1.ProviderRequest.attachments:type_name -> tetral.provider_gateway.v1.ProviderRequestAttachment
+	29, // 6: tetral.provider_gateway.v1.ProviderRequest.limits:type_name -> tetral.provider_gateway.v1.ProviderRequestLimits
 	5,  // 7: tetral.provider_gateway.v1.ProviderRequest.thread_role:type_name -> tetral.provider_gateway.v1.ProviderThreadRole
 	6,  // 8: tetral.provider_gateway.v1.ProviderRequest.thread_visibility:type_name -> tetral.provider_gateway.v1.ProviderThreadVisibility
 	1,  // 9: tetral.provider_gateway.v1.SystemSegment.kind:type_name -> tetral.provider_gateway.v1.SystemSegmentKind
 	2,  // 10: tetral.provider_gateway.v1.SystemSegment.cache_hint:type_name -> tetral.provider_gateway.v1.SystemCacheHint
 	3,  // 11: tetral.provider_gateway.v1.ProviderContextEntry.role:type_name -> tetral.provider_gateway.v1.ProviderContextRole
-	17, // 12: tetral.provider_gateway.v1.ProviderContextEntry.content:type_name -> tetral.provider_gateway.v1.ProviderContextItem
-	18, // 13: tetral.provider_gateway.v1.ProviderContextItem.text:type_name -> tetral.provider_gateway.v1.ProviderContextText
-	19, // 14: tetral.provider_gateway.v1.ProviderContextItem.reasoning:type_name -> tetral.provider_gateway.v1.ProviderContextReasoning
-	20, // 15: tetral.provider_gateway.v1.ProviderContextItem.tool_call:type_name -> tetral.provider_gateway.v1.ProviderToolCall
-	21, // 16: tetral.provider_gateway.v1.ProviderContextItem.tool_result:type_name -> tetral.provider_gateway.v1.ProviderToolResult
-	22, // 17: tetral.provider_gateway.v1.ProviderToolResult.completed:type_name -> tetral.provider_gateway.v1.ProviderCompletedToolResult
-	23, // 18: tetral.provider_gateway.v1.ProviderToolResult.error:type_name -> tetral.provider_gateway.v1.ProviderErrorToolResult
-	24, // 19: tetral.provider_gateway.v1.ProviderToolResult.cancelled:type_name -> tetral.provider_gateway.v1.ProviderCancelledToolResult
-	26, // 20: tetral.provider_gateway.v1.RuntimeToolDefinition.function:type_name -> tetral.provider_gateway.v1.RuntimeFunctionToolDefinition
-	27, // 21: tetral.provider_gateway.v1.RuntimeToolDefinition.freeform:type_name -> tetral.provider_gateway.v1.RuntimeFreeformToolDefinition
-	29, // 22: tetral.provider_gateway.v1.ProviderRequestAttachment.transient:type_name -> tetral.provider_gateway.v1.ProviderRequestTransientAttachment
+	16, // 12: tetral.provider_gateway.v1.ProviderContextEntry.content:type_name -> tetral.provider_gateway.v1.ProviderContextItem
+	17, // 13: tetral.provider_gateway.v1.ProviderContextItem.text:type_name -> tetral.provider_gateway.v1.ProviderContextText
+	18, // 14: tetral.provider_gateway.v1.ProviderContextItem.reasoning:type_name -> tetral.provider_gateway.v1.ProviderContextReasoning
+	19, // 15: tetral.provider_gateway.v1.ProviderContextItem.tool_call:type_name -> tetral.provider_gateway.v1.ProviderToolCall
+	20, // 16: tetral.provider_gateway.v1.ProviderContextItem.tool_result:type_name -> tetral.provider_gateway.v1.ProviderToolResult
+	21, // 17: tetral.provider_gateway.v1.ProviderToolResult.completed:type_name -> tetral.provider_gateway.v1.ProviderCompletedToolResult
+	22, // 18: tetral.provider_gateway.v1.ProviderToolResult.error:type_name -> tetral.provider_gateway.v1.ProviderErrorToolResult
+	23, // 19: tetral.provider_gateway.v1.ProviderToolResult.cancelled:type_name -> tetral.provider_gateway.v1.ProviderCancelledToolResult
+	25, // 20: tetral.provider_gateway.v1.RuntimeToolDefinition.function:type_name -> tetral.provider_gateway.v1.RuntimeFunctionToolDefinition
+	26, // 21: tetral.provider_gateway.v1.RuntimeToolDefinition.freeform:type_name -> tetral.provider_gateway.v1.RuntimeFreeformToolDefinition
+	28, // 22: tetral.provider_gateway.v1.ProviderRequestAttachment.transient:type_name -> tetral.provider_gateway.v1.ProviderRequestTransientAttachment
 	4,  // 23: tetral.provider_gateway.v1.ProviderStreamEvent.type:type_name -> tetral.provider_gateway.v1.ProviderStreamEventType
-	34, // 24: tetral.provider_gateway.v1.ProviderStreamEvent.thinking_started:type_name -> tetral.provider_gateway.v1.ProviderThinkingStartedPayload
-	35, // 25: tetral.provider_gateway.v1.ProviderStreamEvent.text_complete:type_name -> tetral.provider_gateway.v1.ProviderTextCompletePayload
-	36, // 26: tetral.provider_gateway.v1.ProviderStreamEvent.reasoning_complete:type_name -> tetral.provider_gateway.v1.ProviderReasoningCompletePayload
-	37, // 27: tetral.provider_gateway.v1.ProviderStreamEvent.tool_call_complete:type_name -> tetral.provider_gateway.v1.ProviderToolCallCompletePayload
-	39, // 28: tetral.provider_gateway.v1.ProviderStreamEvent.finish:type_name -> tetral.provider_gateway.v1.ProviderFinishPayload
-	41, // 29: tetral.provider_gateway.v1.ProviderStreamEvent.provider_error:type_name -> tetral.provider_gateway.v1.ProviderErrorPayload
-	33, // 30: tetral.provider_gateway.v1.ProviderStreamEvent.attachment_rejections:type_name -> tetral.provider_gateway.v1.ProviderAttachmentRejectionsPayload
+	33, // 24: tetral.provider_gateway.v1.ProviderStreamEvent.thinking_started:type_name -> tetral.provider_gateway.v1.ProviderThinkingStartedPayload
+	34, // 25: tetral.provider_gateway.v1.ProviderStreamEvent.text_complete:type_name -> tetral.provider_gateway.v1.ProviderTextCompletePayload
+	35, // 26: tetral.provider_gateway.v1.ProviderStreamEvent.reasoning_complete:type_name -> tetral.provider_gateway.v1.ProviderReasoningCompletePayload
+	36, // 27: tetral.provider_gateway.v1.ProviderStreamEvent.tool_call_complete:type_name -> tetral.provider_gateway.v1.ProviderToolCallCompletePayload
+	38, // 28: tetral.provider_gateway.v1.ProviderStreamEvent.finish:type_name -> tetral.provider_gateway.v1.ProviderFinishPayload
+	40, // 29: tetral.provider_gateway.v1.ProviderStreamEvent.provider_error:type_name -> tetral.provider_gateway.v1.ProviderErrorPayload
+	32, // 30: tetral.provider_gateway.v1.ProviderStreamEvent.attachment_rejections:type_name -> tetral.provider_gateway.v1.ProviderAttachmentRejectionsPayload
 	7,  // 31: tetral.provider_gateway.v1.ProviderAttachmentRejection.reason:type_name -> tetral.provider_gateway.v1.ProviderAttachmentRejectionReason
-	32, // 32: tetral.provider_gateway.v1.ProviderAttachmentRejectionsPayload.rejections:type_name -> tetral.provider_gateway.v1.ProviderAttachmentRejection
+	31, // 32: tetral.provider_gateway.v1.ProviderAttachmentRejectionsPayload.rejections:type_name -> tetral.provider_gateway.v1.ProviderAttachmentRejection
 	8,  // 33: tetral.provider_gateway.v1.ProviderFinishPayload.reason:type_name -> tetral.provider_gateway.v1.ProviderFinishReason
-	38, // 34: tetral.provider_gateway.v1.ProviderFinishPayload.usage:type_name -> tetral.provider_gateway.v1.RequestUsage
-	40, // 35: tetral.provider_gateway.v1.ProviderErrorPayload.error:type_name -> tetral.provider_gateway.v1.ProviderError
-	45, // 36: tetral.provider_gateway.v1.RunWebRequest.input:type_name -> tetral.provider_gateway.v1.WebToolInput
-	9,  // 37: tetral.provider_gateway.v1.RunWebResponse.status:type_name -> tetral.provider_gateway.v1.RunWebStatus
-	49, // 38: tetral.provider_gateway.v1.RunWebResponse.refs:type_name -> tetral.provider_gateway.v1.WebRef
-	44, // 39: tetral.provider_gateway.v1.RunWebResponse.usage:type_name -> tetral.provider_gateway.v1.WebUsage
-	46, // 40: tetral.provider_gateway.v1.WebToolInput.search_query:type_name -> tetral.provider_gateway.v1.WebSearchQuery
-	47, // 41: tetral.provider_gateway.v1.WebToolInput.open:type_name -> tetral.provider_gateway.v1.WebOpenRequest
-	48, // 42: tetral.provider_gateway.v1.WebToolInput.find:type_name -> tetral.provider_gateway.v1.WebFindRequest
-	10, // 43: tetral.provider_gateway.v1.RunMcpToolResponse.status:type_name -> tetral.provider_gateway.v1.RunMcpToolStatus
-	52, // 44: tetral.provider_gateway.v1.RunMcpToolResponse.attachments:type_name -> tetral.provider_gateway.v1.McpAttachmentRef
-	11, // 45: tetral.provider_gateway.v1.RunMcpToolResponse.error_kind:type_name -> tetral.provider_gateway.v1.McpErrorKind
-	12, // 46: tetral.provider_gateway.v1.RunMcpToolResponse.retry_status:type_name -> tetral.provider_gateway.v1.McpRetryStatus
-	55, // 47: tetral.provider_gateway.v1.ListMcpToolsResponse.tools:type_name -> tetral.provider_gateway.v1.McpToolDefinition
-	56, // 48: tetral.provider_gateway.v1.ListMcpToolsResponse.omitted_tools:type_name -> tetral.provider_gateway.v1.McpOmittedTool
-	13, // 49: tetral.provider_gateway.v1.ProviderGatewayService.StreamProviderRequest:input_type -> tetral.provider_gateway.v1.ProviderRequest
-	42, // 50: tetral.provider_gateway.v1.ProviderGatewayService.RunWeb:input_type -> tetral.provider_gateway.v1.RunWebRequest
-	50, // 51: tetral.provider_gateway.v1.McpConnectorService.RunMcpTool:input_type -> tetral.provider_gateway.v1.RunMcpToolRequest
-	53, // 52: tetral.provider_gateway.v1.McpConnectorService.ListMcpTools:input_type -> tetral.provider_gateway.v1.ListMcpToolsRequest
-	31, // 53: tetral.provider_gateway.v1.ProviderGatewayService.StreamProviderRequest:output_type -> tetral.provider_gateway.v1.ProviderStreamEvent
-	43, // 54: tetral.provider_gateway.v1.ProviderGatewayService.RunWeb:output_type -> tetral.provider_gateway.v1.RunWebResponse
-	51, // 55: tetral.provider_gateway.v1.McpConnectorService.RunMcpTool:output_type -> tetral.provider_gateway.v1.RunMcpToolResponse
-	54, // 56: tetral.provider_gateway.v1.McpConnectorService.ListMcpTools:output_type -> tetral.provider_gateway.v1.ListMcpToolsResponse
-	53, // [53:57] is the sub-list for method output_type
-	49, // [49:53] is the sub-list for method input_type
-	49, // [49:49] is the sub-list for extension type_name
-	49, // [49:49] is the sub-list for extension extendee
-	0,  // [0:49] is the sub-list for field type_name
+	37, // 34: tetral.provider_gateway.v1.ProviderFinishPayload.usage:type_name -> tetral.provider_gateway.v1.RequestUsage
+	39, // 35: tetral.provider_gateway.v1.ProviderErrorPayload.error:type_name -> tetral.provider_gateway.v1.ProviderError
+	9,  // 36: tetral.provider_gateway.v1.RunMcpToolResponse.status:type_name -> tetral.provider_gateway.v1.RunMcpToolStatus
+	43, // 37: tetral.provider_gateway.v1.RunMcpToolResponse.attachments:type_name -> tetral.provider_gateway.v1.McpAttachmentRef
+	10, // 38: tetral.provider_gateway.v1.RunMcpToolResponse.error_kind:type_name -> tetral.provider_gateway.v1.McpErrorKind
+	11, // 39: tetral.provider_gateway.v1.RunMcpToolResponse.retry_status:type_name -> tetral.provider_gateway.v1.McpRetryStatus
+	46, // 40: tetral.provider_gateway.v1.ListMcpToolsResponse.tools:type_name -> tetral.provider_gateway.v1.McpToolDefinition
+	47, // 41: tetral.provider_gateway.v1.ListMcpToolsResponse.omitted_tools:type_name -> tetral.provider_gateway.v1.McpOmittedTool
+	12, // 42: tetral.provider_gateway.v1.ProviderGatewayService.StreamProviderRequest:input_type -> tetral.provider_gateway.v1.ProviderRequest
+	41, // 43: tetral.provider_gateway.v1.McpConnectorService.RunMcpTool:input_type -> tetral.provider_gateway.v1.RunMcpToolRequest
+	44, // 44: tetral.provider_gateway.v1.McpConnectorService.ListMcpTools:input_type -> tetral.provider_gateway.v1.ListMcpToolsRequest
+	30, // 45: tetral.provider_gateway.v1.ProviderGatewayService.StreamProviderRequest:output_type -> tetral.provider_gateway.v1.ProviderStreamEvent
+	42, // 46: tetral.provider_gateway.v1.McpConnectorService.RunMcpTool:output_type -> tetral.provider_gateway.v1.RunMcpToolResponse
+	45, // 47: tetral.provider_gateway.v1.McpConnectorService.ListMcpTools:output_type -> tetral.provider_gateway.v1.ListMcpToolsResponse
+	45, // [45:48] is the sub-list for method output_type
+	42, // [42:45] is the sub-list for method input_type
+	42, // [42:42] is the sub-list for extension type_name
+	42, // [42:42] is the sub-list for extension extendee
+	0,  // [0:42] is the sub-list for field type_name
 }
 
 func init() { file_tetral_provider_gateway_v1_provider_gateway_proto_init() }
@@ -4516,17 +3772,13 @@ func file_tetral_provider_gateway_v1_provider_gateway_proto_init() {
 	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[25].OneofWrappers = []any{}
 	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[26].OneofWrappers = []any{}
 	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[30].OneofWrappers = []any{}
-	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[31].OneofWrappers = []any{}
-	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[34].OneofWrappers = []any{}
-	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[36].OneofWrappers = []any{}
-	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[38].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tetral_provider_gateway_v1_provider_gateway_proto_rawDesc), len(file_tetral_provider_gateway_v1_provider_gateway_proto_rawDesc)),
-			NumEnums:      13,
-			NumMessages:   44,
+			NumEnums:      12,
+			NumMessages:   36,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

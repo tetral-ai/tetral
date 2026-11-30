@@ -64,8 +64,6 @@ describe("Bridge gRPC channels", () => {
     });
   });
 
-  // grpc-js keeps the options a listener or a channel was built with, so the
-  // built objects show the keepalive each one runs with.
   test("the connector's listener and both Bridge channels run with their keepalive", async () => {
     const { server } = createMcpConnectorGrpcServer({} as McpConnectorServiceShell);
     const store = new BridgeAPIMcpToolResultIdempotencyStore({ address: "127.0.0.1:1", tokenPath: "/unused" });
@@ -270,7 +268,6 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
   });
 
   test("retries the same canonical failure bytes after an unknown outcome", async () => {
-    const terminal = storedTerminalFailureJSON();
     const client = new ScriptedMcpClient([
       { response: { acquired: executor } },
     ], [

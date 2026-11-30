@@ -670,8 +670,7 @@
         "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS",
         "TETRAL_SERVICE_VERSION",
         "TETRAL_TRACE_SAMPLE_RATIO",
-        "TETRAL_TRANSPORT_PROFILE",
-        "TETRAL_WEB_CONNECTOR_GRPC_ADDR"
+        "TETRAL_TRANSPORT_PROFILE"
       ],
       "defaults": {
         "provider_stream_ms": 1800000,
@@ -709,7 +708,6 @@
         "TETRAL_BRIDGE_ADMIT_TOOL_CALL_TIMEOUT_MS",
         "TETRAL_BRIDGE_ADMIT_TOOL_CONTROL_TIMEOUT_MS",
         "TETRAL_BRIDGE_APPEND_RUNTIME_NOTIFICATION_TIMEOUT_MS",
-        "TETRAL_BRIDGE_AUTHORIZE_WEB_TOOL_EXECUTION_TIMEOUT_MS",
         "TETRAL_BRIDGE_AWAIT_CHILD_INTERRUPT_TIMEOUT_MS",
         "TETRAL_BRIDGE_AWAIT_TOOL_CALL_TIMEOUT_MS",
         "TETRAL_BRIDGE_CANCEL_TOOL_CALL_TIMEOUT_MS",
@@ -876,11 +874,6 @@
           "kind": "no_deadline",
           "environment_key": "TETRAL_BRIDGE_AWAIT_TOOL_CALL_TIMEOUT_MS"
         },
-        "authorizeWebToolExecution": {
-          "kind": "fixed",
-          "environment_key": "TETRAL_BRIDGE_AUTHORIZE_WEB_TOOL_EXECUTION_TIMEOUT_MS",
-          "timeout_ms": 3000
-        },
         "resolveTransientAttachment": {
           "kind": "remaining_provider_budget",
           "environment_key": "TETRAL_BRIDGE_RESOLVE_TRANSIENT_ATTACHMENT_TIMEOUT_MS"
@@ -1030,41 +1023,6 @@
       "projection": "Fixed portable drain 1800/Pod grace 1805, secret refs/native HTTP trust; keep Git retention/relay policies independent.",
       "proofs": [
         "services/git-proxy/config_test.go",
-        "deploy/helm/transport_test.go"
-      ]
-    },
-    {
-      "id": "web-connector",
-      "owner": "services/web-connector",
-      "sources": [
-        "services/web-connector/config.go",
-        "services/web-connector/cmd/web-connector/main.go"
-      ],
-      "environment_keys": [
-        "TETRAL_CANCEL_JOIN_TIMEOUT_MS",
-        "TETRAL_DEPLOYMENT_ENVIRONMENT",
-        "TETRAL_DRAIN_TIMEOUT_MS",
-        "TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY",
-        "TETRAL_SERVICE_VERSION",
-        "TETRAL_WEB_API_KEYS",
-        "TETRAL_WEB_CONNECTOR_GRPC_ADDR",
-        "TETRAL_WEB_CONNECTOR_METRICS_ADDR",
-        "TETRAL_WEB_READER_ENDPOINT",
-        "TETRAL_WEB_SEARCH_ENDPOINT"
-      ],
-      "defaults": {
-        "ops_header_seconds": 5,
-        "listener_shutdown_seconds": 10,
-        "search_endpoint": "https://s.jina.ai/",
-        "reader_endpoint": "https://r.jina.ai/",
-        "cancel_join_ms": 5000
-      },
-      "units": "seconds, milliseconds, HTTPS URLs",
-      "unset_zero": "Whitespace empty endpoints default; API key JSON array/HMAC required.",
-      "constraints": "HTTPS endpoint no user/query/fragment; drain 1..20000; drain+join<=25000. Backend/cache/tool-visible caps stay independent.",
-      "projection": "web endpoints and lifecycle.webDrainMs/cancelJoinMs; credentials secret refs only.",
-      "proofs": [
-        "services/web-connector/config_test.go",
         "deploy/helm/transport_test.go"
       ]
     },

@@ -42,15 +42,13 @@ type Config struct {
 	Register              func(*grpc.Server)
 	OnServing             func()
 	ShutdownTimeout       time.Duration
-	// CancelJoinTimeout reports a forced-cancellation overrun. Run still joins
-	// handlers before returning so callers can safely close their dependencies.
+
 	CancelJoinTimeout time.Duration
 	Logger            *slog.Logger
 	Metrics           *workload.GRPCMetrics
 	ServerOptions     []grpc.ServerOption
 }
 
-// ErrCancelJoinTimeout reports a forced drain that joined after its budget.
 var ErrCancelJoinTimeout = errors.New("internal grpc cancellation join exceeded its budget")
 
 func Run(ctx context.Context, cfg Config) error {
@@ -81,10 +79,7 @@ func Run(ctx context.Context, cfg Config) error {
 	select {
 	case <-ctx.Done():
 		workload.BeginProcessShutdown(ctx)
-		// Report NOT_SERVING before GracefulStop begins so health watchers and the
-		// readiness layer observe the drain honestly: GracefulStop keeps accepting the
-		// already-open Watch streams, so a stale SERVING status would otherwise linger
-		// for the entire drain window.
+
 		drainStarted := time.Now()
 		healthServer.SetServingStatus("", healthv1.HealthCheckResponse_NOT_SERVING)
 		stopped := make(chan struct{})
@@ -119,8 +114,6 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 }
 
-// Stop cancels transports and, with WaitForHandlers, waits for every handler.
-// Budget exhaustion is observable while ownership stays with Run until join.
 func forceStopAndJoin(server *grpc.Server, cfg Config) error {
 	stopped := make(chan struct{})
 	go func() { server.Stop(); close(stopped) }()
@@ -150,18 +143,9 @@ func forceStopAndJoin(server *grpc.Server, cfg Config) error {
 	}
 }
 
-// NewServer builds the authenticated server without binding; the caller serves
-// its own listener. Run is the composition that binds and serves.
 func NewServer(cfg Config) (*grpc.Server, error) {
-	server, _, err := NewServerWithHealth(cfg)
+	server, _, err := buildServer(cfg)
 	return server, err
-}
-
-// NewServerWithHealth exposes the readiness owner to services that coordinate
-// admission and resource joins themselves. Health changes before graceful drain.
-// It never binds; the caller serves its own listener.
-func NewServerWithHealth(cfg Config) (*grpc.Server, *health.Server, error) {
-	return buildServer(cfg)
 }
 
 func buildServer(cfg Config) (*grpc.Server, *health.Server, error) {
@@ -200,7 +184,6 @@ func buildServer(cfg Config) (*grpc.Server, *health.Server, error) {
 	return server, healthServer, nil
 }
 
-// listenerFor binds only for Run, which serves and closes what it binds.
 func listenerFor(cfg Config) (net.Listener, error) {
 	if cfg.Listener != nil {
 		return cfg.Listener, nil
@@ -212,12 +195,6 @@ func listenerFor(cfg Config) (net.Listener, error) {
 	return workload.ListenTCP(cfg.Listen, address)
 }
 
-// authUnaryInterceptor and authStreamInterceptor own each call's recording:
-// a server span that continues the caller's traceparent, the request's
-// workspace, Session and thread as correlation fields (a stream's from its
-// first message), one duration sample and one DEBUG record, a failed call
-// included. The component that handles a failure records it; a
-// ResourceExhausted refusal is counted at its pressure point.
 func authUnaryInterceptor(cfg Config) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		started := time.Now()
@@ -280,8 +257,6 @@ func incomingTraceparent(ctx context.Context) string {
 	return ""
 }
 
-// requestCorrelationFields maps the request fields that name a workspace,
-// Session or thread to their correlation field names.
 var requestCorrelationFields = map[protoreflect.Name]string{"workspace_id": "workspace.id", "session_id": "session.id", "thread_id": "thread.id"}
 
 func withRequestFields(ctx context.Context, req any) context.Context {
@@ -406,9 +381,6 @@ func recoveryStreamInterceptor(logger *slog.Logger, metrics *workload.GRPCMetric
 	}
 }
 
-// identityServerStream gives the handler the caller's identity and, once the
-// first message arrives, that message's correlation fields; the mutex orders
-// RecvMsg's update against a Context call from another goroutine.
 type identityServerStream struct {
 	grpc.ServerStream
 	span     *workload.Span

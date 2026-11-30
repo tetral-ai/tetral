@@ -6,8 +6,8 @@ its configuration. One configuration path serves AWS S3, MinIO, R2 and B2.
 ## Configuration
 
 `LoadConfig` reads the process environment and validates it. The API, the
-event stream, Bridge, Job Runner, the Computer Hub, cleanup and the web
-connector call it at start, with no request to the store. A command that fails
+event stream, Bridge, Job Runner, the Computer Hub and cleanup call it at
+start, with no request to the store. A command that fails
 it does not start.
 
 | Variable | Rule |
@@ -30,3 +30,40 @@ holds no value of the access key, the secret key or the endpoint.
 `TETRAL_BLOB_ALLOW_INSECURE` without `TETRAL_BLOB_LOCAL_TEST_MODE`.
 `ParseDeleteTimeoutMS` is the delete bound's parser, shared with commands that
 compose their configuration themselves.
+
+## Store
+
+`S3BlobStore` serves `BlobStore` on any S3-compatible endpoint.
+`NewProtectedS3BlobStore` is the production constructor and requires the trust
+bundle and DNS name; `NewS3BlobStore` serves fixtures and local development and
+checks them only when they are set. A custom endpoint is addressed path-style.
+The request checksum is computed only when the operation requires it: a body
+that cannot seek would otherwise go aws-chunked in one chunk of its whole
+length, which S3-compatible providers refuse (MinIO takes chunks of at most
+16 MiB).
+
+- `Put` is create-only (`If-None-Match: *`). A collision answers 412
+  `PreconditionFailed` on AWS and 409 `Conflict`, `AlreadyExists` or
+  `ObjectExists` on some compatible providers; each becomes a
+  `*DuplicateKeyError`, and the stored object is kept.
+- `Get`, `GetRange` and `HeadObject` answer a missing key with a
+  `*NotFoundError`. `GetRange` is a capability of the concrete store, not of
+  `BlobStore`.
+- `Delete` runs within one deadline that includes the SDK's retries; an earlier
+  caller deadline wins. A timeout does not establish whether the provider
+  removed the object.
+- `HeadObject` answers the object's size and nothing else.
+- `Get` returns the exact stored bytes to Engine's own readers; a public API
+  decides for itself whether to expose them. `Delete` also serves the cleanup
+  after a failed transaction, so an upload that did not commit leaves no
+  object behind.
+- Every other provider failure becomes fixed blob-layer text, so no provider
+  body, endpoint or credential crosses the package boundary. A
+  `*NotFoundError`'s text holds no key, and a `*ConfigError` names the
+  variable without its value.
+- Only this package imports the AWS SDK and smithy-go
+  (`TestBlobPackageImportsAreConfined`).
+
+`FakeBlobStore` keeps the same create-only `Put`, records each `Delete` in
+call order, takes hooks that fail or interleave `Put`, `HeadObject` and
+`Delete`, and is safe for concurrent use.

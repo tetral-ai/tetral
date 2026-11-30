@@ -6,8 +6,8 @@ durable truth stays in the database behind Bridge, and the pod mutates hot
 state only after the matching Bridge ACK (one named exception: the interrupt
 closeout is hot-first by design and commits its snapshot last). Its wires are
 Bridge RPCs for persistence, the Provider Gateway service's provider rail (the streaming
-provider request) and its tool rails (`RunMcpTool` on the MCP Connector
-service, `RunWeb` on the Web Connector service), its own gRPC command server
+provider request) and its tool rail (`RunMcpTool` on the MCP Connector
+service), its own gRPC command server
 for Job Runner commands, and the Kubernetes TokenReview call that
 authenticates them. It holds no SQL connection and no provider API key; its only mounted credentials are the Kubernetes
 service-account tokens used for internal gRPC authentication. Because nothing
@@ -243,14 +243,8 @@ catalog. Materialization, gating, scheduling, and dispatch are separate stages.
 
 | Route kind | Operation | Target |
 | --- | --- | --- |
-| `gateway` | `RunWeb` | independent Web Connector Service (`web-connector`) |
 | `gateway` | `RunMcpTool` | independent MCP Connector Service (`mcp-connector`) |
 | `subagent` | `spawn_agent` … `list_agents` | in-process child thread |
-
-`RunWeb` reaches the web-connector through `TETRAL_WEB_CONNECTOR_GRPC_ADDR`,
-which boot config requires and gives no default: a Runtime Pod whose Deployment
-spec lacks it fails to start rather than losing web tools alone. Roll the spec
-and the image together.
 
 `evaluateToolGate` separates availability from approval: `full_access` skips approval
 for enabled tools; `ask_for_approval` defaults to asking (a per-tool
@@ -268,7 +262,7 @@ Invariants a replacement must preserve:
 - Family materialization fails closed; there is no full-catalog fallback and no
   hot family transition.
 - The per-family builtin tool-NAME set is a closed set. A new capability that is not family-specific must be platform-owned and
-  family-independent (as `web` and the subagent tools are), not
+  family-independent (as the subagent tools are), not
   appended to a family list. Extending a family's set is a code change to a
   compatibility surface.
 - `runPolicy`: `exclusive` jobs with the same `conflictKey` serialize (same-path
@@ -538,9 +532,8 @@ has at most that maximum remaining at the transition; its actual handle cancels
 and callback joins before retry or client close. A two-second total settlement
 window with the default five-second attempt maximum is valid: the shorter
 shared window wins. Attempts cannot reset either phase or extend process grace.
-`RunWeb` and `RunMcpTool` are outside this Bridge method policy: their execution
-budgets belong to the Web Connector and to the MCP Connector's shared execution
-budget, so during quiesce they end with the Tool route abort at the current-step
+`RunMcpTool` is outside this Bridge method policy: its execution budget
+belongs to the MCP Connector's shared execution budget, so during quiesce they end with the Tool route abort at the current-step
 deadline, and client close cancels and joins any remaining call.
 
 Core ordinary writer and accepted-input consumers await the adapter's actual
@@ -605,7 +598,7 @@ the routing proxy reports ready, and `ready` at the first committed
 `ACCEPTING` report to Bridge; a config error ends it as `config_error` and any
 other failed start as `startup_error`. The command server continues the caller's trace
 from `traceparent` metadata, and every client to Bridge, Provider Gateway,
-MCP Connector and the Web service writes it; calls to model providers carry no
+and MCP Connector writes it; calls to model providers carry no
 trace context. Existing safe admission,
 provider transport, reviewer, closeout and committed-settlement builders retain
 bounded operator classifications and identities. Stream backpressure and

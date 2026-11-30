@@ -25,7 +25,6 @@ import type { JSONValue } from "@ai-sdk/provider";
 import type { FetchFunction, ProviderOptions } from "@ai-sdk/provider-utils";
 import type { OpenAIProvider as AIOpenAIProvider, OpenAIProviderSettings as AIOpenAIProviderSettings } from "@ai-sdk/openai";
 import type { OpenAICompatibleProviderSettings as AIOpenAICompatibleProviderSettings } from "@ai-sdk/openai-compatible";
-import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderRules } from "@tetral/gateway-lowering/src/rules/rules.js";
 import type {
   GatewayStreamPart,

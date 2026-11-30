@@ -70,7 +70,6 @@ const handlers: GatewayGrpcService = {
     const owner = sequenceOf.get(event);
     emit({ kind: "write", request_id: owner?.requestId, sequence: owner?.sequence, outcome });
   },
-  runWeb: () => Promise.reject(new Error("the scripted Gateway serves no web call")),
 };
 
 const gateway = createGatewayGrpcServer(handlers);

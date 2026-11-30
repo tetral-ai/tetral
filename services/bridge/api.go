@@ -42,7 +42,6 @@ type BridgeAPIStore interface {
 	AdmitToolControl(context.Context, *bridgev1.AdmitToolControlRequest) (*bridgev1.AdmitToolControlResponse, error)
 	CancelToolCall(context.Context, *bridgev1.CancelToolCallRequest) (*bridgev1.CancelToolCallResponse, error)
 	AwaitToolCall(context.Context, *bridgev1.AwaitToolCallRequest) (*bridgev1.AwaitToolCallResponse, error)
-	AuthorizeWebToolExecution(context.Context, *bridgev1.AuthorizeWebToolExecutionRequest) (*bridgev1.AuthorizeWebToolExecutionResponse, error)
 	ResolveTransientAttachment(context.Context, *bridgev1.ResolveTransientAttachmentRequest) (*bridgev1.ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(context.Context, *bridgev1.ResolveAttachmentRequest) (*bridgev1.ResolveAttachmentResponse, error)
 	ClaimMcpToolResult(context.Context, *bridgev1.ClaimMcpToolResultRequest) (*bridgev1.ClaimMcpToolResultResponse, error)
@@ -356,14 +355,6 @@ func (s BridgeAPIServer) AwaitToolCall(ctx context.Context, request *bridgev1.Aw
 		return nil, err
 	}
 	return store.AwaitToolCall(ctx, request)
-}
-
-func (s BridgeAPIServer) AuthorizeWebToolExecution(ctx context.Context, request *bridgev1.AuthorizeWebToolExecutionRequest) (*bridgev1.AuthorizeWebToolExecutionResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.AuthorizeWebToolExecution(ctx, request)
 }
 
 func (s BridgeAPIServer) ResolveTransientAttachment(ctx context.Context, request *bridgev1.ResolveTransientAttachmentRequest) (*bridgev1.ResolveTransientAttachmentResponse, error) {

@@ -77,12 +77,16 @@ v4.2.0: `https://get.helm.sh/helm-v4.2.0-<os>-<arch>.tar.gz` (for example
 
 `make vulncheck` is the complete symbol-level dependency vulnerability scan.
 It is CI's check: `.github/workflows/engine-vulncheck.yml` runs the scan split
-by package tree, one tree per process, on pull
-requests that change `go.mod`, `go.sum` or the other paths it lists, and once
-a day.
+by package tree, one tree per process so that memory peaks never stack, on
+pull requests that change `go.mod`, `go.sum` or the other paths it lists, and
+once a day: an advisory is published upstream, so only a change of the module
+graph can bring one in through a pull request, and the daily run reports one
+when it appears.
 It is not one of the commands to run before pushing; run it locally only to
 judge a finding CI reports. It needs about 24 GiB of free memory, and a scan
-that ends by a signal, the kernel's out-of-memory killer included, fails it.
+that ends by a signal, the kernel's out-of-memory killer included, fails it:
+the scanner binary runs directly, because `go tool` exits 0 when the tool it
+runs dies of a signal.
 
 A profile runs its groups one after another and stops at the first that
 fails; the Go packages run last, so a failure in another group leaves Go
@@ -153,6 +157,9 @@ Bridge, Job Runner and their shared Runtime configuration and durable-control
 packages form one verification boundary. Affected selection
 includes both Go owners, cross-service integration tests and Runtime/Gateway
 consumers; Go imports alone cannot describe their RPC and Bun test dependencies.
+A change to the authentication contract selects Auth, the HTTP API, the
+event stream and the integration package, because signed identity and
+authority cross process and HTTP boundaries that Go imports do not describe.
 Content lifecycle changes include Gateway assembly and transport, Bridge
 declarations and context loading, and the `integration/content_*` tests and
 the content-lifecycle driver under the Provider Gateway `test/fixtures/`
@@ -807,9 +814,11 @@ download the archive again and cannot extract over the read-only module cache.
 Only the **Go Build Cache** workflow (`.github/workflows/go-build-cache.yml`)
 writes these entries in main's scope. It runs `scripts/build-go-cache.sh`,
 which compiles every package's race test build and vet, the pinned SecretType
-helper, buf, the repository runner and two process fixtures that integration
-tests build (the web connector and the transport backend), each with the
-flags, environment and directory of the build it warms. It runs after every
+helper (as the runner's egctl dependency builds it), buf and the repository
+runner, each with the flags, environment and directory of the build it warms,
+since a difference in any of them makes that build miss. It runs from the root
+of the checkout and executes nothing it builds: `-exec /bin/true` never starts
+a test binary, so no test log or result is cached. It runs after every
 push to main, daily and on dispatch, and first looks up the entry for its
 commit: when one exists it stops, so the daily run rebuilds only after the Go
 or gcc version changed or the entry was evicted or expired (seven days

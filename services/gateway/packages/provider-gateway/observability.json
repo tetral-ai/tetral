@@ -37,29 +37,6 @@
       "level": "ERROR",
       "log_type": "app"
     },
-    "gateway_web_misrouted": {
-      "audience": "operators",
-      "errors": {
-        "web_not_served_here": {
-          "class": "runtime_error",
-          "message_safe": "web execution is served by the web-connector port",
-          "cause": true
-        }
-      },
-      "fields": {
-        "caller.service_account": "string",
-        "component": "string",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "grpc.method": "string",
-        "operation": "string"
-      },
-      "level": "INFO",
-      "log_type": "app"
-    },
     "platform_provider_key_quarantined": {
       "audience": "operators",
       "errors": {

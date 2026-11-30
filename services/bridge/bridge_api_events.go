@@ -23,11 +23,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-const (
-	maxWebSearchRequestsPerResult = 32
-	maxWebFetchRequestsPerResult  = 8
-)
-
 func (s *PostgreSQLBridgeAPIStore) WriteEvent(ctx context.Context, request *bridgev1.WriteEventRequest) (response *bridgev1.WriteEventResponse, resultErr error) {
 	evidence := runtimeDeclarationRejectionEvidence{
 		Kind:        "identity",
@@ -489,77 +484,6 @@ func logStagedMCPResultConsumed(
 		slog.String("mcp.tool.name", identity.ToolName),
 		slog.String("outcome", "committed"),
 	)
-}
-
-type normalizedServerToolUseUsage struct {
-	Present           bool
-	WebSearchRequests int64
-	WebFetchRequests  int64
-	CanonicalJSON     string
-}
-
-func normalizeServerToolUseUsage(usage *bridgev1.ServerToolUseUsage) (normalizedServerToolUseUsage, error) {
-	if usage == nil {
-		return normalizedServerToolUseUsage{CanonicalJSON: "null"}, nil
-	}
-	if usage.GetWebSearchRequests() < 0 || usage.GetWebSearchRequests() > maxWebSearchRequestsPerResult ||
-		usage.GetWebFetchRequests() < 0 || usage.GetWebFetchRequests() > maxWebFetchRequestsPerResult {
-		return normalizedServerToolUseUsage{}, status.Error(codes.InvalidArgument, "server tool usage counters are out of range")
-	}
-	canonical, err := json.Marshal(map[string]int64{
-		"web_fetch_requests":  usage.GetWebFetchRequests(),
-		"web_search_requests": usage.GetWebSearchRequests(),
-	})
-	if err != nil {
-		return normalizedServerToolUseUsage{}, err
-	}
-	return normalizedServerToolUseUsage{
-		Present:           true,
-		WebSearchRequests: usage.GetWebSearchRequests(),
-		WebFetchRequests:  usage.GetWebFetchRequests(),
-		CanonicalJSON:     string(canonical),
-	}, nil
-}
-
-func incrementSessionServerToolUsageTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
-	usage normalizedServerToolUseUsage,
-	now time.Time,
-) error {
-	var current string
-	if err := tx.QueryRow(ctx,
-		`SELECT usage_json
-		   FROM sessions
-		  WHERE workspace_id = $1
-		    AND id = $2
-		  FOR UPDATE`,
-		scope.GetWorkspaceId(), scope.GetSessionId(),
-	).Scan(&current); dbconnect.IsNoRows(err) {
-		return status.Error(codes.FailedPrecondition, "runtime session is stale")
-	} else if err != nil {
-		return err
-	}
-	next, err := incrementSessionServerToolUsageJSON(current, usage)
-	if err != nil {
-		return err
-	}
-	result, err := tx.Exec(ctx,
-		`UPDATE sessions
-		    SET usage_json = $3,
-		        updated_at = $4
-		  WHERE workspace_id = $1
-		    AND id = $2`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), next, now,
-	)
-	if err != nil {
-		return err
-	}
-	if !runtimecontrol.RowsAffected(result) {
-		return status.Error(codes.FailedPrecondition, "runtime session is stale")
-	}
-	return nil
 }
 
 var runtimeWritableEventTypes = []string{

@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 import ContentLimits from "@tetral/gateway-protocol/src/content-limits.json";
 import {
 	MaxIdBytes,
-	MaxMetadataBytes,
 	MaxProviderContextTextJsonBytes,
 	MaxProviderRequestToolOutputJsonBytes,
 	MaxSchemaBytes,

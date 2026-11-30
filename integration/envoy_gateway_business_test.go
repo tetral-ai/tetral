@@ -109,7 +109,7 @@ func (edge *translatedPublicEdge) factory(profile string) func(*testing.T, *stor
 			t.Fatal(err)
 		}
 		if objects == nil {
-			stores, _ := replicaMinIOStoresWithConfig(t)
+			stores := replicaMinIOStores(t)
 			objects = stores()
 		}
 		apiLog := workload.NewProcessLogger(&edge.apiRecords, "api", "test", "edge", workload.DefaultDiagnosticConfig())
