@@ -81,7 +81,6 @@ pub enum ReadinessFailure {
 pub enum Admission {
     Mismatch,
     Absent,
-    Loading,
     Resident(SessionHandle),
 }
 
@@ -300,6 +299,7 @@ enum Custody {
 enum EntryState {
     Loading {
         waiters: Vec<QueueSender<ReadyReply>>,
+        admissions: Vec<QueueSender<Admission>>,
         configs: Vec<ConfigRequest>,
     },
     Resident(SessionHandle),
@@ -366,7 +366,11 @@ enum RegistryMessage {
     Release {
         key: SessionKey,
         residency: Residency,
-        reply: QueueSender<Scope>,
+        reply: QueueSender<()>,
+    },
+    Drained {
+        key: SessionKey,
+        residency: Residency,
     },
     ConfigSettled {
         request: ConfigRequest,
@@ -582,6 +586,8 @@ struct Registry<B> {
     dropped: BTreeSet<Residency>,
     sessions: BTreeMap<SessionKey, Entry>,
     flights: BTreeMap<FlightKey, Flight>,
+    draining: BTreeMap<SessionKey, BTreeSet<Residency>>,
+    completions: BTreeMap<SessionKey, Vec<FlightKey>>,
 }
 
 impl<B: BridgeCalls> Registry<B> {
@@ -604,6 +610,8 @@ impl<B: BridgeCalls> Registry<B> {
             dropped: BTreeSet::new(),
             sessions: BTreeMap::new(),
             flights: BTreeMap::new(),
+            draining: BTreeMap::new(),
+            completions: BTreeMap::new(),
         }
     }
 
@@ -632,15 +640,12 @@ impl<B: BridgeCalls> Registry<B> {
                 let admission = if !self.fence_holds(&key, &fence) {
                     Admission::Mismatch
                 } else {
-                    match self.sessions.get(&key) {
-                        Some(Entry {
-                            state: EntryState::Resident(handle),
-                            ..
-                        }) => Admission::Resident(handle.clone()),
-                        Some(Entry {
-                            state: EntryState::Loading { .. },
-                            ..
-                        }) => Admission::Loading,
+                    match self.sessions.get_mut(&key).map(|entry| &mut entry.state) {
+                        Some(EntryState::Resident(handle)) => Admission::Resident(handle.clone()),
+                        Some(EntryState::Loading { admissions, .. }) => {
+                            admissions.push(reply);
+                            return;
+                        }
                         None => Admission::Absent,
                     }
                 };
@@ -676,18 +681,19 @@ impl<B: BridgeCalls> Registry<B> {
                 defect,
             } => {
                 record_session_defect(&key, &defect);
-                if let Some(scope) = self.evict(&key, residency) {
-                    drop(self.pod.spawn(scope.close()));
-                }
+                self.evict(&key, residency);
             }
             RegistryMessage::Release {
                 key,
                 residency,
                 reply,
             } => {
-                if let Some(scope) = self.evict(&key, residency) {
-                    answer(&reply, scope, signal).await;
+                if self.evict(&key, residency) {
+                    answer(&reply, (), signal).await;
                 }
+            }
+            RegistryMessage::Drained { key, residency } => {
+                self.drained(key, residency, signal).await
             }
             RegistryMessage::ConfigSettled {
                 request,
@@ -715,7 +721,7 @@ impl<B: BridgeCalls> Registry<B> {
                     .await;
             }
             RegistryMessage::CleanupSettled { flight, answer } => {
-                self.settle(&flight, Settled::Cleanup(answer), signal).await;
+                self.complete(flight, answer, signal).await;
             }
             RegistryMessage::Sweep => {
                 for entry in self.sessions.values() {
@@ -738,16 +744,59 @@ impl<B: BridgeCalls> Registry<B> {
             .filter(|entry| entry.residency == residency)
     }
 
-    fn evict(&mut self, key: &SessionKey, residency: Residency) -> Option<Scope> {
+    fn evict(&mut self, key: &SessionKey, residency: Residency) -> bool {
         let resident = self.sessions.get(key).is_some_and(|entry| {
             entry.residency == residency && matches!(entry.state, EntryState::Resident(_))
         });
         if !resident {
-            return None;
+            return false;
         }
-        let entry = self.sessions.remove(key)?;
+        let Some(entry) = self.sessions.remove(key) else {
+            return false;
+        };
         self.active.add(-1.0, &[]);
-        Some(entry.scope)
+        self.drain(key.clone(), residency, entry.scope);
+        true
+    }
+
+    fn drain(&mut self, key: SessionKey, residency: Residency, scope: Scope) {
+        self.draining
+            .entry(key.clone())
+            .or_default()
+            .insert(residency);
+        let registry = self.messages.clone();
+        let pod_signal = self.pod.signal();
+        drop(self.pod.spawn(async move {
+            scope.close().await;
+            let drained = RegistryMessage::Drained { key, residency };
+            drop(registry.send(drained, &pod_signal, None).await);
+        }));
+    }
+
+    async fn drained(&mut self, key: SessionKey, residency: Residency, signal: &StopSignal) {
+        let Some(draining) = self.draining.get_mut(&key) else {
+            panic!("a scope drains only while the registry counts it");
+        };
+        draining.remove(&residency);
+        if !draining.is_empty() {
+            return;
+        }
+        self.draining.remove(&key);
+        for flight in self.completions.remove(&key).unwrap_or_default() {
+            self.settle(&flight, Settled::Cleanup(CleanupAnswer::Completed), signal)
+                .await;
+        }
+    }
+
+    async fn complete(&mut self, flight: FlightKey, answer: CleanupAnswer, signal: &StopSignal) {
+        if answer == CleanupAnswer::Completed && self.draining.contains_key(&flight.key) {
+            self.completions
+                .entry(flight.key.clone())
+                .or_default()
+                .push(flight);
+            return;
+        }
+        self.settle(&flight, Settled::Cleanup(answer), signal).await;
     }
 
     fn fence_holds(&self, key: &SessionKey, fence: &BindingFence) -> bool {
@@ -814,6 +863,7 @@ impl<B: BridgeCalls> Registry<B> {
                 custody: Custody::Held { memo: None },
                 state: EntryState::Loading {
                     waiters: vec![reply],
+                    admissions: Vec::new(),
                     configs: Vec::new(),
                 },
             },
@@ -837,7 +887,12 @@ impl<B: BridgeCalls> Registry<B> {
             Some(entry) if loading => entry,
             _ => panic!("a session's load ends only while the registry holds its loading entry"),
         };
-        let EntryState::Loading { waiters, configs } = entry.state else {
+        let EntryState::Loading {
+            waiters,
+            admissions,
+            configs,
+        } = entry.state
+        else {
             panic!("a loading entry holds the waiters of its load");
         };
         match outcome {
@@ -853,12 +908,15 @@ impl<B: BridgeCalls> Registry<B> {
                 for waiter in waiters {
                     answer(&waiter, Ok(handle.clone()), signal).await;
                 }
+                for admission in admissions {
+                    answer(&admission, Admission::Resident(handle.clone()), signal).await;
+                }
                 for request in configs {
                     self.start_config(handle.clone(), residency, request);
                 }
             }
             Err(end) => {
-                drop(self.pod.spawn(entry.scope.close()));
+                self.drain(key.clone(), residency, entry.scope);
                 let failure = match end {
                     LoadEnd::Failed(failure) => failure,
                     LoadEnd::Defect(defect) => {
@@ -868,6 +926,9 @@ impl<B: BridgeCalls> Registry<B> {
                 };
                 for waiter in waiters {
                     answer(&waiter, Err(failure.clone()), signal).await;
+                }
+                for admission in admissions {
+                    answer(&admission, Admission::Absent, signal).await;
                 }
                 for request in configs {
                     let flight = config_flight(&request);
@@ -971,7 +1032,22 @@ impl<B: BridgeCalls> Registry<B> {
             return answer(&reply, rejected, signal).await;
         }
         let (handle, residency) = match self.sessions.get(&request.key) {
-            None => return answer(&reply, CleanupAnswer::Completed, signal).await,
+            None if !self.draining.contains_key(&request.key) => {
+                return answer(&reply, CleanupAnswer::Completed, signal).await;
+            }
+            None => {
+                self.flights.insert(
+                    flight.clone(),
+                    Flight {
+                        identity: request.identity,
+                        first: Waiter::Cleanup(reply),
+                        waiters: Vec::new(),
+                    },
+                );
+                return self
+                    .complete(flight, CleanupAnswer::Completed, signal)
+                    .await;
+            }
             Some(Entry {
                 state: EntryState::Loading { .. },
                 ..
@@ -987,7 +1063,7 @@ impl<B: BridgeCalls> Registry<B> {
                 state: EntryState::Resident(_),
                 ..
             }) if request.reason == CleanupReason::OperatorRequested => {
-                return self.drop_resident(flight, request, reply);
+                return self.drop_resident(flight, request, reply, signal).await;
             }
             Some(Entry {
                 state: EntryState::Resident(handle),
@@ -1022,7 +1098,12 @@ impl<B: BridgeCalls> Registry<B> {
         let Some(entry) = self.sessions.remove(&request.key) else {
             panic!("a loading session is dropped only while the registry holds its entry");
         };
-        let EntryState::Loading { waiters, configs } = entry.state else {
+        let EntryState::Loading {
+            waiters,
+            admissions,
+            configs,
+        } = entry.state
+        else {
             panic!("only a loading entry is dropped before its load ends");
         };
         self.dropped.insert(entry.residency);
@@ -1038,26 +1119,24 @@ impl<B: BridgeCalls> Registry<B> {
         for waiter in waiters {
             answer(&waiter, Err(failure.clone()), signal).await;
         }
+        for admission in admissions {
+            answer(&admission, Admission::Absent, signal).await;
+        }
         for config in configs {
             let settled = Settled::Config(ConfigAnswer::NoResidency);
             self.settle(&config_flight(&config), settled, signal).await;
         }
-        let registry = self.messages.clone();
-        let pod_signal = self.pod.signal();
-        let scope = entry.scope;
-        drop(self.pod.spawn(async move {
-            scope.close().await;
-            let answer = CleanupAnswer::Completed;
-            let settled = RegistryMessage::CleanupSettled { flight, answer };
-            drop(registry.send(settled, &pod_signal, None).await);
-        }));
+        self.drain(request.key, entry.residency, entry.scope);
+        self.complete(flight, CleanupAnswer::Completed, signal)
+            .await;
     }
 
-    fn drop_resident(
+    async fn drop_resident(
         &mut self,
         flight: FlightKey,
         request: CleanupRequest,
         reply: QueueSender<CleanupAnswer>,
+        signal: &StopSignal,
     ) {
         let Some(entry) = self.sessions.remove(&request.key) else {
             panic!("a resident session is dropped only while the registry holds its entry");
@@ -1075,15 +1154,9 @@ impl<B: BridgeCalls> Registry<B> {
                 waiters: Vec::new(),
             },
         );
-        let registry = self.messages.clone();
-        let pod_signal = self.pod.signal();
-        let scope = entry.scope;
-        drop(self.pod.spawn(async move {
-            scope.close().await;
-            let answer = CleanupAnswer::Completed;
-            let settled = RegistryMessage::CleanupSettled { flight, answer };
-            drop(registry.send(settled, &pod_signal, None).await);
-        }));
+        self.drain(request.key, entry.residency, entry.scope);
+        self.complete(flight, CleanupAnswer::Completed, signal)
+            .await;
     }
 
     async fn settle(&mut self, flight: &FlightKey, settled: Settled, signal: &StopSignal) {
@@ -1557,9 +1630,6 @@ impl<B: BridgeCalls> Session<B> {
                 }
             }
         }
-        if self.deleted.is_set() {
-            return Leaving::Failed;
-        }
         for (thread, handle) in resident {
             let _ = handle.leave(signal).await;
             self.drop_thread(&thread);
@@ -1776,23 +1846,17 @@ async fn leave_session(
         Ok(Leaving::Busy) => return CleanupAnswer::Rejected(CleanupRejection::SessionBusy),
         Ok(Leaving::Failed) => return CleanupAnswer::Rejected(CleanupRejection::CleanupFailed),
         Ok(Leaving::HoldEnded) => CleanupAnswer::Rejected(CleanupRejection::CleanupFailed),
-        Ok(Leaving::Left) => CleanupAnswer::Completed,
-        Err(SessionGone) => match handle.ended() {
-            SessionEnd::Deleted => {
-                return CleanupAnswer::Rejected(CleanupRejection::CleanupFailed);
-            }
-            SessionEnd::Released => CleanupAnswer::Completed,
-        },
+        Ok(Leaving::Left) | Err(SessionGone) => CleanupAnswer::Completed,
     };
     let release = |reply| RegistryMessage::Release {
         key,
         residency,
         reply,
     };
-    if let Ok(scope) = registry.ask(release, signal).await {
-        scope.close().await;
+    match (registry.ask(release, signal).await, handle.ended()) {
+        (Ok(()), _) | (Err(_), SessionEnd::Released) => answer,
+        (Err(_), SessionEnd::Deleted) => CleanupAnswer::Rejected(CleanupRejection::CleanupFailed),
     }
-    answer
 }
 
 fn record_session_defect(key: &SessionKey, defect: &Defect) {

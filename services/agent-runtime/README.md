@@ -411,9 +411,15 @@ read answers the commit stale.
 AcceptNonStartingInput loads nothing. A machine message changes the machine
 table of a Session in memory and queues one notice in each main and sub-agent
 thread in memory; a drive sync report reaches its thread when it is in memory.
-A resident Session takes the input before the request's `grpc-timeout` or
-not at all: one it has not taken by then answers `DEADLINE_EXCEEDED`
-(`thread command queue is full`) and changes nothing.
+An input that meets the Session's own load waits for that load and is then
+taken by the resident Session, so a load that answers with an older machine
+table cannot undo it; a load that fails or is ended leaves the input
+`accepted` for the next load to read. A Session with nothing in memory answers
+`accepted` at once. A resident Session takes the input before the request's
+`grpc-timeout` or not at all: one it has not taken by then answers
+`DEADLINE_EXCEEDED` (`thread command queue is full`) and changes nothing, and
+one whose load is still running then answers `DEADLINE_EXCEEDED` (`session
+load outlasted the request deadline`), with the same effect.
 
 `CleanupSession` of an expired Session answers `SESSION_BUSY`, retryable,
 while a thread loads, holds an accepted input or has an open run. Otherwise
@@ -430,7 +436,12 @@ waiting for any Bridge reply, and answers `completed` once the Scope has
 drained. An expired cleanup of that residency still in progress then starts no
 further hand-back, and it answers `CLEANUP_FAILED`, retryable, with each
 request that joined it, whatever a hand-back sent before the deletion is
-answered; one that had finished before the deletion keeps its `completed`. A Session whose first load is
+answered; one that had finished before the deletion keeps its `completed`.
+The registry counts every Scope of a Session that is still draining, whether
+a release, a deletion, a failed load or a defect ended it, and no cleanup of
+that Session answers `completed` before each of them has drained; a cleanup
+that finds nothing of the Session in memory and nothing draining answers
+`completed` at once. A Session whose first load is
 still in flight answers an expired cleanup `SESSION_BUSY`; a deleted Session's
 cleanup ends that load with the Session's Scope, answers each delivery that
 waits for it `CONTEXT_LOAD_FAILED`, retryable, and answers `completed` once

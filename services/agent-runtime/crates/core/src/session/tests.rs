@@ -48,6 +48,7 @@ enum Kind {
     Release,
     ConfigSettled,
     CleanupSettled,
+    Drained,
 }
 
 fn kind(message: &RegistryMessage) -> Kind {
@@ -57,6 +58,7 @@ fn kind(message: &RegistryMessage) -> Kind {
         RegistryMessage::Release { .. } => Kind::Release,
         RegistryMessage::ConfigSettled { .. } => Kind::ConfigSettled,
         RegistryMessage::CleanupSettled { .. } => Kind::CleanupSettled,
+        RegistryMessage::Drained { .. } => Kind::Drained,
         RegistryMessage::Ready { .. }
         | RegistryMessage::Sweep
         | RegistryMessage::Resident { .. }
@@ -304,8 +306,48 @@ impl Harness {
         (key, residency, session_task)
     }
 
-    async fn answer<T>(&self, answer: &mut QueueReceiver<T>) -> T {
-        received(answer, &self.signal).await
+    async fn answer<T>(&mut self, answer: &mut QueueReceiver<T>) -> T {
+        loop {
+            let signal = self.signal.clone();
+            if let Ok(Ok(Some(value))) = within(now() + ANSWER_WAIT, answer.receive(&signal)).await
+            {
+                return value;
+            }
+            let drained = self.take(Kind::Drained).await;
+            self.hand(drained).await;
+        }
+    }
+
+    async fn answered_without_a_drain<T>(&self, answer: &mut QueueReceiver<T>) -> Option<T> {
+        match within(now() + ANSWER_WAIT, answer.receive(&self.signal)).await {
+            Ok(Ok(Some(value))) => Some(value),
+            _ => None,
+        }
+    }
+
+    async fn deletion(&mut self, operation: &str) -> QueueReceiver<CleanupAnswer> {
+        let request = CleanupRequest {
+            key: session(),
+            fence: fence(1),
+            operation: CleanupOperationId(operation.to_owned()),
+            reason: CleanupReason::OperatorRequested,
+            identity: RequestIdentity([1; 32]),
+        };
+        let (reply, answer) = bounded_queue(REPLY_BOUND);
+        self.hand(RegistryMessage::Cleanup { request, reply }).await;
+        answer
+    }
+
+    fn hold_the_drain(&self) -> QueueSender<()> {
+        let (finish, mut finished) = bounded_queue(1);
+        let signal = self.signal.clone();
+        let Some(entry) = self.registry.sessions.get(&session()) else {
+            panic!("the harness holds the drain of a session in memory");
+        };
+        drop(entry.scope.spawn(async move {
+            let _ = finished.receive(&signal).await;
+        }));
+        finish
     }
 
     async fn answer_handing_settles<T>(&mut self, answer: &mut QueueReceiver<T>) -> T {
@@ -388,6 +430,123 @@ fn a_config_that_outlives_the_cleanup_of_its_residency_leaves_no_fence_and_no_me
             h.close().await;
         });
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Overlap {
+    DeletionBeforeTheReleaseTakesTheScope,
+    DeletionWhileTheReleaseDrains,
+    ReleaseDrainedFirst,
+    NothingInMemory,
+}
+
+#[test]
+fn no_cleanup_of_a_session_is_answered_completed_while_a_scope_of_it_drains() {
+    let mut cells = Vec::new();
+    for overlap in [
+        Overlap::DeletionBeforeTheReleaseTakesTheScope,
+        Overlap::DeletionWhileTheReleaseDrains,
+        Overlap::ReleaseDrainedFirst,
+        Overlap::NothingInMemory,
+    ] {
+        cells.push(run(async {
+            let mut h = Harness::new();
+            let mut held = Vec::new();
+            let mut after = Vec::new();
+            let mut expired = None;
+            let mut deletion = None;
+            let mut finish = None;
+            if overlap != Overlap::NothingInMemory {
+                h.resident().await;
+                finish = Some(h.hold_the_drain());
+                let mut first = h.cleanup(1, "expired").await;
+                let mut joined = h.cleanup(1, "expired").await;
+                let release = h.take(Kind::Release).await;
+                if overlap == Overlap::DeletionBeforeTheReleaseTakesTheScope {
+                    deletion = Some(h.deletion("delete").await);
+                }
+                h.hand(release).await;
+                h.settle_all(Kind::CleanupSettled, 1).await;
+                if overlap == Overlap::ReleaseDrainedFirst {
+                    drop(finish.take());
+                    let answers = (h.answer(&mut first).await, h.answer(&mut joined).await);
+                    after.push(("expired", answers.0));
+                    after.push(("joined", answers.1));
+                } else {
+                    expired = Some((first, joined));
+                }
+            }
+            if deletion.is_none() {
+                deletion = Some(h.deletion("delete").await);
+            }
+            if let Some((first, joined)) = expired.as_mut() {
+                held.push(("expired", h.answered_without_a_drain(first).await));
+                held.push(("joined", h.answered_without_a_drain(joined).await));
+            }
+            let Some(mut deletion) = deletion else {
+                panic!("every cell sends the deletion");
+            };
+            let deleted_at_once = h.answered_without_a_drain(&mut deletion).await;
+            held.push(("deletion", deleted_at_once));
+            drop(finish);
+            if let Some((mut first, mut joined)) = expired
+                && held[0].1.is_none()
+            {
+                after.push(("expired", h.answer(&mut first).await));
+                after.push(("joined", h.answer(&mut joined).await));
+            }
+            if deleted_at_once.is_none() {
+                after.push(("deletion", h.answer(&mut deletion).await));
+            }
+            let left = (
+                h.registry.sessions.is_empty(),
+                h.registry.draining.is_empty(),
+                h.registry.flights.is_empty(),
+            );
+            h.close().await;
+            (overlap, held, after, left)
+        }));
+    }
+    let failed = CleanupAnswer::Rejected(CleanupRejection::CleanupFailed);
+    let completed = CleanupAnswer::Completed;
+    let duplicate = CleanupAnswer::Duplicate;
+    assert_eq!(
+        cells,
+        vec![
+            (
+                Overlap::DeletionBeforeTheReleaseTakesTheScope,
+                vec![
+                    ("expired", Some(failed)),
+                    ("joined", Some(failed)),
+                    ("deletion", None),
+                ],
+                vec![("deletion", completed)],
+                (true, true, true),
+            ),
+            (
+                Overlap::DeletionWhileTheReleaseDrains,
+                vec![("expired", None), ("joined", None), ("deletion", None)],
+                vec![
+                    ("expired", completed),
+                    ("joined", duplicate),
+                    ("deletion", completed),
+                ],
+                (true, true, true),
+            ),
+            (
+                Overlap::ReleaseDrainedFirst,
+                vec![("deletion", Some(completed))],
+                vec![("expired", completed), ("joined", duplicate)],
+                (true, true, true),
+            ),
+            (
+                Overlap::NothingInMemory,
+                vec![("deletion", Some(completed))],
+                vec![],
+                (true, true, true),
+            ),
+        ]
+    );
 }
 
 #[derive(Clone, Copy, Debug)]

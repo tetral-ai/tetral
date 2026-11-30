@@ -19,7 +19,7 @@ use tetral_runtime_core::thread::inputs::{
 };
 use tetral_runtime_core::thread::task::ThreadGone;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
-use tetral_runtime_kernel::{Instant, StopSignal, Stopped, now};
+use tetral_runtime_kernel::{Instant, StopSignal, Stopped, now, within};
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tonic::{Request, Response, Status};
@@ -40,6 +40,7 @@ const DRIVE_SYNC: &str = "drive_sync";
 const GRPC_TIMEOUT: &str = "grpc-timeout";
 const CAPACITY_EXCEEDED: &str = "local runtime capacity exceeded";
 const QUEUE_FULL: &str = "thread command queue is full";
+const LOAD_OUTLASTED_DEADLINE: &str = "session load outlasted the request deadline";
 const INVALID_REQUEST: &str = "invalid internal request";
 const STALE_PROCESS: &str = "runtime process is stale";
 const UNIMPLEMENTED: &str = "unimplemented";
@@ -686,11 +687,21 @@ impl AgentRuntimePodService for PodCommands {
             }
             Checked::Passed(key, fence) => (key, fence),
         };
-        let admission = self
-            .registry
-            .admit(key, fence, &signal)
-            .await
-            .map_err(stopped)?;
+        let admitting = self.registry.admit(key, fence, &signal);
+        let admission = match deadline {
+            Some(deadline) => {
+                let admitted = match within(deadline, admitting).await {
+                    Ok(admission) => Some(admission),
+                    Err(passed) => passed.late(),
+                };
+                match admitted {
+                    Some(admission) => admission,
+                    None => return Err(Status::deadline_exceeded(LOAD_OUTLASTED_DEADLINE)),
+                }
+            }
+            None => admitting.await,
+        }
+        .map_err(stopped)?;
         let Some(input) = non_starting_input(message) else {
             panic!("a validated non-starting input holds its kind and payload");
         };
@@ -701,7 +712,7 @@ impl AgentRuntimePodService for PodCommands {
                     true,
                 )));
             }
-            Admission::Absent | Admission::Loading => Acceptance::Accepted,
+            Admission::Absent => Acceptance::Accepted,
             Admission::Resident(session) => {
                 match session.accept_non_starting(input, &signal, deadline).await {
                     Ok(acceptance) => acceptance,

@@ -1151,6 +1151,134 @@ async fn notices(pod: &Pod, session: &str, thread: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoticeMeets {
+    HeldLoad,
+    ResidentSession,
+    HeldLoadPastItsDeadline,
+}
+
+#[test]
+fn a_machine_removal_accepted_while_its_session_loads_is_in_effect_once_the_session_is_resident() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let (session, thread) = ("sesn_snapshot", "sthr_child");
+        let mut cells = Vec::new();
+        for meets in [
+            NoticeMeets::HeldLoad,
+            NoticeMeets::ResidentSession,
+            NoticeMeets::HeldLoadPastItsDeadline,
+        ] {
+            let mut pod = start(&recorded);
+            let signal = pod.root.signal();
+            let input = pod.accept_input(input_request(
+                session,
+                thread,
+                "rin_done",
+                &messages_command(&["done"]),
+            ));
+            let held = pod.bridge.next().await;
+            let load = held.method;
+            let scope = pod.root.child();
+            let commands = std::sync::Arc::clone(&pod.commands);
+            let spawner = scope.spawner();
+            let mut notice = Box::pin(async move {
+                let mut request = tonic::Request::new(non_starting_request(
+                    session,
+                    "sthr_main",
+                    "machine_message:mmsg_1",
+                    "machine_message",
+                    &machine_message("removed", "comp_laptop"),
+                ));
+                request.set_timeout(Duration::from_millis(250));
+                request
+                    .extensions_mut()
+                    .insert(tetral_runtime_pod::grpc_server::RequestScope { spawner });
+                commands
+                    .accept_non_starting_input(request)
+                    .await
+                    .map(|answer| answer.into_inner())
+                    .map_err(|status| (status.code(), status.message().to_owned()))
+            });
+            let mut pending = Vec::new();
+            let mut early = None;
+            let mut polls = 0;
+            if meets != NoticeMeets::ResidentSession {
+                polls = 2;
+            }
+            if meets == NoticeMeets::HeldLoadPastItsDeadline {
+                polls = 3;
+            }
+            for poll in 0..polls {
+                if poll == 2 {
+                    tokio::time::advance(Duration::from_millis(250)).await;
+                }
+                match std::future::poll_fn(|context| {
+                    std::task::Poll::Ready(notice.as_mut().poll(context))
+                })
+                .await
+                {
+                    std::task::Poll::Ready(answer) => {
+                        pending.push(false);
+                        early = Some(answer);
+                        break;
+                    }
+                    std::task::Poll::Pending => pending.push(true),
+                }
+                let _ = pod.registry.resident(key(session), &signal).await;
+            }
+            held.answer(&committed_load(thread, "subagent", "rin_done"));
+            let loaded = input.answer().await;
+            let answered = match early {
+                Some(answer) => answer,
+                None => notice.await,
+            };
+            let table = computers(&pod, session).await;
+            let calls = methods_of(&pending_calls(&mut pod));
+            cells.push((meets, load, pending, loaded, answered, table, calls));
+            scope.close().await;
+            pod.root.close().await;
+        }
+        let late = Err((
+            tonic::Code::DeadlineExceeded,
+            "session load outlasted the request deadline".to_owned(),
+        ));
+        assert_eq!(
+            cells,
+            vec![
+                (
+                    NoticeMeets::HeldLoad,
+                    "LoadContext",
+                    vec![true, true],
+                    duplicate(),
+                    non_starting_accepted(),
+                    Some(vec![]),
+                    vec![],
+                ),
+                (
+                    NoticeMeets::ResidentSession,
+                    "LoadContext",
+                    vec![],
+                    duplicate(),
+                    non_starting_accepted(),
+                    Some(vec![]),
+                    vec![],
+                ),
+                (
+                    NoticeMeets::HeldLoadPastItsDeadline,
+                    "LoadContext",
+                    vec![true, true, false],
+                    duplicate(),
+                    late,
+                    Some(vec!["comp_laptop".to_owned()]),
+                    vec![],
+                ),
+            ]
+        );
+    });
+}
+
 #[test]
 fn a_machine_message_changes_the_table_of_its_session_in_memory_and_reaches_each_thread_but_the_reviewer()
  {
@@ -2055,10 +2183,19 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
             let call = pod.accept_input(current.clone());
             let held = pod.bridge.next().await;
             assert_eq!(held.method, "LoadContext");
+            let mut early = None;
             if meets == LateMeets::TheReplacementsLoad {
                 pending.push(polled_once(handler.as_mut()).await);
                 let _ = pod.registry.resident(key(session), &signal).await;
+                if let std::task::Poll::Ready(answer) = std::future::poll_fn(|context| {
+                    std::task::Poll::Ready(handler.as_mut().poll(context))
+                })
+                .await
+                {
+                    early = Some(answer);
+                }
             }
+            let answered_while_the_load_is_held = early.is_some();
             held.answer(&committed_load(thread, "main", committed));
             let loaded = call.answer().await;
             let replayed = pod.accept_input(current.clone()).answer().await;
@@ -2073,7 +2210,10 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                 }),
                 notices(&pod, session, thread).await,
             );
-            let old_answer = handler.await;
+            let old_answer = match early {
+                Some(answer) => answer,
+                None => handler.await,
+            };
             let after = (
                 thread_state(&pod, session, thread).await.map(|state| {
                     state
@@ -2091,7 +2231,7 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                 resident_before,
                 steps,
                 meets,
-                pending,
+                (pending, answered_while_the_load_is_held),
                 released,
                 loaded,
                 replayed,
@@ -2201,7 +2341,10 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                 resident_before,
                 steps,
                 meets,
-                vec![true; steps + usize::from(meets == LateMeets::TheReplacementsLoad)],
+                (
+                    vec![true; steps + usize::from(meets == LateMeets::TheReplacementsLoad)],
+                    meets == LateMeets::TheReplacementsLoad,
+                ),
                 resident_before.then(completed),
                 duplicate(),
                 duplicate(),
