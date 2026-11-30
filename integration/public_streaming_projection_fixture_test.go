@@ -25,7 +25,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/environment"
 	internaleventstream "github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/id"
@@ -33,7 +32,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/testinfra"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	bridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	eventstream "github.com/tetral-ai/tetral/services/event-stream"
@@ -156,13 +154,8 @@ func newPublicProjectionFixture(t *testing.T, options publicProjectionOptions) *
 	})
 	h.contentE2E = &contentE2E{db: admin, baseURL: base, apiKey: key}
 	provisioner := newPublicDeveloper(t, base, key, caPath)
-	env, err := environment.NewPostgreSQLEnvironmentStore(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "api", nil))).Create(f.callContext(t), workspace.DefaultID, environment.CreateEnvironmentRequest{Name: "projection"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	created := provisioner.provision(t, env.ID, map[string]any{"name": "projection", "model": "anthropic/claude-opus-5-5", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}}}, "metadata": map[string]any{}})
+	created := provisioner.provision(t, map[string]any{"name": "projection", "model": "anthropic/claude-opus-5-5", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}}}, "metadata": map[string]any{}})
 	h.developer = provisioner
-	h.environmentID = env.ID
 	var result struct {
 		Session struct {
 			ID string `json:"id"`

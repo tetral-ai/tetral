@@ -33,7 +33,7 @@ func TestSessionIntegrationRefusesNonTextBlocksWithoutRowChanges(t *testing.T) {
 		httpapi.WithAuthenticator(authenticator),
 		httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(events)))
 
-	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"environment_id":"env_http_session","vault_ids":[]}`)
+	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"vault_ids":[]}`)
 	if created.Status != string(session.StatusIdle) {
 		t.Fatalf("created session status = %s; want idle", created.Status)
 	}

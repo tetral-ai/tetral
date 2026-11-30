@@ -321,6 +321,50 @@ func TestCallWaitsForPreparationAndRunsOnThePreparedReport(t *testing.T) {
 	sharedStream.quiet(300 * time.Millisecond)
 }
 
+func TestEachCloudComputerOfASessionGetsItsOwnRequest(t *testing.T) {
+	f := newMachineTools(t)
+	s := f.session()
+	computers := []string{s.cloudComputer(), s.cloudComputer(), s.cloudComputer()}
+	offline := s.userComputer(f.userInstance("offline"))
+	s.admitted(computers[1], "one")
+	s.admitted(computers[0], "two")
+	want := map[string]string{computers[1]: s.openRequest(computers[1]), computers[0]: s.openRequest(computers[0])}
+	if want[computers[0]] == want[computers[1]] {
+		t.Fatalf("the first and second cloud computers share request %s; want one each", want[computers[0]])
+	}
+	s.admitted(computers[1], "three")
+	s.admitted(computers[0], "four")
+	for computerID, requestID := range want {
+		if again := s.openRequest(computerID); again != requestID {
+			t.Fatalf("a repeated call on %s opened %s; want its request %s", computerID, again, requestID)
+		}
+	}
+	use, _ := s.admitted(offline, "ls")
+	s.requireNotExecuted(use, runtimecontrol.CodeComputerOffline, "computer offline")
+	if row := f.computerRow(offline); row["association_state"] != "attached" {
+		t.Fatalf("the offline user computer = %v; want it attached", row)
+	}
+	if requests := f.count(`SELECT count(*) FROM computer_requests WHERE session_id=$1`, s.id); requests != 2 {
+		t.Fatalf("%d requests; want one for each of the two used cloud computers and none for the third or the user computer", requests)
+	}
+	status, body := f.controller(http.MethodGet, "/v1/instance_requests", "")
+	var listed struct {
+		Data []map[string]any `json:"data"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &listed) != nil {
+		t.Fatalf("request list = %d %s", status, body)
+	}
+	got := map[string]string{}
+	for _, object := range listed.Data {
+		if object["session_id"] == s.id && object["kind"] == "new" && object["state"] == "pending" {
+			got[object["computer_id"].(string)] = object["id"].(string)
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("the Controller lists %v for the Session; want %v", got, want)
+	}
+}
+
 func TestCloudCallsShareOneRequest(t *testing.T) {
 	f := newMachineTools(t)
 	for _, kind := range []string{"new", "wake"} {
@@ -330,7 +374,7 @@ func TestCloudCallsShareOneRequest(t *testing.T) {
 		if kind == "wake" {
 			current = s.cloudInstance(computerID).InstanceID
 		}
-		requests := f.controllerEvents("/v1/instance_requests/stream", "?environment_id=env_"+s.id)
+		requests := f.controllerEvents("/v1/instance_requests/stream", "")
 		first, _ := s.admitted(computerID, "one")
 		second, _ := s.admitted(computerID, "two")
 		requestID := s.openRequest(computerID)
@@ -342,13 +386,24 @@ func TestCloudCallsShareOneRequest(t *testing.T) {
 		}
 		var listed struct {
 			Data []struct {
-				ID    string `json:"id"`
-				State string `json:"state"`
+				ID         string `json:"id"`
+				SessionID  string `json:"session_id"`
+				ComputerID string `json:"computer_id"`
+				State      string `json:"state"`
 			} `json:"data"`
 		}
-		if status, body := f.controller(http.MethodGet, "/v1/instance_requests?environment_id=env_"+s.id, ""); status != http.StatusOK ||
-			json.Unmarshal(body, &listed) != nil || len(listed.Data) != 1 || listed.Data[0].ID != requestID || listed.Data[0].State != "pending" {
-			t.Fatalf("%s: request list = %d %s; want the pending request %s alone", kind, status, body, requestID)
+		status, body := f.controller(http.MethodGet, "/v1/instance_requests", "")
+		if status != http.StatusOK || json.Unmarshal(body, &listed) != nil {
+			t.Fatalf("%s: request list = %d %s", kind, status, body)
+		}
+		var ofSession []string
+		for _, listedRequest := range listed.Data {
+			if listedRequest.SessionID == s.id {
+				ofSession = append(ofSession, listedRequest.ID+" "+listedRequest.ComputerID+" "+listedRequest.State)
+			}
+		}
+		if len(ofSession) != 1 || ofSession[0] != requestID+" "+computerID+" pending" {
+			t.Fatalf("%s: listed requests of the Session = %v; want the pending request %s of %s alone", kind, ofSession, requestID, computerID)
 		}
 		if request := f.row(`SELECT kind, state, instance_id FROM computer_requests WHERE id=$1`, requestID); request["kind"] != kind || request["state"] != "pending" || request["instance_id"] != current {
 			t.Fatalf("request %v; want a pending %s request of instance %v", request, kind, current)

@@ -20,10 +20,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
-// The scheduling phase runs under the installed Cleanup role. It discovers due,
-// bound, idle and unclaimed Sessions across Workspaces in (cleanup_after,
-// session_id) order, marks each one and enqueues one deduped job, and a cycle
-// that reaches its end clears the cursor.
 func TestSchedulingPhaseClaimsDueSessionsAcrossWorkspaces(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -52,7 +48,7 @@ func TestSchedulingPhaseClaimsDueSessionsAcrossWorkspaces(t *testing.T) {
 	if !result.Elected || result.Attempted != 3 || result.Claimed != 3 || result.Failed != 0 || !result.CycleCompleted {
 		t.Fatalf("result = %+v; want three claims and a completed cycle", result)
 	}
-	// IDs are minted in discovery order: (cleanup_after, session_id) across Workspaces.
+
 	for sessionID, want := range map[string]string{"sesn_due_a": "cleanup_1", "sesn_due_b": "cleanup_3", "sesn_due_c": "cleanup_5"} {
 		if got := markerJobID(t, admin, sessionID); got.String != want {
 			t.Fatalf("%s cleanup_job_id = %v; want %s", sessionID, got, want)
@@ -91,8 +87,6 @@ func TestSchedulingPhaseClaimsDueSessionsAcrossWorkspaces(t *testing.T) {
 	}
 }
 
-// Marker and Queue timestamps come from the database clock read after the
-// Session arbitration lock, not from the transaction start or the cycle cutoff.
 func TestSchedulingClaimStampsDatabaseTimeAfterSessionArbitration(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -109,8 +103,7 @@ func TestSchedulingClaimStampsDatabaseTimeAfterSessionArbitration(t *testing.T) 
 	if _, err := holder.ExecContext(context.Background(), `SELECT pg_advisory_lock($1, $2)`, storage.SessionRuntimeMutationAdvisoryLockCategory, resource); err != nil {
 		t.Fatal(err)
 	}
-	// The tracer fires when the claim transaction, already begun, asks for the
-	// arbitration lock, so the release time below follows the transaction start.
+
 	arbitration := &arbitrationTracer{requested: make(chan struct{})}
 	done := make(chan error, 1)
 	go func() {
@@ -136,10 +129,6 @@ func TestSchedulingClaimStampsDatabaseTimeAfterSessionArbitration(t *testing.T) 
 	}
 }
 
-// A replacement owner fences the old one: after ownerA's election connection is
-// killed between its claim and checkpoint, ownerB takes a newer generation and
-// checkpoints later work; ownerA's old-generation checkpoint then affects no
-// row, so B's cursor never moves back and no Session gains a second job.
 func TestSchedulingOwnershipLossFencesTheOldOwner(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -178,10 +167,6 @@ func TestSchedulingOwnershipLossFencesTheOldOwner(t *testing.T) {
 	}
 }
 
-// The generation check before each claim stops an owner that was replaced
-// after its last checkpoint: ownerA, paused between checkpointing sesn_take_1
-// and checking the generation for sesn_take_2, makes no further claim once
-// ownerB holds the election, and ownerB claims the rest.
 func TestSchedulingReplacedOwnerMakesNoFurtherClaim(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -222,8 +207,6 @@ func TestSchedulingReplacedOwnerMakesNoFurtherClaim(t *testing.T) {
 	}
 }
 
-// A replaced owner cannot start or end the cycle: its fenced cycle start and
-// end-of-cycle reset affect no row, and the replacement's cursor is unchanged.
 func TestSchedulingReplacedOwnerCannotStartOrResetTheCycle(t *testing.T) {
 	for _, test := range []struct {
 		name  string
@@ -243,9 +226,6 @@ func TestSchedulingReplacedOwnerCannotStartOrResetTheCycle(t *testing.T) {
 			<-pauseA.paused
 			terminateElectionBackend(t, admin)
 
-			// ownerB holds generation 2 and stops before its own cycle step:
-			// after starting its cycle when ownerA had none, or before
-			// resetting the cycle ownerA had finished.
 			ownerB := NewScheduler(dbconnect.NewClientForTesting(w.OpenWorkload(t, "cleanup", nil)), 100)
 			pauseB := pauseScheduler(ownerB, stageGenerationCheck, "sesn_cycle_1")
 			if test.stage == stageCycleReset {
@@ -274,10 +254,6 @@ func TestSchedulingReplacedOwnerCannotStartOrResetTheCycle(t *testing.T) {
 	}
 }
 
-// Only the phase's own deadline makes an unfinished phase successful. When the
-// budget ends between candidates, the phase succeeds with its cursor at the
-// last checkpoint; when a fenced write finds ownership lost and the budget ends
-// just after, the loss is still reported.
 func TestSchedulingPhaseDeadlineHidesNoOtherError(t *testing.T) {
 	t.Run("BudgetExhaustionIsSuccess", func(t *testing.T) {
 		admin := storagetest.NewPostgreSQLAdminDB(t)
@@ -303,13 +279,13 @@ func TestSchedulingPhaseDeadlineHidesNoOtherError(t *testing.T) {
 		w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
 		seedDueSessions(t, admin, "default", dbTime(t, admin, "clock_timestamp() - interval '1 hour'"), "sesn_late_1")
 		var budget *expiringContext
-		// The phase budget ends as soon as the end-of-cycle reset returns.
+
 		tracer := &queryEndHook{match: "SET cycle_cutoff = NULL", onEnd: func() { budget.expire() }}
 		scheduler := NewScheduler(dbconnect.NewClientForTesting(w.OpenWorkload(t, "cleanup", tracer)), 100)
 		budget = withExpiringPhase(scheduler)
 		scheduler.pause = func(_ context.Context, stage schedulingStage, _ dueSession) {
 			if stage == stageCycleReset {
-				// A replacement owner's generation acquisition.
+
 				if _, err := admin.Exec(`UPDATE cleanup_schedule_cursor SET owner_generation = owner_generation + 1`); err != nil {
 					t.Error(err)
 				}
@@ -322,12 +298,6 @@ func TestSchedulingPhaseDeadlineHidesNoOtherError(t *testing.T) {
 	})
 }
 
-// With pages of one and equal due times, 1000 failing candidates are crossed
-// across invocations: each failed key is checkpointed, the next invocation
-// resumes after it within the same cycle, and the healthy candidate behind the
-// prefix is claimed with a timestamp newer than the persisted cycle cutoff.
-// The fault strikes the Queue insert after the marker UPDATE, so a failed
-// claim also leaves no marker behind.
 func TestSchedulingCrossesAPersistentFailingPrefix(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -337,7 +307,7 @@ func TestSchedulingCrossesAPersistentFailingPrefix(t *testing.T) {
 	}
 	sessionIDs = append(sessionIDs, "sesn_ok_1001")
 	seedDueSessions(t, admin, "default", dbTime(t, admin, "clock_timestamp() - interval '1 hour'"), sessionIDs...)
-	// Test-only fault: enqueueing cleanup for a marked fixture Session raises a fixed SQLSTATE.
+
 	if _, err := admin.Exec(`CREATE FUNCTION cleanup_fixture_fail_enqueue() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN RAISE EXCEPTION 'fixture cleanup enqueue failure' USING ERRCODE = 'TC001'; END $$;
 		CREATE TRIGGER cleanup_fixture_fail_enqueue BEFORE INSERT ON queue_jobs
@@ -379,9 +349,6 @@ func TestSchedulingCrossesAPersistentFailingPrefix(t *testing.T) {
 	}
 }
 
-// A process that stops after committing a claim but before its checkpoint
-// leaves the cursor behind that candidate. The next invocation continues the
-// cycle without a duplicate, and repeating the committed claim is stale.
 func TestSchedulingStopBetweenClaimAndCheckpointRepeatsWithoutDuplicates(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -421,7 +388,6 @@ func TestSchedulingStopBetweenClaimAndCheckpointRepeatsWithoutDuplicates(t *test
 	}
 }
 
-// ClaimLimit narrows the global page but never raises it above 100.
 func TestSchedulingClaimLimitAboveOneHundredYieldsPagesOfOneHundred(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -440,8 +406,6 @@ func TestSchedulingClaimLimitAboveOneHundredYieldsPagesOfOneHundred(t *testing.T
 	}
 }
 
-// Generation acquisition never wraps: at the maximum it fails before any
-// cursor change or claim.
 func TestSchedulingGenerationOverflowIsAnError(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -462,8 +426,6 @@ func TestSchedulingGenerationOverflowIsAnError(t *testing.T) {
 	}
 }
 
-// The singleton is fresh-install state. Its absence is an invariant error and
-// Cleanup cannot recreate it.
 func TestSchedulingMissingCursorIsAnInvariantError(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -489,7 +451,7 @@ func TestSchedulerMetricsCollectorReportsSafeCounters(t *testing.T) {
 	metrics.ObserveClaimDue(2, 25*time.Millisecond, nil)
 	metrics.ObserveClaimDue(-1, -time.Second, nil)
 	metrics.ObserveClaimDue(0, 5*time.Millisecond, fmt.Errorf("phase: %w", context.DeadlineExceeded))
-	// A finished phase whose first failed claim hit its own claim deadline.
+
 	metrics.ObserveClaimDue(1, 5*time.Millisecond, &claimFailuresError{failed: 1, first: fmt.Errorf("claim: %w", context.DeadlineExceeded)})
 
 	collector := metrics.Collector()
@@ -549,8 +511,6 @@ func runSchedulerInBackground(scheduler *Scheduler) <-chan schedulingOutcomeForT
 	return done
 }
 
-// stagePause blocks a scheduler once at one stage, for one candidate when
-// named, until the test closes resume.
 type stagePause struct {
 	paused chan struct{}
 	resume chan struct{}
@@ -579,7 +539,6 @@ func ownerIDs(owner string) func(string) string {
 	}
 }
 
-// expiringContext is a phase context whose own deadline the test ends.
 type expiringContext struct {
 	context.Context
 	done chan struct{}
@@ -608,7 +567,6 @@ func (c *expiringContext) Err() error {
 
 func (c *expiringContext) expire() { c.once.Do(func() { close(c.done) }) }
 
-// queryEndHook runs onEnd after the first query whose SQL contains match.
 type queryEndHook struct {
 	match string
 	onEnd func()
@@ -695,13 +653,10 @@ func dbTime(t *testing.T, admin *sql.DB, expression string) time.Time {
 	return value
 }
 
-// seedDueSessions creates idle, bound runtime rows due at cleanupAfter for new
-// Sessions in workspaceID, creating the Workspace and its Agent and Environment
-// on first use.
 func seedDueSessions(t *testing.T, admin *sql.DB, workspaceID string, cleanupAfter time.Time, sessionIDs ...string) {
 	t.Helper()
 	const created = "2026-01-01T00:00:00Z"
-	agentID, versionID, environmentID := "agent_cleanup_"+workspaceID, "agv_cleanup_"+workspaceID, "env_cleanup_"+workspaceID
+	agentID, versionID := "agent_cleanup_"+workspaceID, "agv_cleanup_"+workspaceID
 	for _, statement := range []struct {
 		query string
 		args  []any
@@ -709,7 +664,6 @@ func seedDueSessions(t *testing.T, admin *sql.DB, workspaceID string, cleanupAft
 		{`INSERT INTO workspaces (id, type, name, created_at) VALUES ($1, 'workspace', $1, $2) ON CONFLICT DO NOTHING`, []any{workspaceID, created}},
 		{`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at) VALUES ($1, $2, $2, 1, $3, $3) ON CONFLICT DO NOTHING`, []any{workspaceID, agentID, created}},
 		{`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at) VALUES ($1, $2, $3, 1, '{}', $2, $4) ON CONFLICT DO NOTHING`, []any{workspaceID, versionID, agentID, created}},
-		{`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ($1, $2, $2, '{}', $3, $3) ON CONFLICT DO NOTHING`, []any{workspaceID, environmentID, created}},
 		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at)
 		  SELECT $1, sid, 'thr_' || sid, 'session', 'idle', 'active', $2, 1, $3, $3 FROM unnest($4::text[]) sid`, []any{workspaceID, agentID, created, sessionIDs}},
 		{`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at)
@@ -723,8 +677,6 @@ func seedDueSessions(t *testing.T, admin *sql.DB, workspaceID string, cleanupAft
 	}
 }
 
-// terminateElectionBackend kills the backend holding the scheduling election
-// and waits until it has exited, as a crashed owner's connection would.
 func terminateElectionBackend(t *testing.T, admin *sql.DB) {
 	t.Helper()
 	var terminated bool
@@ -737,7 +689,6 @@ func terminateElectionBackend(t *testing.T, admin *sql.DB) {
 	}
 }
 
-// arbitrationTracer signals the first Session arbitration lock request.
 type arbitrationTracer struct {
 	requested chan struct{}
 	once      sync.Once
@@ -752,14 +703,13 @@ func (a *arbitrationTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, da
 
 func (*arbitrationTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-// discoveryLimitTracer records the page limit of each discovery call.
 type discoveryLimitTracer struct {
 	mu     sync.Mutex
 	limits []int64
 }
 
 func (d *discoveryLimitTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	// database/sql passes a leading result-format argument; the limit is last.
+
 	if strings.Contains(data.SQL, "tetral_cleanup_due_sessions") && len(data.Args) >= 4 {
 		limit := int64(-1)
 		switch value := data.Args[len(data.Args)-1].(type) {

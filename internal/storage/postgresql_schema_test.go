@@ -1741,7 +1741,6 @@ func expectedVersionOneControlPlaneTables() []string {
 		"drive_versions",
 		"drive_workspace_usage",
 		"drives",
-		"environments",
 		"instance_connections",
 		"instance_credentials",
 		"instance_idempotency_records",
@@ -1788,7 +1787,6 @@ func seedStorageSchemaSession(t *testing.T, db *sql.DB, workspaceID string, sess
 	t.Helper()
 	agentID := "agent_" + sessionID
 	agentVersionID := "agv_" + sessionID
-	environmentID := "env_" + sessionID
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO workspaces (id, type, name, created_at)
 		 VALUES ($1, 'workspace', $2, '2026-01-01T00:00:00Z')
@@ -1809,21 +1807,15 @@ func seedStorageSchemaSession(t *testing.T, db *sql.DB, workspaceID string, sess
 		t.Fatalf("seed agent version: %v", err)
 	}
 	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at)
-		 VALUES ($1, $2, $3, '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		workspaceID, environmentID, "environment-"+sessionID); err != nil {
-		t.Fatalf("seed environment: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO sessions (workspace_id, id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at)
 		 VALUES ($1, $2, 'session', 'idle', 'active', $3, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 		workspaceID, sessionID, agentID); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
 	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO computers (workspace_id, session_id, id, kind, environment_id, working_directory, networking, drive_exclude, association_state, execution_state)
-		 VALUES ($1, $2, $3, 'cloud', $4, '/workspace', '{"type":"unrestricted"}', '[]', 'attached', 'waiting')`,
-		workspaceID, sessionID, "comp_"+sessionID, environmentID); err != nil {
+		`INSERT INTO computers (workspace_id, session_id, id, kind, working_directory, drive_exclude, association_state, execution_state)
+		 VALUES ($1, $2, $3, 'cloud', '/workspace', '[]', 'attached', 'waiting')`,
+		workspaceID, sessionID, "comp_"+sessionID); err != nil {
 		t.Fatalf("seed computer: %v", err)
 	}
 }

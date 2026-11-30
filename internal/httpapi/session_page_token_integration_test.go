@@ -19,9 +19,9 @@ const sessionIntegrationPageTokenSecret = "session-integration-secret-12345"
 func TestSessionIntegrationRejectsInvalidSessionPageTokens(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	env.clock = time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	first := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[],"title":"first"}`)
+	first := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"title":"first"}`)
 	env.clock = env.clock.Add(time.Minute)
-	second := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[],"title":"second"}`)
+	second := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"title":"second"}`)
 
 	firstPagePath := "/v1/sessions?beta=true&limit=1&order=asc"
 	firstPageRecorder := env.request(http.MethodGet, firstPagePath, "")
@@ -121,14 +121,12 @@ func TestSessionIntegrationRejectsSessionPageTokenReplayWhenHTTPFiltersChange(t 
 	env.clock = base
 	first := env.createSession(t, `{
 		"agent":"agent_http_session",
-		"environment_id":"env_http_session",
 		"title":"first filtered",
 		"vault_ids":[]
 	}`)
 	env.clock = base.Add(time.Minute)
 	second := env.createSession(t, `{
 		"agent":"agent_http_session",
-		"environment_id":"env_http_session",
 		"title":"second filtered",
 		"vault_ids":[]
 	}`)

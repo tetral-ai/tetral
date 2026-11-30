@@ -12,8 +12,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/auth/authtest"
-	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/environment"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -235,12 +233,8 @@ func publicProjectionForeignKey(t *testing.T, f *publicProjectionFixture) string
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := environment.NewPostgreSQLEnvironmentStore(dbconnect.NewClientForTesting(f.pools.OpenWorkload(t, "api", nil))).Create(f.callContext(t), ws, environment.CreateEnvironmentRequest{Name: "foreign projection"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	client := newPublicDeveloper(t, f.baseURL, key.APIKey)
-	created := client.provision(t, env.ID, map[string]any{"name": "foreign projection", "model": "anthropic/claude-opus-5-5", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}}}, "metadata": map[string]any{}})
+	created := client.provision(t, map[string]any{"name": "foreign projection", "model": "anthropic/claude-opus-5-5", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}}}, "metadata": map[string]any{}})
 	var provisioned struct {
 		Session struct {
 			ID string `json:"id"`

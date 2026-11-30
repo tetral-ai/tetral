@@ -22,10 +22,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-const (
-	sessionIntegrationAgentID     = "agent_http_session"
-	sessionIntegrationEnvironment = "env_http_session"
-)
+const sessionIntegrationAgentID = "agent_http_session"
 
 type sessionIntegrationEnv struct {
 	service *session.Service
@@ -74,7 +71,6 @@ func TestSessionIntegrationCreateAndListUseServiceAndStore(t *testing.T) {
 
 	createRecorder := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
 			"agent":{"type":"agent","id":"agent_http_session","version":2},
-			"environment_id":"env_http_session",
 			"title":"integration session",
 			"metadata":{"team":"runtime"},
 			"vault_ids":["vlt_b","vlt_a"]
@@ -103,7 +99,6 @@ func TestSessionIntegrationReadUpdateArchiveDelete(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	created := env.createSession(t, `{
 		"agent":{"type":"agent","id":"agent_http_session","version":2},
-		"environment_id":"env_http_session",
 		"title":"before update",
 		"metadata":{"team":"control-plane","drop":"old"},
 		"vault_ids":[]
@@ -174,7 +169,7 @@ func TestSessionIntegrationArchiveDeleteRunningSessionUsesPublicConflictEnvelope
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			env := newSessionIntegrationEnv(t)
-			created := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
+			created := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[]}`)
 			setHTTPSessionRuntimeStatus(t, env.admin, workspace.DefaultID, created.ID, session.StatusRunning)
 
 			recorder := env.request(test.method, test.pathFor(created.ID), "")
@@ -201,7 +196,6 @@ func TestSessionIntegrationRejectsNullUpdateWithoutChangingUpdatedAt(t *testing.
 	env := newSessionIntegrationEnv(t)
 	created := env.createSession(t, `{
 		"agent":"agent_http_session",
-		"environment_id":"env_http_session",
 		"title":"stable update target",
 		"vault_ids":[]
 	}`)
@@ -232,9 +226,9 @@ func TestSessionIntegrationRejectsNullUpdateWithoutChangingUpdatedAt(t *testing.
 func TestSessionIntegrationListDefaultsToNewestFirst(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	env.clock = time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	older := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[],"title":"older"}`)
+	older := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"title":"older"}`)
 	env.clock = env.clock.Add(time.Minute)
-	newer := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[],"title":"newer"}`)
+	newer := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"title":"newer"}`)
 
 	recorder := env.request(http.MethodGet, "/v1/sessions?beta=true", "")
 	assertHTTPStatus(t, recorder, http.StatusOK)
@@ -251,7 +245,7 @@ func TestSessionIntegrationListDefaultsToNewestFirst(t *testing.T) {
 func TestSessionIntegrationRejectsExplicitAgentVersionZero(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 
-	recorder := env.outside().request(http.MethodPost, "/v1/sessions?beta=true", `{"agent":{"type":"agent","id":"agent_http_session","version":0},"environment_id":"env_http_session","vault_ids":[]}`)
+	recorder := env.outside().request(http.MethodPost, "/v1/sessions?beta=true", `{"agent":{"type":"agent","id":"agent_http_session","version":0},"vault_ids":[]}`)
 
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d; want 400 for explicit version zero body=%s", recorder.Code, recorder.Body.String())
@@ -303,15 +297,14 @@ func decodeSessionIntegrationJSON(t *testing.T, recorder *httptest.ResponseRecor
 }
 
 type sessionIntegrationSessionResponse struct {
-	ID            string                          `json:"id"`
-	Status        string                          `json:"status"`
-	Title         *string                         `json:"title"`
-	ArchivedAt    *string                         `json:"archived_at"`
-	Agent         sessionIntegrationAgentResponse `json:"agent"`
-	EnvironmentID string                          `json:"environment_id"`
-	VaultIDs      []string                        `json:"vault_ids"`
-	Providers     session.ProviderSelectors       `json:"providers"`
-	Metadata      map[string]string               `json:"metadata"`
+	ID         string                          `json:"id"`
+	Status     string                          `json:"status"`
+	Title      *string                         `json:"title"`
+	ArchivedAt *string                         `json:"archived_at"`
+	Agent      sessionIntegrationAgentResponse `json:"agent"`
+	VaultIDs   []string                        `json:"vault_ids"`
+	Providers  session.ProviderSelectors       `json:"providers"`
+	Metadata   map[string]string               `json:"metadata"`
 }
 
 type sessionIntegrationAgentResponse struct {
@@ -461,14 +454,6 @@ func seedSessionIntegrationReferences(t *testing.T, db *sql.DB, workspaceID work
 			t.Fatalf("seed agent version %d: %v", version, err)
 		}
 	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at)
-		 VALUES ($1, $2, 'HTTP Session Environment', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
-		 ON CONFLICT (id) DO NOTHING`,
-		string(workspaceID), sessionIntegrationEnvironment,
-	); err != nil {
-		t.Fatalf("seed environment: %v", err)
-	}
 }
 
 type sessionIntegrationAgents struct{}
@@ -503,15 +488,9 @@ func (sessionIntegrationVaults) ValidateVaultReferences(context.Context, workspa
 	return nil
 }
 
-type sessionIntegrationEncryptor struct{}
-
-func (sessionIntegrationEncryptor) Encrypt(value []byte) ([]byte, error) {
-	return append([]byte("encrypted:"), value...), nil
-}
-
 func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
-	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"environment_id":"env_http_session","vault_ids":[]}`)
+	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"vault_ids":[]}`)
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -568,8 +547,8 @@ func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T
 	}
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	env := newSessionIntegrationEnvOn(t, storagetest.OpenWorkloadDB(t, admin, "api").DB, admin)
-	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"environment_id":"env_http_session","vault_ids":[]}`)
-	sibling := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
+	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"vault_ids":[]}`)
+	sibling := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[]}`)
 	mainThreads := map[string]string{}
 	for _, sessionID := range []string{created.ID, sibling.ID} {
 		var mainThreadID string

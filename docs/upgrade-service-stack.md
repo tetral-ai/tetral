@@ -274,12 +274,11 @@ computers. A release publishes three images: `tetral`, `gateway` and
 `sandbox_output_capture_blobs`, `session_resource_prefix_gc`,
 `environment_artifacts`, `session_git_tickets`, `session_resources` and
 `session_github_repository_resources`, nor the columns
-`sessions.environment_id` and `sessions.sandbox_resource_revision`. A Session's
-Environment is the one its first cloud computer names. An Environment stores
-its packages and networking without any image build, and deleting an
-Environment that any computer names answers `400` with "environment has
-session references", which the foreign key `computers_environment_fk` of
-`computers` also enforces.
+`sessions.environment_id` and `sessions.sandbox_resource_revision`. The final
+release has no Environments: no `/v1/environments` routes, no `environments`
+table and no `environment_id` member or column. A cloud computer's machine
+comes from a Controller of its workspace, and a cloud computer has no
+networking value.
 
 Operator action: leave `sandbox` out of the `tetral-db-prepare` declaration.
 Remove the API's default Environment artifact reference variable from raw

@@ -60,7 +60,6 @@ type DriveExclude struct {
 type Object struct {
 	ID                string          `json:"id"`
 	Kind              string          `json:"kind"`
-	EnvironmentID     *string         `json:"environment_id"`
 	InstanceID        *string         `json:"instance_id"`
 	CurrentInstanceID *string         `json:"current_instance_id"`
 	WorkingDirectory  string          `json:"working_directory"`
@@ -81,7 +80,7 @@ type Error struct {
 	Message string `json:"message"`
 }
 
-const objectColumns = `session_id,id,kind,environment_id,instance_id,current_instance_id,working_directory,cwd,networking,drive_exclude,
+const objectColumns = `session_id,id,kind,instance_id,current_instance_id,working_directory,cwd,networking,drive_exclude,
  association_state,execution_state,connection_id,binding_id,error_code,error_message`
 
 func ListAttached(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionIDs []string) (map[string][]Object, error) {
@@ -121,13 +120,13 @@ func scanObjects(rows *dbconnect.Rows, err error) ([]Object, error) {
 	var objects []Object
 	for rows.Next() {
 		var object Object
-		var environmentID, instanceID, currentInstanceID, cwd, connectionID, bindingID, errorCode, errorMessage sql.NullString
+		var instanceID, currentInstanceID, cwd, connectionID, bindingID, errorCode, errorMessage sql.NullString
 		var networking, driveExclude []byte
-		if err := rows.Scan(&object.sessionID, &object.ID, &object.Kind, &environmentID, &instanceID, &currentInstanceID, &object.WorkingDirectory, &cwd,
+		if err := rows.Scan(&object.sessionID, &object.ID, &object.Kind, &instanceID, &currentInstanceID, &object.WorkingDirectory, &cwd,
 			&networking, &driveExclude, &object.AssociationState, &object.ExecutionState, &connectionID, &bindingID, &errorCode, &errorMessage); err != nil {
 			return nil, err
 		}
-		object.EnvironmentID, object.InstanceID, object.CurrentInstanceID = nullable(environmentID), nullable(instanceID), nullable(currentInstanceID)
+		object.InstanceID, object.CurrentInstanceID = nullable(instanceID), nullable(currentInstanceID)
 		object.CWD, object.ConnectionID, object.BindingID = nullable(cwd), nullable(connectionID), nullable(bindingID)
 		object.Networking = json.RawMessage(networking)
 		if err := json.Unmarshal(driveExclude, &object.DriveExclude); err != nil {

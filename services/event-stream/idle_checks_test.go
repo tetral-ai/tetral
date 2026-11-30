@@ -23,7 +23,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// unchangedSignals reports every Session as the same existing active Session.
 type unchangedSignals struct{}
 
 func (unchangedSignals) ReadSessionSignals(ctx context.Context, ws workspace.ID, sessionIDs []string) ([]SessionSignal, error) {
@@ -32,7 +31,6 @@ func (unchangedSignals) ReadSessionSignals(ctx context.Context, ws workspace.ID,
 	}).ReadSessionSignals(ctx, ws, sessionIDs)
 }
 
-// signalFunc reports each Session's signal from a function.
 type signalFunc func(sessionID string) SessionSignal
 
 func (f signalFunc) ReadSessionSignals(_ context.Context, _ workspace.ID, sessionIDs []string) ([]SessionSignal, error) {
@@ -43,9 +41,6 @@ func (f signalFunc) ReadSessionSignals(_ context.Context, _ workspace.ID, sessio
 	return signals, nil
 }
 
-// idleChecksForTest returns shared idle checks over signals with a 1 ms poll
-// interval, closed with the test. Unstarted checks never run, so only a forced
-// read moves a stream.
 func idleChecksForTest(t *testing.T, signals SessionSignalReader, start bool) *IdleCoalescer {
 	t.Helper()
 	idle := newIdleCoalescer(signals, time.Millisecond, nil)
@@ -58,10 +53,6 @@ func idleChecksForTest(t *testing.T, signals SessionSignalReader, start bool) *I
 
 const signalStatementMarker = "FROM unnest($2::text[]) AS ids(session_id)"
 
-// signalTrace observes shared check statements on the real Event Stream role:
-// started statements and Session batches per workspace, statements in flight,
-// and an optional hold of a workspace's statements before they reach
-// PostgreSQL.
 type signalTrace struct {
 	mu          sync.Mutex
 	started     map[string]int
@@ -83,7 +74,7 @@ func (s *signalTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx
 	if !strings.Contains(data.SQL, signalStatementMarker) {
 		return ctx
 	}
-	// database/sql arguments follow the driver's result-format argument.
+
 	var ws string
 	var ids []string
 	for _, arg := range data.Args {
@@ -167,9 +158,6 @@ func (b *lockedBuffer) String() string {
 	return b.buffer.String()
 }
 
-// idleFixture runs shared idle checks over the real Event Stream role with a
-// manual scheduler clock: a workspace's first round starts at once, and every
-// later round only when the test advances the clock by one poll interval.
 type idleFixture struct {
 	admin   *sql.DB
 	role    *storagetest.WorkloadDB
@@ -183,14 +171,11 @@ type idleFixture struct {
 	clock     time.Time
 	published map[workspace.ID][]error
 	chunks    map[workspace.ID][]int
-	// quiet counts scheduler passes that dispatched nothing since the last
-	// published chunk.
+
 	quiet  int
 	passes int
 }
 
-// newIdleFixture builds the fixture; wrap, when set, sits between the shared
-// checks and the real reader. The checks start only on start().
 func newIdleFixture(t *testing.T, wrap func(SessionSignalReader) SessionSignalReader) *idleFixture {
 	t.Helper()
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
@@ -225,8 +210,7 @@ func newIdleFixture(t *testing.T, wrap func(SessionSignalReader) SessionSignalRe
 		}
 	}
 	t.Cleanup(f.idle.Close)
-	// A one-minute heartbeat leaves the shared check as the only wake of an
-	// idle viewer.
+
 	config := DefaultStreamConfig()
 	config.HeartbeatInterval = time.Minute
 	f.handler = &handler{reader: f.reader, options: newOptions(WithStreamConfig(config), WithIdleCoalescer(f.idle), WithLogger(logger))}
@@ -241,7 +225,6 @@ func (f *idleFixture) now() time.Time {
 	return f.clock
 }
 
-// advance makes every completed round due again and wakes the scheduler.
 func (f *idleFixture) advance() {
 	f.mu.Lock()
 	f.clock = f.clock.Add(f.idle.interval)
@@ -260,9 +243,6 @@ func (f *idleFixture) waitPublished(t *testing.T, ws workspace.ID, count int) {
 	waitCondition(t, func() bool { return len(f.publishedIn(ws)) >= count })
 }
 
-// waitQuiet waits until no chunk is outstanding and a scheduler pass after
-// the last published chunk dispatched nothing: no check runs again until the
-// clock advances or a new workspace registers.
 func (f *idleFixture) waitQuiet(t *testing.T) {
 	t.Helper()
 	waitCondition(t, func() bool {
@@ -311,8 +291,6 @@ type idleViewer struct {
 	done   chan struct{}
 }
 
-// open serves one viewer through the production stream loop until the test
-// ends or the viewer is cancelled. read, when set, replaces its change read.
 func (f *idleFixture) open(t *testing.T, scope ReadScope, read func(context.Context, int64) ([]StreamChange, error)) *idleViewer {
 	t.Helper()
 	if read == nil {
@@ -354,16 +332,12 @@ func (v *idleViewer) waitClosed(t *testing.T) {
 	}
 }
 
-// seedIdleSessions creates Sessions 1..count of one workspace (idleSessionID),
-// each with a public main Thread thr_main_N and a public child Thread
-// thr_child_N.
 func seedIdleSessions(t *testing.T, admin *sql.DB, ws workspace.ID, count int) {
 	t.Helper()
 	for _, statement := range []string{
 		`INSERT INTO workspaces (id, type, name, created_at) VALUES ($1, 'workspace', $1, now()) ON CONFLICT (id) DO NOTHING`,
 		`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at) VALUES ($1, 'agent_' || $1, 'idle', 1, now(), now())`,
 		`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at) VALUES ($1, 'agv_' || $1, 'agent_' || $1, 1, '{}', 'idle', now())`,
-		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ($1, 'env_' || $1, 'idle', '{}', now(), now())`,
 		`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at)
 		 SELECT $1, 'sesn_' || $1 || '_' || i, 'thr_main_' || i, 'session', 'idle', 'active', 'agent_' || $1, 1, now(), now() FROM generate_series(1, $2::int) AS i`,
 		`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at)
@@ -381,9 +355,6 @@ func seedIdleSessions(t *testing.T, admin *sql.DB, ws workspace.ID, count int) {
 	}
 }
 
-// seedIdleChange commits one public event with one change on the scope's
-// Thread (the main Thread for a Session scope). Only a main-Thread change is
-// Session-visible. age backdates the change for retention.
 func seedIdleChange(t *testing.T, admin *sql.DB, scope ReadScope, eventID string, age time.Duration) int64 {
 	t.Helper()
 	var position int64
@@ -410,10 +381,6 @@ func seedIdleChange(t *testing.T, admin *sql.DB, scope ReadScope, eventID string
 	return position
 }
 
-// One statement checks up to 128 watched Sessions of a workspace however many
-// viewers watch them: one for 128 Sessions, still one per round when each
-// Session gains a second viewer, two for 129, and none once nothing is
-// watched.
 func TestSharedIdleCheckStatementsFollowUniqueSessions(t *testing.T) {
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_count")
@@ -479,9 +446,6 @@ func batchSizes(batches [][]string) []int {
 	return sizes
 }
 
-// Two Session viewers with different cursors and a Thread viewer of the same
-// Session share one registration and one Session ID per statement. Each wake
-// runs each viewer's own scoped read from its own cursor.
 func TestSharedIdleCheckWakesEveryViewerOfASession(t *testing.T) {
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_shared")
@@ -517,8 +481,6 @@ func TestSharedIdleCheckWakesEveryViewerOfASession(t *testing.T) {
 	}
 }
 
-// viewerReads counts one viewer's formal change reads and records its Session
-// registration's generation when the latest one started.
 type viewerReads struct {
 	mu      sync.Mutex
 	count   int
@@ -526,8 +488,6 @@ type viewerReads struct {
 	from    uint64
 }
 
-// settled reports whether the viewer finished a read that started at
-// generation: a viewer woken by that generation has already read.
 func (r *viewerReads) settled(generation uint64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -549,7 +509,6 @@ func (f *idleFixture) generation(ws workspace.ID, sessionID string) uint64 {
 	return 0
 }
 
-// countedRead is the scope's change read, counted in reads.
 func (f *idleFixture) countedRead(scope ReadScope, reads *viewerReads) func(context.Context, int64) ([]StreamChange, error) {
 	read := f.read(scope)
 	return func(ctx context.Context, after int64) ([]StreamChange, error) {
@@ -567,11 +526,6 @@ func (f *idleFixture) countedRead(scope ReadScope, reads *viewerReads) func(cont
 	}
 }
 
-// startWithWaitingViewer opens one viewer of scope, starts the checks and
-// returns once the viewer waits after the first check. Opening it first keeps
-// its opening read at generation 0, so settling at the first check's
-// generation means the re-read that check forced has finished; the viewer
-// reads again only when a later check changes the signal.
 func (f *idleFixture) startWithWaitingViewer(t *testing.T, scope ReadScope) *idleViewer {
 	t.Helper()
 	reads := &viewerReads{}
@@ -585,10 +539,6 @@ func (f *idleFixture) startWithWaitingViewer(t *testing.T, scope ReadScope) *idl
 	return viewer
 }
 
-// Idle viewers cost no reads: after its opening read and the one re-read that
-// the registration's first check forces, neither a Session viewer nor a
-// Thread viewer of the Session reads again while further checks find it
-// unchanged, and both still deliver the next change.
 func TestUnchangedIdleChecksWakeNoViewer(t *testing.T) {
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_unchanged")
@@ -597,7 +547,7 @@ func TestUnchangedIdleChecksWakeNoViewer(t *testing.T) {
 	sessionReads, threadReads := &viewerReads{}, &viewerReads{}
 	session := f.open(t, sessionScope, f.countedRead(sessionScope, sessionReads))
 	thread := f.open(t, threadScope, f.countedRead(threadScope, threadReads))
-	// Both opening reads finish before any check runs.
+
 	waitCondition(t, func() bool { return sessionReads.settled(0) && threadReads.settled(0) })
 	f.start()
 	for round := 1; round <= 4; round++ {
@@ -605,8 +555,7 @@ func TestUnchangedIdleChecksWakeNoViewer(t *testing.T) {
 			f.advance()
 		}
 		f.waitPublished(t, ws, round)
-		// A viewer woken by this check has read once it settles at the
-		// current generation.
+
 		generation := f.generation(ws, sessionScope.SessionID)
 		waitCondition(t, func() bool { return sessionReads.settled(generation) && threadReads.settled(generation) })
 		if sessionCount, threadCount := sessionReads.reads(), threadReads.reads(); sessionCount != 2 || threadCount != 2 {
@@ -620,9 +569,6 @@ func TestUnchangedIdleChecksWakeNoViewer(t *testing.T) {
 	thread.waitIDs(t, "evt_unchanged_child")
 }
 
-// A change committed after a new viewer's empty read but inside the
-// registration's first check is not lost: the first result always counts as a
-// change.
 func TestIdleViewerWakesOnTheFirstCheckAfterRegistration(t *testing.T) {
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_first")
@@ -653,9 +599,6 @@ func TestIdleViewerWakesOnTheFirstCheckAfterRegistration(t *testing.T) {
 	}
 }
 
-// A check that changes the signal while the viewer's read is in flight, after
-// that read's generation sample, makes an empty read run again instead of
-// sleeping.
 func TestIdleViewerRereadsWhenACheckChangesDuringItsEmptyRead(t *testing.T) {
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_race")
@@ -666,9 +609,7 @@ func TestIdleViewerRereadsWhenACheckChangesDuringItsEmptyRead(t *testing.T) {
 	held, resume := make(chan struct{}), make(chan struct{})
 	viewer := f.open(t, scope, func(ctx context.Context, after int64) ([]StreamChange, error) {
 		changes, err := f.read(scope)(ctx, after)
-		// The feed is empty until evt_race_1, so the first empty read from a
-		// positive cursor is the one that follows it. Hold it after its
-		// statement returned, before the loop sees the result.
+
 		hold := false
 		if after > 0 && err == nil && len(changes) == 0 {
 			once.Do(func() { hold = true })
@@ -703,9 +644,6 @@ func TestIdleViewerRereadsWhenACheckChangesDuringItsEmptyRead(t *testing.T) {
 	}
 }
 
-// A change inserted and pruned while a round waits to run leaves the newest
-// retained change unchanged; the Session's highest watermark still changes the
-// signal, so the viewer wakes and its read reports the lost history.
 func TestIdleViewerWakesForAChangePrunedBeforeTheCheckRan(t *testing.T) {
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_prune")
@@ -733,8 +671,6 @@ func TestIdleViewerWakesForAChangePrunedBeforeTheCheckRan(t *testing.T) {
 	}
 }
 
-// Deleting the parent Session changes only its lifecycle: no change row, no
-// watermark. The Thread viewer still wakes and its read closes the feed.
 func TestIdleThreadViewerWakesWhenOnlyItsSessionIsDeleted(t *testing.T) {
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_parent")
@@ -750,7 +686,6 @@ func TestIdleThreadViewerWakesWhenOnlyItsSessionIsDeleted(t *testing.T) {
 	}
 }
 
-// failingSignals fails every check of the selected workspaces.
 type failingSignals struct {
 	SessionSignalReader
 	mu   sync.Mutex
@@ -773,10 +708,6 @@ func (s *failingSignals) ReadSessionSignals(ctx context.Context, ws workspace.ID
 	return s.SessionSignalReader.ReadSessionSignals(ctx, ws, sessionIDs)
 }
 
-// A failed check detaches its chunk's registrations with a sticky error: their
-// viewers close through the reader-failure path, a later Join gets a fresh
-// registration that the old one can neither update nor remove, the failure is
-// logged without identities, and other workspaces keep running.
 func TestFailedIdleCheckClosesItsViewersAndReplacesTheRegistration(t *testing.T) {
 	signals := &failingSignals{fail: map[workspace.ID]bool{}}
 	f := newIdleFixture(t, func(real SessionSignalReader) SessionSignalReader {
@@ -831,9 +762,6 @@ func TestFailedIdleCheckClosesItsViewersAndReplacesTheRegistration(t *testing.T)
 	replacement.waitIDs(t, "evt_replaced_1")
 }
 
-// A viewer that leaves while its Session's check is in flight unregisters at
-// once. A viewer joining meanwhile gets a new registration, which the old
-// in-flight result does not touch; the next round checks it.
 func TestInFlightIdleCheckCannotUpdateAReplacedRegistration(t *testing.T) {
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_cancel")
@@ -874,10 +802,6 @@ func TestInFlightIdleCheckCannotUpdateAReplacedRegistration(t *testing.T) {
 	joining.waitIDs(t, "evt_cancel_2")
 }
 
-// Shutdown with a check blocked inside PostgreSQL: the registry stays usable
-// while it is blocked, and Close stops admission, fails every registration,
-// cancels the statement and returns only after its worker finished, while the
-// blocking lock is still held.
 func TestIdleCheckShutdownCancelsAndJoinsABlockedCheck(t *testing.T) {
 	f := newIdleFixture(t, nil)
 	ws, other := workspace.ID("ws_idle_shutdown"), workspace.ID("ws_idle_other")
@@ -946,18 +870,13 @@ func TestIdleCheckShutdownCancelsAndJoinsABlockedCheck(t *testing.T) {
 	if _, err := f.idle.join(ws, idleSessionID(ws, 1), false); !errors.Is(err, errIdleChecksClosed) {
 		t.Fatalf("Join after Close = %v", err)
 	}
-	// The lock is still held, so the waiting statement can only leave by
-	// cancellation.
+
 	waitCondition(t, func() bool { return !blocked() })
 	if err := lock.Rollback(); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// A slow workspace holds one worker with one statement; the other four
-// workspaces keep completing rounds on the remaining workers. After it
-// resumes, its chunks run one at a time, and its overdue next round starts at
-// once.
 func TestSlowWorkspaceDoesNotStallOtherIdleChecks(t *testing.T) {
 	f := newIdleFixture(t, nil)
 	slow := workspace.ID("ws_idle_slow")
@@ -976,7 +895,7 @@ func TestSlowWorkspaceDoesNotStallOtherIdleChecks(t *testing.T) {
 	}
 	f.trace.hold(slow)
 	f.start()
-	// Fast publications do not prove that the slow worker has reached its hold.
+
 	waitCondition(t, func() bool { return f.trace.startedIn(slow) == 1 })
 	for round := 1; round <= 3; round++ {
 		if round > 1 {

@@ -15,7 +15,7 @@ func TestPostgreSQLSessionStoreListCreatedAtFiltersAndPageContinuity(t *testing.
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_page_filter", 1, "env_page_filter")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_page_filter", 1)
 
 	base := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	fixtures := []struct {
@@ -29,7 +29,7 @@ func TestPostgreSQLSessionStoreListCreatedAtFiltersAndPageContinuity(t *testing.
 		{id: "sesn_page_filter_after_two", createdAt: base.Add(2 * time.Minute)},
 	}
 	for _, fixture := range fixtures {
-		sess := minimalStoreSession(fixture.id, "agent_page_filter", 1, "env_page_filter", fixture.createdAt)
+		sess := minimalStoreSession(fixture.id, "agent_page_filter", 1, fixture.createdAt)
 		if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
 			return tx.CreateSession(ctx, sess)
 		}); err != nil {
@@ -111,10 +111,10 @@ func TestPostgreSQLSessionStoreListSDKStatusAndDeploymentFilters(t *testing.T) {
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_status_filter", 1, "env_status_filter")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_status_filter", 1)
 	now := time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC)
 	for index, id := range []string{"sesn_status_idle", "sesn_status_running", "sesn_status_terminated"} {
-		sess := minimalStoreSession(id, "agent_status_filter", 1, "env_status_filter", now.Add(time.Duration(index)*time.Minute))
+		sess := minimalStoreSession(id, "agent_status_filter", 1, now.Add(time.Duration(index)*time.Minute))
 		if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
 			return tx.CreateSession(ctx, sess)
 		}); err != nil {
@@ -160,12 +160,12 @@ func TestPostgreSQLSessionStoreRejectsPageTokenReplayWhenSignedFiltersChange(t *
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_page_replay", 1, "env_page_replay")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_page_replay", 1)
 
 	base := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	for index, id := range []string{"sesn_page_replay_a", "sesn_page_replay_b", "sesn_page_replay_c"} {
 		createdAt := base.Add(time.Duration(index) * time.Minute)
-		sess := minimalStoreSession(id, "agent_page_replay", 1, "env_page_replay", createdAt)
+		sess := minimalStoreSession(id, "agent_page_replay", 1, createdAt)
 		if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
 			return tx.CreateSession(ctx, sess)
 		}); err != nil {

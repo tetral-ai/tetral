@@ -144,36 +144,11 @@ func (s *Service) RemoveComputer(ctx context.Context, ws workspace.ID, sessionID
 	return object, nil
 }
 
-func createComputers(request CreateRequest) ([]computer.Entry, error) {
-	if request.ComputersPresent {
-		if request.EnvironmentID != "" {
-			return nil, &ValidationError{Message: "computers and the top-level environment_id cannot both be given"}
-		}
-		return request.Computers, nil
+func createComputers(request CreateRequest) []computer.Entry {
+	if len(request.Computers) == 0 {
+		return []computer.Entry{{Kind: computer.KindCloud}}
 	}
-	if request.EnvironmentID == "" {
-		return nil, &ValidationError{Message: "computers or environment_id is required"}
-	}
-	environmentID := request.EnvironmentID
-	return []computer.Entry{{EnvironmentID: &environmentID}}, nil
-}
-
-func firstCloudEnvironment(entries []computer.Entry) string {
-	for _, entry := range entries {
-		if entry.EnvironmentID != nil {
-			return *entry.EnvironmentID
-		}
-	}
-	return ""
-}
-
-func sessionEnvironmentID(computers []computer.Object) string {
-	for _, object := range computers {
-		if object.Kind == computer.KindCloud && object.EnvironmentID != nil {
-			return *object.EnvironmentID
-		}
-	}
-	return ""
+	return request.Computers
 }
 
 func computerObjects(computers []computer.Object) []computer.Object {

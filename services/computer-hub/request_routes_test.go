@@ -23,11 +23,8 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// requestServerURL is the server URL the fixture's hub servers put in a
-// claim's bootstrap.
 const requestServerURL = "https://api.tetral.test"
 
-// claimBody is a claim result as Controllers read it.
 type claimBody struct {
 	Request   map[string]any `json:"request"`
 	Bootstrap struct {
@@ -40,17 +37,13 @@ type claimBody struct {
 	WorkingDirectory *string `json:"working_directory"`
 }
 
-// cloudComputer seeds an idle Session and its attached cloud computer
-// comp_<sessionID> in the Session's Environment env_<sessionID>, working in
-// /workspace. With current, the computer's current instance is a new active
-// cloud instance holding one active credential, whose CLI it returns.
 func (f *hubFixture) cloudComputer(sessionID string, current bool) *enginetest.CLI {
 	f.t.Helper()
 	f.sessionWithoutComputer(sessionID)
 	if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO computers
-		(workspace_id,session_id,id,kind,environment_id,working_directory,networking,drive_exclude,association_state,execution_state)
-		VALUES ($1,$2,$3,'cloud',$4,'/workspace','{"type":"unrestricted"}','[]','attached','waiting')`,
-		string(f.ws), sessionID, "comp_"+sessionID, "env_"+sessionID); err != nil {
+		(workspace_id,session_id,id,kind,working_directory,drive_exclude,association_state,execution_state)
+		VALUES ($1,$2,$3,'cloud','/workspace','[]','attached','waiting')`,
+		string(f.ws), sessionID, "comp_"+sessionID); err != nil {
 		f.t.Fatal(err)
 	}
 	if !current {
@@ -77,8 +70,6 @@ func (f *hubFixture) cloudComputer(sessionID string, current bool) *enginetest.C
 	return cli
 }
 
-// ownerTx runs fn in a Workspace transaction as the table owner, for what no
-// hub role writes.
 func (f *hubFixture) ownerTx(fn func(*dbconnect.Tx) error) {
 	f.t.Helper()
 	if err := f.owner.WithWorkspaceTx(f.ctx, string(f.ws), "test.request_setup", fn); err != nil {
@@ -86,7 +77,6 @@ func (f *hubFixture) ownerTx(fn func(*dbconnect.Tx) error) {
 	}
 }
 
-// hubTx runs fn in a Workspace transaction as computer_hub.
 func (f *hubFixture) hubTx(fn func(*dbconnect.Tx) error) {
 	f.t.Helper()
 	if err := f.client.WithWorkspaceTx(f.ctx, string(f.ws), "test.request_writer", fn); err != nil {
@@ -94,8 +84,6 @@ func (f *hubFixture) hubTx(fn func(*dbconnect.Tx) error) {
 	}
 }
 
-// ensureRequest records the open request of the Session's cloud computer, as
-// a fixture setup step; production request admission is not exercised here.
 func (f *hubFixture) ensureRequest(sessionID string) computer.Request {
 	f.t.Helper()
 	var request computer.Request
@@ -112,7 +100,6 @@ func (f *hubFixture) requestRoute(requestID, action, body string) (int, []byte) 
 	return f.do(http.MethodPost, "/v1/instance_requests/"+requestID+"/"+action, nil, body)
 }
 
-// claim claims requestID for workerID, which must answer 200.
 func (f *hubFixture) claim(requestID, workerID string) claimBody {
 	f.t.Helper()
 	status, data := f.requestRoute(requestID, "claim", `{"worker_id":"`+workerID+`"}`)
@@ -124,8 +111,6 @@ func (f *hubFixture) claim(requestID, workerID string) claimBody {
 	return body
 }
 
-// requestObject answers action on requestID, which must be 200, and returns
-// the request object.
 func (f *hubFixture) requestObject(requestID, action string) map[string]any {
 	f.t.Helper()
 	status, data := f.requestRoute(requestID, action, "")
@@ -137,7 +122,6 @@ func (f *hubFixture) requestObject(requestID, action string) map[string]any {
 	return object
 }
 
-// requestRow reads a computer_requests row through the admin pool.
 func (f *hubFixture) requestRow(requestID string) map[string]any {
 	f.t.Helper()
 	var data []byte
@@ -149,22 +133,14 @@ func (f *hubFixture) requestRow(requestID string) map[string]any {
 	return row
 }
 
-// TestOneWorkerWinsTheClaimOfARequest claims a new and a wake request from
-// two workers at once while the first claim holds the row: the first wins
-// and the other answers 409 request_already_claimed_error. The winner's
-// repeated claim returns the same IDs without a key. After release, the next
-// claim of the new request creates another instance with another key, and
-// the next claim of the wake request revokes the first claim's never-used
-// credential with cause request_ended and issues another for the same
-// instance.
 func TestOneWorkerWinsTheClaimOfARequest(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	for _, kind := range []string{computer.RequestNew, computer.RequestWake} {
 		sessionID := "sesn_claim_" + kind
 		current := f.cloudComputer(sessionID, kind == computer.RequestWake)
 		request := f.ensureRequest(sessionID)
-		if request.Kind != kind || request.State != computer.RequestPending || request.EnvironmentID != "env_"+sessionID {
-			t.Fatalf("recorded request %+v; want a pending %s request of env_%s", request, kind, sessionID)
+		if request.Kind != kind || request.State != computer.RequestPending || request.SessionID != sessionID || request.ComputerID != "comp_"+sessionID {
+			t.Fatalf("recorded request %+v; want a pending %s request of comp_%s", request, kind, sessionID)
 		}
 
 		pause := f.pauseOn("UPDATE computer_requests SET state='claimed'")
@@ -238,13 +214,9 @@ func TestOneWorkerWinsTheClaimOfARequest(t *testing.T) {
 	}
 }
 
-// TestRequestRoutesAnswerEveryState sends claim, release and fail to a
-// request in each state, one row per answer that the claim test does not
-// reach. A refused route leaves the request as it was.
 func TestRequestRoutesAnswerEveryState(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
-	// into returns a request, a wake request when its computer has a
-	// current instance, brought into state by the writers that reach it.
+
 	into := func(name, state string, wake bool) string {
 		sessionID := "sesn_state_" + name
 		f.cloudComputer(sessionID, wake)
@@ -317,15 +289,10 @@ func TestRequestRoutesAnswerEveryState(t *testing.T) {
 	}
 }
 
-// TestWakeClaimAtTheCredentialLimitChangesNothing claims a wake request
-// whose instance holds two active credentials and a never-used pending one:
-// 409 credential_limit_error, the pending credential stays pending, nothing
-// is issued and the request stays pending.
 func TestWakeClaimAtTheCredentialLimitChangesNothing(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	current := f.cloudComputer("sesn_wake_limit", true)
-	// The issuance path refuses a third usable credential, so the second
-	// active and the pending one are written directly.
+
 	for id, state := range map[string]string{"ccred_limit_active": instance.CredentialActive, "ccred_limit_pending": instance.CredentialPending} {
 		if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO instance_credentials (workspace_id,instance_id,id,state,key_digest,expires_at,delivery)
 			VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 day','claim')`, string(f.ws), current.InstanceID, id, state, instance.GenerateKey().Digest()); err != nil {
@@ -346,11 +313,6 @@ func TestWakeClaimAtTheCredentialLimitChangesNothing(t *testing.T) {
 	}
 }
 
-// TestReturnedNewClaimRetiresItsInstance returns a claimed new request to
-// pending as the claim timeout does: the claim's instance becomes unused with
-// one unused event, its credential is revoked with cause new_claim_returned,
-// the request keeps the claim's worker and instance, and the next claim
-// creates another instance.
 func TestReturnedNewClaimRetiresItsInstance(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	events := f.instanceEvents()
@@ -388,9 +350,6 @@ func TestReturnedNewClaimRetiresItsInstance(t *testing.T) {
 	}
 }
 
-// TestExpiredNewRequestMakesWayForTheNext expires a pending new request as
-// the pending expiry does: it is expired, and the computer's next request is
-// another pending new request.
 func TestExpiredNewRequestMakesWayForTheNext(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	f.cloudComputer("sesn_expired", false)
@@ -407,12 +366,6 @@ func TestExpiredNewRequestMakesWayForTheNext(t *testing.T) {
 	}
 }
 
-// TestRefusedReadyLeavesTheClaimUntilTheControllerFails sends the ready of a
-// claim's CLI below the minimum CLI version: the refusal fulfils nothing and
-// the request stays claimed. A Controller that reads the refusal on another
-// claim's instance and fails that request leaves it failed, its instance
-// unused, its credential revoked with cause request_ended and the CLI's
-// connection ended as revoked.
 func TestRefusedReadyLeavesTheClaimUntilTheControllerFails(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour, withCLIVersions("2.0.0", "2.0.0"))
 	refused := func(sessionID string) (string, claimBody, *testStream) {
@@ -447,11 +400,6 @@ func TestRefusedReadyLeavesTheClaimUntilTheControllerFails(t *testing.T) {
 	}
 }
 
-// TestAcceptedReadyFulfilsTheRequestOfItsInstance accepts the ready of a
-// pending wake request's instance and of a claimed new request's instance:
-// each request is fulfilled, the new request's instance becomes its
-// computer's current instance and is not unused, and a later claim of the
-// wake request answers 409 request_not_pending_error.
 func TestAcceptedReadyFulfilsTheRequestOfItsInstance(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	current := f.cloudComputer("sesn_fulfil_wake", true)
@@ -496,12 +444,6 @@ func TestAcceptedReadyFulfilsTheRequestOfItsInstance(t *testing.T) {
 	}
 }
 
-// TestOnlyUsesOfACredentialAWakeClaimReplacedAreRecorded uses the credential
-// revoked when a new claim returned to pending: 401 credential_revoked and
-// nothing recorded. Then it uses, after the first use of a wake claim's
-// credential, the instance credential that first use revoked: 401
-// credential_revoked, last_credential_reuse names it and one credential_reused
-// event follows.
 func TestOnlyUsesOfACredentialAWakeClaimReplacedAreRecorded(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	events := f.instanceEvents()
@@ -545,8 +487,6 @@ func TestOnlyUsesOfACredentialAWakeClaimReplacedAreRecorded(t *testing.T) {
 	events.none(t)
 }
 
-// instanceEvents subscribes to the fixture Workspace's instance stream once
-// its listener listens.
 func (f *hubFixture) instanceEvents() streamedEvents {
 	f.t.Helper()
 	select {
@@ -557,8 +497,6 @@ func (f *hubFixture) instanceEvents() streamedEvents {
 	return streamedEventsOf(f.t, f.openStream(f.principal))
 }
 
-// TestRequestRoutesRefuseMalformedInput sends the list, stream and claim
-// requests the routes refuse.
 func TestRequestRoutesRefuseMalformedInput(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	f.cloudComputer("sesn_malformed", false)
@@ -568,9 +506,7 @@ func TestRequestRoutesRefuseMalformedInput(t *testing.T) {
 		status                     int
 		errorType, naming          string
 	}{
-		{"list without environment_id", http.MethodGet, "/v1/instance_requests", "", http.StatusBadRequest, "invalid_request_error", "environment_id"},
-		{"list of claimed requests", http.MethodGet, "/v1/instance_requests?environment_id=env_sesn_malformed&state=claimed", "", http.StatusBadRequest, "invalid_request_error", "state"},
-		{"stream without environment_id", http.MethodGet, "/v1/instance_requests/stream", "", http.StatusBadRequest, "invalid_request_error", "environment_id"},
+		{"list of claimed requests", http.MethodGet, "/v1/instance_requests?state=claimed", "", http.StatusBadRequest, "invalid_request_error", "state"},
 		{"claim with an empty worker_id", http.MethodPost, "/v1/instance_requests/" + request.ID + "/claim", `{"worker_id":""}`, http.StatusBadRequest, "invalid_request_error", "worker_id"},
 		{"claim of an unknown request", http.MethodPost, "/v1/instance_requests/ireq_unknown/claim", `{"worker_id":"worker_a"}`, http.StatusNotFound, "not_found_error", ""},
 	} {
@@ -579,64 +515,106 @@ func TestRequestRoutesRefuseMalformedInput(t *testing.T) {
 	}
 }
 
-// TestRequestListPagesAnEnvironmentsPendingRequests lists one Environment's
-// requests a page of one at a time: only its pending requests, in creation
-// order, with the Environment bound into the page token.
-func TestRequestListPagesAnEnvironmentsPendingRequests(t *testing.T) {
-	f := newHubFixture(t, 720*time.Hour)
-	// Three computers share the Environment env_shared; another
-	// Environment's pending request stays out of the list.
-	var requests []computer.Request
-	if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO environments (workspace_id,id,name,config_json,created_at,updated_at) VALUES ($1,'env_shared','env_shared','{}',clock_timestamp(),clock_timestamp())`, string(f.ws)); err != nil {
-		t.Fatal(err)
+func (f *hubFixture) otherWorkspace(id workspace.ID) *hubFixture {
+	f.t.Helper()
+	if _, err := workspace.NewSeeder(f.admin).Seed(f.ctx, id, string(id)); err != nil {
+		f.t.Fatal(err)
 	}
-	for _, sessionID := range []string{"sesn_list_a", "sesn_list_b", "sesn_list_claimed"} {
-		f.cloudComputer(sessionID, false)
-		if _, err := f.admin.ExecContext(f.ctx, `UPDATE computers SET environment_id='env_shared' WHERE id=$1`, "comp_"+sessionID); err != nil {
-			t.Fatal(err)
-		}
-		requests = append(requests, f.ensureRequest(sessionID))
+	return &hubFixture{t: f.t, ctx: f.ctx, admin: f.admin, ws: id, url: f.url, owner: f.owner, client: f.client, signer: f.signer, http: f.http,
+		settings: f.settings, principal: auth.IndependentKeyPrincipal(workspace.Workspace{ID: id}, "key_"+string(id))}
+}
+
+type requestPage struct {
+	Data     []map[string]any `json:"data"`
+	NextPage *string          `json:"next_page"`
+}
+
+func (f *hubFixture) listRequests(query string) requestPage {
+	f.t.Helper()
+	status, data := f.do(http.MethodGet, "/v1/instance_requests"+query, nil, "")
+	if status != http.StatusOK {
+		f.t.Fatalf("list %s = %d %s", query, status, data)
 	}
-	f.claim(requests[2].ID, "worker_a")
-	f.cloudComputer("sesn_list_other", false)
-	f.ensureRequest("sesn_list_other")
+	var page requestPage
+	decodeJSON(f.t, data, &page)
+	return page
+}
+
+func TestRequestListPagesTheWorkspacesPendingRequests(t *testing.T) {
+	a := newHubFixture(t, 720*time.Hour)
+	b := a.otherWorkspace("ws_request_list_b")
+	a.cloudComputer("sesn_list_a1", false)
+	first := a.ensureRequest("sesn_list_a1")
+	b.cloudComputer("sesn_list_b", false)
+	foreign := b.ensureRequest("sesn_list_b")
+	a.cloudComputer("sesn_list_a2", false)
+	second := a.ensureRequest("sesn_list_a2")
+	a.cloudComputer("sesn_list_claimed", false)
+	a.claim(a.ensureRequest("sesn_list_claimed").ID, "worker_a")
 
 	var listed []string
-	page := ""
-	for range 3 {
-		status, data := f.do(http.MethodGet, "/v1/instance_requests?environment_id=env_shared&state=pending&limit=1&page="+url.QueryEscape(page), nil, "")
-		var body struct {
-			Data     []map[string]any `json:"data"`
-			NextPage *string          `json:"next_page"`
-		}
-		if status != http.StatusOK {
-			t.Fatalf("list = %d %s", status, data)
-		}
-		decodeJSON(t, data, &body)
-		for _, object := range body.Data {
-			listed = append(listed, object["id"].(string))
-		}
-		if body.NextPage == nil {
-			break
-		}
-		page = *body.NextPage
-		status, data = f.do(http.MethodGet, "/v1/instance_requests?environment_id=env_sesn_list_other&limit=1&page="+url.QueryEscape(page), nil, "")
-		requireAPIError(t, status, data, http.StatusBadRequest, "invalid_request_error", "page")
+	page := a.listRequests("?state=pending&limit=1")
+	for _, object := range page.Data {
+		listed = append(listed, object["id"].(string))
 	}
-	if fmt.Sprint(listed) != fmt.Sprint([]string{requests[0].ID, requests[1].ID}) {
-		t.Fatalf("listed %v; want the two pending requests %s and %s in order", listed, requests[0].ID, requests[1].ID)
+	if page.NextPage == nil {
+		t.Fatalf("first page %+v; want a next page", page)
+	}
+	status, data := b.doInvalid(http.MethodGet, "/v1/instance_requests?limit=1&page="+url.QueryEscape(*page.NextPage), nil, "")
+	requireAPIError(t, status, data, http.StatusBadRequest, "invalid_request_error", "page")
+	page = a.listRequests("?state=pending&limit=1&page=" + url.QueryEscape(*page.NextPage))
+	for _, object := range page.Data {
+		listed = append(listed, object["id"].(string))
+		if object["session_id"] != "sesn_list_a2" || object["computer_id"] != "comp_sesn_list_a2" {
+			t.Fatalf("listed request %v; want the Session and computer it is for", object)
+		}
+	}
+	if page.NextPage != nil {
+		page = a.listRequests("?state=pending&limit=1&page=" + url.QueryEscape(*page.NextPage))
+		if len(page.Data) != 0 || page.NextPage != nil {
+			t.Fatalf("third page %+v; want nothing more", page)
+		}
+	}
+	if fmt.Sprint(listed) != fmt.Sprint([]string{first.ID, second.ID}) {
+		t.Fatalf("A listed %v; want its two pending requests %s and %s in order", listed, first.ID, second.ID)
+	}
+	if listedB := b.listRequests(""); len(listedB.Data) != 1 || listedB.Data[0]["id"] != foreign.ID {
+		t.Fatalf("B listed %+v; want only %s", listedB, foreign.ID)
+	}
+	plain, withOld, withUnknown := a.listRequests(""), a.listRequests("?environment_id=env_a"), a.listRequests("?unknown=env_a")
+	if fmt.Sprint(withOld) != fmt.Sprint(withUnknown) || fmt.Sprint(plain) != fmt.Sprint(withUnknown) || len(plain.Data) != 2 {
+		t.Fatalf("lists without a parameter, with environment_id and with an unknown parameter = %+v, %+v, %+v; want the same two requests", plain, withOld, withUnknown)
 	}
 }
 
-// openRequestStream opens the request stream of environmentID on the hub
-// server at serverURL.
-func (f *hubFixture) openRequestStream(serverURL, environmentID string) *bufio.Reader {
+func TestAClaimOfAnotherWorkspacesRequestAnswersAsAnUnknownOne(t *testing.T) {
+	a := newHubFixture(t, 720*time.Hour)
+	b := a.otherWorkspace("ws_request_claim_b")
+	b.cloudComputer("sesn_claim_foreign", false)
+	foreign := b.ensureRequest("sesn_claim_foreign")
+	answer := func(requestID string) string {
+		status, data := a.requestRoute(requestID, "claim", `{"worker_id":"worker_a"}`)
+		var envelope struct {
+			Error map[string]any `json:"error"`
+		}
+		decodeJSON(t, data, &envelope)
+		return fmt.Sprint(status, envelope.Error["type"], envelope.Error["message"])
+	}
+	if got, unknown := answer(foreign.ID), answer("ireq_unknown"); got != unknown || got[:3] != "404" {
+		t.Fatalf("claim of another Workspace's request = %s; want the unknown request's %s", got, unknown)
+	}
+	if claimed := b.claim(foreign.ID, "worker_b"); claimed.Request["state"] != computer.RequestClaimed {
+		t.Fatalf("B's claim after A's = %+v; want claimed", claimed.Request)
+	}
+}
+
+func (f *hubFixture) openRequestStream(serverURL, query string) *bufio.Reader {
 	f.t.Helper()
 	token, err := f.signer.Mint(f.principal, http.MethodGet, "/v1/instance_requests/stream", "req_hub_request_stream", time.Minute)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	request, err := http.NewRequestWithContext(f.ctx, http.MethodGet, serverURL+"/v1/instance_requests/stream?environment_id="+environmentID, nil)
+	request, err := http.NewRequestWithContext(f.ctx, http.MethodGet, serverURL+"/v1/instance_requests/stream"+query, nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -647,41 +625,23 @@ func (f *hubFixture) openRequestStream(serverURL, environmentID string) *bufio.R
 	}
 	f.t.Cleanup(func() { _ = response.Body.Close() })
 	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "text/event-stream" {
-		f.t.Fatalf("request stream = %d %s", response.StatusCode, response.Header.Get("Content-Type"))
+		f.t.Fatalf("request stream %s = %d %s", query, response.StatusCode, response.Header.Get("Content-Type"))
 	}
 	return bufio.NewReader(response.Body)
 }
 
-// TestRequestStreamCarriesItsEnvironmentsEvents subscribes on one hub server
-// to one Environment's request stream while requests change through another:
-// the subscriber reads created, claimed, pending and expired of that
-// Environment's request, each with the request object, and nothing of
-// another Environment's request created first.
-func TestRequestStreamCarriesItsEnvironmentsEvents(t *testing.T) {
+func TestRequestStreamCarriesItsWorkspacesEvents(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	other := f.addPod("computer-hub-test-1")
-	stream := f.openRequestStream(other.url, "env_sesn_stream")
-	otherWorkspace := workspace.ID("ws_request_stream_other")
-	if _, err := workspace.NewSeeder(f.admin).Seed(f.ctx, otherWorkspace, "other"); err != nil {
-		t.Fatal(err)
+	queries := []string{"", "?environment_id=env_a", "?unknown=env_a"}
+	foreign := f.otherWorkspace("ws_request_stream_other")
+	var streams, foreignStreams []*bufio.Reader
+	for _, query := range queries {
+		streams = append(streams, f.openRequestStream(other.url, query))
+		foreignStreams = append(foreignStreams, foreign.openRequestStream(other.url, query))
 	}
-	foreign := &hubFixture{t: t, ctx: f.ctx, admin: f.admin, ws: otherWorkspace, owner: f.owner, signer: f.signer, http: f.http,
-		principal: auth.IndependentKeyPrincipal(workspace.Workspace{ID: otherWorkspace}, "key_request_other")}
-	foreignStream := foreign.openRequestStream(other.url, "env_sesn_stream")
 	foreign.cloudComputer("sesn_stream_foreign", false)
-	// Use the same filter text in both Workspaces to exercise the Workspace
-	// boundary independently of the Environment filter.
-	var foreignRequest computer.Request
-	foreign.ownerTx(func(tx *dbconnect.Tx) error {
-		var err error
-		if foreignRequest, _, err = computer.EnsureRequest(f.ctx, tx, otherWorkspace, "sesn_stream_foreign", "comp_sesn_stream_foreign"); err != nil {
-			return err
-		}
-		_, err = tx.Exec(f.ctx, `UPDATE computer_requests SET environment_id='env_sesn_stream' WHERE workspace_id=$1 AND id=$2`, string(otherWorkspace), foreignRequest.ID)
-		return err
-	})
-	f.cloudComputer("sesn_stream_other", false)
-	f.ensureRequest("sesn_stream_other")
+	foreignRequest := foreign.ensureRequest("sesn_stream_foreign")
 	f.cloudComputer("sesn_stream", false)
 	request := f.ensureRequest("sesn_stream")
 	f.claim(request.ID, "worker_a")
@@ -690,19 +650,26 @@ func TestRequestStreamCarriesItsEnvironmentsEvents(t *testing.T) {
 		_, err := computer.Expire(f.ctx, tx, f.ws, request.ID, time.Now().Add(time.Hour))
 		return err
 	})
-	for _, want := range []string{computer.RequestEventCreated, computer.RequestEventClaimed, computer.RequestEventPending, computer.RequestEventExpired} {
-		name, data := readServerSentEvent(t, stream)
-		var object map[string]any
-		decodeJSON(t, []byte(data), &object)
-		if name != want || object["id"] != request.ID || object["environment_id"] != "env_sesn_stream" {
-			t.Fatalf("request event %s %s; want %s of %s", name, data, want, request.ID)
+	for i, stream := range streams {
+		for _, want := range []string{computer.RequestEventCreated, computer.RequestEventClaimed, computer.RequestEventPending, computer.RequestEventExpired} {
+			name, data := readServerSentEvent(t, stream)
+			var object map[string]any
+			decodeJSON(t, []byte(data), &object)
+			if name != want || object["id"] != request.ID || object["session_id"] != "sesn_stream" || object["computer_id"] != "comp_sesn_stream" {
+				t.Fatalf("request stream %q event %s %s; want %s of %s", queries[i], name, data, want, request.ID)
+			}
 		}
 	}
-	name, data := readServerSentEvent(t, foreignStream)
-	var foreignObject map[string]any
-	decodeJSON(t, []byte(data), &foreignObject)
-	if name != computer.RequestEventCreated || foreignObject["id"] != foreignRequest.ID {
-		t.Fatalf("other Workspace's first event = %s %s; want its own request", name, data)
+	foreign.claim(foreignRequest.ID, "worker_b")
+	for i, foreignStream := range foreignStreams {
+		for _, want := range []string{computer.RequestEventCreated, computer.RequestEventClaimed} {
+			name, data := readServerSentEvent(t, foreignStream)
+			var foreignObject map[string]any
+			decodeJSON(t, []byte(data), &foreignObject)
+			if name != want || foreignObject["id"] != foreignRequest.ID {
+				t.Fatalf("other Workspace's stream %q event = %s %s; want %s of its own request", queries[i], name, data, want)
+			}
+		}
 	}
 }
 
@@ -716,7 +683,7 @@ func TestTerminalWakeRequestsRevokeOnlyUnusedCredentials(t *testing.T) {
 				claim := f.claim(request.ID, "worker")
 				cli := f.cli(claim.Bootstrap.InstanceID, claim.Bootstrap.CredentialID)
 				if used {
-					f.open(cli) // Activation precedes ready, so the request stays claimed.
+					f.open(cli)
 				}
 				if action == "fail" {
 					f.requestObject(request.ID, "fail")
@@ -744,16 +711,12 @@ func TestTerminalWakeRequestsRevokeOnlyUnusedCredentials(t *testing.T) {
 	}
 }
 
-// TestRequestStreamsEndWhenTheListenerListensAgain drops the LISTEN
-// connection of the request event channel: the open stream ends once it
-// listens again, since the notices sent meanwhile are lost, and a stream
-// opened after that gets the next request's created event.
 func TestRequestStreamsEndWhenTheListenerListensAgain(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
-	before := streamedEventsOf(t, f.openRequestStream(f.url, "env_sesn_relisten"))
+	before := streamedEventsOf(t, f.openRequestStream(f.url, ""))
 	f.restartChannelListener(computer.RequestEventChannel)
 	before.ended(t)
-	after := f.openRequestStream(f.url, "env_sesn_relisten")
+	after := f.openRequestStream(f.url, "")
 	f.cloudComputer("sesn_relisten", false)
 	request := f.ensureRequest("sesn_relisten")
 	name, data := readServerSentEvent(t, after)
@@ -764,9 +727,6 @@ func TestRequestStreamsEndWhenTheListenerListensAgain(t *testing.T) {
 	}
 }
 
-// TestClaimObservesTheRequestQueueWait claims a request created 2 seconds
-// earlier by the database clock: the claiming hub server observes one queue
-// wait of 2 seconds, plus the claim's own time.
 func TestClaimObservesTheRequestQueueWait(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	f.cloudComputer("sesn_queue_wait", false)
@@ -783,10 +743,6 @@ func TestClaimObservesTheRequestQueueWait(t *testing.T) {
 	}
 }
 
-// TestEveryHubReadsTheSameRequestPressure reads the request pressure through
-// two hub servers' pools while two requests are pending, the older for 30
-// seconds, one is claimed and one has failed: each reads queued 2,
-// in_progress 1 and an oldest age of 30 seconds.
 func TestEveryHubReadsTheSameRequestPressure(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	var requests []computer.Request
@@ -817,10 +773,6 @@ func TestEveryHubReadsTheSameRequestPressure(t *testing.T) {
 	}
 }
 
-// TestControllerFailCountsOnceAtTheRequestPressurePoint fails a claimed
-// request and fails it again: one refusal counted as failed and one
-// pressure.rejecting_started record; the repeated fail answers unchanged and
-// counts nothing.
 func TestControllerFailCountsOnceAtTheRequestPressurePoint(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	var records bytes.Buffer

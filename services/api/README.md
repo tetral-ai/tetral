@@ -13,7 +13,7 @@ Queue job in the same transaction as the business rows. Computer preparation
 instead writes a connection instruction and notifies the connection owner;
 Drive commits publish their durable sequence through a database notification. The HTTP layer lives in
 `internal/httpapi`; each public surface has a domain package behind it
-(`internal/session`, `internal/computer`, `internal/drive`, `internal/environment`, `internal/vault`),
+(`internal/session`, `internal/computer`, `internal/drive`, `internal/vault`),
 secrets are encrypted by
 `internal/encryption`, and the process is assembled in
 `services/api` (`wiring.go`, `routes.go`, `bootstrap.go`). Those
@@ -111,7 +111,6 @@ unauthenticated.
 | Session threads | Live read surface under `/v1/sessions/{id}/threads` (list, get, archive) |
 | Session events | Live `POST /v1/sessions/{id}/events` (the admission-capped agent/session input path) and `GET` list. The SSE surfaces are owned by the `event-stream` service |
 | Agents | Live create/list/get (optionally at a specific version via a query parameter)/update/archive/version list. A version is read through the get route's version selector |
-| Environments | Live create/list/get/update/archive/delete |
 | Vaults + Credentials | Live create/list/get/update/archive/delete |
 | Drives | All `/v1/drives` routes of the developer drive API live when a BlobStore is configured; without one they are not registered |
 | Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog |
@@ -122,19 +121,26 @@ unauthenticated.
 
 `internal/httpapi/computer_handler.go` and `internal/session/computers.go`
 serve the computers of a Session on `internal/computer`, the one writer of new
-computers. Session creation takes `computers`, or the top-level
-`environment_id` as a one-computer list (a cloud computer at `/workspace`);
-`computers` with `environment_id` answers `400`, and every Session needs at
-least one cloud computer. Each entry is checked in
-this order, and nothing is written when one fails: exactly one of
-`environment_id` and `instance_id`, the Environment or instance it names,
-`working_directory`, `networking` and `drive_exclude`. A
-failure answers `400 invalid_request_error`, `404 not_found_error` (an
-unknown Environment or instance), `409 instance_not_attachable_error` (a
-cloud or deregistered instance) or `409 computer_already_attached_error` (an
-instance named twice or already attached to the Session). A computer's `networking` copies its
-Environment's value at addition. Drive exclusion paths are limited to 1,024
-bytes including the optional trailing slash, matching the machine protocol.
+computers. An entry is `{type: "user", instance_id, working_directory,
+networking?, drive_exclude?}` or `{type: "cloud", working_directory?,
+drive_exclude?}`. In an entry a member set to `null` counts as absent, so a
+cloud entry may carry `instance_id: null` and `networking: null`; any other
+value of either is refused. Session creation takes `computers`; absent, `null`
+or empty it is one cloud computer at `/workspace`. A Session may have only user
+computers, and any number of cloud computers. Each entry is checked in this
+order, and nothing is written when one fails: its `type`, then for a cloud
+entry no `instance_id`, for a user entry the instance it names,
+`working_directory`, `networking` (a value is refused on a cloud entry;
+`blocked` by default or `unrestricted` on a user entry) and `drive_exclude`. A failure
+answers `400 invalid_request_error`, `404 not_found_error` (an unknown
+instance), `409 instance_not_attachable_error` (a cloud or deregistered
+instance) or `409 computer_already_attached_error` (an instance named twice or
+already attached to the Session). A cloud computer has no `networking`: the
+public object holds `null` and the machine row leaves the member out. A cloud
+computer starts `waiting` with no instance and no request; a Controller of the
+Workspace is asked for a machine only when a tool call is admitted to it. Drive
+exclusion paths are limited to 1,024 bytes including the optional trailing
+slash, matching the machine protocol.
 
 `POST /v1/sessions/{session_id}/computers` adds one entry to an idle Session
 and answers `201` with the computer object. It requires `Idempotency-Key`
@@ -147,18 +153,16 @@ computer, or a `detached` one still `closing` or `unknown`; otherwise `404`.
 `DELETE /v1/sessions/{session_id}/computers/{computer_id}` removes an
 `attached` computer of an idle Session under its runtime mutation lock: it
 detaches the computer with a `removed` machine message and sends
-`session.close` for its live binding (`internal/computer.Remove`). It answers
-`409 invalid_request_error` while the Session runs or for its last attached
-cloud computer. A `detached` computer is answered from its closure, with no
+`session.close` for its live binding (`internal/computer.Detach`). It answers
+`409 invalid_request_error` while the Session runs. Removing every computer
+leaves the Session with none; nothing replaces them. A `detached` computer is answered from its closure, with no
 idle check: `202` with the computer object while it is `closing` or
 `unknown`, `204` once it is `closed`. Session archive and deletion detach
 every attached computer the same way in their transaction, with no machine
-message and no last-cloud rule. A computer's open Controller request stays
-as it is.
+message. A computer's open Controller request stays as it is.
 Every Session object carries `computers`, its `attached` computers in
-addition order, and `environment_id`, the first attached cloud computer's
-Environment or `""`. An instance's `computer_count` counts the computers
-attached to it.
+addition order. An instance's `computer_count` counts the computers attached
+to it.
 
 A Session binds drives (`session_drive_bindings`, `internal/session`):
 creation takes optional `drives`, a list of `{drive_id, access}` with
@@ -251,7 +255,7 @@ for an API key, `user_actor` or `service_account_actor` for a direct token.
 | Selector binding | Client-supplied `workspace_id`, `session_id`, `vault_id`, etc. are selectors, never authority. Every query binds `Principal.workspace_id` plus the route selector. | — |
 | Cross-workspace / missing | Never falls back to another workspace, default resource, or default credential. | `404 not_found_error`, or `403 permission_error` where an authenticated-but-forbidden action exists |
 | Beta marker | Every `client.beta.*` route requires `beta=true`; omitted, repeated, or altered is rejected. `/v1/models` accepts the marker optionally. | `400 invalid_request_error` |
-| Input values | The route's query or body decoder rejects a malformed value before any lookup. A `created_at[...]` list filter must be an RFC3339 timestamp as Go's `time.RFC3339` parses it, the form the SDK sends: uppercase `T` and `Z`, seconds 00–59 with an optional fraction, and `Z` or a `±hh:mm` offset; the event list passes it to PostgreSQL as four-digit-year UTC text, so it also requires a UTC year of 1–9999. An Agent version (`version`, `agent_version`, Session `agent.version`) must be an integer from 1 to 2147483647, the positive range of the PostgreSQL `integer` it is stored as. An Environment `name` is at most 256 Unicode code points, the Agent `name` cap, and a credential URL (`auth.mcp_server_url`, `auth.refresh.token_endpoint`) is at most 2048 bytes after canonicalization; these caps keep the Environment name and MCP server URL unique btree index entries within PostgreSQL's size limit. | `400 invalid_request_error` naming the field |
+| Input values | The route's query or body decoder rejects a malformed value before any lookup. A `created_at[...]` list filter must be an RFC3339 timestamp as Go's `time.RFC3339` parses it, the form the SDK sends: uppercase `T` and `Z`, seconds 00–59 with an optional fraction, and `Z` or a `±hh:mm` offset; the event list passes it to PostgreSQL as four-digit-year UTC text, so it also requires a UTC year of 1–9999. An Agent version (`version`, `agent_version`, Session `agent.version`) must be an integer from 1 to 2147483647, the positive range of the PostgreSQL `integer` it is stored as. A credential URL (`auth.mcp_server_url`, `auth.refresh.token_endpoint`) is at most 2048 bytes after canonicalization, which keeps the MCP server URL unique btree index entries within PostgreSQL's size limit. | `400 invalid_request_error` naming the field |
 
 Tenant isolation rests on signed principal binding with `workspace_id` in every
 primary key; there is no reliance on connection-level row filtering.
@@ -471,7 +475,7 @@ Events API errors use the shared SDK envelope:
 | Request body over `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` | `413 request_too_large` |
 | Admission transaction, `session_events` write, or same-transaction `queue_jobs` write fails | `5xx api_error` |
 
-### Vault / Credential / Environment archive
+### Vault / Credential archive
 
 Each of these surfaces carries the durable soft-archive axis: `POST .../archive`
 stamps `archived_at`, and list endpoints toggle visibility with
@@ -508,7 +512,7 @@ referenced by any un-GC'd session cannot be deleted (mapped
   target outside these rules, including another workspace's row, is `404`
   before any effect.
   Session creation retains its service-owned checks of all referenced agents,
-  environments and vaults.
+  instances and vaults.
   The Session deletion lookup retains already-deleted Session rows so
   authorization preserves the idempotent Session delete.
   `workspace_full_access` is the only assignable role. Future resource policy
@@ -547,7 +551,7 @@ referenced by any un-GC'd session cannot be deleted (mapped
   ordering, and view). An empty `page`, which is how the SDK sends a null
   cursor, asks for the first page; any other empty query value returns 400.
 - **Invariant.** Unsupported SDK *routes* (`/v1/messages`, user profiles,
-  webhooks, deployments and deployment runs, self-host environment work APIs) are
+  webhooks, deployments and deployment runs) are
   registered explicitly and answer `400 "unsupported SDK surface for this stage"` — a closed
   door, never an inert row that leaks partial behavior. The `multiagent` *field*
   is a different case (it is not a route): an Agent create or update accepts
@@ -560,8 +564,7 @@ referenced by any un-GC'd session cannot be deleted (mapped
   update, and returns each listed Agent's whole definition at its pinned
   version.
 - **Conformance.** `internal/session/sdk_compatibility_test.go`,
-  `internal/vault/sdk_compatibility_test.go`,
-  `internal/environment/sdk_compatibility_test.go`, and
+  `internal/vault/sdk_compatibility_test.go`, and
   `internal/httpapi/sdk_compatibility_session_test.go` pin the wire shapes;
   `internal/session/pagination_test.go` pins the cursor binding.
 
@@ -606,34 +609,6 @@ the close fence rejects admission without persisting an event or Queue job.
   `internal/vault/validation_security_test.go`,
   `internal/encryption/aesgcm_test.go`.
 
-### Environment admission
-
-- **Contract.** The Environment API is Cloud-only: admission requires
-  `config.type = cloud` and rejects any other config type with `400`. When
-  `config` is omitted on create, the API creates a Cloud environment with
-  `networking.type = unrestricted` and empty `packages` (the canonical default).
-- **Packages.** `config.packages` carries per-manager arrays over a closed
-  manager set — `apt`, `cargo`, `gem`, `go`, `npm`, `pip`. Admission stores
-  them with the Environment; Engine never builds or verifies a machine image
-  from them.
-- **Networking.** Networking accepts `unrestricted`, `blocked`, or
-  `cidr_allow_list` with a comma-separated CIDR `network_allow_list`.
-  Domain-name allow-lists are rejected; the backend never resolves domains into
-  CIDRs on the caller's behalf. A computer copies its Environment's
-  `networking` when it is added to a Session; updating the Environment later
-  does not change that computer.
-- **Session references.** A Session's Environment is the one its first cloud
-  computer names. Deleting an Environment that any computer row names,
-  attached or detached, answers `400 invalid_request_error` with
-  `environment has session references` and keeps the row. The foreign key
-  `computers_environment_fk` holds this against concurrent writes: a deletion
-  that meets a computer added meanwhile gets the same `400`, and a computer
-  added for an Environment deleted meanwhile gets the `404 not_found_error`
-  `environment not found` of an unknown Environment.
-- **Conformance.** `internal/environment/input_test.go`,
-  `internal/httpapi/environment_delete_reference_integration_test.go`,
-  `internal/httpapi/environment_delete_race_integration_test.go`.
-
 ### Event boundary (owner: event-stream)
 
 - The inbound admission `POST /v1/sessions/{session_id}/events`
@@ -661,10 +636,10 @@ the close fence rejects admission without persisting an event or Queue job.
 | `internal/session/postgresql_transaction_proof_test.go` | business rows and `queue_jobs` commit in one transaction; the admission fence holds |
 | `internal/session/pagination_test.go`, `.../postgresql_store_pagination_filters_test.go`, `internal/httpapi/session_page_token_integration_test.go` | signed `PageCursor` binding and list filters |
 | `internal/vault/sdk_compatibility_test.go`, `internal/vault/encryption_boundary_test.go`, `internal/vault/validation_security_test.go` | credential wire shape, write-only secret redaction, encryption at rest |
-| `internal/environment/sdk_compatibility_test.go`, `internal/environment/input_test.go` | Cloud-only Environment admission and CIDR-only networking |
 | `internal/drive/commit_test.go`, `.../redact_test.go`, `.../retention_test.go`, `.../upload_budget_test.go`, `internal/httpapi/drive_handler_test.go` | the developer drive API: commits and path rules, version reads and redaction, restore, the change list and its stream, retention and the upload budget |
 | `internal/httpapi/drive_skill_handler_test.go` | Skills published from a drive: archive rules, entries and republishing |
-| `internal/httpapi/session_computer_integration_test.go` | a Session's computers: the entry checks, additions only to an idle Session, the computers at creation, one `session.prepare` for an online user computer and the `session.prepare` size limit |
+| `internal/httpapi/session_computer_integration_test.go` | a Session's computers: the entry checks, additions only to an idle Session, the computers at creation (none listed, user only, several cloud), removal down to none, one `session.prepare` for an online user computer and the `session.prepare` size limit |
+| `internal/httpapi/removed_surface_integration_test.go` | removed routes, members and the `web` tool config answer as their unknown neighbours; a custom tool and an MCP toolset still reach the Session; usage has no web member |
 | `internal/httpapi/session_event_handler_test.go`, `internal/sessionevent/service_test.go`, `internal/sessionevent/idempotency_retention_test.go` | batch-atomic event admission, per-type rejection, targeted interrupt custody, idempotency-key replay/conflict, no receipt access without a key, the exact 24-hour expiry at the post-lock database admission time, rollback of a replacement, and replacement versus Cleanup pruning in either order |
 | `services/api/startup_config_error_test.go`, `.../startup_config_surface_test.go` | the process fails closed on invalid startup config |
 | `services/api/tetralapi_test.go`, `.../startup_test.go` | end-to-end service bootstrap |

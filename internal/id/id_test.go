@@ -19,7 +19,7 @@ func TestNewGeneratesUniqueIDs(t *testing.T) {
 }
 
 func TestNewPreservesPrefix(t *testing.T) {
-	prefixes := []string{"req_", "sesn_", "sesrsc_"}
+	prefixes := []string{"req_", "sesn_", "comp_"}
 	for _, prefix := range prefixes {
 		generated := id.New(prefix)
 		if !strings.HasPrefix(generated, prefix) {

@@ -12,7 +12,6 @@ func TestResourceIDPrefixesAreRejectedSafelyAcrossDispatchPathsWithoutDatabase(t
 		"workspace_",
 		"agent_",
 		"agv_",
-		"env_",
 		"vlt_",
 		"cred_",
 		"ak_",
@@ -20,7 +19,6 @@ func TestResourceIDPrefixesAreRejectedSafelyAcrossDispatchPathsWithoutDatabase(t
 		"run_",
 		"sevt_",
 		"sesn_",
-		"sesrsc_",
 		"sub_",
 	} {
 		operation := "dbconnect." + prefix + "operation_label_probe"
@@ -37,7 +35,6 @@ func TestEmbeddedResourceIDShapesAreRejectedSafelyAcrossDispatchPathsWithoutData
 		"run.audit_run_0123456789abcdef",
 		"sessionevent.audit_sevt_0123456789abcdef",
 		"session.audit_sesn_0123456789abcdef",
-		"session.audit_sesrsc_0123456789abcdef",
 	} {
 		t.Run(operation, func(t *testing.T) {
 			assertOperationRejectedBeforeDispatch(t, client, operation)

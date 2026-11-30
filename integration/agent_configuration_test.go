@@ -135,10 +135,8 @@ func TestTheAPIRefusesEveryUnusableAgentConfigurationAndAcceptsItsValidTwin(t *t
 	}
 	updated := d.object(t, http.MethodPost, "/v1/agents/"+agentID+"?beta=true", map[string]any{"version": version, "description": "updated"})
 
-	environment, _ := d.object(t, http.MethodPost, "/v1/environments?beta=true", map[string]any{"name": "agent configuration",
-		"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}})["id"].(string)
 	session, _ := d.object(t, http.MethodPost, "/v1/sessions?beta=true", map[string]any{
-		"agent": map[string]any{"type": "agent", "id": agentID, "version": updated["version"]}, "environment_id": environment, "vault_ids": []string{}})["id"].(string)
+		"agent": map[string]any{"type": "agent", "id": agentID, "version": updated["version"]}, "vault_ids": []string{}})["id"].(string)
 	stored := sessionRow(t, admin, session)
 	if errorType, _ := d.refusal(t, http.MethodPost, "/v1/sessions/"+session+"?beta=true", map[string]any{"agent": map[string]any{"approval_mode": "auto"}}, true, http.StatusBadRequest); errorType != "invalid_request_error" {
 		t.Fatalf("approval_mode at a Session update: refused as %s; want invalid_request_error", errorType)
@@ -212,10 +210,8 @@ func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 	}
 	d.request(t, http.MethodPost, "/v1/agents/"+childID+"?beta=true", map[string]any{"version": 1, "model": "anthropic/claude-sonnet-5-5", "tools": []any{custom("search")}})
 
-	environment, _ := d.object(t, http.MethodPost, "/v1/environments?beta=true", map[string]any{"name": "session copy",
-		"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}})["id"].(string)
 	created := d.object(t, http.MethodPost, "/v1/sessions?beta=true", map[string]any{
-		"agent": map[string]any{"type": "agent", "id": parentID, "version": parent["version"]}, "environment_id": environment, "vault_ids": []string{}})
+		"agent": map[string]any{"type": "agent", "id": parentID, "version": parent["version"]}, "vault_ids": []string{}})
 	sessionID, _ := created["id"].(string)
 	listed, _ := path(created, "agent", "multiagent", "subagents", "predefined_agents").([]any)
 	if len(listed) != 1 {

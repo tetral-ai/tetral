@@ -23,9 +23,6 @@ const (
 	routeRequestFail    = "/v1/instance_requests/{request_id}/fail"
 )
 
-// claimResult is the body of a claim: the request, the bootstrap that
-// `tetral configure --from-stdin` reads and, for a new request, the
-// computer's working directory.
 type claimResult struct {
 	Request          computer.RequestObject `json:"request"`
 	Bootstrap        bootstrap              `json:"bootstrap"`
@@ -40,29 +37,14 @@ type bootstrap struct {
 	ExpiresAt     string  `json:"expires_at"`
 }
 
-// requestEnvironment reads the required environment_id of the request list
-// and stream.
-func requestEnvironment(r *http.Request) (string, error) {
-	values := r.URL.Query()["environment_id"]
-	if len(values) != 1 || values[0] == "" {
-		return "", &httpapi.ValidationError{Message: "environment_id is required, once"}
-	}
-	return values[0], nil
-}
-
 func (h *instanceHandler) listRequests(w http.ResponseWriter, r *http.Request) {
 	ctx, ws := r.Context(), mustPrincipal(r).Workspace.ID
-	environmentID, err := requestEnvironment(r)
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
 	if states := r.URL.Query()["state"]; len(states) > 1 || (len(states) == 1 && states[0] != computer.RequestPending) {
 		h.writeError(w, r, &httpapi.ValidationError{Message: "state accepts only pending"})
 		return
 	}
 	binding := pageBinding{WorkspaceID: string(ws), Route: http.MethodGet + " " + routeRequests,
-		Filters: map[string]string{"environment_id": environmentID, "state": computer.RequestPending}, Order: pageOrder}
+		Filters: map[string]string{"state": computer.RequestPending}, Order: pageOrder}
 	page, err := parseListPage(r, h.PageTokenKey, binding)
 	if err != nil {
 		h.writeError(w, r, err)
@@ -70,7 +52,7 @@ func (h *instanceHandler) listRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	response := listResponse[computer.RequestObject]{Data: []computer.RequestObject{}}
 	err = h.Database.WithWorkspaceReadOnlyTx(ctx, string(ws), "computer_hub.instance_requests_list", func(tx *dbconnect.Tx) error {
-		rows, err := computer.ListPendingRequests(ctx, tx, ws, environmentID, page.after, page.limit+1)
+		rows, err := computer.ListPendingRequests(ctx, tx, ws, page.after, page.limit+1)
 		if err != nil {
 			return err
 		}
@@ -139,16 +121,12 @@ func (h *instanceHandler) claimRequest(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, r, http.StatusOK, result)
 }
 
-// releaseRequest returns a claimed request to pending; a pending one answers
-// unchanged.
 func (h *instanceHandler) releaseRequest(w http.ResponseWriter, r *http.Request) {
 	h.endClaim(w, r, "computer_hub.instance_requests_release", computer.RequestPending, func(tx *dbconnect.Tx, requestID string, locks hubflow.SessionLocks) (string, error) {
 		return hubflow.ReturnRequestToPending(r.Context(), tx, mustPrincipal(r).Workspace.ID, requestID, locks)
 	}, nil)
 }
 
-// failRequest ends a claimed request as failed; a failed one answers
-// unchanged.
 func (h *instanceHandler) failRequest(w http.ResponseWriter, r *http.Request) {
 	var ended computer.Ended
 	h.endClaim(w, r, "computer_hub.instance_requests_fail", computer.RequestFailed, func(tx *dbconnect.Tx, requestID string, locks hubflow.SessionLocks) (string, error) {
@@ -158,10 +136,6 @@ func (h *instanceHandler) failRequest(w http.ResponseWriter, r *http.Request) {
 	}, func(ctx context.Context) { computer.RecordRequestEnded(ctx, ended) })
 }
 
-// endClaim answers release and fail: a claimed request goes through end,
-// under the request's locks (hubflow.LockRequest); a request already in the
-// state end leads to answers unchanged; any other state answers
-// RequestNotClaimedError.
 func (h *instanceHandler) endClaim(w http.ResponseWriter, r *http.Request, operation, unchanged string, end func(*dbconnect.Tx, string, hubflow.SessionLocks) (string, error), committed func(context.Context)) {
 	ctx, principal := r.Context(), mustPrincipal(r)
 	ws, requestID := principal.Workspace.ID, chi.URLParam(r, "request_id")

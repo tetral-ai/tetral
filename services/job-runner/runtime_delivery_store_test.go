@@ -1313,8 +1313,8 @@ func newMachineMessageFixture(t *testing.T, sessionID string) *machineMessageFix
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, f.mainID)
 	seeded, err := admin.ExecContext(ctx, `UPDATE computers
 		SET drive_exclude='[{"drive_id":"drv_assets","paths":["/cache"]}]', association_state='attached', execution_state='waiting', detached_at=NULL
-		WHERE workspace_id='default' AND session_id=$1 AND id=$2 AND kind='cloud' AND environment_id=$3`,
-		sessionID, f.computerID, "env_"+sessionID)
+		WHERE workspace_id='default' AND session_id=$1 AND id=$2 AND kind='cloud'`,
+		sessionID, f.computerID)
 	if err != nil {
 		t.Fatalf("seed cloud computer: %v", err)
 	}
@@ -2068,7 +2068,7 @@ func TestMachineMessageFollowsItsTransaction(t *testing.T) {
 			f.write(change, true)
 			got := f.messages()
 			want := `{"change":"` + change + `","row":{"computerId":"` + f.computerID + `","kind":"cloud","workingDirectory":"/workspace",` +
-				`"networking":{"type":"unrestricted"},"driveExclude":[{"driveId":"drv_assets","paths":["/cache"]}]}}`
+				`"driveExclude":[{"driveId":"drv_assets","paths":["/cache"]}]}}`
 			if len(got) != 1 || got[0].Change != change || got[0].Payload != want || got[0].Status != "queued" || got[0].Bound || got[0].ActiveJobs != 1 ||
 				!strings.HasPrefix(got[0].ID, "machine_message:mmsg_") {
 				t.Fatalf("committed %s = %+v; want one queued message %s with one job", change, got, want)

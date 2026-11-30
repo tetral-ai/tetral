@@ -27,11 +27,10 @@ func TestCreatePersistsPinnedAgentVersionAndValidatesVaults(t *testing.T) {
 
 	title := "control plane"
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test", Version: intPtr(2)},
-		EnvironmentID: "env_test",
-		Title:         &title,
-		Metadata:      map[string]string{"team": "infra"},
-		VaultIDs:      []string{"vlt_test"},
+		Agent:    AgentReference{ID: "agent_test", Version: intPtr(2)},
+		Title:    &title,
+		Metadata: map[string]string{"team": "infra"},
+		VaultIDs: []string{"vlt_test"},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -56,9 +55,8 @@ func TestCreateAdmitsProviderCredentialSelector(t *testing.T) {
 	service := newTestService(store, &recordingVaultValidator{}, fixed)
 
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
-		VaultIDs:      []string{"vlt_test"},
+		Agent:    AgentReference{ID: "agent_test"},
+		VaultIDs: []string{"vlt_test"},
 		Providers: ProviderSelectors{
 			"anthropic": {CredentialID: "cred_anthropic"}, //nolint:gosec // Test credential id, not a secret.
 		},
@@ -101,10 +99,9 @@ func TestCreateTreatsOmittedAndEmptyProvidersAsPlatformAccess(t *testing.T) {
 			service := newTestService(store, &recordingVaultValidator{}, fixed)
 
 			if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-				Agent:         AgentReference{ID: "agent_test"},
-				EnvironmentID: "env_test",
-				VaultIDs:      []string{"vlt_test"},
-				Providers:     tc.providers,
+				Agent:     AgentReference{ID: "agent_test"},
+				VaultIDs:  []string{"vlt_test"},
+				Providers: tc.providers,
 			}); err != nil {
 				t.Fatalf("Create: %v", err)
 			}
@@ -206,10 +203,9 @@ func TestCreateRejectsInvalidProviderSelectorsBeforeCommit(t *testing.T) {
 			service := newTestService(store, &recordingVaultValidator{}, fixed)
 
 			_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-				Agent:         AgentReference{ID: "agent_test"},
-				EnvironmentID: "env_test",
-				VaultIDs:      tc.vaultIDs,
-				Providers:     tc.providers,
+				Agent:     AgentReference{ID: "agent_test"},
+				VaultIDs:  tc.vaultIDs,
+				Providers: tc.providers,
 			})
 			if err == nil {
 				t.Fatal("Create succeeded; want provider selector rejection")
@@ -403,8 +399,7 @@ func TestCreatePersistsSessionAndPrimaryThread(t *testing.T) {
 	service.threadIDStrategy = func() string { return "thread_test" }
 
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
+		Agent: AgentReference{ID: "agent_test"},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -442,8 +437,7 @@ func TestCreateCommitsSessionAndPrimaryThreadTogether(t *testing.T) {
 	service.threadIDStrategy = func() string { return "thread_boundary" }
 
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
+		Agent: AgentReference{ID: "agent_test"},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -484,8 +478,7 @@ func TestCreateWithMCPConfigurationCommitsIdleSession(t *testing.T) {
 	service.threadIDStrategy = func() string { return "thread_test" }
 
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
+		Agent: AgentReference{ID: "agent_test"},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -512,8 +505,7 @@ func TestCreateRollsBackSessionAndThreadWhenBaselineCommitFails(t *testing.T) {
 	service.threadIDStrategy = func() string { return "thread_commit_failure" }
 
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
+		Agent: AgentReference{ID: "agent_test"},
 	})
 	if !errors.Is(err, durableErr) {
 		t.Fatalf("Create err = %T %v; want durableErr", err, err)
@@ -549,9 +541,8 @@ func TestCreateEnforcesUnicodeCodePointBoundaries(t *testing.T) {
 	store := newRecordingSessionStore()
 	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
-		Metadata:      map[string]string{validKey: validValue},
+		Agent:    AgentReference{ID: "agent_test"},
+		Metadata: map[string]string{validKey: validValue},
 	}); err != nil {
 		t.Fatalf("Create with multibyte metadata at limit: %v", err)
 	}
@@ -578,9 +569,8 @@ func TestCreateEnforcesUnicodeCodePointBoundaries(t *testing.T) {
 			service := newTestService(store, &recordingVaultValidator{}, fixed)
 
 			_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-				Agent:         AgentReference{ID: "agent_test"},
-				EnvironmentID: "env_test",
-				Metadata:      testCase.metadata,
+				Agent:    AgentReference{ID: "agent_test"},
+				Metadata: testCase.metadata,
 			})
 			if err == nil {
 				t.Fatal("Create succeeded; want metadata validation error")
@@ -614,13 +604,13 @@ func TestCreateRejectsDependencyFailuresBeforePersistence(t *testing.T) {
 		{
 			name:    "agent lookup",
 			agents:  failingAgentReader{err: dependencyErr},
-			request: CreateRequest{Agent: AgentReference{ID: "agent_missing"}, EnvironmentID: "env_test"},
+			request: CreateRequest{Agent: AgentReference{ID: "agent_missing"}},
 			wantErr: dependencyErr,
 		},
 		{
 			name:    "vault lookup",
 			vaults:  &recordingVaultValidator{err: dependencyErr},
-			request: CreateRequest{Agent: AgentReference{ID: "agent_test"}, EnvironmentID: "env_test", VaultIDs: []string{"vlt_missing"}},
+			request: CreateRequest{Agent: AgentReference{ID: "agent_test"}, VaultIDs: []string{"vlt_missing"}},
 			wantErr: dependencyErr,
 		},
 	}
@@ -679,9 +669,8 @@ func TestCreatePropagatesWorkspaceToDependencyBoundaries(t *testing.T) {
 	service.sessionIDStrategy = func() string { return "sesn_workspace_dependency" }
 
 	_, err := service.Create(context.Background(), workspaceID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_workspace", Version: intPtr(2)},
-		EnvironmentID: "env_workspace",
-		VaultIDs:      []string{"vlt_workspace"},
+		Agent:    AgentReference{ID: "agent_workspace", Version: intPtr(2)},
+		VaultIDs: []string{"vlt_workspace"},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -1746,11 +1735,9 @@ type recordingSessionTx struct {
 func (tx *recordingSessionTx) CheckComputerEntries(_ context.Context, _ string, entries []computer.Entry) ([]computer.Checked, error) {
 	checked := make([]computer.Checked, len(entries))
 	for i, entry := range entries {
-		checked[i] = computer.Checked{Kind: computer.KindCloud, WorkingDirectory: computer.DefaultCloudWorkingDirectory, Networking: json.RawMessage(`{"type":"unrestricted"}`)}
-		if entry.EnvironmentID != nil {
-			checked[i].EnvironmentID = *entry.EnvironmentID
-		} else {
-			checked[i].Kind, checked[i].InstanceID = computer.KindUser, *entry.InstanceID
+		checked[i] = computer.Checked{Kind: entry.Kind, WorkingDirectory: computer.DefaultCloudWorkingDirectory}
+		if entry.Kind == computer.KindUser {
+			checked[i].InstanceID, checked[i].Networking = *entry.InstanceID, json.RawMessage(`{"type":"blocked"}`)
 		}
 		if entry.WorkingDirectory != nil {
 			checked[i].WorkingDirectory = *entry.WorkingDirectory
@@ -1769,9 +1756,7 @@ func (tx *recordingSessionTx) AddComputers(_ context.Context, sessionID string, 
 		ids[i] = "comp_" + strconv.Itoa(len(sess.Computers)+1)
 		object := computer.Object{ID: ids[i], Kind: value.Kind, WorkingDirectory: value.WorkingDirectory, Networking: value.Networking,
 			DriveExclude: value.DriveExclude, AssociationState: computer.Attached, ExecutionState: computer.Waiting}
-		if value.Kind == computer.KindCloud {
-			object.EnvironmentID = &checked[i].EnvironmentID
-		} else {
+		if value.Kind == computer.KindUser {
 			object.InstanceID, object.CurrentInstanceID = &checked[i].InstanceID, &checked[i].InstanceID
 		}
 		sess.Computers = append(sess.Computers, object)

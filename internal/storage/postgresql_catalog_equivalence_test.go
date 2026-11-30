@@ -115,7 +115,7 @@ func TestPostgreSQLFreshCatalogAndPredecessorPreservation(t *testing.T) {
 	baselineDB := openCatalogDatabase(t, baselineDSN)
 	defer func() { _ = baselineDB.Close() }()
 	seedCatalogTenantData(t, baselineDB, false)
-	beforeData := catalogTenantData(t, baselineDB)
+	beforeData := catalogTenantData(t, baselineDB, "environments")
 	beforeCatalog, err := catalogtest.Snapshot(ctx, baselineDB)
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestPostgreSQLFreshCatalogAndPredecessorPreservation(t *testing.T) {
 	if string(beforeCatalog) != string(afterCatalog) {
 		t.Fatalf("predecessor rejection changed catalog: %s", firstSnapshotDifference(beforeCatalog, afterCatalog))
 	}
-	if beforeData != catalogTenantData(t, baselineDB) {
+	if beforeData != catalogTenantData(t, baselineDB, "environments") {
 		t.Fatal("predecessor rejection changed workspace or Session data")
 	}
 	var unchanged bool
@@ -167,16 +167,16 @@ func seedCatalogTenantData(t *testing.T, db *sql.DB, current bool) {
 
 	statements := []string{
 		`INSERT INTO workspaces (id, name, created_at) VALUES ($1, $1, NOW())`,
-		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ($1, $1 || '-env', 'environment', '{}', NOW(), NOW())`,
 		`INSERT INTO agents (workspace_id, id, name, created_at, updated_at) VALUES ($1, $1 || '-agent', 'agent', NOW(), NOW())`,
 		`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, created_at) VALUES ($1, $1 || '-version', $1 || '-agent', 1, '{}', NOW())`,
 	}
 	if current {
 		statements = append(statements,
 			`INSERT INTO sessions (workspace_id, id, type, status, metadata_json, agent_id, agent_version_id, agent_version, created_at, updated_at) VALUES ($1, $1 || '-session', 'agent', 'idle', '{"keep":"original"}', $1 || '-agent', $1 || '-version', 1, NOW(), NOW())`,
-			`INSERT INTO computers (workspace_id, session_id, id, kind, environment_id, working_directory, networking, drive_exclude, association_state, execution_state) VALUES ($1, $1 || '-session', $1 || '-computer', 'cloud', $1 || '-env', '/workspace', '{"type":"unrestricted"}', '[]', 'attached', 'waiting')`)
+			`INSERT INTO computers (workspace_id, session_id, id, kind, working_directory, drive_exclude, association_state, execution_state) VALUES ($1, $1 || '-session', $1 || '-computer', 'cloud', '/workspace', '[]', 'attached', 'waiting')`)
 	} else {
 		statements = append(statements,
+			`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ($1, $1 || '-env', 'environment', '{}', NOW(), NOW())`,
 			`INSERT INTO sessions (workspace_id, id, type, status, metadata_json, agent_id, agent_version_id, agent_version, environment_id, created_at, updated_at) VALUES ($1, $1 || '-session', 'agent', 'idle', '{"keep":"original"}', $1 || '-agent', $1 || '-version', 1, $1 || '-env', NOW(), NOW())`)
 	}
 	for _, workspace := range []string{"tenant-a", "tenant-b"} {
@@ -188,10 +188,10 @@ func seedCatalogTenantData(t *testing.T, db *sql.DB, current bool) {
 	}
 }
 
-func catalogTenantData(t *testing.T, db *sql.DB) string {
+func catalogTenantData(t *testing.T, db *sql.DB, tables ...string) string {
 	t.Helper()
 	var snapshot strings.Builder
-	for _, table := range []string{"workspaces", "environments", "agents", "agent_versions", "sessions"} {
+	for _, table := range append([]string{"workspaces", "agents", "agent_versions", "sessions"}, tables...) {
 		var rows string
 
 		//nolint:gosec // Fixed fixture table names, quoted as PostgreSQL identifiers.

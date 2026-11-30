@@ -24,7 +24,6 @@
     "queue_jobs",
     "agents",
     "agent_versions",
-    "environments",
     "vaults",
     "credentials",
     "api_keys",

@@ -140,7 +140,7 @@ func (s *toolSession) requireRemoved(computerID string, status int, state string
 func (s *toolSession) requireAdd(instanceID, key string, status int, errorType string) {
 	s.f.t.Helper()
 	got, body := s.f.developerSend(s.f.ctx, http.MethodPost, "/v1/sessions/"+s.id+"/computers",
-		`{"instance_id":"`+instanceID+`","working_directory":"/Users/me/shop"}`, key)
+		`{"type":"user","instance_id":"`+instanceID+`","working_directory":"/Users/me/shop"}`, key)
 	var answer struct {
 		Error struct {
 			Type string `json:"type"`
@@ -162,28 +162,27 @@ func (s *toolSession) requireRefused(computerID string) {
 	}
 }
 
-func (s *toolSession) sessionObject() (string, []string) {
+func (s *toolSession) sessionObject() []string {
 	s.f.t.Helper()
 	status, body := s.f.developer(http.MethodGet, "/v1/sessions/"+s.id, "")
 	return decodeSessionComputers(s.f.t, status, body)
 }
 
-func decodeSessionComputers(t testing.TB, status int, body []byte) (string, []string) {
+func decodeSessionComputers(t testing.TB, status int, body []byte) []string {
 	t.Helper()
 	var object struct {
-		EnvironmentID *string `json:"environment_id"`
-		Computers     []struct {
+		Computers []struct {
 			ID string `json:"id"`
 		} `json:"computers"`
 	}
-	if status != http.StatusOK || json.Unmarshal(body, &object) != nil || object.EnvironmentID == nil || object.Computers == nil {
+	if status != http.StatusOK || json.Unmarshal(body, &object) != nil || object.Computers == nil {
 		t.Fatalf("Session object = %d %s", status, body)
 	}
 	ids := []string{}
 	for _, c := range object.Computers {
 		ids = append(ids, c.ID)
 	}
-	return *object.EnvironmentID, ids
+	return ids
 }
 
 func (st *cliStream) closeInstruction(sessionID string) (enginetest.Event, protocol.SessionClosePayload) {
@@ -266,7 +265,10 @@ func TestRemovingAComputerAnswersFromItsClosure(t *testing.T) {
 
 	s.requireRefused(never)
 	s.idle()
-	s.requireRefused(cloud)
+	s.requireRemoved(cloud, http.StatusNoContent, "")
+	if requests := f.count(`SELECT count(*) FROM computer_requests WHERE computer_id=$1`, cloud); requests != 0 {
+		t.Fatalf("%d requests for the removed cloud computer; want none", requests)
+	}
 
 	s.requireRemoved(prepared, http.StatusAccepted, "closing")
 	close, payload := stream.closeInstruction(s.id)
@@ -313,7 +315,7 @@ func TestRemovingAComputerAnswersFromItsClosure(t *testing.T) {
 	if n := f.count(`SELECT count(*) FROM connection_instructions WHERE connection_id=$1 AND type='session.close'`, gone.connectionID); n != 0 {
 		t.Fatalf("%d session.close instructions on an expired connection; want none", n)
 	}
-	if n := f.count(`SELECT count(*) FROM session_machine_messages WHERE session_id=$1 AND change='removed'`, s.id); n != 4 {
+	if n := f.count(`SELECT count(*) FROM session_machine_messages WHERE session_id=$1 AND change='removed'`, s.id); n != 5 {
 		t.Fatalf("%d removed machine messages; want one per removal", n)
 	}
 	s.requireAdd(gone.cli.InstanceID, "again-unknown", http.StatusConflict, "computer_already_attached_error")
@@ -752,28 +754,26 @@ func TestTheSessionObjectFollowsItsComputers(t *testing.T) {
 	first := s.cloudComputer()
 	stream := f.connect(s.cloudInstance(first), everyTool)
 	stream.prepare("")
-	f.exec(`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ($1, $2, $2, '{}', now(), now())`, string(f.ws), "env_second_"+s.id)
 	second := s.cloudComputer()
-	f.exec(`UPDATE computers SET environment_id=$2 WHERE id=$1`, second, "env_second_"+s.id)
-	if environmentID, computers := s.sessionObject(); environmentID != "env_"+s.id || strings.Join(computers, ",") != first+","+second {
-		t.Fatalf("Session object = %s %v; want the first cloud computer's Environment and both computers", environmentID, computers)
+	if computers := s.sessionObject(); strings.Join(computers, ",") != first+","+second {
+		t.Fatalf("Session object computers = %v; want both computers", computers)
 	}
 
 	s.idle()
 	s.requireRemoved(first, http.StatusAccepted, "closing")
-	if environmentID, computers := s.sessionObject(); environmentID != "env_second_"+s.id || strings.Join(computers, ",") != second {
-		t.Fatalf("Session object after removal = %s %v; want the second cloud computer alone", environmentID, computers)
+	if computers := s.sessionObject(); strings.Join(computers, ",") != second {
+		t.Fatalf("Session object computers after removal = %v; want the second cloud computer alone", computers)
 	}
 	if status, body := f.developer(http.MethodGet, "/v1/sessions/"+s.id+"/computers/"+first, ""); status != http.StatusOK || !strings.Contains(string(body), `"detached"`) {
 		t.Fatalf("GET of the closing computer = %d %s; want it detached", status, body)
 	}
 
 	status, body := f.developer(http.MethodPost, "/v1/sessions/"+s.id+"/archive", "")
-	if environmentID, computers := decodeSessionComputers(t, status, body); environmentID != "" || len(computers) != 0 {
-		t.Fatalf("archive answered %s %v; want no computer", environmentID, computers)
+	if computers := decodeSessionComputers(t, status, body); len(computers) != 0 {
+		t.Fatalf("archive answered %v; want no computer", computers)
 	}
-	if environmentID, computers := s.sessionObject(); environmentID != "" || len(computers) != 0 {
-		t.Fatalf("Session object after archive = %s %v; want no computer", environmentID, computers)
+	if computers := s.sessionObject(); len(computers) != 0 {
+		t.Fatalf("Session object after archive = %v; want no computer", computers)
 	}
 }
 

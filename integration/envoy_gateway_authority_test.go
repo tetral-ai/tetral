@@ -20,9 +20,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// This separate composition owns authorization denials and their effects through
-// real Auth, API and Event Stream. The accepted business root owns developer/Git
-// behavior; its unchanged assertions are not repeated here.
 func TestPostgreSQLEnvoyGatewayAuthority(t *testing.T) {
 	isolatedTLSPostgreSQLRoot(t, "envoy_gateway_authority_assertion=", envoyGatewayCompositionBudget, func(t *testing.T) {
 		for _, profile := range []string{"standard-routed", "hardened"} {
@@ -47,9 +44,7 @@ func TestPostgreSQLEnvoyGatewayAuthority(t *testing.T) {
 				issuerBefore := issuer.counts()
 				principal := transporttest.Must(auth.NewAuthorityResolver(f.db, workspace.DefaultID, nil).AuthenticateBearer(edge.callContext(t), issued.AccessToken))
 				restricted := transporttest.Must(auth.GenerateAPIKey())
-				// Provision an old, immutable narrower issuance ceiling using the same
-				// accepted PR6 fixture boundary. Current product role remains full access;
-				// authentication and every public authorization decision use production code.
+
 				if _, err := f.db.ExecContext(edge.callContext(t), `INSERT INTO api_keys(id,workspace_id,name,key_prefix,key_digest,key_kind,authority_kind,federation_rule_id,identity_id,grant_id,rule_revision,identity_revision,grant_revision,role_version,issuance_operations,parent_credential_id,created_at) VALUES('ak_edge_restricted','default','historical restricted fixture','fixture',$1,'standard','identity_grant',$2,$3,$4,$5,$6,$7,$8,'["sessions.read"]'::jsonb,$9,clock_timestamp())`, auth.DigestAPIKey(restricted), principal.Authority.RuleID, principal.Authority.IdentityID, principal.Authority.GrantID, principal.Authority.RuleRevision, principal.Authority.IdentityRevision, principal.Authority.GrantRevision, principal.Authority.PolicyVersion, principal.Credential.ID); err != nil {
 					t.Fatal("provision restricted immutable derived key fixture")
 				}
@@ -58,7 +53,7 @@ func TestPostgreSQLEnvoyGatewayAuthority(t *testing.T) {
 					method, path, body string
 					event              bool
 				}{
-					{"POST", "/v1/sessions?beta=true", `{"agent":"unreached","environment_id":"unreached","vault_ids":[]}`, false},
+					{"POST", "/v1/sessions?beta=true", `{"agent":"unreached","vault_ids":[]}`, false},
 					{"GET", "/v1/sessions/" + f.session + "/events?beta=true", "", false},
 					{"GET", "/v1/sessions/" + f.session + "/events/stream?beta=true", "", true},
 					{"GET", "/v1/sessions/" + f.session + "/threads/" + f.thread(t) + "/stream?beta=true", "", true},
@@ -98,8 +93,7 @@ func TestPostgreSQLEnvoyGatewayAuthority(t *testing.T) {
 				if status != 404 {
 					t.Fatal("ordinary API did not retain its own missing-route 404")
 				}
-				// A real issued bearer makes precedence and duplicate rejection distinct
-				// from an invalid-token control; raw TLS bytes preserve each header entry.
+
 				roots := edge.transport.TLSClientConfig.RootCAs
 				developer := enginetest.NewDeveloper(t)
 				for _, vector := range []struct {
@@ -302,10 +296,7 @@ func (edge *translatedPublicEdge) assertHeldAuthority(t *testing.T, f *publicPro
 		if held.Rollback() != nil {
 			t.Fatal("held authority transaction did not release")
 		}
-		// Usage is sampled asynchronously after a committed admission. A fresh
-		// control key admitted now is written no earlier than any sample the
-		// failed Check could have submitted, so the held key's empty usage is
-		// then meaningful.
+
 		control := edge.authorityCreateKey(t, "held Check usage control")
 		if status, _ := edge.authorityRequest(edge.ctx, t, "GET", "/v1/sessions/"+f.session+"?beta=true", control.APIKey, "", nil); status != 200 {
 			t.Fatal("usage control key was not admitted")
@@ -322,8 +313,6 @@ func (edge *translatedPublicEdge) assertHeldAuthority(t *testing.T, f *publicPro
 	}
 }
 
-// edgeAwaitAPIKeyUsage waits for the Check adapter's usage worker, which
-// samples a committed admission on a later one-second tick, to write keyID.
 func edgeAwaitAPIKeyUsage(ctx context.Context, t *testing.T, db *sql.DB, keyID string) {
 	t.Helper()
 	ticker := time.NewTicker(10 * time.Millisecond)

@@ -11,7 +11,7 @@ import (
 func TestSessionVaultIDsResponseEncodesEmptyArray(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 
-	createRecorder := env.request(http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
+	createRecorder := env.request(http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[]}`)
 	assertHTTPStatus(t, createRecorder, http.StatusOK)
 	assertSessionVaultIDsRawJSONArray(t, createRecorder)
 	var created sessionIntegrationSessionResponse

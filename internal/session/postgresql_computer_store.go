@@ -66,7 +66,7 @@ func (t *postgresqlTransaction) RemoveComputer(ctx context.Context, sessionID st
 	if err != nil {
 		return "", err
 	}
-	return computer.Remove(ctx, tx, t.workspaceID, sessionID, computerID, now)
+	return computer.Detach(ctx, tx, t.workspaceID, sessionID, computerID, true, now)
 }
 
 func (t *postgresqlTransaction) DetachComputers(ctx context.Context, sessionID string, now time.Time) error {
@@ -93,7 +93,6 @@ func (t *postgresqlTransaction) SaveComputerIdempotencyRecord(ctx context.Contex
 	return computer.SaveIdempotencyRecord(ctx, tx, t.workspaceID, scope, record)
 }
 
-// attachComputers fills the attached computers of sessions with one read.
 func (t *postgresqlTransaction) attachComputers(ctx context.Context, sessions []*Session) error {
 	tx, err := t.rawDBTx()
 	if err != nil {

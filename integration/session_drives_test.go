@@ -231,7 +231,7 @@ func TestSessionDriveRoutesAnswerTheirTable(t *testing.T) {
 	}
 
 	create := func(send func(method, path, body string) (int, []byte), drives string) (int, []byte) {
-		return send(http.MethodPost, "/v1/sessions", `{"agent":"agent_`+s.id+`","vault_ids":[],"computers":[{"environment_id":"env_`+s.id+`"}],"drives":`+drives+`}`)
+		return send(http.MethodPost, "/v1/sessions", `{"agent":"agent_`+s.id+`","vault_ids":[],"computers":[{"type":"cloud"}],"drives":`+drives+`}`)
 	}
 	sessions, drives := f.count(`SELECT count(*) FROM sessions`), f.count(`SELECT count(*) FROM drives`)
 	for _, row := range []struct {
@@ -253,7 +253,7 @@ func TestSessionDriveRoutesAnswerTheirTable(t *testing.T) {
 	if f.count(`SELECT count(*) FROM sessions`) != sessions || f.count(`SELECT count(*) FROM drives`) != drives {
 		t.Fatal("a refused creation left a Session or created a drive")
 	}
-	status, body := f.developer(http.MethodPost, "/v1/sessions", `{"agent":"agent_`+s.id+`","vault_ids":[],"computers":[{"environment_id":"env_`+s.id+`"}]}`)
+	status, body := f.developer(http.MethodPost, "/v1/sessions", `{"agent":"agent_`+s.id+`","vault_ids":[],"computers":[{"type":"cloud"}]}`)
 	if got := decodeSessionDrives(t, status, body); len(got) != 0 || f.count(`SELECT count(*) FROM drives`) != drives {
 		t.Fatalf("a Session created without drives binds %v; want none, and no drive created for it", got)
 	}

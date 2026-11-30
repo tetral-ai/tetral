@@ -17,7 +17,7 @@ import (
 )
 
 type computerHTTPEntry struct {
-	EnvironmentID    *string                 `json:"environment_id"`
+	Type             *string                 `json:"type"`
 	InstanceID       *string                 `json:"instance_id"`
 	WorkingDirectory *string                 `json:"working_directory"`
 	Networking       *computerHTTPNetworking `json:"networking"`
@@ -30,10 +30,12 @@ type computerHTTPNetworking struct {
 
 func (e computerHTTPEntry) entry() computer.Entry {
 	entry := computer.Entry{
-		EnvironmentID:    e.EnvironmentID,
 		InstanceID:       e.InstanceID,
 		WorkingDirectory: e.WorkingDirectory,
 		DriveExclude:     e.DriveExclude,
+	}
+	if e.Type != nil {
+		entry.Kind = *e.Type
 	}
 	if e.Networking != nil {
 		entry.Networking = &e.Networking.Type

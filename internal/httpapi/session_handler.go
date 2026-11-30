@@ -52,14 +52,13 @@ func NewSessionHandler(service sessionService) *SessionHandler {
 }
 
 type createSessionHTTPRequest struct {
-	Agent         json.RawMessage         `json:"agent"`
-	EnvironmentID strictSessionJSONString `json:"environment_id"`
-	Computers     json.RawMessage         `json:"computers"`
-	Drives        json.RawMessage         `json:"drives"`
-	Title         *string                 `json:"title"`
-	Metadata      json.RawMessage         `json:"metadata"`
-	VaultIDs      json.RawMessage         `json:"vault_ids"`
-	Providers     json.RawMessage         `json:"providers"`
+	Agent     json.RawMessage `json:"agent"`
+	Computers json.RawMessage `json:"computers"`
+	Drives    json.RawMessage `json:"drives"`
+	Title     *string         `json:"title"`
+	Metadata  json.RawMessage `json:"metadata"`
+	VaultIDs  json.RawMessage `json:"vault_ids"`
+	Providers json.RawMessage `json:"providers"`
 }
 
 type agentReferenceHTTPRequest struct {
@@ -98,8 +97,7 @@ func (h *SessionHandler) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var computers []computer.Entry
-	computersPresent := present(httpRequest.Computers)
-	if computersPresent {
+	if present(httpRequest.Computers) {
 		if computers, err = parseComputerEntries(httpRequest.Computers); err != nil {
 			writeError(w, r, err)
 			return
@@ -147,16 +145,14 @@ func (h *SessionHandler) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response, err := h.service.Create(r.Context(), ws, session.CreateRequest{
-		Agent:            agentRef,
-		EnvironmentID:    string(httpRequest.EnvironmentID),
-		Computers:        computers,
-		ComputersPresent: computersPresent,
-		Drives:           drives,
-		Title:            httpRequest.Title,
-		Metadata:         metadata,
-		VaultIDs:         vaultIDs,
-		Providers:        providers,
-		Idempotency:      idempotency,
+		Agent:       agentRef,
+		Computers:   computers,
+		Drives:      drives,
+		Title:       httpRequest.Title,
+		Metadata:    metadata,
+		VaultIDs:    vaultIDs,
+		Providers:   providers,
+		Idempotency: idempotency,
 	})
 	if err != nil {
 		writeError(w, r, err)

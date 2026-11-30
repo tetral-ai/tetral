@@ -16,16 +16,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// testAPIKey is the bootstrap API key used across httpapi tests. It
-// satisfies the strength floor enforced by auth.ValidateBootstrapKey.
 const testAPIKey = "test-api-key-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" //nolint:gosec // G101: synthetic test bootstrap key
 
 func defaultWorkspaceContext() context.Context {
 	return workspace.WithContext(context.Background(), workspace.Workspace{ID: workspace.DefaultID})
 }
 
-// setAuthHeader adds the test bootstrap API key and the query marker emitted by
-// the forked SDK for mapped beta routes.
 func setAuthHeader(r *http.Request) {
 	r.Header.Set("x-api-key", testAPIKey)
 	addSDKBetaQueryMarker(r)
@@ -34,7 +30,6 @@ func setAuthHeader(r *http.Request) {
 func addSDKBetaQueryMarker(r *http.Request) {
 	path := r.URL.Path
 	mapped := path == "/v1/agents" || strings.HasPrefix(path, "/v1/agents/") ||
-		path == "/v1/environments" || strings.HasPrefix(path, "/v1/environments/") ||
 		path == "/v1/sessions" || strings.HasPrefix(path, "/v1/sessions/") ||
 		path == "/v1/vaults" || strings.HasPrefix(path, "/v1/vaults/")
 	if !mapped {
@@ -82,10 +77,6 @@ func assertErrorRequestID(t *testing.T, recorder *httptest.ResponseRecorder) {
 	}
 }
 
-// newTestDBFromStorage provisions a PostgreSQL runtime database with
-// the schema initialized, the bootstrap api_keys row seeded for the
-// default workspace, and returns the *sql.DB. The handler/router/error
-// tests run against the same PostgreSQL stack production wires.
 func newTestDBFromStorage(t *testing.T) *sql.DB {
 	t.Helper()
 	db := storagetest.NewPostgreSQLDB(t)
@@ -106,16 +97,10 @@ func newAuthenticatedRouter(t *testing.T, sessionHandler *httpapi.SessionHandler
 	return newRouter(t, sessionHandler, allOptions...)
 }
 
-// newRouter is httpapi.NewRouter with every request a test sends it, and its
-// answer, held to Engine's OpenAPI file.
 func newRouter(t testing.TB, sessionHandler *httpapi.SessionHandler, options ...httpapi.RouterOption) http.Handler {
 	return enginetest.NewDeveloper(t).Handler(httpapi.NewRouter(sessionHandler, "", options...))
 }
 
-// newHandlerRouter is the router of a layer-1 test of handlers over fake
-// services: every key is the default Workspace's, and no database is
-// reached. Its answers are whatever the fakes give, so they are not held to
-// the OpenAPI file.
 func newHandlerRouter(sessionHandler *httpapi.SessionHandler, options ...httpapi.RouterOption) http.Handler {
 	authenticator := auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
 		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_handler_test"), nil
@@ -123,6 +108,4 @@ func newHandlerRouter(sessionHandler *httpapi.SessionHandler, options ...httpapi
 	return httpapi.NewRouter(sessionHandler, "", append([]httpapi.RouterOption{httpapi.WithAuthenticator(authenticator)}, options...)...)
 }
 
-// outside marks every request sent through router as outside the OpenAPI
-// file on purpose.
 func outside(router http.Handler) http.Handler { return enginetest.InvalidRequests(router) }

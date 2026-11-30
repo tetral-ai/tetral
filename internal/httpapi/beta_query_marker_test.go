@@ -16,7 +16,6 @@ import (
 func TestBetaQueryMarkerRejectsInvalidRequestsBeforeDomainServices(t *testing.T) {
 	router := newBetaQueryMarkerTestRouter(
 		httpapi.WithAgentHandler(httpapi.NewAgentHandler((*agent.Service)(nil))),
-		httpapi.WithEnvironmentHandler(httpapi.NewEnvironmentHandler(environmentListQueryTestService{})),
 	)
 
 	routes := []struct {
@@ -31,12 +30,6 @@ func TestBetaQueryMarkerRejectsInvalidRequestsBeforeDomainServices(t *testing.T)
 		{"agents update", http.MethodPost, "/v1/agents/agent_marker", `{"version":1}`},
 		{"agents archive", http.MethodPost, "/v1/agents/agent_marker/archive", ""},
 		{"agent versions list", http.MethodGet, "/v1/agents/agent_marker/versions", ""},
-		{"environments create", http.MethodPost, "/v1/environments", `{"name":"marker"}`},
-		{"environments list", http.MethodGet, "/v1/environments", ""},
-		{"environments retrieve", http.MethodGet, "/v1/environments/env_marker", ""},
-		{"environments update", http.MethodPost, "/v1/environments/env_marker", `{}`},
-		{"environments delete", http.MethodDelete, "/v1/environments/env_marker", ""},
-		{"environments archive", http.MethodPost, "/v1/environments/env_marker/archive", ""},
 	}
 	queries := []struct {
 		name  string

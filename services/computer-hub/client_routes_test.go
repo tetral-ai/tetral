@@ -3,6 +3,7 @@ package computerhub
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -231,10 +232,6 @@ func TestProtocolErrorReportReplaysAndConflicts(t *testing.T) {
 	}
 }
 
-// TestHeartbeatsRecordNothingAndEventStreamsStartNoSpan proves the hub's
-// quiet and untraced client requests: a heartbeat writes no request record
-// and starts no span, an event stream writes its record and starts no span,
-// and a ready writes both.
 func TestHeartbeatsRecordNothingAndEventStreamsStartNoSpan(t *testing.T) {
 	spans := tracetest.NewInMemoryExporter()
 	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: ServiceName, SyncExporter: spans, SampleRatio: 1})))
@@ -263,10 +260,6 @@ func TestHeartbeatsRecordNothingAndEventStreamsStartNoSpan(t *testing.T) {
 	}
 }
 
-// TestConcurrentCopiesOfAMessageGetTheFirstOnesAnswer holds the first copy
-// of a ready and of a protocol-error report at its write while a second copy
-// with the same message_id and content waits for the first's locks: once the
-// first commits, the second answers its ACK byte for byte.
 func TestConcurrentCopiesOfAMessageGetTheFirstOnesAnswer(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	type answer struct {
@@ -364,8 +357,6 @@ func TestReadyBelowTheMinimumVersionIsRefusedAndShownOffline(t *testing.T) {
 	}
 }
 
-// TestReadyAcceptsACLIVersionOfAnyLength sends a ready whose version, a
-// SemVer with 300 characters of build metadata, has no length bound.
 func TestReadyAcceptsACLIVersionOfAnyLength(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
@@ -475,7 +466,6 @@ func TestHeartbeatsFollowTheAcceptedReadyOnTheStreamClock(t *testing.T) {
 		t.Fatalf("first stream heartbeat_seq = %v; want %d and %d", seqs, instance.HeartbeatSeqStride+1, instance.HeartbeatSeqStride+2)
 	}
 
-	// The resumed stream of the accepted connection.
 	later := f.resume(f.url, cli, stream.connectionID)
 	first := later.next()
 	heartbeat, ok := first.Envelope.Payload.(protocol.HeartbeatPayload)
@@ -535,11 +525,6 @@ func TestRevocationAndDeregistrationEndTheLiveConnection(t *testing.T) {
 	}
 }
 
-// TestRevocationWaitsForAGrantUnderTheConnectionsCredential holds a ready
-// and a heartbeat that the instance's second active credential sends on the
-// connection, at their connection lock, while the connection's credential is
-// revoked: the revocation waits for the credential the request already
-// locked, the grant commits, then the revocation ends the connection.
 func TestRevocationWaitsForAGrantUnderTheConnectionsCredential(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	type answer struct {
@@ -633,8 +618,6 @@ func (f *hubFixture) credentialExpiry(credentialID string) time.Time {
 	return expiresAt
 }
 
-// credential returns the credential as the instance's credential list shows
-// it.
 func (f *hubFixture) credential(instanceID, credentialID string) map[string]any {
 	f.t.Helper()
 	status, data := f.do(http.MethodGet, "/v1/instances/"+instanceID+"/credentials", nil, "")
@@ -669,8 +652,6 @@ func parseTime(t *testing.T, value any) time.Time {
 	return at
 }
 
-// paddedReady encodes ready with an unknown optional member that brings the
-// body to exactly size bytes.
 func paddedReady(t *testing.T, ready protocol.Ready, size int) []byte {
 	t.Helper()
 	body := protocol.Encode(ready)
@@ -702,8 +683,7 @@ func TestHeartbeatRejectsMismatchedRequestIDWithoutRenewing(t *testing.T) {
 	if n := f.count(`SELECT count(*) FROM connection_upstream_messages WHERE connection_id=$1 AND message_id=$2`, stream.connectionID, mismatched.MessageID); n != 0 {
 		t.Fatal("refused heartbeat entered the acceptance ledger")
 	}
-	// The same sequence is acceptable with only the association corrected,
-	// proving readiness, authorization and ordering did not mask the check.
+
 	mismatched.MessageID = "heartbeat_corrected"
 	mismatched.RequestMessageID = instance.HeartbeatMessageID(stream.connectionID, 2)
 	response, err = cli.Heartbeat(f.ctx, mismatched)
@@ -712,8 +692,6 @@ func TestHeartbeatRejectsMismatchedRequestIDWithoutRenewing(t *testing.T) {
 	}
 }
 
-// A connection's end and a new ready change nothing the Runtime must learn:
-// they write no machine message for the computer the instance serves.
 func TestConnectionEndAndReadyWriteNoMachineMessage(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
@@ -737,5 +715,20 @@ func TestConnectionEndAndReadyWriteNoMachineMessage(t *testing.T) {
 	if rows := f.count(`SELECT (SELECT count(*) FROM session_machine_messages) + (SELECT count(*) FROM session_runtime_inbox WHERE input_kind='machine_message')
 		+ (SELECT count(*) FROM queue_jobs WHERE kind='runtime_input')`); rows != 0 {
 		t.Fatalf("connection end and readies wrote %d machine message rows; want none", rows)
+	}
+}
+
+func TestTheGitTicketRouteAnswersAsAnUnknownClientRoute(t *testing.T) {
+	f := newHubFixture(t, 720*time.Hour)
+	cli := f.cloudComputer("sesn_no_git_ticket", true)
+	answer := func(path string) string {
+		response, err := cli.Invalid().Post(f.ctx, path, []byte(`{"message_id":"msg_ticket","session_id":"sesn_no_git_ticket"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%d %s %s", response.Status, response.Header.Get("Content-Type"), response.Body)
+	}
+	if ticket, unknown := answer("/v1/client/git-ticket"), answer("/v1/client/no-such-route"); ticket != unknown {
+		t.Fatalf("the Git ticket route answered %s; want the unknown route's %s", ticket, unknown)
 	}
 }

@@ -75,7 +75,7 @@
                 "status": "queued"
               }
             ],
-            "machine_table_json": "[{\"computerId\":\"comp_0000000000000009\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"networking\":{\"type\":\"unrestricted\"},\"driveExclude\":[]}]",
+            "machine_table_json": "[{\"computerId\":\"comp_0000000000000009\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
             "retry_budgets": {
               "compaction_reschedule": "2",
               "provider_reschedule": "3"
@@ -175,7 +175,7 @@
                 "status": "delivering"
               }
             ],
-            "machine_table_json": "[{\"computerId\":\"comp_0000000000000009\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"networking\":{\"type\":\"unrestricted\"},\"driveExclude\":[]}]",
+            "machine_table_json": "[{\"computerId\":\"comp_0000000000000009\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
             "retry_budgets": {
               "compaction_reschedule": "2",
               "provider_reschedule": "3"

@@ -15,7 +15,6 @@ func TestListQueriesAcceptOnlyAnEmptyPage(t *testing.T) {
 		{"agent versions", func(r *http.Request) (any, error) { return parseAgentVersionListOptions(r) }},
 		{"sessions", func(r *http.Request) (any, error) { return parseSessionListOptions(r) }},
 		{"session threads", func(r *http.Request) (any, error) { return parseSessionThreadListOptions(r) }},
-		{"environments", func(r *http.Request) (any, error) { return parseEnvironmentListOptions(r) }},
 		{"vaults and credentials", func(r *http.Request) (any, error) { return parseVaultListOptions(r) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {

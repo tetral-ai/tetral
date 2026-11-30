@@ -56,7 +56,6 @@ type RouterOption func(*routerOptions)
 
 type routerOptions struct {
 	agentHandler        *AgentHandler
-	environmentHandler  *EnvironmentHandler
 	vaultHandler        *VaultHandler
 	driveHandler        *DriveHandler
 	sessionEventHandler *SessionEventHandler
@@ -74,10 +73,6 @@ type SessionEventListHandler interface {
 
 func WithAgentHandler(h *AgentHandler) RouterOption {
 	return func(o *routerOptions) { o.agentHandler = h }
-}
-
-func WithEnvironmentHandler(h *EnvironmentHandler) RouterOption {
-	return func(o *routerOptions) { o.environmentHandler = h }
 }
 
 func WithVaultHandler(h *VaultHandler) RouterOption {
@@ -181,22 +176,6 @@ func registerRoutes(router chi.Router, sessionHandler *SessionHandler, authentic
 			registerPublicRoute(r, http.MethodPost, "/agents/{agent_id}", stubHandler, sessionHandler, opts, true)
 			registerPublicRoute(r, http.MethodPost, "/agents/{agent_id}/archive", stubHandler, sessionHandler, opts, true)
 			registerPublicRoute(r, http.MethodGet, "/agents/{agent_id}/versions", stubHandler, sessionHandler, opts, true)
-		}
-
-		if opts.environmentHandler != nil {
-			registerPublicRoute(r, http.MethodPost, "/environments", opts.environmentHandler.createEnvironment, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/environments", opts.environmentHandler.listEnvironments, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/environments/{environment_id}", opts.environmentHandler.getEnvironment, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/environments/{environment_id}", opts.environmentHandler.updateEnvironment, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodDelete, "/environments/{environment_id}", opts.environmentHandler.deleteEnvironment, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/environments/{environment_id}/archive", opts.environmentHandler.archiveEnvironment, sessionHandler, opts, false)
-		} else {
-			registerPublicRoute(r, http.MethodPost, "/environments", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/environments", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/environments/{environment_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/environments/{environment_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodDelete, "/environments/{environment_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/environments/{environment_id}/archive", stubHandler, sessionHandler, opts, true)
 		}
 
 		if opts.vaultHandler != nil {
@@ -313,8 +292,6 @@ func isUnsupportedSDKSurfacePath(path string) bool {
 	case path == "/deployment_runs" || strings.HasPrefix(path, "/deployment_runs/"):
 		return true
 	case path == "/multiagent" || strings.HasPrefix(path, "/multiagent/") || strings.Contains(path, "/multiagent/"):
-		return true
-	case strings.HasPrefix(path, "/environments/") && strings.Contains(path, "/work"):
 		return true
 	default:
 		return false

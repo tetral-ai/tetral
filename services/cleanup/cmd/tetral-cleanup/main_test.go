@@ -95,13 +95,6 @@ func TestExportCleanupMetricsExportsSchedulerSeries(t *testing.T) {
 	}
 }
 
-// One invocation runs the computer phase, scheduling, then receipt
-// retention, then change retention. A failing receipt batch (a fixture
-// trigger on a marker receipt) stops only its own phase: change retention
-// still runs, metrics are exported first, among them the computer phase's
-// expiry of an overdue pending request, and the command returns the failure.
-// Cancelling the process context during receipt retention skips change
-// retention.
 func TestCleanupRunsEveryPhaseInOrderAndReturnsJoinedErrorsAfterExport(t *testing.T) {
 	ctx := context.Background()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
@@ -110,14 +103,13 @@ func TestCleanupRunsEveryPhaseInOrderAndReturnsJoinedErrorsAfterExport(t *testin
 		`INSERT INTO workspaces (id, type, name, created_at) VALUES ('ws_phases', 'workspace', 'ws_phases', now())`,
 		`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at) VALUES ('ws_phases', 'agent_phases', 'agent', 1, now(), now())`,
 		`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at) VALUES ('ws_phases', 'agv_phases', 'agent_phases', 1, '{}', 'h', now())`,
-		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ('ws_phases', 'env_phases', 'env', '{}', now(), now())`,
 		`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at) VALUES ('ws_phases', 'sesn_phases', 'thr_phases', 'session', 'idle', 'active', 'agent_phases', 1, now(), now())`,
 		`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at) VALUES ('ws_phases', 'thr_phases', 'sesn_phases', 'main', 'public', 'idle', now(), now(), now())`,
 		`INSERT INTO session_event_idempotency_keys (workspace_id, session_id, idempotency_key_digest, canonical_request_hash, response_events_json, created_at, updated_at) VALUES ('ws_phases', 'sesn_phases', '\xdead', '\x00', '[]', now() - interval '2 days', now() - interval '2 days')`,
 		`INSERT INTO session_events (workspace_id, session_id, session_thread_id, event_id, sequence, type, payload_json, created_at, updated_at) VALUES ('ws_phases', 'sesn_phases', 'thr_phases', 'evt_phases', 1, 'agent.message', '{}', now(), now())`,
 		`INSERT INTO session_event_stream_changes (workspace_id, session_id, event_id, session_thread_id, revision, visibility, session_visible, changed_at) VALUES ('ws_phases', 'sesn_phases', 'evt_phases', 'thr_phases', 1, 'public', true, now() - interval '2 days')`,
-		`INSERT INTO computers (workspace_id, session_id, id, kind, environment_id, working_directory, networking, drive_exclude, association_state, execution_state) VALUES ('ws_phases', 'sesn_phases', 'comp_phases', 'cloud', 'env_phases', '/workspace', '{"type":"unrestricted"}', '[]', 'attached', 'waiting')`,
-		`INSERT INTO computer_requests (workspace_id, id, session_id, computer_id, kind, environment_id, state, pending_since) VALUES ('ws_phases', 'creq_phases', 'sesn_phases', 'comp_phases', 'new', 'env_phases', 'pending', now() - interval '1 hour')`,
+		`INSERT INTO computers (workspace_id, session_id, id, kind, working_directory, drive_exclude, association_state, execution_state) VALUES ('ws_phases', 'sesn_phases', 'comp_phases', 'cloud', '/workspace', '[]', 'attached', 'waiting')`,
+		`INSERT INTO computer_requests (workspace_id, id, session_id, computer_id, kind, state, pending_since) VALUES ('ws_phases', 'creq_phases', 'sesn_phases', 'comp_phases', 'new', 'pending', now() - interval '1 hour')`,
 		`CREATE FUNCTION public.fail_marker_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF OLD.idempotency_key_digest = '\xdead'::bytea THEN RAISE EXCEPTION 'fixture receipt failure' USING ERRCODE = 'P0001'; END IF; RETURN OLD; END $$`,
 		`CREATE TRIGGER fail_marker_receipt BEFORE DELETE ON session_event_idempotency_keys FOR EACH ROW EXECUTE FUNCTION public.fail_marker_receipt()`,
@@ -177,8 +169,6 @@ func TestCleanupRunsEveryPhaseInOrderAndReturnsJoinedErrorsAfterExport(t *testin
 	}
 }
 
-// The CronJob has no readiness probe, so its cold start ends when its run
-// begins: the cold start's completion precedes every record of the run.
 func TestCleanupRecordsItsColdStartBeforeItsRun(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -216,8 +206,6 @@ func TestCleanupRecordsItsColdStartBeforeItsRun(t *testing.T) {
 	}
 }
 
-// phaseTracer records which Cleanup phase each statement belongs to and can
-// cancel the process context when a statement starts.
 type phaseTracer struct {
 	mu       sync.Mutex
 	seen     []string
@@ -292,15 +280,11 @@ func TestExportCleanupMetricsBoundsAndLogsExporterFailure(t *testing.T) {
 	}
 }
 
-// The argument drives runs the drive cleanup on the blob store: a drive whose
-// cleanup fails is logged, the drives after it and the due blobs are still
-// processed, and the run then fails.
 func TestCleanupCommandModes(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
 	const dueKey = "drives/default/drive_mode_test/due"
-	// drive_mode_failing comes before drive_mode_test, and the trigger fails
-	// its stored_bytes update.
+
 	for _, statement := range []string{
 		`INSERT INTO drives(workspace_id,drive_id) VALUES ('default','drive_mode_failing')`,
 		`INSERT INTO drives(workspace_id,drive_id,deleted_at) VALUES ('default','drive_mode_test',clock_timestamp())`,

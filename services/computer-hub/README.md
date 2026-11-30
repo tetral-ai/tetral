@@ -202,11 +202,14 @@ instance row before the request row, the order ready keeps. A release or fail
 that finds a Session it did not lock runs again up to three times and then
 answers `503`; callers retry the unchanged request.
 
-- The list and the stream require `environment_id` once, and the list accepts
-  `state` only as `pending`; anything else answers `400
-  invalid_request_error`. The list pages the Environment's pending requests in
-  creation order as the instance lists do, with both filters bound into the
-  token.
+- The list and the stream are scoped by the Controller's workspace alone. The
+  list accepts `state` only as `pending`, and another value answers `400
+  invalid_request_error`; a parameter the routes do not read, such as
+  `environment_id`, is ignored like any unknown one. The list pages the workspace's pending requests
+  in creation order as the instance lists do, with the filter and the
+  workspace bound into the token. A request object carries its `session_id`
+  and `computer_id`, so a Controller can tell the computers of one Session
+  apart. A request of another workspace is answered as an unknown one.
 - Claim takes `{worker_id}`, a nonempty string. A pending `new` request gets, in
   one transaction, a new active unnamed `cloud` instance of the computer with
   an `active` credential of delivery `claim` expiring after the maximum
@@ -240,7 +243,7 @@ answers `503`; callers retry the unchanged request.
   transaction; every pod listens (`RequestEvents.Run`, which writes
   `request_events.listener_disconnected` after a failure) and writes
   `created`, `claimed`, `pending` or `expired` with the request object to its
-  subscribers of that workspace and Environment, best effort as the instance
+  subscribers of that workspace, best effort as the instance
   stream is: a pod that listens again after a failure ends every open request
   stream, and its Controller lists the requests again.
 
@@ -743,8 +746,10 @@ termination grace period carry the drain, which is why Helm refuses a
   for the next; a refused ready leaving the claim and a Controller's fail
   ending it; readies fulfilling a `wake` and a `new` request; reuse recorded
   for a credential a `wake` claim replaced and not for a returned claim's;
-  malformed queries; paging one Environment's pending requests; one
-  Environment's stream events through another pod; the queue wait, the
+  malformed queries; paging one workspace's pending requests, its cursor
+  refused under another workspace; a claim of another workspace's request
+  answered as an unknown one; one workspace's stream events through another
+  pod, none of another workspace's; the queue wait, the
   pressure gauges read through two pools, and a fail counted once.
 - `client_routes_test.go`, over HTTP and SSE with the test CLI of
   `integration/enginetest` and a hand-driven `StreamClock`: each credential
@@ -759,7 +764,7 @@ termination grace period carry the drain, which is why Helm refuses a
   states of instance reads and `in_use`; the 65,536-byte body limit; the
   heartbeat schedule and sequences of a first and a resumed stream; a
   revocation or deregistration ending the live connection with its
-  disconnect.
+  disconnect; the old Git ticket route answering as an unknown client route.
 - `client_failure_test.go`: first ready/heartbeat cross-route replay conflicts
   return typed 409 before response reconstruction. Authority and replay-ledger
   query failures return 503 without accepting a message or changing the lease

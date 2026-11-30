@@ -127,24 +127,20 @@ func TestWorkloadReadinessDependencyComposesWithLifecycleState(t *testing.T) {
 	readiness := workload.NewReadiness().WithReadinessDependency(func() bool { return dependencyReady })
 	handler := workload.HealthRouter(readiness)
 
-	// Lifecycle not yet ready: not ready regardless of dependency.
 	assertWorkloadResponse(t, handler, "/ready", http.StatusServiceUnavailable, "not ready")
 
-	// Lifecycle ready but dependency not ready: still not ready.
 	readiness.MarkReady()
 	if readiness.Ready() {
 		t.Fatal("readiness reported ready while dependency was not ready")
 	}
 	assertWorkloadResponse(t, handler, "/ready", http.StatusServiceUnavailable, "not ready")
 
-	// Dependency ready and lifecycle ready: ready.
 	dependencyReady = true
 	if !readiness.Ready() {
 		t.Fatal("readiness not ready while lifecycle and dependency were both ready")
 	}
 	assertWorkloadResponse(t, handler, "/ready", http.StatusOK, "ready")
 
-	// Shutdown wins over a ready dependency.
 	readiness.BeginShutdown()
 	if readiness.Ready() {
 		t.Fatal("readiness reported ready during shutdown")
@@ -176,8 +172,6 @@ func TestWorkloadInvalidConfigPreventsServing(t *testing.T) {
 	}
 }
 
-// The server Run builds ends no request by its total time, so a drive
-// transfer that keeps moving takes as long as it needs.
 func TestWorkloadServerEndsNoRequestByItsTotalTime(t *testing.T) {
 	listener := newWorkloadTestListener(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -261,20 +255,14 @@ func TestWorkloadDoesNotImportPublicAPIDomainPackages(t *testing.T) {
 	}
 }
 
-// TestForbiddenImportPrefixesCoversContractScopedSet pins the explicit
-// architecture-owned enumeration as a floor: every domain and workload-specific
-// package that the lifecycle package must not import must be covered. Dropping
-// any one entry from ForbiddenImportPrefixes() fails CI. The set is a floor,
-// not a ceiling; pre-existing extras such as internal/dbconnect are allowed and
-// asserted retained separately.
 func TestForbiddenImportPrefixesCoversContractScopedSet(t *testing.T) {
 	const importPrefix = "github.com/tetral-ai/tetral/internal/"
-	// Public-API domain packages.
+
 	domain := []string{
-		"agent", "auth", "blob", "drive", "environment", "eventstream",
+		"agent", "auth", "blob", "drive", "eventstream",
 		"session", "sessionevent", "vault", "httpapi", "workspace", "encryption",
 	}
-	// Workload-specific / control-plane packages.
+
 	workloadSpecific := []string{
 		"tetralapi", "internalgrpc", "kubernetes",
 	}
@@ -303,9 +291,6 @@ func TestForbiddenImportPrefixesCoversContractScopedSet(t *testing.T) {
 	}
 }
 
-// TestForbiddenImportPrefixesRetainsPreExistingExtras locks the FLOOR-not-ceiling
-// rule (M4): the pre-existing internal/dbconnect guard must never be removed by a
-// fix that only adds the contract-scoped set.
 func TestForbiddenImportPrefixesRetainsPreExistingExtras(t *testing.T) {
 	const dbconnect = "github.com/tetral-ai/tetral/internal/dbconnect"
 	for _, forbidden := range workload.ForbiddenImportPrefixes() {
@@ -316,9 +301,6 @@ func TestForbiddenImportPrefixesRetainsPreExistingExtras(t *testing.T) {
 	t.Fatalf("ForbiddenImportPrefixes() dropped pre-existing guard %q", dbconnect)
 }
 
-// TestAssertNoForbiddenImportsRejectsNewlyGuardedDomainPackages proves
-// AssertNoForbiddenImports errors on a production .go file that imports a
-// guarded domain package.
 func TestAssertNoForbiddenImportsRejectsNewlyGuardedDomainPackages(t *testing.T) {
 	cases := []struct {
 		name       string

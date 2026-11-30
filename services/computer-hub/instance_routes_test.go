@@ -258,6 +258,11 @@ func (f *hubFixture) doInvalid(method, target string, key []string, body string)
 
 func (f *hubFixture) send(invalid bool, method, target string, key []string, body string) (int, []byte) {
 	f.t.Helper()
+	return f.sendOn(f.http, invalid, method, target, key, body)
+}
+
+func (f *hubFixture) sendOn(client *http.Client, invalid bool, method, target string, key []string, body string) (int, []byte) {
+	f.t.Helper()
 	path := target
 	if parsed, err := url.Parse(target); err == nil {
 		path = parsed.Path
@@ -277,7 +282,7 @@ func (f *hubFixture) send(invalid bool, method, target string, key []string, bod
 	if invalid {
 		request = enginetest.InvalidRequest(request)
 	}
-	response, err := f.http.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		f.t.Fatal(err)
 	}

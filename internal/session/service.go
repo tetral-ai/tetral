@@ -53,13 +53,7 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 	if request.Agent.ID == "" {
 		return nil, &ValidationError{Message: "agent is required"}
 	}
-	computers, err := createComputers(request)
-	if err != nil {
-		return nil, err
-	}
-	if firstCloudEnvironment(computers) == "" {
-		return nil, &ValidationError{Message: "a Session needs at least one cloud computer"}
-	}
+	computers := createComputers(request)
 	if err := validateMetadata(request.Metadata); err != nil {
 		return nil, err
 	}
@@ -600,7 +594,6 @@ func (s *Service) assemble(ctx context.Context, ws workspace.ID, stored *Session
 		Status:             stored.Status,
 		ArchivedAt:         stored.ArchivedAt,
 		Agent:              sessionAgentResponse(resolvedAgent, multiagent),
-		EnvironmentID:      sessionEnvironmentID(stored.Computers),
 		Computers:          computerObjects(stored.Computers),
 		Drives:             driveBindings(stored.Drives),
 		VaultIDs:           cloneVaultIDs(stored.VaultIDs),

@@ -93,7 +93,6 @@ func seedProjectionSession(t *testing.T, db *sql.DB) {
 	queries := []string{
 		`INSERT INTO agents(workspace_id,id,name,version,created_at,updated_at) VALUES('default','agent_projection','projection',1,now(),now())`,
 		`INSERT INTO agent_versions(workspace_id,id,agent_id,version,config_json,config_hash,created_at) VALUES('default','agv_projection','agent_projection',1,'{}','projection',now())`,
-		`INSERT INTO environments(workspace_id,id,name,config_json,created_at,updated_at) VALUES('default','env_projection','projection','{}',now(),now())`,
 		`INSERT INTO sessions(workspace_id,id,main_thread_id,type,status,lifecycle_state,agent_id,agent_version,created_at,updated_at) VALUES('default','sesn_preview','thr_main','session','idle','active','agent_projection',1,now(),now())`,
 		`INSERT INTO session_threads(workspace_id,id,session_id,role,visibility,status,created_at,last_active_at,updated_at) VALUES('default','thr_main','sesn_preview','main','public','idle',now(),now(),now())`,
 	}

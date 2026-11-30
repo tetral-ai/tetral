@@ -17,42 +17,25 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// requestScope is what one request stream subscribes to: a Workspace's
-// requests of one Environment.
-type requestScope struct {
-	workspace   workspace.ID
-	environment string
-}
-
-// RequestEvents fans the request notices of computer.RequestEventChannel out
-// to this pod's GET /v1/instance_requests/stream subscribers. Delivery is best
-// effort: a subscriber receives only the events noticed while it is
-// connected.
 type RequestEvents struct {
 	database *dbconnect.Client
 	logger   *slog.Logger
-	// listening is closed once the first LISTEN is in place.
+
 	listening     chan struct{}
 	listeningOnce sync.Once
 
 	mu          sync.Mutex
 	closed      bool
-	subscribers map[requestScope]map[*instanceSubscriber]struct{}
+	subscribers map[workspace.ID]map[*instanceSubscriber]struct{}
 }
 
-// NewRequestEvents returns the fan-out over database; Run receives the
-// notices.
 func NewRequestEvents(database *dbconnect.Client, logger *slog.Logger) *RequestEvents {
 	if logger == nil {
 		logger = workload.ComponentLogger(ServiceName)
 	}
-	return &RequestEvents{database: database, logger: logger, listening: make(chan struct{}), subscribers: map[requestScope]map[*instanceSubscriber]struct{}{}}
+	return &RequestEvents{database: database, logger: logger, listening: make(chan struct{}), subscribers: map[workspace.ID]map[*instanceSubscriber]struct{}{}}
 }
 
-// Run listens on computer.RequestEventChannel, reconnecting after a failure,
-// until ctx ends; then it closes every subscriber. Each time it listens again
-// after a failure it ends every open stream, since the notices sent while it
-// was disconnected are lost: each Controller then lists the requests again.
 func (e *RequestEvents) Run(ctx context.Context) error {
 	defer e.closeAll()
 	listener := queue.PostgreSQLNotificationListener{Client: e.database, Operation: "computer_hub.request_events"}
@@ -69,41 +52,37 @@ func (e *RequestEvents) Run(ctx context.Context) error {
 	})
 }
 
-// subscribe adds a subscriber to scope; it returns nil once Run has ended.
-func (e *RequestEvents) subscribe(scope requestScope) (*instanceSubscriber, func()) {
+func (e *RequestEvents) subscribe(ws workspace.ID) (*instanceSubscriber, func()) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closed {
 		return nil, nil
 	}
 	subscriber := &instanceSubscriber{events: make(chan instanceEvent, subscriberBuffer)}
-	if e.subscribers[scope] == nil {
-		e.subscribers[scope] = map[*instanceSubscriber]struct{}{}
+	if e.subscribers[ws] == nil {
+		e.subscribers[ws] = map[*instanceSubscriber]struct{}{}
 	}
-	e.subscribers[scope][subscriber] = struct{}{}
+	e.subscribers[ws][subscriber] = struct{}{}
 	return subscriber, func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		e.dropLocked(scope, subscriber)
+		e.dropLocked(ws, subscriber)
 	}
 }
 
-// dropLocked removes subscriber and closes its channel, once.
-func (e *RequestEvents) dropLocked(scope requestScope, subscriber *instanceSubscriber) {
-	if _, ok := e.subscribers[scope][subscriber]; !ok {
+func (e *RequestEvents) dropLocked(ws workspace.ID, subscriber *instanceSubscriber) {
+	if _, ok := e.subscribers[ws][subscriber]; !ok {
 		return
 	}
-	delete(e.subscribers[scope], subscriber)
-	if len(e.subscribers[scope]) == 0 {
-		delete(e.subscribers, scope)
+	delete(e.subscribers[ws], subscriber)
+	if len(e.subscribers[ws]) == 0 {
+		delete(e.subscribers, ws)
 	}
 	close(subscriber.events)
 }
 
 func (e *RequestEvents) closeAll() { e.endStreams(true) }
 
-// endStreams ends every subscriber's stream; with closed, later subscribe
-// calls fail.
 func (e *RequestEvents) endStreams(closed bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -115,22 +94,12 @@ func (e *RequestEvents) endStreams(closed bool) {
 	}
 }
 
-// listened reports whether any subscriber of ws is connected.
 func (e *RequestEvents) listened(ws workspace.ID) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for scope := range e.subscribers {
-		if scope.workspace == ws {
-			return true
-		}
-	}
-	return false
+	return len(e.subscribers[ws]) > 0
 }
 
-// deliver reads the request a notice names, in the notice's Workspace, and
-// queues the event for each subscriber of that Workspace and the request's
-// Environment. A malformed notice and a notice for a Workspace without
-// subscribers are skipped.
 func (e *RequestEvents) deliver(ctx context.Context, payload string) {
 	var notice computer.RequestNotice
 	if json.Unmarshal([]byte(payload), &notice) != nil || notice.WorkspaceID == "" {
@@ -158,29 +127,19 @@ func (e *RequestEvents) deliver(ctx context.Context, payload string) {
 	if err != nil {
 		return
 	}
-	scope := requestScope{workspace: ws, environment: request.EnvironmentID}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for subscriber := range e.subscribers[scope] {
+	for subscriber := range e.subscribers[ws] {
 		select {
 		case subscriber.events <- instanceEvent{name: notice.Event, data: data}:
 		default:
-			e.dropLocked(scope, subscriber)
+			e.dropLocked(ws, subscriber)
 		}
 	}
 }
 
-// streamRequests answers GET /v1/instance_requests/stream: an SSE response
-// whose events are the Workspace's request events of the Environment
-// environment_id names, until the client leaves, the subscriber falls behind
-// or the pod shuts down.
 func (h *instanceHandler) streamRequests(w http.ResponseWriter, r *http.Request) {
-	environmentID, err := requestEnvironment(r)
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	subscriber, unsubscribe := h.Requests.subscribe(requestScope{workspace: mustPrincipal(r).Workspace.ID, environment: environmentID})
+	subscriber, unsubscribe := h.Requests.subscribe(mustPrincipal(r).Workspace.ID)
 	if subscriber == nil {
 		httpapi.WriteError(w, r, &httpapi.UnavailableError{Message: "the request stream is shutting down"})
 		return

@@ -20,9 +20,6 @@ import (
 	"github.com/tetral-ai/tetral/integration/enginetest"
 )
 
-// publicClient is client, http.DefaultClient when nil, with every request it
-// sends to a public route, and that request's answer, held to Engine's
-// OpenAPI file.
 func publicClient(t testing.TB, client *http.Client) *http.Client {
 	if client == nil {
 		client = http.DefaultClient
@@ -36,9 +33,6 @@ func publicClient(t testing.TB, client *http.Client) *http.Client {
 	return &held
 }
 
-// publicDeveloper is a developer at a public edge: an API key, and a client
-// that holds every request, answer and stream event to Engine's OpenAPI
-// file. Its viewers are the event streams it holds open, by name.
 type publicDeveloper struct {
 	client    *enginetest.Developer
 	transport *http.Transport
@@ -47,8 +41,6 @@ type publicDeveloper struct {
 	viewers map[string]*publicViewer
 }
 
-// newPublicDeveloper returns a developer of the edge at baseURL with key. A
-// CA path makes it trust that authority alone.
 func newPublicDeveloper(t *testing.T, baseURL, key string, caPaths ...string) *publicDeveloper {
 	t.Helper()
 	client := enginetest.NewDeveloper(t)
@@ -73,10 +65,8 @@ func newPublicDeveloper(t *testing.T, baseURL, key string, caPaths ...string) *p
 	return d
 }
 
-// closeIdleConnections closes the connections no request of d is using.
 func (d *publicDeveloper) closeIdleConnections() { d.transport.CloseIdleConnections() }
 
-// request sends one JSON request and returns the body of its 2xx answer.
 func (d *publicDeveloper) request(t *testing.T, method, path string, body any) json.RawMessage {
 	t.Helper()
 	status, answer := d.answer(t, method, path, body)
@@ -86,7 +76,6 @@ func (d *publicDeveloper) request(t *testing.T, method, path string, body any) j
 	return answer
 }
 
-// object is request with the answer decoded as a JSON object.
 func (d *publicDeveloper) object(t *testing.T, method, path string, body any) map[string]any {
 	t.Helper()
 	var object map[string]any
@@ -96,9 +85,6 @@ func (d *publicDeveloper) object(t *testing.T, method, path string, body any) ma
 	return object
 }
 
-// refusal sends one JSON request that Engine must refuse with status, and
-// returns the error's type and message. outside marks a request the OpenAPI
-// file does not allow.
 func (d *publicDeveloper) refusal(t *testing.T, method, path string, body any, outside bool, status int) (errorType, message string) {
 	t.Helper()
 	client := d.client
@@ -118,7 +104,6 @@ func (d *publicDeveloper) refusal(t *testing.T, method, path string, body any, o
 	return refusal.Error.Type, refusal.Error.Message
 }
 
-// answer sends one JSON request and returns its answer's status and body.
 func (d *publicDeveloper) answer(t *testing.T, method, path string, body any) (int, []byte) {
 	t.Helper()
 	return d.do(t, d.client, method, path, body)
@@ -144,9 +129,7 @@ func (d *publicDeveloper) do(t *testing.T, client *enginetest.Developer, method,
 	return response.Status, response.Body
 }
 
-// provision creates agent and a Session of it in the Environment, and
-// returns both as {"agent", "session"}.
-func (d *publicDeveloper) provision(t *testing.T, environmentID string, agent map[string]any, vaultIDs ...string) json.RawMessage {
+func (d *publicDeveloper) provision(t *testing.T, agent map[string]any, vaultIDs ...string) json.RawMessage {
 	t.Helper()
 	created := d.request(t, http.MethodPost, "/v1/agents?beta=true", agent)
 	var identity struct {
@@ -160,7 +143,7 @@ func (d *publicDeveloper) provision(t *testing.T, environmentID string, agent ma
 		vaultIDs = []string{}
 	}
 	session := d.request(t, http.MethodPost, "/v1/sessions?beta=true", map[string]any{
-		"agent": map[string]any{"type": "agent", "id": identity.ID, "version": identity.Version}, "environment_id": environmentID, "vault_ids": vaultIDs})
+		"agent": map[string]any{"type": "agent", "id": identity.ID, "version": identity.Version}, "vault_ids": vaultIDs})
 	both, err := json.Marshal(map[string]json.RawMessage{"agent": created, "session": session})
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +156,6 @@ func (d *publicDeveloper) sendEvent(t *testing.T, sessionID string, event map[st
 	return d.request(t, http.MethodPost, "/v1/sessions/"+sessionID+"/events?beta=true", map[string]any{"events": []any{event}})
 }
 
-// send sends a user message of text.
 func (d *publicDeveloper) send(t *testing.T, sessionID, text string) json.RawMessage {
 	t.Helper()
 	content := []any{map[string]any{"type": "text", "text": text}}
@@ -185,8 +167,6 @@ func (d *publicDeveloper) session(t *testing.T, sessionID string) json.RawMessag
 	return d.request(t, http.MethodGet, "/v1/sessions/"+sessionID+"?beta=true", nil)
 }
 
-// list reads one page of the Session's events, or of the thread's when
-// threadID is set; order and page are sent when not empty.
 func (d *publicDeveloper) list(t *testing.T, sessionID, threadID string, limit int, order, page string) publicProjectionPage {
 	t.Helper()
 	path := "/v1/sessions/" + sessionID
@@ -207,7 +187,6 @@ func (d *publicDeveloper) list(t *testing.T, sessionID, threadID string, limit i
 	return result
 }
 
-// publicViewer is one open event stream and what it has carried.
 type publicViewer struct {
 	stream *enginetest.DeveloperStream
 	cancel context.CancelFunc
@@ -216,22 +195,16 @@ type publicViewer struct {
 	mu     sync.Mutex
 	events []map[string]any
 	ended  bool
-	// failure is why the stream ended when neither Engine nor the test
-	// closed it in order.
+
 	failure error
 }
 
-// publicSnapshot is what a viewer has read so far: each event's data, the
-// comment lines counted as heartbeats, and whether the stream has ended.
 type publicSnapshot struct {
 	Events     []map[string]any
 	Heartbeats int
 	Ended      bool
 }
 
-// open opens the Session's event stream as viewer name, with previews of
-// deltas, or the thread's stream when threadID is set. It returns once the
-// stream's answer has begun.
 func (d *publicDeveloper) open(t *testing.T, name, sessionID string, deltas []string, threadID string) {
 	t.Helper()
 	path, query := "/v1/sessions/"+sessionID+"/events/stream", url.Values{"beta": {"true"}}
@@ -290,7 +263,6 @@ func (d *publicDeveloper) viewer(t *testing.T, name string) *publicViewer {
 	return viewer
 }
 
-// snapshot returns what viewer name has read so far.
 func (d *publicDeveloper) snapshot(t *testing.T, name string) publicSnapshot {
 	t.Helper()
 	viewer := d.viewer(t, name)
@@ -302,8 +274,6 @@ func (d *publicDeveloper) snapshot(t *testing.T, name string) publicSnapshot {
 	return publicSnapshot{Events: slices.Clone(viewer.events), Heartbeats: viewer.stream.Comments(), Ended: viewer.ended}
 }
 
-// waitEvent waits until viewer name has read count events of eventType and
-// returns what it has read by then.
 func (d *publicDeveloper) waitEvent(t *testing.T, name, eventType string, count int) publicSnapshot {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -321,7 +291,6 @@ func (d *publicDeveloper) waitEvent(t *testing.T, name, eventType string, count 
 	}
 }
 
-// closeViewer closes viewer name's stream and returns all it read.
 func (d *publicDeveloper) closeViewer(t *testing.T, name string) publicSnapshot {
 	t.Helper()
 	viewer := d.viewer(t, name)
@@ -335,7 +304,6 @@ func (v *publicViewer) end() {
 	<-v.done
 }
 
-// close closes every viewer.
 func (d *publicDeveloper) close() {
 	d.mu.Lock()
 	viewers := slices.Collect(maps.Values(d.viewers))

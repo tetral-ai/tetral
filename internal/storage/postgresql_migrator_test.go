@@ -303,7 +303,7 @@ func TestMigrateSchemaLateFailureRollsBackSchemaAndStampAndReleasesLock(t *testi
 	err := storage.MigrateSchema(context.Background(), db)
 	assertSchemaErrorKind(t, err, storage.SchemaErrorApply)
 	assertTableExists(t, db, "tetral_schema_migrations", false)
-	assertTableExists(t, db, "environments", false)
+	assertTableExists(t, db, "workspaces", false)
 	if _, err := db.Exec(`DROP EVENT TRIGGER reject_initialization`); err != nil {
 		t.Fatal(err)
 	}

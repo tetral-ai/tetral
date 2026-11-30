@@ -32,30 +32,28 @@ type fakeSessionService struct{}
 func (fakeSessionService) Create(context.Context, workspace.ID, session.CreateRequest) (*session.Response, error) {
 	now := time.Now().UTC()
 	return &session.Response{
-		ID:            "sesn_router",
-		Type:          "session",
-		Status:        session.StatusIdle,
-		Agent:         fakePublicAgent(now),
-		EnvironmentID: "env_router",
-		Metadata:      map[string]string{},
-		VaultIDs:      []string{},
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		ID:        "sesn_router",
+		Type:      "session",
+		Status:    session.StatusIdle,
+		Agent:     fakePublicAgent(now),
+		Metadata:  map[string]string{},
+		VaultIDs:  []string{},
+		CreatedAt: now,
+		UpdatedAt: now,
 	}, nil
 }
 
 func (fakeSessionService) Get(context.Context, workspace.ID, string) (*session.Response, error) {
 	now := time.Now().UTC()
 	return &session.Response{
-		ID:            "sesn_router",
-		Type:          "session",
-		Status:        session.StatusIdle,
-		Agent:         fakePublicAgent(now),
-		EnvironmentID: "env_router",
-		Metadata:      map[string]string{},
-		VaultIDs:      []string{},
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		ID:        "sesn_router",
+		Type:      "session",
+		Status:    session.StatusIdle,
+		Agent:     fakePublicAgent(now),
+		Metadata:  map[string]string{},
+		VaultIDs:  []string{},
+		CreatedAt: now,
+		UpdatedAt: now,
 	}, nil
 }
 
@@ -238,13 +236,6 @@ func TestAllRoutesReturn501(t *testing.T) {
 		{http.MethodPost, "/v1/agents/agent_test/archive"},
 		{http.MethodGet, "/v1/agents/agent_test/versions"},
 
-		{http.MethodPost, "/v1/environments"},
-		{http.MethodGet, "/v1/environments"},
-		{http.MethodGet, "/v1/environments/env_test"},
-		{http.MethodPost, "/v1/environments/env_test"},
-		{http.MethodDelete, "/v1/environments/env_test"},
-		{http.MethodPost, "/v1/environments/env_test/archive"},
-
 		{http.MethodPost, "/v1/vaults"},
 		{http.MethodGet, "/v1/vaults"},
 		{http.MethodGet, "/v1/vaults/vlt_test"},
@@ -291,74 +282,6 @@ func TestAllRoutesReturn501(t *testing.T) {
 			}
 			if response.RequestID == "" {
 				t.Error("request_id is empty")
-			}
-		})
-	}
-}
-
-func TestEnvironmentHandlerOnlyMakesEnvironmentArchiveLive(t *testing.T) {
-	router := newEnvironmentTestRouter(t)
-
-	createRecorder := httptest.NewRecorder()
-	createRequest := httptest.NewRequest(http.MethodPost, "/v1/environments", strings.NewReader(`{"name":"archive-live","config":{}}`))
-	createRequest.Header.Set("Content-Type", "application/json")
-	setAuthHeader(createRequest)
-	router.ServeHTTP(createRecorder, createRequest)
-	if createRecorder.Code != http.StatusOK {
-		t.Fatalf("create environment status = %d; body=%s", createRecorder.Code, createRecorder.Body.String())
-	}
-	var created struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(createRecorder.Body.Bytes(), &created); err != nil {
-		t.Fatalf("decode create response: %v", err)
-	}
-
-	archiveRecorder := httptest.NewRecorder()
-	archiveRequest := httptest.NewRequest(http.MethodPost, "/v1/environments/"+created.ID+"/archive", nil)
-	setAuthHeader(archiveRequest)
-	router.ServeHTTP(archiveRecorder, archiveRequest)
-	if archiveRecorder.Code == http.StatusNotImplemented {
-		t.Fatalf("Environment archive routed to stub: %s", archiveRecorder.Body.String())
-	}
-	if archiveRecorder.Code != http.StatusOK {
-		t.Fatalf("Environment archive status = %d; want 200 body=%s", archiveRecorder.Code, archiveRecorder.Body.String())
-	}
-
-	stubRoutes := []struct {
-		method string
-		path   string
-	}{
-		{http.MethodPost, "/v1/agents"},
-		{http.MethodGet, "/v1/agents"},
-		{http.MethodGet, "/v1/agents/agent_test"},
-		{http.MethodPost, "/v1/agents/agent_test"},
-		{http.MethodPost, "/v1/agents/agent_test/archive"},
-		{http.MethodGet, "/v1/agents/agent_test/versions"},
-
-		{http.MethodPost, "/v1/vaults"},
-		{http.MethodGet, "/v1/vaults"},
-		{http.MethodGet, "/v1/vaults/vlt_test"},
-		{http.MethodPost, "/v1/vaults/vlt_test"},
-		{http.MethodDelete, "/v1/vaults/vlt_test"},
-		{http.MethodPost, "/v1/vaults/vlt_test/archive"},
-
-		{http.MethodPost, "/v1/vaults/vlt_test/credentials"},
-		{http.MethodGet, "/v1/vaults/vlt_test/credentials"},
-		{http.MethodGet, "/v1/vaults/vlt_test/credentials/cred_test"},
-		{http.MethodPost, "/v1/vaults/vlt_test/credentials/cred_test"},
-		{http.MethodDelete, "/v1/vaults/vlt_test/credentials/cred_test"},
-		{http.MethodPost, "/v1/vaults/vlt_test/credentials/cred_test/archive"},
-	}
-	stubs := newHandlerRouter(newTestHandler(t), httpapi.WithEnvironmentHandler(httpapi.NewEnvironmentHandler(nil)))
-	for _, route := range stubRoutes {
-		t.Run(route.method+" "+route.path, func(t *testing.T) {
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(route.method, route.path, nil)
-			setAuthHeader(request)
-			stubs.ServeHTTP(recorder, request)
-			if recorder.Code != http.StatusNotImplemented {
-				t.Fatalf("status = %d; want 501 body=%s", recorder.Code, recorder.Body.String())
 			}
 		})
 	}

@@ -47,12 +47,12 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 	ws := workspace.DefaultID
 	foreign := workspace.ID("workspace_lookup_foreign")
 	now := time.Date(2026, 10, 8, 9, 0, 0, 0, time.UTC)
-	seedSessionStoreReferences(t, admin, ws, "agent_lookup", 1, "env_lookup")
-	seedSessionStoreReferences(t, admin, foreign, "agent_lookup_foreign", 1, "env_lookup_foreign")
+	seedSessionStoreReferences(t, admin, ws, "agent_lookup", 1)
+	seedSessionStoreReferences(t, admin, foreign, "agent_lookup_foreign", 1)
 
 	lifecycleStates := []string{"admitted", "active", "archiving", "archived", "deleted"}
 	for _, state := range lifecycleStates {
-		createStoreSessionWithPrimaryThread(t, fixtures, "sesn_lookup_"+state, "thr_lookup_"+state, "agent_lookup", "env_lookup", now)
+		createStoreSessionWithPrimaryThread(t, fixtures, "sesn_lookup_"+state, "thr_lookup_"+state, "agent_lookup", now)
 		var archivedAt *time.Time
 		if state == "archived" {
 			archivedAt = &now
@@ -69,7 +69,7 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 	seedSessionThread(t, admin, ws, parent, "thr_lookup_internal", "thr_lookup_active", "subagent", "internal", "idle", now, nil)
 	seedSessionThread(t, admin, ws, parent, "thr_lookup_reviewer", "thr_lookup_active", "approval_reviewer", "public", "idle", now, nil)
 
-	createWorkspaceStoreSessionWithPrimaryThread(t, fixtures, foreign, "sesn_lookup_foreign", "thr_lookup_foreign", "agent_lookup_foreign", "env_lookup_foreign", now)
+	createWorkspaceStoreSessionWithPrimaryThread(t, fixtures, foreign, "sesn_lookup_foreign", "thr_lookup_foreign", "agent_lookup_foreign", now)
 
 	const (
 		sessionMissing = "session not found"

@@ -14,8 +14,12 @@ A listen address is a host (empty, an IP or a DNS name) and a decimal port
 configuration error that quotes nothing of it, since the value may be a secret
 pasted into the wrong setting.
 
-`Run` closes request admission when shutdown begins and marks readiness as
-shutting down. A late startup callback cannot restore readiness. Already
+`Readiness` starts false. A workload may register one live dependency, such
+as a cache sync; it is then ready only while its lifecycle state is ready and
+the dependency reports ready, and once shutdown begins it is unready whatever
+the dependency says. `Run` closes request admission when shutdown begins and
+marks readiness as shutting down; a serve error drains the same way, readiness
+false first. A late startup callback cannot restore readiness. Already
 admitted HTTP handlers retain their request contexts during the configured
 shutdown grace period; cancellation of the process context alone does not
 abort them. At the deadline the owner cancels those contexts, closes remaining
@@ -282,11 +286,16 @@ the request buckets `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10`
 or the long-operation buckets `0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600,
 1800` (`RequestDurationBuckets`, `LongOperationDurationBuckets`). `Registry`
 holds a service's own families; the installed `Telemetry`'s registry renders
-on every `/metrics`.
+on every `/metrics`. Several registries can add samples to one family, so the
+rendered text groups each family's samples under its one header, families in
+first-appearance order.
 
 Boundaries record without per-call code: the public HTTP middleware observes
 `http_server_request_duration_seconds{service,route,method,status_class}`, or
-`http_server_stream_duration_seconds` for a long route; internal gRPC
+`http_server_stream_duration_seconds` for a long route (`route` is the
+registered pattern or `unmatched`, never the path; `method` keeps the nine
+standard methods and is `_OTHER` for any other; health checks and `/metrics`
+are not observed); internal gRPC
 `grpc_server_request_duration_seconds{service,method,code}`; named database
 statements and lock acquisitions
 `db_client_operation_duration_seconds{service,operation,outcome}`.
@@ -373,3 +382,10 @@ Pool waits retain `db_pool_wait_count_total` and
 `db_pool_wait_duration_seconds_total`; `db_pool_open_connections`,
 `db_pool_in_use_connections` and `db_pool_idle_connections` describe actual Go
 SQL pools. They do not measure query execution time.
+
+## Import boundary
+
+This package owns process lifecycle only. Its production files import no
+public-API domain package (agent, session, drive, vault and the others
+`ForbiddenImportPrefixes` lists), no workload-specific or control-plane
+package, and not `internal/dbconnect`; `AssertNoForbiddenImports` checks it.

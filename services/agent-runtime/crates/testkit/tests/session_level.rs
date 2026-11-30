@@ -1,12 +1,18 @@
 use serde_json::json;
+use std::collections::BTreeSet;
 use tetral_runtime_core::ids::RescheduleBudget;
-use tetral_runtime_core::machine_table::{MachineRow, parse_machine_table};
+use tetral_runtime_core::ids::{ComputerId, DriveId};
+use tetral_runtime_core::machine_table::{
+    DriveExclude, MachineKind, MachineRow, MachineTableParseFailure, apply_machine_message,
+    parse_machine_message, parse_machine_table,
+};
 use tetral_runtime_core::session::{RetryBudgets, SessionGone, SessionHandle};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_testkit::fake_bridge::panic_site;
 use tetral_runtime_testkit::pod_harness::recorded_telemetry;
+use tetral_runtime_testkit::vectors::{read_vector, vector_files};
 use tetral_runtime_testkit::{TestClock, run};
 
 mod command_pod;
@@ -707,4 +713,103 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
         );
         pod.root.close().await;
     });
+}
+
+fn machine_row(
+    id: &str,
+    kind: MachineKind,
+    directory: &str,
+    networking: Option<serde_json::Value>,
+    exclude: Vec<DriveExclude>,
+) -> MachineRow {
+    MachineRow {
+        computer_id: ComputerId(id.to_owned()),
+        kind,
+        working_directory: directory.to_owned(),
+        networking,
+        drive_exclude: exclude,
+    }
+}
+
+#[test]
+fn each_sessions_machine_table_from_the_producer_reads_as_its_own_computers() {
+    assert_eq!(
+        vector_files("machine-table"),
+        BTreeSet::from(["two-sessions-one-device.json".to_owned()])
+    );
+    let vector = read_vector("machine-table", "two-sessions-one-device.json");
+    let table = |session: &str| {
+        parse_machine_table(&vector[session]["table"].to_string())
+            .expect("the producer's machine table parses")
+    };
+    let default = table("default");
+    assert_eq!(
+        default,
+        vec![
+            machine_row(
+                "comp_0000000000000001",
+                MachineKind::User,
+                "/Users/me/one",
+                Some(json!({"type": "blocked"})),
+                vec![DriveExclude {
+                    drive_id: DriveId("drive_team".to_owned()),
+                    paths: vec!["datasets/".to_owned(), "tmp/".to_owned()],
+                }],
+            ),
+            machine_row(
+                "comp_0000000000000002",
+                MachineKind::Cloud,
+                "/workspace",
+                None,
+                vec![]
+            ),
+        ]
+    );
+    let unrestricted = table("unrestricted");
+    let user = machine_row(
+        "comp_0000000000000003",
+        MachineKind::User,
+        "/Users/me/two",
+        Some(json!({"type": "unrestricted"})),
+        vec![],
+    );
+    assert_eq!(unrestricted, vec![user.clone()]);
+    let messages: Vec<_> = vector["unrestricted"]["messages"]
+        .as_array()
+        .expect("the producer's messages are a list")
+        .iter()
+        .map(|message| {
+            parse_machine_message(&message.to_string()).expect("the producer's message parses")
+        })
+        .collect();
+    let added = apply_machine_message(&unrestricted, &messages[0]);
+    assert_eq!(
+        added,
+        vec![
+            user.clone(),
+            machine_row(
+                "comp_0000000000000004",
+                MachineKind::Cloud,
+                "/srv",
+                None,
+                vec![]
+            ),
+        ]
+    );
+    assert_eq!(apply_machine_message(&added, &messages[1]), vec![user]);
+    assert!(
+        vector["default"]["messages"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    );
+
+    let mut without = vector["default"]["table"].clone();
+    without[0]
+        .as_object_mut()
+        .expect("a machine row is an object")
+        .remove("networking");
+    assert_eq!(
+        parse_machine_table(&without.to_string()),
+        Err(MachineTableParseFailure)
+    );
 }

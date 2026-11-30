@@ -10,7 +10,6 @@ func TestSDKCompatibilitySessionNullClearsSurviveServiceAndStore(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	created := env.createSession(t, `{
 		"agent":"agent_http_session",
-		"environment_id":"env_http_session",
 		"title":"before",
 		"metadata":{"team":"runtime","region":"iad"},
 		"vault_ids":[]

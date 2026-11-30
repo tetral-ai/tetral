@@ -12,7 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/integration/transporttest"
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/environment"
 	"github.com/tetral-ai/tetral/internal/id"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/kubernetes"
@@ -92,14 +91,10 @@ func createRowsSession(ctx context.Context, t *testing.T, admin *sql.DB, client 
 	if err != nil {
 		t.Fatalf("the API creates the Agent: %v", err)
 	}
-	environment, err := environment.NewService(environment.NewPostgreSQLEnvironmentStore(client)).Create(ctx, workspace.DefaultID, environment.CreateEnvironmentRequest{Name: id.New("stored_rows_")})
-	if err != nil {
-		t.Fatalf("the API creates the Environment: %v", err)
-	}
 	version := 1
 	sessions = session.NewService(agents, nil, session.NewPostgreSQLSessionStore(client))
 	response, err := sessions.Create(ctx, workspace.DefaultID, session.CreateRequest{
-		Agent: session.AgentReference{ID: created.ID, Version: &version}, EnvironmentID: environment.ID,
+		Agent: session.AgentReference{ID: created.ID, Version: &version},
 	})
 	if err != nil {
 		t.Fatalf("the API creates the Session: %v", err)

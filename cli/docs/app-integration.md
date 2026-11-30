@@ -299,9 +299,10 @@ computer; the next start then counts every earlier process as gone.
 ## 8. Steps 6 to 8: Sessions on the machine
 
 The developer lists the machine in a Session's `computers` as
-`{instance_id, working_directory}`, with an optional `networking` of
-`{"type": "blocked"}` (the default) or `{"type": "unrestricted"}`, beside at
-least one cloud computer, or adds it to an idle Session with
+`{"type": "user", instance_id, working_directory}`, with an optional
+`networking` of `{"type": "blocked"}` (the default) or
+`{"type": "unrestricted"}`, alone or beside cloud computers, or adds it to an
+idle Session with
 `POST /v1/sessions/{session_id}/computers`. The instance need not be online.
 
 Acme takes `working_directory` from the system folder picker, so the folder

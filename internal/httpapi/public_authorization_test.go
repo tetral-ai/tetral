@@ -29,7 +29,6 @@ func TestPublicOperationRouteCoverage(t *testing.T) {
 		"api stubs": httpapi.NewRouter(nil, ""),
 		"api configured": httpapi.NewRouter(httpapi.NewSessionHandler(nil), "",
 			httpapi.WithAgentHandler(httpapi.NewAgentHandler(nil)),
-			httpapi.WithEnvironmentHandler(httpapi.NewEnvironmentHandler(nil)),
 			httpapi.WithVaultHandler(httpapi.NewVaultHandler(nil)),
 			httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(nil)),
 			httpapi.WithSessionEventListHandler(eventstream.NewListHandler(nil))),
@@ -326,7 +325,7 @@ func TestPublicAuthorizationSessionRoutesResolveIdentityOnly(t *testing.T) {
 		business                 string
 		status                   int
 	}{
-		{"create", http.MethodPost, "/v1/sessions", `{"agent":"agent_gate","environment_id":"env_gate","vault_ids":[]}`, router, "", call("Create"), http.StatusOK},
+		{"create", http.MethodPost, "/v1/sessions", `{"agent":"agent_gate","vault_ids":[]}`, router, "", call("Create"), http.StatusOK},
 		{"list", http.MethodGet, "/v1/sessions", "", router, "", call("List"), http.StatusOK},
 		{"retrieve", http.MethodGet, sessionPath, "", router, "", call("Get", sessionOnly...), http.StatusOK},
 		{"update", http.MethodPost, sessionPath, `{"title":"gate"}`, router, call("LookupSession", sessionOnly...), call("Update", sessionOnly...), http.StatusOK},

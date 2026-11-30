@@ -51,9 +51,7 @@ fallback.
 
 The administrative connection must authenticate as a PostgreSQL superuser
 (`rolsuper=true`); `CREATEROLE` or migration-role membership is insufficient.
-Role declarations are validated before schema or role changes. The canonical
-schema includes Git identities and Environment build observation directly in
-its initial tables.
+Role declarations are validated before schema or role changes.
 
 `internal/schemaidentity` owns the sole current version/checksum without database
 or driver dependencies. Storage binds it to the exact ordered initial DDL payload.

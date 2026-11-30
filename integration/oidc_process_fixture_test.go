@@ -124,8 +124,6 @@ func (d *oidcDeveloper) created(t *testing.T, path string, body any) string {
 
 func (d *oidcDeveloper) session(t *testing.T, name string) string {
 	t.Helper()
-	environment := d.created(t, "/v1/environments?beta=true", map[string]any{"name": name + "-environment",
-		"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}})
 	var agent struct {
 		ID      string `json:"id"`
 		Version int    `json:"version"`
@@ -135,7 +133,7 @@ func (d *oidcDeveloper) session(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	session := d.created(t, "/v1/sessions?beta=true", map[string]any{"agent": map[string]any{"type": "agent", "id": agent.ID, "version": agent.Version},
-		"environment_id": environment, "vault_ids": []string{}})
+		"vault_ids": []string{}})
 	var read struct {
 		ID string `json:"id"`
 	}

@@ -38,7 +38,7 @@ func TestTheAPIAdmitsTheLineupAndRefusesEveryOtherModel(t *testing.T) {
 	replaceStoredAgentModel(t, env, seeded, "anthropic/claude-opus-5-5", "example/unlisted-model")
 	assertUnsupportedModel(t, env.request(http.MethodPost, "/v1/agents/"+seeded, `{"version":1,"description":"keeps its model"}`), "an omitted model")
 	sessionsBefore := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM sessions WHERE workspace_id=$1`, workspace.DefaultID)
-	assertUnsupportedModel(t, env.request(http.MethodPost, "/v1/sessions", env.createBody(seeded, env.environmentID, env.vaultID)), "the seeded Agent's first version")
+	assertUnsupportedModel(t, env.request(http.MethodPost, "/v1/sessions", env.createBody(seeded, env.vaultID)), "the seeded Agent's first version")
 	if after := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM sessions WHERE workspace_id=$1`, workspace.DefaultID); after != sessionsBefore {
 		t.Fatalf("Session count after the refused creation = %d; want %d", after, sessionsBefore)
 	}

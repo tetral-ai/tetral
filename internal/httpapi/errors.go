@@ -11,7 +11,6 @@ import (
 	computerErrors "github.com/tetral-ai/tetral/internal/computer"
 	driveErrors "github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/drive/skillpackage"
-	environmentErrors "github.com/tetral-ai/tetral/internal/environment"
 	instanceErrors "github.com/tetral-ai/tetral/internal/instance"
 	sessionErrors "github.com/tetral-ai/tetral/internal/session"
 	sessionEventErrors "github.com/tetral-ai/tetral/internal/sessionevent"
@@ -138,10 +137,6 @@ func classifyError(err error) errorClassification {
 	var agentValidation *agentErrors.ValidationError
 	var agentConflict *agentErrors.ConflictError
 
-	var envNotFound *environmentErrors.NotFoundError
-	var envValidation *environmentErrors.ValidationError
-	var envConflict *environmentErrors.ConflictError
-
 	var vaultNotFound *vaultErrors.NotFoundError
 	var vaultValidation *vaultErrors.ValidationError
 	var vaultConflict *vaultErrors.ConflictError
@@ -164,7 +159,6 @@ func classifyError(err error) errorClassification {
 	var computerNotFound *computerErrors.NotFoundError
 	var computerNotAttachable *computerErrors.NotAttachableError
 	var computerAlreadyAttached *computerErrors.AlreadyAttachedError
-	var lastCloudComputer *computerErrors.LastCloudComputerError
 	var requestAlreadyClaimed *computerErrors.RequestAlreadyClaimedError
 	var requestNotPending *computerErrors.RequestNotPendingError
 	var requestNotClaimed *computerErrors.RequestNotClaimedError
@@ -227,12 +221,6 @@ func classifyError(err error) errorClassification {
 		return classified(http.StatusBadRequest, "invalid_request_error", agentValidation.Message)
 	case errors.As(err, &agentConflict):
 		return classified(http.StatusConflict, "conflict_error", agentConflict.Message)
-	case errors.As(err, &envNotFound):
-		return classified(http.StatusNotFound, "not_found_error", envNotFound.Message)
-	case errors.As(err, &envValidation):
-		return classified(http.StatusBadRequest, "invalid_request_error", envValidation.Message)
-	case errors.As(err, &envConflict):
-		return classified(http.StatusConflict, "conflict_error", envConflict.Message)
 	case errors.As(err, &vaultNotFound):
 		return classified(http.StatusNotFound, "not_found_error", vaultNotFound.Message)
 	case errors.As(err, &vaultValidation):
@@ -258,8 +246,6 @@ func classifyError(err error) errorClassification {
 		return classified(http.StatusConflict, "instance_not_attachable_error", computerNotAttachable.Error())
 	case errors.As(err, &computerAlreadyAttached):
 		return classified(http.StatusConflict, "computer_already_attached_error", computerAlreadyAttached.Error())
-	case errors.As(err, &lastCloudComputer):
-		return classified(http.StatusConflict, "invalid_request_error", lastCloudComputer.Error())
 	case errors.As(err, &requestAlreadyClaimed):
 		return classified(http.StatusConflict, "request_already_claimed_error", requestAlreadyClaimed.Error())
 	case errors.As(err, &requestNotPending):

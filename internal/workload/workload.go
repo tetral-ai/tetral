@@ -1,4 +1,3 @@
-// Package workload owns shared service lifecycle concerns.
 package workload
 
 import (
@@ -25,13 +24,10 @@ import (
 	"time"
 )
 
-// NewLogger is a synchronous adapter for prompt-return writers and embedded tests.
-// Production process commands own NewProcessLogger and its bounded shutdown.
 func NewLogger(writer io.Writer, serviceName, deploymentEnvironment, serviceVersion string) *slog.Logger {
 	return NewLoggerWithConfig(writer, serviceName, deploymentEnvironment, serviceVersion, DefaultDiagnosticConfig())
 }
 
-// NewLoggerWithConfig is NewLogger under cfg's level and limits.
 func NewLoggerWithConfig(writer io.Writer, serviceName, deploymentEnvironment, serviceVersion string, cfg DiagnosticConfig) *slog.Logger {
 	if writer == nil {
 		writer = os.Stderr
@@ -40,14 +36,6 @@ func NewLoggerWithConfig(writer io.Writer, serviceName, deploymentEnvironment, s
 	return newDiagnosticLogger(promptDiagnosticWriter{writer, &state.counts}, serviceName, deploymentEnvironment, serviceVersion, state)
 }
 
-// Readiness tracks whether a workload can receive traffic.
-//
-// A workload may register a single readiness dependency (a live ready-check such as a
-// Kubernetes cache sync state). When set, the workload is serving-ready only while the
-// lifecycle state is ready AND the dependency reports ready. Shutdown state always wins:
-// once draining begins the workload is unready regardless of the dependency. The hook is
-// generic on purpose — internal/workload owns lifecycle only and holds no workload-
-// specific behavior.
 type Readiness struct {
 	state      atomic.Int32
 	dependency func() bool
@@ -59,13 +47,10 @@ const (
 	readinessShuttingDown
 )
 
-// NewReadiness creates a readiness tracker that starts false.
 func NewReadiness() *Readiness {
 	return &Readiness{}
 }
 
-// WithReadinessDependency registers a live ready-check that must also pass for the
-// workload to report ready. It is composed with lifecycle state, never replacing it.
 func (r *Readiness) WithReadinessDependency(dependency func() bool) *Readiness {
 	if r != nil {
 		r.dependency = dependency
@@ -73,22 +58,18 @@ func (r *Readiness) WithReadinessDependency(dependency func() bool) *Readiness {
 	return r
 }
 
-// MarkReady marks dependencies ready.
-// The process's first readiness to pass completes its service_pod cold start.
 func (r *Readiness) MarkReady() {
 	if r != nil && r.state.CompareAndSwap(readinessNotReady, readinessReady) && r.dependency == nil {
 		completeProcessColdStart()
 	}
 }
 
-// BeginShutdown marks the workload unready for shutdown.
 func (r *Readiness) BeginShutdown() {
 	if r != nil {
 		r.state.Store(readinessShuttingDown)
 	}
 }
 
-// Ready reports whether the workload is serving-ready.
 func (r *Readiness) Ready() bool {
 	if r == nil || r.state.Load() != readinessReady {
 		return false
@@ -117,12 +98,9 @@ func (r *Readiness) message() string {
 	}
 }
 
-// Metric is one Prometheus/OpenMetrics-compatible sample emitted by a service
-// metrics collector. Names, types, and labels are internal constants; values
-// must not contain request bodies, credentials, prompts, or other user data.
 type Metric struct {
 	Name string
-	// Family is the header name for histogram bucket/count/sum samples.
+
 	Family string
 	Help   string
 	Type   string
@@ -148,8 +126,6 @@ type namedMetricsCollector struct {
 
 type HealthRouterOption func(*healthRouterConfig)
 
-// WithMetricsCollector attaches a service-local metrics collector to /metrics.
-// The collector name is used only for a safe internal error counter label.
 func WithMetricsCollector(name string, collect MetricsCollector) HealthRouterOption {
 	return func(cfg *healthRouterConfig) {
 		if collect == nil {
@@ -166,12 +142,7 @@ type DBStatsProvider interface {
 	Stats() sql.DBStats
 }
 
-// HTTPMetrics observes one service's HTTP requests by route pattern:
-// http_server_request_duration_seconds, or, for a route its owner marks long
-// (a stream, a content transfer), http_server_stream_duration_seconds.
-// Health checks and /metrics are never observed.
 type HTTPMetrics struct {
-	// Operations records the shutdown phases of the service's listeners.
 	Operations *OperationMetrics
 	service    string
 	registry   *Registry
@@ -179,8 +150,6 @@ type HTTPMetrics struct {
 	streams    *Histogram
 }
 
-// NewHTTPMetrics requires the owning service name from the closed workload
-// domain; see NewOperationMetrics.
 func NewHTTPMetrics(service string) *HTTPMetrics {
 	registry := NewRegistry(service)
 	return &HTTPMetrics{
@@ -192,8 +161,6 @@ func NewHTTPMetrics(service string) *HTTPMetrics {
 	}
 }
 
-// ObserveHTTPRoute records one request to route, its registered pattern or
-// "unmatched", never its path.
 func (m *HTTPMetrics) ObserveHTTPRoute(route, method string, statusCode int, duration time.Duration, long bool) {
 	if m == nil {
 		return
@@ -205,8 +172,6 @@ func (m *HTTPMetrics) ObserveHTTPRoute(route, method string, statusCode int, dur
 	histogram.Observe(duration.Seconds(), m.service, defaultString(route, "unmatched"), HTTPMethodLabel(method), httpStatusClass(statusCode))
 }
 
-// HTTPMethodLabel keeps the nine standard methods and maps every other one
-// to _OTHER.
 func HTTPMethodLabel(method string) string {
 	switch method {
 	case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "TRACE":
@@ -234,10 +199,7 @@ func (m *HTTPMetrics) Collector() MetricsCollector {
 	}
 }
 
-// GRPCMetrics observes grpc_server_request_duration_seconds for the methods
-// of the registered service descriptors; any other method is unknown_method.
 type GRPCMetrics struct {
-	// Operations records the shutdown phases of the service's gRPC servers.
 	Operations *OperationMetrics
 	service    string
 	registry   *Registry
@@ -246,8 +208,6 @@ type GRPCMetrics struct {
 	methods    map[string]bool
 }
 
-// NewGRPCMetrics requires the owning service name from the closed workload
-// domain; see NewOperationMetrics.
 func NewGRPCMetrics(service string) *GRPCMetrics {
 	registry := NewRegistry(service)
 	return &GRPCMetrics{
@@ -259,8 +219,6 @@ func NewGRPCMetrics(service string) *GRPCMetrics {
 	}
 }
 
-// SetMethods installs the registered descriptors' full method names before
-// the listener admits calls.
 func (m *GRPCMetrics) SetMethods(methods []string) {
 	if m == nil {
 		return
@@ -313,7 +271,6 @@ func DBStatsMetrics(pool string, provider DBStatsProvider) MetricsCollector {
 	}
 }
 
-// HealthRouter returns a small router for health/readiness probes.
 func HealthRouter(readiness *Readiness, options ...HealthRouterOption) http.Handler {
 	cfg := healthRouterConfig{}
 	for _, option := range options {
@@ -342,8 +299,6 @@ func HealthRouter(readiness *Readiness, options ...HealthRouterOption) http.Hand
 	return mux
 }
 
-// RuntimeMetricsTextWith renders Go runtime metrics plus already-collected
-// service-local samples for services that own a custom metrics handler.
 func RuntimeMetricsTextWith(extra []Metric) string {
 	return runtimeMetricsText(extra)
 }
@@ -373,11 +328,6 @@ func runtimeMetricsText(extra []Metric) string {
 	return builder.String()
 }
 
-// groupMetricFamilies stably reorders samples so each family is contiguous.
-// The text exposition format requires every sample of a family to follow its
-// single HELP/TYPE header, and several owning registries (HTTP, gRPC and
-// service-owned) contribute to the shared operation histogram. Families keep
-// their first-appearance order; samples keep collector order within a family.
 func groupMetricFamilies(metrics []Metric) []Metric {
 	var order []string
 	byFamily := map[string][]Metric{}
@@ -473,7 +423,6 @@ func defaultString(value string, fallback string) string {
 	return value
 }
 
-// Config controls a workload HTTP lifecycle.
 type Config struct {
 	ServiceName           string
 	DeploymentEnvironment string
@@ -491,7 +440,6 @@ type Config struct {
 	Metrics               *OperationMetrics
 }
 
-// Run validates config, serves HTTP, and gracefully drains on ctx cancellation.
 func Run(ctx context.Context, cfg Config) error {
 	if cfg.ServiceName == "" {
 		return fmt.Errorf("service name is required")
@@ -592,8 +540,7 @@ func Run(ctx context.Context, cfg Config) error {
 			slog.String("readiness.state", cfg.Readiness.message()),
 		)
 	case serveErr = <-serverErr:
-		// A serve error drains like a signal: flip /ready false before draining so
-		// load balancers stop routing during the drain window, matching the signal branch.
+
 		if cfg.Readiness != nil {
 			cfg.Readiness.BeginShutdown()
 		}
@@ -615,8 +562,7 @@ func Run(ctx context.Context, cfg Config) error {
 		cancelWork()
 		_ = server.Close()
 	}
-	// Shutdown joins connections only on its successful path. The explicit handler
-	// join also covers forced close and hijacked handlers before resource owners exit.
+
 	handlersDone := make(chan struct{})
 	go func() { users.active.Wait(); close(handlersDone) }()
 	select {
@@ -650,8 +596,6 @@ func Run(ctx context.Context, cfg Config) error {
 	return shutdownErr
 }
 
-// Synchronize admission with WaitGroup.Add so no request can become a resource
-// user after shutdown has begun waiting for the final handlers.
 type httpHandlerOwner struct {
 	mu       sync.Mutex
 	stopping bool
@@ -674,21 +618,13 @@ func (o *httpHandlerOwner) wrap(next http.Handler) http.Handler {
 	})
 }
 
-// ForbiddenImportPrefixes returns packages the lifecycle package must not import.
-// internal/workload owns process lifecycle only, never public API domain services
-// or workload-specific control-plane behavior. The set covers both contract
-// categories: public-API domain packages and workload-specific / control-plane
-// packages. internal/dbconnect is a pre-existing pure-infrastructure guard kept on
-// top of the contract floor (the floor is a minimum, not a maximum).
 func ForbiddenImportPrefixes() []string {
 	return []string{
-		// Public-API domain packages.
 		"github.com/tetral-ai/tetral/internal/agent",
 		"github.com/tetral-ai/tetral/internal/auth",
 		"github.com/tetral-ai/tetral/internal/blob",
 		"github.com/tetral-ai/tetral/internal/drive",
 		"github.com/tetral-ai/tetral/internal/encryption",
-		"github.com/tetral-ai/tetral/internal/environment",
 		"github.com/tetral-ai/tetral/internal/eventstream",
 		"github.com/tetral-ai/tetral/internal/httpapi",
 		"github.com/tetral-ai/tetral/internal/imagestore",
@@ -696,18 +632,17 @@ func ForbiddenImportPrefixes() []string {
 		"github.com/tetral-ai/tetral/internal/sessionevent",
 		"github.com/tetral-ai/tetral/internal/vault",
 		"github.com/tetral-ai/tetral/internal/workspace",
-		// Workload-specific / control-plane packages.
+
 		"github.com/tetral-ai/tetral/services/event-stream",
 		"github.com/tetral-ai/tetral/internal/internalgrpc",
 		"github.com/tetral-ai/tetral/internal/kubernetes",
 		"github.com/tetral-ai/tetral/internal/tetralapi",
 		"github.com/tetral-ai/tetral/services/bridge",
-		// Pre-existing pure-infrastructure guard retained on top of the floor.
+
 		"github.com/tetral-ai/tetral/internal/dbconnect",
 	}
 }
 
-// AssertNoForbiddenImports scans production Go files in dir for forbidden imports.
 func AssertNoForbiddenImports(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

@@ -45,8 +45,8 @@ func newSessionStatusFixture(t *testing.T, sessionID, mainID string) *sessionSta
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, f.bindingID, 1, f.podUID)
 	if result, err := admin.ExecContext(context.Background(), `UPDATE computers
 		SET association_state='attached', execution_state='waiting', detached_at=NULL
-		WHERE workspace_id='default' AND session_id=$1 AND id=$2 AND kind='cloud' AND environment_id=$3`,
-		sessionID, "comp_"+sessionID, "env_"+sessionID); err != nil {
+		WHERE workspace_id='default' AND session_id=$1 AND id=$2 AND kind='cloud'`,
+		sessionID, "comp_"+sessionID); err != nil {
 		t.Fatalf("seed cloud computer: %v", err)
 	} else if rows, err := result.RowsAffected(); err != nil || rows != 1 {
 		t.Fatalf("seed cloud computer: rows=%d err=%v", rows, err)
@@ -197,7 +197,7 @@ func TestSessionStatusFollowsEveryThread(t *testing.T) {
 	if status, _, _ := f.runtimeStatus(); status != "running" || slices.Contains(f.primaryTypes(), "session.status_idle") {
 		t.Fatalf("after the main idle with the child running: status %s, primary %q; want running and no session.status_idle", status, f.primaryTypes())
 	}
-	if code, errorType := f.post("/v1/sessions/"+sessionID+"/computers", "add-while-child-runs", `{"environment_id":"env_`+sessionID+`"}`); code != http.StatusConflict || errorType != "invalid_request_error" {
+	if code, errorType := f.post("/v1/sessions/"+sessionID+"/computers", "add-while-child-runs", `{"type":"cloud"}`); code != http.StatusConflict || errorType != "invalid_request_error" {
 		t.Fatalf("computer addition while the child runs = %d %s; want 409 invalid_request_error", code, errorType)
 	}
 

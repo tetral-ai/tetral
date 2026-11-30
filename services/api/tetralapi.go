@@ -24,7 +24,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/encryption"
-	"github.com/tetral-ai/tetral/internal/environment"
 	"github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/session"
@@ -221,14 +220,12 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 	}()
 
 	agentStore := agent.NewPostgreSQLAgentStore(cfg.RuntimeClient)
-	environmentStore := environment.NewPostgreSQLEnvironmentStore(cfg.RuntimeClient)
 	vaultStore := vault.NewPostgreSQLVaultStore(cfg.RuntimeClient)
 	credentialStore := vault.NewPostgreSQLCredentialStore(cfg.RuntimeClient, encryptor)
 	sessionStore := session.NewPostgreSQLSessionStore(
 		cfg.RuntimeClient,
 		session.WithPageTokenSecret(eventPageTokenSecret),
 	)
-	environmentService := environment.NewService(environmentStore)
 	vaultService := vault.NewService(vaultStore, credentialStore)
 
 	sessionEventService := sessionevent.NewService(
@@ -258,7 +255,6 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 	routerOpts := []httpapi.RouterOption{
 		httpapi.WithInternalPrincipalVerifier(principalVerifier),
 		httpapi.WithAgentHandler(httpapi.NewAgentHandler(agentService)),
-		httpapi.WithEnvironmentHandler(httpapi.NewEnvironmentHandler(environmentService)),
 		httpapi.WithVaultHandler(httpapi.NewVaultHandler(vaultService)),
 		httpapi.WithSessionEventHandler(sessionEventHandler),
 		httpapi.WithSessionEventListHandler(sessionEventListHandler),

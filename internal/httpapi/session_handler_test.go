@@ -425,44 +425,40 @@ func TestCreateSessionRejectsNullAndNonStringFieldsBeforeService(t *testing.T) {
 	}{
 		{
 			name: "metadata null",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"metadata":null}`,
+			body: `{"agent":"agent_test","vault_ids":[],"metadata":null}`,
 		},
 		{
 			name: "metadata value null",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"metadata":{"team":null}}`,
+			body: `{"agent":"agent_test","vault_ids":[],"metadata":{"team":null}}`,
 		},
 		{
 			name: "metadata value number",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"metadata":{"team":42}}`,
+			body: `{"agent":"agent_test","vault_ids":[],"metadata":{"team":42}}`,
 		},
 		{
 			name: "agent version null",
-			body: `{"agent":{"id":"agent_test","version":null},"environment_id":"env_test","vault_ids":[]}`,
+			body: `{"agent":{"id":"agent_test","version":null},"vault_ids":[]}`,
 		},
 		{
 			name: "agent version string",
-			body: `{"agent":{"id":"agent_test","version":"2"},"environment_id":"env_test","vault_ids":[]}`,
+			body: `{"agent":{"id":"agent_test","version":"2"},"vault_ids":[]}`,
 		},
 		{
 			name: "agent version zero",
-			body: `{"agent":{"id":"agent_test","version":0},"environment_id":"env_test","vault_ids":[]}`,
+			body: `{"agent":{"id":"agent_test","version":0},"vault_ids":[]}`,
 		},
 		{
 			name: "agent version beyond PostgreSQL integer",
-			body: `{"agent":{"id":"agent_test","version":2147483648},"environment_id":"env_test","vault_ids":[]}`,
+			body: `{"agent":{"id":"agent_test","version":2147483648},"vault_ids":[]}`,
 			want: "agent.version must be an integer from 1 to 2147483647",
 		},
 		{
 			name: "agent type null",
-			body: `{"agent":{"type":null,"id":"agent_test"},"environment_id":"env_test","vault_ids":[]}`,
-		},
-		{
-			name: "environment id null",
-			body: `{"agent":"agent_test","environment_id":null,"vault_ids":[]}`,
+			body: `{"agent":{"type":null,"id":"agent_test"},"vault_ids":[]}`,
 		},
 		{
 			name: "title with U+0000",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"title":"a\u0000b"}`,
+			body: `{"agent":"agent_test","vault_ids":[],"title":"a\u0000b"}`,
 			want: "request body must not contain U+0000",
 		},
 	}
@@ -498,23 +494,23 @@ func TestCreateSessionRequiresExplicitVaultIDsBeforeService(t *testing.T) {
 	}{
 		{
 			name: "missing vault_ids",
-			body: `{"agent":"agent_test","environment_id":"env_test"}`,
+			body: `{"agent":"agent_test"}`,
 		},
 		{
 			name: "null vault_ids",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":null}`,
+			body: `{"agent":"agent_test","vault_ids":null}`,
 		},
 		{
 			name: "non array vault_ids",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":"vlt_test"}`,
+			body: `{"agent":"agent_test","vault_ids":"vlt_test"}`,
 		},
 		{
 			name: "non string vault id",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[42]}`,
+			body: `{"agent":"agent_test","vault_ids":[42]}`,
 		},
 		{
 			name: "null vault id",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[null]}`,
+			body: `{"agent":"agent_test","vault_ids":[null]}`,
 		},
 	}
 	for _, tc := range tests {
@@ -542,7 +538,7 @@ func TestCreateSessionRequiresExplicitVaultIDsBeforeService(t *testing.T) {
 func TestCreateSessionPreservesOmittedAgentVersionAsLatest(t *testing.T) {
 	service := &recordingCreateSessionService{}
 	router := newSessionHTTPTestRouterWithCreateService(service)
-	body := `{"agent":{"id":"agent_test"},"environment_id":"env_test","vault_ids":[]}`
+	body := `{"agent":{"id":"agent_test"},"vault_ids":[]}`
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/v1/sessions?beta=true", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
@@ -564,7 +560,7 @@ func TestCreateSessionPreservesOmittedAgentVersionAsLatest(t *testing.T) {
 func TestCreateSessionAcceptsProviderSelector(t *testing.T) {
 	service := &recordingCreateSessionService{}
 	router := newSessionHTTPTestRouterWithCreateService(service)
-	body := `{"agent":"agent_test","environment_id":"env_test","vault_ids":["vlt_test"],"providers":{"anthropic":{"credential_id":"cred_provider"}}}`
+	body := `{"agent":"agent_test","vault_ids":["vlt_test"],"providers":{"anthropic":{"credential_id":"cred_provider"}}}`
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/v1/sessions?beta=true", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
@@ -589,13 +585,13 @@ func TestCreateSessionRejectsMalformedProvidersBeforeService(t *testing.T) {
 		name string
 		body string
 	}{
-		{"null providers", `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"providers":null}`},
-		{"array providers", `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"providers":[]}`},
-		{"null selector", `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"providers":{"anthropic":null}}`},
-		{"selector array", `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"providers":{"anthropic":[]}}`},
-		{"missing credential", `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"providers":{"anthropic":{}}}`},
-		{"empty credential", `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"providers":{"anthropic":{"credential_id":""}}}`},
-		{"extra selector field", `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"providers":{"anthropic":{"credential_id":"cred_provider","extra":"x"}}}`},
+		{"null providers", `{"agent":"agent_test","vault_ids":[],"providers":null}`},
+		{"array providers", `{"agent":"agent_test","vault_ids":[],"providers":[]}`},
+		{"null selector", `{"agent":"agent_test","vault_ids":[],"providers":{"anthropic":null}}`},
+		{"selector array", `{"agent":"agent_test","vault_ids":[],"providers":{"anthropic":[]}}`},
+		{"missing credential", `{"agent":"agent_test","vault_ids":[],"providers":{"anthropic":{}}}`},
+		{"empty credential", `{"agent":"agent_test","vault_ids":[],"providers":{"anthropic":{"credential_id":""}}}`},
+		{"extra selector field", `{"agent":"agent_test","vault_ids":[],"providers":{"anthropic":{"credential_id":"cred_provider","extra":"x"}}}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -623,7 +619,7 @@ func TestCreateSessionResponseIncludesNullDeploymentID(t *testing.T) {
 	service := &recordingCreateSessionService{}
 	router := newSessionHTTPTestRouterWithCreateService(service)
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/v1/sessions?beta=true", strings.NewReader(`{"agent":"agent_test","environment_id":"env_test","vault_ids":[]}`))
+	request := httptest.NewRequest(http.MethodPost, "/v1/sessions?beta=true", strings.NewReader(`{"agent":"agent_test","vault_ids":[]}`))
 	request.Header.Set("Content-Type", "application/json")
 	setAuthHeader(request)
 

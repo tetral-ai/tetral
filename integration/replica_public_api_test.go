@@ -144,12 +144,10 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 		t.Fatal(err)
 	}
 	here, there := newPublicDeveloper(t, edges[0].URL, standard), newPublicDeveloper(t, edges[1].URL, standard)
-	var report struct{ SessionID, AgentID, EnvironmentID string }
-	report.EnvironmentID, _ = here.object(t, http.MethodPost, "/v1/environments?beta=true", map[string]any{"name": "replica-public-environment",
-		"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}})["id"].(string)
+	var report struct{ SessionID, AgentID string }
 	report.AgentID, _ = here.object(t, http.MethodPost, "/v1/agents?beta=true", map[string]any{"name": "replica-public-agent", "model": "anthropic/claude-opus-5-5",
 		"tools": []any{map[string]any{"type": "tetral_agent_toolset"}}})["id"].(string)
-	created := here.object(t, http.MethodPost, "/v1/sessions?beta=true", map[string]any{"agent": report.AgentID, "environment_id": report.EnvironmentID, "vault_ids": []string{}})
+	created := here.object(t, http.MethodPost, "/v1/sessions?beta=true", map[string]any{"agent": report.AgentID, "vault_ids": []string{}})
 	report.SessionID, _ = created["id"].(string)
 	read := there.object(t, http.MethodGet, "/v1/sessions/"+report.SessionID+"?beta=true", nil)
 	if report.SessionID == "" || read["id"] != created["id"] || read["status"] != created["status"] || !reflect.DeepEqual(read["agent"], created["agent"]) {
@@ -286,7 +284,7 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 	if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE workspace_id='default'`).Scan(&sessionsBefore); err != nil {
 		t.Fatal(err)
 	}
-	ordinaryBody, _ := json.Marshal(map[string]any{"agent": report.AgentID, "environment_id": report.EnvironmentID, "vault_ids": []string{}})
+	ordinaryBody, _ := json.Marshal(map[string]any{"agent": report.AgentID, "vault_ids": []string{}})
 	ordinaryCode, ordinaryRaw := replicaPublicLoseResponse(ctx, t, edges[0].Config.Handler, "/v1/sessions?beta=true", standard, string(ordinaryBody), nil)
 	var ordinary struct {
 		ID string `json:"id"`

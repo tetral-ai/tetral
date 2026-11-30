@@ -20,7 +20,6 @@ import (
 
 	"github.com/tetral-ai/tetral/database"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/environment"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -57,7 +56,7 @@ func TestPostgreSQLRoleContractIsIdempotentAndLeastPrivilege(t *testing.T) {
 				defer restoreCloneRoleBoundary(t, admin, cloneOwner, cloneRuntimeRole, declarations)
 				assertExactWorkloadPrivileges(t, admin, roleContract, declarations)
 				for _, statement := range []string{
-					"REVOKE UPDATE ON environments FROM " + pgx.Identifier{declarations.Roles["api"].Name}.Sanitize(),
+					"REVOKE UPDATE ON vaults FROM " + pgx.Identifier{declarations.Roles["api"].Name}.Sanitize(),
 					"GRANT SELECT ON queue_jobs TO " + pgx.Identifier{declarations.Roles["auth"].Name}.Sanitize(),
 					"GRANT UPDATE ON SEQUENCE session_runtime_binding_generation_seq TO " + pgx.Identifier{declarations.Roles["auth"].Name}.Sanitize(),
 					"GRANT EXECUTE ON FUNCTION public.tetral_lock_runtime_process(text,text,text) TO " + pgx.Identifier{declarations.Roles["auth"].Name}.Sanitize(),
@@ -77,7 +76,7 @@ func TestPostgreSQLRoleContractIsIdempotentAndLeastPrivilege(t *testing.T) {
 					}
 				}
 				drift := workloadPrivilegeMismatches(t, admin, roleContract, declarations)
-				for _, want := range []string{"api environments UPDATE", "auth queue_jobs SELECT", "auth session_runtime_binding_generation_seq UPDATE", "auth tetral_lock_runtime_process EXECUTE", "job_runner tetral_lock_runtime_process EXECUTE", "bridge tetral_lock_runtime_process_liveness EXECUTE", "job_runner tetral_lock_runtime_process_liveness EXECUTE", "job_runner runtime_process_liveness UPDATE", "cleanup tetral_job_runner_binding_page EXECUTE", "job_runner tetral_job_runner_binding_upper EXECUTE", "cleanup tetral_cleanup_due_sessions EXECUTE", "cleanup tetral_prune_event_changes EXECUTE", "api tetral_prune_event_idempotency EXECUTE", "api tetral_prune_job_runner_jobs EXECUTE"} {
+				for _, want := range []string{"api vaults UPDATE", "auth queue_jobs SELECT", "auth session_runtime_binding_generation_seq UPDATE", "auth tetral_lock_runtime_process EXECUTE", "job_runner tetral_lock_runtime_process EXECUTE", "bridge tetral_lock_runtime_process_liveness EXECUTE", "job_runner tetral_lock_runtime_process_liveness EXECUTE", "job_runner runtime_process_liveness UPDATE", "cleanup tetral_job_runner_binding_page EXECUTE", "job_runner tetral_job_runner_binding_upper EXECUTE", "cleanup tetral_cleanup_due_sessions EXECUTE", "cleanup tetral_prune_event_changes EXECUTE", "api tetral_prune_event_idempotency EXECUTE", "api tetral_prune_job_runner_jobs EXECUTE"} {
 					if !contains(drift, want) {
 						t.Fatalf("catalog checker missed injected drift %s: %v", want, drift)
 					}
@@ -358,25 +357,8 @@ func assertAPIAndBridgeDurableOperations(t *testing.T, databaseName string, admi
 	if err := tx.Commit(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	assertAPIEnvironmentBuildAdmission(t, databaseName, admin, declarations.Roles["api"])
 	assertBridgeRuntimeRecoveryAdmission(t, databaseName, admin, declarations.Roles["bridge"])
 	assertSameWorkspaceCrossSessionAccess(t, databaseName, declarations)
-}
-
-func assertAPIEnvironmentBuildAdmission(t *testing.T, databaseName string, admin *sql.DB, credential database.RoleCredential) {
-	t.Helper()
-	api := openManagedRoleSQL(t, databaseName, credential)
-	defer func() { _ = api.Close() }()
-	store := environment.NewPostgreSQLEnvironmentStore(dbconnect.NewClientForTesting(api))
-	_, err := store.Create(context.Background(), workspace.ID("ws_contract_a"), environment.CreateEnvironmentRequest{
-		Name: "role-contract-packages",
-		Config: environment.EnvironmentConfig{
-			Packages: environment.PackageMap{"pip": {"pandas==2.2.0"}},
-		},
-	})
-	if err != nil {
-		t.Fatalf("API role package environment creation failed: %v", err)
-	}
 }
 
 func assertBridgeRuntimeRecoveryAdmission(t *testing.T, databaseName string, admin *sql.DB, credential database.RoleCredential) {
@@ -577,14 +559,10 @@ func seedRLSRows(t *testing.T, admin *sql.DB) {
 		workspaceID := "ws_contract_" + suffix
 		agentID := "agt_contract_" + suffix
 		versionID := "agv_contract_" + suffix
-		environmentID := "env_contract_" + suffix
 		if _, err := admin.Exec(`INSERT INTO agents (workspace_id,id,name,created_at,updated_at) VALUES ($1,$2,'contract',clock_timestamp(),clock_timestamp())`, workspaceID, agentID); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := admin.Exec(`INSERT INTO agent_versions (workspace_id,id,agent_id,version,config_json,created_at) VALUES ($1,$2,$3,1,'{}',clock_timestamp())`, workspaceID, versionID, agentID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := admin.Exec(`INSERT INTO environments (workspace_id,id,name,config_json,created_at,updated_at) VALUES ($1,$2,$3,'{}',clock_timestamp(),clock_timestamp())`, workspaceID, environmentID, "contract-"+suffix); err != nil {
 			t.Fatal(err)
 		}
 		sessionCount := 1

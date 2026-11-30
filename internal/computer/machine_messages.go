@@ -22,7 +22,7 @@ type RuntimeRow struct {
 	ComputerID       string                `json:"computerId"`
 	Kind             string                `json:"kind"`
 	WorkingDirectory string                `json:"workingDirectory"`
-	Networking       json.RawMessage       `json:"networking"`
+	Networking       json.RawMessage       `json:"networking,omitempty"`
 	DriveExclude     []RuntimeDriveExclude `json:"driveExclude"`
 }
 

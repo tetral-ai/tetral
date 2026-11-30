@@ -44,12 +44,6 @@ const (
 	OperationDrivesRestore               Operation = "drives.restore"
 	OperationDrivesUpdate                Operation = "drives.update"
 	OperationDrivesUsageRead             Operation = "drives.usage.read"
-	OperationEnvironmentsArchive         Operation = "environments.archive"
-	OperationEnvironmentsCreate          Operation = "environments.create"
-	OperationEnvironmentsDelete          Operation = "environments.delete"
-	OperationEnvironmentsList            Operation = "environments.list"
-	OperationEnvironmentsRead            Operation = "environments.read"
-	OperationEnvironmentsUpdate          Operation = "environments.update"
 	OperationInstanceCredentialsCreate   Operation = "instance_credentials.create"
 	OperationInstanceCredentialsDelete   Operation = "instance_credentials.delete"
 	OperationInstanceCredentialsList     Operation = "instance_credentials.list"
@@ -133,12 +127,6 @@ var registeredOperations = []Operation{
 	OperationDrivesRestore,
 	OperationDrivesUpdate,
 	OperationDrivesUsageRead,
-	OperationEnvironmentsArchive,
-	OperationEnvironmentsCreate,
-	OperationEnvironmentsDelete,
-	OperationEnvironmentsList,
-	OperationEnvironmentsRead,
-	OperationEnvironmentsUpdate,
 	OperationInstanceCredentialsCreate,
 	OperationInstanceCredentialsDelete,
 	OperationInstanceCredentialsList,
@@ -193,7 +181,6 @@ var operationRoutes = []OperationRoute{
 	{"DELETE", "/v1/drives/{drive_id}", OperationDrivesDelete},
 	{"DELETE", "/v1/drives/{drive_id}/files", OperationDriveFilesDelete},
 	{"DELETE", "/v1/drives/{drive_id}/skills/{name}", OperationDriveSkillsDelete},
-	{"DELETE", "/v1/environments/{environment_id}", OperationEnvironmentsDelete},
 	{"DELETE", "/v1/instances/{instance_id}", OperationInstancesDelete},
 	{"DELETE", "/v1/instances/{instance_id}/credentials/{credential_id}", OperationInstanceCredentialsDelete},
 	{"DELETE", "/v1/sessions/{session_id}", OperationSessionsDelete},
@@ -217,8 +204,6 @@ var operationRoutes = []OperationRoute{
 	{"GET", "/v1/drives/{drive_id}/skills/{name}", OperationDriveSkillsRead},
 	{"GET", "/v1/drives/{drive_id}/versions/{version_id}", OperationDriveVersionsRead},
 	{"GET", "/v1/drives/{drive_id}/versions/{version_id}/content", OperationDriveVersionsContentRead},
-	{"GET", "/v1/environments", OperationEnvironmentsList},
-	{"GET", "/v1/environments/{environment_id}", OperationEnvironmentsRead},
 	{"GET", "/v1/instances", OperationInstancesList},
 	{"GET", "/v1/instances/stream", OperationInstancesStream},
 	{"GET", "/v1/instance_requests", OperationInstanceRequestsList},
@@ -250,9 +235,6 @@ var operationRoutes = []OperationRoute{
 	{"POST", "/v1/drives/{drive_id}/restore", OperationDrivesRestore},
 	{"POST", "/v1/drives/{drive_id}/skills", OperationDriveSkillsCreate},
 	{"POST", "/v1/drives/{drive_id}/versions/{version_id}/redact", OperationDriveVersionsRedact},
-	{"POST", "/v1/environments", OperationEnvironmentsCreate},
-	{"POST", "/v1/environments/{environment_id}", OperationEnvironmentsUpdate},
-	{"POST", "/v1/environments/{environment_id}/archive", OperationEnvironmentsArchive},
 	{"POST", "/v1/instances", OperationInstancesCreate},
 	{"POST", "/v1/instances/{instance_id}/credentials", OperationInstanceCredentialsCreate},
 	{"POST", "/v1/instance_requests/{request_id}/claim", OperationInstanceRequestsClaim},

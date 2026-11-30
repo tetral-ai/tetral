@@ -1,8 +1,8 @@
 # internal/computer
 
 This package owns a Session's computers: the machines its tools run
-on. A cloud computer is defined by an Environment and gets a cloud instance
-from a Controller; a user computer is defined by a registered user instance.
+on. A cloud computer gets a cloud instance from a Controller of its
+Workspace; a user computer is defined by a registered user instance.
 Each write runs in its caller's Workspace-scoped transaction.
 
 Session and thread running and idle status belongs to `internal/runtimecontrol`;
@@ -13,8 +13,10 @@ this package owns computer association and execution state.
 - Table computers: one row per computer of a Session, kept as long as the
   Session. storage_sequence orders a Session's computers by addition.
   networking, working_directory and drive_exclude are fixed when the
-  computer is added; a cloud computer copies its Environment's networking
-  then. current_instance_id is a user computer's instance_id and a cloud
+  computer is added. kind is user exactly when instance_id is set, and
+  networking is set exactly on a user computer: a cloud computer has none,
+  its public object shows null and its machine row leaves the member out.
+  current_instance_id is a user computer's instance_id and a cloud
   computer's instance once one serves it. cwd, connection_id, binding_id
   and error_code/error_message describe the latest preparation;
   last_failed_code is the code of the failure since the last success, so
@@ -39,7 +41,16 @@ this package owns computer association and execution state.
 - Table computer_requests: one row per Controller request of a cloud
   computer without a usable instance, new (no current instance) or wake
   (an offline current instance). At most one request of a computer is
-  open (pending or claimed); every waiting call shares it. Each
+  open (pending or claimed); every waiting call shares it, and concurrent
+  EnsureRequest calls share one: the open-request index makes the later
+  insert wait and do nothing, and it then reads the winner's. A Controller
+  finds pending requests by workspace; each request names its Session
+  and computer. A request's first claim ends its request phase; a claim
+  after a return to pending keeps that boundary. Expire revokes only a
+  credential that was never used, so no connection ends with it. The
+  request pressure is read through the security-definer function
+  tetral_computer_hub_request_pressure, the only cross-Workspace read of
+  computer_requests, which measures ages by the database clock. Each
   transition notifies RequestEventChannel, which every hub pod turns into
   request stream events.
 - Table computer_lost_changes: one row per (session.close or
@@ -114,12 +125,15 @@ a drive receive its drive.changed (DriveListeners).
 ## Removal and close (`removal.go`, `close.go`)
 
 removal.go owns Detach, the one writer of detached
-computers, and its callers Remove (the removal route: an attached computer
-of an idle Session, never its last attached cloud computer, with a removed
-machine message), DetachAll (archive and deletion: no machine message,
-no last-cloud rule) and hubflow.Deregister for a user instance (a removed
-machine message, whatever the Session's run state). Detach locks the
-computer FOR UPDATE, then its binding, then reads the live connection; the
+computers, and its callers: the removal route through internal/session (an
+attached computer of an idle Session, any one of them, with a removed
+machine message), DetachAll (archive and deletion: no machine message) and
+hubflow.Deregister for a user instance (a removed
+machine message, whatever the Session's run state). Detach runs under the
+Session's runtime mutation lock and locks the computer FOR UPDATE, then its
+binding, then reads the live connection. Bridge's admission, release and
+control routing lock the computer row before they issue, so no instruction
+for a detached computer is issued after the commit. The
 session.close goes through the connection's instruction store (close.go)
 and records the binding's close_message_id. A computer's open request is
 left to its own
@@ -161,7 +175,7 @@ one whose closure is closing or unknown.
   for the Session object, Get for the computer read route, and the
   idempotency records of both writes. The add route alone writes an added
   machine message; Session creation writes none.
-- api, through internal/session: ReadRemoval and Remove for DELETE
+- api, through internal/session: ReadRemoval and Detach for DELETE
   /v1/sessions/{session_id}/computers/{computer_id}; DetachAll for
   Session archive and deletion.
 - api, through internal/session: WriteMachineMessageTx for a computer

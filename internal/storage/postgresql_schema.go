@@ -846,24 +846,6 @@ const (
 		FOREIGN KEY (workspace_id, agent_id) REFERENCES agents(workspace_id, id)
 	)`
 
-	createPostgreSQLEnvironmentsTable = `CREATE TABLE IF NOT EXISTS environments (
-		storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
-		workspace_id TEXT NOT NULL,
-		id TEXT NOT NULL,
-		name TEXT NOT NULL,
-		description TEXT NOT NULL DEFAULT '',
-		config_json TEXT NOT NULL,
-		current_generation BIGINT NOT NULL DEFAULT 1,
-		metadata_json TEXT NOT NULL DEFAULT '{}',
-		archived_at TIMESTAMPTZ,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		PRIMARY KEY (id),
-		UNIQUE (workspace_id, id),
-		UNIQUE (workspace_id, name),
-		CONSTRAINT environments_current_generation_shape CHECK (current_generation > 0)
-	)`
-
 	//nolint:gosec // Schema credential identity constraint, not a secret value.
 	//nolint:gosec // Schema credential auth type constraint, not a secret value.
 	//nolint:gosec // Schema credential provider constraint, not a secret value.
@@ -1016,7 +998,6 @@ END $$`
 	createPostgreSQLQueueJobsPartitionSequenceIndex         = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_partition_sequence ON queue_jobs(workspace_id, partition_key, queue_partition_sequence)`
 	createPostgreSQLQueueJobsAvailableIndex                 = `CREATE INDEX IF NOT EXISTS idx_queue_jobs_available ON queue_jobs(workspace_id, kind, status, causal_session_id, delivery_scope, delivery_thread_id, control_class, priority DESC, available_at, queue_partition_sequence) WHERE status = 'pending'`
 	createPostgreSQLAgentsWorkspaceSeqIndex                 = `CREATE INDEX IF NOT EXISTS idx_agents_workspace_seq ON agents(workspace_id, storage_sequence)`
-	createPostgreSQLEnvironmentsWorkspaceSeqIndex           = `CREATE INDEX IF NOT EXISTS idx_environments_workspace_seq ON environments(workspace_id, storage_sequence)`
 	createPostgreSQLVaultsWorkspaceSeqIndex                 = `CREATE INDEX IF NOT EXISTS idx_vaults_workspace_seq ON vaults(workspace_id, storage_sequence)`
 	createPostgreSQLCredentialsVaultSeqIndex                = `CREATE INDEX IF NOT EXISTS idx_credentials_vault_seq ON credentials(workspace_id, vault_id, storage_sequence)` //nolint:gosec // G101: schema DDL, not a secret
 	createPostgreSQLApiKeysWorkspaceSeqIndex                = `CREATE INDEX IF NOT EXISTS idx_api_keys_workspace_seq ON api_keys(workspace_id, storage_sequence)`             //nolint:gosec // G101: schema DDL, not a secret
@@ -1074,7 +1055,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 	}
 	steps = append(steps, postgresqlAuthTableSteps()...)
 	steps = append(steps, []postgresqlSchemaStep{
-		{"create_environments", createPostgreSQLEnvironmentsTable},
 		{"create_agents", createPostgreSQLAgentsTable},
 		{"create_agent_versions", createPostgreSQLAgentVersionsTable},
 		{"create_vaults", createPostgreSQLVaultsTable},
@@ -1171,7 +1151,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_queue_job_runner_scan", createPostgreSQLQueueJobsJobRunnerScanIndex},
 		{"index_queue_job_runner_due", createPostgreSQLQueueJobsJobRunnerDueIndex},
 		{"index_agents_workspace_seq", createPostgreSQLAgentsWorkspaceSeqIndex},
-		{"index_environments_workspace_seq", createPostgreSQLEnvironmentsWorkspaceSeqIndex},
 		{"index_vaults_workspace_seq", createPostgreSQLVaultsWorkspaceSeqIndex},
 		{"index_credentials_vault_seq", createPostgreSQLCredentialsVaultSeqIndex},
 		{"index_credentials_active_mcp_url_unique", createPostgreSQLCredentialsActiveMCPURLIndex},

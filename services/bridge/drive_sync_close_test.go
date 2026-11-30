@@ -84,8 +84,8 @@ func newDriveSyncChild(t *testing.T) driveSyncChild {
 	sessionfixture.SeedChildLineageForTest(t, admin, "default", f.sessionID, f.childID, "sevt_dsync_close_spawn")
 	seedBridgeAPIRuntimeBinding(t, admin, "default", f.sessionID, f.bindingID, 1, f.podUID)
 	for _, statement := range []string{
-		`INSERT INTO computers (workspace_id,session_id,id,kind,environment_id,working_directory,networking,drive_exclude,association_state,execution_state)
-			VALUES ('default','sesn_dsync_close','comp_dsync_close','cloud','env_sesn_dsync_close','/workspace','{"type":"unrestricted"}','[]','attached','waiting')`,
+		`INSERT INTO computers (workspace_id,session_id,id,kind,working_directory,drive_exclude,association_state,execution_state)
+			VALUES ('default','sesn_dsync_close','comp_dsync_close','cloud','/workspace','[]','attached','waiting')`,
 		`INSERT INTO instances (workspace_id,id,kind,name,registration_state) VALUES ('default','inst_dsync_close','user','dsync','active')`,
 		`INSERT INTO instance_credentials (workspace_id,instance_id,id,state,key_digest,expires_at,delivery)
 			VALUES ('default','inst_dsync_close','ccred_dsync_close','active',sha256('ccred_dsync_close'::bytea),clock_timestamp()+interval '1 day','response')`,

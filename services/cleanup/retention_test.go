@@ -18,10 +18,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
-// Receipt pruning pages in (created_at, workspace_id, session_id, digest)
-// order across Workspaces, includes a receipt exactly at the cutoff, keeps one
-// a microsecond younger, caps a future cutoff at the database clock minus 24
-// hours, clamps the page limit and rejects invalid arguments.
 func TestIdempotencyRetentionFunctionPagesAtTheExactCutoff(t *testing.T) {
 	ctx := context.Background()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
@@ -105,9 +101,6 @@ func TestIdempotencyRetentionFunctionPagesAtTheExactCutoff(t *testing.T) {
 	}
 }
 
-// Only rows the pruning statement actually deleted advance a watermark, and
-// only for a feed whose reader would have returned them. Watermarks never move
-// backward, and a rolled-back prune leaves rows and watermarks untouched.
 func TestChangeRetentionAdvancesOnlyEligibleFeedWatermarks(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -129,7 +122,7 @@ func TestChangeRetentionAdvancesOnlyEligibleFeedWatermarks(t *testing.T) {
 	if sessionLevel >= mainRow || mainRow >= hidden || hidden >= otherSession {
 		t.Fatalf("fixture positions are not increasing: %d %d %d %d", sessionLevel, mainRow, hidden, otherSession)
 	}
-	// An existing higher watermark stays; a lower one is raised.
+
 	if _, err := admin.Exec(`INSERT INTO session_event_feed_retention (workspace_id, session_id, feed_key, session_thread_id, pruned_through) VALUES
 		('default', 'sesn_scope', 'thread:thr_child', 'thr_child', 1000000000),
 		('default', 'sesn_scope', 'thread:thr_sesn_scope', 'thr_sesn_scope', 1)`); err != nil {
@@ -163,9 +156,6 @@ func TestChangeRetentionAdvancesOnlyEligibleFeedWatermarks(t *testing.T) {
 	}
 }
 
-// Overlapping pruners never wait for each other's locked candidates, and a
-// pruner that deletes older positions after another committed newer ones does
-// not move the shared watermark backward.
 func TestOverlappingChangePrunersSkipLockedPagesAndKeepTheGreatestWatermark(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -230,10 +220,6 @@ func TestOverlappingChangePrunersSkipLockedPagesAndKeepTheGreatestWatermark(t *t
 	})
 }
 
-// The first watermark INSERT for a feed takes FK KEY SHARE locks on its
-// permanent Session parent. A transaction holding that Session FOR UPDATE makes
-// the pruner wait; at its two-second batch deadline the whole batch rolls back,
-// deletion included, and a later batch commits both together.
 func TestChangeRetentionWaitsOnTheSessionParentAndRollsBackAtItsDeadline(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -268,11 +254,6 @@ func TestChangeRetentionWaitsOnTheSessionParentAndRollsBackAtItsDeadline(t *test
 	}
 }
 
-// A phase runs at most ten batches. Ten full batches that take exactly the
-// last 2,560 eligible rows are not budget exhaustion: the last probe finds no
-// further eligible row, a younger row included. With one more eligible row the last probe finds it, the phase
-// counts exhaustion once, and the next invocation deletes that row without
-// counting.
 func TestRetentionPhasesCountBudgetExhaustionOnlyWithRowsLeft(t *testing.T) {
 	for _, phase := range []string{RetentionPhaseIdempotency, RetentionPhaseStreamChanges} {
 		t.Run(phase, func(t *testing.T) {
@@ -289,7 +270,6 @@ func TestRetentionPhasesCountBudgetExhaustionOnlyWithRowsLeft(t *testing.T) {
 			}
 			metrics := NewSchedulerMetrics()
 
-			// One row younger than the cutoff stays and is not eligible.
 			young := dbTime(t, admin, "clock_timestamp()")
 			if phase == RetentionPhaseIdempotency {
 				seedReceipt(t, admin, "default", "sesn_budget", "young", young)
@@ -320,9 +300,6 @@ func TestRetentionPhasesCountBudgetExhaustionOnlyWithRowsLeft(t *testing.T) {
 	}
 }
 
-// A candidate skipped while another transaction holds it is not revisited
-// later in the same phase, even once released; the next invocation starts
-// again at the oldest remaining row.
 func TestRetentionPhaseDoesNotRevisitASkippedLockedRow(t *testing.T) {
 	for _, phase := range []string{RetentionPhaseIdempotency, RetentionPhaseStreamChanges} {
 		t.Run(phase, func(t *testing.T) {
@@ -332,8 +309,7 @@ func TestRetentionPhaseDoesNotRevisitASkippedLockedRow(t *testing.T) {
 			base := dbTime(t, admin, "date_trunc('second', clock_timestamp()) - interval '3 days'")
 			cutoff := dbTime(t, admin, "clock_timestamp() - interval '1 day'")
 			count := seedBulkRetentionRows(t, admin, phase, "sesn_skip", base, 0, 300)
-			// The oldest row is held during the first batch and released when
-			// the second batch starts.
+
 			holder, err := admin.Begin()
 			if err != nil {
 				t.Fatal(err)
@@ -361,11 +337,6 @@ func TestRetentionPhaseDoesNotRevisitASkippedLockedRow(t *testing.T) {
 	}
 }
 
-// Every retention function reveals or changes nothing for anyone else: other
-// workloads cannot execute it, a serving role that sets the purpose flag still
-// sees only its own Workspace, a shadowed search path does not redirect it, and
-// a definer that is not the table owner deletes nothing. Cleanup itself has no
-// direct access to receipts, changes or feed metadata.
 func TestRetentionFunctionsSecurityBoundary(t *testing.T) {
 	ctx := context.Background()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
@@ -508,8 +479,7 @@ func TestRetentionFunctionsSecurityBoundary(t *testing.T) {
 				t.Fatalf("%s owner=table owner %t definer %t fixed path %t public %t", function.signature, ownerMatches, definer, fixedPath, publicExecute)
 			}
 		}
-		// A definer that has the table privileges but is not the table owner
-		// fails the owner predicate and sees no candidate.
+
 		seedFeedChange(t, admin, feedRow{ws: "ws_boundary", session: "sesn_boundary", event: "evt_owner", changedAt: old})
 		apiRole := roleName(w.OpenWorkload(t, "api", nil))
 		for _, signature := range []string{
@@ -524,8 +494,7 @@ func TestRetentionFunctionsSecurityBoundary(t *testing.T) {
 		if page := pruneReceiptsAs(t, w.DB, cutoff, nil, 256); page.examined != 0 {
 			t.Fatalf("non-owner definer examined %d receipts", page.examined)
 		}
-		// No serving role may write feed metadata, so the non-owner change
-		// pruner fails before deleting anything.
+
 		var examined int
 		err := w.DB.QueryRow(`SELECT examined_count FROM public.tetral_prune_event_changes($1, NULL, NULL, NULL, NULL, 256)`, cutoff).Scan(&examined)
 		if (err == nil && examined != 0) || (err != nil && sqlState(err) != "42501") {
@@ -537,10 +506,6 @@ func TestRetentionFunctionsSecurityBoundary(t *testing.T) {
 	})
 }
 
-// Under the real Cleanup role, with sequential scans and sorts disabled and a
-// generic plan, each pruning statement locks its page through the age index
-// under its Limit with the continuation as an index condition, and the
-// more_remaining probe is a LIMIT 1 seek of the same index after the page.
 func TestRetentionPruningReadsTheAgeIndexes(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
@@ -589,14 +554,11 @@ func TestRetentionPruningReadsTheAgeIndexes(t *testing.T) {
 	}
 }
 
-// probeSeeksIndex reports whether a plan is a top-level Limit directly over an
-// unlocked scan of index whose condition starts after a key: the
-// more_remaining probe.
 func probeSeeksIndex(plan map[string]any, index string) bool {
 	if nodeType, _ := plan["Node Type"].(string); nodeType != "Limit" {
 		return false
 	}
-	// The only other child is the policy's owner lookup InitPlan.
+
 	var child map[string]any
 	children, _ := plan["Plans"].([]any)
 	for _, candidate := range children {
@@ -652,7 +614,7 @@ func pruneChangesAs(t *testing.T, db *sql.DB, cutoff time.Time, limit int) chang
 func seedRetentionSession(t *testing.T, admin *sql.DB, workspaceID, sessionID string) {
 	t.Helper()
 	const created = "2026-01-01T00:00:00Z"
-	agentID, versionID, environmentID := "agent_ret_"+workspaceID, "agv_ret_"+workspaceID, "env_ret_"+workspaceID
+	agentID, versionID := "agent_ret_"+workspaceID, "agv_ret_"+workspaceID
 	for _, statement := range []struct {
 		query string
 		args  []any
@@ -660,7 +622,6 @@ func seedRetentionSession(t *testing.T, admin *sql.DB, workspaceID, sessionID st
 		{`INSERT INTO workspaces (id, type, name, created_at) VALUES ($1, 'workspace', $1, $2) ON CONFLICT DO NOTHING`, []any{workspaceID, created}},
 		{`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at) VALUES ($1, $2, $2, 1, $3, $3) ON CONFLICT DO NOTHING`, []any{workspaceID, agentID, created}},
 		{`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at) VALUES ($1, $2, $3, 1, '{}', $2, $4) ON CONFLICT DO NOTHING`, []any{workspaceID, versionID, agentID, created}},
-		{`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ($1, $2, $2, '{}', $3, $3) ON CONFLICT DO NOTHING`, []any{workspaceID, environmentID, created}},
 		{`INSERT INTO sessions (workspace_id, id, main_thread_id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at)
 		  VALUES ($1, $2, 'thr_' || $2, 'session', 'idle', 'active', $3, 1, $4, $4)`, []any{workspaceID, sessionID, agentID, created}},
 		{`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at)
@@ -696,8 +657,6 @@ type feedRow struct {
 	changedAt                  time.Time
 }
 
-// seedFeedChange inserts one permanent event and its revision-1 change row and
-// returns the change's stream position.
 func seedFeedChange(t *testing.T, admin *sql.DB, row feedRow) int64 {
 	t.Helper()
 	var thread any
@@ -730,9 +689,6 @@ func seedFeedChange(t *testing.T, admin *sql.DB, row feedRow) int64 {
 	return position
 }
 
-// seedBulkRetentionRows inserts n eligible rows for the phase numbered after
-// offset, one second apart from base, and returns a counter of the phase's
-// remaining rows.
 func seedBulkRetentionRows(t *testing.T, admin *sql.DB, phase, sessionID string, base time.Time, offset, n int) func() int {
 	t.Helper()
 	if phase == RetentionPhaseIdempotency {
@@ -779,9 +735,6 @@ func oldestRetentionRowExists(t *testing.T, admin *sql.DB, phase string) bool {
 	return exists
 }
 
-// releaseOnSecondPrune commits the holder transaction when the second pruning
-// statement of the phase starts, so the row it held becomes available behind
-// the phase's continuation.
 type releaseOnSecondPrune struct {
 	mu     sync.Mutex
 	calls  int
@@ -847,8 +800,6 @@ func watermark(t *testing.T, admin *sql.DB, sessionID, feedKey string) int64 {
 	return value
 }
 
-// waitForLockWait blocks until a backend of this database running a statement
-// containing fragment waits on a lock. It polls the catalog, not the clock.
 func waitForLockWait(t *testing.T, admin *sql.DB, fragment string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -880,8 +831,6 @@ func budgetExhaustedCounter(t *testing.T, metrics *SchedulerMetrics, phase strin
 	return 0
 }
 
-// explainNestedAs runs statement as role with auto_explain logging every
-// nested statement's generic plan and returns the logged plans.
 func explainNestedAs(t *testing.T, admin *sql.DB, role, statement string, args ...any) []map[string]any {
 	t.Helper()
 	ctx := context.Background()
@@ -945,9 +894,6 @@ type limitIndexEvidence struct {
 	seqScans  int
 }
 
-// indexUnderLimit finds a Limit node whose subtree locks the rows it scans
-// through index (the candidate page), and reports the Sort and table Seq Scan
-// nodes inside that subtree.
 func indexUnderLimit(node map[string]any, index, table string) limitIndexEvidence {
 	if nodeType, _ := node["Node Type"].(string); nodeType == "Limit" {
 		var evidence limitIndexEvidence

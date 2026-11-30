@@ -9,9 +9,8 @@ import (
 )
 
 type contentE2E struct {
-	controlMu     sync.Mutex
-	environmentID string
-	nextSession   int
+	controlMu   sync.Mutex
+	nextSession int
 
 	db              *sql.DB
 	developer       *publicDeveloper
@@ -26,7 +25,7 @@ func (c *contentE2E) newSession(t *testing.T) string {
 	c.nextSession++
 	ordinal := c.nextSession
 	c.controlMu.Unlock()
-	raw := c.developer.provision(t, c.environmentID, map[string]any{"name": fmt.Sprintf("content-cycle-%d", ordinal), "model": "anthropic/claude-opus-5-5", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}}}, "metadata": map[string]any{}})
+	raw := c.developer.provision(t, map[string]any{"name": fmt.Sprintf("content-cycle-%d", ordinal), "model": "anthropic/claude-opus-5-5", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}}}, "metadata": map[string]any{}})
 	var value struct {
 		Session struct {
 			ID string `json:"id"`

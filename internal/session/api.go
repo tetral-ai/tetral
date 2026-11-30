@@ -25,16 +25,14 @@ type AgentReference struct {
 }
 
 type CreateRequest struct {
-	Agent            AgentReference
-	EnvironmentID    string
-	Computers        []computer.Entry
-	ComputersPresent bool
-	Drives           []DriveBinding
-	Title            *string
-	Metadata         map[string]string
-	VaultIDs         []string
-	Providers        ProviderSelectors
-	Idempotency      *Idempotency
+	Agent       AgentReference
+	Computers   []computer.Entry
+	Drives      []DriveBinding
+	Title       *string
+	Metadata    map[string]string
+	VaultIDs    []string
+	Providers   ProviderSelectors
+	Idempotency *Idempotency
 }
 
 type ProviderSelectors map[string]ProviderCredentialSelector
@@ -76,7 +74,6 @@ type Response struct {
 	Status             Status                `json:"status"`
 	ArchivedAt         *time.Time            `json:"archived_at"`
 	Agent              *SessionAgentResponse `json:"agent"`
-	EnvironmentID      string                `json:"environment_id"`
 	Computers          []computer.Object     `json:"computers"`
 	Drives             []DriveBinding        `json:"drives"`
 	VaultIDs           []string              `json:"vault_ids"`

@@ -146,7 +146,7 @@ func validResourceReference(resource ResourceReference) bool {
 	switch resource.Type {
 	case "workspace":
 		return resource.ID == ""
-	case "session", "thread", "agent", "agent_version", "environment", "vault", "credential", "model", "api_key", "drive", "drive_version":
+	case "session", "thread", "agent", "agent_version", "vault", "credential", "model", "api_key", "drive", "drive_version":
 		return boundedIdentity(resource.ID)
 	default:
 		return false

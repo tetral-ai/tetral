@@ -1087,7 +1087,7 @@ fn machine_message(change: &str, computer: &str) -> String {
             "computerId": computer,
             "kind": "user",
             "workingDirectory": "/home/dev",
-            "networking": null,
+            "networking": {"type": "blocked"},
             "driveExclude": [],
         },
     })

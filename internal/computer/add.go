@@ -2,17 +2,13 @@ package computer
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
-	"github.com/tetral-ai/tetral/internal/environment"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -21,7 +17,7 @@ import (
 const DefaultCloudWorkingDirectory = "/workspace"
 
 type Entry struct {
-	EnvironmentID    *string
+	Kind             string
 	InstanceID       *string
 	WorkingDirectory *string
 	Networking       *string
@@ -30,7 +26,6 @@ type Entry struct {
 
 type Checked struct {
 	Kind             string
-	EnvironmentID    string
 	InstanceID       string
 	WorkingDirectory string
 	Networking       json.RawMessage
@@ -41,22 +36,23 @@ func CheckEntries(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessio
 	checked := make([]Checked, 0, len(entries))
 	named := map[string]bool{}
 	for _, entry := range entries {
-		var result Checked
-		if (entry.EnvironmentID == nil) == (entry.InstanceID == nil) {
-			return nil, &InvalidError{Message: "a computer names exactly one of environment_id and instance_id"}
-		}
-		if entry.EnvironmentID != nil {
-			networking, err := environmentNetworking(ctx, tx, ws, *entry.EnvironmentID)
-			if err != nil {
-				return nil, err
+		result := Checked{Kind: entry.Kind}
+		switch entry.Kind {
+		case KindCloud:
+			if entry.InstanceID != nil {
+				return nil, &InvalidError{Message: "instance_id is not allowed on a cloud computer"}
 			}
-			result.Kind, result.EnvironmentID, result.Networking = KindCloud, *entry.EnvironmentID, networking
-		} else {
+		case KindUser:
+			if entry.InstanceID == nil {
+				return nil, &InvalidError{Message: "instance_id is required on a user computer"}
+			}
 			if err := checkInstance(ctx, tx, ws, sessionID, *entry.InstanceID, named); err != nil {
 				return nil, err
 			}
 			named[*entry.InstanceID] = true
-			result.Kind, result.InstanceID = KindUser, *entry.InstanceID
+			result.InstanceID = *entry.InstanceID
+		default:
+			return nil, &InvalidError{Message: `type must be "cloud" or "user"`}
 		}
 		switch {
 		case entry.WorkingDirectory != nil:
@@ -71,7 +67,7 @@ func CheckEntries(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessio
 		}
 		if result.Kind == KindCloud {
 			if entry.Networking != nil {
-				return nil, &InvalidError{Message: "networking is not allowed on a cloud computer; it takes its Environment's networking"}
+				return nil, &InvalidError{Message: "networking is not allowed on a cloud computer"}
 			}
 		} else {
 			networking := "blocked"
@@ -91,30 +87,6 @@ func CheckEntries(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessio
 		checked = append(checked, result)
 	}
 	return checked, nil
-}
-
-func environmentNetworking(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, environmentID string) (json.RawMessage, error) {
-	var archived bool
-	var configJSON string
-	err := tx.QueryRow(ctx, `SELECT archived_at IS NOT NULL,config_json FROM environments WHERE workspace_id=$1 AND id=$2`, string(ws), environmentID).Scan(&archived, &configJSON)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, &NotFoundError{Message: "environment not found"}
-	}
-	if err != nil {
-		return nil, err
-	}
-	if archived {
-		return nil, &InvalidError{Message: "environment is archived"}
-	}
-	var config environment.EnvironmentConfig
-	if err := json.Unmarshal([]byte(configJSON), &config); err != nil {
-		return nil, err
-	}
-	normalized, err := environment.NormalizeEnvironmentConfig(config)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(normalized.Networking)
 }
 
 func checkInstance(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, instanceID string, named map[string]bool) error {
@@ -171,21 +143,15 @@ func AddComputers(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessio
 		if err != nil {
 			return nil, nil, err
 		}
-		var environmentID, instanceID any
-		if computer.Kind == KindCloud {
-			environmentID = computer.EnvironmentID
-		} else {
-			instanceID = computer.InstanceID
+		var instanceID, networking any
+		if computer.Kind == KindUser {
+			instanceID, networking = computer.InstanceID, string(computer.Networking)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO computers (workspace_id,session_id,id,kind,environment_id,instance_id,current_instance_id,
+		if _, err := tx.Exec(ctx, `INSERT INTO computers (workspace_id,session_id,id,kind,instance_id,current_instance_id,
 			working_directory,networking,drive_exclude,association_state,execution_state)
-			VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,'attached','waiting')`,
-			string(ws), sessionID, computerID, computer.Kind, environmentID, instanceID, computer.WorkingDirectory,
-			string(computer.Networking), string(exclude)); err != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "computers_environment_fk" {
-				return nil, nil, &NotFoundError{Message: "environment not found"}
-			}
+			VALUES ($1,$2,$3,$4,$5,$5,$6,$7,$8,'attached','waiting')`,
+			string(ws), sessionID, computerID, computer.Kind, instanceID, computer.WorkingDirectory,
+			networking, string(exclude)); err != nil {
 			return nil, nil, err
 		}
 		ids = append(ids, computerID)

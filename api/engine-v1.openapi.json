@@ -35,8 +35,7 @@
       "/v1/deployment_runs/*",
       "/v1/multiagent",
       "/v1/multiagent/*",
-      "/v1/*/multiagent/*",
-      "/v1/environments/*/work*"
+      "/v1/*/multiagent/*"
     ]
   },
   "x-path-handling": {
@@ -4851,959 +4850,11 @@
         }
       }
     },
-    "/v1/environments": {
-      "get": {
-        "summary": "List Environments",
-        "description": "List environments with pagination support.",
-        "operationId": "environments.list",
-        "parameters": [
-          {
-            "name": "beta",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "enum": [
-                "true"
-              ]
-            },
-            "description": "Must be exactly `true`; otherwise 400."
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 20
-            },
-            "description": "A value above 100 is treated as 100."
-          },
-          {
-            "name": "page",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "`next_page` of the previous page of the same list and filter; empty means the first page."
-          },
-          {
-            "name": "include_archived",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false
-            },
-            "description": "`true` or `false`."
-          },
-          {
-            "name": "anthropic-workspace-id",
-            "in": "header",
-            "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Environments, oldest first.",
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BetaEnvironmentListResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid query or page token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "authentication_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "403": {
-            "description": "Not permitted.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "permission_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "api_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          }
-        },
-        "x-closed-query": true
-      },
-      "post": {
-        "summary": "Create Environment",
-        "description": "Create a new environment with the specified configuration.",
-        "operationId": "environments.create",
-        "parameters": [
-          {
-            "name": "beta",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "enum": [
-                "true"
-              ]
-            },
-            "description": "Must be exactly `true`; otherwise 400."
-          },
-          {
-            "name": "anthropic-workspace-id",
-            "in": "header",
-            "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BetaPublicEnvironmentCreateRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The created Environment.",
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BetaEnvironment"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid query, body (unknown member, wrong type, bounds, config, networking, packages, metadata) or U+0000 in the body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "authentication_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "403": {
-            "description": "Not permitted.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "permission_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "409": {
-            "description": "An Environment with this name exists.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "conflict_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "413": {
-            "description": "Body over 1 MiB.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "request_too_large"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "api_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          }
-        },
-        "x-closed-query": true
-      }
-    },
-    "/v1/environments/{environment_id}": {
-      "delete": {
-        "summary": "Delete Environment",
-        "description": "Delete an environment by ID. Returns a confirmation of the deletion.",
-        "operationId": "environments.delete",
-        "parameters": [
-          {
-            "name": "environment_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Environment ID."
-          },
-          {
-            "name": "beta",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "enum": [
-                "true"
-              ]
-            },
-            "description": "Must be exactly `true`; otherwise 400."
-          },
-          {
-            "name": "anthropic-workspace-id",
-            "in": "header",
-            "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The Environment is deleted.",
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BetaEnvironmentDeleteResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid query, or a Session references the Environment.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "authentication_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "403": {
-            "description": "Not permitted.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "permission_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "404": {
-            "description": "Environment not found.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "not_found_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "api_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          }
-        },
-        "x-closed-query": true
-      },
-      "get": {
-        "summary": "Get Environment",
-        "description": "Retrieve a specific environment by ID.",
-        "operationId": "environments.read",
-        "parameters": [
-          {
-            "name": "environment_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Environment ID."
-          },
-          {
-            "name": "beta",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "enum": [
-                "true"
-              ]
-            },
-            "description": "Must be exactly `true`; otherwise 400."
-          },
-          {
-            "name": "anthropic-workspace-id",
-            "in": "header",
-            "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The Environment.",
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BetaEnvironment"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid query.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "authentication_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "403": {
-            "description": "Not permitted.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "permission_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "404": {
-            "description": "Environment not found.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "not_found_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "api_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          }
-        },
-        "x-closed-query": true
-      },
-      "post": {
-        "summary": "Update Environment",
-        "description": "Update an existing environment's configuration.",
-        "operationId": "environments.update",
-        "parameters": [
-          {
-            "name": "environment_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Environment ID."
-          },
-          {
-            "name": "beta",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "enum": [
-                "true"
-              ]
-            },
-            "description": "Must be exactly `true`; otherwise 400."
-          },
-          {
-            "name": "anthropic-workspace-id",
-            "in": "header",
-            "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BetaPublicEnvironmentUpdateRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The updated Environment, or unchanged when the patch changes nothing.",
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BetaEnvironment"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid query, body (unknown member, wrong type, bounds, config, networking, packages, metadata) or U+0000 in the body. Also an archived Environment.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "authentication_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "403": {
-            "description": "Not permitted.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "permission_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "404": {
-            "description": "Environment not found.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "not_found_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "409": {
-            "description": "An Environment with this name exists.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "conflict_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "413": {
-            "description": "Body over 1 MiB.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "request_too_large"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "api_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          }
-        },
-        "x-closed-query": true
-      }
-    },
-    "/v1/environments/{environment_id}/archive": {
-      "post": {
-        "summary": "Archive Environment",
-        "description": "Archive an environment by ID. Archived environments cannot be used to create new sessions.",
-        "operationId": "environments.archive",
-        "parameters": [
-          {
-            "name": "environment_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Environment ID."
-          },
-          {
-            "name": "beta",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "enum": [
-                "true"
-              ]
-            },
-            "description": "Must be exactly `true`; otherwise 400."
-          },
-          {
-            "name": "anthropic-workspace-id",
-            "in": "header",
-            "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The archived Environment; archiving an archived Environment answers it unchanged.",
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BetaEnvironment"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid query.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "authentication_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "403": {
-            "description": "Not permitted.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "permission_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "404": {
-            "description": "Environment not found.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "not_found_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "api_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          }
-        },
-        "x-closed-query": true
-      }
-    },
     "/v1/instance_requests": {
       "get": {
         "operationId": "instance_requests.list",
-        "summary": "List an Environment's pending instance requests in creation order.",
+        "summary": "List the Workspace's pending instance requests in creation order.",
         "parameters": [
-          {
-            "name": "environment_id",
-            "in": "query",
-            "required": true,
-            "description": "Given exactly once, nonempty.",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
           {
             "name": "state",
             "in": "query",
@@ -5863,7 +4914,7 @@
             }
           },
           "400": {
-            "description": "Missing environment_id, state other than pending, invalid limit or page, or invalid request target.",
+            "description": "State other than pending, invalid limit or page, or invalid request target.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5940,18 +4991,8 @@
     "/v1/instance_requests/stream": {
       "get": {
         "operationId": "instance_requests.stream",
-        "summary": "Stream an Environment's instance request events while connected.",
+        "summary": "Stream the Workspace's instance request events while connected.",
         "parameters": [
-          {
-            "name": "environment_id",
-            "in": "query",
-            "required": true,
-            "description": "Given exactly once, nonempty.",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
           {
             "name": "anthropic-workspace-id",
             "in": "header",
@@ -5990,7 +5031,7 @@
             }
           },
           "400": {
-            "description": "Missing or repeated environment_id, or invalid request target.",
+            "description": "Invalid request target.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8472,7 +7513,7 @@
             }
           },
           "404": {
-            "description": "A named agent, environment, instance, vault, drive or provider credential was not found.",
+            "description": "A named agent, instance, vault, drive or provider credential was not found.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9402,7 +8443,7 @@
             ]
           },
           "404": {
-            "description": "Session, environment or instance not found.",
+            "description": "Session or instance not found.",
             "headers": {
               "request-id": {
                 "$ref": "#/components/headers/request-id"
@@ -9775,7 +8816,7 @@
             ]
           },
           "409": {
-            "description": "Attached computer of a Session not usable for mutation, or the Session's last attached cloud computer.",
+            "description": "Attached computer of a Session not usable for mutation.",
             "headers": {
               "request-id": {
                 "$ref": "#/components/headers/request-id"
@@ -14289,186 +13330,6 @@
           }
         }
       },
-      "BetaCloudConfig": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "networking",
-          "packages"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "cloud"
-            ]
-          },
-          "networking": {
-            "discriminator": {
-              "propertyName": "type",
-              "mapping": {
-                "unrestricted": "#/components/schemas/BetaUnrestrictedNetwork",
-                "blocked": "#/components/schemas/EngineEnvironmentBlockedNetwork",
-                "cidr_allow_list": "#/components/schemas/EngineEnvironmentCIDRAllowListNetwork"
-              }
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/BetaUnrestrictedNetwork"
-              },
-              {
-                "$ref": "#/components/schemas/EngineEnvironmentBlockedNetwork"
-              },
-              {
-                "$ref": "#/components/schemas/EngineEnvironmentCIDRAllowListNetwork"
-              }
-            ]
-          },
-          "packages": {
-            "$ref": "#/components/schemas/BetaPackages"
-          }
-        }
-      },
-      "BetaCloudConfigParams": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "cloud"
-            ],
-            "description": "Default `cloud`."
-          },
-          "networking": {
-            "discriminator": {
-              "propertyName": "type",
-              "mapping": {
-                "unrestricted": "#/components/schemas/BetaUnrestrictedNetwork",
-                "blocked": "#/components/schemas/EngineEnvironmentBlockedNetwork",
-                "cidr_allow_list": "#/components/schemas/EngineEnvironmentCIDRAllowListNetwork"
-              }
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/BetaUnrestrictedNetwork"
-              },
-              {
-                "$ref": "#/components/schemas/EngineEnvironmentBlockedNetwork"
-              },
-              {
-                "$ref": "#/components/schemas/EngineEnvironmentCIDRAllowListNetwork"
-              }
-            ],
-            "description": "Default unrestricted."
-          },
-          "packages": {
-            "$ref": "#/components/schemas/BetaPackagesParams"
-          }
-        }
-      },
-      "BetaEnvironment": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "id",
-          "type",
-          "name",
-          "description",
-          "config",
-          "metadata",
-          "created_at",
-          "updated_at",
-          "archived_at"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "environment"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "config": {
-            "$ref": "#/components/schemas/BetaCloudConfig"
-          },
-          "metadata": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "archived_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          }
-        }
-      },
-      "BetaEnvironmentDeleteResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "id",
-          "type"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "environment_deleted"
-            ]
-          }
-        }
-      },
-      "BetaEnvironmentListResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "data",
-          "next_page"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BetaEnvironment"
-            }
-          },
-          "next_page": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
       "BetaListResponse_ModelInfo_": {
         "type": "object",
         "additionalProperties": false,
@@ -15128,10 +13989,6 @@
               }
             ]
           },
-          "environment_id": {
-            "type": "string",
-            "description": "The one cloud computer of the Session."
-          },
           "computers": {
             "type": [
               "array",
@@ -15140,7 +13997,7 @@
             "items": {
               "$ref": "#/components/schemas/SessionComputerEntry"
             },
-            "description": "Engine only. Excludes environment_id; at least one entry must be a cloud computer."
+            "description": "Engine only. Absent, null or empty means one cloud computer."
           },
           "drives": {
             "type": [
@@ -15187,18 +14044,6 @@
         "required": [
           "agent",
           "vault_ids"
-        ],
-        "oneOf": [
-          {
-            "required": [
-              "environment_id"
-            ]
-          },
-          {
-            "required": [
-              "computers"
-            ]
-          }
         ]
       },
       "BetaManagedAgentsCreateVaultRequest": {
@@ -16822,7 +15667,6 @@
           "status",
           "created_at",
           "updated_at",
-          "environment_id",
           "title",
           "metadata",
           "agent",
@@ -16855,10 +15699,6 @@
           },
           "updated_at": {
             "$ref": "#/components/schemas/BetaTimestamp"
-          },
-          "environment_id": {
-            "type": "string",
-            "description": "Environment of the first attached cloud computer; empty when none is attached (for example after archive)."
           },
           "title": {
             "anyOf": [
@@ -18872,226 +17712,10 @@
           }
         }
       },
-      "BetaPackages": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "apt",
-          "cargo",
-          "gem",
-          "go",
-          "npm",
-          "pip"
-        ],
-        "properties": {
-          "apt": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "cargo": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "gem": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "go": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "npm": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "pip": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        }
-      },
-      "BetaPackagesParams": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "packages"
-            ]
-          },
-          "apt": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "cargo": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "gem": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "go": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "npm": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "pip": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "description": "Omitted managers are stored as empty lists."
-      },
-      "BetaPublicEnvironmentCreateRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 256
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Unique in the Workspace (409 otherwise). Omitted or null stores the empty string."
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Omitted or null stores the empty string."
-          },
-          "config": {
-            "$ref": "#/components/schemas/BetaCloudConfigParams"
-          },
-          "metadata": {
-            "type": "object",
-            "maxProperties": 16,
-            "propertyNames": {
-              "maxLength": 64
-            },
-            "additionalProperties": {
-              "type": "string",
-              "maxLength": 512
-            }
-          }
-        }
-      },
-      "BetaPublicEnvironmentUpdateRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "description": "Patch of the Environment; omitted members keep their value.",
-        "properties": {
-          "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 256
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "null stores the empty string."
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "null stores the empty string."
-          },
-          "config": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/BetaCloudConfigParams"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Given members replace their current value (networking and packages as a whole); null resets the config to its defaults."
-          },
-          "metadata": {
-            "type": "object",
-            "propertyNames": {
-              "maxLength": 64
-            },
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 512
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "description": "Merged into the current metadata: null or an empty string deletes the key. At most 16 keys after the merge."
-          }
-        }
-      },
       "BetaTimestamp": {
         "description": "A timestamp in RFC 3339 format",
         "type": "string",
         "format": "date-time"
-      },
-      "BetaUnrestrictedNetwork": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "unrestricted"
-            ]
-          }
-        }
       },
       "DriveChangeList": {
         "type": "object",
@@ -20679,42 +19303,6 @@
           }
         }
       },
-      "EngineEnvironmentBlockedNetwork": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "blocked"
-            ]
-          }
-        }
-      },
-      "EngineEnvironmentCIDRAllowListNetwork": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "network_allow_list"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "cidr_allow_list"
-            ]
-          },
-          "network_allow_list": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated CIDR prefixes; stored and answered normalized (trimmed, canonical prefix form)."
-          }
-        }
-      },
       "EngineSessionMultiagent": {
         "anyOf": [
           {
@@ -21512,15 +20100,20 @@
             "type": "string",
             "description": "ireq_ ID."
           },
+          "session_id": {
+            "type": "string",
+            "description": "The Session the request is for."
+          },
+          "computer_id": {
+            "type": "string",
+            "description": "The computer the request is for."
+          },
           "kind": {
             "type": "string",
             "enum": [
               "new",
               "wake"
             ]
-          },
-          "environment_id": {
-            "type": "string"
           },
           "instance_id": {
             "type": [
@@ -21558,8 +20151,9 @@
         },
         "required": [
           "id",
+          "session_id",
+          "computer_id",
           "kind",
-          "environment_id",
           "instance_id",
           "state",
           "worker_id",
@@ -21788,7 +20382,6 @@
         "required": [
           "id",
           "kind",
-          "environment_id",
           "instance_id",
           "current_instance_id",
           "working_directory",
@@ -21813,12 +20406,6 @@
               "user"
             ]
           },
-          "environment_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "instance_id": {
             "type": [
               "string",
@@ -21841,7 +20428,15 @@
             ]
           },
           "networking": {
-            "$ref": "#/components/schemas/SessionComputerNetworking"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionComputerNetworking"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set on a user computer; null on a cloud computer."
           },
           "drive_exclude": {
             "type": "array",
@@ -21980,47 +20575,20 @@
         }
       },
       "SessionComputerEntry": {
-        "type": "object",
-        "additionalProperties": false,
-        "description": "One computer entry. Unknown members and trailing data refused; null counts as absent. Exactly one of environment_id and instance_id (checked after decode). Repeated keys refused by the idempotency fingerprint.",
-        "properties": {
-          "environment_id": {
-            "type": [
-              "string",
-              "null"
-            ]
+        "description": "One computer entry. Unknown members and trailing data refused; null counts as absent. Repeated keys refused by the idempotency fingerprint.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SessionComputerCloudEntry"
           },
-          "instance_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "working_directory": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Absolute path without U+0000; default /workspace on a cloud computer, required on a user computer."
-          },
-          "networking": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SessionComputerNetworkingRequest"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "drive_exclude": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/SessionComputerDriveExclude"
-            }
+          {
+            "$ref": "#/components/schemas/SessionComputerUserEntry"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "cloud": "#/components/schemas/SessionComputerCloudEntry",
+            "user": "#/components/schemas/SessionComputerUserEntry"
           }
         }
       },
@@ -22041,32 +20609,26 @@
         }
       },
       "SessionComputerNetworking": {
-        "description": "A cloud computer's is copied from its Environment; a user computer's is blocked or unrestricted.",
         "type": "object",
-        "discriminator": {
-          "propertyName": "type",
-          "mapping": {
-            "blocked": "#/components/schemas/EngineEnvironmentBlockedNetwork",
-            "unrestricted": "#/components/schemas/BetaUnrestrictedNetwork",
-            "cidr_allow_list": "#/components/schemas/EngineEnvironmentCIDRAllowListNetwork"
+        "additionalProperties": false,
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "blocked",
+              "unrestricted"
+            ]
           }
         },
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/EngineEnvironmentBlockedNetwork"
-          },
-          {
-            "$ref": "#/components/schemas/BetaUnrestrictedNetwork"
-          },
-          {
-            "$ref": "#/components/schemas/EngineEnvironmentCIDRAllowListNetwork"
-          }
-        ]
+        "description": "A user computer's networking: blocked or unrestricted."
       },
       "SessionComputerNetworkingRequest": {
         "type": "object",
         "additionalProperties": false,
-        "description": "User computers only; type blocked (default) or unrestricted, checked after decode.",
+        "description": "Type blocked (default) or unrestricted, checked after decode.",
         "properties": {
           "type": {
             "type": "string"
@@ -22530,6 +21092,88 @@
             "$ref": "#/components/schemas/SessionDocumentBlock"
           }
         ]
+      },
+      "SessionComputerCloudEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type"
+        ],
+        "description": "A cloud computer, which a Controller of the Workspace starts on its first use. It has no instance and no networking: null counts as absent, any other value is refused.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "cloud"
+            ]
+          },
+          "instance_id": {
+            "type": "null"
+          },
+          "networking": {
+            "type": "null"
+          },
+          "working_directory": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absolute path without U+0000; default /workspace."
+          },
+          "drive_exclude": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SessionComputerDriveExclude"
+            }
+          }
+        }
+      },
+      "SessionComputerUserEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "instance_id",
+          "working_directory"
+        ],
+        "description": "A computer on a registered user instance.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "user"
+            ]
+          },
+          "instance_id": {
+            "type": "string"
+          },
+          "working_directory": {
+            "type": "string",
+            "description": "Absolute path without U+0000."
+          },
+          "networking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionComputerNetworkingRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drive_exclude": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SessionComputerDriveExclude"
+            }
+          }
+        }
       }
     },
     "securitySchemes": {

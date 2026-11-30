@@ -187,11 +187,22 @@ fn a_config_that_does_not_parse_names_its_generation_where_the_text_holds_one() 
 
 #[test]
 fn the_machine_table_parses_into_its_rows() {
-    let text = r#"[{"computerId":"comp_laptop","kind":"user","workingDirectory":"/home/dev","networking":{"type":"unrestricted"},"driveExclude":[{"driveId":"drive_team","paths":["/secret"]}]},{"computerId":"comp_cloud","kind":"cloud","workingDirectory":"/workspace","networking":null,"driveExclude":[]}]"#;
+    let text = r#"[{"computerId":"comp_laptop","kind":"user","workingDirectory":"/home/dev","networking":{"type":"unrestricted"},"driveExclude":[{"driveId":"drive_team","paths":["/secret"]}]},{"computerId":"comp_cloud","kind":"cloud","workingDirectory":"/workspace","driveExclude":[]}]"#;
     assert_eq!(
         [
             parse_machine_table(text),
-            parse_machine_table(r#"[{"computerId":"comp_x","kind":"desk"}]"#)
+            parse_machine_table(
+                r#"[{"computerId":"comp_x","kind":"desk","workingDirectory":"/w","driveExclude":[]}]"#
+            ),
+            parse_machine_table(
+                r#"[{"computerId":"comp_x","kind":"user","workingDirectory":"/w","driveExclude":[]}]"#
+            ),
+            parse_machine_table(
+                r#"[{"computerId":"comp_x","kind":"user","workingDirectory":"/w","networking":null,"driveExclude":[]}]"#
+            ),
+            parse_machine_table(
+                r#"[{"computerId":"comp_x","kind":"cloud","workingDirectory":"/w","networking":{"type":"blocked"},"driveExclude":[]}]"#
+            ),
         ],
         [
             Ok(vec![
@@ -199,7 +210,7 @@ fn the_machine_table_parses_into_its_rows() {
                     computer_id: ComputerId("comp_laptop".to_owned()),
                     kind: MachineKind::User,
                     working_directory: "/home/dev".to_owned(),
-                    networking: json!({"type": "unrestricted"}),
+                    networking: Some(json!({"type": "unrestricted"})),
                     drive_exclude: vec![DriveExclude {
                         drive_id: DriveId("drive_team".to_owned()),
                         paths: vec!["/secret".to_owned()],
@@ -209,10 +220,13 @@ fn the_machine_table_parses_into_its_rows() {
                     computer_id: ComputerId("comp_cloud".to_owned()),
                     kind: MachineKind::Cloud,
                     working_directory: "/workspace".to_owned(),
-                    networking: json!(null),
+                    networking: None,
                     drive_exclude: vec![],
                 },
             ]),
+            Err(MachineTableParseFailure),
+            Err(MachineTableParseFailure),
+            Err(MachineTableParseFailure),
             Err(MachineTableParseFailure),
         ],
     );

@@ -24,8 +24,7 @@ func TestPostgreSQLSessionCreateCommitsSessionAndMainThread(t *testing.T) {
 	service.threadIDStrategy = fixedSessionIDs("thread_create")
 
 	created, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
+		Agent: AgentReference{ID: "agent_test"},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -45,8 +44,7 @@ func TestPostgreSQLSessionUpdateAgentToolsWritesInstalledConfigAndRuntimePatch(t
 	service.threadIDStrategy = fixedSessionIDs("thread_agent_config_update")
 
 	if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
+		Agent: AgentReference{ID: "agent_test"},
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -115,8 +113,7 @@ func TestPostgreSQLSessionUpdateAgentToolsRejectsActiveRuntimeQueueWork(t *testi
 			service.sessionIDStrategy = fixedSessionIDs(sessionID)
 			service.threadIDStrategy = fixedSessionIDs("thread_tools_block_" + tc.name)
 			if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-				Agent:         AgentReference{ID: "agent_test"},
-				EnvironmentID: "env_test",
+				Agent: AgentReference{ID: "agent_test"},
 			}); err != nil {
 				t.Fatalf("Create: %v", err)
 			}
@@ -146,8 +143,7 @@ func TestPostgreSQLSessionUpdateAgentToolsRejectsUnsettledRuntimeInbox(t *testin
 			service.sessionIDStrategy = fixedSessionIDs(sessionID)
 			service.threadIDStrategy = fixedSessionIDs(threadID)
 			if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-				Agent:         AgentReference{ID: "agent_test"},
-				EnvironmentID: "env_test",
+				Agent: AgentReference{ID: "agent_test"},
 			}); err != nil {
 				t.Fatalf("Create: %v", err)
 			}
@@ -186,8 +182,7 @@ func TestPostgreSQLSessionUpdateAgentToolsRejectsMissingRuntimeStatus(t *testing
 	service.sessionIDStrategy = fixedSessionIDs("sesn_tools_missing_status")
 	service.threadIDStrategy = fixedSessionIDs("thread_tools_missing_status")
 	if _, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
+		Agent: AgentReference{ID: "agent_test"},
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -286,14 +281,6 @@ func seedSessionReferences(t *testing.T, db *sql.DB, workspaceID workspace.ID) {
 		string(workspaceID),
 	); err != nil {
 		t.Fatalf("seed agent version: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO environments (workspace_id, id, name, config_json, current_generation, created_at, updated_at)
-		 VALUES ($1, 'env_test', 'Session Proof Environment', '{}', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
-		 ON CONFLICT (id) DO NOTHING`,
-		string(workspaceID),
-	); err != nil {
-		t.Fatalf("seed environment: %v", err)
 	}
 }
 
@@ -483,7 +470,7 @@ func TestPostgreSQLSessionDriveChangesAdvanceTheGenerationAndQueueItsDelivery(t 
 			if _, err := env.admin.ExecContext(ctx, `INSERT INTO drives (workspace_id, drive_id) VALUES ($1, 'drive_generation')`, string(workspace.DefaultID)); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := service.Create(ctx, workspace.DefaultID, CreateRequest{Agent: AgentReference{ID: "agent_test"}, EnvironmentID: "env_test", Drives: tc.created}); err != nil {
+			if _, err := service.Create(ctx, workspace.DefaultID, CreateRequest{Agent: AgentReference{ID: "agent_test"}, Drives: tc.created}); err != nil {
 				t.Fatalf("Create: %v", err)
 			}
 			assertSessionConfigGeneration(t, env.admin, sessionID, 1)

@@ -47,7 +47,7 @@ func TestSessionCreateCopiesAnAgentWithoutAToolset(t *testing.T) {
 	store := newRecordingSessionStore()
 	service := NewService(staticAgentReader{agent: withoutToolset}, &recordingVaultValidator{}, store)
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent: AgentReference{ID: withoutToolset.ID}, EnvironmentID: "env_test",
+		Agent: AgentReference{ID: withoutToolset.ID},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)

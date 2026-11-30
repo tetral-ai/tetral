@@ -36,7 +36,6 @@ func TestTetralAPIProductionRouterInstallsMatureHandlers(t *testing.T) {
 
 	assertTetralAPIStatus(t, env.unchecked, http.MethodPost, "/v1/api_keys", `{"name":"secondary key"}`, tetralAPITestAPIKeyID, http.StatusNotFound, "")
 	assertTetralAPIStatus(t, env.router, http.MethodGet, "/v1/agents", "", tetralAPITestAPIKeyID, http.StatusOK, "")
-	assertTetralAPIStatus(t, env.router, http.MethodGet, "/v1/environments", "", tetralAPITestAPIKeyID, http.StatusOK, "")
 	assertTetralAPIStatus(t, env.router, http.MethodGet, "/v1/vaults", "", tetralAPITestAPIKeyID, http.StatusOK, "")
 	assertTetralAPIStatus(t, env.router, http.MethodGet, "/v1/sessions?beta=true", "", tetralAPITestAPIKeyID, http.StatusOK, "")
 }
@@ -47,7 +46,6 @@ func TestTetralAPIProductionRouterExercisesRepresentativeMatureFamilies(t *testi
 
 	agentID := createTetralAPIResource(t, env.router, "/v1/agents", `{"name":"router-agent","model":"anthropic/claude-opus-5-5","system":"v1","tools":[{"type":"tetral_agent_toolset"}]}`)
 	assertTetralAPIStatus(t, env.router, http.MethodGet, "/v1/agents/"+agentID+"/versions", "", tetralAPITestAPIKeyID, http.StatusOK, "")
-	environmentID := createTetralAPIResource(t, env.router, "/v1/environments", `{"name":"router-env","config":{"networking":{"type":"unrestricted"}}}`)
 	vaultID := createTetralAPIResource(t, env.router, "/v1/vaults", `{"display_name":"router vault"}`)
 	credentialSecret := "credential-secret-do-not-leak" //nolint:gosec // G101: synthetic credential sentinel for production-router redaction proof.
 	credentialID := createTetralAPIResource(t, env.router, "/v1/vaults/"+vaultID+"/credentials", `{"display_name":"router credential","auth":{"type":"static_bearer","mcp_server_url":"https://mcp.example.com","token":"`+credentialSecret+`"}}`)
@@ -60,7 +58,7 @@ func TestTetralAPIProductionRouterExercisesRepresentativeMatureFamilies(t *testi
 	}
 	assertCredentialEncryptedAtRest(t, env.admin, credentialID, credentialSecret)
 
-	sessionID := createTetralAPIResource(t, env.router, "/v1/sessions?beta=true", `{"agent":"`+agentID+`","environment_id":"`+environmentID+`","vault_ids":[]}`)
+	sessionID := createTetralAPIResource(t, env.router, "/v1/sessions?beta=true", `{"agent":"`+agentID+`","vault_ids":[]}`)
 	assertTetralAPIStatus(t, env.router, http.MethodPost, "/v1/sessions/"+sessionID+"/events", `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}]}]}`, tetralAPITestAPIKeyID, http.StatusOK, "")
 	eventList := requestTetralAPI(env.router, http.MethodGet, "/v1/sessions/"+sessionID+"/events?limit=10&order=asc", "", tetralAPITestAPIKeyID)
 	if eventList.Code != http.StatusOK {
@@ -87,9 +85,8 @@ func TestTetralAPIAPageTokenOfOneReplicaIsAcceptedByAnother(t *testing.T) {
 	for _, name := range []string{"first", "second"} {
 		agentID = createTetralAPIResource(t, env.router, "/v1/agents", `{"name":"`+name+`","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset"}]}`)
 	}
-	environmentID := createTetralAPIResource(t, env.router, "/v1/environments", `{"name":"replica-env","config":{"networking":{"type":"unrestricted"}}}`)
 	for range 2 {
-		createTetralAPIResource(t, env.router, "/v1/sessions?beta=true", `{"agent":"`+agentID+`","environment_id":"`+environmentID+`","vault_ids":[]}`)
+		createTetralAPIResource(t, env.router, "/v1/sessions?beta=true", `{"agent":"`+agentID+`","vault_ids":[]}`)
 	}
 	page := func(router http.Handler, list, query string) (ids []string, next string) {
 		t.Helper()
@@ -127,8 +124,7 @@ func TestTetralAPIAFailedRequestRecordsItsCauseAndNoneOfItsContent(t *testing.T)
 		config.Logger = workloadtest.Logger(t, &logs, "api", "observability.json")
 	})
 	agentID := createTetralAPIResource(t, env.router, "/v1/agents", `{"name":"canary-agent","model":"anthropic/claude-opus-5-5","system":"v1","tools":[{"type":"tetral_agent_toolset"}]}`)
-	environmentID := createTetralAPIResource(t, env.router, "/v1/environments", `{"name":"canary-env","config":{"networking":{"type":"unrestricted"}}}`)
-	sessionID := createTetralAPIResource(t, env.router, "/v1/sessions?beta=true", `{"agent":"`+agentID+`","environment_id":"`+environmentID+`","vault_ids":[]}`)
+	sessionID := createTetralAPIResource(t, env.router, "/v1/sessions?beta=true", `{"agent":"`+agentID+`","vault_ids":[]}`)
 	if _, err := env.admin.Exec(`CREATE FUNCTION public.fail_event_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN RAISE EXCEPTION 'fixture event store failure' USING ERRCODE = 'P0001'; END $$;
 		CREATE TRIGGER fail_event_fixture BEFORE INSERT ON session_events FOR EACH ROW EXECUTE FUNCTION public.fail_event_fixture()`); err != nil {
@@ -347,7 +343,6 @@ func requestTetralAPI(router http.Handler, method string, path string, body stri
 func addTetralAPIBetaQueryMarker(request *http.Request) {
 	path := request.URL.Path
 	mapped := path == "/v1/agents" || strings.HasPrefix(path, "/v1/agents/") ||
-		path == "/v1/environments" || strings.HasPrefix(path, "/v1/environments/") ||
 		path == "/v1/sessions" || strings.HasPrefix(path, "/v1/sessions/") ||
 		path == "/v1/vaults" || strings.HasPrefix(path, "/v1/vaults/")
 	if !mapped {

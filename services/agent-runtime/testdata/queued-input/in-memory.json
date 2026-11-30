@@ -123,7 +123,7 @@
                 "status": "queued"
               }
             ],
-            "machine_table_json": "[{\"computerId\":\"comp_000000000000000b\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"networking\":{\"type\":\"unrestricted\"},\"driveExclude\":[]}]",
+            "machine_table_json": "[{\"computerId\":\"comp_000000000000000b\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
             "retry_budgets": {
               "compaction_reschedule": "2",
               "provider_reschedule": "3"

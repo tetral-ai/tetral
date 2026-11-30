@@ -58,11 +58,11 @@ func TestPostgreSQLSessionStoreArchiveAndDeleteRejectRunningSessions(t *testing.
 			runtime, admin := newControlPlaneSessionStoreTestDB(t)
 			ctx := context.Background()
 			store := newControlPlaneSessionStore(t, runtime)
-			seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_running_close", 1, "env_running_close")
+			seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_running_close", 1)
 			now := time.Date(2026, 6, 9, 12, 0, 0, 0, time.UTC)
 			sessionID := "sesn_running_close_" + action
 			if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-				sess := minimalStoreSession(sessionID, "agent_running_close", 1, "env_running_close", now)
+				sess := minimalStoreSession(sessionID, "agent_running_close", 1, now)
 				sess.Status = session.StatusRunning
 				return tx.CreateSession(ctx, sess)
 			}); err != nil {
@@ -91,13 +91,13 @@ func TestPostgreSQLSessionStoreProjectsPublicStatusFromRuntimeStatus(t *testing.
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_status_projection", 1, "env_status_projection")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_status_projection", 1)
 	now := time.Date(2026, 6, 9, 12, 10, 0, 0, time.UTC)
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		if err := tx.CreateSession(ctx, minimalStoreSession("sesn_status_projection_running", "agent_status_projection", 1, "env_status_projection", now)); err != nil {
+		if err := tx.CreateSession(ctx, minimalStoreSession("sesn_status_projection_running", "agent_status_projection", 1, now)); err != nil {
 			return err
 		}
-		terminated := minimalStoreSession("sesn_status_projection_terminated", "agent_status_projection", 1, "env_status_projection", now.Add(time.Second))
+		terminated := minimalStoreSession("sesn_status_projection_terminated", "agent_status_projection", 1, now.Add(time.Second))
 		terminated.Status = session.StatusTerminated
 		return tx.CreateSession(ctx, terminated)
 	}); err != nil {
@@ -140,11 +140,11 @@ func TestPostgreSQLSessionStoreUpdateRejectsProjectedRunningRuntimeStatus(t *tes
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_update_running", 1, "env_update_running")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_update_running", 1)
 	now := time.Date(2026, 6, 9, 12, 15, 0, 0, time.UTC)
 	sessionID := "sesn_update_projected_running"
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_update_running", 1, "env_update_running", now))
+		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_update_running", 1, now))
 	}); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -288,11 +288,11 @@ func TestPostgreSQLSessionStoreProjectsSessionUsageJSON(t *testing.T) {
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_usage_projection", 1, "env_usage_projection")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_usage_projection", 1)
 	now := time.Date(2026, 6, 9, 12, 35, 0, 0, time.UTC)
 	sessionID := "sesn_usage_projection"
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_usage_projection", 1, "env_usage_projection", now))
+		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_usage_projection", 1, now))
 	}); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -344,11 +344,11 @@ func TestPostgreSQLSessionStoreArchiveAndDeleteRejectRuntimeRunningSessions(t *t
 			runtime, admin := newControlPlaneSessionStoreTestDB(t)
 			ctx := context.Background()
 			store := newControlPlaneSessionStore(t, runtime)
-			seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_runtime_running_close", 1, "env_runtime_running_close")
+			seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_runtime_running_close", 1)
 			now := time.Date(2026, 6, 9, 12, 20, 0, 0, time.UTC)
 			sessionID := "sesn_runtime_running_close_" + action
 			if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-				return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_runtime_running_close", 1, "env_runtime_running_close", now))
+				return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_runtime_running_close", 1, now))
 			}); err != nil {
 				t.Fatalf("CreateSession: %v", err)
 			}
@@ -389,11 +389,11 @@ func TestPostgreSQLSessionStoreArchiveAndDeleteIgnoreQueuedEvents(t *testing.T) 
 			runtime, admin := newControlPlaneSessionStoreTestDB(t)
 			ctx := context.Background()
 			store := newControlPlaneSessionStore(t, runtime)
-			seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_queued_close", 1, "env_queued_close")
+			seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_queued_close", 1)
 			now := time.Date(2026, 6, 9, 12, 30, 0, 0, time.UTC)
 			sessionID := "sesn_queued_close_" + action
 			if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-				return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_queued_close", 1, "env_queued_close", now))
+				return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_queued_close", 1, now))
 			}); err != nil {
 				t.Fatalf("CreateSession: %v", err)
 			}
@@ -430,11 +430,11 @@ func TestPostgreSQLSessionStoreDeleteRejectsReschedulingSession(t *testing.T) {
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_rescheduling_delete", 1, "env_rescheduling_delete")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_rescheduling_delete", 1)
 	now := time.Date(2026, 6, 9, 12, 35, 0, 0, time.UTC)
 	sessionID := "sesn_rescheduling_delete"
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_rescheduling_delete", 1, "env_rescheduling_delete", now))
+		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_rescheduling_delete", 1, now))
 	}); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -474,7 +474,7 @@ func TestPostgreSQLSessionStoreDeleteRevokesIdleRuntimeDeliveryLease(t *testing.
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_leased_delete", 1, "env_leased_delete")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_leased_delete", 1)
 	now := time.Date(2026, 8, 24, 20, 20, 0, 0, time.UTC)
 	const (
 		sessionID      = "sesn_leased_delete"
@@ -484,7 +484,7 @@ func TestPostgreSQLSessionStoreDeleteRevokesIdleRuntimeDeliveryLease(t *testing.
 		interruptEvent = "evt_pending_interrupt_delete"
 	)
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		if err := tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_leased_delete", 1, "env_leased_delete", now)); err != nil {
+		if err := tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_leased_delete", 1, now)); err != nil {
 			return err
 		}
 		return tx.CreatePrimaryThread(ctx, &session.Thread{
@@ -623,9 +623,9 @@ func TestPostgreSQLSessionStoreDeleteOwnsIdleCleanupLeaseAtomically(t *testing.T
 			threadID := "thrd_cleanup_delete_" + suffix
 			cleanupID := "cleanup_delete_" + suffix
 			now := time.Date(2026, 8, 24, 21, 0, 0, 0, time.UTC)
-			seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_cleanup_delete_"+suffix, 1, "env_cleanup_delete_"+suffix)
+			seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_cleanup_delete_"+suffix, 1)
 			if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-				if err := tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_cleanup_delete_"+suffix, 1, "env_cleanup_delete_"+suffix, now)); err != nil {
+				if err := tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_cleanup_delete_"+suffix, 1, now)); err != nil {
 					return err
 				}
 				return tx.CreatePrimaryThread(ctx, &session.Thread{
@@ -710,11 +710,11 @@ func TestPostgreSQLSessionStoreDeleteWritesPublicDeletedEvent(t *testing.T) {
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_delete_event", 1, "env_delete_event")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_delete_event", 1)
 	now := time.Date(2026, 6, 9, 12, 40, 0, 0, time.UTC)
 	sessionID := "sesn_delete_event"
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_delete_event", 1, "env_delete_event", now))
+		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_delete_event", 1, now))
 	}); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -775,12 +775,12 @@ func TestPostgreSQLSessionStoreCreatePrimaryThreadWritesPublicCreatedEvent(t *te
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_thread_created_event", 1, "env_thread_created_event")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_thread_created_event", 1)
 	now := time.Date(2026, 6, 9, 12, 45, 0, 0, time.UTC)
 	sessionID := "sesn_thread_created_event"
 	threadID := "thread_primary_created_event"
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		if err := tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_thread_created_event", 1, "env_thread_created_event", now)); err != nil {
+		if err := tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_thread_created_event", 1, now)); err != nil {
 			return err
 		}
 		return tx.CreatePrimaryThread(ctx, &session.Thread{
@@ -859,11 +859,11 @@ func TestPostgreSQLSessionStoreUpdateWritesPublicUpdatedEvent(t *testing.T) {
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_update_event", 1, "env_update_event")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_update_event", 1)
 	now := time.Date(2026, 6, 9, 12, 50, 0, 0, time.UTC)
 	sessionID := "sesn_update_event"
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_update_event", 1, "env_update_event", now))
+		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_update_event", 1, now))
 	}); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -928,12 +928,12 @@ func TestPostgreSQLSessionStoreArchivePersistsArchivingThenArchivedLifecycle(t *
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_archive", 1, "env_archive")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_archive", 1)
 	installSessionLifecycleAudit(t, admin)
 	now := time.Date(2026, 6, 9, 13, 0, 0, 0, time.UTC)
 	sessionID := "sesn_archive"
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_archive", 1, "env_archive", now))
+		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_archive", 1, now))
 	}); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -953,11 +953,11 @@ func TestPostgreSQLSessionStoreDeleteRemovesIdleSession(t *testing.T) {
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_delete", 1, "env_delete")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_delete", 1)
 	now := time.Date(2026, 6, 9, 14, 0, 0, 0, time.UTC)
 	sessionID := "sesn_delete"
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_delete", 1, "env_delete", now))
+		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_delete", 1, now))
 	}); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -1034,11 +1034,11 @@ func TestPostgreSQLSessionStoreDeleteRollbackExposesNoPartialArtifacts(t *testin
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_delete_rollback", 1, "env_delete_rollback")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_delete_rollback", 1)
 	now := time.Date(2026, 6, 9, 14, 5, 0, 0, time.UTC)
 	sessionID := "sesn_delete_rollback"
 	if err := store.WithWorkspaceTx(ctx, workspace.DefaultID, func(tx session.Transaction) error {
-		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_delete_rollback", 1, "env_delete_rollback", now))
+		return tx.CreateSession(ctx, minimalStoreSession(sessionID, "agent_delete_rollback", 1, now))
 	}); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -1068,9 +1068,9 @@ func TestPostgreSQLSessionStorePublicThreadsFilterInternalAndPaginate(t *testing
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_threads", 1, "env_threads")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_threads", 1)
 	now := time.Date(2026, 6, 9, 15, 0, 0, 0, time.UTC)
-	createStoreSessionWithPrimaryThread(t, store, "sesn_threads", "thread_main", "agent_threads", "env_threads", now)
+	createStoreSessionWithPrimaryThread(t, store, "sesn_threads", "thread_main", "agent_threads", now)
 	seedSessionThread(t, admin, workspace.DefaultID, "sesn_threads", "thread_child", "thread_main", "subagent", "public", "closed_for_runtime", now.Add(time.Minute), nil)
 	seedSessionThread(t, admin, workspace.DefaultID, "sesn_threads", "thread_reviewer", "thread_main", "approval_reviewer", "internal", "idle", now.Add(2*time.Minute), nil)
 	seedSessionThread(t, admin, workspace.DefaultID, "sesn_threads", "thread_internal", "thread_main", "subagent", "internal", "idle", now.Add(3*time.Minute), nil)
@@ -1104,9 +1104,9 @@ func TestPostgreSQLSessionStorePublicThreadUsageIsScopedToThread(t *testing.T) {
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_thread_usage", 1, "env_thread_usage")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_thread_usage", 1)
 	now := time.Date(2026, 6, 9, 15, 30, 0, 0, time.UTC)
-	createStoreSessionWithPrimaryThread(t, store, "sesn_thread_usage", "thread_usage_main", "agent_thread_usage", "env_thread_usage", now)
+	createStoreSessionWithPrimaryThread(t, store, "sesn_thread_usage", "thread_usage_main", "agent_thread_usage", now)
 	seedSessionThread(t, admin, workspace.DefaultID, "sesn_thread_usage", "thread_usage_child", "thread_usage_main", "subagent", "public", "idle", now.Add(time.Minute), nil)
 	seedThreadRequestUsage(t, admin, "sesn_thread_usage", "thread_usage_main", "mreq_usage_main", 11, 7, 3, 2)
 	seedThreadRequestUsage(t, admin, "sesn_thread_usage", "thread_usage_child", "mreq_usage_child", 29, 13, 5, 4)
@@ -1176,9 +1176,9 @@ func TestPostgreSQLSessionStoreArchiveThreadSafetyAndIdempotency(t *testing.T) {
 	runtime, admin := newControlPlaneSessionStoreTestDB(t)
 	ctx := context.Background()
 	store := newControlPlaneSessionStore(t, runtime)
-	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_thread_archive", 1, "env_thread_archive")
+	seedSessionStoreReferences(t, admin, workspace.DefaultID, "agent_thread_archive", 1)
 	now := time.Date(2026, 6, 9, 16, 0, 0, 0, time.UTC)
-	createStoreSessionWithPrimaryThread(t, store, "sesn_thread_archive", "thread_main_archive", "agent_thread_archive", "env_thread_archive", now)
+	createStoreSessionWithPrimaryThread(t, store, "sesn_thread_archive", "thread_main_archive", "agent_thread_archive", now)
 	seedSessionThread(t, admin, workspace.DefaultID, "sesn_thread_archive", "thread_running", "thread_main_archive", "subagent", "public", "running", now.Add(time.Minute), nil)
 	seedSessionThread(t, admin, workspace.DefaultID, "sesn_thread_archive", "thread_input", "thread_main_archive", "subagent", "public", "idle", now.Add(2*time.Minute), nil)
 	seedSessionThread(t, admin, workspace.DefaultID, "sesn_thread_archive", "thread_queued", "thread_main_archive", "subagent", "public", "idle", now.Add(2500*time.Millisecond), nil)
@@ -1259,7 +1259,7 @@ func seedQueuedThreadInput(t *testing.T, db *sql.DB, ws workspace.ID, sessionID 
 	}
 }
 
-func seedSessionStoreReferences(t *testing.T, db *sql.DB, ws workspace.ID, agentID string, agentVersion int, environmentID string) {
+func seedSessionStoreReferences(t *testing.T, db *sql.DB, ws workspace.ID, agentID string, agentVersion int) {
 	t.Helper()
 	ctx := context.Background()
 	if _, err := db.ExecContext(ctx,
@@ -1283,16 +1283,9 @@ func seedSessionStoreReferences(t *testing.T, db *sql.DB, ws workspace.ID, agent
 		string(ws), "agv_"+agentID, agentID, agentVersion, "hash-"+agentID); err != nil {
 		t.Fatalf("seed agent version: %v", err)
 	}
-	if _, err := db.ExecContext(ctx,
-		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at)
-		 VALUES ($1, $2, $3, '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
-		 ON CONFLICT (workspace_id, id) DO NOTHING`,
-		string(ws), environmentID, "environment-"+environmentID); err != nil {
-		t.Fatalf("seed environment: %v", err)
-	}
 }
 
-func minimalStoreSession(id string, agentID string, agentVersion int, environmentID string, now time.Time) *session.Session {
+func minimalStoreSession(id string, agentID string, agentVersion int, now time.Time) *session.Session {
 	return &session.Session{
 		ID:             id,
 		Type:           "session",
@@ -1307,15 +1300,15 @@ func minimalStoreSession(id string, agentID string, agentVersion int, environmen
 	}
 }
 
-func createStoreSessionWithPrimaryThread(t *testing.T, store *session.PostgreSQLSessionStore, sessionID string, threadID string, agentID string, environmentID string, now time.Time) {
+func createStoreSessionWithPrimaryThread(t *testing.T, store *session.PostgreSQLSessionStore, sessionID string, threadID string, agentID string, now time.Time) {
 	t.Helper()
-	createWorkspaceStoreSessionWithPrimaryThread(t, store, workspace.DefaultID, sessionID, threadID, agentID, environmentID, now)
+	createWorkspaceStoreSessionWithPrimaryThread(t, store, workspace.DefaultID, sessionID, threadID, agentID, now)
 }
 
-func createWorkspaceStoreSessionWithPrimaryThread(t *testing.T, store *session.PostgreSQLSessionStore, ws workspace.ID, sessionID string, threadID string, agentID string, environmentID string, now time.Time) {
+func createWorkspaceStoreSessionWithPrimaryThread(t *testing.T, store *session.PostgreSQLSessionStore, ws workspace.ID, sessionID string, threadID string, agentID string, now time.Time) {
 	t.Helper()
 	if err := store.WithWorkspaceTx(context.Background(), ws, func(tx session.Transaction) error {
-		if err := tx.CreateSession(context.Background(), minimalStoreSession(sessionID, agentID, 1, environmentID, now)); err != nil {
+		if err := tx.CreateSession(context.Background(), minimalStoreSession(sessionID, agentID, 1, now)); err != nil {
 			return err
 		}
 		return tx.CreatePrimaryThread(context.Background(), &session.Thread{

@@ -96,8 +96,8 @@ Messages: the definitions of `connection-v1.schema.json` named below. Fixtures:
 | Launcher | The program that installs the CLI's configuration and starts and stops the CLI: the developer's app on a user computer, the Controller on a cloud computer |
 | Controller | A system outside Engine (a sandbox vendor, a developer or a product backend) that provisions cloud machines and asks Engine for their credentials. It takes no part in this protocol |
 | State root | The CLI's private directory, `$TETRAL_HOME`, one per app account |
-| Session | One agent Session. It has at least one cloud computer and optional user computers |
-| Computer | One machine of one Session: a cloud computer, built from an Environment (a machine template), or a user computer, which names a registered instance. Engine records each computer's current instance |
+| Session | One agent Session. It has any number of cloud computers and user computers |
+| Computer | One machine of one Session: a cloud computer, whose machine a Controller provides, or a user computer, which names a registered instance. Engine records each computer's current instance |
 | Instance | One registered real machine in one workspace |
 | Connection | One authenticated connection of an instance, with a server lease. It owns bindings and tasks and outlives any one stream. An instance has at most one live connection |
 | Stream | One SSE response of `GET /v1/client/events`. A stream can end while its connection lives on, and the CLI resumes the connection on a new stream |

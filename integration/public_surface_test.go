@@ -45,16 +45,14 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		}
 	}
 	toolset := []any{map[string]any{"type": "tetral_agent_toolset"}}
-	environmentAndAgent := func(t *testing.T) (environment string, agent map[string]any) {
+	newAgent := func(t *testing.T) map[string]any {
 		t.Helper()
-		environment = id(t, post(t, "/v1/environments?beta=true", map[string]any{"name": "surface-" + t.Name(),
-			"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}}))
-		return environment, post(t, "/v1/agents?beta=true", map[string]any{"name": "surface-" + t.Name(), "model": "anthropic/claude-opus-5-5",
+		return post(t, "/v1/agents?beta=true", map[string]any{"name": "surface-" + t.Name(), "model": "anthropic/claude-opus-5-5",
 			"tools": toolset})
 	}
-	session := func(t *testing.T, environment string, agent map[string]any, more map[string]any) map[string]any {
+	session := func(t *testing.T, agent map[string]any, more map[string]any) map[string]any {
 		t.Helper()
-		body := map[string]any{"agent": map[string]any{"type": "agent", "id": agent["id"], "version": agent["version"]}, "environment_id": environment, "vault_ids": []string{}}
+		body := map[string]any{"agent": map[string]any{"type": "agent", "id": agent["id"], "version": agent["version"]}, "vault_ids": []string{}}
 		for name, value := range more {
 			body[name] = value
 		}
@@ -81,7 +79,7 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 	})
 
 	t.Run("agents and their versions", func(t *testing.T) {
-		_, agent := environmentAndAgent(t)
+		agent := newAgent(t)
 		path := "/v1/agents/" + id(t, agent)
 		get(t, path+"?beta=true")
 		updated := post(t, path+"?beta=true", map[string]any{"version": agent["version"], "system": "updated"})
@@ -93,8 +91,8 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 	})
 
 	t.Run("a Session with its events and threads", func(t *testing.T) {
-		environment, agent := environmentAndAgent(t)
-		path := "/v1/sessions/" + id(t, session(t, environment, agent, nil))
+		agent := newAgent(t)
+		path := "/v1/sessions/" + id(t, session(t, agent, nil))
 		get(t, path+"?beta=true")
 		if updated := post(t, path+"?beta=true", map[string]any{"title": "surface session"}); updated["title"] != "surface session" {
 			t.Fatalf("updated Session = %v; want the title", updated)
@@ -106,7 +104,7 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 			t.Fatalf("deleted Session = %v", deleted)
 		}
 
-		spoken := id(t, session(t, environment, agent, nil))
+		spoken := id(t, session(t, agent, nil))
 		path = "/v1/sessions/" + spoken
 		d.send(t, spoken, "hello")
 		first(t, path+"/events?beta=true&limit=1")
@@ -116,20 +114,6 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		d.open(t, "session", spoken, nil, "")
 		d.open(t, "thread", spoken, nil, thread)
 		publicWait(t, "both streams end once idle", func() bool { return d.snapshot(t, "session").Ended && d.snapshot(t, "thread").Ended })
-	})
-
-	t.Run("an Environment from creation to deletion", func(t *testing.T) {
-		networking := func(kind string) map[string]any {
-			return map[string]any{"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": kind}}}
-		}
-		create := networking("unrestricted")
-		create["name"] = "surface environment"
-		path := "/v1/environments/" + id(t, post(t, "/v1/environments?beta=true", create))
-		get(t, path+"?beta=true")
-		post(t, path+"?beta=true", networking("blocked"))
-		first(t, "/v1/environments?beta=true&limit=1")
-		post(t, path+"/archive?beta=true", nil)
-		d.request(t, http.MethodDelete, path+"?beta=true", nil)
 	})
 
 	t.Run("the model catalog", func(t *testing.T) {
@@ -142,11 +126,11 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 	})
 
 	t.Run("a providers selector names each provider once", func(t *testing.T) {
-		environment, agent := environmentAndAgent(t)
+		agent := newAgent(t)
 		vault := id(t, post(t, "/v1/vaults?beta=true", map[string]any{"display_name": "surface selectors"}))
 		credential := id(t, post(t, "/v1/vaults/"+vault+"/credentials?beta=true", map[string]any{"display_name": "the provider's",
 			"auth": map[string]any{"type": "provider_api_key", "provider_id": "anthropic", "access_mode": "model_inference", "token": "provider-api-key"}}))
-		head := `{"agent":{"type":"agent","id":"` + agent["id"].(string) + `","version":` + fmt.Sprint(agent["version"]) + `},"environment_id":"` + environment + `","vault_ids":["` + vault + `"],`
+		head := `{"agent":{"type":"agent","id":"` + agent["id"].(string) + `","version":` + fmt.Sprint(agent["version"]) + `},"vault_ids":["` + vault + `"],`
 		bound := func(t *testing.T, session string) string {
 			t.Helper()
 			var got string
@@ -196,8 +180,8 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 	})
 
 	t.Run("shapes Engine does not take", func(t *testing.T) {
-		environment, agent := environmentAndAgent(t)
-		created := session(t, environment, agent, nil)
+		agent := newAgent(t)
+		created := session(t, agent, nil)
 		events := "/v1/sessions/" + id(t, created) + "/events?beta=true"
 		for _, event := range []map[string]any{
 			{"type": "user.custom_tool_result", "custom_tool_use_id": "ctu_123"},
@@ -215,7 +199,7 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		other := id(t, post(t, credentials, map[string]any{"display_name": "another provider's",
 			"auth": map[string]any{"type": "provider_api_key", "provider_id": "openai", "access_mode": "model_inference", "token": "provider-api-key"}}))
 		invalid(t, http.MethodPost, "/v1/sessions?beta=true", map[string]any{"agent": map[string]any{"type": "agent", "id": agent["id"], "version": agent["version"]},
-			"environment_id": environment, "vault_ids": []string{vault}, "providers": map[string]any{"openai": map[string]any{"credential_id": other}}}, false, "")
+			"vault_ids": []string{vault}, "providers": map[string]any{"openai": map[string]any{"credential_id": other}}}, false, "")
 
 		valid := func(more map[string]any) map[string]any {
 			body := map[string]any{"name": "surface admission", "model": "anthropic/claude-opus-5-5", "tools": toolset}

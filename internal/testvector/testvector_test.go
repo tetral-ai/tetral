@@ -13,6 +13,7 @@ func TestPinnedVectorFoldersMatchProducerManifests(t *testing.T) {
 	producers := []string{"services/bridge", "integration", "internal/runtimecontrol"}
 	folders := []string{
 		"services/agent-runtime/testdata/bridge-context",
+		"services/agent-runtime/testdata/machine-table",
 		"services/agent-runtime/testdata/queued-input",
 		"testdata/task-notifications",
 	}

@@ -1,5 +1,9 @@
 [
   {
+    "path": "services/agent-runtime/testdata/machine-table/two-sessions-one-device.json",
+    "test": "TestEachSessionsMachineTableCarriesItsOwnComputersFacts"
+  },
+  {
     "path": "services/agent-runtime/testdata/queued-input/held-exactly-one-delivery.json",
     "test": "TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder"
   },

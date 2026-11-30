@@ -14,7 +14,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/environment"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/session"
@@ -32,10 +31,6 @@ type sessionRealDependenciesIntegrationEnv struct {
 	agentID               string
 	archivedAgentID       string
 	otherWorkspaceAgentID string
-
-	environmentID               string
-	archivedEnvironmentID       string
-	otherWorkspaceEnvironmentID string
 
 	vaultID               string
 	archivedVaultID       string
@@ -60,9 +55,6 @@ func newSessionRealDependenciesIntegrationEnvWithEncryptor(t *testing.T, encrypt
 	seedHTTPWorkspace(t, adminDB, otherWorkspaceID)
 
 	agentService := agent.NewService(agent.NewPostgreSQLAgentStore(runtimeClient))
-	environmentService := environment.NewService(environment.NewPostgreSQLEnvironmentStore(
-		runtimeClient,
-	))
 	vaultService := vault.NewService(
 		vault.NewPostgreSQLVaultStore(runtimeClient),
 		vault.NewPostgreSQLCredentialStore(runtimeClient, encryptor),
@@ -83,11 +75,6 @@ func newSessionRealDependenciesIntegrationEnvWithEncryptor(t *testing.T, encrypt
 	archiveSessionRealDependenciesAgent(t, agentService, workspace.DefaultID, env.archivedAgentID)
 	env.otherWorkspaceAgentID = createSessionRealDependenciesAgent(t, agentService, otherWorkspaceID, "Other Workspace Agent")
 
-	env.environmentID = createSessionRealDependenciesEnvironment(t, environmentService, workspace.DefaultID, "Real Session Environment")
-	env.archivedEnvironmentID = createSessionRealDependenciesEnvironment(t, environmentService, workspace.DefaultID, "Archived Real Session Environment")
-	archiveSessionRealDependenciesEnvironment(t, environmentService, workspace.DefaultID, env.archivedEnvironmentID)
-	env.otherWorkspaceEnvironmentID = createSessionRealDependenciesEnvironment(t, environmentService, otherWorkspaceID, "Other Workspace Environment")
-
 	env.vaultID = createSessionRealDependenciesVault(t, vaultService, workspace.DefaultID, "Real Session Vault")
 	env.archivedVaultID = createSessionRealDependenciesVault(t, vaultService, workspace.DefaultID, "Archived Real Session Vault")
 	archiveSessionRealDependenciesVault(t, vaultService, workspace.DefaultID, env.archivedVaultID)
@@ -106,15 +93,14 @@ func TestSessionRealDependenciesIntegrationCreatesThroughPublicRoute(t *testing.
 
 	recorder := env.request(http.MethodPost, "/v1/sessions?beta=true", env.createBody(
 		env.agentID,
-		env.environmentID,
 		env.vaultID,
 	))
 
 	assertHTTPStatus(t, recorder, http.StatusOK)
 	var created sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, recorder, &created)
-	if created.Agent.ID != env.agentID || created.EnvironmentID != env.environmentID {
-		t.Fatalf("created session agent/environment = %s/%s; want %s/%s", created.Agent.ID, created.EnvironmentID, env.agentID, env.environmentID)
+	if created.Agent.ID != env.agentID {
+		t.Fatalf("created session agent = %s; want %s", created.Agent.ID, env.agentID)
 	}
 	if len(created.VaultIDs) != 1 || created.VaultIDs[0] != env.vaultID {
 		t.Fatalf("created session vault_ids = %#v; want %s", created.VaultIDs, env.vaultID)
@@ -125,7 +111,6 @@ func TestSessionHTTPCompatibilityValidatesTheResultingCopyAndAdmitsAnAgentWithou
 	env := newSessionRealDependenciesIntegrationEnv(t)
 	createdRecorder := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
 		"agent":{"type":"agent","id":"`+env.agentID+`","version":1},
-		"environment_id":"`+env.environmentID+`",
 		"vault_ids":[]
 	}`)
 	assertHTTPStatus(t, createdRecorder, http.StatusOK)
@@ -145,7 +130,6 @@ func TestSessionHTTPCompatibilityValidatesTheResultingCopyAndAdmitsAnAgentWithou
 	}
 	withoutToolset := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
 		"agent":{"type":"agent","id":"`+env.agentID+`","version":1},
-		"environment_id":"`+env.environmentID+`",
 		"vault_ids":[]
 	}`)
 	assertHTTPStatus(t, withoutToolset, http.StatusOK)
@@ -160,7 +144,6 @@ func TestSessionRealDependenciesProviderSelectorAdmissionAndCreateTimeBinding(t 
 
 	createBody := `{
 		"agent":{"type":"agent","id":"` + env.agentID + `","version":1},
-		"environment_id":"` + env.environmentID + `",
 		"vault_ids":["` + env.vaultID + `"],
 		"providers":{"anthropic":{"credential_id":"` + credentialID + `"}}
 	}`
@@ -205,7 +188,7 @@ func TestSessionRealDependenciesProviderSelectorRejectsInvalidCredentialsFailClo
 				return createSessionRealDependenciesProviderCredential(t, env.vaults, workspace.DefaultID, env.vaultID, "provider_api_key", "anthropic", "user_api_key")
 			},
 			body: func(env *sessionRealDependenciesIntegrationEnv, credentialID string) string {
-				return `{"agent":{"type":"agent","id":"` + env.agentID + `","version":1},"environment_id":"` + env.environmentID + `","vault_ids":[],"providers":{"anthropic":{"credential_id":"` + credentialID + `"}}}`
+				return `{"agent":{"type":"agent","id":"` + env.agentID + `","version":1},"vault_ids":[],"providers":{"anthropic":{"credential_id":"` + credentialID + `"}}}`
 			},
 			wantStatus: http.StatusBadRequest,
 			wantError:  "invalid_request_error",
@@ -306,7 +289,7 @@ func TestSessionRealDependenciesIntegrationRejectedCreateLeavesNoSessionOwnedRow
 		{
 			name: "missing agent",
 			body: func(env *sessionRealDependenciesIntegrationEnv) string {
-				return env.createBody("agent_missing_real_dependency", env.environmentID, env.vaultID)
+				return env.createBody("agent_missing_real_dependency", env.vaultID)
 			},
 			wantStatus: http.StatusNotFound,
 			wantError:  "not_found_error",
@@ -314,7 +297,7 @@ func TestSessionRealDependenciesIntegrationRejectedCreateLeavesNoSessionOwnedRow
 		{
 			name: "archived agent",
 			body: func(env *sessionRealDependenciesIntegrationEnv) string {
-				return env.createBody(env.archivedAgentID, env.environmentID, env.vaultID)
+				return env.createBody(env.archivedAgentID, env.vaultID)
 			},
 			wantStatus: http.StatusBadRequest,
 			wantError:  "invalid_request_error",
@@ -322,31 +305,7 @@ func TestSessionRealDependenciesIntegrationRejectedCreateLeavesNoSessionOwnedRow
 		{
 			name: "cross-workspace agent",
 			body: func(env *sessionRealDependenciesIntegrationEnv) string {
-				return env.createBody(env.otherWorkspaceAgentID, env.environmentID, env.vaultID)
-			},
-			wantStatus: http.StatusNotFound,
-			wantError:  "not_found_error",
-		},
-		{
-			name: "missing environment",
-			body: func(env *sessionRealDependenciesIntegrationEnv) string {
-				return env.createBody(env.agentID, "env_missing_real_dependency", env.vaultID)
-			},
-			wantStatus: http.StatusNotFound,
-			wantError:  "not_found_error",
-		},
-		{
-			name: "archived environment",
-			body: func(env *sessionRealDependenciesIntegrationEnv) string {
-				return env.createBody(env.agentID, env.archivedEnvironmentID, env.vaultID)
-			},
-			wantStatus: http.StatusBadRequest,
-			wantError:  "invalid_request_error",
-		},
-		{
-			name: "cross-workspace environment",
-			body: func(env *sessionRealDependenciesIntegrationEnv) string {
-				return env.createBody(env.agentID, env.otherWorkspaceEnvironmentID, env.vaultID)
+				return env.createBody(env.otherWorkspaceAgentID, env.vaultID)
 			},
 			wantStatus: http.StatusNotFound,
 			wantError:  "not_found_error",
@@ -354,7 +313,7 @@ func TestSessionRealDependenciesIntegrationRejectedCreateLeavesNoSessionOwnedRow
 		{
 			name: "missing vault",
 			body: func(env *sessionRealDependenciesIntegrationEnv) string {
-				return env.createBody(env.agentID, env.environmentID, "vlt_missing_real_dependency")
+				return env.createBody(env.agentID, "vlt_missing_real_dependency")
 			},
 			wantStatus: http.StatusNotFound,
 			wantError:  "not_found_error",
@@ -362,7 +321,7 @@ func TestSessionRealDependenciesIntegrationRejectedCreateLeavesNoSessionOwnedRow
 		{
 			name: "archived vault",
 			body: func(env *sessionRealDependenciesIntegrationEnv) string {
-				return env.createBody(env.agentID, env.environmentID, env.archivedVaultID)
+				return env.createBody(env.agentID, env.archivedVaultID)
 			},
 			wantStatus: http.StatusBadRequest,
 			wantError:  "invalid_request_error",
@@ -370,7 +329,7 @@ func TestSessionRealDependenciesIntegrationRejectedCreateLeavesNoSessionOwnedRow
 		{
 			name: "cross-workspace vault",
 			body: func(env *sessionRealDependenciesIntegrationEnv) string {
-				return env.createBody(env.agentID, env.environmentID, env.otherWorkspaceVaultID)
+				return env.createBody(env.agentID, env.otherWorkspaceVaultID)
 			},
 			wantStatus: http.StatusNotFound,
 			wantError:  "not_found_error",
@@ -418,7 +377,7 @@ func TestSessionCreationReplayAfterDependencyArchive(t *testing.T) {
 	for _, change := range []string{"unchanged", "agent", "vault"} {
 		t.Run(change, func(t *testing.T) {
 			env := newSessionRealDependenciesIntegrationEnv(t)
-			body := env.createBody(env.agentID, env.environmentID, env.vaultID)
+			body := env.createBody(env.agentID, env.vaultID)
 			first := env.requestWithKey(http.MethodPost, "/v1/sessions", "create-replay", body)
 			assertHTTPStatus(t, first, http.StatusOK)
 			var created sessionIntegrationSessionResponse
@@ -437,7 +396,7 @@ func TestSessionCreationReplayAfterDependencyArchive(t *testing.T) {
 			if replayed.ID != created.ID {
 				t.Fatalf("replayed Session = %s; want %s", replayed.ID, created.ID)
 			}
-			changed := strings.Replace(body, `"environment_id":`, `"title":"changed","environment_id":`, 1)
+			changed := strings.Replace(body, `"vault_ids":`, `"title":"changed","vault_ids":`, 1)
 			conflict := env.requestWithKey(http.MethodPost, "/v1/sessions", "create-replay", changed)
 			assertHTTPStatus(t, conflict, http.StatusConflict)
 			errorType, _, _ := errorBody(t, conflict)
@@ -451,10 +410,9 @@ func TestSessionCreationReplayAfterDependencyArchive(t *testing.T) {
 	}
 }
 
-func (e *sessionRealDependenciesIntegrationEnv) createBody(agentID string, environmentID string, vaultID string) string {
+func (e *sessionRealDependenciesIntegrationEnv) createBody(agentID string, vaultID string) string {
 	return `{
 		"agent":{"type":"agent","id":"` + agentID + `","version":1},
-		"environment_id":"` + environmentID + `",
 		"vault_ids":["` + vaultID + `"]
 	}`
 }
@@ -478,22 +436,6 @@ func archiveSessionRealDependenciesAgent(t *testing.T, service *agent.Service, w
 	t.Helper()
 	if _, err := service.Archive(context.Background(), workspaceID, agentID); err != nil {
 		t.Fatalf("archive agent %s: %v", agentID, err)
-	}
-}
-
-func createSessionRealDependenciesEnvironment(t *testing.T, service *environment.Service, workspaceID workspace.ID, name string) string {
-	t.Helper()
-	created, err := service.Create(context.Background(), workspaceID, environment.CreateEnvironmentRequest{Name: name})
-	if err != nil {
-		t.Fatalf("create environment %s: %v", name, err)
-	}
-	return created.ID
-}
-
-func archiveSessionRealDependenciesEnvironment(t *testing.T, service *environment.Service, workspaceID workspace.ID, environmentID string) {
-	t.Helper()
-	if _, err := service.Archive(context.Background(), workspaceID, environmentID); err != nil {
-		t.Fatalf("archive environment %s: %v", environmentID, err)
 	}
 }
 
@@ -589,7 +531,7 @@ func revokeSessionRealDependenciesCredential(t *testing.T, db *sql.DB, workspace
 }
 
 func standardProviderSelectorCreateBody(env *sessionRealDependenciesIntegrationEnv, credentialID string) string {
-	return `{"agent":{"type":"agent","id":"` + env.agentID + `","version":1},"environment_id":"` + env.environmentID + `","vault_ids":["` + env.vaultID + `"],"providers":{"anthropic":{"credential_id":"` + credentialID + `"}}}`
+	return `{"agent":{"type":"agent","id":"` + env.agentID + `","version":1},"vault_ids":["` + env.vaultID + `"],"providers":{"anthropic":{"credential_id":"` + credentialID + `"}}}`
 }
 
 func assertActiveSessionProviderAuth(t *testing.T, db *sql.DB, sessionID string, providerID string, vaultID string, credentialID string, accessMode string) {

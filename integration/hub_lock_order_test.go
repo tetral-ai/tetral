@@ -15,12 +15,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// Tests of the hub's lock order: a transaction takes the locks of the
-// Sessions it changes before its instance, credential and connection rows,
-// so two transactions that meet on a Session and on those rows run one after
-// the other and both finish.
-
-// awaitLockWait waits until a backend of the test database waits for a lock.
 func (f *machineTools) awaitLockWait() {
 	f.t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
@@ -32,33 +26,23 @@ func (f *machineTools) awaitLockWait() {
 	}
 }
 
-// revocation sends DELETE of cli's credential from another goroutine, where
-// the test may not stop.
 func (f *machineTools) revocation(cli *enginetest.CLI) overlapResult {
 	status, body, err := f.controllerSend(0, http.MethodDelete, "/v1/instances/"+cli.InstanceID+"/credentials/"+cli.CredentialID, "")
 	return overlapResult{response: enginetest.Response{Status: status, Body: body}, err: err}
 }
 
-// overlapResult is what one of two overlapping paths answered.
 type overlapResult struct {
 	response enginetest.Response
 	admitted *bridgev1.AdmitToolCallResponse
 	err      error
 }
 
-// Each row starts its first path, holds it at the statement pause names
-// once the path holds the locks it shares with the second, starts the
-// second, which then waits for one of those locks, and releases the first:
-// both answer as they would one after the other, and neither fails as a
-// deadlock victim.
 func TestOverlappingHubTransactionsBothFinish(t *testing.T) {
 	for _, row := range []struct {
-		name string
-		// bridge holds the first path in Bridge's pool, not the hubs'.
-		bridge bool
-		pause  string
-		// arrange returns the two paths and the check of their answers.
-		arrange func(f *machineTools) (first, second func() overlapResult, check func(first, second overlapResult))
+		name              string
+		firstInBridgePool bool
+		pause             string
+		arrange           func(f *machineTools) (first, second func() overlapResult, check func(first, second overlapResult))
 	}{{
 		name:  "a command's report and the revocation that ends its connection",
 		pause: "SET ended_at=clock_timestamp()",
@@ -89,9 +73,9 @@ func TestOverlappingHubTransactionsBothFinish(t *testing.T) {
 			}
 		},
 	}, {
-		name:   "Bridge's admission and the revocation that ends the connection it issues on",
-		bridge: true,
-		pause:  "UPDATE instance_connections SET last_issue_seq",
+		name:              "Bridge's admission and the revocation that ends the connection it issues on",
+		firstInBridgePool: true,
+		pause:             "UPDATE instance_connections SET last_issue_seq",
 		arrange: func(f *machineTools) (func() overlapResult, func() overlapResult, func(overlapResult, overlapResult)) {
 			s := f.session()
 			computerID, stream := s.preparedUserComputer("laptop")
@@ -126,7 +110,7 @@ func TestOverlappingHubTransactionsBothFinish(t *testing.T) {
 			}
 			add := func() overlapResult {
 				status, body := f.developerSend(f.ctx, http.MethodPost, "/v1/sessions/"+s.id+"/computers",
-					`{"instance_id":"`+cli.InstanceID+`","working_directory":"/Users/me/shop"}`, "add-laptop")
+					`{"type":"user","instance_id":"`+cli.InstanceID+`","working_directory":"/Users/me/shop"}`, "add-laptop")
 				return overlapResult{response: enginetest.Response{Status: status, Body: body}}
 			}
 			return deregister, add, func(deregistered, added overlapResult) {
@@ -253,7 +237,7 @@ func TestOverlappingHubTransactionsBothFinish(t *testing.T) {
 			f := newMachineTools(t)
 			first, second, check := row.arrange(f)
 			tracer := f.hubSQL
-			if row.bridge {
+			if row.firstInBridgePool {
 				tracer = f.bridgeSQL
 			}
 			pause := tracer.pauseOn(row.pause)
@@ -272,9 +256,6 @@ func TestOverlappingHubTransactionsBothFinish(t *testing.T) {
 	}
 }
 
-// A computer that joins the instance between the ready's first read of its
-// Sessions and its second makes the ready run again; the second run locks
-// that Session too, accepts the ready and prepares the computer.
 func TestAReadyRunsAgainWhenAComputerJoinsItsInstance(t *testing.T) {
 	f := newMachineTools(t)
 	cli := f.userInstance("laptop")

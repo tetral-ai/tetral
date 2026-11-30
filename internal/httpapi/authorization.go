@@ -161,13 +161,6 @@ func resolvePublicResource(r *http.Request, ws workspace.ID, sessions *SessionHa
 		}
 		return resourceReference(ws, "agent", value.ID, nil)
 	}
-	if id := chi.URLParam(r, "environment_id"); id != "" && opts.environmentHandler != nil {
-		value, err := opts.environmentHandler.service.Get(ctx, ws, id)
-		if err != nil {
-			return auth.ResourceReference{}, err
-		}
-		return resourceReference(ws, "environment", value.ID, nil)
-	}
 	if id := chi.URLParam(r, "vault_id"); id != "" && opts.vaultHandler != nil {
 		if credentialID := chi.URLParam(r, "credential_id"); credentialID != "" {
 			value, err := opts.vaultHandler.service.GetCredential(ctx, ws, id, credentialID)

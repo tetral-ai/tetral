@@ -59,7 +59,6 @@ func seedVaultSession(t *testing.T, admin *sql.DB, ws workspace.ID, sessionID st
 	ctx := context.Background()
 	agentID := "agent_" + sessionID
 	agentVersionID := "agv_" + sessionID
-	environmentID := "env_" + sessionID
 	if _, err := admin.ExecContext(ctx,
 		`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at)
 		 VALUES ($1, $2, $3, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
@@ -71,12 +70,6 @@ func seedVaultSession(t *testing.T, admin *sql.DB, ws workspace.ID, sessionID st
 		 VALUES ($1, $2, $3, 1, '{}', $4, '2026-01-01T00:00:00Z')`,
 		string(ws), agentVersionID, agentID, "hash-"+sessionID); err != nil {
 		t.Fatalf("seed agent version: %v", err)
-	}
-	if _, err := admin.ExecContext(ctx,
-		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at)
-		 VALUES ($1, $2, $3, '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		string(ws), environmentID, "environment-"+sessionID); err != nil {
-		t.Fatalf("seed environment: %v", err)
 	}
 	if _, err := admin.ExecContext(ctx,
 		`INSERT INTO sessions (

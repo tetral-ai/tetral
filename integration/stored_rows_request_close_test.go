@@ -16,8 +16,8 @@ var storedIdentity = regexp.MustCompile(`\b(evt|sthr|sesn|mreq|bind|task|msg|pod
 func (s *rowsSession) openRequestWithCalls() {
 	s.t.Helper()
 	computerID := id.New("comp_")
-	s.exec(`INSERT INTO computers (workspace_id,session_id,id,kind,environment_id,working_directory,networking,drive_exclude,association_state,execution_state)
-		SELECT 'default',$1,$2,'cloud',environment_id,'/workspace','{"type":"unrestricted"}','[]','attached','waiting' FROM computers WHERE workspace_id='default' AND session_id=$1 LIMIT 1`, s.sessionID, computerID)
+	s.exec(`INSERT INTO computers (workspace_id,session_id,id,kind,working_directory,drive_exclude,association_state,execution_state)
+		VALUES ('default',$1,$2,'cloud','/workspace','[]','attached','waiting')`, s.sessionID, computerID)
 	s.openRun(s.mainID, "run a command")
 	requestID := id.New("mreq_")
 	s.start(s.mainID, requestID, s.through(s.mainID))

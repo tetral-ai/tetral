@@ -98,14 +98,12 @@ func startAttachmentEdgeWith(t *testing.T, settings publicEdgeSettings) attachme
 			return events(reader, verifier, publicKey)
 		})
 	d := newPublicDeveloper(t, base, key)
-	environment, _ := d.object(t, http.MethodPost, "/v1/environments?beta=true", map[string]any{"name": "attachments",
-		"config": map[string]any{"type": "cloud", "networking": map[string]any{"type": "blocked"}}})["id"].(string)
 	var provisioned struct {
 		Session struct {
 			ID string `json:"id"`
 		} `json:"session"`
 	}
-	if err := json.Unmarshal(d.provision(t, environment, map[string]any{"name": "attachments", "model": "anthropic/claude-opus-5-5"}), &provisioned); err != nil {
+	if err := json.Unmarshal(d.provision(t, map[string]any{"name": "attachments", "model": "anthropic/claude-opus-5-5"}), &provisioned); err != nil {
 		t.Fatal(err)
 	}
 	return attachmentEdge{d: d, admin: admin, objects: objects, session: provisioned.Session.ID, stream: stream}

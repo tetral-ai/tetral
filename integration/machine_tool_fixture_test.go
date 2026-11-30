@@ -584,8 +584,8 @@ func (s *toolSession) userComputer(cli *enginetest.CLI) string {
 func (s *toolSession) cloudComputer() string {
 	s.f.t.Helper()
 	computerID := s.nextComputer()
-	s.f.exec(`INSERT INTO computers (workspace_id,session_id,id,kind,environment_id,working_directory,networking,drive_exclude,association_state,execution_state)
-		VALUES ($1,$2,$3,'cloud',$4,'/workspace','{"type":"unrestricted"}','[]','attached','waiting')`, string(s.f.ws), s.id, computerID, "env_"+s.id)
+	s.f.exec(`INSERT INTO computers (workspace_id,session_id,id,kind,working_directory,drive_exclude,association_state,execution_state)
+		VALUES ($1,$2,$3,'cloud','/workspace','[]','attached','waiting')`, string(s.f.ws), s.id, computerID)
 	return computerID
 }
 

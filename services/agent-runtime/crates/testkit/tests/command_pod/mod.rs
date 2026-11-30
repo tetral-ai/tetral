@@ -234,7 +234,6 @@ pub fn machines(computer: &str) -> String {
         "computerId": computer,
         "kind": "cloud",
         "workingDirectory": "/workspace",
-        "networking": null,
         "driveExclude": [],
     }])
     .to_string()

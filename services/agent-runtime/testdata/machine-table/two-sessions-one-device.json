@@ -1,0 +1,63 @@
+{
+  "default": {
+    "table": [
+      {
+        "computerId": "comp_0000000000000001",
+        "kind": "user",
+        "workingDirectory": "/Users/me/one",
+        "networking": {
+          "type": "blocked"
+        },
+        "driveExclude": [
+          {
+            "driveId": "drive_team",
+            "paths": [
+              "datasets/",
+              "tmp/"
+            ]
+          }
+        ]
+      },
+      {
+        "computerId": "comp_0000000000000002",
+        "kind": "cloud",
+        "workingDirectory": "/workspace",
+        "driveExclude": []
+      }
+    ],
+    "messages": []
+  },
+  "unrestricted": {
+    "table": [
+      {
+        "computerId": "comp_0000000000000003",
+        "kind": "user",
+        "workingDirectory": "/Users/me/two",
+        "networking": {
+          "type": "unrestricted"
+        },
+        "driveExclude": []
+      }
+    ],
+    "messages": [
+      {
+        "change": "added",
+        "row": {
+          "computerId": "comp_0000000000000004",
+          "kind": "cloud",
+          "workingDirectory": "/srv",
+          "driveExclude": []
+        }
+      },
+      {
+        "change": "removed",
+        "row": {
+          "computerId": "comp_0000000000000004",
+          "kind": "cloud",
+          "workingDirectory": "/srv",
+          "driveExclude": []
+        }
+      }
+    ]
+  }
+}

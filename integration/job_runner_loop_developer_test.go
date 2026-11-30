@@ -20,7 +20,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/auth/authtest"
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/environment"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
@@ -129,23 +128,14 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	environments := environment.NewPostgreSQLEnvironmentStore(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "api", nil)))
 	developers := map[workspace.ID]*publicDeveloper{
 		workspace.DefaultID: newPublicDeveloper(t, base, defaultKey),
 		other:               newPublicDeveloper(t, base, otherKey.APIKey),
 	}
-	environmentIDs := map[workspace.ID]string{}
-	for ws := range developers {
-		created, err := environments.Create(ctx, ws, environment.CreateEnvironmentRequest{Name: "runner loop"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		environmentIDs[ws] = created.ID
-	}
 	sessionWorkspace := map[string]workspace.ID{}
 	provision := func(ws workspace.ID, name string) string {
 		t.Helper()
-		raw := developers[ws].provision(t, environmentIDs[ws], map[string]any{"name": name, "model": "anthropic/claude-opus-5-5", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}}}, "metadata": map[string]any{}})
+		raw := developers[ws].provision(t, map[string]any{"name": name, "model": "anthropic/claude-opus-5-5", "tools": []any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}}}, "metadata": map[string]any{}})
 		var provisioned struct {
 			Session struct {
 				ID string `json:"id"`

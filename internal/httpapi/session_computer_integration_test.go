@@ -27,7 +27,6 @@ import (
 type computerObject struct {
 	ID                string          `json:"id"`
 	Kind              string          `json:"kind"`
-	EnvironmentID     *string         `json:"environment_id"`
 	InstanceID        *string         `json:"instance_id"`
 	CurrentInstanceID *string         `json:"current_instance_id"`
 	WorkingDirectory  string          `json:"working_directory"`
@@ -41,9 +40,8 @@ type computerObject struct {
 }
 
 type computerSession struct {
-	ID            string           `json:"id"`
-	EnvironmentID string           `json:"environment_id"`
-	Computers     []computerObject `json:"computers"`
+	ID        string           `json:"id"`
+	Computers []computerObject `json:"computers"`
 }
 
 func (e *sessionIntegrationEnv) requestWithKey(method, path, key, body string) *httptest.ResponseRecorder {
@@ -76,8 +74,6 @@ func seedComputerInstances(t *testing.T, env *sessionIntegrationEnv) {
 		('default','inst_mini','user','mini','active')`)
 	env.exec(t, `INSERT INTO instances (workspace_id,id,kind,registration_state,computer_id,session_id) VALUES ('default','inst_cloud','cloud','active','comp_elsewhere','sesn_elsewhere')`)
 	env.exec(t, `INSERT INTO instances (workspace_id,id,kind,name,registration_state,deregistered_at) VALUES ('default','inst_gone','user','gone','deregistered',clock_timestamp())`)
-	env.exec(t, `INSERT INTO environments (workspace_id,id,name,config_json,archived_at,created_at,updated_at)
-		VALUES ('default','env_archived','archived','{}',clock_timestamp(),clock_timestamp(),clock_timestamp())`)
 }
 
 func errorBody(t *testing.T, recorder *httptest.ResponseRecorder) (string, string, bool) {
@@ -95,37 +91,37 @@ func errorBody(t *testing.T, recorder *httptest.ResponseRecorder) (string, strin
 func TestSessionComputerAddRules(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	seedComputerInstances(t, env)
-	created := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
+	created := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[]}`)
 	route := "/v1/sessions/" + created.ID + "/computers"
-	if status := env.requestWithKey(http.MethodPost, route, "attach-mac", `{"instance_id":"inst_mac","working_directory":"/Users/me/shop"}`).Code; status != http.StatusCreated {
+	if status := env.requestWithKey(http.MethodPost, route, "attach-mac", `{"type":"user","instance_id":"inst_mac","working_directory":"/Users/me/shop"}`).Code; status != http.StatusCreated {
 		t.Fatalf("first user computer = %d; want 201", status)
 	}
 	before := env.computerRows(t)
 
-	withinTheFile := map[string]bool{"r3": true, "r4": true, "r5": true, "r6": true, "r7": true, "r8": true}
+	withinTheFile := map[string]bool{"r5": true, "r6": true, "r7": true, "r8": true}
 	for _, row := range []struct {
 		name, key, body string
 		status          int
 		errorType       string
 		message         string
 	}{
-		{"both definitions", "r1", `{"environment_id":"env_http_session","instance_id":"inst_mac","working_directory":"/w"}`, 400, "invalid_request_error", "exactly one"},
-		{"no definition", "r2", `{"working_directory":"/w"}`, 400, "invalid_request_error", "exactly one"},
-		{"unknown environment", "r3", `{"environment_id":"env_missing"}`, 404, "not_found_error", ""},
-		{"archived environment", "r4", `{"environment_id":"env_archived"}`, 400, "invalid_request_error", "archived"},
-		{"unknown instance", "r5", `{"instance_id":"inst_missing","working_directory":"/w"}`, 404, "not_found_error", ""},
-		{"cloud instance", "r6", `{"instance_id":"inst_cloud","working_directory":"/w"}`, 409, "instance_not_attachable_error", ""},
-		{"deregistered instance", "r7", `{"instance_id":"inst_gone","working_directory":"/w"}`, 409, "instance_not_attachable_error", ""},
-		{"instance already attached", "r8", `{"instance_id":"inst_mac","working_directory":"/Users/me/other"}`, 409, "computer_already_attached_error", ""},
-		{"relative working_directory", "r9", `{"environment_id":"env_http_session","working_directory":"workspace"}`, 400, "invalid_request_error", "working_directory"},
-		{"working_directory with U+0000", "r10", `{"environment_id":"env_http_session","working_directory":"/w\u0000x"}`, 400, "invalid_request_error", "working_directory"},
-		{"user computer without working_directory", "r11", `{"instance_id":"inst_mini"}`, 400, "invalid_request_error", "working_directory"},
-		{"networking on a cloud computer", "r12", `{"environment_id":"env_http_session","networking":{"type":"blocked"}}`, 400, "invalid_request_error", "networking"},
-		{"other networking on a user computer", "r13", `{"instance_id":"inst_mini","working_directory":"/w","networking":{"type":"cidr_allow_list"}}`, 400, "invalid_request_error", "networking"},
-		{"drive_exclude without drive_id", "r16", `{"environment_id":"env_http_session","drive_exclude":[{"drive_id":"","paths":["a"]}]}`, 400, "invalid_request_error", "drive_id"},
-		{"drive_exclude path outside the rules", "r17", `{"environment_id":"env_http_session","drive_exclude":[{"drive_id":"drive_a","paths":["../up"]}]}`, 400, "invalid_request_error", `"../up"`},
-		{"missing Idempotency-Key", "", `{"environment_id":"env_http_session"}`, 400, "invalid_request_error", "Idempotency-Key"},
-		{"body over 1 MiB", "r18", `{"environment_id":"env_http_session","working_directory":"/` + strings.Repeat("a", 1<<20) + `"}`, 413, "request_too_large", ""},
+		{"no type", "r1", `{"working_directory":"/w"}`, 400, "invalid_request_error", "type"},
+		{"unknown type", "r2", `{"type":"machine","working_directory":"/w"}`, 400, "invalid_request_error", "type"},
+		{"cloud computer with an instance", "r3", `{"type":"cloud","instance_id":"inst_mini"}`, 400, "invalid_request_error", "instance_id"},
+		{"user computer without an instance", "r4", `{"type":"user","working_directory":"/w"}`, 400, "invalid_request_error", "instance_id"},
+		{"unknown instance", "r5", `{"type":"user","instance_id":"inst_missing","working_directory":"/w"}`, 404, "not_found_error", ""},
+		{"cloud instance", "r6", `{"type":"user","instance_id":"inst_cloud","working_directory":"/w"}`, 409, "instance_not_attachable_error", ""},
+		{"deregistered instance", "r7", `{"type":"user","instance_id":"inst_gone","working_directory":"/w"}`, 409, "instance_not_attachable_error", ""},
+		{"instance already attached", "r8", `{"type":"user","instance_id":"inst_mac","working_directory":"/Users/me/other"}`, 409, "computer_already_attached_error", ""},
+		{"relative working_directory", "r9", `{"type":"cloud","working_directory":"workspace"}`, 400, "invalid_request_error", "working_directory"},
+		{"working_directory with U+0000", "r10", `{"type":"cloud","working_directory":"/w\u0000x"}`, 400, "invalid_request_error", "working_directory"},
+		{"user computer without working_directory", "r11", `{"type":"user","instance_id":"inst_mini"}`, 400, "invalid_request_error", "working_directory"},
+		{"networking on a cloud computer", "r12", `{"type":"cloud","networking":{"type":"blocked"}}`, 400, "invalid_request_error", "networking"},
+		{"other networking on a user computer", "r13", `{"type":"user","instance_id":"inst_mini","working_directory":"/w","networking":{"type":"cidr_allow_list"}}`, 400, "invalid_request_error", "networking"},
+		{"drive_exclude without drive_id", "r16", `{"type":"cloud","drive_exclude":[{"drive_id":"","paths":["a"]}]}`, 400, "invalid_request_error", "drive_id"},
+		{"drive_exclude path outside the rules", "r17", `{"type":"cloud","drive_exclude":[{"drive_id":"drive_a","paths":["../up"]}]}`, 400, "invalid_request_error", `"../up"`},
+		{"missing Idempotency-Key", "", `{"type":"cloud"}`, 400, "invalid_request_error", "Idempotency-Key"},
+		{"body over 1 MiB", "r18", `{"type":"cloud","working_directory":"/` + strings.Repeat("a", 1<<20) + `"}`, 413, "request_too_large", ""},
 	} {
 		send := env.outside()
 		if withinTheFile[row.key] {
@@ -141,14 +137,31 @@ func TestSessionComputerAddRules(t *testing.T) {
 		t.Fatalf("computer rows = %d after refused entries; want %d", after, before)
 	}
 
-	const body = `{"environment_id":"env_http_session","drive_exclude":[{"drive_id":"drive_unbound","paths":["datasets/"]}]}`
+	blocked := env.requestWithKey(http.MethodPost, route, "attach-mini", `{"type":"user","instance_id":"inst_mini","working_directory":"/w","networking":{"type":"blocked"}}`)
+	assertHTTPStatus(t, blocked, http.StatusCreated)
+	var mini computerObject
+	decodeSessionIntegrationJSON(t, blocked, &mini)
+	if mini.Kind != "user" || string(mini.Networking) != `{"type":"blocked"}` {
+		t.Fatalf("user computer with blocked networking = %s; want kind user and that networking", blocked.Body.String())
+	}
+	before++
+	nulls := env.requestWithKey(http.MethodPost, route, "add-cloud-nulls", `{"type":"cloud","instance_id":null,"networking":null}`)
+	assertHTTPStatus(t, nulls, http.StatusCreated)
+	var nullCloud computerObject
+	decodeSessionIntegrationJSON(t, nulls, &nullCloud)
+	if nullCloud.Kind != "cloud" || nullCloud.InstanceID != nil || string(nullCloud.Networking) != "null" || nullCloud.WorkingDirectory != "/workspace" {
+		t.Fatalf("cloud entry with null instance_id and networking = %s; want a cloud computer at /workspace as if both were absent", nulls.Body.String())
+	}
+	before++
+
+	const body = `{"type":"cloud","drive_exclude":[{"drive_id":"drive_unbound","paths":["datasets/"]}]}`
 	first := env.requestWithKey(http.MethodPost, route, "add-cloud", body)
 	assertHTTPStatus(t, first, http.StatusCreated)
 	var added computerObject
 	decodeSessionIntegrationJSON(t, first, &added)
 	if added.AssociationState != "attached" || added.ExecutionState != "waiting" || added.CWD != nil || added.ConnectionID != nil || added.BindingID != nil ||
-		string(added.Error) != "null" || added.WorkingDirectory != "/workspace" {
-		t.Fatalf("new computer = %s; want attached, waiting, /workspace and null cwd, connection, binding and error", first.Body.String())
+		string(added.Error) != "null" || added.WorkingDirectory != "/workspace" || added.Kind != "cloud" || added.InstanceID != nil || string(added.Networking) != "null" {
+		t.Fatalf("new computer = %s; want a cloud computer, attached, waiting, at /workspace, with no instance and null networking, cwd, connection, binding and error", first.Body.String())
 	}
 	replay := env.requestWithKey(http.MethodPost, route, "add-cloud", body)
 	var replayed computerObject
@@ -156,7 +169,7 @@ func TestSessionComputerAddRules(t *testing.T) {
 	if replay.Code != http.StatusCreated || replayed.ID != added.ID || env.computerRows(t) != before+1 {
 		t.Fatalf("replay = %d %s with %d rows; want 201 %s and one new row", replay.Code, replay.Body.String(), env.computerRows(t), added.ID)
 	}
-	changed := env.requestWithKey(http.MethodPost, route, "add-cloud", `{"environment_id":"env_http_session"}`)
+	changed := env.requestWithKey(http.MethodPost, route, "add-cloud", `{"type":"cloud"}`)
 	if errorType, _, _ := errorBody(t, changed); changed.Code != http.StatusConflict || errorType != "idempotency_conflict_error" {
 		t.Fatalf("changed replay = %d %s; want 409 idempotency_conflict_error", changed.Code, changed.Body.String())
 	}
@@ -167,8 +180,8 @@ func TestSessionComputerAddRules(t *testing.T) {
 	assertHTTPStatus(t, env.request(http.MethodGet, route+"/comp_missing", ""), http.StatusNotFound)
 
 	for i := 0; i < 2; i++ {
-		other := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
-		recorder := env.requestWithKey(http.MethodPost, "/v1/sessions/"+other.ID+"/computers", "attach-mac", `{"instance_id":"inst_mac","working_directory":"/Users/me/shop"}`)
+		other := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[]}`)
+		recorder := env.requestWithKey(http.MethodPost, "/v1/sessions/"+other.ID+"/computers", "attach-mac", `{"type":"user","instance_id":"inst_mac","working_directory":"/Users/me/shop"}`)
 		assertHTTPStatus(t, recorder, http.StatusCreated)
 	}
 	if count := instanceComputerCount(t, env, "inst_mac"); count != 3 {
@@ -200,7 +213,7 @@ func instanceComputerCount(t *testing.T, env *sessionIntegrationEnv, instanceID 
 
 func TestSessionComputerAddNeedsAnIdleSession(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
-	created := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
+	created := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[]}`)
 	route := "/v1/sessions/" + created.ID + "/computers"
 	type message struct {
 		computerID, change, status string
@@ -232,7 +245,7 @@ func TestSessionComputerAddNeedsAnIdleSession(t *testing.T) {
 	}
 
 	setHTTPSessionRuntimeStatus(t, env.admin, workspace.DefaultID, created.ID, session.StatusRunning)
-	running := env.requestWithKey(http.MethodPost, route, "while-running", `{"environment_id":"env_http_session"}`)
+	running := env.requestWithKey(http.MethodPost, route, "while-running", `{"type":"cloud"}`)
 	if errorType, _, _ := errorBody(t, running); running.Code != http.StatusConflict || errorType != "invalid_request_error" {
 		t.Fatalf("addition while running = %d %s; want 409 invalid_request_error", running.Code, running.Body.String())
 	}
@@ -241,7 +254,7 @@ func TestSessionComputerAddNeedsAnIdleSession(t *testing.T) {
 	}
 
 	setHTTPSessionRuntimeStatus(t, env.admin, workspace.DefaultID, created.ID, session.StatusIdle)
-	first := env.requestWithKey(http.MethodPost, route, "while-idle", `{"environment_id":"env_http_session"}`)
+	first := env.requestWithKey(http.MethodPost, route, "while-idle", `{"type":"cloud"}`)
 	assertHTTPStatus(t, first, http.StatusCreated)
 	var added computerObject
 	decodeSessionIntegrationJSON(t, first, &added)
@@ -251,11 +264,11 @@ func TestSessionComputerAddNeedsAnIdleSession(t *testing.T) {
 	if got := messages(); !reflect.DeepEqual(got, []message{{added.ID, computer.ChangeAdded, "queued", 1}}) {
 		t.Fatalf("messages after the addition = %+v; want one queued added message about %s with one job", got, added.ID)
 	}
-	assertHTTPStatus(t, env.requestWithKey(http.MethodPost, route, "with-a-queued-message", `{"environment_id":"env_http_session"}`), http.StatusCreated)
+	assertHTTPStatus(t, env.requestWithKey(http.MethodPost, route, "with-a-queued-message", `{"type":"cloud"}`), http.StatusCreated)
 
 	env.exec(t, `UPDATE queue_jobs SET status='acknowledged' WHERE kind='runtime_input' AND status='pending'`)
 	env.exec(t, `UPDATE session_runtime_inbox SET status='accepted' WHERE session_id=$1 AND input_kind='machine_message'`, created.ID)
-	assertHTTPStatus(t, env.requestWithKey(http.MethodPost, route, "with-accepted-messages", `{"environment_id":"env_http_session"}`), http.StatusCreated)
+	assertHTTPStatus(t, env.requestWithKey(http.MethodPost, route, "with-accepted-messages", `{"type":"cloud"}`), http.StatusCreated)
 	var mainThreadID string
 	if err := env.admin.QueryRowContext(t.Context(), `SELECT main_thread_id FROM sessions WHERE id = $1`, created.ID).Scan(&mainThreadID); err != nil {
 		t.Fatal(err)
@@ -266,37 +279,86 @@ func TestSessionComputerAddNeedsAnIdleSession(t *testing.T) {
 func TestSessionCreationComputers(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	seedComputerInstances(t, env)
-	for _, row := range []struct{ name, body, message string }{
-		{"no cloud computer", `{"agent":"agent_http_session","vault_ids":[],"computers":[{"instance_id":"inst_mac","working_directory":"/w"}]}`, "cloud computer"},
-		{"computers with environment_id", `{"agent":"agent_http_session","vault_ids":[],"environment_id":"env_http_session","computers":[{"environment_id":"env_http_session"}]}`, "environment_id"},
-	} {
-		recorder := env.outside().request(http.MethodPost, "/v1/sessions", row.body)
-		if errorType, message, _ := errorBody(t, recorder); recorder.Code != http.StatusBadRequest || errorType != "invalid_request_error" || !strings.Contains(message, row.message) {
-			t.Errorf("%s = %d %s; want 400 invalid_request_error naming %q", row.name, recorder.Code, recorder.Body.String(), row.message)
-		}
-	}
-	twice := env.request(http.MethodPost, "/v1/sessions", `{"agent":"agent_http_session","vault_ids":[],"computers":[{"environment_id":"env_http_session"},
-		{"instance_id":"inst_mac","working_directory":"/a"},{"instance_id":"inst_mac","working_directory":"/b"}]}`)
+	twice := env.request(http.MethodPost, "/v1/sessions", `{"agent":"agent_http_session","vault_ids":[],"computers":[{"type":"cloud"},
+		{"type":"user","instance_id":"inst_mac","working_directory":"/a"},{"type":"user","instance_id":"inst_mac","working_directory":"/b"}]}`)
 	if errorType, _, _ := errorBody(t, twice); twice.Code != http.StatusConflict || errorType != "computer_already_attached_error" {
 		t.Errorf("one instance in two entries = %d %s; want 409 computer_already_attached_error", twice.Code, twice.Body.String())
 	}
-	if rows := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM sessions WHERE workspace_id = $1`, workspace.DefaultID); rows != 0 {
-		t.Fatalf("refused creations left %d Sessions", rows)
+	invalidLast := env.outside().request(http.MethodPost, "/v1/sessions", `{"agent":"agent_http_session","vault_ids":[],"computers":[{"type":"cloud"},
+		{"type":"user","instance_id":"inst_mac","working_directory":"/a"},{"type":"cloud","networking":{"type":"blocked"}}]}`)
+	if errorType, _, _ := errorBody(t, invalidLast); invalidLast.Code != http.StatusBadRequest || errorType != "invalid_request_error" {
+		t.Errorf("valid entries followed by an invalid one = %d %s; want 400 invalid_request_error", invalidLast.Code, invalidLast.Body.String())
+	}
+	cloudInstance := env.outside().request(http.MethodPost, "/v1/sessions", `{"agent":"agent_http_session","vault_ids":[],"computers":[{"type":"cloud","instance_id":"inst_mini"}]}`)
+	if errorType, message, _ := errorBody(t, cloudInstance); cloudInstance.Code != http.StatusBadRequest || errorType != "invalid_request_error" || !strings.Contains(message, "instance_id") {
+		t.Errorf("cloud entry with an instance = %d %s; want 400 invalid_request_error naming instance_id", cloudInstance.Code, cloudInstance.Body.String())
+	}
+	if rows := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM sessions WHERE workspace_id = $1`, workspace.DefaultID); rows != 0 || env.computerRows(t) != 0 {
+		t.Fatalf("refused creations left %d Sessions and %d computers", rows, env.computerRows(t))
 	}
 
-	env.exec(t, `UPDATE environments SET config_json='{"networking":{"type":"blocked"}}' WHERE id='env_http_session'`)
-	one := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
+	requests := func(sessionID string) int {
+		var count int
+		if err := env.admin.QueryRowContext(t.Context(), `SELECT count(*) FROM computer_requests WHERE session_id = $1`, sessionID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	for _, row := range []struct{ name, body string }{
+		{"no computers", `{"agent":"agent_http_session","vault_ids":[]}`},
+		{"an empty computer list", `{"agent":"agent_http_session","vault_ids":[],"computers":[]}`},
+	} {
+		created := env.createSession(t, row.body)
+		var read computerSession
+		decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+created.ID, ""), &read)
+		if len(read.Computers) != 1 || read.Computers[0].Kind != "cloud" || read.Computers[0].AssociationState != "attached" || read.Computers[0].ExecutionState != "waiting" ||
+			read.Computers[0].InstanceID != nil || read.Computers[0].CurrentInstanceID != nil || read.Computers[0].WorkingDirectory != "/workspace" ||
+			string(read.Computers[0].Networking) != "null" || requests(created.ID) != 0 {
+			t.Fatalf("%s: Session = %+v with %d requests; want one waiting cloud computer at /workspace without instance or networking, and no request", row.name, read, requests(created.ID))
+		}
+	}
+
+	nullCloud := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"computers":[{"type":"cloud","instance_id":null,"networking":null}]}`)
+	var nullSession computerSession
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+nullCloud.ID, ""), &nullSession)
+	if len(nullSession.Computers) != 1 || nullSession.Computers[0].Kind != "cloud" || nullSession.Computers[0].InstanceID != nil ||
+		string(nullSession.Computers[0].Networking) != "null" || nullSession.Computers[0].WorkingDirectory != "/workspace" {
+		t.Fatalf("cloud entry with null instance_id and networking gave %+v; want one cloud computer at /workspace as if both were absent", nullSession.Computers)
+	}
+
+	three := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"computers":[{"type":"cloud"},{"type":"cloud","working_directory":"/srv"},{"type":"cloud"}]}`)
+	var threeSession computerSession
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+three.ID, ""), &threeSession)
+	if ids := computerIDs(threeSession.Computers); len(ids) != 3 || ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2] ||
+		threeSession.Computers[1].WorkingDirectory != "/srv" || requests(three.ID) != 0 {
+		t.Fatalf("three cloud entries gave %+v with %d requests; want three distinct cloud computers in entry order and no request", threeSession.Computers, requests(three.ID))
+	}
+
+	userOnly := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"computers":[{"type":"user","instance_id":"inst_mini","working_directory":"/Users/me/shop"}]}`)
+	var userSession computerSession
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+userOnly.ID, ""), &userSession)
+	if len(userSession.Computers) != 1 || userSession.Computers[0].Kind != "user" || userSession.Computers[0].AssociationState != "attached" ||
+		userSession.Computers[0].ExecutionState != "waiting" || string(userSession.Computers[0].Networking) != `{"type":"blocked"}` || requests(userOnly.ID) != 0 {
+		t.Fatalf("user-only Session = %+v with %d requests; want one waiting user computer with blocked networking and no request", userSession, requests(userOnly.ID))
+	}
+	addedUser := env.requestWithKey(http.MethodPost, "/v1/sessions/"+userOnly.ID+"/computers", "add-user", `{"type":"user","instance_id":"inst_mac","working_directory":"/w"}`)
+	assertHTTPStatus(t, addedUser, http.StatusCreated)
+	var addedUserObject, addedUserRead computerObject
+	decodeSessionIntegrationJSON(t, addedUser, &addedUserObject)
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+userOnly.ID+"/computers/"+addedUserObject.ID, ""), &addedUserRead)
+	for _, object := range []computerObject{addedUserObject, addedUserRead} {
+		if object.Kind != "user" || object.AssociationState != "attached" || object.ExecutionState != "waiting" || string(object.Networking) != `{"type":"blocked"}` {
+			t.Fatalf("added user computer = %+v; want an attached, waiting user computer with blocked networking", object)
+		}
+	}
+	if count := requests(userOnly.ID); count != 0 {
+		t.Fatalf("adding a user computer issued %d requests; want none", count)
+	}
+
+	one := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[]}`)
 	var oneSession computerSession
 	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+one.ID, ""), &oneSession)
-	if len(oneSession.Computers) != 1 || oneSession.Computers[0].WorkingDirectory != "/workspace" || oneSession.EnvironmentID != "env_http_session" {
-		t.Fatalf("one-computer Session = %+v; want one cloud computer at /workspace", oneSession)
-	}
-	env.exec(t, `UPDATE environments SET config_json='{"networking":{"type":"unrestricted"}}' WHERE id='env_http_session'`)
-	var later computerObject
-	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+one.ID+"/computers/"+oneSession.Computers[0].ID, ""), &later)
-	if string(later.Networking) != `{"type":"blocked"}` {
-		t.Fatalf("computer networking after the Environment changed = %s; want the blocked copy", later.Networking)
-	}
+	later := oneSession.Computers[0]
 	env.exec(t, `UPDATE computers SET execution_state='failed',error_code='cwd_not_found',error_message='the working directory does not exist' WHERE id=$1`, later.ID)
 	var failed computerObject
 	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+one.ID+"/computers/"+later.ID, ""), &failed)
@@ -304,17 +366,21 @@ func TestSessionCreationComputers(t *testing.T) {
 		t.Fatalf("failed computer = %s %s; want failed with its error", failed.ExecutionState, failed.Error)
 	}
 
-	const body = `{"agent":"agent_http_session","vault_ids":[],"computers":[{"environment_id":"env_http_session"},{"instance_id":"inst_mac","working_directory":"/Users/me/shop"}]}`
+	const body = `{"agent":"agent_http_session","vault_ids":[],"computers":[{"type":"cloud"},{"type":"user","instance_id":"inst_mac","working_directory":"/Users/me/shop"}]}`
 	first := env.requestWithKey(http.MethodPost, "/v1/sessions", "create-two", body)
 	assertHTTPStatus(t, first, http.StatusOK)
 	var created computerSession
 	decodeSessionIntegrationJSON(t, first, &created)
-	if len(created.Computers) != 2 || created.Computers[0].Kind != "cloud" || created.Computers[1].Kind != "user" || created.EnvironmentID != "env_http_session" {
-		t.Fatalf("created Session = %s; want the cloud computer, then the user computer, and the cloud computer's environment_id", first.Body.String())
+	if len(created.Computers) != 2 || created.Computers[0].Kind != "cloud" || created.Computers[1].Kind != "user" {
+		t.Fatalf("created Session = %s; want the cloud computer, then the user computer", first.Body.String())
 	}
 	ids := []string{created.Computers[0].ID, created.Computers[1].ID}
 	machineMessages := func() int {
-		return countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_machine_messages WHERE workspace_id = $1`, workspace.DefaultID)
+		var count int
+		if err := env.admin.QueryRowContext(t.Context(), `SELECT count(*) FROM session_machine_messages WHERE session_id = $1`, created.ID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
 	}
 	if count := machineMessages(); count != 0 {
 		t.Fatalf("Session creations wrote %d machine messages; want none", count)
@@ -324,7 +390,7 @@ func TestSessionCreationComputers(t *testing.T) {
 	if replayed.ID != created.ID || len(replayed.Computers) != 2 || replayed.Computers[0].ID != ids[0] || replayed.Computers[1].ID != ids[1] {
 		t.Fatalf("creation replay = %+v; want Session %s with computers %v", replayed, created.ID, ids)
 	}
-	added := env.requestWithKey(http.MethodPost, "/v1/sessions/"+created.ID+"/computers", "add-third", `{"environment_id":"env_http_session"}`)
+	added := env.requestWithKey(http.MethodPost, "/v1/sessions/"+created.ID+"/computers", "add-third", `{"type":"cloud"}`)
 	assertHTTPStatus(t, added, http.StatusCreated)
 	var third computerObject
 	decodeSessionIntegrationJSON(t, added, &third)
@@ -405,7 +471,7 @@ func TestSessionCreationPreparesAnOnlineUserComputer(t *testing.T) {
 		return result
 	}
 
-	response := env.request(http.MethodPost, "/v1/sessions", `{"agent":"agent_http_session","vault_ids":[],"computers":[{"environment_id":"env_http_session"},{"instance_id":"inst_mac","working_directory":"/Users/me/shop","drive_exclude":[{"drive_id":"drive_team","paths":["datasets/","tmp/cache/"]}]}]}`)
+	response := env.request(http.MethodPost, "/v1/sessions", `{"agent":"agent_http_session","vault_ids":[],"computers":[{"type":"cloud"},{"type":"user","instance_id":"inst_mac","working_directory":"/Users/me/shop","drive_exclude":[{"drive_id":"drive_team","paths":["datasets/","tmp/cache/"]}]}]}`)
 	assertHTTPStatus(t, response, http.StatusOK)
 	var created computerSession
 	decodeSessionIntegrationJSON(t, response, &created)
@@ -452,7 +518,7 @@ func TestSessionCreationPreparesAnOnlineUserComputer(t *testing.T) {
 		t.Fatalf("committed creation phase = %v", records)
 	}
 
-	other := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
+	other := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[]}`)
 	store := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(runtimeDB))
 	refused := errors.New("abort after preparation")
 	for _, transaction := range []struct {
@@ -484,7 +550,7 @@ func TestSessionCreationPreparesAnOnlineUserComputer(t *testing.T) {
 		}
 	}
 	path := "/v1/sessions/" + other.ID + "/computers"
-	body := `{"instance_id":"inst_mac","working_directory":"/tmp/work"}`
+	body := `{"type":"user","instance_id":"inst_mac","working_directory":"/tmp/work"}`
 	addedResponse := env.requestWithKey(http.MethodPost, path, "add-online-computer", body)
 	assertHTTPStatus(t, addedResponse, http.StatusCreated)
 	var added computerObject
@@ -512,7 +578,7 @@ func TestComputerPrepareSizeLimit(t *testing.T) {
 	for i := range paths {
 		paths[i] = drivePathOf(i, 1000)
 	}
-	tooLarge := `{"environment_id":"env_http_session","drive_exclude":[{"drive_id":"drive_big","paths":` + string(mustMarshal(t, paths)) + `}]}`
+	tooLarge := `{"type":"cloud","drive_exclude":[{"drive_id":"drive_big","paths":` + string(mustMarshal(t, paths)) + `}]}`
 	refused := func(name string, recorder *httptest.ResponseRecorder) {
 		t.Helper()
 		if errorType, message, _ := errorBody(t, recorder); recorder.Code != http.StatusBadRequest || errorType != "invalid_request_error" ||
@@ -524,7 +590,7 @@ func TestComputerPrepareSizeLimit(t *testing.T) {
 	if sessions := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM sessions WHERE workspace_id = $1`, workspace.DefaultID); sessions != 0 || env.computerRows(t) != 0 {
 		t.Fatalf("refused creation left %d Sessions and %d computers", sessions, env.computerRows(t))
 	}
-	created := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
+	created := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[]}`)
 	route := "/v1/sessions/" + created.ID + "/computers"
 	refused("addition", env.requestWithKey(http.MethodPost, route, "too-large", tooLarge))
 	if env.computerRows(t) != 1 || countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM connection_instructions WHERE workspace_id = $1`, workspace.DefaultID) != 0 {
@@ -540,7 +606,7 @@ func TestComputerPrepareSizeLimit(t *testing.T) {
 	if size := computer.PrepareEnvelopeSize(created.ID, computer.KindCloud, "/workspace", exclude, nil); size != computer.PrepareEnvelopeLimit {
 		t.Fatalf("built size = %d; want exactly the limit", size)
 	}
-	exact := `{"environment_id":"env_http_session","drive_exclude":` + string(mustMarshal(t, exclude)) + `}`
+	exact := `{"type":"cloud","drive_exclude":` + string(mustMarshal(t, exclude)) + `}`
 	assertHTTPStatus(t, env.requestWithKey(http.MethodPost, route, "exact", exact), http.StatusCreated)
 }
 
@@ -559,4 +625,35 @@ func mustMarshal(t *testing.T, value any) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestRemovingEveryComputerLeavesTheSessionWithoutOne(t *testing.T) {
+	env := newSessionIntegrationEnv(t)
+	seedComputerInstances(t, env)
+	created := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"computers":[{"type":"cloud"},{"type":"user","instance_id":"inst_mac","working_directory":"/w"}]}`)
+	attached := func() []computerObject {
+		var read computerSession
+		decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+created.ID, ""), &read)
+		return read.Computers
+	}
+	computers := attached()
+	if len(computers) != 2 || computers[0].Kind != "cloud" || computers[1].Kind != "user" {
+		t.Fatalf("created computers = %+v; want the cloud computer, then the user computer", computers)
+	}
+	for i, removed := range computers {
+		recorder := env.request(http.MethodDelete, "/v1/sessions/"+created.ID+"/computers/"+removed.ID, "")
+		if recorder.Code != http.StatusNoContent && recorder.Code != http.StatusAccepted {
+			t.Fatalf("removal of the %s computer = %d %s; want it accepted", removed.Kind, recorder.Code, recorder.Body.String())
+		}
+		if left := attached(); len(left) != len(computers)-1-i {
+			t.Fatalf("after removing the %s computer the Session has %+v; want %d computers", removed.Kind, left, len(computers)-1-i)
+		}
+	}
+	var requests, rows int
+	if err := env.admin.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM computer_requests WHERE session_id=$1), (SELECT count(*) FROM computers WHERE session_id=$1)`, created.ID).Scan(&requests, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 0 || rows != 2 {
+		t.Fatalf("the Session has %d requests and %d computer rows; want no request and no replacement computer", requests, rows)
+	}
 }

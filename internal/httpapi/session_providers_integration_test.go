@@ -129,9 +129,8 @@ func (env *sessionRealDependenciesIntegrationEnv) createAgent(t *testing.T, mode
 
 func (env *sessionRealDependenciesIntegrationEnv) sessionWithProviders(agentID string, entries map[string]string) string {
 	body := map[string]any{
-		"agent":          map[string]any{"type": "agent", "id": agentID, "version": 1},
-		"environment_id": env.environmentID,
-		"vault_ids":      []string{env.vaultID},
+		"agent":     map[string]any{"type": "agent", "id": agentID, "version": 1},
+		"vault_ids": []string{env.vaultID},
 	}
 	if entries != nil {
 		providers := map[string]any{}

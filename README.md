@@ -37,7 +37,7 @@ Tetral scales agents with:
 
 Tetral is compatible and complete:
 
-- **Anthropic-compatible API**: sessions, agents, environments, vaults, and
+- **Anthropic-compatible API**: sessions, agents, vaults, and
   models served under `/v1` in the upstream shape; the
   [TypeScript SDK](https://github.com/tetral-ai/tetral-sdk-typescript) is a
   maintained fork of the official Anthropic SDK, and every deviation is a

@@ -8,7 +8,7 @@ pub struct MachineRow {
     pub computer_id: ComputerId,
     pub kind: MachineKind,
     pub working_directory: String,
-    pub networking: Value,
+    pub networking: Option<Value>,
     pub drive_exclude: Vec<DriveExclude>,
 }
 
@@ -34,7 +34,8 @@ struct WireRow {
     computer_id: String,
     kind: String,
     working_directory: String,
-    networking: Value,
+    #[serde(default)]
+    networking: Option<Value>,
     drive_exclude: Vec<WireDriveExclude>,
 }
 
@@ -111,9 +112,9 @@ pub fn apply_machine_message(table: &[MachineRow], message: &MachineMessage) -> 
 }
 
 fn machine_row(row: WireRow) -> Result<MachineRow, MachineTableParseFailure> {
-    let kind = match row.kind.as_str() {
-        "cloud" => MachineKind::Cloud,
-        "user" => MachineKind::User,
+    let kind = match (row.kind.as_str(), &row.networking) {
+        ("cloud", None) => MachineKind::Cloud,
+        ("user", Some(_)) => MachineKind::User,
         _ => return Err(MachineTableParseFailure),
     };
     Ok(MachineRow {
