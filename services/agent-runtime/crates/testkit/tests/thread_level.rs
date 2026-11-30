@@ -1088,7 +1088,6 @@ fn machine_message(change: &str, computer: &str) -> String {
             "kind": "user",
             "workingDirectory": "/home/dev",
             "networking": null,
-            "repositories": [],
             "driveExclude": [],
         },
     })

@@ -311,7 +311,7 @@ func TestTheArchiveRefusesASessionThatOwesATaskNotificationAndChangesNothing(t *
 	before := f.row(`SELECT lifecycle_state, archived_at IS NULL AS open, (SELECT count(*) FROM session_events e WHERE e.session_id=$1) AS events,
 		(SELECT count(*) FROM queue_jobs q WHERE q.payload_json::jsonb->>'session_id'=$1) AS jobs FROM sessions WHERE id=$1`, s.id)
 	client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
-	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client), nil)
+	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))
 	_, err := sessions.Archive(f.ctx, f.ws, s.id)
 	var conflict *session.ConflictError
 	if !errors.As(err, &conflict) || conflict.Message != "sessions with unprocessed input cannot be archived" {
@@ -342,7 +342,7 @@ func TestTheDeletedSessionsCleanupJobKeepsTheRowsOfItsTasks(t *testing.T) {
 		t.Fatalf("the child's task before the deletion = %v; want completed", before)
 	}
 	client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
-	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client), nil)
+	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))
 	if _, err := sessions.Delete(f.ctx, f.ws, s.id); err != nil {
 		t.Fatalf("the API's deletion: %v", err)
 	}
@@ -422,7 +422,7 @@ func TestAnIdleSessionWhoseOnlyRowIsParkedIsArchivedAndTheRowStaysAsItIs(t *test
 		t.Fatalf("the Session owes %d rows before the archive; want none", owed)
 	}
 	client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
-	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client), nil)
+	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))
 	if _, err := sessions.Archive(f.ctx, f.ws, s.id); err != nil {
 		t.Fatalf("the archive of a Session whose only row is parked = %v; want it archived", err)
 	}
@@ -583,7 +583,7 @@ func TestAParkedRowStaysThroughAFailedTurnAndAPodLossAndIsCancelledByTheMainThre
 		}},
 		{name: "the deletion of the Session", ending: "cancelled live=0", event: func(t *testing.T, b childTask) {
 			client := dbconnect.NewClientForTesting(b.f.workloads.OpenWorkload(t, "api", nil))
-			sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client), nil)
+			sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))
 			if _, err := sessions.Delete(b.f.ctx, b.f.ws, b.s.id); err != nil {
 				t.Fatalf("the API's deletion: %v", err)
 			}
@@ -638,7 +638,7 @@ func TestAnAcceptedMachineMessageStaysThroughAnInterruptsCommitAndIsCancelledByT
 			}
 			s.finishIdle()
 			client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
-			sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client), nil)
+			sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))
 			if _, err := sessions.Delete(f.ctx, f.ws, s.id); err != nil {
 				t.Fatalf("the API's deletion: %v", err)
 			}

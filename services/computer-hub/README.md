@@ -16,11 +16,56 @@ requests, the computer whose request a ready fulfils, preparation bindings
 and their reports, and the Session errors a report writes),
 `internal/runtimecontrol` (tool reports and drive sync reports, with the
 settlements and inputs they write), `internal/drive` (a binding's drive
-transfer: content uploads, machine commits, lists and downloads) and
-`internal/gitticket` (computer git tickets), and runs the steps of
-`internal/hubflow` that span packages. It connects to PostgreSQL as the
+transfer: content uploads, machine commits, lists and downloads), and runs
+the steps of `internal/hubflow` that span packages. It connects to PostgreSQL as the
 serving role `computer_hub` and holds the blob store open through
 `internal/blob` for drive content and images.
+
+## Design rules
+
+- A connection key is accepted only under `/v1/client/` and a workspace
+  credential only on the management routes; the edge decides the class first
+  and `NewRouter` again (`routes.go`).
+- A client request runs one transaction that checks size, shape, identity,
+  authority, connection and replay in that order before it changes anything,
+  and a refusal changes nothing (`client_checks.go`).
+- A stream is the only writer of its response. A connection notice only wakes
+  it; the stream reads its connection and instructions itself, in write passes
+  that each choose in one transaction and write after it commits
+  (`stream.go`, `dispatch.go`, `notice.go`).
+- Any pod serves any request and holds only the streams it serves, so a CLI
+  resumes on another pod when its pod drains or dies (`Streams.Drain`).
+- Every time a request or pass compares is the database clock
+  (`instance.Now`), never the pod's.
+
+## Files
+
+| File | Holds |
+|---|---|
+| `cmd/tetral-computer-hub` | The process: settings, the database and the blob store, then `Run` |
+| `run.go` | `Run`: both listeners, the streams, the instance event fan-out and the drain at shutdown |
+| `config.go` | Every `TETRAL_COMPUTER_HUB_*` setting (`ConfigFromEnv`) |
+| `routes.go`, `errors.go` | `NewRouter`, the route groups, the principal check and the client and API error bodies |
+| `instance_routes.go` | Instances, credentials and their idempotency |
+| `request_routes.go` | The Controller's requests: list, claim, release and fail |
+| `pagination.go` | List pages and their signed page tokens |
+| `instance_stream.go` | The instance event stream (`InstanceEvents`) |
+| `request_stream.go` | The request event stream (`RequestEvents`) |
+| `client_checks.go` | The client checks and their transaction |
+| `client_events.go` | `GET /v1/client/events`: new, resumed or refused |
+| `client_session_status.go` | Preparation reports (`computer.StoreReport`) |
+| `tool_status.go` | Tool reports (`runtimecontrol.StoreToolReportTx`) and their Session errors, log record and spans |
+| `drive_sync.go` | Drive sync reports (`runtimecontrol.StoreDriveSyncReportTx`) |
+| `client_mcp_tools.go` | MCP tool lists (`instance.ReportMCPToolList`) |
+| `drive_transfer.go` | A binding's drive transfer: file and change lists, content uploads and downloads, machine commits |
+| `drive_notices.go` | `drive.changed`: a commit's notice to the streams whose bindings hold the drive, and the resend at a stream start |
+| `client_disconnect.go` | `POST /v1/client/disconnect`: the CLI ends its connection |
+| `client_ready.go`, `client_heartbeat.go`, `client_protocol_error.go`, `client_credential.go` | The other client routes, one each |
+| `stream.go` | Held streams, heartbeats, the age limit and the drain |
+| `dispatch.go` | The write pass: renewals and Session instructions |
+| `notice.go` | The connection notice listener (`Streams.Run`) |
+| `metrics.go` | The hub's metric families and pressure point |
+| `declarations.go` | The records and metrics of `observability.json` |
 
 ## Routes and credential classes
 
@@ -203,8 +248,7 @@ answers `503`; callers retry the unchanged request.
 
 `GET /v1/client/events`, `POST /v1/client/ready`, `POST /v1/client/heartbeat`,
 `POST /v1/client/protocol-error`, `POST /v1/client/credential`, `POST
-/v1/client/session-status`, `POST /v1/client/git-ticket` and `POST
-/v1/client/disconnect` check each request in this order, the first failing
+/v1/client/session-status` and `POST /v1/client/disconnect` check each request in this order, the first failing
 check answering (`client_checks.go`);
 `POST /v1/client/tool-status`, `POST /v1/client/drive-sync` and
 `POST /v1/client/mcp-tools` have their own size rules and order, below:
@@ -333,13 +377,11 @@ the ready's record and the latest heartbeat's; other messages are rows of
   the binding `prepared` and the computer `ready` with the report's `cwd`,
   `failed` makes both `failed`; the same transaction writes the report's
   `session.error` events (one `computer_preparation_error` per new failure
-  code, one `drive_mount_error` per mount failure and, on a cloud computer,
-  one repository error per repository failure). When the drives that
+  code and one `drive_mount_error` per mount failure). When the drives that
   binding's `session.prepare` carried differ from the Session's drive
   bindings, a `prepared` report also issues one `session.drives` with the
   Session's bindings before it releases the computer's waiting calls. A
-  binding in any other state changes nothing. Required repository checkout failures are accepted as
-  `repository_preparation_failed`, so they cannot make a computer ready.
+  binding in any other state changes nothing.
   A `closed` report must name the `session.close` recorded for the same binding
   and connection. It transitions a `closing` binding and its current computer
   to `closed`, marks the instruction reported and saves the ACK in that same
@@ -369,14 +411,6 @@ the ready's record and the latest heartbeat's; other messages are rows of
   deregistration) and by the late closes of a ready. When the close's
   connection ends first, the binding becomes `invalid` and the computer
   `unknown` until the instance's next ready closes it late.
-- `POST /v1/client/git-ticket` takes the runtime mutation lock of
-  `binding_id`'s Session first, then issues a new ticket for the cloud
-  computer with repositories whose preparation on this connection
-  `binding_id` names, revokes the computer's earlier ticket, stores only its
-  SHA-256, and answers `200` with `{git_proxy_url, ticket}` and
-  `Cache-Control: no-store`; any other `binding_id` answers
-  `409 unknown_instruction`. The ledger keeps the route and fingerprint but
-  no answer, so a retry with the same content is a new fetch.
 - `POST /v1/client/tool-status` (`tool_status.go`) reads at most 14,680,064
   bytes, within 10 seconds per 65,536 bytes of its `Content-Length` and 10
   seconds without a byte; a longer body answers `413`, a cut or short one
@@ -645,7 +679,6 @@ names a workspace.
 | `TETRAL_COMPUTER_HUB_MAX_CREDENTIAL_LIFETIME` | `720h` | how far after issuance an issued credential's `expires_at` may lie, and the lifetime of one issued without it; a positive Go duration, Helm `computerHub.maxCredentialLifetime` |
 | `TETRAL_COMPUTER_HUB_PAGE_TOKEN_KEY` | required | 32 bytes as 64 hexadecimal characters that sign list page tokens; every pod reads the same key from the Secret Helm `secrets.computerHubPageToken` names, key `page-token-key` |
 | `TETRAL_COMPUTER_HUB_SERVER_URL` | required | the Engine base URL a claim's bootstrap names as `server_url`: an absolute `http` or `https` URL with a host; Helm sets `https://` and `edge.apiHost` |
-| `TETRAL_COMPUTER_HUB_GIT_PROXY_URL` | required | git-proxy's public origin, the `git_proxy_url` of every git ticket: an `https` origin (scheme, host and optional port) with no path and no trailing `/`; Helm sets `https://` and `gitProxyHost` |
 | `TETRAL_COMPUTER_HUB_MIN_CLI_VERSION` | `0.0.0` | a ready from a CLI older than this semantic version is refused with `cli_upgrade_required`; Helm `computerHub.minCLIVersion` |
 | `TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION` | `0.0.0` | an instance whose CLI is older than this semantic version reads `cli_update_available: true`; never lower than the minimum; Helm `computerHub.recommendedCLIVersion` |
 | `TETRAL_COMPUTER_HUB_POD_NAME` | required | this pod's name, from the downward API: the `hub_pod` of the connections whose streams it holds and the source of its connection notice channel |
@@ -775,7 +808,7 @@ termination grace period carry the drain, which is why Helm refuses a
   error for the same code; each failure of a prepared report written once,
   and its replay writing nothing; a binding left preparing for 10 minutes
   taking its report; a late report for an invalid or closing binding changing
-  nothing; git ticket fetches; the `session_computer` cold start from the
+  nothing; the `session_computer` cold start from the
   stored times; and a `session.prepare` of exactly 65,536 bytes in one event.
 - `client_cold_start_test.go`, with the process telemetry installed: one `cli`
   cold start with the reported phases for the first answered ready, none for a

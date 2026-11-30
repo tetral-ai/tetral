@@ -96,14 +96,14 @@ requests and responses change as follows:
 | List page cursor | An empty `page` query value returned `400 invalid_request_error` on every API list route | An empty `page`, which is how the SDK sends `page: null`, returns the first page; other empty query values still return 400 | None; a manual pagination loop can start from `page: null` |
 
 The workspace-header check covers API, Auth API-key and Event Stream public
-business routes. OAuth token issuance, health endpoints, Bridge, git-proxy and
-internal services remain outside that check.
+business routes. OAuth token issuance, health endpoints, Bridge and internal
+services remain outside that check.
 
 ## Database roles and Secret keys
 
 | | Previous | Final |
 |---|---|---|
-| Role declaration keys for `tetral-db-prepare` | `api`, `auth`, `queue`, `bridge`, `cleanup`, `gateway`, `git_proxy`, `sandbox`, `event_stream`, plus `migration` | `api`, `auth`, `queue`, `bridge`, `cleanup`, `provider_gateway`, `mcp_connector`, `git_proxy`, `event_stream`, `job_runner`, `computer_hub`, plus `migration` |
+| Role declaration keys for `tetral-db-prepare` | `api`, `auth`, `queue`, `bridge`, `cleanup`, `gateway`, `git_proxy`, `sandbox`, `event_stream`, plus `migration` | `api`, `auth`, `queue`, `bridge`, `cleanup`, `provider_gateway`, `mcp_connector`, `event_stream`, `job_runner`, `computer_hub`, plus `migration` |
 | `tetral-database` Secret keys | `bridge-url`, `cleanup-url`, `gateway-url`, `git-proxy-url`, `TETRAL_POSTGRES_DSN` | `bridge-url`, `cleanup-url`, `computer-hub-url`, `git-proxy-url`, `job-runner-url`, `mcp-connector-url`, `provider-gateway-url`, `TETRAL_POSTGRES_DSN` |
 | Job Runner database identity | a container in the Bridge Pod using `bridge-url` and the `bridge` role | its own Deployment using `job-runner-url` and the `job_runner` role |
 | Provider Gateway and MCP Connector | one combined `gateway` workload using `gateway-url` and the `gateway` role | separate workloads using `provider-gateway-url` with `provider_gateway`, and `mcp-connector-url` with `mcp_connector` |
@@ -150,14 +150,14 @@ previous workloads but the removed `gateway-url` is required by them.
 ## Shutdown and drain keys
 
 Previously, application drain windows were fixed in code; the only shutdown
-setting was Git Proxy's `TETRAL_GIT_PROXY_DRAIN_GRACE_SECONDS`, which is
-unchanged (1800 seconds). Pre-release builds of this stack read
+setting was Git Proxy's `TETRAL_GIT_PROXY_DRAIN_GRACE_SECONDS`, and the final
+release has no Git Proxy. Pre-release builds of this stack read
 `TETRAL_QUEUE_DRAIN_TIMEOUT_MS` for Queue and `TETRAL_SERVICE_DRAIN_TIMEOUT_MS`
 for Web Connector, Provider Gateway and MCP Connector.
 
 The five workloads in the table below now read one drain key,
 `TETRAL_DRAIN_TIMEOUT_MS`. API, Auth and Event Stream keep their fixed
-10-second drain windows, and Git Proxy keeps its own seconds key. The
+10-second drain windows. The
 cancellation-join keys stay distinct: the Go workloads in the table read
 `TETRAL_CANCEL_JOIN_TIMEOUT_MS`, and the TypeScript Provider Gateway and MCP
 Connector read `TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS`. These values are
@@ -272,15 +272,14 @@ computers. A release publishes three images: `tetral`, `gateway` and
 `session_sandbox_bindings`, `sandbox_lifecycle_operations`,
 `session_output_captures`, `sandbox_output_capture_operations`,
 `sandbox_output_capture_blobs`, `session_resource_prefix_gc`,
-`environment_artifacts` and `session_git_tickets`, nor the columns
-`sessions.environment_id`, `sessions.sandbox_resource_revision` and
-`session_resources.delete_requested_at`. A Session's
+`environment_artifacts`, `session_git_tickets`, `session_resources` and
+`session_github_repository_resources`, nor the columns
+`sessions.environment_id` and `sessions.sandbox_resource_revision`. A Session's
 Environment is the one its first cloud computer names. An Environment stores
 its packages and networking without any image build, and deleting an
 Environment that any computer names answers `400` with "environment has
 session references", which the foreign key `computers_environment_fk` of
-`computers` also enforces. Git Proxy accepts only the computer git tickets that
-computer-hub issues for a cloud computer's Session preparation.
+`computers` also enforces.
 
 Operator action: leave `sandbox` out of the `tetral-db-prepare` declaration.
 Remove the API's default Environment artifact reference variable from raw
@@ -295,27 +294,6 @@ snapshot.
 Rollback: the previous release needs the `sandbox` role, the three `sandbox-*`
 Secrets, its `sandbox` image and its Daytona snapshot; keep them while the
 previous release remains a rollback target.
-
-## Git credentials
-
-Previously, the shipped manifests set `TETRAL_GIT_PROXY_LEGACY_PATH_CUTOVER=true`.
-Git Proxy then also accepted the Sandbox Git ticket as the first URL path
-segment, besides the `X-Tetral-Git-Ticket` header that Sandboxes send.
-
-Git Proxy now reads the ticket only from `X-Tetral-Git-Ticket`. The public URL
-is `https://<git-proxy-host>/github.com/<owner>/<repo>[.git]<git-path>`, and only
-the four smart-HTTP shapes are accepted. A ticket in the URL path is a `404`
-with no ticket validation and no upstream request; `GET /info/refs` accepts
-only its single `service` query parameter, and the `POST` endpoints accept no
-query. On the Git host the public edge keeps `X-Tetral-Git-Ticket`, strips
-every other `X-Tetral-` and `X-Original-` header, and writes no access logs.
-See [the request pipeline](../services/git-proxy/README.md#request-pipeline).
-
-Operator action: remove `TETRAL_GIT_PROXY_LEGACY_PATH_CUTOVER`; it is no longer
-read. Any client or tooling that put the ticket in a URL must send the header
-instead. Do not publish ticket-bearing URLs in documentation or scripts.
-
-Rollback: previous builds accept the URL shape again while their flag is set.
 
 ## Fresh database baseline
 

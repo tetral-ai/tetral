@@ -60,15 +60,7 @@ func TestTetralAPIProductionRouterExercisesRepresentativeMatureFamilies(t *testi
 	}
 	assertCredentialEncryptedAtRest(t, env.admin, credentialID, credentialSecret)
 
-	repositoryToken := "repository-token-do-not-leak" //nolint:gosec // G101: synthetic token for the at-rest check.
-	sessionID := createTetralAPIResource(t, env.router, "/v1/sessions?beta=true", `{"agent":"`+agentID+`","environment_id":"`+environmentID+`","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","authorization_token":"`+repositoryToken+`","checkout":{"type":"branch","name":"main"}}]}`)
-	var storedToken []byte
-	if err := env.admin.QueryRowContext(t.Context(), `SELECT authorization_token_encrypted FROM session_github_repository_resources WHERE session_id = $1`, sessionID).Scan(&storedToken); err != nil {
-		t.Fatalf("load the session's repository resource: %v", err)
-	}
-	if len(storedToken) == 0 || bytes.Contains(storedToken, []byte(repositoryToken)) {
-		t.Fatalf("the session's repository token is stored as %q; want it encrypted", storedToken)
-	}
+	sessionID := createTetralAPIResource(t, env.router, "/v1/sessions?beta=true", `{"agent":"`+agentID+`","environment_id":"`+environmentID+`","vault_ids":[]}`)
 	assertTetralAPIStatus(t, env.router, http.MethodPost, "/v1/sessions/"+sessionID+"/events", `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}]}]}`, tetralAPITestAPIKeyID, http.StatusOK, "")
 	eventList := requestTetralAPI(env.router, http.MethodGet, "/v1/sessions/"+sessionID+"/events?limit=10&order=asc", "", tetralAPITestAPIKeyID)
 	if eventList.Code != http.StatusOK {

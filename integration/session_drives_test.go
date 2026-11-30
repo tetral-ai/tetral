@@ -199,9 +199,9 @@ func (s *toolSession) padPrepare(computerID string, drives []protocol.DriveBindi
 			paths[i] = paddingPath(i, 1000)
 		}
 		exclude = []computer.DriveExclude{{DriveID: "drive_padding", Paths: paths}}
-		over := computer.PrepareEnvelopeSize(s.id, computer.KindUser, "/Users/me/shop", exclude, nil, drives) - size
+		over := computer.PrepareEnvelopeSize(s.id, computer.KindUser, "/Users/me/shop", exclude, drives) - size
 		paths[64] = paddingPath(64, 1000-over)
-		if got := computer.PrepareEnvelopeSize(s.id, computer.KindUser, "/Users/me/shop", exclude, nil, drives); got != size {
+		if got := computer.PrepareEnvelopeSize(s.id, computer.KindUser, "/Users/me/shop", exclude, drives); got != size {
 			s.f.t.Fatalf("padded session.prepare is %d bytes; want %d", got, size)
 		}
 	}

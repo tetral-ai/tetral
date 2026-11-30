@@ -1,6 +1,3 @@
-//! The record writer: a `tracing-subscriber` layer that turns each event of a
-//! workspace crate into one JSON record line.
-
 use std::fmt::{self, Write as _};
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,7 +16,6 @@ use crate::level::Level;
 use crate::sinks::Sinks;
 use crate::trace_context::TraceContext;
 
-/// The fields every record has, plus the failure fields.
 pub const RECORD_FIELDS: &[&str] = &[
     "time",
     "level",
@@ -35,7 +31,6 @@ pub const RECORD_FIELDS: &[&str] = &[
     "error.message",
 ];
 
-/// The correlation fields a record carries when its work has them.
 pub const CORRELATION_FIELDS: &[&str] = &[
     "trace_id",
     "span_id",
@@ -57,8 +52,6 @@ pub const CORRELATION_FIELDS: &[&str] = &[
     "drive.id",
 ];
 
-/// The crates whose events become records; every other target, a
-/// dependency's included, is dropped before formatting.
 const WORKSPACE_CRATES: &[&str] = &[
     "tetral",
     "appserver",
@@ -73,36 +66,19 @@ const WORKSPACE_CRATES: &[&str] = &[
     "observe",
 ];
 
-/// The longest string value a record holds; a longer one is replaced by
-/// [`TRUNCATED`] without being copied, but a [`Cause`] keeps this many of
-/// its first bytes.
 pub const STRING_LIMIT_BYTES: usize = 1024;
 const TRUNCATED: &str = "[TRUNCATED]";
-/// What replaces everything after a Drive's mount directory in a [`Cause`].
 const BELOW_MOUNT: &str = "[…]";
 
-/// A protocol identity recorded in a correlation or identity field.
 #[derive(Debug, Clone, Copy)]
 pub struct Id<'a>(pub &'a str);
 
-/// The `error.code` of a failure. The record takes the failure's class and
-/// fixed text from the catalogue entry of that code.
 #[derive(Debug, Clone, Copy)]
 pub struct Code(pub &'static str);
 
-/// The cause of a failure, its record's `error.message`. Its text comes only
-/// from the CLI's own code, the operating system, a linked library, or a
-/// helper process the CLI starts for its own work, up to the moment that
-/// helper starts a Session's work, as the sandbox launcher does before the
-/// command it launches runs; never from what Session work produced: the
-/// output of a command, a tool, an MCP server, a model or a remote Git
-/// server.
 #[derive(Debug, Clone)]
 pub struct Cause(CauseText);
 
-/// The text of a `Cause` as the layer receives it: the one type the layer
-/// takes as an `error.message`, so a text recorded without the entry is not
-/// one.
 #[derive(Debug, Clone)]
 struct CauseText(String);
 
@@ -115,11 +91,6 @@ impl fmt::Display for CauseText {
 impl std::error::Error for CauseText {}
 
 impl Cause {
-    /// `text` with each URL reduced to its scheme, host and path, everything
-    /// after a Drive's mount directory replaced by `[…]`, each control
-    /// character by a space, and then cut to its first
-    /// [`STRING_LIMIT_BYTES`] at a character boundary, followed by
-    /// `[TRUNCATED]` when cut.
     pub fn system(text: &str) -> Cause {
         let mut text = sanitize(&cut_below_mount(&without_url_secrets(text)));
         if text.len() > STRING_LIMIT_BYTES {
@@ -134,11 +105,6 @@ impl Cause {
     }
 }
 
-/// `text` with each URL, a scheme and `://` followed by anything up to white
-/// space or one of ``"'<>` ``, reduced to its scheme, host and path: the
-/// userinfo, the query and the fragment go, and a host that holds anything
-/// but a host's characters becomes `[REDACTED]` and loses its path.
-/// Punctuation that ends the URL's text stays after it.
 fn without_url_secrets(text: &str) -> String {
     let scheme_byte = |byte: u8| byte.is_ascii_alphanumeric() || b"+.-".contains(&byte);
     let bytes = text.as_bytes();
@@ -166,7 +132,6 @@ fn without_url_secrets(text: &str) -> String {
             rest[..length].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']);
         if url.matches('[').count() > url.matches(']').count() && rest[url.len()..].starts_with(']')
         {
-            // The bracket closes an IPv6 host and is part of the URL.
             url = &rest[..url.len() + 1];
         }
         let authority = &url[..url.find(['/', '?', '#']).unwrap_or(url.len())];
@@ -187,8 +152,6 @@ fn without_url_secrets(text: &str) -> String {
     shaped
 }
 
-/// Whether `host` is a name or an address, in brackets when IPv6, with or
-/// without a port.
 fn is_url_host(host: &str) -> bool {
     let (name, port) = match host.strip_prefix('[') {
         Some(bracketed) => match bracketed.split_once(']') {
@@ -212,11 +175,6 @@ fn is_url_host(host: &str) -> bool {
         && port.is_some_and(|port| port.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// `text` up to the end of the first Drive mount directory,
-/// `sessions/<session_id>/drives/<drive_id>` behind any prefix, that a `/`
-/// follows, then [`BELOW_MOUNT`]. An identity may hold any character but `/`,
-/// so each runs to the next `/`, and a mount directory followed by other
-/// text and a path is cut at that path.
 fn cut_below_mount(text: &str) -> String {
     const SESSIONS: &str = "sessions/";
     for (start, _) in text.match_indices(SESSIONS) {
@@ -236,26 +194,18 @@ fn cut_below_mount(text: &str) -> String {
     text.to_owned()
 }
 
-/// A value that is one of an enum field's declared values.
 pub trait RecordEnum {
     fn record_str(&self) -> &'static str;
 }
 
-/// A value that a record field can hold: integers, booleans, `Id`, `Code`,
-/// `Cause`, `Ms` and `RecordEnum` types. No string type implements it, so text
-/// reaches a record only as an identity, an enum's declared value, a code's
-/// catalogue text or a failure's cause, never as free text such as a command
-/// line.
 pub trait RecordValue {
     type Value<'a>: tracing::Value
     where
         Self: 'a;
     fn record_value(&self) -> Self::Value<'_>;
-    /// The code of a `Code`, which the catalogue check reads.
     fn code(&self) -> Option<&'static str> {
         None
     }
-    /// Whether it is a `Cause`, the one value `error.message` takes.
     fn is_cause(&self) -> bool {
         false
     }
@@ -321,7 +271,6 @@ impl<T: RecordEnum> RecordValue for T {
     }
 }
 
-/// The identities a correlation span adds to every record inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Identity {
     Session,
@@ -355,8 +304,6 @@ impl Identity {
     }
 }
 
-/// A span whose records carry the given identities and, for work caused by a
-/// usable `traceparent`, its `trace_id`. Inner spans override outer ones.
 pub fn correlation_span(
     identities: &[(Identity, &str)],
     trace: Option<&TraceContext>,
@@ -386,7 +333,6 @@ pub fn correlation_span(
     span
 }
 
-/// Writes each event of a workspace crate as one record to the sinks.
 pub struct RecordLayer {
     level: Level,
     catalogue: &'static Catalogue,
@@ -410,8 +356,6 @@ impl RecordLayer {
         }
     }
 
-    /// A layer that writes `diagnostic.invalid_event` for an undeclared
-    /// record, as a release build does, instead of failing the test.
     #[cfg(test)]
     fn without_debug_panics(mut self) -> RecordLayer {
         self.on_broken_rule = |_| {};
@@ -470,8 +414,6 @@ impl Fields {
     }
 }
 
-/// Formats a value up to a limit and fails past it, so that a long value is
-/// never formatted whole.
 struct BoundedText {
     text: String,
     limit: usize,
@@ -547,10 +489,6 @@ impl SpanFields {
     }
 }
 
-/// A debug build checks every event of a workspace crate that reaches the
-/// layer against the catalogue, whatever the level and the sinks' room, so
-/// that one recorded without observe's macros fails its test too; a release
-/// build reads only the events it writes.
 const CHECKS_EVERY_EVENT: bool = cfg!(debug_assertions);
 
 impl<S> Layer<S> for RecordLayer
@@ -605,10 +543,6 @@ where
         let declared = declared_spec(self.catalogue, metadata.level(), &fields)
             .inspect_err(fail)
             .ok();
-        // A failure that lacks its code or its cause is still written, as it
-        // is, and one with a cause its code declares it has not, or with a
-        // text that is not a Cause, without it, which `encode` leaves out:
-        // replacing it would lose the failure.
         if let Some(spec) = declared {
             let error = match fields.get("error.code") {
                 Some(Captured::Text(code)) => spec.error(code),
@@ -628,8 +562,6 @@ where
                 .event(INVALID_EVENT)
                 .expect("the catalogue declares diagnostic.invalid_event")
         });
-        // The level applies to the record written as well as to the event, so
-        // `diagnostic.invalid_event` replaces an event only at its own level.
         if !allowed || !self.level.allows(&tracing_level(spec)) {
             return;
         }
@@ -648,24 +580,18 @@ where
     }
 }
 
-/// Fails the test that records a metric the catalogue does not declare,
-/// since every test build has debug assertions. A release build goes on.
 pub(crate) fn fail_undeclared(what: &str) {
     if cfg!(debug_assertions) {
         panic!("{what} is not declared in cli/observability.json");
     }
 }
 
-/// Fails the test whose record breaks a rule of the catalogue. A release
-/// build goes on, and the layer writes what the rule leaves of the record.
 fn fail_record_rule(problem: &str) {
     if cfg!(debug_assertions) {
         panic!("{problem}");
     }
 }
 
-/// A rule of the catalogue that a record breaks, and the record's error
-/// code when the rule is about one.
 struct BrokenRule {
     code: Option<String>,
     rule: String,
@@ -686,8 +612,6 @@ impl BrokenRule {
         }
     }
 
-    /// What the failing test reads: the event, the code, the rule and the
-    /// file and line that wrote the record.
     fn problem(&self, event: &str, site: &str) -> String {
         let code = match &self.code {
             Some(code) => format!(", error code {code:?}"),
@@ -714,9 +638,6 @@ fn at_another_level(spec: &EventSpec, level: &tracing::Level) -> BrokenRule {
     ))
 }
 
-/// The check that observe's macros run where an event is recorded: `fields`
-/// holds each field's name, the code of a `Code`, and whether it is a
-/// `Cause`; `site` is the file and line of the macro's call.
 pub fn check_declared(
     level: &tracing::Level,
     event: &str,
@@ -750,10 +671,6 @@ pub fn check_declared(
     }
 }
 
-/// What is wrong with the failure fields of a record of `spec` that is still
-/// a record of its event: the missing `error.code` of an event that declares
-/// errors, the missing `error.message` of a code declared with a cause, or
-/// the `error.message` of a code declared without one.
 fn broken_failure_field(
     spec: &EventSpec,
     error: Option<&ErrorSpec>,
@@ -773,10 +690,6 @@ fn broken_failure_field(
     }
 }
 
-/// The catalogue entry of a record, or the rule that makes the record
-/// undeclared: an event name the catalogue lacks, a level other than the
-/// entry's, an `error.code` the entry does not list, or an `error.message`
-/// without an error code.
 fn declared_spec<'c>(
     catalogue: &'c Catalogue,
     level: &tracing::Level,
@@ -805,9 +718,6 @@ fn declared_spec<'c>(
     Ok(spec)
 }
 
-/// The record of an event of entry `spec`; an undeclared event, whose entry
-/// is `diagnostic.invalid_event`, keeps its spans' correlation fields and,
-/// of its own fields, only its event's name.
 fn encode(spec: &EventSpec, declared: bool, fields: &Fields, correlation: &Fields) -> Vec<u8> {
     let level = spec_level(spec);
 
@@ -869,7 +779,6 @@ fn encode(spec: &EventSpec, declared: bool, fields: &Fields, correlation: &Field
     } else if let Some(Captured::Text(name)) = fields.get("event")
         && is_event_name(name)
     {
-        // An event that breaks the name rule may be any text, so it is left out.
         record.text(ORIGINAL_EVENT_FIELD, name);
     }
     record.finish()
@@ -904,8 +813,6 @@ fn spec_level(spec: &EventSpec) -> &'static str {
     }
 }
 
-/// Random per process: read from the operating system's random source, or,
-/// where it cannot be read, made from the time and the process ID.
 fn instance_id() -> &'static str {
     static INSTANCE_ID: OnceLock<String> = OnceLock::new();
     INSTANCE_ID.get_or_init(|| {
@@ -968,8 +875,6 @@ fn json_string(value: &str) -> String {
     serde_json::to_string(value).expect("a string encodes as JSON")
 }
 
-/// Replaces each control character with a space, so that a value never
-/// breaks the record's line.
 fn sanitize(value: &str) -> String {
     value
         .chars()
@@ -977,7 +882,6 @@ fn sanitize(value: &str) -> String {
         .collect()
 }
 
-/// The current UTC time in RFC 3339 with exactly six fractional digits.
 fn rfc3339_now() -> String {
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -997,8 +901,6 @@ fn rfc3339(seconds: u64, micros: u32) -> String {
     )
 }
 
-/// Days since 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's
-/// algorithm).
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -1029,10 +931,8 @@ pub(crate) mod tests {
     use crate::metrics::Registry;
     use crate::sinks::Sink;
 
-    /// A flush limit no sink of a passing test reaches.
     pub(crate) const FLUSH: std::time::Duration = std::time::Duration::from_secs(30);
 
-    /// A writer that keeps every line it gets.
     #[derive(Clone, Default)]
     pub(crate) struct Written(Arc<Mutex<Vec<u8>>>);
 
@@ -1059,8 +959,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Runs `work` under a record layer whose two sinks write to buffers,
-    /// and returns them once every record is written.
     pub(crate) fn record_with(level: Level, work: impl FnOnce()) -> (Written, Written) {
         record_with_limit(level, STRING_LIMIT_BYTES, work)
     }
@@ -1072,9 +970,6 @@ pub(crate) mod tests {
         )
     }
 
-    /// As `record_with`, with an undeclared record written as
-    /// `diagnostic.invalid_event`, so that a record the level should have
-    /// dropped shows in the sinks.
     fn record_without_debug_panics(level: Level, work: impl FnOnce()) -> (Written, Written) {
         record_through(
             |sinks| RecordLayer::new(level, sinks).without_debug_panics(),
@@ -1301,8 +1196,8 @@ pub(crate) mod tests {
         for (case, (text, expected)) in rows {
             let (stderr, file) = record_with(Level::Info, || {
                 crate::warn!(
-                    "repository.git_launch_failed",
-                    error.code = Code("git_launch_failed"),
+                    "drive.state_write_failed",
+                    error.code = Code("sync_state_write_failed"),
                     error.message = Cause::system(&text)
                 );
             });
@@ -1341,9 +1236,6 @@ pub(crate) mod tests {
 
     #[test]
     fn recording_an_undeclared_event_fails_the_test() {
-        // The rows "with no subscriber" record through observe's macros, so
-        // no sink takes them; the others reach the record layer. Each row
-        // names its case, the record, and the rule its failure states.
         let rows: [(&str, fn(), &str); 15] = [
             (
                 "an event the catalogue lacks, with no subscriber",
@@ -1377,11 +1269,11 @@ pub(crate) mod tests {
                 "an error.code that is not a Code, with no subscriber",
                 || {
                     crate::warn!(
-                        "repository.git_launch_failed",
-                        error.code = Id("git_launch_failed")
+                        "drive.state_write_failed",
+                        error.code = Id("sync_state_write_failed")
                     )
                 },
-                r#"event "repository.git_launch_failed": error.code is written only as a Code"#,
+                r#"event "drive.state_write_failed": error.code is written only as a Code"#,
             ),
             (
                 "an event that declares errors without an error.code, with no subscriber",
@@ -1392,12 +1284,12 @@ pub(crate) mod tests {
                 "an error.message that is not a Cause, with no subscriber",
                 || {
                     crate::warn!(
-                        "repository.git_launch_failed",
-                        error.code = Code("git_launch_failed"),
+                        "drive.state_write_failed",
+                        error.code = Code("sync_state_write_failed"),
                         error.message = Id("rm -rf CANARY")
                     )
                 },
-                r#"event "repository.git_launch_failed", error code "git_launch_failed": error.message is written only as a Cause"#,
+                r#"event "drive.state_write_failed", error code "sync_state_write_failed": error.message is written only as a Cause"#,
             ),
             (
                 "an error.message without an error code, with no subscriber",
@@ -1488,13 +1380,13 @@ pub(crate) mod tests {
                 || {
                     record_with(Level::Info, || {
                         tracing::warn!(
-                            event = "repository.git_launch_failed",
-                            error.code = "git_launch_failed",
+                            event = "drive.state_write_failed",
+                            error.code = "sync_state_write_failed",
                             error.message = "rm -rf CANARY"
                         )
                     });
                 },
-                r#"event "repository.git_launch_failed", error code "git_launch_failed": error.message is written only as a Cause"#,
+                r#"event "drive.state_write_failed", error code "sync_state_write_failed": error.message is written only as a Cause"#,
             ),
             (
                 "a code declared with a cause without its error.message, in the layer",
@@ -1522,7 +1414,6 @@ pub(crate) mod tests {
     #[test]
     fn a_broken_rule_names_the_line_that_wrote_the_record() {
         use std::sync::atomic::{AtomicU32, Ordering};
-        // The line each row records on: the one after the store.
         static LINE: AtomicU32 = AtomicU32::new(0);
         let rows: [(&str, fn()); 2] = [
             ("through observe's macros", || {
@@ -1549,9 +1440,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_failure_record_agrees_with_its_codes_cause_declaration() {
-        // A case; the record through observe's macros and as a release
-        // build's layer gets it; what fails the test; and the event and
-        // `error.message` of the record a release build then writes.
         type Row = (
             &'static str,
             fn(),
@@ -1566,40 +1454,40 @@ pub(crate) mod tests {
                 "declared with a cause and carrying one",
                 || {
                     crate::warn!(
-                        "repository.git_launch_failed",
-                        error.code = Code("git_launch_failed"),
+                        "drive.state_write_failed",
+                        error.code = Code("sync_state_write_failed"),
                         error.message = Cause::system(LINE)
                     )
                 },
                 || {
                     tracing::warn!(
-                        event = "repository.git_launch_failed",
-                        error.code = "git_launch_failed",
+                        event = "drive.state_write_failed",
+                        error.code = "sync_state_write_failed",
                         error.message = Cause::system(LINE).record_value()
                     )
                 },
                 None,
-                "repository.git_launch_failed",
+                "drive.state_write_failed",
                 Some(LINE),
             ),
             (
                 "declared with a cause and carrying none",
                 || {
                     crate::warn!(
-                        "repository.git_launch_failed",
-                        error.code = Code("git_launch_failed")
+                        "drive.state_write_failed",
+                        error.code = Code("sync_state_write_failed")
                     )
                 },
                 || {
                     tracing::warn!(
-                        event = "repository.git_launch_failed",
-                        error.code = "git_launch_failed"
+                        event = "drive.state_write_failed",
+                        error.code = "sync_state_write_failed"
                     )
                 },
                 Some(
-                    r#"event "repository.git_launch_failed", error code "git_launch_failed": the code is declared with a cause and was written without one; written at "#,
+                    r#"event "drive.state_write_failed", error code "sync_state_write_failed": the code is declared with a cause and was written without one; written at "#,
                 ),
-                "repository.git_launch_failed",
+                "drive.state_write_failed",
                 None,
             ),
             (
@@ -1628,22 +1516,22 @@ pub(crate) mod tests {
                 "declared with a cause and carrying a text that is not a Cause",
                 || {
                     crate::warn!(
-                        "repository.git_launch_failed",
-                        error.code = Code("git_launch_failed"),
+                        "drive.state_write_failed",
+                        error.code = Code("sync_state_write_failed"),
                         error.message = Id("Engine said CANARY")
                     )
                 },
                 || {
                     tracing::warn!(
-                        event = "repository.git_launch_failed",
-                        error.code = "git_launch_failed",
+                        event = "drive.state_write_failed",
+                        error.code = "sync_state_write_failed",
                         error.message = "Engine said CANARY"
                     )
                 },
                 Some(
-                    r#"event "repository.git_launch_failed", error code "git_launch_failed": error.message is written only as a Cause; written at "#,
+                    r#"event "drive.state_write_failed", error code "sync_state_write_failed": error.message is written only as a Cause; written at "#,
                 ),
-                "repository.git_launch_failed",
+                "drive.state_write_failed",
                 None,
             ),
             (
@@ -1694,7 +1582,6 @@ pub(crate) mod tests {
 
     #[test]
     fn without_debug_panics_each_undeclared_record_becomes_diagnostic_invalid_event() {
-        // A case, the work that records, and the expected `event.original`.
         type Row = (&'static str, fn(), Option<&'static str>);
         let rows: [Row; 5] = [
             (
@@ -1757,7 +1644,6 @@ pub(crate) mod tests {
             }
         }
 
-        // The identities of its spans stay; those it carries itself go.
         let (stderr, _) = record_without_debug_panics(Level::parse(None).unwrap(), || {
             let span = correlation_span(&[(Identity::Session, "sess_1")], None);
             let _span = span.enter();

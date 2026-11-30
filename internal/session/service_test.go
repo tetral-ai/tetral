@@ -19,29 +19,19 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-func TestCreatePersistsDurableResourcesAndNeverReturnsGitHubToken(t *testing.T) {
+func TestCreatePersistsPinnedAgentVersionAndValidatesVaults(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	const authorizationToken = "github_resource_token_create"
 	store := newRecordingSessionStore()
 	vaults := &recordingVaultValidator{}
 	service := newTestService(store, vaults, fixed)
 
 	title := "control plane"
-	checkout := &GitHubCheckout{Type: "branch", Name: "main"}
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent:         AgentReference{ID: "agent_test", Version: intPtr(2)},
 		EnvironmentID: "env_test",
 		Title:         &title,
 		Metadata:      map[string]string{"team": "infra"},
 		VaultIDs:      []string{"vlt_test"},
-		Resources: []ResourceRequest{
-			{
-				Type:               string(ResourceTypeGitHubRepository),
-				GitHubURL:          "https://github.com/tetral-ai/tetral.git",
-				AuthorizationToken: authorizationToken,
-				Checkout:           checkout,
-			},
-		},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -50,331 +40,12 @@ func TestCreatePersistsDurableResourcesAndNeverReturnsGitHubToken(t *testing.T) 
 	if response.ID != "sesn_test" || response.Status != StatusIdle {
 		t.Fatalf("response id/status = %s/%s; want sesn_test/idle", response.ID, response.Status)
 	}
-	if len(response.Resources) != 1 {
-		t.Fatalf("resources = %d; want 1", len(response.Resources))
-	}
-	if response.Resources[0].URL != "https://github.com/tetral-ai/tetral" || response.Resources[0].MountPath != "/workspace/tetral" {
-		t.Fatalf("github resource = %+v", response.Resources[0])
-	}
-	if response.Resources[0].CheckoutType != "branch" || response.Resources[0].CheckoutRef != "main" {
-		t.Fatalf("checkout = %s/%s; want branch/main", response.Resources[0].CheckoutType, response.Resources[0].CheckoutRef)
-	}
-
-	encoded, err := json.Marshal(response)
-	if err != nil {
-		t.Fatalf("Marshal response: %v", err)
-	}
-	if strings.Contains(string(encoded), "AuthorizationTokenEncrypted") ||
-		strings.Contains(string(encoded), "authorization_token_encrypted") ||
-		strings.Contains(string(encoded), "encrypted:") ||
-		strings.Contains(string(encoded), authorizationToken) {
-		t.Fatalf("response serialized internal credential state: %s", encoded)
-	}
-
 	stored := store.sessions["sesn_test"]
 	if stored.AgentID != "agent_test" || stored.AgentVersion != 2 {
 		t.Fatalf("stored session = %+v", stored)
 	}
 	if len(vaults.validated) != 1 || vaults.validated[0] != "vlt_test" {
 		t.Fatalf("validated vault ids = %v", vaults.validated)
-	}
-	if stored.Resources[0].GitHubRepository == nil {
-		t.Fatalf("stored github resource = %+v", stored.Resources[0])
-	}
-	if got := string(stored.Resources[0].GitHubRepository.AuthorizationTokenEncrypted); got != "encrypted:"+authorizationToken {
-		t.Fatalf("stored encrypted github token = %q; want encrypted token", got)
-	}
-}
-
-func TestCreateAdmitsConfiguredGitIdentityWithoutEchoingToken(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	const authorizationToken = "github_resource_token_identity"
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingVaultValidator{}, fixed)
-
-	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test", Version: intPtr(2)},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{{
-			Type:               string(ResourceTypeGitHubRepository),
-			GitHubURL:          "https://github.com/tetral-ai/tetral.git",
-			AuthorizationToken: authorizationToken,
-			GitIdentity:        &GitIdentity{Name: "Example Automation", Email: "example-automation@users.noreply.github.com"},
-		}},
-	})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	if len(response.Resources) != 1 || response.Resources[0].GitIdentity == nil {
-		t.Fatalf("resources = %+v; want one github resource with git_identity", response.Resources)
-	}
-	if response.Resources[0].GitIdentity.Name != "Example Automation" ||
-		response.Resources[0].GitIdentity.Email != "example-automation@users.noreply.github.com" {
-		t.Fatalf("response git_identity = %+v; want declared identity", response.Resources[0].GitIdentity)
-	}
-
-	encoded, err := json.Marshal(response)
-	if err != nil {
-		t.Fatalf("Marshal response: %v", err)
-	}
-	var wire struct {
-		Resources []struct {
-			GitIdentity *GitIdentity `json:"git_identity"`
-		} `json:"resources"`
-	}
-	if err := json.Unmarshal(encoded, &wire); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if len(wire.Resources) != 1 || wire.Resources[0].GitIdentity == nil ||
-		*wire.Resources[0].GitIdentity != *response.Resources[0].GitIdentity {
-		t.Fatalf("response missing unredacted git_identity: %s", encoded)
-	}
-	if strings.Contains(string(encoded), authorizationToken) || strings.Contains(string(encoded), "encrypted:") {
-		t.Fatalf("response leaked credential material: %s", encoded)
-	}
-
-	stored := store.sessions["sesn_test"]
-	if stored.Resources[0].GitHubRepository.GitIdentity == nil ||
-		stored.Resources[0].GitHubRepository.GitIdentity.Name != "Example Automation" ||
-		stored.Resources[0].GitHubRepository.GitIdentity.Email != "example-automation@users.noreply.github.com" {
-		t.Fatalf("stored git identity = %+v; want declared identity", stored.Resources[0].GitHubRepository.GitIdentity)
-	}
-}
-
-func TestCreateRejectsInvalidGitIdentityBeforePersistingSession(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		identity *GitIdentity
-		want     string
-	}{
-		{name: "empty name", identity: &GitIdentity{Name: "", Email: "bot@users.noreply.github.com"}, want: "git_identity.name is invalid"},
-		{name: "empty email", identity: &GitIdentity{Name: "Bot", Email: ""}, want: "git_identity.email is invalid"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingVaultValidator{}, fixed)
-
-			_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-				Agent:         AgentReference{ID: "agent_test"},
-				EnvironmentID: "env_test",
-				Resources: []ResourceRequest{{
-					Type:               string(ResourceTypeGitHubRepository),
-					GitHubURL:          "https://github.com/tetral-ai/tetral",
-					AuthorizationToken: "github_resource_token",
-					GitIdentity:        tc.identity,
-				}},
-			})
-			var validation *ValidationError
-			if !errors.As(err, &validation) || validation.Message != tc.want {
-				t.Fatalf("Create err = %T %v; want %q", err, err, tc.want)
-			}
-			if len(store.sessions) != 0 {
-				t.Fatalf("session persisted for invalid git_identity: %v", store.sessions)
-			}
-		})
-	}
-}
-
-func TestCreateRejectsGitHubResourceWithoutAuthorizationToken(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingVaultValidator{}, fixed)
-
-	_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test"},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{{
-			Type:      string(ResourceTypeGitHubRepository),
-			GitHubURL: "https://github.com/tetral-ai/tetral",
-		}},
-	})
-	var validation *ValidationError
-	if !errors.As(err, &validation) || validation.Message != "authorization_token is required" {
-		t.Fatalf("Create err = %T %v; want required authorization token", err, err)
-	}
-	if len(store.sessions) != 0 {
-		t.Fatalf("sessions persisted after missing GitHub token: %v", store.sessions)
-	}
-}
-
-func TestUpdateGitHubResourceTokenNeverReturnsToken(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingVaultValidator{}, fixed)
-	session := testStoredSession(fixed)
-	session.Status = StatusIdle
-	session.Resources = []*Resource{{
-		ID:          "sesrsc_github",
-		SessionID:   session.ID,
-		WorkspaceID: workspace.DefaultID,
-		Type:        ResourceTypeGitHubRepository,
-		GitHubRepository: &GitHubRepositoryResource{
-			URL:                         "https://github.com/tetral-ai/tetral",
-			MountPath:                   "/workspace/tetral",
-			AuthorizationTokenEncrypted: []byte("encrypted:old"),
-			GitIdentity:                 &GitIdentity{Name: "Example Automation", Email: "example-automation@users.noreply.github.com"},
-		},
-	}}
-	store.sessions[session.ID] = session
-
-	response, err := service.UpdateResource(
-		context.Background(),
-		workspace.DefaultID,
-		session.ID,
-		"sesrsc_github",
-		"github_resource_token_rotated",
-	)
-	if err != nil {
-		t.Fatalf("UpdateResource: %v", err)
-	}
-	if got := string(store.sessions[session.ID].Resources[0].GitHubRepository.AuthorizationTokenEncrypted); got != "encrypted:github_resource_token_rotated" {
-		t.Fatalf("stored encrypted github token = %q; want rotated token", got)
-	}
-	if response.GitIdentity == nil ||
-		response.GitIdentity.Name != "Example Automation" ||
-		response.GitIdentity.Email != "example-automation@users.noreply.github.com" {
-		t.Fatalf("rotation response git_identity = %+v; want declared identity", response.GitIdentity)
-	}
-	encoded, err := json.Marshal(response)
-	if err != nil {
-		t.Fatalf("Marshal response: %v", err)
-	}
-	if strings.Contains(string(encoded), "github_resource_token_rotated") || strings.Contains(string(encoded), "encrypted:") {
-		t.Fatalf("resource response leaked credential material: %s", encoded)
-	}
-}
-
-func TestUpdateGitHubResourceTokenDuringActiveWork(t *testing.T) {
-	for _, test := range []struct {
-		name    string
-		status  Status
-		pending bool
-	}{
-		{"running", StatusRunning, false}, {"running with queued input", StatusRunning, true}, {"rescheduling", StatusRescheduling, false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingVaultValidator{}, fixed)
-			stored := testStoredSession(fixed)
-			stored.Status = test.status
-			stored.Resources = []*Resource{{ID: "sesrsc_github", SessionID: stored.ID, WorkspaceID: workspace.DefaultID,
-				Type: ResourceTypeGitHubRepository, GitHubRepository: &GitHubRepositoryResource{URL: "https://github.com/tetral-ai/tetral", MountPath: "/workspace/tetral", AuthorizationTokenEncrypted: []byte("encrypted:old")},
-			}}
-			store.sessions[stored.ID] = stored
-			store.pendingRuntimeInput = test.pending
-			if _, err := service.UpdateResource(context.Background(), workspace.DefaultID, stored.ID, "sesrsc_github", "rotated"); err != nil {
-				t.Fatalf("UpdateResource: %v", err)
-			}
-			if got := string(store.sessions[stored.ID].Resources[0].GitHubRepository.AuthorizationTokenEncrypted); got != "encrypted:rotated" {
-				t.Fatalf("token did not rotate")
-			}
-		})
-	}
-}
-
-func TestUpdateGitHubResourceTokenRejectsInactiveSession(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		state  LifecycleState
-		status Status
-	}{
-		{"admitted", LifecycleStateAdmitted, StatusIdle}, {"terminated", LifecycleStateActive, StatusTerminated},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingVaultValidator{}, fixed)
-			stored := testStoredSession(fixed)
-			stored.Status, stored.LifecycleState = test.status, test.state
-			store.sessions[stored.ID] = stored
-			_, err := service.UpdateResource(context.Background(), workspace.DefaultID, stored.ID, "sesrsc_github", "rotated")
-			var conflict *ConflictError
-			if !errors.As(err, &conflict) {
-				t.Fatalf("UpdateResource = %v; want lifecycle conflict", err)
-			}
-		})
-	}
-}
-
-func TestUpdateGitHubResourceTokenRejectsArchivingAndArchivedSessions(t *testing.T) {
-	for _, lifecycleState := range []LifecycleState{LifecycleStateArchiving, LifecycleStateArchived} {
-		t.Run(string(lifecycleState), func(t *testing.T) {
-			fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-			store := newRecordingSessionStore()
-			service := newTestService(store, &recordingVaultValidator{}, fixed)
-			session := testStoredSession(fixed)
-			session.Resources = []*Resource{{
-				ID:          "sesrsc_github",
-				SessionID:   session.ID,
-				WorkspaceID: workspace.DefaultID,
-				Type:        ResourceTypeGitHubRepository,
-				GitHubRepository: &GitHubRepositoryResource{
-					URL:                         "https://github.com/tetral-ai/tetral",
-					MountPath:                   "/workspace/tetral",
-					AuthorizationTokenEncrypted: []byte("encrypted:old"),
-				},
-			}}
-			session.LifecycleState = lifecycleState
-			if lifecycleState == LifecycleStateArchived {
-				archivedAt := fixed
-				session.ArchivedAt = &archivedAt
-			}
-			store.sessions[session.ID] = session
-
-			_, err := service.UpdateResource(
-				context.Background(),
-				workspace.DefaultID,
-				session.ID,
-				"sesrsc_github",
-				"github_resource_token_rotated",
-			)
-			var conflict *ConflictError
-			if !errors.As(err, &conflict) || conflict.Message != "session is archived" {
-				t.Fatalf("UpdateResource err = %T %v; want archived conflict", err, err)
-			}
-			if got := string(store.sessions[session.ID].Resources[0].GitHubRepository.AuthorizationTokenEncrypted); got != "encrypted:old" {
-				t.Fatalf("archived session token changed to %q", got)
-			}
-		})
-	}
-}
-
-func TestUpdateGitHubResourceTokenHidesDeletedArchivedSession(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingVaultValidator{}, fixed)
-	session := testStoredSession(fixed)
-	archivedAt := fixed
-	session.ArchivedAt = &archivedAt
-	session.LifecycleState = LifecycleStateDeleted
-	session.Resources = []*Resource{{
-		ID:          "sesrsc_github",
-		SessionID:   session.ID,
-		WorkspaceID: workspace.DefaultID,
-		Type:        ResourceTypeGitHubRepository,
-		GitHubRepository: &GitHubRepositoryResource{
-			URL:                         "https://github.com/tetral-ai/tetral",
-			MountPath:                   "/workspace/tetral",
-			AuthorizationTokenEncrypted: []byte("encrypted:old"),
-		},
-	}}
-	store.sessions[session.ID] = session
-
-	_, err := service.UpdateResource(
-		context.Background(),
-		workspace.DefaultID,
-		session.ID,
-		"sesrsc_github",
-		"github_resource_token_rotated",
-	)
-	var notFound *NotFoundError
-	if !errors.As(err, &notFound) || notFound.Message != "session not found" {
-		t.Fatalf("UpdateResource err = %T %v; want deleted session not found", err, err)
-	}
-	if got := string(store.sessions[session.ID].Resources[0].GitHubRepository.AuthorizationTokenEncrypted); got != "encrypted:old" {
-		t.Fatalf("deleted session token changed to %q", got)
 	}
 }
 
@@ -720,31 +391,20 @@ func TestThreadResponseStatsAreNullThisStage(t *testing.T) {
 	}
 }
 
-func TestCreatePersistsSessionPrimaryThreadAndResources(t *testing.T) {
+func TestCreatePersistsSessionAndPrimaryThread(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
-	service := NewService(
-		testAgents{},
+	service := NewService(testAgents{},
 		&recordingVaultValidator{},
 		store,
-		testSessionEncryptor{},
 		WithClock(func() time.Time { return fixed }),
 	)
 	service.sessionIDStrategy = func() string { return "sesn_test" }
 	service.threadIDStrategy = func() string { return "thread_test" }
-	resourceCount := 0
-	service.resourceIDStrategy = func() string {
-		resourceCount++
-		return "sesrsc_" + strconv.Itoa(resourceCount)
-	}
 
-	checkout := &GitHubCheckout{Type: "branch", Name: "main"}
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent:         AgentReference{ID: "agent_test"},
 		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{
-			{Type: string(ResourceTypeGitHubRepository), GitHubURL: "https://github.com/tetral-ai/tetral", AuthorizationToken: "github_resource_token", Checkout: checkout},
-		},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -771,13 +431,6 @@ func TestCreatePersistsSessionPrimaryThreadAndResources(t *testing.T) {
 	}
 	if !strings.HasPrefix(thread.ID, "thread_") && thread.ID != "thread_test" {
 		t.Fatalf("thread id = %q; want thread_ prefix", thread.ID)
-	}
-	encodedResources, err := json.Marshal(store.sessions["sesn_test"].Resources)
-	if err != nil {
-		t.Fatalf("Marshal session resources: %v", err)
-	}
-	if strings.Contains(string(encodedResources), "encrypted:") {
-		t.Fatalf("session resource admission leaked credential material: %s", encodedResources)
 	}
 }
 
@@ -822,11 +475,9 @@ func TestCreateWithMCPConfigurationCommitsIdleSession(t *testing.T) {
 		CreatedAt: fixed,
 		UpdatedAt: fixed,
 	}}
-	service := NewService(
-		agents,
+	service := NewService(agents,
 		&recordingVaultValidator{},
 		store,
-		testSessionEncryptor{},
 		WithClock(func() time.Time { return fixed }),
 	)
 	service.sessionIDStrategy = func() string { return "sesn_test" }
@@ -852,11 +503,9 @@ func TestCreateRollsBackSessionAndThreadWhenBaselineCommitFails(t *testing.T) {
 	durableErr := errors.New("synthetic durable commit failure")
 	store := newRecordingSessionStore()
 	store.commitErr = durableErr
-	service := NewService(
-		testAgents{},
+	service := NewService(testAgents{},
 		&recordingVaultValidator{},
 		store,
-		testSessionEncryptor{},
 		WithClock(func() time.Time { return fixed }),
 	)
 	service.sessionIDStrategy = func() string { return "sesn_commit_failure" }
@@ -889,68 +538,6 @@ func TestSessionStatusSurfaceRejectsInternalSandboxStatuses(t *testing.T) {
 		if err := validateStatus(status); err == nil {
 			t.Fatalf("validateStatus(%q) succeeded; want rejection", status)
 		}
-	}
-}
-
-func TestCreatePersistsGitHubCommitCheckoutAsCanonicalSHA(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingVaultValidator{}, fixed)
-	rawSHA := "ABCDEF0123456789ABCDEF0123456789ABCDEF01"
-
-	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test", Version: intPtr(2)},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{
-			{
-				Type:               string(ResourceTypeGitHubRepository),
-				GitHubURL:          "https://github.com/tetral-ai/tetral",
-				AuthorizationToken: "github_resource_token",
-				Checkout:           &GitHubCheckout{Type: "commit", SHA: rawSHA},
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	wantSHA := strings.ToLower(rawSHA)
-	if response.Resources[0].CheckoutType != "commit" || response.Resources[0].CheckoutRef != wantSHA {
-		t.Fatalf("response checkout = %s/%s; want commit/%s", response.Resources[0].CheckoutType, response.Resources[0].CheckoutRef, wantSHA)
-	}
-	stored := store.sessions["sesn_test"].Resources[0].GitHubRepository
-	if stored.CheckoutType != "commit" || stored.CheckoutRef != wantSHA {
-		t.Fatalf("stored checkout = %s/%s; want commit/%s", stored.CheckoutType, stored.CheckoutRef, wantSHA)
-	}
-}
-
-func TestCreatePreservesExplicitGitHubMountPathUnderWorkspace(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingVaultValidator{}, fixed)
-	mountPath := "/workspace/repos/tetral"
-
-	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test", Version: intPtr(2)},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{
-			{
-				Type:               string(ResourceTypeGitHubRepository),
-				GitHubURL:          "https://github.com/tetral-ai/tetral",
-				AuthorizationToken: "github_resource_token",
-				MountPath:          &mountPath,
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	if response.Resources[0].MountPath != mountPath {
-		t.Fatalf("response github mount_path = %q; want %q", response.Resources[0].MountPath, mountPath)
-	}
-	stored := store.sessions["sesn_test"].Resources[0].GitHubRepository
-	if stored.MountPath != mountPath {
-		t.Fatalf("stored github mount_path = %q; want %q", stored.MountPath, mountPath)
 	}
 }
 
@@ -1049,11 +636,9 @@ func TestCreateRejectsDependencyFailuresBeforePersistence(t *testing.T) {
 			if vaults == nil {
 				vaults = &recordingVaultValidator{}
 			}
-			service := NewService(
-				agents,
+			service := NewService(agents,
 				vaults,
 				store,
-				testSessionEncryptor{},
 				WithClock(func() time.Time { return fixed }),
 			)
 
@@ -1086,15 +671,12 @@ func TestCreatePropagatesWorkspaceToDependencyBoundaries(t *testing.T) {
 	store := newRecordingSessionStore()
 	agents := &recordingAgentReader{}
 	vaults := &recordingVaultValidator{}
-	service := NewService(
-		agents,
+	service := NewService(agents,
 		vaults,
 		store,
-		testSessionEncryptor{},
 		WithClock(func() time.Time { return fixed }),
 	)
 	service.sessionIDStrategy = func() string { return "sesn_workspace_dependency" }
-	service.resourceIDStrategy = func() string { return "sesrsc_workspace_dependency" }
 
 	_, err := service.Create(context.Background(), workspaceID, CreateRequest{
 		Agent:         AgentReference{ID: "agent_workspace", Version: intPtr(2)},
@@ -1110,26 +692,6 @@ func TestCreatePropagatesWorkspaceToDependencyBoundaries(t *testing.T) {
 	}
 	if vaults.workspaces[0] != workspaceID {
 		t.Fatalf("vault workspace = %s; want %s", vaults.workspaces[0], workspaceID)
-	}
-}
-
-func TestAddResourceRejectsGitHubRepositoryWithoutMutation(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingVaultValidator{}, fixed)
-	store.sessions["sesn_test"] = testStoredSession(fixed)
-
-	err := service.AddResource(context.Background(), workspace.DefaultID, "sesn_test", ResourceRequest{
-		Type:               string(ResourceTypeGitHubRepository),
-		GitHubURL:          "https://github.com/tetral-ai/tetral",
-		AuthorizationToken: "github-token",
-	})
-	var validation *ValidationError
-	if !errors.As(err, &validation) || validation.Message != "a computer's repositories are fixed once it is added; only the authorization_token can be updated" {
-		t.Fatalf("AddResource err = %T %v; want fixed repositories rejection", err, err)
-	}
-	if got := len(store.sessions["sesn_test"].Resources); got != 0 {
-		t.Fatalf("resources created after GitHub add rejection = %d; want 0", got)
 	}
 }
 
@@ -1250,7 +812,7 @@ func TestMutableSessionMutationsDoNotRequireSandboxReadiness(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newRecordingSessionStore()
 			service := newTestService(store, &recordingVaultValidator{}, fixed)
-			store.sessions["sesn_test"] = sessionWithGitHubResources(fixed)
+			store.sessions["sesn_test"] = testStoredSession(fixed)
 
 			if err := tc.mutate(t, service); err != nil {
 				t.Fatalf("mutation: %v", err)
@@ -1280,7 +842,7 @@ func TestMutableSessionMutationsUseDurableBoundary(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newRecordingSessionStore()
 			service := newTestService(store, &recordingVaultValidator{}, fixed)
-			store.sessions["sesn_test"] = sessionWithGitHubResources(fixed)
+			store.sessions["sesn_test"] = testStoredSession(fixed)
 
 			if err := tc.mutate(t, service); err != nil {
 				t.Fatalf("mutation: %v", err)
@@ -1564,44 +1126,6 @@ func TestUpdateRejectsSessionArchivedInsideWriteTransaction(t *testing.T) {
 	}
 }
 
-func TestResourceMutationsRejectArchivedParentInsideWriteTransaction(t *testing.T) {
-	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	archivedAt := fixed.Add(time.Minute)
-
-	t.Run("delete github repository resource", func(t *testing.T) {
-		store := newRecordingSessionStore()
-		service := newTestService(store, &recordingVaultValidator{}, fixed)
-		stored := testStoredSession(fixed)
-		stored.ArchivedAt = &archivedAt
-		stored.Resources = []*Resource{{
-			ID:              "sesrsc_repo",
-			SessionID:       "sesn_test",
-			WorkspaceID:     workspace.DefaultID,
-			StorageSequence: 1,
-			Type:            ResourceTypeGitHubRepository,
-			CreatedAt:       fixed,
-			UpdatedAt:       fixed,
-			GitHubRepository: &GitHubRepositoryResource{
-				URL:       "https://github.com/tetral-ai/tetral",
-				MountPath: "/workspace/tetral",
-			},
-		}}
-		store.sessions["sesn_test"] = stored
-
-		err := service.DeleteResource(context.Background(), workspace.DefaultID, "sesn_test", "sesrsc_repo")
-		if err == nil {
-			t.Fatal("DeleteResource must reject archived parent session")
-		}
-		var conflict *ConflictError
-		if !errors.As(err, &conflict) {
-			t.Fatalf("err = %T %v; want ConflictError", err, err)
-		}
-		if store.sessions["sesn_test"].Resources[0].DetachedAt != nil {
-			t.Fatalf("resource detached despite archived parent: %+v", store.sessions["sesn_test"].Resources[0].DetachedAt)
-		}
-	})
-}
-
 func TestArchiveSoftArchivesDurableSession(t *testing.T) {
 	fixed := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	store := newRecordingSessionStore()
@@ -1689,13 +1213,6 @@ func TestDeleteTombstonesFileIdentitiesAndMarksSessionDeleted(t *testing.T) {
 	store := newRecordingSessionStore()
 	service := newTestService(store, &recordingVaultValidator{}, fixed)
 	stored := testStoredSession(fixed)
-	stored.Resources = []*Resource{{
-		ID:               "sesrsc_repo",
-		SessionID:        "sesn_test",
-		WorkspaceID:      workspace.DefaultID,
-		Type:             ResourceTypeGitHubRepository,
-		GitHubRepository: &GitHubRepositoryResource{URL: "https://github.com/tetral-ai/tetral", MountPath: "/workspace/tetral"},
-	}}
 	store.sessions["sesn_test"] = stored
 
 	response, err := service.Delete(context.Background(), workspace.DefaultID, "sesn_test")
@@ -1707,9 +1224,6 @@ func TestDeleteTombstonesFileIdentitiesAndMarksSessionDeleted(t *testing.T) {
 	}
 	if got := store.sessions["sesn_test"].LifecycleState; got != LifecycleStateDeleted {
 		t.Fatalf("session lifecycle = %s; want deleted", got)
-	}
-	if detachedAt := store.sessions["sesn_test"].Resources[0].DetachedAt; detachedAt == nil {
-		t.Fatal("deleted session resource detached_at = nil; want durable resource-row release")
 	}
 }
 
@@ -1767,40 +1281,6 @@ func TestDeleteDurableFailureRollsBackSessionLifecycle(t *testing.T) {
 	}
 	if got := store.sessions["sesn_test"].LifecycleState; got == LifecycleStateDeleted {
 		t.Fatalf("session lifecycle = %s; want rollback before deleted", got)
-	}
-}
-
-func TestListResourcesForwardsSignedNextPageFromStore(t *testing.T) {
-	store := newRecordingSessionStore()
-	nextPage := "signed-resource-page"
-	store.nextResourcePage = &nextPage
-	service := newTestService(store, &recordingVaultValidator{}, time.Now().UTC())
-	store.sessions["sesn_test"] = &Session{
-		ID:           "sesn_test",
-		Type:         "session",
-		WorkspaceID:  workspace.DefaultID,
-		Status:       StatusIdle,
-		AgentID:      "agent_test",
-		AgentVersion: 1,
-		Resources: []*Resource{{
-			ID:              "sesrsc_1",
-			SessionID:       "sesn_test",
-			WorkspaceID:     workspace.DefaultID,
-			StorageSequence: 1,
-			Type:            ResourceTypeGitHubRepository,
-			GitHubRepository: &GitHubRepositoryResource{
-				URL:       "https://github.com/tetral-ai/tetral",
-				MountPath: "/workspace/tetral",
-			},
-		}},
-	}
-
-	result, err := service.ListResources(context.Background(), workspace.DefaultID, "sesn_test", ResourceListOptions{Limit: 1})
-	if err != nil {
-		t.Fatalf("ListResources: %v", err)
-	}
-	if result.NextPage == nil || *result.NextPage != nextPage {
-		t.Fatalf("next_page = %v; want %q", result.NextPage, nextPage)
 	}
 }
 
@@ -1905,26 +1385,13 @@ func TestPublicThreadAPIsProjectSDKShapeAndArchiveLifecycle(t *testing.T) {
 }
 
 func newTestService(store *recordingSessionStore, vaults *recordingVaultValidator, now time.Time) *Service {
-	service := NewService(
-		testAgents{},
+	service := NewService(testAgents{},
 		vaults,
 		store,
-		testSessionEncryptor{},
 		WithClock(func() time.Time { return now }),
 	)
 	service.sessionIDStrategy = func() string { return "sesn_test" }
-	resourceCount := 0
-	service.resourceIDStrategy = func() string {
-		resourceCount++
-		return "sesrsc_" + strconv.Itoa(resourceCount)
-	}
 	return service
-}
-
-type testSessionEncryptor struct{}
-
-func (testSessionEncryptor) Encrypt(value []byte) ([]byte, error) {
-	return append([]byte("encrypted:"), value...), nil
 }
 
 func testStoredSession(createdAt time.Time) *Session {
@@ -1941,7 +1408,6 @@ func testStoredSession(createdAt time.Time) *Session {
 		UpdatedAt:        createdAt,
 		Metadata:         map[string]string{},
 		VaultIDs:         []string{},
-		Resources:        []*Resource{},
 	}
 }
 
@@ -1963,26 +1429,6 @@ func providerCredentialForSessionTestWithLifecycle(id string, vaultID string, au
 		Archived:   archived,
 		Revoked:    revoked,
 	}
-}
-
-func sessionWithGitHubResources(createdAt time.Time) *Session {
-	stored := testStoredSession(createdAt)
-	stored.Resources = []*Resource{
-		{
-			ID:              "sesrsc_repo",
-			SessionID:       "sesn_test",
-			WorkspaceID:     workspace.DefaultID,
-			StorageSequence: 2,
-			Type:            ResourceTypeGitHubRepository,
-			CreatedAt:       createdAt,
-			UpdatedAt:       createdAt,
-			GitHubRepository: &GitHubRepositoryResource{
-				URL:       "https://github.com/tetral-ai/tetral",
-				MountPath: "/workspace/tetral",
-			},
-		},
-	}
-	return stored
 }
 
 func intPtr(value int) *int { return &value }
@@ -2111,7 +1557,6 @@ type recordingSessionStore struct {
 	runtimeMu                  sync.Mutex
 	runtimeLocks               map[string]*sync.Mutex
 	runtimeLockCalls           int
-	nextResourcePage           *string
 	beforeTx                   func()
 	inTx                       bool
 	txCalls                    int
@@ -2212,7 +1657,6 @@ func (s *recordingSessionStore) Get(_ context.Context, _ workspace.ID, sessionID
 		return nil, &NotFoundError{Message: "session not found"}
 	}
 	clone := cloneSession(sess)
-	clone.Resources = activeResourceClones(sess.Resources)
 	return clone, nil
 }
 
@@ -2294,14 +1738,6 @@ func (s *recordingSessionStore) ArchiveThread(_ context.Context, _ workspace.ID,
 	return cloneThread(thread), nil
 }
 
-func (s *recordingSessionStore) ListResources(_ context.Context, _ workspace.ID, sessionID string, _ ResourceListOptions) (*StoreResourceListResult, error) {
-	sess, ok := s.sessions[sessionID]
-	if !ok {
-		return nil, &NotFoundError{Message: "session not found"}
-	}
-	return &StoreResourceListResult{Data: activeResourceClones(sess.Resources), NextPage: s.nextResourcePage}, nil
-}
-
 type recordingSessionTx struct {
 	store       *recordingSessionStore
 	workspaceID workspace.ID
@@ -2332,7 +1768,7 @@ func (tx *recordingSessionTx) AddComputers(_ context.Context, sessionID string, 
 	for i, value := range checked {
 		ids[i] = "comp_" + strconv.Itoa(len(sess.Computers)+1)
 		object := computer.Object{ID: ids[i], Kind: value.Kind, WorkingDirectory: value.WorkingDirectory, Networking: value.Networking,
-			Repositories: []computer.Repository{}, DriveExclude: value.DriveExclude, AssociationState: computer.Attached, ExecutionState: computer.Waiting}
+			DriveExclude: value.DriveExclude, AssociationState: computer.Attached, ExecutionState: computer.Waiting}
 		if value.Kind == computer.KindCloud {
 			object.EnvironmentID = &checked[i].EnvironmentID
 		} else {
@@ -2683,94 +2119,9 @@ func (tx *recordingSessionTx) DeleteSession(_ context.Context, sessionID string)
 		return &ConflictError{Message: "running sessions cannot be deleted", InvalidRequest: true}
 	}
 	now := time.Now().UTC()
-	for _, resource := range sess.Resources {
-		if resource.DetachedAt == nil {
-			detachedAt := now
-			resource.DetachedAt = &detachedAt
-			resource.UpdatedAt = now
-		}
-	}
 	sess.LifecycleState = LifecycleStateDeleted
 	sess.UpdatedAt = now
 	return nil
-}
-
-func (tx *recordingSessionTx) CreateResource(_ context.Context, resource *Resource) error {
-	sess, ok := tx.store.sessions[resource.SessionID]
-	if !ok {
-		return &NotFoundError{Message: "session not found"}
-	}
-	stored := cloneResource(resource)
-	stored.StorageSequence = int64(len(sess.Resources) + 1)
-	sess.Resources = append(sess.Resources, stored)
-	return nil
-}
-
-func (tx *recordingSessionTx) ListResources(_ context.Context, sessionID string, _ ResourceListOptions) ([]*Resource, bool, error) {
-	sess, ok := tx.store.sessions[sessionID]
-	if !ok {
-		return nil, false, &NotFoundError{Message: "session not found"}
-	}
-	return activeResourceClones(sess.Resources), tx.store.nextResourcePage != nil, nil
-}
-
-func (tx *recordingSessionTx) GetResource(_ context.Context, sessionID string, resourceID string) (*Resource, error) {
-	sess, ok := tx.store.sessions[sessionID]
-	if !ok {
-		return nil, &NotFoundError{Message: "session not found"}
-	}
-	for _, resource := range sess.Resources {
-		if resource.ID == resourceID && resource.DetachedAt == nil {
-			return cloneResource(resource), nil
-		}
-	}
-	return nil, &NotFoundError{Message: "session resource not found"}
-}
-
-func (tx *recordingSessionTx) UpdateGitHubRepositoryToken(_ context.Context, sessionID string, resourceID string, encryptedToken []byte, updatedAt time.Time) (*Resource, error) {
-	sess, ok := tx.store.sessions[sessionID]
-	if !ok {
-		return nil, &NotFoundError{Message: "session not found"}
-	}
-	for _, resource := range sess.Resources {
-		if resource.ID == resourceID && resource.DetachedAt == nil &&
-			resource.Type == ResourceTypeGitHubRepository && resource.GitHubRepository != nil {
-			resource.GitHubRepository.AuthorizationTokenEncrypted = append([]byte(nil), encryptedToken...)
-			resource.UpdatedAt = updatedAt
-			return cloneResource(resource), nil
-		}
-	}
-	return nil, &NotFoundError{Message: "session resource not found"}
-}
-
-func (tx *recordingSessionTx) DetachResource(_ context.Context, sessionID string, resourceID string, detachedAt time.Time) (*Resource, error) {
-	sess, ok := tx.store.sessions[sessionID]
-	if !ok {
-		return nil, &NotFoundError{Message: "session not found"}
-	}
-	for _, resource := range sess.Resources {
-		if resource.ID == resourceID {
-			resource.DetachedAt = &detachedAt
-			resource.UpdatedAt = detachedAt
-			return cloneResource(resource), nil
-		}
-	}
-	return nil, &NotFoundError{Message: "session resource not found"}
-}
-
-func (tx *recordingSessionTx) ReattachResource(_ context.Context, sessionID string, resourceID string, updatedAt time.Time) (*Resource, error) {
-	sess, ok := tx.store.sessions[sessionID]
-	if !ok {
-		return nil, &NotFoundError{Message: "session not found"}
-	}
-	for _, resource := range sess.Resources {
-		if resource.ID == resourceID {
-			resource.DetachedAt = nil
-			resource.UpdatedAt = updatedAt
-			return cloneResource(resource), nil
-		}
-	}
-	return nil, &NotFoundError{Message: "session resource not found"}
 }
 
 type fakeExecResult int64
@@ -2799,39 +2150,7 @@ func cloneSession(sess *Session) *Session {
 		}
 	}
 	clone.VaultIDs = append([]string(nil), sess.VaultIDs...)
-	clone.Resources = cloneResources(sess.Resources)
 	clone.RuntimeAgentConfig = cloneRuntimeAgentConfigPointer(sess.RuntimeAgentConfig)
-	return &clone
-}
-
-func cloneResources(resources []*Resource) []*Resource {
-	out := make([]*Resource, 0, len(resources))
-	for _, resource := range resources {
-		out = append(out, cloneResource(resource))
-	}
-	return out
-}
-
-func activeResourceClones(resources []*Resource) []*Resource {
-	out := make([]*Resource, 0, len(resources))
-	for _, resource := range resources {
-		if resource == nil || resource.DetachedAt != nil {
-			continue
-		}
-		out = append(out, cloneResource(resource))
-	}
-	return out
-}
-
-func cloneResource(resource *Resource) *Resource {
-	if resource == nil {
-		return nil
-	}
-	clone := *resource
-	if resource.GitHubRepository != nil {
-		repo := *resource.GitHubRepository
-		clone.GitHubRepository = &repo
-	}
 	return &clone
 }
 
@@ -2884,16 +2203,6 @@ func (s *recordingSessionStore) LookupThread(ctx context.Context, ws workspace.I
 		return "", &NotFoundError{Message: "session thread not found"}
 	}
 	return thread.ID, nil
-}
-func (s *recordingSessionStore) LookupResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
-	if _, err := s.LookupSession(ctx, ws, sessionID); err == nil {
-		for _, value := range s.sessions[sessionID].Resources {
-			if value.ID == resourceID && value.DetachedAt == nil {
-				return value.ID, nil
-			}
-		}
-	}
-	return "", &NotFoundError{Message: "session resource not found"}
 }
 func (s *recordingSessionStore) LookupSessionDeletion(_ context.Context, ws workspace.ID, sessionID string) (string, error) {
 	value, ok := s.sessions[sessionID]

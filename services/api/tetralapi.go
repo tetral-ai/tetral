@@ -253,12 +253,7 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (handler http.Handler, r
 		agentStore,
 		agent.WithPageTokenSecret(eventPageTokenSecret),
 	)
-	sessionService := session.NewService(
-		agentService,
-		vaultService,
-		sessionStore,
-		encryptor,
-	)
+	sessionService := session.NewService(agentService, vaultService, sessionStore)
 
 	routerOpts := []httpapi.RouterOption{
 		httpapi.WithInternalPrincipalVerifier(principalVerifier),

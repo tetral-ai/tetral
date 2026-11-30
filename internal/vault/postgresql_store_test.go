@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/encryption"
 	"github.com/tetral-ai/tetral/internal/workload"
 
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -34,12 +35,12 @@ func staticBearerAuth(token string) vault.CredentialAuth {
 	}
 }
 
-func newPGVaultEnv(t *testing.T) (runtime *sql.DB, admin *sql.DB, encryptor *vault.Encryptor) {
+func newPGVaultEnv(t *testing.T) (runtime *sql.DB, admin *sql.DB, encryptor *encryption.AES256GCMEncryptor) {
 	t.Helper()
 	r, a := storagetest.NewPostgreSQLDBWithAdmin(t)
-	enc, err := vault.NewEncryptor(testEncryptionKey)
+	enc, err := encryption.NewAES256GCMEncryptor(testEncryptionKey)
 	if err != nil {
-		t.Fatalf("NewEncryptor: %v", err)
+		t.Fatalf("NewAES256GCMEncryptor: %v", err)
 	}
 	return r, a, enc
 }

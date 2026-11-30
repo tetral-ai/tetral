@@ -127,7 +127,7 @@ func TestEveryStoredPayloadHoldsTheKeysOfItsServedEvent(t *testing.T) {
 	}
 
 	apiClient := dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "api", nil))
-	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(apiClient)), nil, session.NewPostgreSQLSessionStore(apiClient), nil)
+	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(apiClient)), nil, session.NewPostgreSQLSessionStore(apiClient))
 	title := "renamed"
 	if _, err := sessions.Update(s.ctx, workspace.DefaultID, s.sessionID, session.UpdateRequest{Title: &title, TitlePresent: true}); err != nil {
 		t.Fatalf("the Session's update: %v", err)

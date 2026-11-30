@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/encryption"
 
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/auth/authtest"
@@ -30,7 +31,7 @@ func newVaultTestRouter(t *testing.T) http.Handler {
 func newVaultTestRouterWithVaultOptions(t *testing.T, options ...vault.ServiceOption) http.Handler {
 	t.Helper()
 	db := newTestDBFromStorage(t)
-	enc, err := vault.NewEncryptor(testVaultKey)
+	enc, err := encryption.NewAES256GCMEncryptor(testVaultKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func newVaultTestRouterWithVaultOptions(t *testing.T, options ...vault.ServiceOp
 func newVaultAuthTestRouter(t *testing.T) (http.Handler, *authTestEnv) {
 	t.Helper()
 	env := newAuthTestEnv(t)
-	enc, err := vault.NewEncryptor(testVaultKey)
+	enc, err := encryption.NewAES256GCMEncryptor(testVaultKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -608,7 +609,6 @@ func TestUpdateAndArchiveVault(t *testing.T) {
 		t.Fatalf("updated vault = %+v", updated)
 	}
 
-	// A vault always has a name, as its creation requires.
 	for _, body := range []string{`{"display_name":null}`, `{"display_name":""}`} {
 		noNameRec := vaultRequest(t, outside(router), http.MethodPost, "/v1/vaults/"+vaultID, "", body)
 		if noNameRec.Code != http.StatusBadRequest || !strings.Contains(noNameRec.Body.String(), `"invalid_request_error"`) {
@@ -693,7 +693,6 @@ func TestVaultAndCredentialUpdateStrictBodyAndRequestTooLarge(t *testing.T) {
 func TestCreateCredentialValid(t *testing.T) {
 	router := newVaultTestRouter(t)
 
-	// Create vault first.
 	createVaultRec := httptest.NewRecorder()
 	createVaultReq := httptest.NewRequest(http.MethodPost, "/v1/vaults", strings.NewReader(`{"display_name":"cred-vault"}`))
 	createVaultReq.Header.Set("Content-Type", "application/json")
@@ -814,7 +813,6 @@ func TestCredentialCreateStrictBodyAndConflict(t *testing.T) {
 func TestGetCredentialWriteOnly(t *testing.T) {
 	router := newVaultTestRouter(t)
 
-	// Create vault + credential.
 	createVaultRec := httptest.NewRecorder()
 	createVaultReq := httptest.NewRequest(http.MethodPost, "/v1/vaults", strings.NewReader(`{"display_name":"wo-vault"}`))
 	createVaultReq.Header.Set("Content-Type", "application/json")
@@ -836,7 +834,6 @@ func TestGetCredentialWriteOnly(t *testing.T) {
 	_ = json.Unmarshal(createCredRec.Body.Bytes(), &credObj)
 	credID := credObj["id"].(string)
 
-	// GET credential — must NOT contain secret fields.
 	getRec := httptest.NewRecorder()
 	getReq := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vaultID+"/credentials/"+credID, nil)
 	setAuthHeader(getReq)

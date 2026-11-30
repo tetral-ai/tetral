@@ -14,8 +14,6 @@ import (
 type operationContextKey struct{}
 type authorizationContextKey struct{}
 
-// PublicOperationHandler records the classification on the actual registered
-// handler, so route coverage can inspect the router rather than a parallel list.
 type PublicOperationHandler struct {
 	Method    string
 	Pattern   string
@@ -32,10 +30,7 @@ func (h *PublicOperationHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		writeError(w, r, err)
 		return
 	}
-	// Admission checks the trusted workspace operation first, so a connection
-	// key fails as a credential before the workspace header is compared. A
-	// denied action cannot probe resource existence by triggering its owner
-	// lookup.
+
 	if err := auth.AuthorizeWithAudit(ctx, principal, h.Operation, workspaceReference(principal.Workspace.ID)); err != nil {
 		writeError(w, r, err)
 		return
@@ -55,8 +50,6 @@ func (h *PublicOperationHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	h.next(w, r.WithContext(ctx))
 }
 
-// DeclarePublicOperation binds a registration to the reviewed route policy.
-// The business owner must authorize trusted resources before effect/disclosure.
 func DeclarePublicOperation(method, pattern string, handler http.HandlerFunc) http.Handler {
 	operation, ok := auth.OperationForRoute(method, pattern)
 	if !ok {
@@ -65,7 +58,6 @@ func DeclarePublicOperation(method, pattern string, handler http.HandlerFunc) ht
 	return &PublicOperationHandler{Method: method, Pattern: pattern, Operation: operation, next: handler}
 }
 
-// AuthorizePublicRequest invokes the shared policy with owner-resolved facts.
 func AuthorizePublicRequest(ctx context.Context, resource auth.ResourceReference) error {
 	principal, ok := auth.PrincipalFromContext(ctx)
 	if !ok {
@@ -80,11 +72,6 @@ func AuthorizePublicRequest(ctx context.Context, resource auth.ResourceReference
 	return auth.AuthorizeWithAudit(ctx, principal, operation, resource)
 }
 
-// authorizeWorkspace applies the per-request gate that registerPublicRoute
-// installs (the route's operation plus an owner-resolved resource reference)
-// and returns the authorized workspace. Handlers reach it through
-// requestWorkspace. Resource loaders remain local to their HTTP owner and
-// retain its tenant-safe repository semantics.
 func authorizeWorkspace(ctx context.Context) (workspace.ID, error) {
 	ws, err := workspace.MustIDFromContext(ctx)
 	if err != nil {
@@ -101,13 +88,7 @@ func authorizeWorkspace(ctx context.Context) (workspace.ID, error) {
 }
 
 func registerPublicRoute(r chi.Router, method, pattern string, handler http.HandlerFunc, sessions *SessionHandler, opts *routerOptions, stub bool) {
-	// Unimplemented routes authorize the typed workspace here. Real handlers
-	// invoke the gate through requestWorkspace: GET requests authorize the
-	// workspace and read handlers then authorize their owner result before
-	// disclosure; mutations first resolve the target's identity through its
-	// owner (resolvePublicResource). The GET event-list handlers from
-	// internal/eventstream do not invoke this gate; they call
-	// AuthorizePublicRequest after their tenant-safe list.
+
 	r.Method(method, pattern, DeclarePublicOperation(method, "/v1"+pattern, func(w http.ResponseWriter, req *http.Request) {
 		gate := func(ws workspace.ID) error {
 			if stub || req.Method == http.MethodGet {
@@ -143,9 +124,6 @@ func resourceReference(ws workspace.ID, kind, id string, err error) (auth.Resour
 	return auth.ResourceReference{WorkspaceID: ws, Type: kind, ID: id}, nil
 }
 
-// authorizeReadResource uses a canonical owner result, or a parent identity
-// proven by the successful tenant-safe nested list. It never treats a route
-// selector alone as evidence that the resource exists in the workspace.
 func authorizeReadResource(w http.ResponseWriter, r *http.Request, ws workspace.ID, kind, id string) bool {
 	reference, err := resourceReference(ws, kind, id, nil)
 	if err == nil {
@@ -164,17 +142,10 @@ func resolvePublicResource(r *http.Request, ws workspace.ID, sessions *SessionHa
 		if sessions == nil {
 			return auth.ResourceReference{}, errors.New("session resource owner is not configured")
 		}
-		// Session-family mutations resolve only the canonical identity; the
-		// handler's business transaction rechecks eligibility and builds any
-		// response. Session deletion keeps its own lookup so a repeated delete
-		// reaches its mutator.
+
 		if threadID := chi.URLParam(r, "thread_id"); threadID != "" {
 			resolved, err := sessions.service.LookupThread(ctx, ws, id, threadID)
 			return resourceReference(ws, "thread", resolved, err)
-		}
-		if resourceID := chi.URLParam(r, "resource_id"); resourceID != "" {
-			resolved, err := sessions.service.LookupResource(ctx, ws, id, resourceID)
-			return resourceReference(ws, "session_resource", resolved, err)
 		}
 		if r.Method == http.MethodDelete {
 			resolved, err := sessions.service.LookupSessionDeletion(ctx, ws, id)

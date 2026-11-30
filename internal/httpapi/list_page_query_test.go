@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// TestListQueriesAcceptOnlyAnEmptyPage covers the httpapi list parsers: the SDK
-// sends a null page cursor as "page=".
 func TestListQueriesAcceptOnlyAnEmptyPage(t *testing.T) {
 	for _, test := range []struct {
 		name  string
@@ -17,7 +15,6 @@ func TestListQueriesAcceptOnlyAnEmptyPage(t *testing.T) {
 		{"agent versions", func(r *http.Request) (any, error) { return parseAgentVersionListOptions(r) }},
 		{"sessions", func(r *http.Request) (any, error) { return parseSessionListOptions(r) }},
 		{"session threads", func(r *http.Request) (any, error) { return parseSessionThreadListOptions(r) }},
-		{"session resources", func(r *http.Request) (any, error) { return parseSessionResourceListOptions(r) }},
 		{"environments", func(r *http.Request) (any, error) { return parseEnvironmentListOptions(r) }},
 		{"vaults and credentials", func(r *http.Request) (any, error) { return parseVaultListOptions(r) }},
 	} {
@@ -27,7 +24,7 @@ func TestListQueriesAcceptOnlyAnEmptyPage(t *testing.T) {
 			}
 		})
 	}
-	// Any other empty value stays malformed; an empty filter must not be dropped.
+
 	if _, err := parseSessionListOptions(httptest.NewRequest(http.MethodGet, "/v1/list?beta=true&agent_id=", nil)); err == nil {
 		t.Fatal("agent_id= accepted; want 400")
 	}

@@ -11,8 +11,8 @@ is restated here.
 |-----|---------------|
 | `README.md` | The front page: what Tetral is, how to install it, where to go next. |
 | `services/<name>/README.md` | Per-service contract: responsibilities, lifecycle, seams, testing. `services/api` also holds the boot environment, the workspace isolation model, and `/v1` surface status. |
-| `internal/{drive,hubflow,imagestore,instance,protocol}/doc.go` | New Go-package responsibilities, lifecycle invariants, file maps and update dependencies. |
-| `internal/<name>/README.md` | Shared-package contracts: process lifecycle and diagnostics (`internal/workload`), Runtime configuration and control, TypeScript observability and database pools. |
+| `internal/{drive,imagestore,instance,protocol}/doc.go` | New Go-package responsibilities, lifecycle invariants, file maps and update dependencies. |
+| `internal/<name>/README.md` | Shared-package contracts: process lifecycle and diagnostics (`internal/workload`), Runtime configuration and control, the computer-hub steps that span packages (`internal/hubflow`), TypeScript observability and database pools. |
 | `integration/<name>/README.md` | Cross-process test harnesses: the test clients (`integration/enginetest`) and the edge's secret helper (`integration/envoy-gateway-secret-helper`). |
 | `deploy/**/README.md` | Installation and deployment contracts for the Helm chart (`deploy/helm/tetral`), the raw manifests and any separately installed dependency. |
 | `cli/README.md` | The Tetral CLI: its Cargo workspace, crates, state owners, dependencies, and build and test commands; each crate's own `README.md` is its orientation. |
@@ -32,8 +32,7 @@ is restated here.
 | `services/agent-runtime` | Hot in-pod Runtime (agent loop, tools): the Rust workspace (`Cargo.toml`, `crates/`) whose binary its image ships, and the files other services read beside it. |
 | `services/gateway` | Provider lowering and MCP connector packages, deployed as independent workloads. |
 | `services/event-stream` | Read-only public event list and SSE. |
-| `services/computer-hub` | The machine side: CLI connections under `/v1/client/`, instances and their connection credentials, instance requests, Session preparation reports, and computer Git tickets. |
-| `services/git-proxy` | Credential-injecting Git smart-HTTP proxy. |
+| `services/computer-hub` | The machine side: CLI connections under `/v1/client/`, instances and their connection credentials, instance requests and Session preparation reports. |
 | `services/cleanup` | Scheduled cleanup. |
 
 ## Build and test

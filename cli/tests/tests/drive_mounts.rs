@@ -1,10 +1,3 @@
-//! Drive mounts seen from the reference control server: an App Server whose
-//! `/dev` has no `fuse` advertises no mounting and reports every bound
-//! drive as a mount failure, and a Session whose sync state is of another
-//! version reports its drives once per App Server process while another
-//! Session mounts its drives. Each App Server writes only its exit status
-//! to stdout and only records to stderr, the second although its
-//! `fusermount3` writes a line to stdout and to stderr at every run.
 #![cfg(target_os = "linux")]
 
 use std::os::unix::fs::PermissionsExt;
@@ -30,12 +23,9 @@ fn payload(session: &str, binding: &str, cwd: &Path, drives: &[&str]) -> Value {
         "cwd": cwd,
         "drives": drives,
         "drive_exclude": [],
-        "repositories": [],
     })
 }
 
-/// The `drive_mount_failures` of the report answering `message_id`, as
-/// `(drive_id, error)` pairs; none when the report has no such member.
 fn mount_failures(
     engine: &tetral_tests::reference::ReferenceServer,
     id: &str,
@@ -62,9 +52,6 @@ fn mount_failures(
         .unwrap_or_default()
 }
 
-/// Shuts the App Server down, checks that its stdout is only its exit
-/// status, and gives every line it wrote to stderr that is not a JSON
-/// record.
 fn free_text_after_shutdown(machine: Machine) -> Vec<String> {
     let accepted = request(&machine.app_server.socket, "POST", "/v1/shutdown").expect("an answer");
     assert_eq!(accepted.status, 202);
@@ -172,7 +159,6 @@ fn a_sync_state_of_another_version_is_reported_once_and_other_sessions_mount() {
             .close()
             .await;
     });
-    // `user_version` is the big-endian integer at byte 60 of the header.
     let mut bytes = std::fs::read(&database).unwrap();
     bytes[60..64].copy_from_slice(&3u32.to_be_bytes());
     std::fs::write(&database, &bytes).unwrap();

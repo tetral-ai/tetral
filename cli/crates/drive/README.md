@@ -24,8 +24,7 @@ Drives on this machine belong here, with two owners:
   This includes requests waiting for the first listing or a catch-up; binding
   loss releases those waiters. A fresh request after rebinding can wait for the
   listing normally. First preparation does not enable Drive transfer before
-  its report ACK. Repository preparation omits write grants for mounts without
-  local namespace state, avoiding a launch/ACK wait cycle.
+  its report ACK.
   Queued and active missing-content reads also end; cached reads remain usable.
   Suspended downloads retain their temporary bytes, incremental digest and
   progress without holding a slot. Rebinding alone does not restart them;
@@ -51,6 +50,10 @@ Drives on this machine belong here, with two owners:
   local or remote content source; a held cache descriptor is reused only for
   that current hash, even after eviction unlinks the blob. Reads and first writes
   that need uncached bytes wait for an active catch-up before requesting content.
+  A drive's catch-up starts at its mount, after every `connected`, at a
+  `drive.changed` above its `applied_seq` and after `410 drive_cursor_expired`;
+  one runs at a time per drive, and a trigger during one makes one more run
+  after it (`sync`).
   Truncating to zero needs no old bytes and does not wait. The cache owner
   still receives access notifications for its last-read ordering.
   Flush/sync skips immutable cache blobs, which were synced before publication;

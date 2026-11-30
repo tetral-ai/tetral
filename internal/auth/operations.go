@@ -2,8 +2,6 @@ package auth
 
 import "slices"
 
-// Operation is a stable semantic action. Route aliases share an operation;
-// reshaping a URL does not change the meaning of a durable key's ceiling.
 type Operation string
 
 const (
@@ -70,11 +68,6 @@ const (
 	OperationSessionEventsCreate         Operation = "session_events.create"
 	OperationSessionEventsList           Operation = "session_events.list"
 	OperationSessionEventsStream         Operation = "session_events.stream"
-	OperationSessionResourcesCreate      Operation = "session_resources.create"
-	OperationSessionResourcesDelete      Operation = "session_resources.delete"
-	OperationSessionResourcesList        Operation = "session_resources.list"
-	OperationSessionResourcesRead        Operation = "session_resources.read"
-	OperationSessionResourcesUpdate      Operation = "session_resources.update"
 	OperationSessionComputersCreate      Operation = "session_computers.create"
 	OperationSessionComputersRead        Operation = "session_computers.read"
 	OperationSessionComputersDelete      Operation = "session_computers.delete"
@@ -100,8 +93,6 @@ const (
 	OperationVaultsUpdate                Operation = "vaults.update"
 )
 
-// OperationClientConnect is the one operation of a connection key principal.
-// It is not registered, so no role, API key or access token carries it.
 const OperationClientConnect Operation = "client.connect"
 
 var registeredOperations = []Operation{
@@ -166,11 +157,6 @@ var registeredOperations = []Operation{
 	OperationSessionEventsCreate,
 	OperationSessionEventsList,
 	OperationSessionEventsStream,
-	OperationSessionResourcesCreate,
-	OperationSessionResourcesDelete,
-	OperationSessionResourcesList,
-	OperationSessionResourcesRead,
-	OperationSessionResourcesUpdate,
 	OperationSessionComputersCreate,
 	OperationSessionComputersRead,
 	OperationSessionComputersDelete,
@@ -196,8 +182,6 @@ var registeredOperations = []Operation{
 	OperationVaultsUpdate,
 }
 
-// OperationRoute records an explicitly classified public registration. Owners
-// still enforce the operation after obtaining trusted resource facts.
 type OperationRoute struct {
 	Method    string
 	Pattern   string
@@ -215,7 +199,6 @@ var operationRoutes = []OperationRoute{
 	{"DELETE", "/v1/sessions/{session_id}", OperationSessionsDelete},
 	{"DELETE", "/v1/sessions/{session_id}/computers/{computer_id}", OperationSessionComputersDelete},
 	{"DELETE", "/v1/sessions/{session_id}/drives/{drive_id}", OperationSessionDrivesDelete},
-	{"DELETE", "/v1/sessions/{session_id}/resources/{resource_id}", OperationSessionResourcesDelete},
 	{"DELETE", "/v1/vaults/{vault_id}", OperationVaultsDelete},
 	{"DELETE", "/v1/vaults/{vault_id}/credentials/{credential_id}", OperationCredentialsDelete},
 	{"GET", "/v1/agents", OperationAgentsList},
@@ -249,8 +232,6 @@ var operationRoutes = []OperationRoute{
 	{"GET", "/v1/sessions/{session_id}/computers/{computer_id}", OperationSessionComputersRead},
 	{"GET", "/v1/sessions/{session_id}/events", OperationSessionEventsList},
 	{"GET", "/v1/sessions/{session_id}/events/stream", OperationSessionEventsStream},
-	{"GET", "/v1/sessions/{session_id}/resources", OperationSessionResourcesList},
-	{"GET", "/v1/sessions/{session_id}/resources/{resource_id}", OperationSessionResourcesRead},
 	{"GET", "/v1/sessions/{session_id}/threads", OperationSessionThreadsList},
 	{"GET", "/v1/sessions/{session_id}/threads/{thread_id}", OperationSessionThreadsRead},
 	{"GET", "/v1/sessions/{session_id}/threads/{thread_id}/events", OperationThreadEventsList},
@@ -284,8 +265,6 @@ var operationRoutes = []OperationRoute{
 	{"POST", "/v1/sessions/{session_id}/drives", OperationSessionDrivesCreate},
 	{"POST", "/v1/sessions/{session_id}/drives/{drive_id}", OperationSessionDrivesUpdate},
 	{"POST", "/v1/sessions/{session_id}/events", OperationSessionEventsCreate},
-	{"POST", "/v1/sessions/{session_id}/resources", OperationSessionResourcesCreate},
-	{"POST", "/v1/sessions/{session_id}/resources/{resource_id}", OperationSessionResourcesUpdate},
 	{"POST", "/v1/sessions/{session_id}/threads/{thread_id}/archive", OperationSessionThreadsArchive},
 	{"POST", "/v1/vaults", OperationVaultsCreate},
 	{"POST", "/v1/vaults/{vault_id}", OperationVaultsUpdate},
@@ -298,7 +277,6 @@ var operationRoutes = []OperationRoute{
 
 func RegisteredOperations() []Operation { return slices.Clone(registeredOperations) }
 
-// OperationRoutes returns every classified public registration.
 func OperationRoutes() []OperationRoute { return slices.Clone(operationRoutes) }
 func IsRegisteredOperation(operation Operation) bool {
 	return slices.Contains(registeredOperations, operation)
@@ -312,12 +290,6 @@ func OperationForRoute(method, pattern string) (Operation, bool) {
 	return "", false
 }
 
-// RoleOperations is the shared role-policy owner. workspace_full_access, the
-// only role the schema CHECK and policy import accept, means every operation
-// registered by the running Engine. Restricted scopes remain valid admission
-// snapshots, but are not an assignable product role. Maintainers must bump
-// PolicyVersion when a role's meaning changes; nothing derives PolicyVersion
-// from the registry.
 func RoleOperations(role string) ([]Operation, error) {
 	if role != WorkspaceFullAccess {
 		return nil, &ValidationError{Message: "unsupported workspace role"}

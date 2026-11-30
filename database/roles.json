@@ -27,8 +27,6 @@
         "session_threads": ["SELECT", "INSERT", "UPDATE", "DELETE"],
         "session_attachments": ["SELECT", "INSERT"],
         "session_attachment_uploads": ["SELECT", "INSERT", "DELETE"],
-        "session_resources": ["SELECT", "INSERT", "UPDATE", "DELETE"],
-        "session_github_repository_resources": ["SELECT", "INSERT", "UPDATE", "DELETE"],
         "session_events": ["SELECT", "INSERT", "UPDATE", "DELETE"],
         "session_event_stream_changes": ["SELECT", "INSERT", "UPDATE", "DELETE"],
         "session_event_idempotency_keys": ["SELECT", "INSERT", "UPDATE", "DELETE"],
@@ -89,7 +87,6 @@
         "session_threads": ["SELECT", "INSERT", "UPDATE"],
         "session_attachments": ["SELECT", "INSERT", "DELETE"],
         "session_attachment_uploads": ["SELECT", "INSERT", "DELETE"],
-        "session_resources": ["SELECT", "INSERT", "UPDATE"],
         "session_events": ["SELECT", "INSERT", "UPDATE"],
         "session_event_stream_changes": ["SELECT", "INSERT"],
         "session_messages": ["SELECT", "INSERT", "UPDATE"],
@@ -123,7 +120,6 @@
         "computer_bindings": ["SELECT", "INSERT", "UPDATE"],
         "session_drive_bindings": ["SELECT"],
         "drive_binding_sets": ["SELECT", "INSERT"],
-        "session_github_repository_resources": ["SELECT"],
         "instances": ["SELECT"],
         "instance_connections": ["SELECT", "UPDATE"],
         "instance_mcp_tool_lists": ["SELECT"],
@@ -188,15 +184,6 @@
         "tetral_schema_migrations": ["SELECT"]
       }
     },
-    "git_proxy": {
-      "tables": {
-        "sessions": ["SELECT"],
-        "session_resources": ["SELECT"],
-        "session_github_repository_resources": ["SELECT"],
-        "computer_git_tickets": ["SELECT"],
-        "tetral_schema_migrations": ["SELECT"]
-      }
-    },
     "event_stream": {
       "tables": {
         "sessions": ["SELECT"],
@@ -218,7 +205,6 @@
         "session_attachments": ["SELECT", "DELETE"],
         "session_attachment_uploads": ["SELECT"],
         "agent_versions": ["SELECT"],
-        "session_resources": ["SELECT"],
         "session_events": ["SELECT", "INSERT", "UPDATE"],
         "session_event_stream_changes": ["SELECT", "INSERT"],
         "session_model_requests": ["SELECT", "UPDATE"],
@@ -262,12 +248,9 @@
         "computers": ["SELECT", "UPDATE"],
         "computer_requests": ["SELECT", "UPDATE"],
         "computer_bindings": ["SELECT", "INSERT", "UPDATE"],
-        "computer_git_tickets": ["SELECT", "INSERT", "UPDATE"],
         "computer_lost_changes": ["SELECT", "INSERT"],
         "session_drive_bindings": ["SELECT"],
         "drive_binding_sets": ["SELECT", "INSERT", "DELETE"],
-        "session_resources": ["SELECT"],
-        "session_github_repository_resources": ["SELECT"],
         "session_machine_messages": ["SELECT", "INSERT"],
         "session_attachments": ["SELECT", "INSERT"],
         "session_attachment_uploads": ["SELECT", "INSERT", "DELETE"],

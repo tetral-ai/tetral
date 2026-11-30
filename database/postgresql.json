@@ -3,8 +3,6 @@
   "workspace_tables": [
     "sessions",
     "session_threads",
-    "session_resources",
-    "session_github_repository_resources",
     "session_events",
     "session_event_stream_changes",
     "session_event_idempotency_keys",
@@ -54,7 +52,6 @@
     "computer_idempotency_records",
     "computer_requests",
     "computer_bindings",
-    "computer_git_tickets",
     "session_drive_bindings",
     "drive_binding_sets",
     "session_tool_dispatches",
@@ -80,13 +77,6 @@
     "cleanup_schedule_cursor"
   ],
   "special_policies": [
-    {
-      "table": "computer_git_tickets",
-      "name": "git_ticket_lookup",
-      "command": "SELECT",
-      "using": "(current_setting('tetral.git_ticket_lookup'::text, true) = 'true'::text)",
-      "check": ""
-    },
     {
       "table": "queue_jobs",
       "name": "queue_maintenance",

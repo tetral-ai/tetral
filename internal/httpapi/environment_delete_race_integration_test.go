@@ -112,11 +112,9 @@ func TestEnvironmentDeletionAndComputerAdditionOverlapWithoutOrphanedComputers(t
 		vault.NewPostgreSQLVaultStore(runtimeClient),
 		vault.NewPostgreSQLCredentialStore(runtimeClient, sessionRealDependenciesVaultEncryptor{}),
 	)
-	sessionService := session.NewService(
-		agentService,
+	sessionService := session.NewService(agentService,
 		vaultService,
 		session.NewPostgreSQLSessionStore(creationClient, session.WithPageTokenSecret([]byte("environment-delete-race-secret"))),
-		sessionRealDependenciesVaultEncryptor{},
 		session.WithClock(func() time.Time { return time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC) }),
 	)
 	authenticator := auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {

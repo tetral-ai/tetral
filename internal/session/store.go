@@ -12,7 +12,6 @@ import (
 type Store interface {
 	LookupSession(context.Context, workspace.ID, string) (string, error)
 	LookupThread(context.Context, workspace.ID, string, string) (string, error)
-	LookupResource(context.Context, workspace.ID, string, string) (string, error)
 	LookupSessionDeletion(context.Context, workspace.ID, string) (string, error)
 	WithWorkspaceTx(ctx context.Context, ws workspace.ID, fn func(Transaction) error) error
 	WithWorkspaceTxAndCleanup(ctx context.Context, ws workspace.ID, fn func(Transaction) error, onCommitFailure func()) error
@@ -23,7 +22,6 @@ type Store interface {
 	ListThreads(ctx context.Context, ws workspace.ID, sessionID string, options ThreadListOptions) (*StoreThreadListResult, error)
 	GetThread(ctx context.Context, ws workspace.ID, sessionID string, threadID string) (*Thread, error)
 	ArchiveThread(ctx context.Context, ws workspace.ID, sessionID string, threadID string, archivedAt time.Time) (*Thread, error)
-	ListResources(ctx context.Context, ws workspace.ID, sessionID string, options ResourceListOptions) (*StoreResourceListResult, error)
 }
 
 type Transaction interface {
@@ -44,13 +42,6 @@ type Transaction interface {
 	InsertSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error
 	ArchiveSession(ctx context.Context, sessionID string, archivedAt time.Time) (*Session, error)
 	DeleteSession(ctx context.Context, sessionID string) error
-
-	CreateResource(ctx context.Context, resource *Resource) error
-	ListResources(ctx context.Context, sessionID string, options ResourceListOptions) ([]*Resource, bool, error)
-	GetResource(ctx context.Context, sessionID string, resourceID string) (*Resource, error)
-	UpdateGitHubRepositoryToken(ctx context.Context, sessionID string, resourceID string, encryptedToken []byte, updatedAt time.Time) (*Resource, error)
-	DetachResource(ctx context.Context, sessionID string, resourceID string, detachedAt time.Time) (*Resource, error)
-	ReattachResource(ctx context.Context, sessionID string, resourceID string, updatedAt time.Time) (*Resource, error)
 
 	CheckComputerEntries(ctx context.Context, sessionID string, entries []computer.Entry) ([]computer.Checked, error)
 	AddComputers(ctx context.Context, sessionID string, checked []computer.Checked) ([]string, error)
@@ -117,19 +108,6 @@ type ListOptions struct {
 
 type StoreListResult struct {
 	Data     []*Session
-	NextPage *string
-}
-
-type ResourceListOptions struct {
-	Limit int
-	Page  string
-
-	cursorSequence int64
-	cursorID       string
-}
-
-type StoreResourceListResult struct {
-	Data     []*Resource
 	NextPage *string
 }
 

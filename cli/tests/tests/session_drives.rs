@@ -1,10 +1,3 @@
-//! `session.drives` of `tetral server run` against the reference control
-//! server, as separate processes over real HTTP and SSE: one handled only
-//! after its binding's preparation ACK, one for a closing binding ignored,
-//! and one naming a binding the CLI never received refused as a protocol
-//! error. The Session binding owner counts the test seam counter
-//! `drives.applied` as it submits an `applied` report.
-
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -18,7 +11,6 @@ use tetral_tests::sessions::{
 const PROBE_STARTED: &str = "probe.started";
 use tetral_tests::socket_directory;
 
-/// A `session.prepare` payload with no drives and no repositories.
 fn payload(session: &str, binding: &str, cwd: &Path) -> Value {
     json!({
         "session_id": session,
@@ -26,11 +18,9 @@ fn payload(session: &str, binding: &str, cwd: &Path) -> Value {
         "cwd": cwd,
         "drives": [],
         "drive_exclude": [],
-        "repositories": [],
     })
 }
 
-/// Issues a `session.drives` of no drives for `sess_a`.
 fn issue_drives(engine: &ReferenceServer, message_id: &str, binding: &str) {
     issue_drives_of(engine, message_id, "sess_a", binding);
 }
@@ -85,8 +75,6 @@ fn a_session_drives_waits_for_the_preparation_ack_is_ignored_while_closing_and_n
     case.pass();
 
     let mut case = record.case("a session.drives for a closing binding");
-    // The close waits for the binding's held probe, so the binding stays
-    // closing until the probe is released.
     machine.seams.hold(PROBE_STARTED);
     prepare(&engine, &payload("sess_b", "bind_b", &project));
     machine.seams.wait_until_waiting(PROBE_STARTED, 1);
@@ -120,7 +108,6 @@ fn a_session_drives_waits_for_the_preparation_ack_is_ignored_while_closing_and_n
     case.pass();
 
     let mut case = record.case("a session.drives naming a binding the CLI never received");
-    // Engine sends a session.drives only to a binding it prepared.
     engine.outside_contract(|| issue_drives(&engine, "drives_3", "bind_never"));
     let errors = wait_for_received(&engine, "protocol-error", 1);
     let error = &errors[0]["body"];

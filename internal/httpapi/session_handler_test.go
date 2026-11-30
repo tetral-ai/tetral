@@ -80,13 +80,6 @@ func TestSessionWriteHandlersRejectOversizedBodiesBeforeService(t *testing.T) {
 				return service.updateCalls
 			},
 		},
-		{
-			name: "add resource",
-			path: "/v1/sessions/sesn_test/resources?beta=true",
-			calls: func(service *recordingSessionMutationService) int {
-				return service.addResourceCalls
-			},
-		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -148,42 +141,6 @@ func TestGetSessionResponseReturnsNullAgentMultiagent(t *testing.T) {
 	value, ok := response.Agent["multiagent"]
 	if !ok || value != nil {
 		t.Fatalf("agent.multiagent = %v present=%v; want null in body %s", value, ok, recorder.Body.String())
-	}
-}
-
-func TestUpdateResourceRouteRejectsAnythingExceptOneNonEmptyStringToken(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		body string
-	}{
-		{name: "missing", body: `{}`},
-		{name: "null", body: `{"authorization_token":null}`},
-		{name: "number", body: `{"authorization_token":7}`},
-		{name: "empty", body: `{"authorization_token":""}`},
-		{name: "extra", body: `{"authorization_token":"token","other":true}`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			service := &recordingSessionMutationService{}
-			router := newSessionHTTPTestRouterWithMutationService(service)
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(
-				http.MethodPost,
-				"/v1/sessions/sesn_test/resources/sesrsc_test?beta=true",
-				strings.NewReader(test.body),
-			)
-			request.Header.Set("Content-Type", "application/json")
-			setAuthHeader(request)
-
-			router.ServeHTTP(recorder, request)
-
-			if recorder.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d; want 400 body=%s", recorder.Code, recorder.Body.String())
-			}
-			assertErrorType(t, recorder, "invalid_request_error")
-			if service.updateResourceCalls != 0 {
-				t.Fatalf("UpdateResource calls = %d; want zero", service.updateResourceCalls)
-			}
-		})
 	}
 }
 
@@ -460,29 +417,6 @@ func sessionBetaRouteTestFixture(route string) (http.Handler, func() int) {
 	}
 }
 
-func TestListSessionResourcesRejectsMalformedQueryParameters(t *testing.T) {
-	router := newSessionHTTPTestRouter()
-	for _, path := range []string{
-		"/v1/sessions/sesn_test/resources?cursor=sesrsc_old",
-		"/v1/sessions/sesn_test/resources?limit=",
-		"/v1/sessions/sesn_test/resources?limit=abc",
-		"/v1/sessions/sesn_test/resources?limit=0",
-	} {
-		t.Run(path, func(t *testing.T) {
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodGet, path, nil)
-			setAuthHeader(request)
-
-			router.ServeHTTP(recorder, request)
-
-			if recorder.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d; want 400 body=%s", recorder.Code, recorder.Body.String())
-			}
-			assertErrorType(t, recorder, "invalid_request_error")
-		})
-	}
-}
-
 func TestCreateSessionRejectsNullAndNonStringFieldsBeforeService(t *testing.T) {
 	tests := []struct {
 		name string
@@ -525,10 +459,6 @@ func TestCreateSessionRejectsNullAndNonStringFieldsBeforeService(t *testing.T) {
 		{
 			name: "environment id null",
 			body: `{"agent":"agent_test","environment_id":null,"vault_ids":[]}`,
-		},
-		{
-			name: "github url null",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"github_repository","url":null}]}`,
 		},
 		{
 			name: "title with U+0000",
@@ -708,127 +638,6 @@ func TestCreateSessionResponseIncludesNullDeploymentID(t *testing.T) {
 	}
 	if value, ok := response["deployment_id"]; !ok || value != nil {
 		t.Fatalf("deployment_id = %v (present=%v); want explicit null", value, ok)
-	}
-}
-
-func TestCreateSessionAcceptsDocumentedGitHubCommitCheckoutShape(t *testing.T) {
-	service := &recordingCreateSessionService{}
-	router := newSessionHTTPTestRouterWithCreateService(service)
-	rawSHA := "ABCDEF0123456789ABCDEF0123456789ABCDEF01"
-	body := `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","checkout":{"type":"commit","sha":"` + rawSHA + `"}}]}`
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/v1/sessions?beta=true", strings.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	setAuthHeader(request)
-
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200 body=%s", recorder.Code, recorder.Body.String())
-	}
-	if len(service.request.Resources) != 1 || service.request.Resources[0].Checkout == nil {
-		t.Fatalf("captured resources = %+v", service.request.Resources)
-	}
-	checkout := service.request.Resources[0].Checkout
-	if checkout.Type != "commit" || checkout.SHA != rawSHA {
-		t.Fatalf("checkout = %+v; want documented sha shape", checkout)
-	}
-}
-
-func TestCreateSessionAcceptsRequiredWriteOnlyGitHubResourceAuthorizationToken(t *testing.T) {
-	service := &recordingCreateSessionService{}
-	router := newSessionHTTPTestRouterWithCreateService(service)
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(
-		http.MethodPost,
-		"/v1/sessions?beta=true",
-		strings.NewReader(`{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","authorization_token":"redacted_legacy_resource_token"}]}`),
-	)
-	request.Header.Set("Content-Type", "application/json")
-	setAuthHeader(request)
-
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200 body=%s", recorder.Code, recorder.Body.String())
-	}
-	if service.calls != 1 || len(service.request.Resources) != 1 ||
-		service.request.Resources[0].AuthorizationToken != "redacted_legacy_resource_token" {
-		t.Fatalf("Create request = %#v; want admitted write-only token", service.request)
-	}
-	if strings.Contains(recorder.Body.String(), "redacted_legacy_resource_token") {
-		t.Fatalf("response echoed resource credential value: %s", recorder.Body.String())
-	}
-}
-
-func TestCreateSessionAcceptsGitHubResourceGitIdentity(t *testing.T) {
-	service := &recordingCreateSessionService{}
-	router := newSessionHTTPTestRouterWithCreateService(service)
-	body := `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","authorization_token":"redacted_legacy_resource_token","git_identity":{"name":"Example Automation","email":"example-automation@users.noreply.github.com"}}]}`
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/v1/sessions?beta=true", strings.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	setAuthHeader(request)
-
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200 body=%s", recorder.Code, recorder.Body.String())
-	}
-	if service.calls != 1 || len(service.request.Resources) != 1 {
-		t.Fatalf("Create request = %#v; want one resource", service.request)
-	}
-	identity := service.request.Resources[0].GitIdentity
-	if identity == nil || identity.Name != "Example Automation" || identity.Email != "example-automation@users.noreply.github.com" {
-		t.Fatalf("git_identity = %+v; want declared identity", identity)
-	}
-}
-
-func TestCreateSessionRejectsMalformedGitIdentityBeforeService(t *testing.T) {
-	tests := []struct {
-		name string
-		body string
-	}{
-		{
-			name: "null identity",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","git_identity":null}]}`,
-		},
-		{
-			name: "identity missing email",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","git_identity":{"name":"Example Automation"}}]}`,
-		},
-		{
-			name: "identity missing name",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","git_identity":{"email":"example-automation@users.noreply.github.com"}}]}`,
-		},
-		{
-			name: "identity unknown field",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","git_identity":{"name":"Example Automation","email":"example-automation@users.noreply.github.com","username":"other"}}]}`,
-		},
-		{
-			name: "identity empty email",
-			body: `{"agent":"agent_test","environment_id":"env_test","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","git_identity":{"name":"Example Automation","email":""}}]}`,
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			service := &recordingCreateSessionService{}
-			router := newSessionHTTPTestRouterWithCreateService(service)
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodPost, "/v1/sessions?beta=true", strings.NewReader(tc.body))
-			request.Header.Set("Content-Type", "application/json")
-			setAuthHeader(request)
-
-			router.ServeHTTP(recorder, request)
-
-			if recorder.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d; want 400 body=%s", recorder.Code, recorder.Body.String())
-			}
-			assertErrorType(t, recorder, "invalid_request_error")
-			if service.calls != 0 {
-				t.Fatalf("Create calls = %d; want 0", service.calls)
-			}
-		})
 	}
 }
 
@@ -1089,14 +898,6 @@ func TestSessionNoBodyMutationRoutesRejectBodiesBeforeService(t *testing.T) {
 			description: "Delete",
 			emptyStatus: http.StatusOK,
 		},
-		{
-			name:        "delete resource",
-			method:      http.MethodDelete,
-			path:        "/v1/sessions/sesn_test/resources/sesrsc_test?beta=true",
-			calls:       func(service *recordingSessionMutationService) int { return service.deleteResourceCalls },
-			description: "DeleteResource",
-			emptyStatus: http.StatusBadRequest,
-		},
 	}
 	for _, test := range tests {
 		t.Run(test.name+"/non-empty", func(t *testing.T) {
@@ -1151,53 +952,6 @@ func TestSessionNoBodyMutationRoutesRejectBodiesBeforeService(t *testing.T) {
 			}
 			if test.calls(service) != 1 {
 				t.Fatalf("%s calls = %d; want 1", test.description, test.calls(service))
-			}
-		})
-	}
-}
-
-func TestSessionResourceLifecycleConflictsUseInvalidRequestError(t *testing.T) {
-	tests := []struct {
-		name      string
-		method    string
-		path      string
-		body      string
-		configure func(*recordingSessionMutationService)
-		calls     func(*recordingSessionMutationService) int
-	}{
-		{
-			name:   "delete resource running",
-			method: http.MethodDelete,
-			path:   "/v1/sessions/sesn_test/resources/sesrsc_test?beta=true",
-			configure: func(service *recordingSessionMutationService) {
-				service.deleteResourceErr = &session.ConflictError{Message: "session must be idle for mutation", InvalidRequest: true}
-			},
-			calls: func(service *recordingSessionMutationService) int { return service.deleteResourceCalls },
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			service := &recordingSessionMutationService{}
-			test.configure(service)
-			router := newSessionHTTPTestRouterWithMutationService(service)
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))
-			if test.body != "" {
-				request.Header.Set("Content-Type", "application/json")
-			}
-			setAuthHeader(request)
-
-			router.ServeHTTP(recorder, request)
-
-			if recorder.Code != http.StatusConflict {
-				t.Fatalf("status = %d; want 409 body=%s", recorder.Code, recorder.Body.String())
-			}
-			assertErrorType(t, recorder, "invalid_request_error")
-			if strings.Contains(recorder.Body.String(), "conflict_error") {
-				t.Fatalf("resource lifecycle conflict exposed conflict_error: %s", recorder.Body.String())
-			}
-			if test.calls(service) != 1 {
-				t.Fatalf("service calls = %d; want 1", test.calls(service))
 			}
 		})
 	}
@@ -1325,17 +1079,13 @@ func (s *recordingCreateSessionService) Create(ctx context.Context, ws workspace
 
 type recordingSessionMutationService struct {
 	fakeSessionService
-	getCalls            int
-	updateCalls         int
-	updateRequest       session.UpdateRequest
-	archiveCalls        int
-	deleteCalls         int
-	addResourceCalls    int
-	updateResourceCalls int
-	deleteResourceCalls int
-	archiveErr          error
-	deleteErr           error
-	deleteResourceErr   error
+	getCalls      int
+	updateCalls   int
+	updateRequest session.UpdateRequest
+	archiveCalls  int
+	deleteCalls   int
+	archiveErr    error
+	deleteErr     error
 }
 
 func (s *recordingSessionMutationService) Get(ctx context.Context, ws workspace.ID, sessionID string) (*session.Response, error) {
@@ -1363,22 +1113,4 @@ func (s *recordingSessionMutationService) Delete(ctx context.Context, ws workspa
 		return nil, s.deleteErr
 	}
 	return s.fakeSessionService.Delete(ctx, ws, sessionID)
-}
-
-func (s *recordingSessionMutationService) AddResource(ctx context.Context, ws workspace.ID, sessionID string, request session.ResourceRequest) error {
-	s.addResourceCalls++
-	return s.fakeSessionService.AddResource(ctx, ws, sessionID, request)
-}
-
-func (s *recordingSessionMutationService) UpdateResource(_ context.Context, _ workspace.ID, _ string, _ string, _ string) (*session.ResourceResponse, error) {
-	s.updateResourceCalls++
-	return &session.ResourceResponse{ID: "sesrsc_test", Type: string(session.ResourceTypeGitHubRepository)}, nil
-}
-
-func (s *recordingSessionMutationService) DeleteResource(ctx context.Context, ws workspace.ID, sessionID string, resourceID string) error {
-	s.deleteResourceCalls++
-	if s.deleteResourceErr != nil {
-		return s.deleteResourceErr
-	}
-	return s.fakeSessionService.DeleteResource(ctx, ws, sessionID, resourceID)
 }

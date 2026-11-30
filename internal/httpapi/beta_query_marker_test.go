@@ -115,11 +115,6 @@ func TestSessionSubresourcesRequireBetaMarkerBeforeDomainServices(t *testing.T) 
 		{http.MethodGet, "/v1/sessions/sesn_marker/threads"},
 		{http.MethodGet, "/v1/sessions/sesn_marker/threads/thr_marker"},
 		{http.MethodPost, "/v1/sessions/sesn_marker/threads/thr_marker/archive"},
-		{http.MethodPost, "/v1/sessions/sesn_marker/resources"},
-		{http.MethodGet, "/v1/sessions/sesn_marker/resources"},
-		{http.MethodGet, "/v1/sessions/sesn_marker/resources/sesrsc_marker"},
-		{http.MethodPost, "/v1/sessions/sesn_marker/resources/sesrsc_marker"},
-		{http.MethodDelete, "/v1/sessions/sesn_marker/resources/sesrsc_marker"},
 	}
 	for _, route := range routes {
 		for _, query := range []string{"", "?beta=false", "?beta=true&beta=true", "?beta=true&unknown=1"} {

@@ -4,7 +4,6 @@ pub mod app_server;
 pub mod binaries;
 pub mod cases;
 pub mod drives;
-pub mod git_server;
 pub mod isolation;
 pub mod machine;
 pub mod mcp;
@@ -24,14 +23,12 @@ pub mod timeline;
 
 use std::path::{Path, PathBuf};
 
-/// The Cargo workspace, `cli/`.
 pub fn workspace_dir() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("the test package lies inside the workspace")
 }
 
-/// The repository that holds the workspace.
 pub fn repository_root() -> PathBuf {
     workspace_dir()
         .parent()

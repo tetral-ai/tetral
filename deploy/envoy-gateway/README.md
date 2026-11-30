@@ -82,8 +82,7 @@ backend forwarding. HTTP redirect has no business backend.
 
 Git has a separate hostname and ticket boundary. It preserves only the exact
 `X-Tetral-Git-Ticket` header from that prefix; all other `X-Tetral-` and all
-`X-Original-` names are removed. Git Proxy reads its ticket only from that
-header and never from the URL. API credentials are removed on Git routes.
+`X-Original-` names are removed. API credentials are removed on Git routes.
 Access logging is disabled across the public Gateway, including Git paths and
 queries. Application records provide sanitized correlation and outcomes;
 headers, tokens, bodies and query values are excluded from proxy logs.
@@ -123,8 +122,12 @@ and does not replay old events.
 The local TLS composition checks Secret-generation acknowledgment, renewed
 public certificates, held SDK streams, fresh native backend and Check
 handshakes, explicit connection drain, retired-peer rejection and exact SDK
-history recovery. Controller reconciliation, projected Secret delivery and
-load-balancer withdrawal remain installation checks. The fixture separates each
+history recovery. A rejected edge client certificate fails Auth Check before
+any protected backend, so the composition proves native client validation at
+the Auth HTTP backend only; the API and Event Stream backends' peer-role
+validation belongs to their own services' tests. Controller reconciliation,
+projected Secret delivery and load-balancer withdrawal remain installation
+checks. The fixture separates each
 proxy process's bootstrap/control credentials from policy translation artifacts
 and compares every policy generation against the original official translation.
 

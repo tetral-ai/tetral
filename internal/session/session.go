@@ -53,12 +53,6 @@ const (
 	LifecycleStateDeleted   LifecycleState = "deleted"
 )
 
-type ResourceType string
-
-const (
-	ResourceTypeGitHubRepository ResourceType = "github_repository"
-)
-
 type Session struct {
 	ID                 string
 	Type               string
@@ -80,7 +74,6 @@ type Session struct {
 	TerminatedAt       *time.Time
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
-	Resources          []*Resource
 	Computers          []computer.Object
 	Drives             []DriveBinding
 }
@@ -109,30 +102,6 @@ type Thread struct {
 	ArchivedAt      *time.Time
 	UpdatedAt       time.Time
 	Usage           Usage
-}
-
-type Resource struct {
-	ID              string
-	SessionID       string
-	WorkspaceID     workspace.ID
-	StorageSequence int64
-	Type            ResourceType
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	DetachedAt      *time.Time
-
-	GitHubRepository *GitHubRepositoryResource
-}
-
-type GitHubRepositoryResource struct {
-	URL                         string
-	MountPath                   string
-	RequestedMountPath          *string
-	ComputerID                  string
-	CheckoutType                string
-	CheckoutRef                 string
-	GitIdentity                 *GitIdentity
-	AuthorizationTokenEncrypted []byte `json:"-"`
 }
 
 type NotFoundError struct {

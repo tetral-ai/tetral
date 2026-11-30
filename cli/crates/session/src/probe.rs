@@ -1,15 +1,3 @@
-//! The supervision of one directory probe: the running executable spawned
-//! as `tetral-cwd-probe` in its own process group, with `/` as its working
-//! directory and an empty environment but for the test harness's variable
-//! (`state::seams::harness_variable`), its input on stdin and its one line
-//! of result on stdout. A task of its own writes the input, reads the line
-//! and reaps the child. It is also the only one that kills the group, and
-//! only before the reaping, so that a process group ID that the system may
-//! already have reused is never signalled; the probe's slot stays taken
-//! until the reaping. The test seam barrier `probe.started` stands between
-//! the input's write and the read of the result, so that a test can hold a
-//! spawned probe unreaped.
-
 use std::io;
 use std::path::Path;
 use std::process::Stdio;
@@ -21,27 +9,21 @@ use tokio::sync::oneshot;
 
 use crate::probe_child::{Input, Output, PROBE_NAME};
 
-/// The time a probe has from its spawn.
 pub const PROBE_LIMIT: Duration = Duration::from_secs(5);
 
-/// The bytes of a probe's stdout that are read; its one line is far shorter.
 pub const OUTPUT_MAX_BYTES: u64 = 65_536;
 
-/// A spawned probe. Dropping it kills the probe, as [`Probe::kill`] does.
 #[derive(Debug)]
 pub struct Probe {
     kill: Option<oneshot::Sender<()>>,
 }
 
 impl Probe {
-    /// A probe whose task has already reaped it.
     #[cfg(test)]
     pub(crate) fn reaped() -> Probe {
         Probe { kill: None }
     }
 
-    /// Has the probe's task send SIGKILL to its process group, unless the
-    /// task has already reaped it.
     pub fn kill(&mut self) {
         if let Some(kill) = self.kill.take() {
             let _ = kill.send(());
@@ -49,10 +31,6 @@ impl Probe {
     }
 }
 
-/// Spawns `program` as the probe of `input`, counted as the test seam
-/// counter `probe.spawn`, and reads at most `output_max_bytes` of its stdout:
-/// [`OUTPUT_MAX_BYTES`] but for tests. Once the child is reaped, `done` gets
-/// its result, `None` when it wrote none that reads.
 pub fn spawn(
     program: &Path,
     input: &Input,
@@ -98,7 +76,6 @@ pub fn spawn(
             output
         };
         tokio::pin!(reap);
-        // A dropped sender kills as a sent kill does.
         let output = tokio::select! {
             biased;
             _ = &mut killed => {
@@ -130,13 +107,10 @@ mod tests {
             validate_only: false,
             create_cwd: false,
             state_root: "/root".into(),
-            repository_paths: Vec::new(),
         };
         let entered = Output::Entered {
             cwd: "/project".to_owned(),
-            repositories: Vec::new(),
         };
-        // Both lines parse as the same result when read whole.
         let short = r#"{"cwd":"/project"}"#.to_owned();
         let padding = "x".repeat(usize::try_from(OUTPUT_MAX_BYTES).unwrap());
         let long = format!(r#"{{"cwd":"/project","padding":"{padding}"}}"#);
@@ -156,9 +130,6 @@ mod tests {
             })
             .collect();
         for ((line, limit, expected), program) in rows.into_iter().zip(programs) {
-            // A child that another test forks while a script was open for
-            // writing holds it until that child's exec: the exec here fails
-            // with ETXTBSY meanwhile.
             let mut busy = 0;
             let (_probe, done) = loop {
                 let (result, done) = oneshot::channel();

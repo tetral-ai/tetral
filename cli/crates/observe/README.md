@@ -2,7 +2,7 @@
 
 How the CLI records belongs here: structured records on stderr and in the log
 file, the declared catalogue of events and metric families, the metrics
-registry, trace context and stopwatches.
+registry, trace context and the startup phases.
 
 ## Design rules
 
@@ -23,7 +23,7 @@ registry, trace context and stopwatches.
   the moment that helper starts a Session's work, as the sandbox launcher does
   before the command it launches runs; of a helper's stderr it is the last
   nonempty line. Text that Session work produced, the output of a command, a
-  tool, an MCP server, a model or a remote Git server, is never a cause, and
+  tool, an MCP server or a model, is never a cause, and
   neither is what Engine answered: its refusals carry their code alone.
   `Cause::system` keeps of each URL its scheme, host and path, without its
   userinfo and query; keeps the text up to the first Drive mount directory
@@ -33,13 +33,15 @@ registry, trace context and stopwatches.
   boundary, followed by `[TRUNCATED]` when cut. Any other string value
   longer than `STRING_LIMIT_BYTES` is replaced without being copied. A
   control character in any string value becomes a space. A duration field
-  holds only an `Ms`, read by a `Stopwatch` or by `Startup`.
+  holds only an `Ms`, read by `Startup`; an `Ms` is recorded as a 128-bit
+  integer, which no other `RecordValue` is, so the layer tells it from a
+  plain number.
 - Every event and metric family is declared in `cli/observability.json`, each
   event with its level and error codes. An event at `ERROR`, or with an
   `error.*` field, declares at least one error, and each error declares
   exactly one of `"cause": true` and `"no_cause": "<source>"`, the source
-  being `command_output`, `tool_output`, `mcp_server_response`,
-  `remote_git_output` or `engine_response` (`check_event`). Recording an
+  being `command_output`, `tool_output`, `mcp_server_response` or
+  `engine_response` (`check_event`). Recording an
   undeclared event, metric series or error code, a declared event at another
   level, an `error.message` that is not the `Cause` of an error marked
   `cause`, an event that declares errors without its `error.code`, or an
@@ -95,8 +97,15 @@ registry, trace context and stopwatches.
   Prometheus text format 0.0.4.
 - `Level::from_env` reads `TETRAL_LOG_LEVEL`; `TraceContext::parse` accepts a
   `traceparent` value.
-- `Stopwatch` measures a duration, and `STARTUP` the startup phases of a
-  server start, on the monotonic clock their caller passes in.
+- `STARTUP`, one per process, measures the phases of a `server run` start on
+  the monotonic clock its caller passes in, each from the end of the one
+  before: `config` from the process start to the configuration read,
+  `connect` to the first `connected` event, and `ready` to the first send of
+  the ready that is accepted. Each instant is set once; later events change
+  and record nothing.
+- The macros bind each value once, so the catalogue check and the record read
+  the same value. Records held for a log file that never opens are discarded
+  at the flush.
 
 ## Where things live
 
@@ -109,6 +118,6 @@ registry, trace context and stopwatches.
 | `src/level.rs` | `Level` and `TETRAL_LOG_LEVEL` |
 | `src/trace_context.rs` | `TraceContext` |
 | `src/pressure.rs` | `Episodes`, the rejection episodes of a pressure point, and `QUIET_INTERVAL` |
-| `src/stopwatch.rs` | `Stopwatch`, `Ms` and `Startup`, which records the `cold_start` events |
+| `src/stopwatch.rs` | `Ms` and `Startup`, which records the `cold_start` events |
 | `tests/string_fields.rs` | The compile-fail cases of `tests/ui/`: a `String` or a `&str` field does not compile |
 | `tests/level_variable.rs` | `Level::from_env` reading `TETRAL_LOG_LEVEL` |

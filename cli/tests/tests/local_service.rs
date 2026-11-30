@@ -1,14 +1,3 @@
-//! `tetral server run`, `server status` and `server stop` as separate
-//! processes, and the local API as the SDK and raw HTTP reach it: status
-//! while Engine is unreachable, shutdown on request, signal and with a
-//! blocked handler, one owner per root, restart after SIGKILL with the stale
-//! socket replaced, many clients
-//! at once, the socket's path, modes and hourly freshness, every result and
-//! failure code of the server commands, no key in status, the log file's
-//! records and a log file that cannot be opened, the removal of interrupted
-//! replacements at start, the log file's rotation, the local metrics and their pressure and task
-//! series, and `tetral diag`'s bundle.
-
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
@@ -30,8 +19,6 @@ use tetral_tests::socket_directory::{self, socket_dir};
 const APP: &str = "app_one";
 const KEY: &str = "tetral_ck_canary_status_4f1d";
 
-/// A loopback address where nothing listens, so that every connection
-/// attempt fails at once and Engine stays unreachable.
 const UNREACHABLE_ENGINE: &str = "http://127.0.0.1:1";
 
 #[test]
@@ -52,11 +39,6 @@ fn command_exit_flush_waits_for_blocked_stderr_and_respects_its_deadline() {
             .seams(&seams)
             .stderr_backpressure()
             .spawn();
-        // The exit flush's first reading of its clock fixes its deadline.
-        // The prefilled pipe prevents its queued config-start record from
-        // completing before we drain it. A command with its flush removed
-        // exits instead, and the final-log assertion below observes the
-        // missing record after that exit.
         tetral_tests::app_server::wait_until("exit flush or command exit", || {
             seams.count("flush.clock") >= 1 || child.try_wait().unwrap().is_some()
         });
@@ -156,8 +138,6 @@ fn a_failure_after_bind_removes_the_socket_name_and_releases_the_root_lock() {
             .is_socket()
     );
     assert!(!lock_is_free(&root));
-    // chmod follows this test-owned dangling link and fails with ENOENT.
-    // The owned pathname still exists, so cleanup must actually unlink it.
     fs::remove_file(&socket).unwrap();
     std::os::unix::fs::symlink(directory.path().join("missing"), &socket).unwrap();
     seams.release("startup.socket_bound");
@@ -188,8 +168,6 @@ fn bootstrap() -> Vec<u8> {
     .unwrap()
 }
 
-/// A root that `configure` installed, without a TTY: the harness pipes its
-/// stdin.
 fn configured_root(case: &mut Case, directory: &Path) -> PathBuf {
     let root = directory.join("root");
     configure(case, &root);
@@ -251,9 +229,6 @@ fn expected_status(server_state: &str, connection_state: &str) -> Value {
     })
 }
 
-/// A running App Server's status while Engine is unreachable, whose
-/// connection is `connecting` during an attempt and `disconnected` between
-/// attempts, with the state read as `disconnected`.
 fn while_unreachable(mut status: Value) -> Value {
     let state = status["connection_state"].clone();
     assert!(
@@ -264,7 +239,6 @@ fn while_unreachable(mut status: Value) -> Value {
     status
 }
 
-/// Runs a command that must fail with `code` and leave `root` unchanged.
 fn fails_and_changes_nothing(
     case: &mut Case,
     root: &Path,
@@ -281,7 +255,6 @@ fn fails_and_changes_nothing(
     run
 }
 
-/// The records a run wrote to stderr.
 fn records(run: &Run) -> impl Iterator<Item = Value> + '_ {
     std::str::from_utf8(&run.stderr)
         .expect("stderr is UTF-8")
@@ -289,7 +262,6 @@ fn records(run: &Run) -> impl Iterator<Item = Value> + '_ {
         .map(|line| serde_json::from_str(line).expect("each stderr line is one record"))
 }
 
-/// Whether nothing holds the root's lock: the test takes it without waiting.
 fn lock_is_free(root: &Path) -> bool {
     let file = File::open(root.join("run/app-server.lock")).unwrap();
     rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive).is_ok()
@@ -484,9 +456,6 @@ fn sixteen_sdk_clients_at_once_all_succeed() {
     let directory = tempfile::tempdir().unwrap();
     let root = configured_root(&mut case, directory.path());
     let app_server = start(&mut case, &root);
-    // A listener that serves one connection at a time stays on this one, so
-    // the calls below can succeed only on a listener that serves them
-    // together.
     let mut half = UnixStream::connect(&app_server.socket).unwrap();
     half.write_all(b"GET /v1/status HTTP/1.1\r\nHost: local")
         .unwrap();
@@ -719,7 +688,6 @@ fn server_commands_write_their_results_and_each_failure_code() {
     }
 }
 
-/// A directory whose path is exactly `length` bytes, under `parent`.
 fn directory_of_length(parent: &Path, length: usize) -> PathBuf {
     let prefix = parent.as_os_str().len() + 1;
     let path = parent.join("d".repeat(length - prefix));
@@ -747,7 +715,6 @@ fn the_socket_lies_in_a_private_directory_and_stays_fresh() {
     assert_eq!(app_server.socket, socket_path(&root));
     assert_eq!(mode(&socket_dir()), 0o700);
     assert_eq!(mode(&app_server.socket), 0o600);
-    // The name is 16 hexadecimal characters and `.sock`, whatever the root.
     assert_eq!(
         app_server.socket.as_os_str().len(),
         socket_dir().as_os_str().len() + 22
@@ -834,10 +801,6 @@ fn the_socket_lies_in_a_private_directory_and_stays_fresh() {
     }
 }
 
-/// A root where a macOS app keeps it,
-/// `~/Library/Application Support/<bundle ID>/tetral/<account ID>`, with a
-/// fresh 36-character account ID. Dropping it removes the root and the
-/// directories it created.
 #[cfg(target_os = "macos")]
 struct ApplicationData {
     bundle: PathBuf,
@@ -1017,8 +980,6 @@ fn shutdown_ends_the_process_while_a_handler_is_blocked() {
     let posted = std::time::Instant::now();
     let shutdown = request(&app_server.socket, "POST", "/v1/shutdown").unwrap();
     assert_eq!((shutdown.status, shutdown.json()), (202, json!({})));
-    // Moved once the Connection owner has stopped, so that only the blocked
-    // handler meets the deadline.
     seams.wait_for_count("shutdown.waiting", 1);
     seams.advance(Duration::from_millis(4_999));
     seams.wait_for_more("shutdown.checked", 2);
@@ -1040,7 +1001,6 @@ fn shutdown_ends_the_process_while_a_handler_is_blocked() {
     case.pass();
 }
 
-/// The metric families `GET /v1/metrics` serves, exactly.
 const FAMILIES: [&str; 27] = [
     "tetral_connection_state",
     "tetral_reconnects_total",
@@ -1071,8 +1031,6 @@ const FAMILIES: [&str; 27] = [
     "tetral_log_write_failures_total",
 ];
 
-/// `GET /v1/metrics` of the App Server of `root`, checked to be the text
-/// format 0.0.4.
 fn metrics(root: &Path) -> String {
     let response = request(&socket_path(root), "GET", "/v1/metrics").expect("an answer");
     assert_eq!(response.status, 200);
@@ -1083,7 +1041,6 @@ fn metrics(root: &Path) -> String {
     String::from_utf8(response.body).unwrap()
 }
 
-/// The value of the series `series`, its name and labels as rendered.
 fn series(text: &str, series: &str) -> f64 {
     text.lines()
         .find_map(|line| line.strip_prefix(series)?.strip_prefix(' '))
@@ -1092,7 +1049,6 @@ fn series(text: &str, series: &str) -> f64 {
         .unwrap()
 }
 
-/// Reads every entry of the `tar.gz` at `path`, by name.
 fn bundle(path: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(File::open(path).unwrap()));
     archive
@@ -1150,8 +1106,6 @@ fn the_log_file_rotates_into_three_files_and_stderr_accounts_for_every_record() 
     );
     machine.wait_for("online");
     let logs = machine.root.join("logs");
-    // A message of another connection is recorded as one warning and
-    // otherwise ignored.
     let flood = |count: usize, message_id: &str| {
         engine.control(
             "send",
@@ -1177,15 +1131,13 @@ fn the_log_file_rotates_into_three_files_and_stderr_accounts_for_every_record() 
     let record_bytes = lines_with(&message_id)[0].len() + 1;
     let total = (40 << 20) / record_bytes + 1;
     flood(total - 100, &message_id);
-    // The stream is read in order: once a preparation sent after the flood
-    // is answered, every flooded record has been written or dropped.
     let project = directory.path().join("project");
     fs::create_dir(&project).unwrap();
     let preparation = tetral_tests::sessions::prepare(
         &engine,
         &json!({
             "session_id": "sess_after", "binding_id": "bind_1", "cwd": project,
-            "drives": [], "drive_exclude": [], "repositories": [],
+            "drives": [], "drive_exclude": [],
         }),
     );
     let deadline = std::time::Instant::now() + Duration::from_secs(300);
@@ -1196,7 +1148,6 @@ fn the_log_file_rotates_into_three_files_and_stderr_accounts_for_every_record() 
         );
         std::thread::sleep(Duration::from_millis(100));
     }
-    // Then the sinks' queues drain: the log file stops growing.
     let size = || -> u64 {
         LOG_NAMES
             .iter()
@@ -1305,7 +1256,7 @@ fn metrics_serve_exactly_the_local_families_after_a_resume_and_with_a_waiting_pr
             &engine,
             &json!({
                 "session_id": format!("sess_{index}"), "binding_id": "bind_1", "cwd": project,
-                "drives": [], "drive_exclude": [], "repositories": [],
+                "drives": [], "drive_exclude": [],
             }),
         );
     }
@@ -1532,12 +1483,8 @@ fn diag_never_bundles_a_key_and_refuses_contaminated_logs() {
     case.pass();
 }
 
-/// The replay ledger's room for new operations: its 4,096 entries less its
-/// 64 reserved ones.
 const LEDGER_ROOM: usize = 4_032;
 
-/// Records `closes` closes of Sessions without a record, which Engine never
-/// issued and so refuses their reports: each keeps its ledger entry.
 fn fill_ledger(tasks: &tetral_tests::tasks::TaskMachine, closes: usize) {
     let seams = &tasks.machine().seams;
     let connection_id = tasks.machine().status()["connection_id"].clone();
@@ -1557,8 +1504,6 @@ fn fill_ledger(tasks: &tetral_tests::tasks::TaskMachine, closes: usize) {
     seams.wait_for_count("route.session", routed + closes as u64);
 }
 
-/// Starts `task_id` as a background command that runs until the file
-/// `flag` of the project exists.
 fn background(
     tasks: &tetral_tests::tasks::TaskMachine,
     session: &str,
@@ -1592,7 +1537,6 @@ fn a_task_rejection_and_an_admission_a_minute_later_record_one_pressure_episode(
     let mut case = record
         .case("one tool.execute refused resource_exhausted, then one admitted 60 seconds later");
     let tasks = TaskMachine::start(&mut case, directory.path());
-    // The running task holds the last entry, so the next is refused.
     fill_ledger(&tasks, LEDGER_ROOM - 1);
     background(&tasks, SESSION, BINDING, "task_holding");
     tasks.execute(

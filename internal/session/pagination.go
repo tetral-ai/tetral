@@ -16,18 +16,16 @@ import (
 const (
 	pageTokenVersion    = 1
 	pageKindSessions    = "sessions"
-	pageKindResources   = "session_resources"
 	pageKindThreads     = "session_threads"
 	pageTokenTimeFormat = time.RFC3339Nano
 )
 
 type pageTokenPayload struct {
-	Version    int    `json:"version"`
-	Kind       string `json:"kind"`
-	CreatedAt  string `json:"created_at,omitempty"`
-	SessionID  string `json:"session_id,omitempty"`
-	ResourceID string `json:"resource_id,omitempty"`
-	ThreadID   string `json:"thread_id,omitempty"`
+	Version   int    `json:"version"`
+	Kind      string `json:"kind"`
+	CreatedAt string `json:"created_at,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	ThreadID  string `json:"thread_id,omitempty"`
 }
 
 type pageTokenAssociatedData struct {
@@ -140,28 +138,12 @@ func joinedSessionStatuses(statuses []Status) string {
 	return strings.Join(parts, ",")
 }
 
-func resourceListAssociatedData(ws workspace.ID, sessionID string) pageTokenAssociatedData {
-	return pageTokenAssociatedData{
-		Version:     pageTokenVersion,
-		Kind:        pageKindResources,
-		WorkspaceID: string(ws),
-		SessionID:   sessionID,
-	}
-}
-
 func threadListAssociatedData(ws workspace.ID, sessionID string) pageTokenAssociatedData {
 	return pageTokenAssociatedData{
 		Version:     pageTokenVersion,
 		Kind:        pageKindThreads,
 		WorkspaceID: string(ws),
 		SessionID:   sessionID,
-	}
-}
-
-func resourcePageTokenPayload(resource *Resource) pageTokenPayload {
-	return pageTokenPayload{
-		Kind:       pageKindResources,
-		ResourceID: resource.ID,
 	}
 }
 

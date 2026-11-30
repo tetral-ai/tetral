@@ -660,66 +660,6 @@
         "labels": {}
       }
     },
-    "git-proxy": {
-      "gitproxy_active_connections": {
-        "type": "gauge",
-        "audience": "operators",
-        "labels": {}
-      },
-      "gitproxy_bytes_relayed_total": {
-        "type": "counter",
-        "audience": "operators",
-        "labels": {
-          "direction": [
-            "in",
-            "out"
-          ]
-        }
-      },
-      "gitproxy_requests_total": {
-        "type": "counter",
-        "audience": "operators",
-        "labels": {
-          "decision": [
-            "",
-            "rejected:invalid_route",
-            "rejected:malformed",
-            "rejected:unauthorized",
-            "rejected:request_body_too_large",
-            "rejected:max_conns",
-            "rejected:authorizer_unavailable",
-            "rejected:credential_required",
-            "rejected:credential_error",
-            "injected",
-            "anonymous"
-          ],
-          "endpoint": [
-            "",
-            "refs-upload",
-            "refs-receive",
-            "upload-pack",
-            "receive-pack"
-          ],
-          "upstream_status": "HTTP status code written to the client (integer as text; \"0\" only in the empty placeholder sample)"
-        }
-      },
-      "gitproxy_ticket_rejections_total": {
-        "type": "counter",
-        "audience": "operators",
-        "labels": {
-          "reason": [
-            "malformed",
-            "unauthorized"
-          ]
-        }
-      },
-      "gitproxy_upstream_latency_seconds": {
-        "type": "histogram",
-        "audience": "operators",
-        "labels": {},
-        "buckets": "request"
-      }
-    },
     "job-runner": {
       "jobrunner_placement_rejected_total": {
         "type": "counter",

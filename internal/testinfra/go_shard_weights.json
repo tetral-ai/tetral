@@ -293,18 +293,6 @@
       "elapsed_ms": 951,
       "overhead_ms": 240
     },
-    "github.com/tetral-ai/tetral/internal/githubrepo": {
-      "elapsed_ms": 1014,
-      "overhead_ms": 270
-    },
-    "github.com/tetral-ai/tetral/internal/gitidentity": {
-      "elapsed_ms": 1017,
-      "overhead_ms": 222
-    },
-    "github.com/tetral-ai/tetral/internal/gitticket": {
-      "elapsed_ms": 2683,
-      "overhead_ms": 941
-    },
     "github.com/tetral-ai/tetral/internal/httpapi": {
       "elapsed_ms": 196331,
       "overhead_ms": 8204,
@@ -359,12 +347,8 @@
         "TestCreateEnvironmentDuplicateName": 414,
         "TestCreateEnvironmentRejectsUnknownAndOldShapeFields": 411,
         "TestCreateEnvironmentValid": 373,
-        "TestCreateSessionAcceptsDocumentedGitHubCommitCheckoutShape": 3,
-        "TestCreateSessionAcceptsGitHubResourceGitIdentity": 2,
         "TestCreateSessionAcceptsProviderSelector": 2,
-        "TestCreateSessionAcceptsRequiredWriteOnlyGitHubResourceAuthorizationToken": 1,
         "TestCreateSessionPreservesOmittedAgentVersionAsLatest": 2,
-        "TestCreateSessionRejectsMalformedGitIdentityBeforeService": 10,
         "TestCreateSessionRejectsMalformedProvidersBeforeService": 9,
         "TestCreateSessionRejectsNullAndNonStringFieldsBeforeService": 19,
         "TestCreateSessionRejectsOversizedBody": 16,
@@ -441,7 +425,6 @@
         "TestListEnvironmentsRejectsLegacyAndMalformedQueryParams": 424,
         "TestListEnvironmentsRejectsMalformedRawQuerySyntax": 4,
         "TestListQueriesAcceptOnlyAnEmptyPage": 4,
-        "TestListSessionResourcesRejectsMalformedQueryParameters": 6,
         "TestListSessionsDefaultsToDescendingOrderAndAcceptsAscending": 2,
         "TestListSessionsParsesAllSupportedPublicFilters": 2,
         "TestListSessionsRejectsLegacyIDCursorParameters": 3,
@@ -472,17 +455,12 @@
         "TestRequestIDMiddlewareInjectsUniquePrefixedIDs": 0,
         "TestRequestLoggingRedactsSensitiveHTTPBoundaryInputs": 50,
         "TestRequestRecordsCarryVerifiedEdgeRequestID": 14,
-        "TestSDKCompatibilityGitHubCheckoutAdmissionIsNestedOnly": 11,
-        "TestSDKCompatibilityGitHubCheckoutResponsesAreNestedOnly": 0,
         "TestSDKCompatibilitySessionExplicitNullsReachUpdateAsClear": 7,
-        "TestSDKCompatibilitySessionNestedCheckoutAndMemoryNullOverridesSurviveStore": 309,
         "TestSDKCompatibilitySessionNullClearsSurviveServiceAndStore": 324,
-        "TestSDKCompatibilitySessionRejectsDuplicateCanonicalGitHubRepositoriesAtHTTPBoundary": 204,
         "TestSessionArchiveDeleteRunningSessionUsesPublicConflictEnvelope": 3,
         "TestSessionBetaRoutesRejectMalformedQueryBeforeService": 46,
         "TestSessionComputerAddNeedsAnIdleSession": 504,
         "TestSessionComputerAddRules": 810,
-        "TestSessionComputerRepositoriesAreFixed": 292,
         "TestSessionCreationComputers": 420,
         "TestSessionCreationPreparesAnOnlineUserComputer": 1042,
         "TestSessionCreationReplayAfterDependencyArchive": 1093,
@@ -501,24 +479,17 @@
         "TestSessionEventIngressUsesConfiguredBodyCapAndBatchLimit": 4,
         "TestSessionEventPackageDependencyBoundaries": 1,
         "TestSessionHTTPCompatibilityPinsToolFamilyAndRejectsPreLawAgent": 383,
-        "TestSessionIntegrationAcceptsDocumentedCommitCheckoutSHA": 243,
         "TestSessionIntegrationArchiveDeleteRunningSessionUsesPublicConflictEnvelope": 529,
-        "TestSessionIntegrationArchivedSessionRejectsResourceMutations": 290,
-        "TestSessionIntegrationCreateListResourcePathUsesServiceStoreAndFiles": 321,
         "TestSessionIntegrationListDefaultsToNewestFirst": 313,
-        "TestSessionIntegrationReadUpdateArchiveDeleteAndResourcePolicies": 512,
         "TestSessionIntegrationRejectsExplicitAgentVersionZero": 202,
-        "TestSessionIntegrationRejectsInvalidResourcePageTokens": 292,
         "TestSessionIntegrationRejectsInvalidSessionPageTokens": 330,
         "TestSessionIntegrationRejectsNullUpdateWithoutChangingUpdatedAt": 270,
         "TestSessionIntegrationRejectsSessionPageTokenReplayWhenHTTPFiltersChange": 287,
-        "TestSessionIntegrationResourceListRequiresExistingParent": 235,
         "TestSessionNoBodyMutationRoutesRejectBodiesBeforeService": 83,
         "TestSessionRealDependenciesIntegrationCreatesThroughPublicRoute": 334,
         "TestSessionRealDependenciesIntegrationRejectedCreateLeavesNoSessionOwnedRows": 3599,
         "TestSessionRealDependenciesProviderSelectorAdmissionAndCreateTimeBinding": 375,
         "TestSessionRealDependenciesProviderSelectorRejectsInvalidCredentialsFailClosed": 2340,
-        "TestSessionResourceLifecycleConflictsUseInvalidRequestError": 4,
         "TestSessionSubresourcesRequireBetaMarkerBeforeDomainServices": 47,
         "TestSessionThreadRoutesParseSDKQueriesAndArchiveBody": 8,
         "TestSessionVaultIDsResponseEncodesEmptyArray": 300,
@@ -560,7 +531,6 @@
         "TestUpdateEnvironmentRejectsNullBody": 2,
         "TestUpdateEnvironmentRejectsVersionAndUnknownFields": 477,
         "TestUpdateEnvironmentValid": 412,
-        "TestUpdateResourceRouteRejectsAnythingExceptOneNonEmptyStringToken": 12,
         "TestUpdateSessionAcceptsApprovalModePatch": 1,
         "TestUpdateSessionAcceptsRuntimeVisibleAgentPatch": 2,
         "TestUpdateSessionMetadataRequiresObjectButAllowsPerKeyNull": 3,
@@ -1036,14 +1006,6 @@
     "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1": {
       "elapsed_ms": 0,
       "overhead_ms": 118
-    },
-    "github.com/tetral-ai/tetral/services/git-proxy": {
-      "elapsed_ms": 6840,
-      "overhead_ms": 2124
-    },
-    "github.com/tetral-ai/tetral/services/git-proxy/cmd/git-proxy": {
-      "elapsed_ms": 0,
-      "overhead_ms": 188
     },
     "github.com/tetral-ai/tetral/services/job-runner": {
       "elapsed_ms": 123764,

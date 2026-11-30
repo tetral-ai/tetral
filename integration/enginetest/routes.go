@@ -13,11 +13,9 @@ import (
 	contractfiles "github.com/tetral-ai/tetral/protocol"
 )
 
-// route is one endpoint of the contract: what its request holds and what
-// each answer holds.
 type route struct {
 	method   string
-	path     string // a path, or a template with {name} segments
+	path     string
 	endpoint protocol.DriveTransferEndpoint
 
 	pathParams *definition
@@ -25,23 +23,19 @@ type route struct {
 	headers    *definition
 	body       *definition
 
-	// events marks the event stream, whose 200 answer is read as events.
 	events  bool
 	success map[int]answer
-	// errorBody is the body of every answer below 500 that is not a
-	// success; errorHeaders the headers that come with a status.
+
 	errorBody    definition
 	errorHeaders map[int]definition
 }
 
-// answer is one success answer. A nil body is raw content.
 type answer struct {
 	body    *definition
 	headers *definition
-	// acknowledges: the answer carries the request's connection_id and
-	// message_id (README, "Endpoints", ACK).
+
 	acknowledges bool
-	// noStore: the answer comes with Cache-Control: no-store.
+
 	noStore bool
 }
 
@@ -65,7 +59,6 @@ func secret(name string) answer {
 	return answer{body: &definition{connectionFile, name}, noStore: true}
 }
 
-// connectionRoutes is the endpoint table of README, "Endpoints".
 var connectionRoutes = []route{
 	{
 		method: http.MethodGet, path: "/v1/client/events", query: &definition{connectionFile, "EventsQuery"},
@@ -78,13 +71,10 @@ var connectionRoutes = []route{
 	connectionRoute("/v1/client/drive-sync", definition{toolFile, "DriveSyncReport"}, ack()),
 	connectionRoute("/v1/client/mcp-tools", definition{connectionFile, "McpTools"}, ack()),
 	connectionRoute("/v1/client/credential", definition{connectionFile, "CredentialRequest"}, secret("CredentialResponse")),
-	connectionRoute("/v1/client/git-ticket", definition{connectionFile, "GitTicketRequest"}, secret("GitTicketResponse")),
 	connectionRoute("/v1/client/protocol-error", definition{toolFile, "ProtocolErrorReport"}, ack()),
 	connectionRoute("/v1/client/disconnect", definition{connectionFile, "DisconnectRequest"}, ack()),
 }
 
-// routes is connectionRoutes and the drive transfer endpoints, which the
-// drive transfer schema lists in DriveTransferEndpoints.
 var routes = sync.OnceValues(func() ([]route, error) {
 	data, err := contractfiles.Files.ReadFile(driveFile + ".schema.json")
 	if err != nil {
@@ -148,7 +138,6 @@ var routes = sync.OnceValues(func() ([]route, error) {
 	return all, nil
 })
 
-// match returns the route of a request and its path parameters.
 func match(method string, requested *url.URL) (*route, map[string][]string, error) {
 	all, err := routes()
 	if err != nil {

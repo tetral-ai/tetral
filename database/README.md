@@ -343,7 +343,7 @@ Bridge Runtime APIs, Job Runner placement/delivery/recovery and Session cleanup,
 Computer Hub tool reports and background task
 settlement, API event admission's child-close fence, Queue
 lease and maintenance, Auth key management, Cleanup admission, Provider Gateway and MCP
-Connector credential resolution, Git Proxy ticket/credential reads, and Event Stream's dedicated
+Connector credential resolution, and Event Stream's dedicated
 read-only store. Agent Runtime has no database role and persists through Bridge.
 This inventory guides review; the tests above do not claim dynamic coverage of
 every branch of every workload.

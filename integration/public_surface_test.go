@@ -92,57 +92,6 @@ func TestADeveloperWalksThePublicResources(t *testing.T) {
 		first(t, path+"/versions?beta=true&limit=1")
 	})
 
-	t.Run("a repository's Git identity is kept as given and cannot be changed", func(t *testing.T) {
-		environment, agent := environmentAndAgent(t)
-		identities := []map[string]any{{"name": "山田 O'Brien", "email": "bot+first@example.com"}, {"name": "Second Bot", "email": "second@example.com"}, nil}
-		var resources []any
-		for index, identity := range identities {
-			resource := map[string]any{"type": "github_repository", "url": fmt.Sprintf("https://github.com/example/repository-%d", index), "authorization_token": "surface-repository-token"}
-			if identity != nil {
-				resource["git_identity"] = identity
-			}
-			resources = append(resources, resource)
-		}
-		created := session(t, environment, agent, map[string]any{"resources": resources})
-		path := "/v1/sessions/" + id(t, created)
-		byURL := func(t *testing.T, list any, url string) map[string]any {
-			t.Helper()
-			for _, resource := range list.([]any) {
-				if resource := resource.(map[string]any); resource["url"] == url {
-					return resource
-				}
-			}
-			t.Fatalf("no repository %s in %v", url, list)
-			return nil
-		}
-		read, listed := get(t, path+"?beta=true"), get(t, path+"/resources?beta=true")
-		for index, identity := range identities {
-			url := fmt.Sprintf("https://github.com/example/repository-%d", index)
-			resource := byURL(t, created["resources"], url)
-			one := path + "/resources/" + id(t, resource) + "?beta=true"
-			retrieved := get(t, one)
-			rotated := post(t, one, map[string]any{"authorization_token": "surface-rotated-token"})
-			invalid(t, http.MethodPost, one, map[string]any{"authorization_token": "surface-rotated-token",
-				"git_identity": map[string]any{"name": "Changed Bot", "email": "changed@example.com"}}, true, "")
-			for name, seen := range map[string]map[string]any{"created": resource, "read with the Session": byURL(t, read["resources"], url),
-				"listed": byURL(t, listed["data"], url), "read alone": retrieved, "after the token's rotation": rotated, "after the refused change": get(t, one)} {
-				got, present := seen["git_identity"]
-				if _, token := seen["authorization_token"]; token || present != (identity != nil) || (present && !reflect.DeepEqual(got, any(identity))) {
-					t.Fatalf("repository %d %s = %v; want git_identity %v, absent when none was given, and no token", index, name, seen, identity)
-				}
-			}
-		}
-		for _, malformed := range []struct {
-			identity any
-			outside  bool
-		}{{nil, true}, {map[string]any{}, true}, {map[string]any{"name": " Bot", "email": "bot@example.com"}, false}} {
-			invalid(t, http.MethodPost, "/v1/sessions?beta=true", map[string]any{"agent": agent["id"], "environment_id": environment, "vault_ids": []string{},
-				"resources": []any{map[string]any{"type": "github_repository", "url": "https://github.com/example/invalid-identity",
-					"authorization_token": "surface-repository-token", "git_identity": malformed.identity}}}, malformed.outside, "")
-		}
-		d.request(t, http.MethodDelete, path+"?beta=true", nil)
-	})
-
 	t.Run("a Session with its events and threads", func(t *testing.T) {
 		environment, agent := environmentAndAgent(t)
 		path := "/v1/sessions/" + id(t, session(t, environment, agent, nil))

@@ -1,12 +1,3 @@
-//! The replay ledger and the Report outbox of `tetral server run` against the
-//! reference control server, as separate processes over real HTTP and SSE,
-//! each on its own controlled clock: refused reports that are never sent
-//! again and a refusal that ends the connection, a report whose ACK was lost
-//! sent again byte for byte, a Session instruction delivered again and routed
-//! once, and protocol errors that name the message they answer only when its
-//! `message_id` can be read. The seam counters these tests read are those
-//! `tetral_tests::machine` names.
-
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -18,11 +9,8 @@ use tetral_tests::machine::{
 use tetral_tests::reference::ReferenceServer;
 use tetral_tests::socket_directory;
 
-/// Past the first wait of a report's retry backoff: 1 second and at most 20%
-/// of jitter.
 const PAST_FIRST_RETRY: f64 = 1.5;
 
-/// The records of `event` that the App Server has written.
 fn records(root: &Path, event: &str) -> Vec<Value> {
     let log = std::fs::read_to_string(root.join("logs/tetral.log")).unwrap_or_default();
     log.lines()
@@ -31,8 +19,6 @@ fn records(root: &Path, event: &str) -> Vec<Value> {
         .collect()
 }
 
-/// `reports` in the order of their `message_id`: the outbox sends reports
-/// concurrently, so the reference server gets them in any order.
 fn by_message_id(mut reports: Vec<Value>) -> Vec<Value> {
     reports.sort_by_key(|report| report["message_id"].as_str().unwrap().to_owned());
     reports
@@ -121,8 +107,6 @@ fn a_refused_report_is_never_sent_again_and_a_stale_connection_ends_the_connecti
         assert_eq!(dropped["error.code"], "unknown_instruction");
         assert!(dropped.get("error.message").is_none(), "{dropped}");
     }
-    // A retry of either would be due by now; a later report shows the
-    // outbox kept running.
     machine.advance(seconds(PAST_FIRST_RETRY));
     send_invalid(&engine, "{}");
     wait_for_received(&engine, "protocol-error", 1);
@@ -191,11 +175,9 @@ fn each_preparation_instruction_has_one_final_report_identity_across_retries() {
         .case("a preparation result retries one identity and a new instruction owns another");
     let engine = one_credential_engine();
     let (machine, _directory) = online_machine(&mut case, &engine);
-    // The lexical state-root refusal produces a real Session result without
-    // launching a directory probe or any restricted task.
     let payload = json!({
         "session_id": "sess_final", "binding_id": "bind_final",
-        "cwd": machine.root, "drives": [], "drive_exclude": [], "repositories": [],
+        "cwd": machine.root, "drives": [], "drive_exclude": [],
     });
     answer_fault(
         &engine,
@@ -219,8 +201,6 @@ fn each_preparation_instruction_has_one_final_report_identity_across_retries() {
     let later_request = later["message_id"].as_str().unwrap();
     assert_ne!(first_request, later_request);
     wait_for_received(&engine, "session-status", 2);
-    // The second instruction is later on the same stream, so its response
-    // proves the replay was handled while the first report still lacked ACK.
     machine.seams.wait_for_count("outbox.answered", 2);
     machine.advance(seconds(PAST_FIRST_RETRY));
     let attempts = wait_for_requests(&engine, "session-status", 3);
@@ -361,9 +341,6 @@ fn a_session_instruction_delivered_again_is_routed_once_and_its_message_id_with_
         r#"{"protocol_version":1,"connection_id":"conn_1","message_id":"msg_close","type":"session.close","payload":{"session_id":"sess_a","binding_id":"bind_b"}}"#,
     );
     send_invalid(&engine, "not json");
-    // The Connection owner handles events in stream order and numbers its
-    // reports in that order; the late close's own `closed` report may take
-    // any number between them.
     wait_for_received(&engine, "protocol-error", 2);
     wait_until("the late close's report", || {
         !engine.requests("session-status").is_empty()

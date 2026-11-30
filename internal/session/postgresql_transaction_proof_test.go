@@ -17,12 +17,11 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-func TestPostgreSQLSessionCreateCommitsSessionThreadAndResources(t *testing.T) {
+func TestPostgreSQLSessionCreateCommitsSessionAndMainThread(t *testing.T) {
 	env := newSessionPostgreSQLProofEnv(t)
 	service := env.newService(time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC))
 	service.sessionIDStrategy = fixedSessionIDs("sesn_create")
 	service.threadIDStrategy = fixedSessionIDs("thread_create")
-	service.resourceIDStrategy = fixedSessionIDs("sesrsc_create")
 
 	created, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent:         AgentReference{ID: "agent_test"},
@@ -255,11 +254,9 @@ func (e *sessionPostgreSQLProofEnv) newService(now time.Time) *Service {
 		runtimeClient,
 		WithPageTokenSecret([]byte("session-proof-secret-12345")),
 	)
-	return NewService(
-		testAgents{},
+	return NewService(testAgents{},
 		&recordingVaultValidator{},
 		sessionStore,
-		testSessionEncryptor{},
 		WithClock(func() time.Time { return now }),
 	)
 }

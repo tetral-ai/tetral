@@ -1,5 +1,3 @@
-// Layer 1: the Engine-direction cases of protocol/behaviour-v1.cases.json
-// against the reference control server, in the test's own process.
 package reference
 
 import (
@@ -16,12 +14,6 @@ import (
 	"time"
 )
 
-// TestBehaviourCases runs every Engine-direction case of
-// protocol/behaviour-v1.cases.json against this server, as Engine's tests
-// run them against Engine: each request over HTTP as the case writes it,
-// each event read from the stream, each state and stimulus brought about by
-// the controls. A state, stimulus, step or matcher the runner does not
-// implement fails; `go test -v` lists the cases it ran.
 func TestBehaviourCases(t *testing.T) {
 	file, err := loadCases()
 	if err != nil {
@@ -38,7 +30,7 @@ func TestBehaviourCases(t *testing.T) {
 		}
 	}
 	for _, c := range file.Cases {
-		// A CLI-direction case runs against `tetral`, in the CLI's own tests.
+
 		if c.Direction != "engine" {
 			continue
 		}
@@ -88,29 +80,24 @@ func TestBehaviourCases(t *testing.T) {
 	}
 }
 
-// caseRun is one case's run against a server of its own.
 type caseRun struct {
 	t     *testing.T
 	ts    *testServer
 	bound *caseBindings
-	// what is the state or step being run, for a failure's message.
+
 	what string
-	// instance is the identity of the case's instance and firstCredential
-	// that of the credential its requests are sent under by default.
+
 	instance, firstCredential string
 	cliVersion                string
-	// keys holds each credential's connection key by its identity: the one
-	// the runner created it with, or the one its fetch returned.
+
 	keys   map[string]string
 	stream *eventStream
-	// pending are the events read from the stream while a state or stimulus
-	// looked for its own, in the order received.
+
 	pending []map[string]any
-	// sessions is each binding symbol's Session symbol and driveSets the
-	// drive set last sent for it.
+
 	sessions  map[string]string
 	driveSets map[string][]map[string]any
-	// made counts the identities the runner made up.
+
 	made int
 }
 
@@ -119,7 +106,6 @@ func (run *caseRun) fatalf(format string, args ...any) {
 	run.t.Fatalf("%s: %s", run.what, fmt.Sprintf(format, args...))
 }
 
-// symbol returns member name of with, a symbol.
 func (run *caseRun) symbol(with map[string]any, name string) string {
 	run.t.Helper()
 	symbol, isString := with[name].(string)
@@ -129,8 +115,6 @@ func (run *caseRun) symbol(with map[string]any, name string) string {
 	return symbol
 }
 
-// identity returns the identity of a symbol that a state or stimulus
-// before this one created.
 func (run *caseRun) identity(kind, symbol string) string {
 	run.t.Helper()
 	identity, err := run.bound.lookup(kind, symbol)
@@ -153,8 +137,6 @@ func (run *caseRun) control(name string, input, result any) {
 	}
 }
 
-// issue runs an instruction control for the case's instance and returns the
-// instruction's message_id.
 func (run *caseRun) issue(control string, payload map[string]any) string {
 	run.t.Helper()
 	var issued struct {
@@ -164,8 +146,6 @@ func (run *caseRun) issue(control string, payload map[string]any) string {
 	return issued.MessageID
 }
 
-// nextEvent is the next event of the case's stream: one a state or stimulus
-// read past first, then the stream's next.
 func (run *caseRun) nextEvent() map[string]any {
 	run.t.Helper()
 	if len(run.pending) > 0 {
@@ -180,7 +160,7 @@ func (run *caseRun) nextEvent() map[string]any {
 	case event := <-run.stream.events:
 		return event
 	case <-run.stream.ended:
-		// The events written before the stream ended are still to read.
+
 		select {
 		case event := <-run.stream.events:
 			return event
@@ -193,8 +173,6 @@ func (run *caseRun) nextEvent() map[string]any {
 	return nil
 }
 
-// take reads the stream up to the event with messageID, which a state or
-// stimulus consumes, and keeps the events before it for the case.
 func (run *caseRun) take(messageID string) map[string]any {
 	run.t.Helper()
 	var passed []map[string]any
@@ -208,8 +186,6 @@ func (run *caseRun) take(messageID string) map[string]any {
 	}
 }
 
-// post sends a message of the runner's own to an endpoint and requires its
-// ACK.
 func (run *caseRun) post(endpoint string, body map[string]any) {
 	run.t.Helper()
 	answer := run.ts.post(endpoint, run.keys[run.firstCredential], body)
@@ -218,8 +194,6 @@ func (run *caseRun) post(endpoint string, body map[string]any) {
 	}
 }
 
-// driveOf returns the identity of a drive symbol, which its first naming in
-// a state or stimulus creates.
 func (run *caseRun) driveOf(symbol string) string {
 	if identity, err := run.bound.lookup("drive", symbol); err == nil {
 		return identity
@@ -227,8 +201,6 @@ func (run *caseRun) driveOf(symbol string) string {
 	return run.bound.bind("drive", symbol)
 }
 
-// driveSet reads a state's or stimulus's `drives`, [{drive, access}], as the
-// drive set of an instruction.
 func (run *caseRun) driveSet(with map[string]any) []map[string]any {
 	run.t.Helper()
 	listed, isArray := with["drives"].([]any)
@@ -243,8 +215,6 @@ func (run *caseRun) driveSet(with map[string]any) []map[string]any {
 	return set
 }
 
-// prepare issues a session.prepare that creates the Session and binding of
-// with, and returns its message_id.
 func (run *caseRun) prepare(with map[string]any) (messageID, session, binding string) {
 	run.t.Helper()
 	bindingSymbol := run.symbol(with, "binding")
@@ -254,7 +224,7 @@ func (run *caseRun) prepare(with map[string]any) (messageID, session, binding st
 	run.driveSets[bindingSymbol] = run.driveSet(with)
 	messageID = run.issue("prepare", map[string]any{
 		"session_id": session, "binding_id": binding, "cwd": "/home/user/project",
-		"drives": run.driveSets[bindingSymbol], "drive_exclude": []any{}, "repositories": []any{},
+		"drives": run.driveSets[bindingSymbol], "drive_exclude": []any{},
 	})
 	return messageID, session, binding
 }
@@ -277,7 +247,7 @@ func (run *caseRun) written(with map[string]any) map[string]any {
 var caseStates = map[string]func(*caseRun, map[string]any){
 	"instance": func(run *caseRun, with map[string]any) {
 		run.instance = run.bound.bind("instance", run.symbol(with, "instance"))
-		// A case that never names its credential gives it no symbol.
+
 		run.firstCredential = "ccred_given"
 		if _, named := with["credential"]; named {
 			run.firstCredential = run.bound.bind("credential", run.symbol(with, "credential"))
@@ -388,8 +358,7 @@ var caseStimuli = map[string]func(*caseRun, map[string]any){
 	"engine_changes_drives": func(run *caseRun, with map[string]any) {
 		symbol := run.symbol(with, "binding")
 		drive := run.driveOf(run.symbol(with, "drive"))
-		// The set as it was, with this drive's access changed in its
-		// place or the drive taken out.
+
 		var set []map[string]any
 		for _, entry := range run.driveSets[symbol] {
 			access, stays := with["access"]
@@ -411,14 +380,14 @@ var caseStimuli = map[string]func(*caseRun, map[string]any){
 		}
 		run.stream.cancel()
 		run.stream, run.pending = nil, nil
-		// The server learns of the closed stream from its own read of it.
+
 		for deadline := time.Now().Add(waitLimit); run.ts.connection(run.bound.connection).StreamOpen; time.Sleep(time.Millisecond) {
 			if time.Now().After(deadline) {
 				run.fatalf("the server still holds the stream open")
 			}
 		}
 	},
-	// The budget refills by the server's clock, which moves only here.
+
 	"budget_refills": func(run *caseRun, with map[string]any) {
 		seconds, err := integer(with["seconds"])
 		if err != nil {
@@ -428,9 +397,7 @@ var caseStimuli = map[string]func(*caseRun, map[string]any){
 	},
 	"heartbeat_is_due": func(run *caseRun, _ map[string]any) { run.ts.advance(HeartbeatInterval) },
 	"stream_reaches_its_maximum_age": func(run *caseRun, _ map[string]any) {
-		// The time passes as it does for a client: a heartbeat interval at a
-		// time, each heartbeat answered, so that the lease outlives the
-		// stream.
+
 		for beats := 1; ; beats++ {
 			run.ts.advance(HeartbeatInterval)
 			conn := run.ts.connection(run.bound.connection)
@@ -494,8 +461,6 @@ var caseStimuli = map[string]func(*caseRun, map[string]any){
 	},
 }
 
-// request sends a case's request as written and holds its answer to what
-// the case requires.
 func (run *caseRun) request(request caseRequest, want caseAnswer) {
 	run.t.Helper()
 	path, err := run.bound.expandString(request.Path)
@@ -611,7 +576,7 @@ func (run *caseRun) request(request caseRequest, want caseAnswer) {
 			run.fatalf("%s %s: got the bytes %s, want %d to %d of %s", request.Method, target, shownBytes(got.body), from, to, want.Content.Of)
 		}
 	}
-	// The key of a fetched credential is known from its answer alone.
+
 	if path == "/v1/client/credential" && got.status == http.StatusOK {
 		var fetched struct {
 			CredentialID  string `json:"credential_id"`
@@ -624,7 +589,6 @@ func (run *caseRun) request(request caseRequest, want caseAnswer) {
 	}
 }
 
-// expandedList is a query value with its references replaced.
 func (run *caseRun) expandedList(value string) ([]string, error) {
 	expanded, err := run.bound.expandString(value)
 	return []string{expanded}, err
@@ -646,11 +610,6 @@ func (run *caseRun) send(method, target, key string, header http.Header, body []
 	return reply{status: response.StatusCode, header: response.Header, body: answer, err: err}
 }
 
-// declare sends a request's head with a Content-Length of declared bytes
-// and no byte of a body, and reads the answer that must come before one.
-// Go's HTTP server holds a connection whose body it left unread for half a
-// second before it closes it, which the test server's close waits for: the
-// case that declares a body takes that long.
 func (run *caseRun) declare(method, target, key string, header http.Header, declared int64) reply {
 	address := run.ts.api.Listener.Addr().String()
 	conn, err := net.DialTimeout("tcp", address, waitLimit)
@@ -675,8 +634,6 @@ func (run *caseRun) declare(method, target, key string, header http.Header, decl
 	return reply{status: response.StatusCode, header: response.Header, body: answer, err: err}
 }
 
-// openStream sends an events request; one answered 200 becomes the case's
-// stream.
 func (run *caseRun) openStream(key string, query url.Values, header http.Header) reply {
 	stream, answer := run.ts.openQuery(key, query, header)
 	if stream != nil {
@@ -688,8 +645,6 @@ func (run *caseRun) openStream(key string, query url.Values, header http.Header)
 	return answer
 }
 
-// expect holds the next event of the case's stream, or the stream's end, to
-// the case. A heartbeat is passed over unless the case expects one.
 func (run *caseRun) expect(expect caseExpect) {
 	run.t.Helper()
 	switch {
@@ -717,7 +672,7 @@ func (run *caseRun) expect(expect caseExpect) {
 			run.bound.connection, _ = event["connection_id"].(string)
 		}
 	default:
-		// A request the CLI sends is a step of a CLI-direction case.
+
 		run.fatalf("an expectation of an Engine-direction case is one event or the stream's end")
 	}
 }

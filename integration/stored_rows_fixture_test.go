@@ -97,7 +97,7 @@ func createRowsSession(ctx context.Context, t *testing.T, admin *sql.DB, client 
 		t.Fatalf("the API creates the Environment: %v", err)
 	}
 	version := 1
-	sessions = session.NewService(agents, nil, session.NewPostgreSQLSessionStore(client), nil)
+	sessions = session.NewService(agents, nil, session.NewPostgreSQLSessionStore(client))
 	response, err := sessions.Create(ctx, workspace.DefaultID, session.CreateRequest{
 		Agent: session.AgentReference{ID: created.ID, Version: &version}, EnvironmentID: environment.ID,
 	})

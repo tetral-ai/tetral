@@ -817,48 +817,6 @@ const (
 		CONSTRAINT queue_partition_counters_sequence_shape CHECK (last_sequence >= 0)
 	)`
 
-	createPostgreSQLSessionResourcesTable = `CREATE TABLE IF NOT EXISTS session_resources (
-		storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		resource_id TEXT NOT NULL,
-		type TEXT NOT NULL,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		detached_at TIMESTAMPTZ,
-		PRIMARY KEY (workspace_id, session_id, resource_id),
-		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_resources_type_shape CHECK (type = 'github_repository')
-	)`
-
-	createPostgreSQLSessionGitHubRepositoryResourcesTable = `CREATE TABLE IF NOT EXISTS session_github_repository_resources (
-		workspace_id TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		resource_id TEXT NOT NULL,
-		url TEXT NOT NULL,
-		mount_path TEXT,
-		checkout_type TEXT,
-		checkout_ref TEXT,
-		authorization_token_encrypted BYTEA NOT NULL,
-		computer_id TEXT NOT NULL,
-		path TEXT NOT NULL,
-		PRIMARY KEY (workspace_id, session_id, resource_id),
-		FOREIGN KEY (workspace_id, session_id, resource_id) REFERENCES session_resources(workspace_id, session_id, resource_id) ON DELETE CASCADE,
-		CONSTRAINT session_github_repository_checkout_shape CHECK (
-			(checkout_type IS NULL AND checkout_ref IS NULL)
-			OR (checkout_type IS NOT NULL AND checkout_type IN ('branch', 'commit') AND checkout_ref IS NOT NULL AND checkout_ref <> '')
-		),
-		CONSTRAINT session_github_repository_authorization_token_required CHECK (
-			authorization_token_encrypted IS NOT NULL
-		),
-		git_identity_name TEXT,
-		git_identity_email TEXT,
-		CONSTRAINT session_github_repository_git_identity_shape CHECK (
-			(git_identity_name IS NULL AND git_identity_email IS NULL)
-			OR (git_identity_name IS NOT NULL AND git_identity_name <> '' AND git_identity_email IS NOT NULL AND git_identity_email <> '')
-		)
-	)`
-
 	createPostgreSQLAgentsTable = `CREATE TABLE IF NOT EXISTS agents (
 		storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
 		workspace_id TEXT NOT NULL,
@@ -1057,8 +1015,6 @@ END $$`
 	createPostgreSQLQueueJobsLeasedSessionIndex             = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_leased_session ON queue_jobs(workspace_id, causal_session_id) WHERE status = 'leased' AND delivery_scope = 'session'`
 	createPostgreSQLQueueJobsPartitionSequenceIndex         = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_partition_sequence ON queue_jobs(workspace_id, partition_key, queue_partition_sequence)`
 	createPostgreSQLQueueJobsAvailableIndex                 = `CREATE INDEX IF NOT EXISTS idx_queue_jobs_available ON queue_jobs(workspace_id, kind, status, causal_session_id, delivery_scope, delivery_thread_id, control_class, priority DESC, available_at, queue_partition_sequence) WHERE status = 'pending'`
-	createPostgreSQLSessionResourcesSessionSeqIndex         = `CREATE INDEX IF NOT EXISTS idx_session_resources_session_seq ON session_resources(workspace_id, session_id, storage_sequence)`
-	createPostgreSQLSessionResourcesTypeIndex               = `CREATE INDEX IF NOT EXISTS idx_session_resources_type ON session_resources(workspace_id, session_id, type, detached_at)`
 	createPostgreSQLAgentsWorkspaceSeqIndex                 = `CREATE INDEX IF NOT EXISTS idx_agents_workspace_seq ON agents(workspace_id, storage_sequence)`
 	createPostgreSQLEnvironmentsWorkspaceSeqIndex           = `CREATE INDEX IF NOT EXISTS idx_environments_workspace_seq ON environments(workspace_id, storage_sequence)`
 	createPostgreSQLVaultsWorkspaceSeqIndex                 = `CREATE INDEX IF NOT EXISTS idx_vaults_workspace_seq ON vaults(workspace_id, storage_sequence)`
@@ -1161,8 +1117,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_session_attachment_uploads", createPostgreSQLSessionAttachmentUploadsTable},
 		{"index_session_attachment_uploads_content", "CREATE INDEX IF NOT EXISTS idx_session_attachment_uploads_content ON session_attachment_uploads(workspace_id, content_sha256)"},
 		{"index_session_attachment_uploads_check_after", "CREATE INDEX IF NOT EXISTS idx_session_attachment_uploads_check_after ON session_attachment_uploads(check_after)"},
-		{"create_session_resources", createPostgreSQLSessionResourcesTable},
-		{"create_session_github_repository_resources", createPostgreSQLSessionGitHubRepositoryResourcesTable},
 		{"create_session_provider_auth", createPostgreSQLSessionProviderAuthTable},
 		{"create_platform_provider_keys", createPostgreSQLPlatformProviderKeysTable},
 		{"create_queue_partition_counters", createPostgreSQLQueuePartitionCountersTable},
@@ -1216,8 +1170,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_queue_jobs_available", createPostgreSQLQueueJobsAvailableIndex},
 		{"index_queue_job_runner_scan", createPostgreSQLQueueJobsJobRunnerScanIndex},
 		{"index_queue_job_runner_due", createPostgreSQLQueueJobsJobRunnerDueIndex},
-		{"index_session_resources_session_seq", createPostgreSQLSessionResourcesSessionSeqIndex},
-		{"index_session_resources_type", createPostgreSQLSessionResourcesTypeIndex},
 		{"index_agents_workspace_seq", createPostgreSQLAgentsWorkspaceSeqIndex},
 		{"index_environments_workspace_seq", createPostgreSQLEnvironmentsWorkspaceSeqIndex},
 		{"index_vaults_workspace_seq", createPostgreSQLVaultsWorkspaceSeqIndex},

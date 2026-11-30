@@ -1,24 +1,3 @@
-//! Tool instructions in a Session binding owner. A `tool.execute` passes its
-//! admission steps in a fixed order, the first failing one deciding its
-//! `rejected` report, and every step precedes any side effect: its task
-//! identity against the binding's registry, the replay ledger's room, its
-//! schema, budgets and tool, its policy, then its binding. An admitted task
-//! enters its binding's registry and starts, or waits in the binding's
-//! staging queue while the binding waits for the ACK of its `prepared`
-//! report; that ACK starts the queue in arrival order
-//! ([`SessionOwner::start_staged`]). Each admitted task has its Task
-//! supervisor from its admission on, `staged` until the owner starts it. A
-//! control finds its task only in the registry of the binding it names, on
-//! its own connection, and goes to that task's supervisor.
-//!
-//! Each task's supervisor tells the owner the task's PID namespace and when
-//! its processes are confirmed gone. A connection's end discards the
-//! binding's staged tasks and ends its running ones; until every task of an
-//! ended connection is confirmed gone, and every record an earlier App
-//! Server left for the Session is, the Session is `cleanup_pending`
-//! ([`SessionOwner::cleanup_pending`]). A host process belongs to the task
-//! whose PID namespace holds it ([`SessionOwner::task_owner`]).
-
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -43,25 +22,15 @@ use serde_json::{Value, json};
 use crate::owner::{SessionMailbox, SessionMessage, SessionOwner, Shared, TaskStarter};
 use crate::record::{Binding, Record};
 
-/// What the admission of tool instructions reads besides a binding, the
-/// same for every Session of an App Server.
 #[derive(Debug, Clone)]
 pub struct ToolContext {
-    /// The `tool_execution` that every ready of this App Server advertises;
-    /// without it no tool is admitted.
     pub capability: Option<ToolExecutionCapability>,
-    /// The control socket's directory `S`, canonical.
     pub socket_directory: PathBuf,
-    /// The running `tetral`, canonical.
     pub tetral: PathBuf,
-    /// The cua-driver that `config.toml` records, as the MCP manager keeps
-    /// it.
     pub cua_driver: tokio::sync::watch::Receiver<Option<PathBuf>>,
-    /// The port of the App Server's NFS server while it listens (macOS).
     pub drive_server_port: Option<u16>,
 }
 
-/// An admitted task as its task supervisor starts it.
 #[derive(Debug, Clone)]
 pub struct TaskStart {
     pub connection_id: Id,
@@ -69,70 +38,47 @@ pub struct TaskStart {
     pub tool: ToolInput,
     pub permissions: TaskPermissions,
     pub limits: Option<VisibleLimits>,
-    /// The binding's canonical working directory.
     pub cwd: PathBuf,
-    /// The task's directory under its Session ([`store::task_directory`]).
     pub task_directory: PathBuf,
-    /// The task's private temporary directory in `T`.
     pub temporary_directory: PathBuf,
-    /// The task's record under `R/execution/` ([`cleanup::record_path`]).
     pub record: PathBuf,
     pub traceparent: Option<String>,
-    /// When the instruction was received, on the seam clock.
     pub received: Duration,
-    /// The Session's drive sync, once it is open.
     pub drive_sync: Option<Arc<dyn protocol::ports::DriveSyncPort>>,
 }
 
-/// A task its staging queue started: its `task_id`, its supervisor and the
-/// time it was staged.
 type StartedTask = (Id, SupervisorMailbox, Duration, Option<Box<Translation>>);
 
-/// What a staging queue started.
 enum Started {
     Task(StartedTask),
-    /// A local MCP call, by its `task_id`.
     Mcp(Id),
 }
 
-/// What a staged task's policy is translated from again at its start, with
-/// the binding's drives then.
 struct Translation {
     policy: Option<Value>,
     inputs: TranslationInputs,
 }
 
-/// One binding's tasks: its registry by `task_id` and its staging queue.
 #[derive(Debug, Default)]
 pub struct Tasks {
     registry: HashMap<Id, Task>,
-    /// The tasks admitted while the binding waits for its ACK or for the
-    /// report of a `session.drives`, and the `session.drives` that wait, in
-    /// arrival order.
     staged: VecDeque<Staged>,
-    /// Whether a local MCP call was handed to the MCP manager.
     mcp_used: bool,
 }
 
-/// An entry of a binding's staging queue.
 #[derive(Debug)]
 enum Staged {
-    /// A task, with the time on the seam clock it was staged.
     Task(Id, Duration),
     Drives(Box<Drives>),
 }
 
 struct Task {
-    /// Its instruction's payload's content fingerprint.
     fingerprint: String,
     kind: Kind,
     supervisor: Option<SupervisorMailbox>,
     state: TaskState,
-    /// The inode of its PID namespace, once its supervisor reported it.
     namespace: Option<u64>,
-    /// Whether its processes are confirmed gone.
     gone: bool,
-    /// While it is staged, what its policy is translated from.
     translation: Option<Box<Translation>>,
 }
 
@@ -146,8 +92,6 @@ impl std::fmt::Debug for Task {
     }
 }
 
-/// What a task runs: a tool through its Task supervisor, or a local MCP
-/// call, which the MCP manager runs and which has no process of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Execution(ExecutionTool),
@@ -158,14 +102,10 @@ enum Kind {
 enum TaskState {
     Staged,
     Started,
-    /// A close or a cancel prevented its start while it was staged.
     Prevented,
 }
 
 impl Tasks {
-    /// Prevents the start of every staged task: at once, never behind
-    /// another binding's ACK. Gives when each one with a supervisor was
-    /// staged.
     fn prevent_staged(&mut self) -> Vec<Duration> {
         let mut unstaged = Vec::new();
         for entry in std::mem::take(&mut self.staged) {
@@ -182,36 +122,26 @@ impl Tasks {
         unstaged
     }
 
-    /// The binding closes: staged tasks never start, and each makes the
-    /// `terminal` report of a cancelled staged task. Gives when each one
-    /// with a supervisor was staged.
     pub fn close(&mut self) -> Vec<Duration> {
         let unstaged = self.prevent_staged();
         self.send_all(|| SupervisorMessage::Prevent);
         unstaged
     }
 
-    /// The connection ended: staged tasks never start, and every task's
-    /// supervisor ends its task. Gives the tasks whose processes are not
-    /// yet confirmed gone, and when each discarded staged task with a
-    /// supervisor was staged.
     pub fn connection_ended(&mut self) -> (Vec<Id>, Vec<Duration>) {
         let unstaged = self.prevent_staged();
         self.send_all(|| SupervisorMessage::ConnectionEnded);
         (self.unconfirmed().cloned().collect(), unstaged)
     }
 
-    /// The App Server shuts down: every task's supervisor ends its task.
     pub fn shutdown(&self) {
         self.send_all(|| SupervisorMessage::Shutdown);
     }
 
-    /// Whether every started task's processes are confirmed gone.
     pub fn all_gone(&self) -> bool {
         self.unconfirmed().next().is_none()
     }
 
-    /// The started tasks whose processes are not yet confirmed gone.
     fn unconfirmed(&self) -> impl Iterator<Item = &Id> {
         self.registry
             .iter()
@@ -221,8 +151,6 @@ impl Tasks {
             .map(|(task_id, _)| task_id)
     }
 
-    /// Whether a local MCP call of the binding was handed to the MCP
-    /// manager, whose connections its close then waits for.
     pub fn mcp_used(&self) -> bool {
         self.mcp_used
     }
@@ -237,10 +165,6 @@ impl Tasks {
         }
     }
 
-    /// The staged tasks in arrival order up to the first staged
-    /// `session.drives`, each now started: with its supervisor and the time
-    /// it was staged, or as a local MCP call; and that `session.drives`,
-    /// which leaves the queue.
     fn start_staged(&mut self) -> (Vec<Started>, Option<Box<Drives>>) {
         let mut started = Vec::new();
         while let Some(entry) = self.staged.pop_front() {
@@ -261,20 +185,15 @@ impl Tasks {
         (started, None)
     }
 
-    /// Queues a `session.drives` behind the instructions staged before it.
     pub fn stage_drives(&mut self, drives: Drives) {
         self.staged.push_back(Staged::Drives(Box::new(drives)));
     }
 
-    /// Whether anything waits in the staging queue.
     pub fn has_staged(&self) -> bool {
         !self.staged.is_empty()
     }
 }
 
-/// The policy that stands in for an instruction's own while step 3 decides
-/// whether the instruction fails for anything but its policy, which step 4
-/// judges.
 fn stand_in_policy() -> Value {
     json!({
         "schema_version": 1,
@@ -299,8 +218,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// The admission steps of a `tool.execute`; an admitted task registers,
-    /// then starts or is staged.
     fn execute(&mut self, call: &ToolCall) -> Result<(), Body> {
         let preparation = self.preparation.as_ref().expect("a preparing owner");
         let shared = &preparation.shared;
@@ -384,8 +301,6 @@ impl<S: TaskStarter> SessionOwner<S> {
                 _ => None,
             },
         };
-        // A task waits behind the ACK, and behind a `session.drives` handled
-        // or staged before it.
         let staged = binding.state == SessionState::PreparedPendingAck
             || binding.applying.is_some()
             || binding.tasks.has_staged();
@@ -435,11 +350,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         Ok(())
     }
 
-    /// Checks 1 to 3 of an `mcp.call`: its binding, prepared or awaiting its
-    /// ACK on this connection; its identity against the binding's registry,
-    /// an identical call joining the first; and its payload. An admitted
-    /// call registers and goes to the MCP manager, which runs checks 4 and
-    /// 5, staged while the binding waits as a `tool.execute` does.
     fn mcp_call(&mut self, call: &ToolCall) -> Result<(), Body> {
         let preparation = self.preparation.as_ref().expect("a preparing owner");
         let Some(binding) = self
@@ -523,11 +433,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         Ok(())
     }
 
-    /// The admission of a `tool.stdin` or `tool.cancel`: the ledger's room,
-    /// its schema and budgets, then its task in the named binding's registry,
-    /// and for a `tool.stdin` the task's tool. An admitted control goes to
-    /// the task's supervisor; a cancel of a staged task also prevents its
-    /// start.
     fn control(&mut self, call: &ToolCall) -> Result<(), Body> {
         let payload = control_checks(call)?;
         let task = self
@@ -599,11 +504,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         Ok(())
     }
 
-    /// Starts the binding's staged tasks in arrival order, once the ACK of
-    /// its `prepared` report has made it `prepared` or the report of a
-    /// `session.drives` was handed to the outbox, before any later
-    /// instruction of the binding; a staged `session.drives` is handled in
-    /// its turn, and the tasks after it wait for its report.
     pub(crate) fn start_staged(&mut self) {
         let Some(binding) = self
             .record
@@ -644,8 +544,6 @@ impl<S: TaskStarter> SessionOwner<S> {
             }
         }
         for (task_id, supervisor, staged, translation) in tasks {
-            // A `session.drives` handled while the task waited may have
-            // changed the drives it reaches.
             if let Some(Translation { policy, mut inputs }) = translation.map(|boxed| *boxed) {
                 inputs.drives = mounts.clone();
                 if let Ok(permissions) = TaskPermissions::admit(policy.as_ref(), &inputs) {
@@ -666,10 +564,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// What a task's supervisor reported about the task: its namespace is
-    /// noted, once its processes are gone it no longer keeps its Session
-    /// `cleanup_pending`, and a task whose start was rejected leaves the
-    /// registry, so that its `task_id` names no task.
     pub(crate) fn task_event(&mut self, task: TaskKey, event: TaskEvent) {
         if event == TaskEvent::Gone {
             self.unconfirmed
@@ -708,8 +602,6 @@ impl<S: TaskStarter> SessionOwner<S> {
             TaskEvent::Gone => entry.gone = true,
             TaskEvent::Withdrawn => {}
         }
-        // The drive sync's upload triggers: the quiet period while an
-        // `exec_command` runs, and the exit of the task that wrote.
         if let crate::drives::DriveSyncSlot::Open(sync) = &self.drive_sync {
             match event {
                 TaskEvent::Started(_)
@@ -723,15 +615,12 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// After the shutdown has ended every task, tells the Connection owner
-    /// once that each of this Session's tasks is confirmed gone.
     pub(crate) fn answer_shutdown(&mut self) {
         if !self.shutting_down
             || self.shutdown_answered
             || !self.unconfirmed.is_empty()
             || !self.preparation_activity.is_empty()
             || !self.probes.is_empty()
-            || !self.clones.is_empty()
             || !self.mounting.is_empty()
             || matches!(self.drive_sync, crate::drives::DriveSyncSlot::Opening(_))
         {
@@ -752,15 +641,8 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// Whether an earlier execution of this Session may still run: a task
-    /// of an ended connection, or a record an earlier App Server left, whose
-    /// processes are not confirmed gone.
     pub(crate) fn cleanup_pending(&self) -> bool {
         !self.unconfirmed.is_empty()
-            || self
-                .clones
-                .values()
-                .any(|running| !running.current.load(std::sync::atomic::Ordering::Acquire))
             || self.preparation.as_ref().is_some_and(|preparation| {
                 preparation
                     .shared
@@ -769,10 +651,6 @@ impl<S: TaskStarter> SessionOwner<S> {
             })
     }
 
-    /// The `task_id` of the task whose PID namespace holds the host process
-    /// `pid`, among the tasks whose supervisors reported their namespace and
-    /// whose processes are not confirmed gone: a confirmed task's namespace
-    /// holds no process, and its inode may name a later namespace.
     pub(crate) fn task_owner(&self, pid: u32, reply: TaskOwnerReply) {
         let owner = process::namespace(pid).and_then(|namespace| {
             let record = self.record.as_ref()?;
@@ -787,7 +665,6 @@ impl<S: TaskStarter> SessionOwner<S> {
     }
 }
 
-/// A task as its supervisor's events name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskKey {
     pub connection_id: Id,
@@ -797,15 +674,11 @@ pub struct TaskKey {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskEvent {
-    /// The task's PID namespace.
     Started(u64),
     Gone,
-    /// Its start was rejected.
     Withdrawn,
 }
 
-/// Gives a supervisor's reports about its task back to the owner as
-/// messages.
 struct Events {
     mailbox: SessionMailbox,
     connection_id: Id,
@@ -840,9 +713,6 @@ impl TaskListener for Events {
     }
 }
 
-/// Rejects a tool instruction of a Session without an owner here: such a
-/// Session has no binding, so a `tool.execute` fails at its binding step at
-/// the latest and a control finds no task.
 pub(crate) fn unbound(shared: &Shared, call: ToolCall, reports: &dyn ReportSink) {
     let body = match call.kind {
         DownstreamType::ToolExecute if !call.recorded => rejected(
@@ -861,15 +731,12 @@ pub(crate) fn unbound(shared: &Shared, call: ToolCall, reports: &dyn ReportSink)
                 Ok(_) => binding_unavailable(),
             }
         }
-        // Its first check is its binding's.
         DownstreamType::McpCall => binding_unavailable(),
         _ => control_checks(&call).err().unwrap_or_else(task_not_found),
     };
     submit(reports, &call, body);
 }
 
-/// The binding `call` names, when it is the Session's binding on the call's
-/// connection.
 fn named_binding<'a>(record: Option<&'a Record>, call: &ToolCall) -> Option<&'a Binding> {
     record
         .and_then(|record| record.current.as_ref())
@@ -878,9 +745,6 @@ fn named_binding<'a>(record: Option<&'a Record>, call: &ToolCall) -> Option<&'a 
         })
 }
 
-/// The configured drive path and candidate mounts of a task of `binding`.
-/// A failed state open preserves the path but supplies no mount grants;
-/// the supervisor checks the open sync's mounts before launching.
 pub(crate) fn session_drives(
     drive_sync: &crate::drives::DriveSyncSlot,
     binding: &Binding,
@@ -907,10 +771,6 @@ pub(crate) fn session_drives(
     })
 }
 
-/// Steps 3 and 4 of a `tool.execute`: its schema, budgets and tool against
-/// the ready's list, then its policy, translated with `cwd` as the working
-/// directory its trusted programs are looked up from and `task_name` naming
-/// its temporary directory.
 fn validated(
     shared: &Shared,
     call: &ToolCall,
@@ -949,9 +809,6 @@ fn validated(
     Ok((payload, permissions, Translation { policy, inputs }))
 }
 
-/// The rest of step 3 for a decoded `tool`: one that the ready lists, and for
-/// `exec_command` an `input.task_id`, when given, equal to the outer
-/// `task_id`.
 fn check_tool(shared: &Shared, call: &ToolCall, tool: &ToolInput) -> Result<(), Body> {
     let listed = shared.tools.capability.as_ref().is_some_and(|capability| {
         capability
@@ -979,10 +836,6 @@ fn check_tool(shared: &Shared, call: &ToolCall, tool: &ToolInput) -> Result<(), 
     Ok(())
 }
 
-/// The rejection of a `tool.execute` that does not decode: `invalid_input`,
-/// unless it passes step 3 with a valid stand-in for its policy, its budgets
-/// measured on the instruction as sent, when its own policy decides as step 4
-/// judges it.
 fn schema_failure(shared: &Shared, call: &ToolCall) -> Body {
     let invalid = || {
         rejected(
@@ -1021,8 +874,6 @@ fn schema_failure(shared: &Shared, call: &ToolCall) -> Body {
     }
 }
 
-/// The checks of a control before its task is looked up; gives its
-/// payload.
 fn control_checks(call: &ToolCall) -> Result<DownstreamPayload, Body> {
     if !call.recorded {
         return Err(control_error(
@@ -1078,8 +929,6 @@ fn task_not_found() -> Body {
     control_error(ControlErrorCode::TaskNotFound, TASK_NOT_FOUND)
 }
 
-/// The control `call` with its decoded `payload`, as its task's supervisor
-/// takes it.
 fn control<P>(call: &ToolCall, payload: P) -> Control<P> {
     Control {
         connection_id: call.connection_id.clone(),
@@ -1089,7 +938,6 @@ fn control<P>(call: &ToolCall, payload: P) -> Control<P> {
     }
 }
 
-/// The local MCP call that `call` names.
 fn call_key(call: &ToolCall) -> mcp::CallKey {
     mcp::CallKey {
         connection_id: call.connection_id.clone(),
@@ -1108,7 +956,6 @@ fn correlation(call: &ToolCall) -> Correlation {
     }
 }
 
-/// Hands the report that answers `call` to the outbox.
 fn submit(reports: &dyn ReportSink, call: &ToolCall, body: Body) {
     let report = Report {
         correlation: correlation(call),

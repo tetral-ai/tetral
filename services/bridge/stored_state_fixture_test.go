@@ -107,7 +107,7 @@ func createStateSession(t *testing.T, admin *sql.DB, client *dbconnect.Client) (
 		t.Fatalf("the API creates the Environment: %v", err)
 	}
 	version := 1
-	response, err := session.NewService(agents, nil, session.NewPostgreSQLSessionStore(client), nil).Create(ctx, workspace.DefaultID, session.CreateRequest{
+	response, err := session.NewService(agents, nil, session.NewPostgreSQLSessionStore(client)).Create(ctx, workspace.DefaultID, session.CreateRequest{
 		Agent: session.AgentReference{ID: created.ID, Version: &version}, EnvironmentID: environment.ID,
 	})
 	if err != nil {

@@ -720,7 +720,7 @@
       ],
       "steps": [
         {"stimulus": "lease_ends"},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_1", "binding_id": "bind_none"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
+        {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "status_1", "request_message_id": "msg_none", "session_id": "sess_none", "binding_id": "bind_none", "status": "prepared", "cwd": "/workspace"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
         {"request": {"method": "GET", "path": "/v1/client/events", "query": {"protocol_version": "1", "instance_id": "${instance:I}", "credential_id": "${credential:K}", "previous_connection_id": "${connection}", "resume": "true"}}, "answer": {"status": 200}},
         {"expect": {"event": {"type": "connected", "payload": {"resumed": false}}}}
       ]
@@ -738,7 +738,6 @@
         {"request": {"method": "POST", "path": "/v1/client/heartbeat", "body": {"protocol_version": 1, "connection_id": "conn_another", "message_id": "hb_9", "request_message_id": "msg_hb_9", "heartbeat_seq": 9}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
         {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "conn_another", "message_id": "status_9", "request_message_id": "msg_9", "session_id": "sess_9", "binding_id": "bind_9", "status": "closed"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
         {"request": {"method": "POST", "path": "/v1/client/credential", "body": {"protocol_version": 1, "connection_id": "conn_another", "message_id": "cred_9", "credential_id": "ccred_9"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "conn_another", "message_id": "ticket_9", "binding_id": "bind_9"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
         {"request": {"method": "POST", "path": "/v1/client/session-status", "headers": {"Content-Type": "application/json"}, "content": "blank_over_64_kib", "invalid": true}, "answer": {"status": 413, "body": {"code": "request_too_large"}}},
         {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}"}, "invalid": true}, "answer": {"status": 400, "body": {"code": "invalid_message"}}}
       ]
@@ -753,7 +752,7 @@
       ],
       "steps": [
         {"request": {"method": "POST", "path": "/v1/client/disconnect", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "disconnect_1"}}, "answer": {"status": 200}},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_1", "binding_id": "bind_none"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
+        {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "status_1", "request_message_id": "msg_none", "session_id": "sess_none", "binding_id": "bind_none", "status": "prepared", "cwd": "/workspace"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
         {"request": {"method": "GET", "path": "/v1/client/events", "query": {"protocol_version": "1", "instance_id": "${instance:I}", "credential_id": "${credential:K}"}}, "answer": {"status": 200}},
         {"expect": {"event": {"type": "connected", "payload": {"resumed": false}}}}
       ]
@@ -780,7 +779,7 @@
         {"stimulus": "stream_ends"},
         {"request": {"method": "GET", "path": "/v1/client/events", "query": {"protocol_version": "1", "instance_id": "${instance:I}", "credential_id": "${credential:K2}", "previous_connection_id": "${connection}", "resume": "true"}, "credential": "K2"}, "answer": {"status": 200}},
         {"expect": {"event": {"type": "connected", "connection_id": "${connection}", "payload": {"resumed": true}}}},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_1", "binding_id": "bind_none"}}, "answer": {"status": 401, "body": {"code": "credential_revoked"}}}
+        {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "status_1", "request_message_id": "msg_none", "session_id": "sess_none", "binding_id": "bind_none", "status": "prepared", "cwd": "/workspace"}}, "answer": {"status": 401, "body": {"code": "credential_revoked"}}}
       ]
     },
     {
@@ -940,20 +939,6 @@
       ]
     },
     {
-      "name": "a_git_ticket_is_only_for_a_preparation_with_repositories",
-      "direction": "engine",
-      "section": "Git ticket",
-      "given": [
-        {"state": "instance", "with": {"instance": "I", "credential": "K"}},
-        {"state": "live_connection", "with": {"instance": "I", "mount": true}},
-        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
-      ],
-      "steps": [
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_1", "binding_id": "${binding:B}"}}, "answer": {"status": 409, "body": {"code": "unknown_instruction"}}},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_2", "binding_id": "bind_another"}}, "answer": {"status": 409, "body": {"code": "unknown_instruction"}}}
-      ]
-    },
-    {
       "name": "a_tool_list_report_is_acknowledged_and_checked",
       "direction": "engine",
       "section": "Tool lists",
@@ -994,7 +979,7 @@
       "steps": [
         {"stimulus": "stream_ends"},
         {"stimulus": "lease_ends"},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_1", "binding_id": "bind_none"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
+        {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "status_1", "request_message_id": "msg_none", "session_id": "sess_none", "binding_id": "bind_none", "status": "prepared", "cwd": "/workspace"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
         {"request": {"method": "GET", "path": "/v1/client/events", "query": {"protocol_version": "1", "instance_id": "${instance:I}", "credential_id": "${credential:K}", "previous_connection_id": "${connection}", "resume": "true"}}, "answer": {"status": 200}},
         {"expect": {"event": {"type": "connected", "payload": {"resumed": false}}}}
       ]
@@ -1010,7 +995,7 @@
       "steps": [
         {"request": {"method": "GET", "path": "/v1/client/events", "query": {"protocol_version": "1", "instance_id": "${instance:I}", "credential_id": "${credential:K}", "previous_connection_id": "${connection}", "resume": "true"}}, "answer": {"status": 200}},
         {"expect": {"event": {"type": "connected", "connection_id": "${connection}", "payload": {"resumed": true}}}},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_1", "binding_id": "bind_none"}}, "answer": {"status": 409, "body": {"code": "unknown_instruction"}}}
+        {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "status_1", "request_message_id": "msg_none", "session_id": "sess_none", "binding_id": "bind_none", "status": "prepared", "cwd": "/workspace"}}, "answer": {"status": 409, "body": {"code": "unknown_instruction"}}}
       ]
     },
     {

@@ -63,7 +63,7 @@ it remains forbidden from the release dependency graph.
 | 2 | `appserver` | The state-root lock, the local API server, startup, shutdown and the lifecycle task |
 | 2 | `sdk` | The typed client of the local API; it depends on `protocol` and `state` only |
 | 3 | `connection` | The Connection owner, the Report outbox, the HTTP and SSE transport to Engine and the drive transfer client |
-| 3 | `session` | The Session binding owners, the directory probe and repository clones |
+| 3 | `session` | The Session binding owners and the directory probe |
 | 4 | `execution` | The Task supervisors, the translation of `sandbox_policy`, each call's permissions, into process isolation, and the tools |
 | 4 | `drive` | The Drive sync owners, the Content cache, the drive mounts and the `DriveTransfer` interface |
 | 4 | `mcp` | The MCP manager |
@@ -136,8 +136,8 @@ object goes: library crates deny the print lints, and
 sources.
 
 Pressure metrics belong to admission boundaries. A wait inside admitted work
-does not create another family: upload progress, sync-point/final-upload waits
-and Git completion use their existing owners and diagnostics.
+does not create another family: upload progress and sync-point/final-upload
+waits use their existing owners and diagnostics.
 
 | Boundary | Existing observation | Owning evidence |
 |---|---|---|

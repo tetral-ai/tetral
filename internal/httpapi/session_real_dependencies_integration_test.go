@@ -71,11 +71,9 @@ func newSessionRealDependenciesIntegrationEnvWithEncryptor(t *testing.T, encrypt
 		runtimeClient,
 		session.WithPageTokenSecret([]byte("real-dependencies-session-secret")),
 	)
-	sessionService := session.NewService(
-		agentService,
+	sessionService := session.NewService(agentService,
 		vaultService,
 		sessionStore,
-		encryptor,
 		session.WithClock(func() time.Time { return time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC) }),
 	)
 

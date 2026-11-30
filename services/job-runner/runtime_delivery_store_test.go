@@ -1937,7 +1937,7 @@ func TestAReleaseHandsBackTheNoticesItsBindingStillOwesWhetherTheirThreadIsResid
 			if !reflect.DeepEqual(released, wantReleased) {
 				t.Fatalf("the notices after the release = %v; want %v", released, wantReleased)
 			}
-			sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(f.api)), nil, session.NewPostgreSQLSessionStore(f.api), nil)
+			sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(f.api)), nil, session.NewPostgreSQLSessionStore(f.api))
 			switch tc.after {
 			case boundAgain:
 				f.bind("bind_next_" + sessionID)
@@ -2068,7 +2068,7 @@ func TestMachineMessageFollowsItsTransaction(t *testing.T) {
 			f.write(change, true)
 			got := f.messages()
 			want := `{"change":"` + change + `","row":{"computerId":"` + f.computerID + `","kind":"cloud","workingDirectory":"/workspace",` +
-				`"networking":{"type":"unrestricted"},"repositories":[],"driveExclude":[{"driveId":"drv_assets","paths":["/cache"]}]}}`
+				`"networking":{"type":"unrestricted"},"driveExclude":[{"driveId":"drv_assets","paths":["/cache"]}]}}`
 			if len(got) != 1 || got[0].Change != change || got[0].Payload != want || got[0].Status != "queued" || got[0].Bound || got[0].ActiveJobs != 1 ||
 				!strings.HasPrefix(got[0].ID, "machine_message:mmsg_") {
 				t.Fatalf("committed %s = %+v; want one queued message %s with one job", change, got, want)

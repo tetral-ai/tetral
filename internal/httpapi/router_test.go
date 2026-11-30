@@ -105,34 +105,7 @@ func (fakeSessionService) Delete(context.Context, workspace.ID, string) (*sessio
 	return &session.DeleteResponse{ID: "sesn_router", Type: "session_deleted"}, nil
 }
 
-func (fakeSessionService) AddResource(context.Context, workspace.ID, string, session.ResourceRequest) error {
-	return &session.ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
-}
-
-func (fakeSessionService) ListResources(context.Context, workspace.ID, string, session.ResourceListOptions) (*session.ResourceListResult, error) {
-	return &session.ResourceListResult{Data: []*session.ResourceResponse{}}, nil
-}
-
-func (fakeSessionService) GetResource(context.Context, workspace.ID, string, string) (*session.ResourceResponse, error) {
-	now := time.Now().UTC()
-	return &session.ResourceResponse{
-		ID:        "sesrsc_router",
-		Type:      string(session.ResourceTypeGitHubRepository),
-		MountPath: "/workspace/router.txt",
-		CreatedAt: now,
-		UpdatedAt: now,
-	}, nil
-}
-
-func (fakeSessionService) UpdateResource(context.Context, workspace.ID, string, string, string) (*session.ResourceResponse, error) {
-	return &session.ResourceResponse{ID: "sesrsc_router", Type: string(session.ResourceTypeGitHubRepository)}, nil
-}
-
-func (fakeSessionService) DeleteResource(context.Context, workspace.ID, string, string) error {
-	return &session.ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
-}
-
-func (fakeSessionService) AddComputer(context.Context, workspace.ID, string, session.ComputerRequest, session.Idempotency) (*computer.Object, error) {
+func (fakeSessionService) AddComputer(context.Context, workspace.ID, string, computer.Entry, session.Idempotency) (*computer.Object, error) {
 	return &computer.Object{ID: "comp_router", Kind: computer.KindCloud}, nil
 }
 
@@ -494,9 +467,6 @@ func (fakeSessionService) LookupSession(_ context.Context, _ workspace.ID, id st
 	return id, nil
 }
 func (fakeSessionService) LookupThread(_ context.Context, _ workspace.ID, _ string, id string) (string, error) {
-	return id, nil
-}
-func (fakeSessionService) LookupResource(_ context.Context, _ workspace.ID, _ string, id string) (string, error) {
 	return id, nil
 }
 func (fakeSessionService) LookupSessionDeletion(_ context.Context, _ workspace.ID, id string) (string, error) {

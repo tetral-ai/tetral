@@ -1,7 +1,7 @@
 # internal/session
 
 The durable Session control-plane domain and its store. It owns the rows of
-`sessions`, `session_threads` and `session_resources`; the three status axes
+`sessions` and `session_threads`; the three status axes
 below; the `config_generation` and `installed_tools_json` columns of the Session
 row; the Session's drive bindings and provider credential bindings; and the
 signed page tokens of its lists. It enqueues the `runtime_config_update` job of
@@ -66,11 +66,11 @@ value means.
 
 ## Design rules
 
-- Every mutation that requires an idle Session (computer addition, archive,
-  resource and drive binding changes) checks `session_runtime_status.status`
+- Every mutation that requires an idle Session (computer addition, archive
+  and drive binding changes) checks `session_runtime_status.status`
   under the Session's runtime mutation lock. Archive and delete detach the
   Session's computers in the same transaction (`computer.DetachAll`).
-- A lookup (`LookupSession`, `LookupThread`, `LookupResource`, `service.go`)
+- A lookup (`LookupSession`, `LookupThread`, `service.go`)
   resolves only the identity that a public mutation authorizes; it is not a
   lock, and the mutation checks eligibility again in its own transaction.
   `LookupSession` admits every Session but a deleted one, so archived and
@@ -84,8 +84,6 @@ value means.
   Session may use, and each such model's provider has an entry or is
   platform-hosted (`validateProviderSelectors`, `service.go`). Each entry
   becomes one `session_provider_auth` row.
-- A repository's Git identity is commit configuration for that mount, not
-  authentication material, and responses return it unredacted.
 - Deleting a Session revokes its Runtime delivery authority under the Session
   arbitration lock, locking Queue rows before Inbox rows
   (`cancelSessionRuntimeCustodyForDelete`, `postgresql_store.go`).
@@ -116,7 +114,7 @@ A creation's drives are each valid and name no drive_id twice; an access is
 `read_only` or `read_write`. Each stored binding locks its drive `FOR SHARE`
 as a live drive of the workspace. The add, access-change and remove routes
 change the bindings of an idle Session only, under the runtime mutation lock,
-after the idle check of resource mutations; an access change to the access
+after the idle check of Session mutations; an access change to the access
 already bound changes and sends nothing, and the last binding can be removed.
 An addition or an access change is refused when an attached computer's
 `session.prepare` would exceed its limit with the new bindings. Each change
@@ -129,7 +127,7 @@ machines in the same transaction.
 | --- | --- |
 | Request and response types | `api.go`, `session.go` |
 | Operations | `service.go` |
-| Metadata, repository and Git identity checks | `validation.go` |
+| Metadata checks | `validation.go` |
 | Store interface and PostgreSQL statements | `store.go`, `postgresql_store.go` |
 | Computers of a creation and of the add route | `computers.go`, `postgresql_computer_store.go` |
 | Drive bindings | `drives.go`, `postgresql_drive_store.go` |

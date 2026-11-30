@@ -9348,7 +9348,7 @@
             }
           },
           "400": {
-            "description": "Query, Idempotency-Key, body shape, computer entry rule, repository or prepare-size refusal.",
+            "description": "Query, Idempotency-Key, body shape, computer entry rule or prepare-size refusal.",
             "headers": {
               "request-id": {
                 "$ref": "#/components/headers/request-id"
@@ -11016,844 +11016,6 @@
             },
             "x-error-types": [
               "not_found_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "api_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          }
-        },
-        "x-closed-query": true
-      }
-    },
-    "/v1/sessions/{session_id}/resources": {
-      "get": {
-        "operationId": "session_resources.list",
-        "summary": "List Session Resources",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "beta",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "enum": [
-                "true"
-              ]
-            },
-            "description": "Required on every Session route; any other value or a missing beta is refused."
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 20
-            },
-            "description": "A value above 100 is served as 100."
-          },
-          {
-            "name": "page",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "next_page of an earlier answer; empty asks for the first page."
-          },
-          {
-            "name": "anthropic-workspace-id",
-            "in": "header",
-            "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "A page of resources.",
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BetaManagedAgentsListSessionResources"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid path, query, header or body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "authentication_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "403": {
-            "description": "Not permitted, or anthropic-workspace-id names another workspace.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "permission_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "404": {
-            "description": "The Session (or the named child) was not found.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "not_found_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "api_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          }
-        },
-        "x-closed-query": true
-      },
-      "post": {
-        "operationId": "session_resources.create",
-        "summary": "Add Session Resource",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "beta",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "enum": [
-                "true"
-              ]
-            },
-            "description": "Required on every Session route; any other value or a missing beta is refused."
-          },
-          {
-            "name": "anthropic-workspace-id",
-            "in": "header",
-            "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BetaManagedAgentsAddSessionResourceParams"
-              }
-            }
-          }
-        },
-        "responses": {
-          "400": {
-            "description": "Invalid path, query, header or body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "authentication_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "403": {
-            "description": "Not permitted, or anthropic-workspace-id names another workspace.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "permission_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "404": {
-            "description": "The Session was not found.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "not_found_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "413": {
-            "description": "The body exceeds 1 MiB.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "request_too_large"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "api_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          }
-        },
-        "x-closed-query": true
-      }
-    },
-    "/v1/sessions/{session_id}/resources/{resource_id}": {
-      "delete": {
-        "operationId": "session_resources.delete",
-        "summary": "Delete Session Resource",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "resource_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "beta",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "enum": [
-                "true"
-              ]
-            },
-            "description": "Required on every Session route; any other value or a missing beta is refused."
-          },
-          {
-            "name": "anthropic-workspace-id",
-            "in": "header",
-            "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "400": {
-            "description": "Invalid path, query, header or body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "authentication_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "403": {
-            "description": "Not permitted, or anthropic-workspace-id names another workspace.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "permission_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "404": {
-            "description": "The Session (or the named child) was not found.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "not_found_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "409": {
-            "description": "The Session's state refuses the change: it is archived, being archived or terminated, it is not idle, or it has pending runtime work.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "413": {
-            "description": "The body exceeds 1 MiB.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "request_too_large"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "api_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          }
-        },
-        "x-closed-query": true
-      },
-      "get": {
-        "operationId": "session_resources.read",
-        "summary": "Get Session Resource",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "resource_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "beta",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "enum": [
-                "true"
-              ]
-            },
-            "description": "Required on every Session route; any other value or a missing beta is refused."
-          },
-          {
-            "name": "anthropic-workspace-id",
-            "in": "header",
-            "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The resource.",
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BetaManagedAgentsGetSessionResource"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid path, query, header or body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "authentication_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "403": {
-            "description": "Not permitted, or anthropic-workspace-id names another workspace.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "permission_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "404": {
-            "description": "The Session (or the named child) was not found.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "not_found_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "api_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          }
-        },
-        "x-closed-query": true
-      },
-      "post": {
-        "operationId": "session_resources.update",
-        "summary": "Update Session Resource",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "resource_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "beta",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "enum": [
-                "true"
-              ]
-            },
-            "description": "Required on every Session route; any other value or a missing beta is refused."
-          },
-          {
-            "name": "anthropic-workspace-id",
-            "in": "header",
-            "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BetaManagedAgentsUpdateSessionResourceParams"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The github_repository resource.",
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BetaManagedAgentsUpdateSessionResource"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid path, query, header or body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "authentication_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "403": {
-            "description": "Not permitted, or anthropic-workspace-id names another workspace.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "permission_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "404": {
-            "description": "The Session (or the named child) was not found.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "not_found_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "409": {
-            "description": "The Session state does not allow this change.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "invalid_request_error"
-            ],
-            "headers": {
-              "request-id": {
-                "$ref": "#/components/headers/request-id"
-              }
-            }
-          },
-          "413": {
-            "description": "The body exceeds 1 MiB.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "x-error-types": [
-              "request_too_large"
             ],
             "headers": {
               "request-id": {
@@ -15348,20 +14510,6 @@
           }
         }
       },
-      "BetaManagedAgentsAddSessionResourceParams": {
-        "description": "Request parameters for adding a resource to a session.",
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "description": "The route accepts no type: a `github_repository` is refused with 400 invalid_request_error and the text `a computer's repositories are fixed once it is added; only the authorization_token can be updated`, and every other type with `invalid session resource type`."
-          }
-        }
-      },
       "BetaManagedAgentsAgent": {
         "type": "object",
         "additionalProperties": false,
@@ -15837,28 +14985,6 @@
           }
         }
       },
-      "BetaManagedAgentsBranchCheckout": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "name"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "branch"
-            ]
-          },
-          "name": {
-            "description": "Branch name to check out.",
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 255
-          }
-        }
-      },
       "BetaManagedAgentsCacheCreationUsage": {
         "description": "Both are null until the first model request of the Session, or of the thread, has settled; numbers from then on.",
         "type": "object",
@@ -15883,26 +15009,6 @@
           "ephemeral_1h_input_tokens",
           "ephemeral_5m_input_tokens"
         ]
-      },
-      "BetaManagedAgentsCommitCheckout": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "sha"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "commit"
-            ]
-          },
-          "sha": {
-            "type": "string",
-            "pattern": "^[0-9a-fA-F]{40}$"
-          }
-        }
       },
       "BetaManagedAgentsCreateAgentParams": {
         "type": "object",
@@ -16024,7 +15130,7 @@
           },
           "environment_id": {
             "type": "string",
-            "description": "The one cloud computer of the Session; github_repository resources become its repositories."
+            "description": "The one cloud computer of the Session."
           },
           "computers": {
             "type": [
@@ -16034,7 +15140,7 @@
             "items": {
               "$ref": "#/components/schemas/SessionComputerEntry"
             },
-            "description": "Engine only. Excludes environment_id and resources; at least one entry must be a cloud computer."
+            "description": "Engine only. Excludes environment_id; at least one entry must be a cloud computer."
           },
           "drives": {
             "type": [
@@ -16062,15 +15168,6 @@
             "additionalProperties": {
               "type": "string",
               "maxLength": 512
-            }
-          },
-          "resources": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/BetaManagedAgentsSessionResourceParams"
             }
           },
           "vault_ids": {
@@ -16612,101 +15709,6 @@
           }
         ]
       },
-      "BetaManagedAgentsGetSessionResource": {
-        "description": "The requested session resource.",
-        "type": "object",
-        "discriminator": {
-          "propertyName": "type",
-          "mapping": {
-            "github_repository": "#/components/schemas/BetaManagedAgentsGitHubRepositoryResource"
-          }
-        },
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/BetaManagedAgentsGitHubRepositoryResource"
-          }
-        ]
-      },
-      "BetaManagedAgentsGitHubRepositoryResource": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "github_repository"
-            ]
-          },
-          "url": {
-            "type": "string"
-          },
-          "mount_path": {
-            "type": "string"
-          },
-          "checkout": {
-            "$ref": "#/components/schemas/BetaManagedAgentsRepositoryCheckout"
-          },
-          "git_identity": {
-            "description": "Absent when the resource has no git identity.",
-            "$ref": "#/components/schemas/SessionGitIdentity"
-          },
-          "created_at": {
-            "$ref": "#/components/schemas/BetaTimestamp"
-          },
-          "updated_at": {
-            "$ref": "#/components/schemas/BetaTimestamp"
-          }
-        },
-        "required": [
-          "id",
-          "type",
-          "url",
-          "mount_path",
-          "created_at",
-          "updated_at"
-        ]
-      },
-      "BetaManagedAgentsGitHubRepositoryResourceParams": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "github_repository"
-            ]
-          },
-          "url": {
-            "type": "string",
-            "minLength": 1
-          },
-          "authorization_token": {
-            "type": "string",
-            "minLength": 1
-          },
-          "mount_path": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "checkout": {
-            "$ref": "#/components/schemas/BetaManagedAgentsRepositoryCheckout"
-          },
-          "git_identity": {
-            "$ref": "#/components/schemas/SessionGitIdentity"
-          }
-        },
-        "required": [
-          "type",
-          "url",
-          "authorization_token"
-        ],
-        "description": "Only in Session creation with the top-level environment_id; becomes a repository of that cloud computer."
-      },
       "BetaManagedAgentsInputEvent": {
         "type": "object",
         "discriminator": {
@@ -16838,35 +15840,6 @@
           "data",
           "next_page"
         ]
-      },
-      "BetaManagedAgentsListSessionResources": {
-        "description": "Paginated list of resources attached to a session.",
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "data",
-          "next_page"
-        ],
-        "properties": {
-          "data": {
-            "description": "Resources for the session, ordered by `created_at`.",
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BetaManagedAgentsSessionResource"
-            }
-          },
-          "next_page": {
-            "description": "Opaque cursor for the next page. Null when no more results.",
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
       },
       "BetaManagedAgentsListSessionThreadEvents": {
         "description": "Paginated list of events for a single thread within a `session`.",
@@ -17733,194 +16706,6 @@
           }
         }
       },
-      "BetaManagedAgentsRepositoryAuthenticationError": {
-        "description": "The repository host rejected the credentials, or required credentials and received none.",
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "message",
-          "retry_status",
-          "repository_url"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "repository_authentication_error"
-          },
-          "message": {
-            "description": "Human-readable error description.",
-            "type": "string"
-          },
-          "retry_status": {
-            "description": "What the client should do next. Always `retrying`: the session keeps running without the repository.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/BetaManagedAgentsRetryStatus"
-              }
-            ]
-          },
-          "repository_url": {
-            "type": "string",
-            "minLength": 1,
-            "description": "URL of the repository."
-          }
-        }
-      },
-      "BetaManagedAgentsRepositoryCheckout": {
-        "type": "object",
-        "discriminator": {
-          "propertyName": "type",
-          "mapping": {
-            "branch": "#/components/schemas/BetaManagedAgentsBranchCheckout",
-            "commit": "#/components/schemas/BetaManagedAgentsCommitCheckout"
-          }
-        },
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/BetaManagedAgentsBranchCheckout"
-          },
-          {
-            "$ref": "#/components/schemas/BetaManagedAgentsCommitCheckout"
-          }
-        ]
-      },
-      "BetaManagedAgentsRepositoryCheckoutError": {
-        "description": "The requested branch or commit does not exist in the repository.",
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "message",
-          "retry_status",
-          "repository_url"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "repository_checkout_error"
-          },
-          "message": {
-            "description": "Human-readable error description.",
-            "type": "string"
-          },
-          "retry_status": {
-            "description": "What the client should do next. Always `retrying`: the session keeps running without the repository.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/BetaManagedAgentsRetryStatus"
-              }
-            ]
-          },
-          "repository_url": {
-            "type": "string",
-            "minLength": 1,
-            "description": "URL of the repository."
-          }
-        }
-      },
-      "BetaManagedAgentsRepositoryCloneError": {
-        "description": "The repository could not be cloned.",
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "message",
-          "retry_status",
-          "repository_url"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "repository_clone_error"
-          },
-          "message": {
-            "description": "Human-readable error description.",
-            "type": "string"
-          },
-          "retry_status": {
-            "description": "What the client should do next. Always `retrying`: the session keeps running without the repository.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/BetaManagedAgentsRetryStatus"
-              }
-            ]
-          },
-          "repository_url": {
-            "type": "string",
-            "minLength": 1,
-            "description": "URL of the repository."
-          }
-        }
-      },
-      "BetaManagedAgentsRepositoryForbiddenError": {
-        "description": "The repository host refused access to the repository.",
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "message",
-          "retry_status",
-          "repository_url"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "repository_forbidden_error"
-          },
-          "message": {
-            "description": "Human-readable error description.",
-            "type": "string"
-          },
-          "retry_status": {
-            "description": "What the client should do next. Always `retrying`: the session keeps running without the repository.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/BetaManagedAgentsRetryStatus"
-              }
-            ]
-          },
-          "repository_url": {
-            "type": "string",
-            "minLength": 1,
-            "description": "URL of the repository."
-          }
-        }
-      },
-      "BetaManagedAgentsRepositoryNotFoundError": {
-        "description": "The repository host reported the repository as not found.",
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "message",
-          "retry_status",
-          "repository_url"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "repository_not_found_error"
-          },
-          "message": {
-            "description": "Human-readable error description.",
-            "type": "string"
-          },
-          "retry_status": {
-            "description": "What the client should do next. Always `retrying`: the session keeps running without the repository.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/BetaManagedAgentsRetryStatus"
-              }
-            ]
-          },
-          "repository_url": {
-            "type": "string",
-            "minLength": 1,
-            "description": "URL of the repository."
-          }
-        }
-      },
       "BetaManagedAgentsRetryStatus": {
         "description": "What the client should do next in response to this error.",
         "type": "object",
@@ -18041,7 +16826,6 @@
           "title",
           "metadata",
           "agent",
-          "resources",
           "vault_ids",
           "outcome_evaluations",
           "usage",
@@ -18094,12 +16878,6 @@
           },
           "agent": {
             "$ref": "#/components/schemas/BetaManagedAgentsSessionAgent"
-          },
-          "resources": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BetaManagedAgentsSessionResource"
-            }
           },
           "vault_ids": {
             "description": "Vault IDs attached to the session at creation. Empty when no vaults were supplied.",
@@ -18334,11 +17112,6 @@
                 "model_request_failed_error": "#/components/schemas/BetaManagedAgentsModelRequestFailedError",
                 "mcp_connection_failed_error": "#/components/schemas/BetaManagedAgentsMcpConnectionFailedError",
                 "mcp_authentication_failed_error": "#/components/schemas/BetaManagedAgentsMcpAuthenticationFailedError",
-                "repository_authentication_error": "#/components/schemas/BetaManagedAgentsRepositoryAuthenticationError",
-                "repository_forbidden_error": "#/components/schemas/BetaManagedAgentsRepositoryForbiddenError",
-                "repository_not_found_error": "#/components/schemas/BetaManagedAgentsRepositoryNotFoundError",
-                "repository_checkout_error": "#/components/schemas/BetaManagedAgentsRepositoryCheckoutError",
-                "repository_clone_error": "#/components/schemas/BetaManagedAgentsRepositoryCloneError",
                 "computer_preparation_error": "#/components/schemas/SessionComputerPreparationError",
                 "drive_mount_error": "#/components/schemas/SessionDriveMountError",
                 "computer_cleanup_error": "#/components/schemas/SessionComputerCleanupError",
@@ -18364,21 +17137,6 @@
               },
               {
                 "$ref": "#/components/schemas/BetaManagedAgentsMcpAuthenticationFailedError"
-              },
-              {
-                "$ref": "#/components/schemas/BetaManagedAgentsRepositoryAuthenticationError"
-              },
-              {
-                "$ref": "#/components/schemas/BetaManagedAgentsRepositoryForbiddenError"
-              },
-              {
-                "$ref": "#/components/schemas/BetaManagedAgentsRepositoryNotFoundError"
-              },
-              {
-                "$ref": "#/components/schemas/BetaManagedAgentsRepositoryCheckoutError"
-              },
-              {
-                "$ref": "#/components/schemas/BetaManagedAgentsRepositoryCloneError"
               },
               {
                 "$ref": "#/components/schemas/SessionComputerPreparationError"
@@ -18541,34 +17299,6 @@
             }
           }
         }
-      },
-      "BetaManagedAgentsSessionResource": {
-        "type": "object",
-        "discriminator": {
-          "propertyName": "type",
-          "mapping": {
-            "github_repository": "#/components/schemas/BetaManagedAgentsGitHubRepositoryResource"
-          }
-        },
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/BetaManagedAgentsGitHubRepositoryResource"
-          }
-        ]
-      },
-      "BetaManagedAgentsSessionResourceParams": {
-        "type": "object",
-        "discriminator": {
-          "propertyName": "type",
-          "mapping": {
-            "github_repository": "#/components/schemas/BetaManagedAgentsGitHubRepositoryResourceParams"
-          }
-        },
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/BetaManagedAgentsGitHubRepositoryResourceParams"
-          }
-        ]
       },
       "BetaManagedAgentsSessionRetriesExhausted": {
         "description": "The turn ended because repeated errors exhausted the retry budget or an error escalated to `retry_status: 'exhausted'`.",
@@ -19766,35 +18496,6 @@
           }
         },
         "required": []
-      },
-      "BetaManagedAgentsUpdateSessionResource": {
-        "description": "The updated session resource.",
-        "type": "object",
-        "discriminator": {
-          "propertyName": "type",
-          "mapping": {
-            "github_repository": "#/components/schemas/BetaManagedAgentsGitHubRepositoryResource"
-          }
-        },
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/BetaManagedAgentsGitHubRepositoryResource"
-          }
-        ]
-      },
-      "BetaManagedAgentsUpdateSessionResourceParams": {
-        "description": "Request parameters for updating a session resource.",
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "authorization_token"
-        ],
-        "properties": {
-          "authorization_token": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
       },
       "BetaManagedAgentsUpdateVaultRequestBody": {
         "type": "object",
@@ -23093,7 +21794,6 @@
           "working_directory",
           "cwd",
           "networking",
-          "repositories",
           "drive_exclude",
           "association_state",
           "execution_state",
@@ -23143,12 +21843,6 @@
           "networking": {
             "$ref": "#/components/schemas/SessionComputerNetworking"
           },
-          "repositories": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SessionComputerRepository"
-            }
-          },
           "drive_exclude": {
             "type": "array",
             "items": {
@@ -23197,49 +21891,6 @@
             ]
           }
         }
-      },
-      "SessionComputerCheckout": {
-        "type": "object",
-        "additionalProperties": false,
-        "description": "branch requires name and forbids sha; commit requires sha and forbids name.",
-        "required": [
-          "type"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "branch",
-              "commit"
-            ]
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1
-          },
-          "sha": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
-      },
-      "SessionComputerCheckoutObject": {
-        "type": "object",
-        "discriminator": {
-          "propertyName": "type",
-          "mapping": {
-            "branch": "#/components/schemas/BetaManagedAgentsBranchCheckout",
-            "commit": "#/components/schemas/BetaManagedAgentsCommitCheckout"
-          }
-        },
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/BetaManagedAgentsBranchCheckout"
-          },
-          {
-            "$ref": "#/components/schemas/BetaManagedAgentsCommitCheckout"
-          }
-        ]
       },
       "SessionComputerCleanupError": {
         "description": "Engine only: a closed computer's machine could not remove local data; an operator must clean up. Terminal.",
@@ -23362,15 +22013,6 @@
               }
             ]
           },
-          "repositories": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/SessionComputerRepositoryRequest"
-            }
-          },
           "drive_exclude": {
             "type": [
               "array",
@@ -23395,24 +22037,6 @@
           },
           "message": {
             "type": "string"
-          }
-        }
-      },
-      "SessionComputerGitIdentity": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "name",
-          "email"
-        ],
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1
-          },
-          "email": {
-            "type": "string",
-            "minLength": 1
           }
         }
       },
@@ -23480,10 +22104,7 @@
               "stale_connection",
               "binding_conflict",
               "cleanup_pending",
-              "resource_exhausted",
-              "repository_path_exists",
-              "repository_path_forbidden",
-              "repository_preparation_failed"
+              "resource_exhausted"
             ],
             "description": "The preparation error code the machine reported (`protocol/`)."
           }
@@ -23522,101 +22143,6 @@
           "id",
           "processed_at",
           "computer_id"
-        ]
-      },
-      "SessionComputerRepository": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "id",
-          "url",
-          "checkout",
-          "mount_path",
-          "git_identity",
-          "path"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          },
-          "checkout": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SessionComputerCheckoutObject"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "mount_path": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "git_identity": {
-            "description": "Null when the repository has no git identity.",
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SessionComputerGitIdentity"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "path": {
-            "type": "string"
-          }
-        }
-      },
-      "SessionComputerRepositoryRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "url": {
-            "type": "string",
-            "description": "GitHub repository URL; null refused."
-          },
-          "authorization_token": {
-            "type": "string",
-            "description": "Required non-empty (service check); null refused."
-          },
-          "checkout": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SessionComputerCheckout"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "mount_path": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Absolute path without U+0000."
-          },
-          "git_identity": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SessionComputerGitIdentity"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "url",
-          "authorization_token"
         ]
       },
       "SessionComputerSandboxError": {
@@ -23805,24 +22331,6 @@
           "computer_id"
         ],
         "description": "Engine only: a bound drive could not be mounted on a computer."
-      },
-      "SessionGitIdentity": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1
-          },
-          "email": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "name",
-          "email"
-        ]
       },
       "SessionProviderSelector": {
         "type": "object",

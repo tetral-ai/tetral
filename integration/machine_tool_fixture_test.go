@@ -247,7 +247,7 @@ func (f *machineTools) startHub(database *dbconnect.Client, verifier *auth.Inter
 	router := computerhub.NewRouter(verifier, computerhub.WithLogger(logger),
 		computerhub.WithInstanceRoutes(computerhub.InstanceRoutes{Database: database, MaxCredentialLifetime: 24 * time.Hour, PageTokenKey: make([]byte, 32),
 			RecommendedCLIVersion: computerhub.DefaultCLIVersion, ServerURL: "https://api.tetral.test", Events: events, Requests: requests}),
-		computerhub.WithClientRoutes(computerhub.ClientRoutes{Database: database, MinCLIVersion: f.minCLIVersion, Streams: streams, GitProxyURL: "https://git.tetral.test",
+		computerhub.WithClientRoutes(computerhub.ClientRoutes{Database: database, MinCLIVersion: f.minCLIVersion, Streams: streams,
 			Blobs: f.blobs, Drives: drives, Uploads: uploads}))
 	handler := computerhub.BuildHTTPHandler(workload.NewReadiness(), router)
 	if log := f.hubDeadlines; log != nil {

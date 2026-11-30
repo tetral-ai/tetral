@@ -63,7 +63,6 @@
     },
     "db-prepare": {},
     "event-stream": {},
-    "git-proxy": {},
     "job-runner": {
       "job_runner.run_job": {
         "attributes": [

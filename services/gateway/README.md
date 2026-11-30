@@ -1147,6 +1147,8 @@ operator confirmations, help and redacted errors reach the caller.
 `TestPostgreSQLPlatformKeyCLINativeClose` runs the actual entrypoint against TLS
 PostgreSQL with spare handshakes held, checks the committed credential, and
 requires native close and process cleanup within the existing 35-second budget.
+It discards the CLI's stdout and stderr, because native error output can carry
+credentials.
 
 ### CLI phase diagnostics
 

@@ -107,7 +107,7 @@ unauthenticated.
 
 | Group | Status |
 |-------|--------|
-| Sessions | Live create/list/get/update/archive/delete, session resources, session computers (add, get), and session drive bindings (add, change access, remove) |
+| Sessions | Live create/list/get/update/archive/delete, session computers (add, get), and session drive bindings (add, change access, remove) |
 | Session threads | Live read surface under `/v1/sessions/{id}/threads` (list, get, archive) |
 | Session events | Live `POST /v1/sessions/{id}/events` (the admission-capped agent/session input path) and `GET` list. The SSE surfaces are owned by the `event-stream` service |
 | Agents | Live create/list/get (optionally at a specific version via a query parameter)/update/archive/version list. A version is read through the get route's version selector |
@@ -123,38 +123,17 @@ unauthenticated.
 `internal/httpapi/computer_handler.go` and `internal/session/computers.go`
 serve the computers of a Session on `internal/computer`, the one writer of new
 computers. Session creation takes `computers`, or the top-level
-`environment_id` as a one-computer list (a cloud computer at `/workspace`
-holding the `github_repository` entries of `resources`); `computers` with
-`environment_id`, or with a `github_repository` resource, answers `400`, and
-every Session needs at least one cloud computer. Each entry is checked in
+`environment_id` as a one-computer list (a cloud computer at `/workspace`);
+`computers` with `environment_id` answers `400`, and every Session needs at
+least one cloud computer. Each entry is checked in
 this order, and nothing is written when one fails: exactly one of
 `environment_id` and `instance_id`, the Environment or instance it names,
-`working_directory`, `networking`, `repositories` and `drive_exclude`. A
+`working_directory`, `networking` and `drive_exclude`. A
 failure answers `400 invalid_request_error`, `404 not_found_error` (an
 unknown Environment or instance), `409 instance_not_attachable_error` (a
 cloud or deregistered instance) or `409 computer_already_attached_error` (an
 instance named twice or already attached to the Session). A computer's `networking` copies its
-Environment's value at addition. Its repositories are stored as
-`github_repository` resource rows with `computer_id` and the resolved `path`
-(`mount_path`, or `<working_directory>/<name>`) and are fixed: `POST
-/resources` with a `github_repository` answers `400`, and so does `DELETE` of a
-repository resource when the Session's state admits a change (otherwise
-`409`). Token rotation stays allowed while running or rescheduling,
-including with queued input, under the existing Session mutation lock. It
-requires an active, nonterminated Session and an attached repository; it does
-not rematerialize resources or revoke Git tickets. The next authorized proxy
-request reads the new token. Two repositories of one computer
-with the same path after removing trailing slashes (except all-slash paths),
-or with URLs that name the same repository (owner and
-name compared case-insensitively, a trailing `.git` ignored), answer `400`;
-two computers of one Session may hold the same repository.
-Nested destinations are allowed and the preparation payload places ancestors
-first using lexical path components (`.` and redundant separators removed,
-`..` applied without filesystem resolution); stored/API order and supplied path
-text stay unchanged. Preparation still refuses occupied inner destinations.
-An inner destination below a repository that failed in the same preparation is
-reported failed without creating anything for it; a later preparation retries it
-after its ancestor succeeds. Drive exclusion paths are limited to 1,024
+Environment's value at addition. Drive exclusion paths are limited to 1,024
 bytes including the optional trailing slash, matching the machine protocol.
 
 `POST /v1/sessions/{session_id}/computers` adds one entry to an idle Session
@@ -191,7 +170,7 @@ answers `201`, `POST /v1/sessions/{session_id}/drives/{drive_id}` with
 `{access}` `200` (the same access changes and sends nothing) and `DELETE` of
 it `204`, each with the binding `{drive_id, access}` where it has a body.
 Each runs under the Session's runtime mutation lock with the idle check of
-resource mutations and answers `409 invalid_request_error` while the Session
+Session mutations and answers `409 invalid_request_error` while the Session
 is not idle; adding a bound drive answers `409`, changing or removing an
 unbound one `404`. An addition or access change after which an attached
 computer's `session.prepare` would exceed 65,536 bytes, with the new
@@ -294,7 +273,7 @@ mutations also read the projected Session status, which combines stored
 `session_runtime_status.status` row (`running` while any thread of any role is
 `running` or `rescheduling`, `idle` when none is; written only by
 `runtimecontrol.RefreshSessionStatusTx`). A session mutation — `update`,
-resource delete, computer addition, archive — requires the
+computer addition, archive — requires the
 projected status to equal `idle` exactly, read under the Session's runtime
 mutation lock: any non-`idle` status (`running`,
 `rescheduling`, or `terminated`) is rejected, and so is a `lifecycle_state` of
@@ -311,8 +290,6 @@ delete is likewise refused while the runtime status is `running` or
 | `vault_ids` | create-time-only; must be supplied explicitly (empty list allowed); any update payload carrying it is `400 "field is immutable"` |
 | `providers` (credential selector) | create-time-only; any update payload carrying it — an entry, `{}`, anything — is `400`; only an omitted field passes. Fixes the session's model-supply route for life; changing it means a new session. Credential *repair* (rotating the same `credential_id` through the Vault update path) is unaffected. Omitted or `{}` means platform-hosted provider access for every model (no credential row). |
 | `title`, `metadata`, runtime-visible `agent.tools` / `agent.mcp_servers` | mutable only when the session locks `idle` |
-| `github_repository` `authorization_token` | rotatable in any run state — a pure metadata write, encrypted at rest, never echoed; rotation never touches `git_identity` |
-| `github_repository` `git_identity` | create-time-only per resource, immutable for the Session, returned unredacted; it is commit authorship configuration, not authentication material |
 
 `providers` maps a provider ID to a credential, at most one entry for each
 provider. Admission checks it at create:
@@ -494,37 +471,6 @@ Events API errors use the shared SDK envelope:
 | Request body over `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` | `413 request_too_large` |
 | Admission transaction, `session_events` write, or same-transaction `queue_jobs` write fails | `5xx api_error` |
 
-### Resource lifecycle (session-scoped)
-
-Resources are public session-scoped objects whose metadata lives in Postgres.
-The one type is `github_repository`; any other type at Session creation →
-`400` "invalid session resource type".
-
-| Route | Behavior |
-| --- | --- |
-| `POST /resources` | Accepts no type: a `github_repository` → `400` "a computer's repositories are fixed once it is added; only the authorization_token can be updated" (repositories come with their computer); any other type → `400` "invalid session resource type". |
-| `POST /resources/{id}` | `github_repository` token rotation only — write-only `{authorization_token}`, encrypted at rest, returned redacted; admitted in any run state. |
-| `DELETE /resources/{id}` | No deletion succeeds. A missing resource → `404`; otherwise a Session whose state refuses the change (archived, archiving, terminated, not idle, or with pending runtime work) → `409`, and a `github_repository` of any other Session → `400`. |
-
-A `github_repository` resource admits `url`, `authorization_token`, optional
-`mount_path`, optional `checkout`, and optional `git_identity`
-(`{name, email}`, both required when the object is present). `git_identity`
-declares the default Git author and committer for that mounted repository only:
-admission requires nonempty UTF-8 values, at most 256 bytes for `name` and 254
-bytes for `email` (defined by `gitidentity.MaxNameBytes` and
-`gitidentity.MaxEmailBytes` in [the shared validator](../../internal/gitidentity/validation.go)).
-It rejects controls, format characters, angle brackets,
-leading/trailing name whitespace, all email whitespace, and leading/trailing
-`,`, `:`, `;`, double quotes, single quotes, or backslashes that Git would trim.
-Email requires exactly one `@` with nonempty parts on both sides. Unicode names,
-internal punctuation, and periods are preserved; values are never silently
-sanitized. Invalid values fail before any Session exists. The
-identity is persisted with the resource, returned unredacted from Session and
-resource reads, and cannot be changed afterward. It grants no
-repository access — `authorization_token` remains the sole clone/push
-credential. An omitted `git_identity` keeps the session-scoped platform
-identity (`Tetral Agent <session+<session_id>@agents.tetral.ai>`).
-
 ### Vault / Credential / Environment archive
 
 Each of these surfaces carries the durable soft-archive axis: `POST .../archive`
@@ -555,11 +501,10 @@ referenced by any un-GC'd session cannot be deleted (mapped
   takes no lock.
   Session-family mutations resolve identity only: one read-only SELECT of the
   canonical ID, without assembling the public object, usage, agent version or
-  provider authentication. Update, archive, event admission and resource
-  attachment accept any Session that is not deleted, so an archived or
+  provider authentication. Update, archive and event admission accept any
+  Session that is not deleted, so an archived or
   archiving Session reaches its own archive or conflict result. Thread archive
-  accepts a public, non-reviewer Thread of that Session, archived or not.
-  Resource update and deletion accept an attached Resource of that Session. A
+  accepts a public, non-reviewer Thread of that Session, archived or not. A
   target outside these rules, including another workspace's row, is `404`
   before any effect.
   Session creation retains its service-owned checks of all referenced agents,
@@ -595,7 +540,7 @@ referenced by any un-GC'd session cannot be deleted (mapped
   `{"type":"error","error":{"type","message"},"request_id"}`, with the HTTP
   status chosen independently of the error `type`. The authoritative error set
   and status mapping are in `internal/httpapi/errors.go`, including the typed
-  computer, Drive and repository errors. Two pagination families
+  computer and Drive errors. Two pagination families
   exist and a route keeps its SDK family: the `Page` shape
   (`has_more`/`first_id`/`last_id`, plain id cursors) and the `PageCursor` shape
   (`next_page`/`page`, signed opaque cursors bound to workspace, filters,
@@ -634,8 +579,8 @@ the close fence rejects admission without persisting an event or Queue job.
   `queue_jobs` rows: an admitted `user.message` writes its events and the
   `runtime_input` job together; Session delete writes the tombstone and
   cleanup identity atomically.
-- **Invariant.** Session create records the computers and resource
-  declarations in the same transaction as the Session.
+- **Invariant.** Session create records the computers in the same
+  transaction as the Session.
   The production path is
   `internal/httpapi.SessionHandler -> internal/session.Service ->
   internal/session.PostgreSQLSessionStore -> internal/dbconnect.Client`; the HTTP
@@ -649,8 +594,7 @@ the close fence rejects admission without persisting an event or Queue job.
   primitive is AES-256-GCM with random nonces
   (`internal/encryption.AES256GCMEncryptor`, aliased as `internal/vault.Encryptor`
   and constructed from a hex-encoded 256-bit master key). It encrypts inbound
-  secret material on the way in — vault credential secrets and the
-  `github_repository` `authorization_token` — and decrypts only where a read or
+  secret material on the way in — vault credential secrets — and decrypts only where a read or
   update path requires plaintext (presence flags, OAuth rotation, the bounded
   diagnostic). Secret fields are write-only in and redacted out; refreshed OAuth
   material re-enters through the same credential update path.
@@ -720,7 +664,7 @@ the close fence rejects admission without persisting an event or Queue job.
 | `internal/environment/sdk_compatibility_test.go`, `internal/environment/input_test.go` | Cloud-only Environment admission and CIDR-only networking |
 | `internal/drive/commit_test.go`, `.../redact_test.go`, `.../retention_test.go`, `.../upload_budget_test.go`, `internal/httpapi/drive_handler_test.go` | the developer drive API: commits and path rules, version reads and redaction, restore, the change list and its stream, retention and the upload budget |
 | `internal/httpapi/drive_skill_handler_test.go` | Skills published from a drive: archive rules, entries and republishing |
-| `internal/httpapi/session_computer_integration_test.go` | a Session's computers: the entry checks, additions only to an idle Session, the computers at creation, fixed repositories, one `session.prepare` for an online user computer and the `session.prepare` size limit |
+| `internal/httpapi/session_computer_integration_test.go` | a Session's computers: the entry checks, additions only to an idle Session, the computers at creation, one `session.prepare` for an online user computer and the `session.prepare` size limit |
 | `internal/httpapi/session_event_handler_test.go`, `internal/sessionevent/service_test.go`, `internal/sessionevent/idempotency_retention_test.go` | batch-atomic event admission, per-type rejection, targeted interrupt custody, idempotency-key replay/conflict, no receipt access without a key, the exact 24-hour expiry at the post-lock database admission time, rollback of a replacement, and replacement versus Cleanup pruning in either order |
 | `services/api/startup_config_error_test.go`, `.../startup_config_surface_test.go` | the process fails closed on invalid startup config |
 | `services/api/tetralapi_test.go`, `.../startup_test.go` | end-to-end service bootstrap |

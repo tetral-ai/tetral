@@ -235,7 +235,6 @@ pub fn machines(computer: &str) -> String {
         "kind": "cloud",
         "workingDirectory": "/workspace",
         "networking": null,
-        "repositories": [],
         "driveExclude": [],
     }])
     .to_string()

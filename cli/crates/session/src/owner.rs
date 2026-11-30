@@ -1,27 +1,16 @@
-//! The Session binding owner: one task per Session on this machine.
-//!
-//! The owner sets no timer for a probe's deadline: it reads the seam clock
-//! whenever it wakes and, while a probe runs, wakes at least once per
-//! recheck interval, as the Connection owner does, and acts on a passed
-//! deadline before it handles the message it woke for. Probe tasks and report
-//! outcomes come back as messages tagged with their operation or report,
-//! and a result whose operation is no longer current is discarded.
-
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use execution::cleanup::Leftovers;
 use execution::supervisor::{SupervisorMailbox, SupervisorMessage, TaskListener};
-use protocol::connection::RepositoryFailure;
 use protocol::id::{Id, SafeId};
 use protocol::local::SessionState;
 use protocol::ports::{
     Close, ConnectionPort, Drives, EntriesReply, Prepare, ProbeRequest, ProbeSlot, ReportId,
     ReportListener, ReportOutcome, ReportSink, SessionFactory, SessionHandle, TaskOwnerReply,
-    TaskOwnership, TicketAnswer, TicketRequest, ToolCall,
+    TaskOwnership, ToolCall,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -31,10 +20,7 @@ use crate::record::Record;
 use crate::tools::{self, TaskEvent, TaskKey, TaskStart, ToolContext};
 
 pub enum SessionMessage {
-    /// A tool instruction for one of this Session's bindings.
     Tool(Box<ToolCall>),
-    /// A `session.close` of one of this Session's bindings; the reply comes
-    /// once the close is admitted.
     Close {
         close: Close,
         reply: oneshot::Sender<()>,
@@ -44,20 +30,9 @@ pub enum SessionMessage {
         request: ProbeRequest,
         answer: ProbeSlot,
     },
-    /// The probe of `operation` is reaped, with its result if it wrote one.
     ProbeDone {
         operation: u64,
         output: Option<Output>,
-    },
-    GitTicket {
-        request: TicketRequest,
-        answer: TicketAnswer,
-    },
-    /// The repositories of `operation` are cloned or reused, but for
-    /// `failures`.
-    RepositoriesDone {
-        operation: u64,
-        failures: Vec<RepositoryFailure>,
     },
     Report {
         report: ReportId,
@@ -65,41 +40,31 @@ pub enum SessionMessage {
     },
     ConnectionEnded(Id),
     Shutdown,
-    /// The Connection owner routes nothing more: the owner's task ends.
     End,
     Entries(EntriesReply),
-    /// What a task's supervisor reported about its processes.
     Task {
         task: TaskKey,
         event: TaskEvent,
     },
-    /// The local MCP connections of the binding are gone.
     McpReleased {
         connection_id: Id,
         binding_id: Id,
     },
-    /// Which task, if any, the host process `pid` belongs to.
     TaskOwner {
         pid: u32,
         reply: TaskOwnerReply,
     },
-    /// The Session's drive sync opened, or the error of its sync state.
     DriveSyncOpened(Result<drive::DriveSync, String>),
-    /// A close's final upload ended with these entries.
     CloseUploaded(Vec<protocol::connection::LostChange>),
-    /// A close deleted the Session's local data; a late close's entries.
     CloseDeleted {
         lost: Vec<protocol::connection::LostChange>,
         cleanup_failures: Vec<protocol::connection::CleanupFailure>,
     },
-    /// The mounts of a preparation ended with these new failures.
     MountsDone {
         operation: u64,
         failures: Vec<drive::mount::Failure>,
     },
-    /// A `session.drives` of one of this Session's bindings.
     Drives(Box<Drives>),
-    /// A `session.drives` was handled, or stopped at the connection's end.
     DrivesApplied {
         drives: Box<Drives>,
         applied: Option<drive::binding_change::Applied>,
@@ -108,11 +73,7 @@ pub enum SessionMessage {
 
 pub type SessionMailbox = mpsc::UnboundedSender<SessionMessage>;
 
-/// Supervises the tasks of admitted commands.
 pub trait TaskStarter: Send + 'static {
-    /// The supervisor of an admitted task, `staged` until [`TaskStarter::start`],
-    /// whose reports go to `reports` and which tells `listener` about the
-    /// task's processes; `None` for a tool that no supervisor runs here.
     fn supervise(
         &mut self,
         task: TaskStart,
@@ -120,14 +81,11 @@ pub trait TaskStarter: Send + 'static {
         listener: Arc<dyn TaskListener>,
     ) -> Option<SupervisorMailbox>;
 
-    /// Starts a staged task's supervisor.
     fn start(&mut self, supervisor: &SupervisorMailbox) {
         let _ = supervisor.send(SupervisorMessage::Start);
     }
 }
 
-/// A test starter that returns no execution supervisor. Ready capabilities
-/// are assembled by the App Server, independently of this convenience type.
 #[derive(Debug, Clone, Copy)]
 pub struct NoTasks;
 
@@ -142,26 +100,18 @@ impl TaskStarter for NoTasks {
     }
 }
 
-/// The paths a preparation checks against and runs.
 #[derive(Debug, Clone)]
 pub struct RootPaths {
-    /// The state root as `TETRAL_HOME` gives it.
     pub given: PathBuf,
-    /// The state root's canonical path.
     pub canonical: PathBuf,
-    /// Its UTF-8 representation, checked at the state-root boundary before
-    /// this context is constructed, for the probe's JSON input.
     pub canonical_utf8: String,
-    /// The running executable, which runs as the directory probe.
     pub probe_program: PathBuf,
 }
 
-/// The durations an owner runs by, each a constant but for tests.
 #[derive(Debug, Clone, Copy)]
 pub struct Times {
     pub probe_limit: Duration,
     pub final_upload_wait: Duration,
-    pub git_low_speed_window: Duration,
 }
 
 impl Default for Times {
@@ -169,27 +119,21 @@ impl Default for Times {
         Times {
             probe_limit: PROBE_LIMIT,
             final_upload_wait: crate::close::FINAL_UPLOAD_WAIT,
-            git_low_speed_window: Duration::from_secs(60),
         }
     }
 }
 
-/// What every Session binding owner of an App Server shares.
 #[derive(Debug, Clone)]
 pub struct Shared {
     pub paths: Arc<RootPaths>,
     pub times: Times,
     pub tools: Arc<ToolContext>,
-    /// Which Sessions a record an earlier App Server left keeps
-    /// `cleanup_pending`.
     pub leftovers: Leftovers,
     pub drives: crate::drives::DriveContexts,
     pub activity: Arc<dyn protocol::ports::ActivitySink>,
-    /// The MCP manager, which runs the bindings' local MCP calls.
     pub mcp: Arc<dyn mcp::Calls>,
 }
 
-/// Creates the Session binding owners of an App Server.
 pub struct Factory<S> {
     shared: Shared,
     starter: S,
@@ -201,7 +145,6 @@ impl<S> Factory<S> {
     }
 }
 
-/// The test seam barrier of an unbound Session's admission before it runs.
 const UNBOUND_ADMISSION: &str = "session.unbound_admission";
 
 impl<S: TaskStarter + Clone + Sync> SessionFactory for Factory<S> {
@@ -223,9 +166,6 @@ impl<S: TaskStarter + Clone + Sync> SessionFactory for Factory<S> {
         Arc::new(Handle { mailbox })
     }
 
-    /// The admission reads the filesystem (the trusted programs' `stat`s),
-    /// so it runs on a blocking thread, never on the Connection owner's task
-    /// that calls this.
     fn unbound_tool(&self, call: ToolCall, reports: Arc<dyn ReportSink>) {
         let shared = self.shared.clone();
         tokio::task::spawn_blocking(move || {
@@ -235,12 +175,10 @@ impl<S: TaskStarter + Clone + Sync> SessionFactory for Factory<S> {
     }
 }
 
-/// The owner's answers to its drive sync's task ownership questions.
 pub(crate) fn task_ownership(mailbox: SessionMailbox) -> Arc<dyn TaskOwnership> {
     Arc::new(Handle { mailbox })
 }
 
-/// The Connection owner's handle on one owner: each call is a message.
 struct Handle {
     mailbox: SessionMailbox,
 }
@@ -273,10 +211,6 @@ impl SessionHandle for Handle {
         self.send(SessionMessage::ProbeSlot { request, answer });
     }
 
-    fn git_ticket(&self, request: TicketRequest, answer: TicketAnswer) {
-        self.send(SessionMessage::GitTicket { request, answer });
-    }
-
     fn connection_ended(&self, connection_id: Id) {
         self.send(SessionMessage::ConnectionEnded(connection_id));
     }
@@ -300,7 +234,6 @@ impl TaskOwnership for Handle {
     }
 }
 
-/// Gives each report outcome back to the owner as a message.
 pub(crate) struct ReportEvents {
     pub mailbox: SessionMailbox,
 }
@@ -313,8 +246,6 @@ impl ReportListener for ReportEvents {
     }
 }
 
-/// What an owner that prepares bindings holds beyond the admission of
-/// commands.
 pub(crate) struct Preparation {
     pub session_id: SafeId,
     pub connection: Arc<dyn ConnectionPort>,
@@ -322,7 +253,6 @@ pub(crate) struct Preparation {
     pub shared: Shared,
 }
 
-/// A spawned probe, until its task reports it reaped.
 pub(crate) struct Running {
     pub probe: Probe,
     pub final_cwd: bool,
@@ -334,53 +264,25 @@ pub(crate) struct SessionOwner<S> {
     pub starter: S,
     pub mailbox: SessionMailbox,
     pub preparation: Option<Preparation>,
-    /// Absent until the first `session.prepare` is handled.
     pub record: Option<Record>,
     pub last_operation: u64,
     pub last_request: u64,
-    /// Each slot request that may still wait, and its operation.
     pub requests: HashMap<ProbeRequest, u64>,
-    /// Each probe not yet reaped, by operation.
     pub probes: HashMap<u64, Running>,
-    /// Each git-ticket request not yet answered, and its operation.
-    pub tickets: HashMap<TicketRequest, u64>,
-    /// The clones of each operation that still run.
-    pub clones: HashMap<u64, crate::repositories::Running>,
-    /// Actual mount futures not yet answered, even after cancellation.
     pub mounting: HashSet<u64>,
-    /// One activity interval per preparation, ending after all its work.
     pub preparation_activity: HashSet<u64>,
-    /// The tasks of ended connections, by connection and `task_id`, whose
-    /// processes are not yet confirmed gone.
     pub unconfirmed: HashSet<(Id, Id)>,
-    /// The started tasks not yet ended, by connection and `task_id`, as the
-    /// Connection owner's task pressure point counts them.
     pub running: HashSet<(Id, Id)>,
-    /// The bindings, by connection and `binding_id`, whose local MCP
-    /// connections are being closed: their processes are managed
-    /// descendants of the binding.
     pub mcp_releasing: HashSet<(Id, Id)>,
-    /// The App Server's shutdown has ended every task.
     pub shutting_down: bool,
-    /// The Connection owner was told that every task is confirmed gone.
     pub shutdown_answered: bool,
     pub drive_sync: crate::drives::DriveSyncSlot,
-    /// The text last reported for each drive while the sync state could not
-    /// be opened.
     pub open_failures: HashMap<String, String>,
-    /// A `session.drives` whose handling waits for the drive sync to open.
     pub drives_waiting: Option<crate::drives::PendingChange>,
     pub closing: Option<crate::close::Closing>,
-    /// The report of the close completed on the current connection.
     pub saved: Option<crate::close::Saved>,
-    /// The instructions it took: each `session.prepare`, `session.close`,
-    /// `session.drives` and tool instruction.
     pub received: u64,
-    /// Whether it was created for a close of a Session with no record, and
-    /// so ends once its reports have their outcomes.
     pub recordless: bool,
-    /// The `closed` reports of a record-less owner still waiting for their
-    /// outcomes.
     pub closed_reports: Vec<ReportId>,
 }
 
@@ -429,8 +331,6 @@ impl<S: TaskStarter> SessionOwner<S> {
             last_request: 0,
             requests: HashMap::new(),
             probes: HashMap::new(),
-            tickets: HashMap::new(),
-            clones: HashMap::new(),
             mounting: HashSet::new(),
             preparation_activity: HashSet::new(),
             unconfirmed: HashSet::new(),
@@ -471,17 +371,11 @@ impl<S: TaskStarter> SessionOwner<S> {
                 cleanup_failures,
             } => self.close_deleted(lost, cleanup_failures),
             SessionMessage::Prepare(prepare) => {
-                // The Connection owner counts it as a record from now on.
                 self.recordless = false;
                 self.prepare(*prepare);
             }
             SessionMessage::ProbeSlot { request, answer } => self.probe_slot(request, answer),
             SessionMessage::ProbeDone { operation, output } => self.probe_done(operation, output),
-            SessionMessage::GitTicket { request, answer } => self.git_ticket(request, answer),
-            SessionMessage::RepositoriesDone {
-                operation,
-                failures,
-            } => self.repositories_done(operation, failures),
             SessionMessage::Report { report, outcome } => {
                 if !self.closed_report_outcome(report) {
                     self.report_outcome(report, outcome);
@@ -523,8 +417,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// The time until the owner must read the clock again, while a probe
-    /// runs that has not been killed.
     fn wake_in(&self) -> Option<Duration> {
         let next = self
             .probes
@@ -538,8 +430,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         )
     }
 
-    /// Kills each probe whose time has passed; its preparation fails with
-    /// `cwd_check_timeout`, and its slot stays taken until it is reaped.
     fn check_deadlines(&mut self) {
         let now = state::seams::now();
         let passed: Vec<u64> = self
@@ -557,9 +447,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// Step 1 and 2 of a close of the current binding: it enters `closing`,
-    /// its preparation ends, retries of its reports stop, its staged tasks
-    /// never start and its running ones end.
     pub(crate) fn close_binding(&mut self, close: &Close) {
         let Some(binding) = self
             .record
@@ -590,9 +477,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// The bindings of the ended connection become `unavailable`; a running
-    /// preparation of one ends, its staged tasks are discarded and its
-    /// running ones end.
     fn connection_ended(&mut self, connection: &Id) {
         let current = self
             .record
@@ -639,8 +523,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// Ends the binding's local MCP calls and closes its MCP connections;
-    /// until their processes have exited, a close waits for them.
     fn release_mcp(&mut self, (connection_id, binding_id): (Id, Id), release: mcp::Release) {
         let Some(preparation) = &self.preparation else {
             return;
@@ -675,9 +557,6 @@ impl<S: TaskStarter> SessionOwner<S> {
             }
         }
         let operations: Vec<u64> = self.preparation_activity.iter().copied().collect();
-        for running in self.clones.values() {
-            let _ = running.kill.send(true);
-        }
         for operation in operations {
             self.end_operation(operation);
         }
@@ -688,7 +567,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         let finished: Vec<u64> = self.preparation_activity.iter().copied().filter(|operation| {
             (!self.is_preparing(*operation) || self.shutting_down)
                 && !self.probes.contains_key(operation)
-                && !self.clones.contains_key(operation)
                 && !self.mounting.contains(operation)
                 && !matches!(&self.drive_sync, crate::drives::DriveSyncSlot::Opening(waiting) if waiting.contains(operation))
         }).collect();
@@ -703,15 +581,7 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// Ends `operation`: a slot request it still has is withdrawn, its probe
-    /// killed and its clones told that it is no longer current. Its result,
-    /// if one comes, is discarded since no binding holds the operation any
-    /// more.
     pub(crate) fn end_operation(&mut self, operation: u64) {
-        self.tickets.retain(|_, waiting| *waiting != operation);
-        if let Some(running) = self.clones.get(&operation) {
-            running.current.store(false, Ordering::Release);
-        }
         let withdrawn: Vec<ProbeRequest> = self
             .requests
             .iter()
@@ -761,7 +631,6 @@ mod tests {
         Id::new(value).unwrap()
     }
 
-    /// A record whose current binding is `bind_1` of operation 1.
     fn record_with(state: SessionState) -> Record {
         Record {
             current: Some(Binding {
@@ -770,7 +639,6 @@ mod tests {
                 requested_cwd: AbsolutePath::new("/project").unwrap(),
                 create_cwd: false,
                 validated_cwd: None,
-                cwd_repositories: Vec::new(),
                 cwd: (state == SessionState::Prepared)
                     .then(|| AbsolutePath::new("/project").unwrap()),
                 state,
@@ -779,8 +647,6 @@ mod tests {
                 operation: 1,
                 waiting: Vec::new(),
                 reports: Vec::new(),
-                repositories: Vec::new(),
-                repository_failures: Vec::new(),
                 drives: Vec::new(),
                 drive_exclude: Vec::new(),
                 drive_mount_failures: Vec::new(),
@@ -791,13 +657,10 @@ mod tests {
         }
     }
 
-    /// What the owners of the tests share: an App Server whose ready lists
-    /// every tool.
     fn shared() -> Shared {
         shared_listing(&["exec_command", "edit", "view_image"])
     }
 
-    /// [`shared`], with a ready that lists only `tools`.
     fn shared_listing(tools: &[&str]) -> Shared {
         let capability = json!({
             "schema_version": 1,
@@ -838,7 +701,6 @@ mod tests {
         }
     }
 
-    /// The `task_id` and code of each `rejected` report submitted.
     #[derive(Default)]
     struct Rejections(Mutex<Vec<(String, String)>>);
 
@@ -857,7 +719,6 @@ mod tests {
     impl ReportSink for Rejections {
         fn submit(&self, submission: Submission) -> ReportId {
             let bytes = (submission.build)(&id("conn_1"), &id("r1")).unwrap();
-            // A close's `closed` report is not counted.
             if let Ok(ToolStatus::Execution(ExecutionReport::Rejected { header, error })) =
                 protocol::decode::<ToolStatus>(&bytes)
             {
@@ -872,13 +733,10 @@ mod tests {
         fn add_final(&self, _report: ReportId, _instruction: Id) {}
     }
 
-    /// Starts an owner whose Session's current binding is `bind_1`, prepared,
-    /// with the rejections it submits.
     fn owner_with_binding<S: TaskStarter>(starter: S) -> (SessionMailbox, Arc<Rejections>) {
         owner_with_binding_in(starter, shared())
     }
 
-    /// [`owner_with_binding`] with `shared`.
     fn owner_with_binding_in<S: TaskStarter>(
         starter: S,
         shared: Shared,
@@ -897,7 +755,6 @@ mod tests {
         (mailbox, rejections)
     }
 
-    /// Returns once the owner has handled every message sent before.
     async fn handled(mailbox: &SessionMailbox) {
         let (reply, read) = oneshot::channel();
         let entries = SessionMessage::Entries(Box::new(move |_| {
@@ -921,15 +778,6 @@ mod tests {
         }
         fn probe_slot_withdraw(&self, _session_id: &SafeId, request: ProbeRequest) {
             self.withdrawn.lock().unwrap().push(request);
-        }
-        fn fetch_git_ticket(
-            &self,
-            _: &SafeId,
-            _: TicketRequest,
-            _: &Id,
-            _: &Id,
-            _: Option<String>,
-        ) {
         }
         fn probe_slot_free(&self) {
             self.freed.fetch_add(1, Ordering::SeqCst);
@@ -969,7 +817,6 @@ mod tests {
         fn add_final(&self, _report: ReportId, _instruction: Id) {}
     }
 
-    /// Keeps each report's listener, for the test to give its outcome.
     #[derive(Default)]
     struct HeldReports(Mutex<Vec<Option<Arc<dyn ReportListener>>>>);
 
@@ -1102,7 +949,7 @@ mod tests {
     fn prepare_binding(binding: &str) -> SessionMessage {
         let payload = json!({
             "session_id": "sess_1", "binding_id": binding, "cwd": "/project",
-            "drives": [], "drive_exclude": [], "repositories": [],
+            "drives": [], "drive_exclude": [],
         });
         SessionMessage::Prepare(Box::new(Prepare {
             connection_id: id("conn_1"),
@@ -1132,8 +979,6 @@ mod tests {
         assert_eq!(connection.freed.load(Ordering::SeqCst), 1);
         assert!(owner.probes.is_empty());
         assert!(reports.0.lock().unwrap().is_empty());
-        // An attempted spawn of the missing executable would fail this
-        // still-preparing binding and report failure. Neither occurs.
         assert_eq!(
             owner
                 .record
@@ -1158,8 +1003,6 @@ mod tests {
         let program = directory.path().join("missing-probe");
         assert!(!program.exists());
         let (mut owner, connection, reports) = probe_owner(program);
-        // A new binding can retry after failed spawn. Every grant returns
-        // exactly once without installing a running-probe owner.
         for (index, binding) in ["bind_1", "bind_2"].into_iter().enumerate() {
             owner.handle(prepare_binding(binding));
             let request = connection.requests.lock().unwrap()[index];
@@ -1189,10 +1032,6 @@ mod tests {
         assert!(connection.withdrawn.lock().unwrap().is_empty());
     }
 
-    /// The close's reply, which the owner sends once it admits the close, as
-    /// both the closer and the starter see it: the starter checks at each
-    /// start whether the close was already admitted, so a start that follows
-    /// the admission is seen however soon after it comes.
     #[derive(Clone)]
     struct CloseAdmitted(Arc<Mutex<(oneshot::Receiver<()>, bool)>>);
 
@@ -1242,9 +1081,6 @@ mod tests {
         }
     }
 
-    /// The barrier releases both senders at once but does not decide which
-    /// message reaches the mailbox first; the second sender waits until the
-    /// first one's message is in the mailbox, so each order is tested.
     struct Turn {
         after: Option<oneshot::Receiver<()>>,
         then: Option<oneshot::Sender<()>>,
@@ -1280,13 +1116,11 @@ mod tests {
     }
 
     struct Outcome {
-        /// Whether the command was rejected rather than started.
         refused: bool,
         starts_after_close: usize,
         starts: usize,
     }
 
-    /// A policy that every admission step admits.
     fn admitted_policy() -> serde_json::Value {
         json!({
             "schema_version": 1,
@@ -1295,7 +1129,6 @@ mod tests {
         })
     }
 
-    /// A `tool.execute` of `bind_1` that every other admission step admits.
     fn tool(task_id: &str) -> SessionMessage {
         execute(
             task_id,
@@ -1305,7 +1138,6 @@ mod tests {
         )
     }
 
-    /// A `tool.execute` of `bind_1` running `tool` with `input` under `policy`.
     fn execute(
         task_id: &str,
         tool: &str,
@@ -1396,9 +1228,6 @@ mod tests {
         }
     }
 
-    /// Whether the owner finishes the first message before the second arrives
-    /// depends on scheduling, so one round can miss an owner that interleaves
-    /// its messages; this many rounds make it fail reliably.
     const ROUNDS: usize = 200;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1498,7 +1327,6 @@ mod tests {
     #[tokio::test]
     async fn a_close_of_another_binding_leaves_the_current_binding_admitting() {
         let starts = Arc::new(AtomicUsize::new(0));
-        // No close of `bind_1` comes, so its reply stays open and unsent.
         let (_open, never) = oneshot::channel();
         let (mailbox, rejections) = owner_with_binding(CountingStarter {
             starts: starts.clone(),
@@ -1519,8 +1347,6 @@ mod tests {
         assert_eq!(starts.load(Ordering::SeqCst), 1);
     }
 
-    /// The entry of a Session whose running probe of operation 1 has the
-    /// given deadline once the owner has taken that probe's `output`.
     async fn entry_after_probe_done(deadline: Duration, output: Option<Output>) -> SessionEntry {
         let (mailbox, messages) = mpsc::unbounded_channel();
         let preparation = Preparation {
@@ -1555,13 +1381,74 @@ mod tests {
         entries.await.unwrap().remove(0)
     }
 
+    #[derive(Debug, Default)]
+    struct PreparationActivity(Mutex<Vec<&'static str>>);
+
+    impl protocol::ports::ActivitySink for PreparationActivity {
+        fn tool_instruction_arrived(&self, _: Duration) {}
+        fn exec_started(&self) {}
+        fn exec_exited(&self, _: Duration) {}
+        fn mcp_call_started(&self) {}
+        fn mcp_call_ended(&self, _: Duration) {}
+        fn preparation_started(&self, _: Duration) {
+            self.0.lock().unwrap().push("started");
+        }
+        fn preparation_ended(&self, _: Duration) {
+            self.0.lock().unwrap().push("ended");
+        }
+    }
+
+    #[tokio::test]
+    async fn preparation_activity_ends_when_its_final_probe_is_reaped_and_not_at_the_report_ack() {
+        let activity = Arc::new(PreparationActivity::default());
+        let mut shared = shared();
+        shared.activity = activity.clone();
+        let (mailbox, messages) = mpsc::unbounded_channel();
+        let preparation = Preparation {
+            session_id: SafeId::new("sess_1").unwrap(),
+            connection: Arc::new(TestConnection::default()),
+            reports: Arc::new(PreparationReports::default()),
+            shared,
+        };
+        let mut owner = SessionOwner::new(Some(preparation), NoTasks, mailbox.clone());
+        owner.record = Some(record_with(SessionState::Preparing));
+        owner.preparation_activity.insert(1);
+        owner.probes.insert(
+            1,
+            Running {
+                probe: Probe::reaped(),
+                final_cwd: true,
+                deadline: state::seams::now() + Duration::from_secs(60),
+                killed: false,
+            },
+        );
+        tokio::spawn(own(owner, messages));
+        handled(&mailbox).await;
+        assert!(activity.0.lock().unwrap().is_empty());
+        let entered = Output::Entered {
+            cwd: "/project".to_owned(),
+        };
+        let done = SessionMessage::ProbeDone {
+            operation: 1,
+            output: Some(entered),
+        };
+        assert!(mailbox.send(done).is_ok());
+        let (reply, entries) = oneshot::channel();
+        let read = SessionMessage::Entries(Box::new(move |entries| {
+            let _ = reply.send(entries);
+        }));
+        assert!(mailbox.send(read).is_ok());
+        let entry = entries.await.unwrap().remove(0);
+        assert_eq!(entry.state, SessionState::PreparedPendingAck);
+        assert_eq!(*activity.0.lock().unwrap(), ["ended"]);
+    }
+
     #[tokio::test]
     async fn a_probe_result_taken_after_the_probe_deadline_fails_the_preparation_with_the_timeout()
     {
         let passed = state::seams::now().saturating_sub(Duration::from_millis(1));
         let entered = Output::Entered {
             cwd: "/project".to_owned(),
-            repositories: Vec::new(),
         };
         let entry = entry_after_probe_done(passed, Some(entered)).await;
         assert_eq!(entry.state, SessionState::Failed);
@@ -1585,7 +1472,6 @@ mod tests {
         );
     }
 
-    /// Reports and task starts, in the order they happened.
     #[derive(Clone, Default)]
     struct Ordered(Arc<Mutex<Vec<String>>>);
 
@@ -1656,7 +1542,6 @@ mod tests {
             .unwrap(),
             traceparent: None,
         };
-        // No drive context comes, so the handling waits for its drive sync.
         mailbox
             .send(SessionMessage::Drives(Box::new(drives.clone())))
             .unwrap();
@@ -1671,7 +1556,6 @@ mod tests {
             .unwrap();
         handled(&mailbox).await;
         assert_eq!(*ordered.0.lock().unwrap(), ["applied msg_drives", "start"]);
-        // Its permissions are translated again with the drives then.
         let messages = &mut supervised.lock().unwrap()[0];
         assert!(matches!(
             messages.try_recv(),

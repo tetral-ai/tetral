@@ -25,9 +25,6 @@ import (
 	"github.com/tetral-ai/tetral/integration/transporttest"
 )
 
-// Generations change only mounted TLS material in the original fixture input.
-// Both translators still own every resource. The served policy graph is never
-// patched to make a negative handshake or reload succeed.
 type edgeTLSMaterial struct {
 	Leaves map[string]transporttest.Leaf
 	Trust  []byte
@@ -111,8 +108,7 @@ func requireOnlyEdgeTLSMaterialDelta(t *testing.T, fixture *envoyGatewayTranslat
 				if certificate := secret.GetTlsCertificate(); certificate != nil {
 					for role, leaf := range material.Leaves {
 						if bytes.Equal(certificate.GetCertificateChain().GetInlineBytes(), fixture.Leaves[role].Certificate) {
-							// Preserve the whole DataSource, including unknown fields. Only its
-							// already-selected inline byte value changes.
+
 							edgeReplaceInlineTLSBytes(t, certificate.CertificateChain, leaf.Certificate)
 							edgeReplaceInlineTLSBytes(t, certificate.PrivateKey, leaf.Key)
 							changedRoles[role] = true
@@ -169,19 +165,19 @@ func TestPostgreSQLEnvoyGatewayTLSLifecycle(t *testing.T) {
 				if profile == "hardened" {
 					nextAuthority = transporttest.Must(transporttest.NewAuthority("native-edge-next"))
 					nextLeaves = map[string]transporttest.Leaf{}
-					for _, role := range []string{"edge", "auth", "api", "event-stream", "git-proxy"} {
+					for _, role := range []string{"edge", "auth", "api", "event-stream"} {
 						old := fixture.Leaves[role]
 						nextLeaves[role] = transporttest.Must(nextAuthority.ValidLeaf(old.Parsed.DNSNames[0], old.Parsed.URIs[0].String()))
 					}
 					overlap := append(append([]byte(nil), fixture.Authority.PEM...), nextAuthority.PEM...)
-					for _, role := range []string{"auth", "api", "event-stream", "git-proxy"} {
+					for _, role := range []string{"auth", "api", "event-stream"} {
 						lifecycle.projectHTTP(t, role, "overlap-old", overlap, fixture.Leaves[role])
 					}
 					lifecycle.projectCheck(t, "overlap-old", overlap, fixture.Leaves["auth"])
 					lifecycle.restartCheck(t)
 					overlapMaterial := edgeTLSMaterial{Leaves: publicMaterial.Leaves, Trust: overlap}
 					fixture.Control.publishSecrets(t, translateEdgeTLSGeneration(t, fixture, "native-overlap-old-leaves", overlapMaterial))
-					for _, role := range []string{"auth", "api", "event-stream", "git-proxy"} {
+					for _, role := range []string{"auth", "api", "event-stream"} {
 						edge.assertTLSRole(t, f, role, edgeTLSRoleStatus(role), 1, fixture.Leaves["edge"].Parsed.SerialNumber.String())
 					}
 					if f.snapshot(t, "tls-held").Ended {
@@ -190,8 +186,8 @@ func TestPostgreSQLEnvoyGatewayTLSLifecycle(t *testing.T) {
 					newMaterial := edgeTLSMaterial{Leaves: map[string]transporttest.Leaf{"public-api": publicLeaf, "edge": nextLeaves["edge"]}, Trust: overlap}
 					fixture.Control.publishSecrets(t, translateEdgeTLSGeneration(t, fixture, "native-next-edge-leaf", newMaterial))
 					lifecycle.projectCheck(t, "overlap-new", overlap, nextLeaves["auth"])
-					lifecycle.restartCheck(t) // Force the new Check handshake; no retained-channel assumption.
-					for _, role := range []string{"auth", "api", "event-stream", "git-proxy"} {
+					lifecycle.restartCheck(t)
+					for _, role := range []string{"auth", "api", "event-stream"} {
 						lifecycle.projectHTTP(t, role, "overlap-new", overlap, nextLeaves[role])
 						lifecycle.handOverHTTP(t, role)
 						edge.assertTLSRole(t, f, role, edgeTLSRoleStatus(role), 1, nextLeaves["edge"].Parsed.SerialNumber.String())
@@ -222,49 +218,46 @@ func TestPostgreSQLEnvoyGatewayTLSLifecycle(t *testing.T) {
 						old.join(t)
 					}
 				}, func() {
-					// The test's clients keep finished connections open in their
-					// idle pools; the edge waits on them until they close.
+
 					f.client.closeIdleConnections()
 					edge.transport.CloseIdleConnections()
 					f.developer.closeIdleConnections()
 				})
-				for _, role := range []string{"auth", "api", "event-stream", "git-proxy"} {
+				for _, role := range []string{"auth", "api", "event-stream"} {
 					lifecycle.http[role].join(t)
 				}
 				lifecycle.stopCheck()
 				if profile == "hardened" {
-					for _, role := range []string{"auth", "api", "event-stream", "git-proxy"} {
+					for _, role := range []string{"auth", "api", "event-stream"} {
 						lifecycle.projectHTTP(t, role, "retired", nextAuthority.PEM, nextLeaves[role])
 						lifecycle.restartHTTP(t, role)
 					}
 					lifecycle.projectCheck(t, "retired", nextAuthority.PEM, nextLeaves["auth"])
 				} else {
-					for _, role := range []string{"auth", "api", "event-stream", "git-proxy"} {
+					for _, role := range []string{"auth", "api", "event-stream"} {
 						lifecycle.restartHTTP(t, role)
 					}
 				}
 				lifecycle.restartCheck(t)
 				fixture.Snapshot = retired
 				startEnvoyGatewayProxy(edge.ctx, t, fixture)
-				fixture.Snapshot = original // All later generation comparisons retain the original reference graph.
+				fixture.Snapshot = original
 				edgeAwaitReady(edge.ctx, t, fixture)
 				edge.assertPublicTLSLeaf(t, publicLeaf)
 				if profile == "hardened" {
-					for _, role := range []string{"auth", "api", "event-stream", "git-proxy"} {
+					for _, role := range []string{"auth", "api", "event-stream"} {
 						edge.assertTLSRole(t, f, role, edgeTLSRoleStatus(role), 1, nextLeaves["edge"].Parsed.SerialNumber.String())
 					}
-					// A fresh old client cannot be hidden by an established pre-retirement channel.
+
 					oldClient := translateEdgeTLSGeneration(t, fixture, "old-edge-after-retirement", edgeTLSMaterial{Leaves: map[string]transporttest.Leaf{"public-api": publicLeaf, "edge": fixture.Leaves["edge"]}, Trust: nextAuthority.PEM})
 					fixture.Control.publishSecrets(t, oldClient)
 					lifecycle.restartCheck(t)
 					edge.assertTLSRole(t, f, "api", 503, 0, "")
 					fixture.Control.publishSecrets(t, retired)
 					lifecycle.restartCheck(t)
-					// Deliberately serve a valid old peer: its owning loader must
-					// trust its own leaf as well as the current edge. Envoy's
-					// retired trust stays new-only and must reject that peer.
+
 					oldPeerTrust := append(append([]byte(nil), fixture.Authority.PEM...), nextAuthority.PEM...)
-					for _, role := range []string{"auth", "api", "event-stream", "git-proxy"} {
+					for _, role := range []string{"auth", "api", "event-stream"} {
 						lifecycle.projectHTTP(t, role, "old-server-after-retirement", oldPeerTrust, fixture.Leaves[role])
 						lifecycle.restartHTTP(t, role)
 						edge.assertTLSRole(t, f, role, 503, 0, "")
@@ -324,8 +317,6 @@ func edgeTLSRoleStatus(role string) int {
 	switch role {
 	case "auth":
 		return 400
-	case "git-proxy":
-		return 401
 	default:
 		return 200
 	}
@@ -336,22 +327,20 @@ func (edge *translatedPublicEdge) assertTLSRole(t *testing.T, f *publicProjectio
 	receiver := edge.lifecycle.http[role]
 	before, _ := receiver.receipt()
 	checks := edgeAuthCheckCount(edge.ctx, t, edge.fixture.Ports.Admin)
-	method, path, key, host := "GET", "/v1/sessions/"+f.session+"?beta=true", edge.key, "api.localhost"
+	method, path, key := "GET", "/v1/sessions/"+f.session+"?beta=true", edge.key
 	switch role {
 	case "auth":
 		method, path, key = "POST", "/v1/oauth/token", ""
 	case "event-stream":
 		path = "/v1/sessions/" + f.session + "/events/stream?beta=true"
-	case "git-proxy":
-		path, key, host = "/github.com/tetral-ai/public/info/refs?service=git-upload-pack", "", "git.localhost"
 	}
-	request := transporttest.Must(http.NewRequestWithContext(edge.ctx, method, fmt.Sprintf("https://%s:%d%s", host, edge.fixture.Ports.HTTPS, path), nil))
+	request := transporttest.Must(http.NewRequestWithContext(edge.ctx, method, fmt.Sprintf("https://api.localhost:%d%s", edge.fixture.Ports.HTTPS, path), nil))
 	request.Header.Set("Content-Type", "application/json")
 	if key != "" {
 		request.Header.Set("X-Api-Key", key)
 	}
 	if role == "auth" {
-		// The probe of Auth is an exchange with no body.
+
 		request = enginetest.InvalidRequest(request)
 	}
 	response, err := edge.client.Do(request)
@@ -388,7 +377,7 @@ func (edge *translatedPublicEdge) assertTLSNegatives(t *testing.T, f *publicProj
 	t.Helper()
 	fixture, lifecycle := edge.fixture, edge.lifecycle
 	unknown := transporttest.Must(transporttest.NewAuthority("untrusted-edge-negative"))
-	for _, role := range []string{"auth", "api", "event-stream", "git-proxy"} {
+	for _, role := range []string{"auth", "api", "event-stream"} {
 		edge.assertTLSRole(t, f, role, edgeTLSRoleStatus(role), 1, fixture.Leaves["edge"].Parsed.SerialNumber.String())
 		wrong := transporttest.Must(fixture.Authority.ValidLeaf("wrong-backend.edge.test", fixture.Leaves[role].Parsed.URIs[0].String()))
 		lifecycle.projectHTTP(t, role, "wrong-san", fixture.Authority.PEM, wrong)
@@ -397,9 +386,7 @@ func (edge *translatedPublicEdge) assertTLSNegatives(t *testing.T, f *publicProj
 		lifecycle.projectHTTP(t, role, "restored-san", fixture.Authority.PEM, fixture.Leaves[role])
 		lifecycle.restartHTTP(t, role)
 		edge.assertTLSRole(t, f, role, edgeTLSRoleStatus(role), 1, fixture.Leaves["edge"].Parsed.SerialNumber.String())
-		// The backend presents its correct DNS name and role from a root the edge
-		// does not trust. The backend's own bundle includes that root only so its
-		// loader activates the leaf; the edge client must reject the server.
+
 		unknownServer := transporttest.Must(unknown.ValidLeaf(fixture.Leaves[role].Parsed.DNSNames[0], fixture.Leaves[role].Parsed.URIs[0].String()))
 		lifecycle.projectHTTP(t, role, "unknown-ca", append(append([]byte(nil), fixture.Authority.PEM...), unknown.PEM...), unknownServer)
 		lifecycle.restartHTTP(t, role)
@@ -424,20 +411,14 @@ func (edge *translatedPublicEdge) assertTLSNegatives(t *testing.T, f *publicProj
 	} {
 		fixture.Control.publishSecrets(t, translateEdgeTLSGeneration(t, fixture, "client-negative-"+negative.name, edgeTLSMaterial{Leaves: map[string]transporttest.Leaf{"edge": negative.leaf}}))
 		lifecycle.restartCheck(t)
-		// Check fails before protected HTTP receivers. Bypass Auth HTTP and Git
-		// independently prove their native client validation; API/Event native-role
-		// validation is owned by service-local tests, not inferred from this 503.
-		for _, role := range []string{"auth", "git-proxy"} {
-			lifecycle.restartHTTP(t, role)
-			edge.assertTLSRole(t, f, role, 503, 0, "")
-		}
+
+		lifecycle.restartHTTP(t, "auth")
+		edge.assertTLSRole(t, f, "auth", 503, 0, "")
 		edge.assertTLSRole(t, f, "api", 503, 0, "")
 		fixture.Control.publishSecrets(t, fixture.Snapshot)
 		lifecycle.restartCheck(t)
-		for _, role := range []string{"auth", "git-proxy"} {
-			lifecycle.restartHTTP(t, role)
-			edge.assertTLSRole(t, f, role, edgeTLSRoleStatus(role), 1, fixture.Leaves["edge"].Parsed.SerialNumber.String())
-		}
+		lifecycle.restartHTTP(t, "auth")
+		edge.assertTLSRole(t, f, "auth", edgeTLSRoleStatus("auth"), 1, fixture.Leaves["edge"].Parsed.SerialNumber.String())
 		edge.assertTLSRole(t, f, "api", 200, 1, fixture.Leaves["edge"].Parsed.SerialNumber.String())
 	}
 }

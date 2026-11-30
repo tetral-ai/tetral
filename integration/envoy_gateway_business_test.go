@@ -25,35 +25,27 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	internalevents "github.com/tetral-ai/tetral/internal/eventstream"
-	"github.com/tetral-ai/tetral/internal/gitticket"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/testinfra"
-	"github.com/tetral-ai/tetral/internal/vault"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	api "github.com/tetral-ai/tetral/services/api"
 	authservice "github.com/tetral-ai/tetral/services/auth"
-	gitproxy "github.com/tetral-ai/tetral/services/git-proxy"
 )
 
-// The existing public-streaming fixture owns legal Bridge transactions and the
-// developer client. This composition replaces only its edge and transport,
-// retaining real role-separated services and durable stores behind Envoy.
 type translatedPublicEdge struct {
-	ctx                                  context.Context
-	lifecycle                            *edgeTLSLifecycle
-	client                               *http.Client
-	transport                            *http.Transport
-	baseURL, key                         string
-	fixture                              *envoyGatewayTranslation
-	gitAuthorization                     atomic.Pointer[string]
-	apiRequests, eventRequests, gitCalls atomic.Int64
-	authExchanges                        atomic.Int64
-	// Production diagnostic sinks of the Check adapter and API router.
+	ctx                        context.Context
+	lifecycle                  *edgeTLSLifecycle
+	client                     *http.Client
+	transport                  *http.Transport
+	baseURL, key               string
+	fixture                    *envoyGatewayTranslation
+	apiRequests, eventRequests atomic.Int64
+	authExchanges              atomic.Int64
+
 	checkRecords, apiRecords syncBuffer
 }
 
-// callContext bounds one edge-fixture call that has no limit of its own.
 func (edge *translatedPublicEdge) callContext(t *testing.T) context.Context {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(edge.ctx, fixtureCallTimeout)
@@ -64,15 +56,12 @@ func (edge *translatedPublicEdge) callContext(t *testing.T) context.Context {
 func (edge *translatedPublicEdge) factory(profile string) func(*testing.T, *storagetest.WorkloadDB, blob.BlobStore, func(*internalevents.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string, string) {
 	return func(t *testing.T, pools *storagetest.WorkloadDB, objects blob.BlobStore, eventFactory func(*internalevents.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string, string) {
 		t.Helper()
-		// testing.T.Context is canceled before registered cleanup runs. Keep
-		// this fixture owner alive until its later-registered developers, listeners
-		// and credentials have explicitly joined, then cancel last.
+
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
 		edge.ctx = ctx
 		ports, releasePorts := reserveEnvoyGatewayFixturePorts(t)
-		// api.localhost is an explicit concrete API hostname. The developer
-		// uses normal DNS and full CA/hostname verification without URL rewriting.
+
 		fixture := translateProductionEnvoyGatewayHosts(t, profile, ports, "api.localhost", "git.localhost")
 		fixture.ReleasePorts = releasePorts
 		edge.fixture = fixture
@@ -91,7 +80,7 @@ func (edge *translatedPublicEdge) factory(profile string) func(*testing.T, *stor
 		checkDiagnostics.Level = slog.LevelDebug
 		checkLog := workload.NewProcessLogger(&edge.checkRecords, "auth", "test", "edge", checkDiagnostics)
 		t.Cleanup(checkLog.CloseWithBudget)
-		// The Check adapter samples API-key usage like the Auth application.
+
 		usage := auth.NewAPIKeyUsageRecorder(authDB, checkLog.Logger)
 		usage.Start(ctx)
 		t.Cleanup(usage.Close)
@@ -135,10 +124,6 @@ func (edge *translatedPublicEdge) factory(profile string) func(*testing.T, *stor
 		edge.startHTTP(ctx, t, fixture, profile, "api", "127.0.0.3:8080", guard(apiHandler, &edge.apiRequests))
 		reader := internalevents.NewPostgreSQLReader(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "event_stream", nil)), internalevents.WithPageTokenSecret([]byte(publicEdgeVaultKey)))
 		edge.startHTTP(ctx, t, fixture, profile, "event-stream", "127.0.0.4:8080", guard(eventFactory(reader, verifier, signer.PublicKeyBase64()), &edge.eventRequests))
-		gitDB := dbconnect.NewClientForTesting(pools.OpenWorkload(t, "git_proxy", nil))
-		publicGit := transporttest.Must(url.Parse(fmt.Sprintf("https://git.localhost:%d", ports.HTTPS)))
-		gitHandler := gitproxy.NewHTTPHandler(gitproxy.TicketValidator{ComputerStore: gitticket.NewPostgreSQLComputerTicketStore(gitDB)}, gitproxy.NewRepositoryPolicyAuthorizer(gitproxy.NewPostgreSQLRepositoryTokenResolver(gitDB, transporttest.Must(vault.NewEncryptor(publicEdgeVaultKey)))), gitproxy.HandlerOptions{PublicBaseURL: publicGit, Transport: edgeGitTransport{calls: &edge.gitCalls, expectedAuthorization: &edge.gitAuthorization}})
-		edge.startHTTP(ctx, t, fixture, profile, "git-proxy", "127.0.0.5:8080", gitHandler)
 		startEnvoyGatewayProxy(ctx, t, fixture)
 		edgeAwaitReady(ctx, t, fixture)
 		roots := x509.NewCertPool()
@@ -168,31 +153,6 @@ func (edge *translatedPublicEdge) factory(profile string) func(*testing.T, *stor
 		}
 		return edge.baseURL, edge.key, caPath
 	}
-}
-
-type edgeGitTransport struct {
-	calls                 *atomic.Int64
-	expectedAuthorization *atomic.Pointer[string]
-}
-
-func (transport edgeGitTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	if request.URL.Scheme != "https" || request.URL.Host != "github.com" || request.Header.Get("X-Tetral-Git-Ticket") != "" || request.Header.Get("X-Api-Key") != "" {
-		return nil, fmt.Errorf("invalid controlled external Git transport boundary")
-	}
-	expected := ""
-	if value := transport.expectedAuthorization.Load(); value != nil {
-		expected = *value
-	}
-	if request.Header.Get("Authorization") != expected {
-		return nil, fmt.Errorf("Git external credential injection boundary differs")
-	}
-	transport.calls.Add(1)
-	if request.Body != nil {
-		if _, err := io.Copy(io.Discard, request.Body); err != nil {
-			return nil, err
-		}
-	}
-	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/x-git-upload-pack-result"}}, Body: io.NopCloser(strings.NewReader("0008NAK\n")), Request: request}, nil
 }
 
 func TestPostgreSQLEnvoyGatewayPublicParity(t *testing.T) {
@@ -234,8 +194,7 @@ func TestPostgreSQLEnvoyGatewayPublicParity(t *testing.T) {
 				if edge.eventRequests.Load() != 3 || edge.apiRequests.Load() == 0 {
 					t.Fatal("the developer's streams and CRUD did not reach their owning handlers")
 				}
-				// A fresh stream starts at the current high-water. Recover durable
-				// history through the list API without replaying it into SSE.
+
 				closed := f.client.closeViewer(t, "preview")
 				if !closed.Ended {
 					t.Fatal("stream cancellation failed to join")
@@ -281,14 +240,13 @@ func (edge *translatedPublicEdge) assertChildVisibility(t *testing.T, f *publicP
 	f.open(t, "child", nil, child)
 	request := f.start(t, child, "")
 	message := f.text(t, request, "child formal text through Envoy", false)
-	// Deliberate ineligible preview input crosses the real broker; formal
-	// child admission remains a positive control through the Thread URL.
+
 	f.publish(t, f.frame(request, "request_open", "", "", 0, ""), f.frame(request, "event_start", message, "agent.message", 0, ""), f.frame(request, "event_delta", message, "agent.message", 1, "forbidden child preview"))
 	f.end(t, request)
 	childResult := f.waitEvent(t, "child", "span.model_request_end", 1)
 	f.assertFormal(t, childResult, []string{"child formal text through Envoy"})
 	assertPublicPreviewShapes(t, childResult, nil, nil)
-	// A subsequent legal primary End fences the ordinary Session viewer.
+
 	fence := f.start(t, "", "")
 	fenceEnd := f.end(t, fence)
 	session := f.waitEvent(t, "reconnected", "span.model_request_end", 2)

@@ -19,10 +19,6 @@ type VaultReferenceValidator interface {
 	ValidateVaultReferences(context.Context, workspace.ID, []string) error
 }
 
-type Encryptor interface {
-	Encrypt([]byte) ([]byte, error)
-}
-
 type AgentReference struct {
 	ID      string
 	Version *int
@@ -31,12 +27,11 @@ type AgentReference struct {
 type CreateRequest struct {
 	Agent            AgentReference
 	EnvironmentID    string
-	Computers        []ComputerRequest
+	Computers        []computer.Entry
 	ComputersPresent bool
 	Drives           []DriveBinding
 	Title            *string
 	Metadata         map[string]string
-	Resources        []ResourceRequest
 	VaultIDs         []string
 	Providers        ProviderSelectors
 	Idempotency      *Idempotency
@@ -46,28 +41,6 @@ type ProviderSelectors map[string]ProviderCredentialSelector
 
 type ProviderCredentialSelector struct {
 	CredentialID string `json:"credential_id"`
-}
-
-type ResourceRequest struct {
-	Type string
-
-	MountPath *string
-
-	GitHubURL          string
-	AuthorizationToken string
-	Checkout           *GitHubCheckout
-	GitIdentity        *GitIdentity
-}
-
-type GitHubCheckout struct {
-	Type string `json:"type"`
-	Name string `json:"name,omitempty"`
-	SHA  string `json:"sha,omitempty"`
-}
-
-type GitIdentity struct {
-	Name  string `json:"name"`
-	Email string `json:"email"`
 }
 
 type UpdateRequest struct {
@@ -87,11 +60,6 @@ type DeleteResponse struct {
 type ListResult struct {
 	Data     []*Response `json:"data"`
 	NextPage *string     `json:"next_page"`
-}
-
-type ResourceListResult struct {
-	Data     []*ResourceResponse `json:"data"`
-	NextPage *string             `json:"next_page"`
 }
 
 type ThreadListResult struct {
@@ -114,7 +82,6 @@ type Response struct {
 	VaultIDs           []string              `json:"vault_ids"`
 	Providers          ProviderSelectors     `json:"providers"`
 	Metadata           map[string]string     `json:"metadata"`
-	Resources          []*ResourceResponse   `json:"resources"`
 	OutcomeEvaluations agent.RawArray        `json:"outcome_evaluations"`
 	Usage              Usage                 `json:"usage"`
 	Stats              SessionStats          `json:"stats"`
@@ -220,45 +187,4 @@ func (value ThreadAgentResponse) MarshalJSON() ([]byte, error) {
 type ThreadAgentModelConfig struct {
 	ID    string `json:"id"`
 	Speed string `json:"speed,omitempty"`
-}
-
-type ResourceResponse struct {
-	ID           string       `json:"id"`
-	Type         string       `json:"type"`
-	URL          string       `json:"url,omitempty"`
-	MountPath    string       `json:"mount_path"`
-	CheckoutType string       `json:"-"`
-	CheckoutRef  string       `json:"-"`
-	GitIdentity  *GitIdentity `json:"-"`
-	CreatedAt    time.Time    `json:"created_at"`
-	UpdatedAt    time.Time    `json:"updated_at"`
-}
-
-func (value ResourceResponse) MarshalJSON() ([]byte, error) {
-	type response struct {
-		ID          string          `json:"id"`
-		Type        string          `json:"type"`
-		URL         string          `json:"url,omitempty"`
-		MountPath   string          `json:"mount_path"`
-		Checkout    *GitHubCheckout `json:"checkout,omitempty"`
-		GitIdentity *GitIdentity    `json:"git_identity,omitempty"`
-		CreatedAt   time.Time       `json:"created_at"`
-		UpdatedAt   time.Time       `json:"updated_at"`
-	}
-	var checkout *GitHubCheckout
-	if value.CheckoutType != "" || value.CheckoutRef != "" {
-		checkout = &GitHubCheckout{Type: value.CheckoutType}
-		switch value.CheckoutType {
-		case "commit":
-			checkout.SHA = value.CheckoutRef
-		default:
-			checkout.Name = value.CheckoutRef
-		}
-	}
-	return json.Marshal(response{
-		ID: value.ID, Type: value.Type,
-		URL: value.URL, MountPath: value.MountPath,
-		Checkout: checkout, GitIdentity: value.GitIdentity,
-		CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt,
-	})
 }

@@ -364,7 +364,7 @@ func TestAReadBetweenTwoRangesOfAMailboxRowIsStaleForALostBindingAndRefusedForAD
 	}
 
 	apiClient := dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "api", nil))
-	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(apiClient)), nil, session.NewPostgreSQLSessionStore(apiClient), nil)
+	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(apiClient)), nil, session.NewPostgreSQLSessionStore(apiClient))
 	if _, err := sessions.Delete(s.ctx, workspace.DefaultID, s.sessionID); err != nil {
 		t.Fatalf("the API's deletion of the Session: %v", err)
 	}

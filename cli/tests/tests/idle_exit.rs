@@ -1,9 +1,3 @@
-//! `server run --idle-exit` against the reference control server, as
-//! separate processes on the controlled clock: the exit a duration after
-//! the last activity, held by a running command, moved by a control and
-//! ended by a call during the upload before it; no exit without the option;
-//! and the durations it refuses.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -20,9 +14,6 @@ const UPLOADING: &str = "idle.uploading";
 const CHECKED: &str = "idle.checked";
 const EXIT_OBSERVED: &str = "task.exit_observed";
 
-/// Moves the clock to `elapsed` after the App Server's start, keeping the
-/// connection online, and waits until the idle timer has read the new time
-/// or begun the exit, after which it reads the clock no more.
 fn to(tasks: &TaskMachine, elapsed: Duration) {
     let seams = &tasks.machine().seams;
     let now = seams.now();
@@ -33,7 +24,6 @@ fn to(tasks: &TaskMachine, elapsed: Duration) {
     });
 }
 
-/// Whether the exit has begun: its upload waits at the held barrier.
 fn exiting(tasks: &TaskMachine) -> bool {
     tasks.machine().seams.waiting(UPLOADING) == 1
 }
@@ -44,8 +34,6 @@ fn idle_machine(case: &mut tetral_tests::record::Case, directory: &std::path::Pa
     tasks
 }
 
-/// Ends the exit's held upload and checks that `server run` exits 0 within
-/// the shutdown's 5 seconds, printing its status.
 fn exits(case: &mut tetral_tests::record::Case, mut tasks: TaskMachine) {
     let status = tasks.machine().status();
     let root = tasks.machine().root.clone();
@@ -106,7 +94,6 @@ fn a_running_background_command_holds_the_exit_until_a_minute_after_its_exit() {
     tasks.report("task_background", "running");
     tasks.advance(seconds(69.75));
     assert!(!exiting(&tasks));
-    // The command exits at 70 seconds; its exit is read at that time.
     seams.hold(EXIT_OBSERVED);
     std::fs::write(&flag, "").unwrap();
     seams.wait_until_waiting(EXIT_OBSERVED, 1);
@@ -152,7 +139,6 @@ fn a_control_moves_the_exit_and_a_call_during_its_upload_ends_it() {
     let terminal = tasks.terminal("task_late");
     assert_eq!(terminal["result"]["result"]["exit_code"], 0, "{terminal:#}");
     seams.wait_for_count(CHECKED, checked + 1);
-    // The released upload's end comes after the call: the exit stays ended.
     let checked = seams.count(CHECKED);
     seams.release_one(UPLOADING);
     seams.wait_for_count(CHECKED, checked + 1);
@@ -192,7 +178,6 @@ fn without_the_option_the_app_server_still_runs_after_24_hours() {
     );
     let machine = DriveMachine::start(&mut case, &[(DRIVE, READ_WRITE)]);
     assert_eq!(machine.output("echo last"), "last");
-    // Written outside any command, it waits for a sync point.
     std::fs::write(machine.mount(DRIVE).join("pending.txt"), "pending").unwrap();
     for _ in 0..91 {
         machine.step(seconds(1.0));
@@ -248,7 +233,7 @@ fn a_preparation_during_final_upload_withdraws_idle_exit() {
         &tasks.engine,
         &json!({
             "session_id":"sess_preparation", "binding_id":"bind_preparation", "cwd":tasks.project,
-            "drives":[], "drive_exclude":[], "repositories":[]
+            "drives":[], "drive_exclude":[]
         }),
     );
     assert_eq!(

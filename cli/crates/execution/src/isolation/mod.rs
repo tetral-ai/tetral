@@ -1,10 +1,3 @@
-//! The restricted path for every tool process and internal preparation Git:
-//! the availability check at each execution, then the launch, in which
-//! Codex's sandbox manager compiles the task's filesystem and network
-//! permissions into one sandboxed command: `bwrap` and seccomp on Linux
-//! (`linux.rs`), a Seatbelt profile under `sandbox-exec` on macOS
-//! (`macos.rs`). No grant skips it.
-
 #[cfg(feature = "test-seams")]
 pub mod harness;
 #[cfg(target_os = "linux")]
@@ -36,13 +29,10 @@ use protocol::tool::RejectionCode;
 
 use crate::policy::{PolicyRejection, TaskPermissions};
 
-/// How long a probe of a `bwrap` candidate, or of `sandbox-exec`, may run.
 pub const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// The most of a probe's stdout and of its stderr that the check reads.
 pub const PROBE_OUTPUT_LIMIT_BYTES: usize = 65_536;
 
-/// The availability check and the launch, with the probe bounds they use.
 #[derive(Debug, Clone, Copy)]
 pub struct Isolation {
     probe_timeout: Duration,
@@ -55,56 +45,33 @@ impl Default for Isolation {
     }
 }
 
-/// A check that passed; only a launch after it can start a tool's process.
 #[derive(Debug)]
 pub struct Available(());
 
-/// A tool's isolated entry and the environment data for its final command.
-/// Launchers use a separate, controlled environment throughout setup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Command {
     pub argv: Vec<String>,
-    /// Read by the exec entry after isolation, never installed in a launcher.
-    /// File tools have no command environment.
     pub env: Option<HashMap<String, String>>,
-    /// `None` starts it in the App Server's own working directory, the one
-    /// against which the availability check and Codex's helper both resolve
-    /// `PATH`, so that the check judges the `bwrap` the launch runs; a task
-    /// enters its own directory inside the sandbox (`child`).
     pub directory: Option<PathBuf>,
 }
 
-/// The descriptor on which a launched command finds the descriptor that its
-/// launch passes it.
 pub const PASSED_DESCRIPTOR: RawFd = 3;
 
-/// The exec entry's anonymous command-environment carrier.
 pub const ENVIRONMENT_DESCRIPTOR: RawFd = 4;
 
-/// The read end of a launched command's start pipe.
 pub const START_DESCRIPTOR: RawFd = 5;
 
-/// A started sandboxed command, with its stdin, stdout and stderr piped. Its
-/// first process leads its own session and process group, so that a signal
-/// to that group reaches no process of the App Server.
 #[derive(Debug)]
 pub struct Process {
     pub child: tokio::process::Child,
-    /// The first process's ID, which is also its process group's ID.
     pub pid: u32,
-    /// Taken by the one that lets the launcher entry go on.
     pub start: Option<StartPipe>,
 }
 
-/// The App Server's end of a launch's start pipe, close-on-exec: the
-/// launcher entry runs its command, or a file tool its work, only once one
-/// byte arrives on [`START_DESCRIPTOR`], and exits at the pipe's end, which
-/// dropping this without [`StartPipe::release`] makes.
 #[derive(Debug)]
 pub struct StartPipe(io::PipeWriter);
 
 impl StartPipe {
-    /// Writes the byte that lets the launcher entry go on.
     pub fn release(mut self) -> io::Result<()> {
         self.0.write_all(&[0])
     }
@@ -112,26 +79,15 @@ impl StartPipe {
 
 #[derive(Debug)]
 pub enum LaunchError {
-    /// The Codex crates cannot build the sandboxed command for these
-    /// permissions: `unsupported_policy`, before the command runs.
     Rejected(PolicyRejection),
-    /// The sandboxed command could not be started.
     Spawn(io::Error),
 }
 
-/// The refusal of every `bwrap` while one on this process's `PATH` that this
-/// user could have planted comes before every one it cannot change
-/// (`linux.rs`), naming that path.
 #[cfg(target_os = "linux")]
 pub fn planted_launcher() -> Option<String> {
     linux::planted_launcher()
 }
 
-/// The trusted programs of a call whose working directory is `cwd`: the
-/// running `tetral`, the cua-driver that `config.toml` records, canonical
-/// when it exists and as recorded otherwise, and, on Linux, every `bwrap`
-/// that its launch could select, each canonical and found with `stat`, none
-/// run. The profile keeps each of them read-only (`policy::TranslationInputs`).
 pub fn trusted_programs(tetral: &Path, cua_driver: Option<&Path>, cwd: &Path) -> Vec<PathBuf> {
     let mut programs = vec![tetral.to_path_buf()];
     if let Some(driver) = cua_driver {
@@ -153,13 +109,9 @@ pub fn trusted_programs(tetral: &Path, cua_driver: Option<&Path>, cwd: &Path) ->
     programs
 }
 
-/// Why the availability check refuses a call.
 #[derive(Debug)]
 pub(super) enum Refusal {
-    /// The platform isolation cannot run here.
     Unavailable(std::borrow::Cow<'static, str>),
-    /// The check's probe could not start for want of descriptors, processes
-    /// or memory.
     #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
     Exhausted(String),
 }
@@ -194,12 +146,6 @@ impl Isolation {
         }
     }
 
-    /// Checks at each execution that the platform isolation can run this
-    /// task: otherwise the call is rejected `sandbox_unavailable`, or on
-    /// macOS `resource_exhausted` when the check could not start for want of
-    /// descriptors, processes or memory, and no process of the task starts.
-    /// `cwd` is the binding's canonical working directory and `tetral` the
-    /// running executable.
     pub async fn check(
         &self,
         permissions: &TaskPermissions,
@@ -223,53 +169,6 @@ impl Isolation {
         checked.map(|()| Available(())).map_err(Refusal::rejection)
     }
 
-    /// Launches preparation through the same restricted final exec entry.
-    /// The caller reads the final entry's startup status separately from Git
-    /// output so a failed exec cannot look like a Git query with no matches,
-    /// and at its ready report writes the `git`'s record
-    /// ([`crate::cleanup::Recorded`]), then the start pipe's byte.
-    pub async fn preparation(
-        &self,
-        permissions: &TaskPermissions,
-        tetral: &Path,
-        arguments: &[&str],
-        status: OwnedFd,
-        low_speed_window: Duration,
-    ) -> Result<Process, LaunchError> {
-        let cwd = Path::new("/");
-        let available = self
-            .check(permissions, cwd, tetral)
-            .await
-            .map_err(LaunchError::Rejected)?;
-        let mut argv = vec![tetral.display().to_string()];
-        argv.extend(
-            crate::child::exec::program_arguments(cwd, "git", arguments)
-                .into_iter()
-                .map(|arg| arg.to_string_lossy().into_owned()),
-        );
-        self.launch(
-            &available,
-            Command {
-                argv,
-                env: Some(crate::env::preparation_environment(low_speed_window)),
-                directory: None,
-            },
-            permissions,
-            cwd,
-            tetral,
-            Some(status),
-        )
-        .await
-    }
-
-    /// Starts `command` inside the sandbox that the task's permissions
-    /// describe, with `cwd`, the binding's canonical working directory, as
-    /// the directory the permissions resolve against, and `passed`, when
-    /// given, as its descriptor [`PASSED_DESCRIPTOR`]; its start pipe's read
-    /// end is its [`START_DESCRIPTOR`]. On Linux the sandboxed
-    /// command runs `tetral` as `codex-linux-sandbox`, which then runs the
-    /// command under `bwrap` and seccomp; on macOS `sandbox-exec` runs it
-    /// under the Seatbelt profile with the Unix-socket rules appended.
     pub async fn launch(
         &self,
         _available: &Available,
@@ -286,9 +185,6 @@ impl Isolation {
             .transpose()
             .map_err(LaunchError::Spawn)?;
         let (start_reader, start_writer) = io::pipe().map_err(LaunchError::Spawn)?;
-        // Sources above every destination cannot overwrite one another when
-        // pre_exec installs the launch-status, environment and start
-        // descriptors.
         let duplicate = |fd: OwnedFd| {
             rustix::io::fcntl_dupfd_cloexec(&fd, START_DESCRIPTOR + 1)
                 .map_err(|error| LaunchError::Spawn(error.into()))
@@ -297,15 +193,11 @@ impl Isolation {
         let environment = environment.map(OwnedFd::from).map(duplicate).transpose()?;
         let start_reader = duplicate(OwnedFd::from(start_reader))?;
         let mut launcher_environment = crate::env::launcher_environment(std::env::vars_os());
-        // A launcher without network cannot reach the test harness because
-        // seccomp refuses connect. Production builds have no harness value.
         if permissions.profile().network_sandbox_policy().is_enabled()
             && let Some((name, value)) = state::seams::harness_variable()
         {
             launcher_environment.insert(name.to_owned(), value.to_string_lossy().into_owned());
         }
-        // The profile and the transform read the task's paths, so they run
-        // off the runtime's workers.
         let profile = permissions.profile().clone();
         let cwd = cwd.to_path_buf();
         let tetral = tetral.to_path_buf();
@@ -353,8 +245,6 @@ impl Isolation {
         let environment_raw = environment.as_ref().map(AsRawFd::as_raw_fd);
         let start_raw = start_reader.as_raw_fd();
         let parent = rustix::process::getpid().as_raw_nonzero().get();
-        // SAFETY: the closure runs between fork and exec and makes only
-        // system calls, which allocate nothing.
         unsafe {
             child.pre_exec(move || prepare_child(passed_raw, environment_raw, start_raw, parent));
         }
@@ -372,8 +262,6 @@ impl Isolation {
     }
 }
 
-/// The sandboxed form of `argv`, to start in `directory` or the App Server's
-/// own working directory, under `profile` resolved against `cwd`.
 fn transform(
     profile: PermissionProfile,
     cwd: &Path,
@@ -429,11 +317,6 @@ fn transform(
         })
 }
 
-/// The child's side of a launch, as Codex's pipe spawn prepares it: a new
-/// session, so that the command has no terminal and its process group is its
-/// own; on Linux, SIGTERM once the App Server `parent` ends; and no
-/// descriptors but its pipes, launch status, optional environment data and
-/// start pipe.
 fn prepare_child(
     passed: Option<RawFd>,
     environment: Option<RawFd>,
@@ -445,8 +328,6 @@ fn prepare_child(
     prepare_descriptors(passed, environment, Some(start))
 }
 
-/// Installs the private data channels without changing process identity.
-/// Every source descriptor has already been duplicated above destinations.
 fn prepare_descriptors(
     passed: Option<RawFd>,
     environment: Option<RawFd>,
@@ -459,8 +340,6 @@ fn prepare_descriptors(
         (start, START_DESCRIPTOR),
     ] {
         if let Some(raw) = source {
-            // SAFETY: sources are open above the reserved destinations;
-            // dup2 installs one and clears its close-on-exec flag.
             let placed = unsafe { libc::dup2(raw, destination) };
             if placed < 0 {
                 return Err(io::Error::last_os_error());
@@ -470,21 +349,9 @@ fn prepare_descriptors(
     Ok(())
 }
 
-/// Leaves no descriptor from `first` (3 at every call) open across exec,
-/// while the spawn's own close-on-exec pipe still reports a failed exec. On
-/// Linux every one is marked close-on-exec rather than closed; where
-/// `close_range` is refused, by a kernel before 5.11 or a seccomp filter,
-/// each descriptor that `/proc/self/fd` lists is marked instead
-/// (`linux::mark_listed_close_on_exec`), as Codex's spawn does. macOS has no
-/// `close_range` and sets close-on-exec on a new pipe or socket only after
-/// creating it, so one made while another thread forks arrives inheritable:
-/// Codex's sweep closes every listed descriptor above 2 that is not
-/// close-on-exec.
 fn close_on_exec_from(first: RawFd) {
     #[cfg(target_os = "linux")]
     {
-        // SAFETY: close_range takes integers only and changes only this
-        // child's descriptors.
         let marked = unsafe {
             libc::syscall(
                 libc::SYS_close_range,
@@ -554,8 +421,6 @@ mod tests {
             .env("TETRAL_ENVIRONMENT_TEST_CHILD", "1")
             .env("LAUNCHER_ONLY", "launcher value")
             .current_dir(directory.path());
-        // SAFETY: descriptor preparation makes only system calls and all
-        // source descriptors remain owned until the child has started.
         unsafe {
             command.pre_exec(move || {
                 super::prepare_descriptors(Some(status_raw), Some(environment_raw), Some(start_raw))
@@ -596,8 +461,6 @@ mod tests {
         panic!("the command entry returned {result:?}");
     }
 
-    /// Makes `close_range` fail with `EPERM` in this process, through a
-    /// seccomp filter; it runs between fork and exec and allocates nothing.
     #[cfg(target_os = "linux")]
     fn refuse_close_range() -> std::io::Result<()> {
         let mut filter = [
@@ -630,8 +493,6 @@ mod tests {
             len: filter.len() as u16,
             filter: filter.as_mut_ptr(),
         };
-        // SAFETY: the kernel copies the filter, which lives on this stack,
-        // before prctl returns.
         let installed = unsafe {
             libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0
                 && libc::prctl(
@@ -652,8 +513,6 @@ mod tests {
     #[test]
     fn an_inherited_descriptor_is_closed_at_exec() {
         let (pipe, _writer) = std::io::pipe().unwrap();
-        // An inheritable copy above every descriptor of the test runner.
-        // SAFETY: F_DUPFD makes a new descriptor and replaces none.
         let inherited = unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_DUPFD, 200) };
         assert!(inherited >= 200, "{}", std::io::Error::last_os_error());
         let seen = |prepare: Option<bool>| {
@@ -662,7 +521,6 @@ mod tests {
                 "[ -e /dev/fd/{inherited} ] && echo inherited || echo closed"
             ));
             if let Some(refused) = prepare {
-                // SAFETY: the closure makes only system calls.
                 unsafe {
                     command.pre_exec(move || {
                         #[cfg(target_os = "linux")]
@@ -687,10 +545,8 @@ mod tests {
         };
         assert_eq!(seen(None), "inherited\n");
         assert_eq!(seen(Some(false)), "closed\n");
-        // Without close_range, as a kernel before 5.11 or a seccomp filter.
         #[cfg(target_os = "linux")]
         assert_eq!(seen(Some(true)), "closed\n");
-        // SAFETY: closes the copy this test made.
         unsafe { libc::close(inherited) };
     }
 }

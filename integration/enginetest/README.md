@@ -64,7 +64,7 @@ Each message is checked against three things:
   with its query, a commit's results with its changes, an upload's answer
   with its URL and length, a returned range with the requested one. The check
   itself holds an ACK to its request's `connection_id` and `message_id`, a
-  credential or git-ticket answer to `Cache-Control: no-store`, and a success
+  credential answer to `Cache-Control: no-store`, and a success
   status to the ones the endpoint has (`exchange.go`). The endpoints are the
   table of `protocol/README.md`, "Endpoints", and the drive transfer schema's
   `DriveTransferEndpoints` (`routes.go`). An answer of status 500 or above has

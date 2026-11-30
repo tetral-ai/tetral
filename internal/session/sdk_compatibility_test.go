@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -46,7 +45,7 @@ func TestSessionCreateCopiesAnAgentWithoutAToolset(t *testing.T) {
 	withoutToolset := testAgent(1)
 	withoutToolset.Tools = agent.RawArray{}
 	store := newRecordingSessionStore()
-	service := NewService(staticAgentReader{agent: withoutToolset}, &recordingVaultValidator{}, store, testSessionEncryptor{})
+	service := NewService(staticAgentReader{agent: withoutToolset}, &recordingVaultValidator{}, store)
 	response, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
 		Agent: AgentReference{ID: withoutToolset.ID}, EnvironmentID: "env_test",
 	})
@@ -55,139 +54,6 @@ func TestSessionCreateCopiesAnAgentWithoutAToolset(t *testing.T) {
 	}
 	if len(response.Agent.Tools) != 0 {
 		t.Fatalf("session tools = %s; want the Agent's empty list", mustMarshalSessionSDKJSON(t, response.Agent.Tools))
-	}
-}
-
-func TestSDKCompatibilityTCOMPATSession17RotatesOnlyGitHubResourceTokenWithoutEcho(t *testing.T) {
-	fixed := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingVaultValidator{}, fixed)
-	stored := testStoredSession(fixed)
-	stored.Resources = []*Resource{
-		{
-			ID:          "sesrsc_github",
-			SessionID:   stored.ID,
-			WorkspaceID: workspace.DefaultID,
-			Type:        ResourceTypeGitHubRepository,
-			GitHubRepository: &GitHubRepositoryResource{
-				URL:                         "https://github.com/tetral-ai/tetral",
-				MountPath:                   "/workspace/tetral",
-				AuthorizationTokenEncrypted: []byte("encrypted:old"),
-			},
-		},
-	}
-	store.sessions[stored.ID] = stored
-
-	response, err := service.UpdateResource(
-		context.Background(),
-		workspace.DefaultID,
-		stored.ID,
-		"sesrsc_github",
-		"github_resource_token_rotated",
-	)
-	if err != nil {
-		t.Fatalf("UpdateResource GitHub: %v", err)
-	}
-	body, err := json.Marshal(response)
-	if err != nil {
-		t.Fatalf("Marshal ResourceUpdateResponse: %v", err)
-	}
-	if strings.Contains(string(body), "github_resource_token_rotated") ||
-		strings.Contains(string(body), "AuthorizationTokenEncrypted") ||
-		strings.Contains(string(body), "authorization_token_encrypted") {
-		t.Fatalf("ResourceUpdateResponse echoed credential state: %s", body)
-	}
-	if got := string(store.sessions[stored.ID].Resources[0].GitHubRepository.AuthorizationTokenEncrypted); got != "encrypted:github_resource_token_rotated" {
-		t.Fatalf("stored token = %q; want encrypted rotated token", got)
-	}
-}
-
-func TestSDKCompatibilityTCOMPATSession18RejectsDuplicateGitHubRepositoryComparisonKeys(t *testing.T) {
-	fixed := time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC)
-	store := newRecordingSessionStore()
-	service := newTestService(store, &recordingVaultValidator{}, fixed)
-	firstMount := "/workspace/first"
-	secondMount := "/workspace/second"
-
-	_, err := service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test", Version: intPtr(2)},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{
-			{
-				Type:               string(ResourceTypeGitHubRepository),
-				GitHubURL:          "https://github.com/tetral-ai/tetral.git",
-				AuthorizationToken: "github_resource_token_first",
-				MountPath:          &firstMount,
-			},
-			{
-				Type:               string(ResourceTypeGitHubRepository),
-				GitHubURL:          "https://github.com/tetral-ai/tetral",
-				AuthorizationToken: "github_resource_token_second",
-				MountPath:          &secondMount,
-			},
-		},
-	})
-	assertSessionValidationMessage(t, err, "duplicate GitHub repository URL")
-	if len(store.sessions) != 0 {
-		t.Fatalf("sessions persisted after duplicate repository rejection: %d", len(store.sessions))
-	}
-
-	_, err = service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test", Version: intPtr(2)},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{
-			{
-				Type:               string(ResourceTypeGitHubRepository),
-				GitHubURL:          "https://github.com/Tetral-AI/owner-case",
-				AuthorizationToken: "github_resource_token_mixed_owner_case",
-				MountPath:          &firstMount,
-			},
-			{
-				Type:               string(ResourceTypeGitHubRepository),
-				GitHubURL:          "https://github.com/tetral-ai/owner-case",
-				AuthorizationToken: "github_resource_token_lower_owner_case",
-				MountPath:          &secondMount,
-			},
-			{
-				Type:               string(ResourceTypeGitHubRepository),
-				GitHubURL:          "https://github.com/tetral-ai/Repo-Case",
-				AuthorizationToken: "github_resource_token_mixed_repo_case",
-				MountPath:          stringPtr("/workspace/third"),
-			},
-			{
-				Type:               string(ResourceTypeGitHubRepository),
-				GitHubURL:          "https://github.com/tetral-ai/repo-case",
-				AuthorizationToken: "github_resource_token_lower_repo_case",
-				MountPath:          stringPtr("/workspace/fourth"),
-			},
-		},
-	})
-	assertSessionValidationMessage(t, err, "duplicate GitHub repository URL")
-	if len(store.sessions) != 0 {
-		t.Fatalf("sessions persisted after case-variant duplicate rejection: %d", len(store.sessions))
-	}
-
-	_, err = service.Create(context.Background(), workspace.DefaultID, CreateRequest{
-		Agent:         AgentReference{ID: "agent_test", Version: intPtr(2)},
-		EnvironmentID: "env_test",
-		Resources: []ResourceRequest{
-			{
-				Type:               string(ResourceTypeGitHubRepository),
-				GitHubURL:          "https://github.com/tetral-ai/Repo-Case",
-				AuthorizationToken: "github_resource_token_mixed_repo_case",
-				MountPath:          &firstMount,
-			},
-			{
-				Type:               string(ResourceTypeGitHubRepository),
-				GitHubURL:          "https://github.com/tetral-ai/repo-case",
-				AuthorizationToken: "github_resource_token_lower_repo_case",
-				MountPath:          &secondMount,
-			},
-		},
-	})
-	assertSessionValidationMessage(t, err, "duplicate GitHub repository URL")
-	if len(store.sessions) != 0 {
-		t.Fatalf("sessions persisted after repository-case duplicate rejection: %d", len(store.sessions))
 	}
 }
 

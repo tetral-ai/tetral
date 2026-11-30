@@ -266,37 +266,6 @@ func (s *PostgreSQLSessionStore) ArchiveThread(ctx context.Context, ws workspace
 	return thread, nil
 }
 
-func (s *PostgreSQLSessionStore) ListResources(ctx context.Context, ws workspace.ID, sessionID string, options ResourceListOptions) (*StoreResourceListResult, error) {
-	var (
-		data    []*Resource
-		hasMore bool
-	)
-	if err := s.WithWorkspaceTx(ctx, ws, func(tx Transaction) error {
-		var err error
-		if _, err = tx.GetSession(ctx, sessionID); err != nil {
-			return err
-		}
-		data, hasMore, err = tx.ListResources(ctx, sessionID, options)
-		return err
-	}); err != nil {
-		return nil, err
-	}
-	var nextPage *string
-	if hasMore && len(data) > 0 {
-		last := data[len(data)-1]
-		token, err := encodePageToken(
-			s.pageTokenSecret,
-			resourcePageTokenPayload(last),
-			resourceListAssociatedData(ws, sessionID),
-		)
-		if err != nil {
-			return nil, err
-		}
-		nextPage = &token
-	}
-	return &StoreResourceListResult{Data: data, NextPage: nextPage}, nil
-}
-
 type postgresqlTxAdapter struct {
 	tx *dbconnect.Tx
 }
@@ -421,17 +390,6 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 		sess.UpdatedAt,
 	); err != nil {
 		return mapPostgreSQLSessionError(err)
-	}
-	for _, resource := range sess.Resources {
-		if resource.WorkspaceID == "" {
-			resource.WorkspaceID = t.workspaceID
-		}
-		if resource.SessionID == "" {
-			resource.SessionID = sess.ID
-		}
-		if err := t.CreateResource(ctx, resource); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -570,11 +528,6 @@ func (t *postgresqlTransaction) LockSession(ctx context.Context, sessionID strin
 	if err != nil {
 		return nil, err
 	}
-	resources, err := t.loadActiveResources(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	sess.Resources = resources
 	return sess, nil
 }
 
@@ -589,11 +542,6 @@ func (t *postgresqlTransaction) LockSessionForDelete(ctx context.Context, sessio
 	if sess.Status == StatusRunning || sess.Status == StatusRescheduling {
 		return nil, &ConflictError{Message: "running or rescheduling sessions cannot be deleted", InvalidRequest: true}
 	}
-	resources, err := t.loadActiveResources(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	sess.Resources = resources
 	return sess, nil
 }
 
@@ -637,13 +585,6 @@ func (t *postgresqlTransaction) ListSessions(ctx context.Context, options ListOp
 	}
 	if err := rows.Close(); err != nil {
 		return nil, false, err
-	}
-	for _, sess := range results {
-		resources, err := t.loadActiveResources(ctx, sess.ID)
-		if err != nil {
-			return nil, false, err
-		}
-		sess.Resources = resources
 	}
 	hasMore := len(results) > limit
 	if hasMore {
@@ -1157,19 +1098,6 @@ func (t *postgresqlTransaction) DeleteSession(ctx context.Context, sessionID str
 	if err := t.appendSessionDeletedEvent(ctx, sessionID, timestamp); err != nil {
 		return err
 	}
-	if _, err := t.tx.Exec(ctx,
-		`UPDATE session_resources
-		    SET detached_at = COALESCE(detached_at, $1),
-		        updated_at = $1
-		  WHERE workspace_id = $2
-		    AND session_id = $3
-		    AND detached_at IS NULL`,
-		timestamp,
-		string(t.workspaceID),
-		sessionID,
-	); err != nil {
-		return err
-	}
 	result, err := t.tx.Exec(ctx,
 		`UPDATE sessions
 		    SET lifecycle_state = 'deleted', delete_cleanup_id = $4, updated_at = $1
@@ -1578,169 +1506,6 @@ func (t *postgresqlTransaction) rejectUnresolvedThreadWait(ctx context.Context, 
 	return nil
 }
 
-func (t *postgresqlTransaction) CreateResource(ctx context.Context, resource *Resource) error {
-	if resource == nil {
-		return &ValidationError{Message: "session resource is required"}
-	}
-	if resource.WorkspaceID == "" {
-		resource.WorkspaceID = t.workspaceID
-	}
-	if resource.WorkspaceID != t.workspaceID {
-		return &ValidationError{Message: "workspace_id mismatch"}
-	}
-	if resource.CreatedAt.IsZero() {
-		resource.CreatedAt = storage.Now()
-	}
-	if resource.UpdatedAt.IsZero() {
-		resource.UpdatedAt = resource.CreatedAt
-	}
-	if _, err := t.tx.Exec(ctx,
-		`INSERT INTO session_resources (
-			workspace_id, session_id, resource_id, type, created_at, updated_at, detached_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		string(t.workspaceID),
-		resource.SessionID,
-		resource.ID,
-		string(resource.Type),
-		resource.CreatedAt,
-		resource.UpdatedAt,
-		resource.DetachedAt,
-	); err != nil {
-		return mapPostgreSQLSessionError(err)
-	}
-	switch resource.Type {
-	case ResourceTypeGitHubRepository:
-		if resource.GitHubRepository == nil {
-			return &ValidationError{Message: "github_repository resource detail is required"}
-		}
-		var gitIdentityName, gitIdentityEmail any
-		if resource.GitHubRepository.GitIdentity != nil {
-			gitIdentityName = resource.GitHubRepository.GitIdentity.Name
-			gitIdentityEmail = resource.GitHubRepository.GitIdentity.Email
-		}
-		_, err := t.tx.Exec(ctx,
-			`INSERT INTO session_github_repository_resources (
-				workspace_id, session_id, resource_id, url, mount_path, checkout_type, checkout_ref,
-				git_identity_name, git_identity_email, authorization_token_encrypted, computer_id, path
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-			string(t.workspaceID), resource.SessionID, resource.ID,
-			resource.GitHubRepository.URL, resource.GitHubRepository.RequestedMountPath,
-			nullableEmptyString(resource.GitHubRepository.CheckoutType),
-			nullableEmptyString(resource.GitHubRepository.CheckoutRef),
-			gitIdentityName, gitIdentityEmail,
-			resource.GitHubRepository.AuthorizationTokenEncrypted,
-			resource.GitHubRepository.ComputerID, resource.GitHubRepository.MountPath,
-		)
-		return mapPostgreSQLSessionError(err)
-	default:
-		return &ValidationError{Message: "invalid session resource type"}
-	}
-}
-
-func (t *postgresqlTransaction) UpdateGitHubRepositoryToken(ctx context.Context, sessionID string, resourceID string, encryptedToken []byte, updatedAt time.Time) (*Resource, error) {
-	if updatedAt.IsZero() {
-		updatedAt = storage.Now()
-	}
-	result, err := t.tx.Exec(ctx,
-		`UPDATE session_github_repository_resources gr
-		    SET authorization_token_encrypted = $1
-		   FROM session_resources sr
-		  WHERE gr.workspace_id = $2
-		    AND gr.session_id = $3
-		    AND gr.resource_id = $4
-		    AND sr.workspace_id = gr.workspace_id
-		    AND sr.session_id = gr.session_id
-		    AND sr.resource_id = gr.resource_id
-		    AND sr.type = 'github_repository'
-		    AND sr.detached_at IS NULL`,
-		encryptedToken,
-		string(t.workspaceID),
-		sessionID,
-		resourceID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return nil, &NotFoundError{Message: "session resource not found"}
-	}
-	if _, err := t.tx.Exec(ctx,
-		`UPDATE session_resources
-		    SET updated_at = $1
-		  WHERE workspace_id = $2 AND session_id = $3 AND resource_id = $4`,
-		updatedAt,
-		string(t.workspaceID),
-		sessionID,
-		resourceID,
-	); err != nil {
-		return nil, err
-	}
-	return t.GetResource(ctx, sessionID, resourceID)
-}
-
-func (t *postgresqlTransaction) ListResources(ctx context.Context, sessionID string, options ResourceListOptions) ([]*Resource, bool, error) {
-	limit := normalizeLimit(options.Limit)
-	if options.Page != "" {
-		payload, err := decodePageToken(t.store.pageTokenSecret, options.Page, resourceListAssociatedData(t.workspaceID, sessionID))
-		if err != nil {
-			return nil, false, err
-		}
-		if payload.Kind != pageKindResources || payload.ResourceID == "" {
-			return nil, false, &ValidationError{Message: "invalid page token"}
-		}
-		sequence, err := t.loadResourceCursorSequence(ctx, sessionID, payload.ResourceID)
-		if err != nil {
-			return nil, false, err
-		}
-		options.cursorSequence = sequence
-		options.cursorID = payload.ResourceID
-	}
-	rows, err := t.tx.QueryRows(ctx,
-		resourceSelectSQL+`
-		  WHERE sr.workspace_id = $1
-		    AND sr.session_id = $2
-		    AND sr.detached_at IS NULL
-		    AND ($3::bigint = 0 OR (sr.storage_sequence, sr.resource_id) > ($3::bigint, $4))
-		  ORDER BY sr.storage_sequence ASC, sr.resource_id ASC
-		  LIMIT $5`,
-		string(t.workspaceID), sessionID, options.cursorSequence, options.cursorID, limit+1,
-	)
-	if err != nil {
-		return nil, false, err
-	}
-	defer func() { _ = rows.Close() }()
-	resources, err := scanResourceRows(rows, t.workspaceID)
-	if err != nil {
-		return nil, false, err
-	}
-	hasMore := len(resources) > limit
-	if hasMore {
-		resources = resources[:limit]
-	}
-	return resources, hasMore, nil
-}
-
-func (t *postgresqlTransaction) loadResourceCursorSequence(ctx context.Context, sessionID string, resourceID string) (int64, error) {
-	row := t.tx.QueryRowScanner(ctx,
-		`SELECT storage_sequence
-		   FROM session_resources
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND resource_id = $3`,
-		string(t.workspaceID), sessionID, resourceID,
-	)
-	var sequence int64
-	if err := row.Scan(&sequence); dbconnect.IsNoRows(err) {
-		return 0, &ValidationError{Message: "invalid page token"}
-	} else if err != nil {
-		return 0, err
-	}
-	if sequence <= 0 {
-		return 0, &ValidationError{Message: "invalid page token"}
-	}
-	return sequence, nil
-}
-
 func (t *postgresqlTransaction) loadThreadCursorSequence(ctx context.Context, sessionID string, threadID string) (int64, error) {
 	row := t.tx.QueryRowScanner(ctx,
 		`SELECT storage_sequence
@@ -1764,68 +1529,6 @@ func (t *postgresqlTransaction) loadThreadCursorSequence(ctx context.Context, se
 	return sequence, nil
 }
 
-func (t *postgresqlTransaction) GetResource(ctx context.Context, sessionID string, resourceID string) (*Resource, error) {
-	row := t.tx.QueryRowScanner(ctx,
-		resourceSelectSQL+`
-		  WHERE sr.workspace_id = $1
-		    AND sr.session_id = $2
-		    AND sr.resource_id = $3
-		    AND sr.detached_at IS NULL
-		    AND EXISTS (
-			SELECT 1 FROM sessions s
-			 WHERE s.workspace_id = sr.workspace_id
-			   AND s.id = sr.session_id
-			   AND `+publicSessionVisiblePredicate("s")+`
-		    )`,
-		string(t.workspaceID), sessionID, resourceID,
-	)
-	return scanResourceRow(row, t.workspaceID)
-}
-
-func (t *postgresqlTransaction) DetachResource(ctx context.Context, sessionID string, resourceID string, detachedAt time.Time) (*Resource, error) {
-	resource, err := t.GetResource(ctx, sessionID, resourceID)
-	if err != nil {
-		return nil, err
-	}
-	if detachedAt.IsZero() {
-		detachedAt = storage.Now()
-	}
-	result, err := t.tx.Exec(ctx,
-		`UPDATE session_resources
-		    SET detached_at = $1, updated_at = $1
-		  WHERE workspace_id = $2 AND session_id = $3 AND resource_id = $4 AND detached_at IS NULL`,
-		detachedAt, string(t.workspaceID), sessionID, resourceID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return nil, &NotFoundError{Message: "session resource not found"}
-	}
-	resource.DetachedAt = &detachedAt
-	resource.UpdatedAt = detachedAt
-	return resource, nil
-}
-
-func (t *postgresqlTransaction) ReattachResource(ctx context.Context, sessionID string, resourceID string, updatedAt time.Time) (*Resource, error) {
-	if updatedAt.IsZero() {
-		updatedAt = storage.Now()
-	}
-	result, err := t.tx.Exec(ctx,
-		`UPDATE session_resources
-		    SET detached_at = NULL, updated_at = $1
-		  WHERE workspace_id = $2 AND session_id = $3 AND resource_id = $4 AND detached_at IS NOT NULL`,
-		updatedAt, string(t.workspaceID), sessionID, resourceID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return nil, &NotFoundError{Message: "session resource not found"}
-	}
-	return t.GetResource(ctx, sessionID, resourceID)
-}
-
 func (t *postgresqlTransaction) loadSession(ctx context.Context, sessionID string) (*Session, error) {
 	row := t.tx.QueryRowScanner(ctx,
 		sessionSelectSQL("s")+` WHERE s.workspace_id = $1 AND s.id = $2 AND `+publicSessionVisiblePredicate("s"),
@@ -1835,11 +1538,6 @@ func (t *postgresqlTransaction) loadSession(ctx context.Context, sessionID strin
 	if err != nil {
 		return nil, err
 	}
-	resources, err := t.loadActiveResources(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	sess.Resources = resources
 	if err := t.attachComputers(ctx, []*Session{sess}); err != nil {
 		return nil, err
 	}
@@ -1937,20 +1635,6 @@ func rejectUnusableSession(usable sessionUsability) error {
 	return nil
 }
 
-func (t *postgresqlTransaction) loadActiveResources(ctx context.Context, sessionID string) ([]*Resource, error) {
-	rows, err := t.tx.QueryRows(ctx,
-		resourceSelectSQL+`
-		  WHERE sr.workspace_id = $1 AND sr.session_id = $2 AND sr.detached_at IS NULL
-		  ORDER BY sr.storage_sequence ASC, sr.resource_id ASC`,
-		string(t.workspaceID), sessionID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	return scanResourceRows(rows, t.workspaceID)
-}
-
 func sessionSelectSQL(alias string) string {
 	return fmt.Sprintf(`SELECT
 	%[1]s.workspace_id, %[1]s.id, %[1]s.type, %[1]s.title, %[1]s.metadata_json,
@@ -1969,13 +1653,6 @@ func sessionSelectSQL(alias string) string {
 	LEFT JOIN session_threads main_thread
 	  ON main_thread.workspace_id = %[1]s.workspace_id AND main_thread.session_id = %[1]s.id AND main_thread.role = 'main'`, alias)
 }
-
-const resourceSelectSQL = `SELECT
-	sr.session_id, sr.resource_id, sr.type, sr.created_at, sr.updated_at, sr.detached_at, sr.storage_sequence,
-	sgr.url, sgr.path, sgr.checkout_type, sgr.checkout_ref, sgr.git_identity_name, sgr.git_identity_email
-	FROM session_resources sr
-	LEFT JOIN session_github_repository_resources sgr
-	  ON sgr.workspace_id = sr.workspace_id AND sgr.session_id = sr.session_id AND sgr.resource_id = sr.resource_id`
 
 const threadSelectSQL = `SELECT
 	workspace_id, session_id, id, parent_thread_id, role, visibility, status,
@@ -2280,90 +1957,6 @@ func scanThread(scanner interface{ Scan(dest ...any) error }, ws workspace.ID) (
 	}, nil
 }
 
-func scanResourceRows(rows QueryRows, ws workspace.ID) ([]*Resource, error) {
-	resources := []*Resource{}
-	for rows.Next() {
-		resource, err := scanResource(rows, ws)
-		if err != nil {
-			return nil, err
-		}
-		resources = append(resources, resource)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return resources, nil
-}
-
-func scanResourceRow(row RowScanner, ws workspace.ID) (*Resource, error) {
-	return scanResource(row, ws)
-}
-
-func scanResource(scanner interface{ Scan(dest ...any) error }, ws workspace.ID) (*Resource, error) {
-	var (
-		sessionID     string
-		resourceID    string
-		typeValue     string
-		createdAt     time.Time
-		updatedAt     time.Time
-		detachedAt    sql.NullTime
-		sequence      int64
-		githubURL     nullableString
-		githubMount   nullableString
-		checkoutType  nullableString
-		checkoutRef   nullableString
-		identityName  nullableString
-		identityEmail nullableString
-	)
-	err := scanner.Scan(
-		&sessionID, &resourceID, &typeValue, &createdAt, &updatedAt, &detachedAt, &sequence,
-		&githubURL, &githubMount, &checkoutType, &checkoutRef, &identityName, &identityEmail,
-	)
-	if dbconnect.IsNoRows(err) {
-		return nil, &NotFoundError{Message: "session resource not found"}
-	}
-	if err != nil {
-		return nil, err
-	}
-	created := createdAt.UTC()
-	updated := updatedAt.UTC()
-	var detached *time.Time
-	if detachedAt.Valid {
-		parsed := detachedAt.Time.UTC()
-		detached = &parsed
-	}
-	resource := &Resource{
-		ID:              resourceID,
-		SessionID:       sessionID,
-		WorkspaceID:     ws,
-		StorageSequence: sequence,
-		Type:            ResourceType(typeValue),
-		CreatedAt:       created,
-		UpdatedAt:       updated,
-		DetachedAt:      detached,
-	}
-	switch resource.Type {
-	case ResourceTypeGitHubRepository:
-		resource.GitHubRepository = &GitHubRepositoryResource{
-			URL:          githubURL.String,
-			MountPath:    githubMount.String,
-			CheckoutType: checkoutType.String,
-			CheckoutRef:  checkoutRef.String,
-			GitIdentity:  scanGitIdentity(identityName, identityEmail),
-		}
-	default:
-		return nil, &ValidationError{Message: "invalid session resource type"}
-	}
-	return resource, nil
-}
-
-func scanGitIdentity(name, email nullableString) *GitIdentity {
-	if !name.Valid || !email.Valid || name.String == "" || email.String == "" {
-		return nil
-	}
-	return &GitIdentity{Name: name.String, Email: email.String}
-}
-
 type nullableString struct {
 	String string
 	Valid  bool
@@ -2501,33 +2094,6 @@ func (s *PostgreSQLSessionStore) LookupThread(ctx context.Context, ws workspace.
 		).Scan(&resolved)
 		if dbconnect.IsNoRows(err) {
 			return &NotFoundError{Message: "session thread not found"}
-		}
-		return err
-	})
-	return resolved, err
-}
-
-func (s *PostgreSQLSessionStore) LookupResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
-	var resolved string
-	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup_resource", func(tx *dbconnect.Tx) error {
-		err := tx.QueryRow(ctx,
-			`SELECT sr.resource_id
-			   FROM session_resources sr
-			  WHERE sr.workspace_id = $1
-			    AND sr.session_id = $2
-			    AND sr.resource_id = $3
-			    AND sr.detached_at IS NULL
-			    AND EXISTS (
-			      SELECT 1
-			        FROM sessions s
-			       WHERE s.workspace_id = sr.workspace_id
-			         AND s.id = sr.session_id
-			         AND s.lifecycle_state <> 'deleted'
-			    )`,
-			string(ws), sessionID, resourceID,
-		).Scan(&resolved)
-		if dbconnect.IsNoRows(err) {
-			return &NotFoundError{Message: "session resource not found"}
 		}
 		return err
 	})

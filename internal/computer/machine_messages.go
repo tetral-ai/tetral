@@ -23,13 +23,7 @@ type RuntimeRow struct {
 	Kind             string                `json:"kind"`
 	WorkingDirectory string                `json:"workingDirectory"`
 	Networking       json.RawMessage       `json:"networking"`
-	Repositories     []RuntimeRepository   `json:"repositories"`
 	DriveExclude     []RuntimeDriveExclude `json:"driveExclude"`
-}
-
-type RuntimeRepository struct {
-	URL  string `json:"url"`
-	Path string `json:"path"`
 }
 
 type RuntimeDriveExclude struct {
@@ -58,19 +52,13 @@ func ReadRuntimeRow(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sess
 	if len(objects) == 0 {
 		return RuntimeRow{}, ErrNotFound
 	}
-	if err := attachRepositories(ctx, tx, ws, objects); err != nil {
-		return RuntimeRow{}, err
-	}
 	return runtimeRowOf(objects[0]), nil
 }
 
 func runtimeRowOf(object Object) RuntimeRow {
 	row := RuntimeRow{
 		ComputerID: object.ID, Kind: object.Kind, WorkingDirectory: object.WorkingDirectory, Networking: object.Networking,
-		Repositories: []RuntimeRepository{}, DriveExclude: []RuntimeDriveExclude{},
-	}
-	for _, repository := range object.Repositories {
-		row.Repositories = append(row.Repositories, RuntimeRepository{URL: repository.URL, Path: repository.Path})
+		DriveExclude: []RuntimeDriveExclude{},
 	}
 	for _, exclude := range object.DriveExclude {
 		row.DriveExclude = append(row.DriveExclude, RuntimeDriveExclude(exclude))

@@ -320,7 +320,7 @@ func (f *separatedOwners) row(t *testing.T, query string, args ...any) string {
 func (f *separatedOwners) updateTools(t *testing.T, tools string) {
 	t.Helper()
 	client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
-	service := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client), nil)
+	service := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))
 	patch := agent.RawArray{}
 	if err := json.Unmarshal([]byte(tools), &patch); err != nil {
 		t.Fatal(err)

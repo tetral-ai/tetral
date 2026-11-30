@@ -1034,166 +1034,6 @@ func TestSessionRuntimeToolResultsMCPClaimStateShape(t *testing.T) {
 	}
 }
 
-func TestSessionGitHubRepositoryResourceCheckoutShape(t *testing.T) {
-	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, admin, "workspace_github_checkout", "sesn_github_checkout")
-	insertResource := func(resourceID string) {
-		t.Helper()
-		if _, err := admin.ExecContext(context.Background(),
-			`INSERT INTO session_resources (
-				workspace_id, session_id, resource_id, type, created_at, updated_at
-			) VALUES (
-				'workspace_github_checkout', 'sesn_github_checkout', $1, 'github_repository',
-				'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-			)`,
-			resourceID,
-		); err != nil {
-			t.Fatalf("seed github session resource %s: %v", resourceID, err)
-		}
-	}
-	insertGitHub := func(resourceID string, mountPath any, checkoutType any, checkoutRef any) error {
-		t.Helper()
-		_, err := admin.ExecContext(context.Background(),
-			`INSERT INTO session_github_repository_resources (
-				workspace_id, session_id, resource_id, url, mount_path, checkout_type, checkout_ref,
-				authorization_token_encrypted, computer_id, path
-			) VALUES (
-				'workspace_github_checkout', 'sesn_github_checkout', $1,
-				'https://github.com/tetral-ai/tetral.git', $2, $3, $4, decode('00', 'hex'),
-				'comp_sesn_github_checkout', '/workspace/tetral'
-			)`,
-			resourceID,
-			mountPath,
-			checkoutType,
-			checkoutRef,
-		)
-		return err
-	}
-	for _, row := range []struct {
-		resourceID   string
-		mountPath    any
-		checkoutType any
-		checkoutRef  any
-	}{
-		{resourceID: "res_github_checkout_default", mountPath: "/workspace/tetral", checkoutType: nil, checkoutRef: nil},
-		{resourceID: "res_github_checkout_branch", mountPath: "/workspace/tetral", checkoutType: "branch", checkoutRef: "main"},
-		{resourceID: "res_github_checkout_commit", mountPath: "/workspace/tetral", checkoutType: "commit", checkoutRef: "0123456789abcdef0123456789abcdef01234567"},
-	} {
-		insertResource(row.resourceID)
-		if err := insertGitHub(row.resourceID, row.mountPath, row.checkoutType, row.checkoutRef); err != nil {
-			t.Fatalf("insert valid github checkout %s: %v", row.resourceID, err)
-		}
-	}
-	insertResource("res_github_checkout_null_mount")
-	if err := insertGitHub("res_github_checkout_null_mount", nil, nil, nil); err != nil {
-		t.Fatalf("insert github checkout with null mount_path: %v", err)
-	}
-	for _, row := range []struct {
-		resourceID   string
-		checkoutType any
-		checkoutRef  any
-	}{
-		{resourceID: "res_github_checkout_tag", checkoutType: "tag", checkoutRef: "v1.0.0"},
-		{resourceID: "res_github_checkout_missing_ref", checkoutType: "branch", checkoutRef: nil},
-		{resourceID: "res_github_checkout_ref_without_type", checkoutType: nil, checkoutRef: "main"},
-		{resourceID: "res_github_checkout_empty_ref", checkoutType: "commit", checkoutRef: ""},
-	} {
-		insertResource(row.resourceID)
-		if err := insertGitHub(row.resourceID, "/workspace/tetral", row.checkoutType, row.checkoutRef); err == nil {
-			t.Fatalf("insert invalid github checkout %s succeeded; want checkout shape constraint failure", row.resourceID)
-		}
-	}
-}
-
-func TestSessionGitHubRepositoryResourceGitIdentityShape(t *testing.T) {
-	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, admin, "workspace_github_identity", "sesn_github_identity")
-	insertResource := func(resourceID string) {
-		t.Helper()
-		if _, err := admin.ExecContext(context.Background(),
-			`INSERT INTO session_resources (
-				workspace_id, session_id, resource_id, type, created_at, updated_at
-			) VALUES (
-				'workspace_github_identity', 'sesn_github_identity', $1, 'github_repository',
-				'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-			)`,
-			resourceID,
-		); err != nil {
-			t.Fatalf("seed github session resource %s: %v", resourceID, err)
-		}
-	}
-	insertGitHub := func(resourceID string, identityName any, identityEmail any) error {
-		t.Helper()
-		_, err := admin.ExecContext(context.Background(),
-			`INSERT INTO session_github_repository_resources (
-				workspace_id, session_id, resource_id, url, mount_path,
-				git_identity_name, git_identity_email, authorization_token_encrypted, computer_id, path
-			) VALUES (
-				'workspace_github_identity', 'sesn_github_identity', $1,
-				'https://github.com/tetral-ai/tetral.git', '/workspace/tetral', $2, $3, decode('00', 'hex'),
-				'comp_sesn_github_identity', '/workspace/tetral'
-			)`,
-			resourceID,
-			identityName,
-			identityEmail,
-		)
-		return err
-	}
-
-	insertResource("res_github_identity_absent")
-	if err := insertGitHub("res_github_identity_absent", nil, nil); err != nil {
-		t.Fatalf("insert github resource without identity: %v", err)
-	}
-	insertResource("res_github_identity_declared")
-	if err := insertGitHub("res_github_identity_declared", "Example Automation", "example-automation@users.noreply.github.com"); err != nil {
-		t.Fatalf("insert github resource with declared identity: %v", err)
-	}
-
-	for _, row := range []struct {
-		resourceID string
-		name       any
-		email      any
-	}{
-		{resourceID: "res_github_identity_name_only", name: "Example Automation", email: nil},
-		{resourceID: "res_github_identity_email_only", name: nil, email: "example-automation@users.noreply.github.com"},
-		{resourceID: "res_github_identity_empty_name", name: "", email: "example-automation@users.noreply.github.com"},
-		{resourceID: "res_github_identity_empty_email", name: "Example Automation", email: ""},
-	} {
-		insertResource(row.resourceID)
-		err := insertGitHub(row.resourceID, row.name, row.email)
-		var constraintError *pgconn.PgError
-		if !errors.As(err, &constraintError) || constraintError.Code != "23514" ||
-			constraintError.ConstraintName != "session_github_repository_git_identity_shape" {
-			t.Fatalf("insert invalid git identity %s: %v; want git identity shape CHECK violation (23514)", row.resourceID, err)
-		}
-	}
-}
-
-func TestSessionResourcePrimaryKeysMatchDraftLedger(t *testing.T) {
-	db, schema := newIsolatedPostgreSQLSchemaDB(t)
-	assertPrimaryKeyColumns(t, db, schema, "session_resources", []string{"workspace_id", "session_id", "resource_id"})
-	assertPrimaryKeyColumns(t, db, schema, "session_github_repository_resources", []string{"workspace_id", "session_id", "resource_id"})
-}
-
-func TestSessionResourceIdentityIsSessionScoped(t *testing.T) {
-	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, admin, "workspace_resource_identity", "sesn_resource_identity_a")
-	seedStorageSchemaSession(t, admin, "workspace_resource_identity", "sesn_resource_identity_b")
-	for _, sessionID := range []string{"sesn_resource_identity_a", "sesn_resource_identity_b"} {
-		if _, err := admin.ExecContext(context.Background(),
-			`INSERT INTO session_resources (
-				workspace_id, session_id, resource_id, type, created_at, updated_at
-			) VALUES (
-				'workspace_resource_identity', $1, 'sesrsc_same_id', 'github_repository',
-				'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-			)`,
-			sessionID,
-		); err != nil {
-			t.Fatalf("insert session-scoped resource for %s: %v", sessionID, err)
-		}
-	}
-}
-
 func TestSessionEventsWorkspaceIsolation(t *testing.T) {
 	runtimeDB, adminDB, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, adminDB, "workspace_events_a", "sesn_events_a")
@@ -1884,7 +1724,6 @@ func expectedVersionOneControlPlaneTables() []string {
 		"auth_workspace_grants",
 		"cleanup_schedule_cursor",
 		"computer_bindings",
-		"computer_git_tickets",
 		"computer_idempotency_records",
 		"computer_lost_changes",
 		"computer_requests",
@@ -1922,13 +1761,11 @@ func expectedVersionOneControlPlaneTables() []string {
 		"session_event_idempotency_keys",
 		"session_event_stream_changes",
 		"session_events",
-		"session_github_repository_resources",
 		"session_machine_messages",
 		"session_message_parts",
 		"session_messages",
 		"session_model_requests",
 		"session_provider_auth",
-		"session_resources",
 		"session_runtime_bindings",
 		"session_runtime_handoffs", "session_runtime_handoff_threads",
 		"session_runtime_inbox",

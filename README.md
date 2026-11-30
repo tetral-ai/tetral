@@ -46,8 +46,7 @@ Tetral is compatible and complete:
   catalog live in one gateway package — adding a model or provider is a
   catalog-and-lowering change.
 - **A full agent toolbelt**: per-session computers, drives that carry files,
-  memory and skills, MCP connectors, and
-  credential-injecting Git — computers never hold repository credentials.
+  memory and skills, and MCP connectors.
 - **Storage you choose**: one S3-compatible configuration surface across
   Cloudflare R2, AWS S3, MinIO, and B2.
 

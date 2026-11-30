@@ -10,9 +10,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/pathvalidation"
 )
 
-// Byte limits of connection-v1.
 const (
-	// McpToolsJSONBytes bounds a local MCP tool-list report.
 	McpToolsJSONBytes   = 4194304
 	mcpToolsMaxTools    = 2048
 	lostChangePathsMax  = 100
@@ -25,8 +23,6 @@ const (
 	connectionKeyPrefix = "tetral_ck_"
 )
 
-// safeID is SafeId: an identity the CLI uses as a folder name, so no "/" and
-// neither "." nor "..".
 var safeID = stringWith(minLength(1), noNUL, func(s string) string {
 	if strings.Contains(s, "/") || s == "." || s == ".." {
 		return "not a safe folder name"
@@ -34,9 +30,6 @@ var safeID = stringWith(minLength(1), noNUL, func(s string) string {
 	return ""
 })
 
-// relativePath checks the drive path pattern of every schema file: segments
-// separated by "/", none empty, "." or "..", and no C0 or C1 control
-// character. A trailing "/" is allowed only where trailingSlash says so.
 func relativePath(trailingSlash bool) stringCheck {
 	return func(s string) string {
 		if trailingSlash {
@@ -61,9 +54,6 @@ var (
 	changePath = stringWith(minLength(1), maxLength(drivePathMaxBytes), relativePath(false))
 )
 
-// checkDrivePathRules applies the path rules beyond the pattern: at most
-// 1,024 UTF-8 bytes and 255 per segment, NFC in the Stream-Safe Text Format
-// (no run of more than 30 non-starters), and no control or format character.
 func checkDrivePathRules(ptr, path string) error {
 	if len(path) > drivePathMaxBytes {
 		return invalid(ptr, "drive path over 1,024 bytes")
@@ -82,7 +72,6 @@ func checkDrivePathRules(ptr, path string) error {
 	return nil
 }
 
-// ConnectedPayload opens a stream.
 type ConnectedPayload struct {
 	Resumed bool
 }
@@ -102,7 +91,6 @@ func (p ConnectedPayload) encode(e *encoder) {
 	e.endObject()
 }
 
-// HeartbeatPayload asks the CLI for a heartbeat report.
 type HeartbeatPayload struct {
 	HeartbeatSeq int64
 }
@@ -122,10 +110,9 @@ func (p HeartbeatPayload) encode(e *encoder) {
 	e.endObject()
 }
 
-// DriveBinding is one drive of a binding's drive set.
 type DriveBinding struct {
 	DriveID string
-	Access  string // read_only or read_write
+	Access  string
 }
 
 func driveBinding(d *decoder, ptr string, v *value) DriveBinding {
@@ -145,7 +132,6 @@ func (b DriveBinding) encode(e *encoder) {
 	e.endObject()
 }
 
-// DriveExclude lists the paths of a drive that a machine does not sync.
 type DriveExclude struct {
 	DriveID string
 	Paths   []string
@@ -169,95 +155,8 @@ func (x DriveExclude) encode(e *encoder) {
 	e.endObject()
 }
 
-// Checkout is the branch or commit a repository is checked out at.
-type Checkout struct {
-	Type string           // branch or commit
-	Name Optional[string] // branch
-	SHA  Optional[string] // commit
-}
-
-func checkout(d *decoder, ptr string, v *value) Checkout {
-	o := d.object(ptr, v)
-	c := Checkout{Type: required(o, "type", enum("branch", "commit"))}
-	switch c.Type {
-	case "branch":
-		c.Name = Some(required(o, "name", stringWith(minLength(1))))
-		o.absent("sha")
-	case "commit":
-		c.SHA = Some(required(o, "sha", stringWith(lowerHex(40))))
-		o.absent("name")
-	}
-	o.open()
-	return c
-}
-
-func (c Checkout) encode(e *encoder) {
-	e.beginObject()
-	e.stringMember("type", c.Type)
-	optionalMember(e, "name", c.Name, writeString)
-	optionalMember(e, "sha", c.SHA, writeString)
-	e.endObject()
-}
-
-// GitIdentity is the author of a repository's commits.
-type GitIdentity struct {
-	Name  string
-	Email string
-}
-
-func gitIdentity(d *decoder, ptr string, v *value) GitIdentity {
-	o := d.object(ptr, v)
-	g := GitIdentity{Name: required(o, "name", anyString), Email: required(o, "email", anyString)}
-	o.open()
-	return g
-}
-
-func (g GitIdentity) encode(e *encoder) {
-	e.beginObject()
-	e.stringMember("name", g.Name)
-	e.stringMember("email", g.Email)
-	e.endObject()
-}
-
-// Repository is a repository a cloud computer clones for a Session.
-type Repository struct {
-	URL         string
-	Checkout    Nullable[Checkout] // null for the default branch
-	Path        string
-	GitIdentity GitIdentity
-}
-
 var absolute = stringWith(absolutePath)
 
-func repository(d *decoder, ptr string, v *value) Repository {
-	o := d.object(ptr, v)
-	r := Repository{
-		URL:         required(o, "url", stringWith(minLength(1))),
-		Checkout:    requiredNullable(o, "checkout", checkout),
-		Path:        required(o, "path", absolute),
-		GitIdentity: required(o, "git_identity", gitIdentity),
-	}
-	o.absent("authorization_token")
-	o.open()
-	return r
-}
-
-func (r Repository) encode(e *encoder) {
-	e.beginObject()
-	e.stringMember("url", r.URL)
-	if r.Checkout.Present {
-		e.valueMember("checkout", r.Checkout.Value)
-	} else {
-		e.key("checkout")
-		e.null()
-	}
-	e.stringMember("path", r.Path)
-	e.valueMember("git_identity", r.GitIdentity)
-	e.endObject()
-}
-
-// SessionPreparePayload prepares a binding of a Session on the machine. Only
-// a cloud computer, which creates its cwd, has repositories.
 type SessionPreparePayload struct {
 	SessionID    string
 	BindingID    string
@@ -265,7 +164,6 @@ type SessionPreparePayload struct {
 	CreateCwd    Optional[bool]
 	Drives       []DriveBinding
 	DriveExclude []DriveExclude
-	Repositories []Repository
 }
 
 func (SessionPreparePayload) MessageType() string { return "session.prepare" }
@@ -280,12 +178,6 @@ func sessionPreparePayload(d *decoder, ptr string, v *value) SessionPreparePaylo
 		Drives:       required(o, "drives", arrayOf(driveBinding, 0, -1)),
 		DriveExclude: required(o, "drive_exclude", arrayOf(driveExclude, 0, -1)),
 	}
-	maxRepositories := 0
-	if p.CreateCwd.Value {
-		maxRepositories = -1
-	}
-	p.Repositories = required(o, "repositories", arrayOf(repository, 0, maxRepositories))
-	o.absent("ticket")
 	o.open()
 	return p
 }
@@ -300,12 +192,9 @@ func (p SessionPreparePayload) encode(e *encoder) {
 	list(e, p.Drives)
 	e.key("drive_exclude")
 	list(e, p.DriveExclude)
-	e.key("repositories")
-	list(e, p.Repositories)
 	e.endObject()
 }
 
-// SessionClosePayload closes a binding.
 type SessionClosePayload struct {
 	SessionID string
 	BindingID string
@@ -330,7 +219,6 @@ func (p SessionClosePayload) encode(e *encoder) {
 	e.endObject()
 }
 
-// SessionDrivesPayload replaces a binding's drive set.
 type SessionDrivesPayload struct {
 	SessionID string
 	BindingID string
@@ -359,8 +247,6 @@ func (p SessionDrivesPayload) encode(e *encoder) {
 	e.endObject()
 }
 
-// CredentialRenewPayload names the pending credential the CLI fetches; it
-// never carries a connection key.
 type CredentialRenewPayload struct {
 	CredentialID string
 }
@@ -381,11 +267,10 @@ func (p CredentialRenewPayload) encode(e *encoder) {
 	e.endObject()
 }
 
-// DisconnectPayload ends a stream, or the whole connection with a code.
 type DisconnectPayload struct {
-	Scope     string           // stream or connection
-	Retryable Optional[bool]   // connection
-	Code      Optional[string] // connection: an ErrorCode
+	Scope     string
+	Retryable Optional[bool]
+	Code      Optional[string]
 }
 
 func (DisconnectPayload) MessageType() string { return "disconnect" }
@@ -416,7 +301,6 @@ func (p DisconnectPayload) encode(e *encoder) {
 	e.endObject()
 }
 
-// DriveChangedPayload tells the CLI that a drive has a newer commit.
 type DriveChangedPayload struct {
 	DriveID string
 	Seq     int64
@@ -441,8 +325,6 @@ func (p DriveChangedPayload) encode(e *encoder) {
 	e.endObject()
 }
 
-// connectionPayloads are every SSE envelope's payloads: the connection's own
-// and the tool instructions.
 var connectionPayloads = func() map[string]decodeFunc[DownstreamPayload] {
 	payloads := map[string]decodeFunc[DownstreamPayload]{
 		"connected":        payloadOf(connectedPayload),
@@ -462,11 +344,6 @@ var connectionPayloads = func() map[string]decodeFunc[DownstreamPayload] {
 
 var connectionDownstream = downstream(connectionPayloads)
 
-// checkDownstream applies the relations of an SSE envelope: a tool
-// instruction's integer tokens and own budgets, as DecodeToolDownstream does,
-// and otherwise at most 64 KiB, each drive once in a drive set, each
-// repository path once, excluded paths under the path rules, and no
-// connection key in a credential.renew.
 func checkDownstream(m Downstream, v *value) error {
 	if _, ok := toolPayloads[m.Payload.MessageType()]; ok {
 		return toolTokens(checkToolDownstream)(m, v)
@@ -478,13 +355,6 @@ func checkDownstream(m Downstream, v *value) error {
 	case SessionPreparePayload:
 		if err := uniqueDrives("/payload/drives", p.Drives); err != nil {
 			return err
-		}
-		paths := make(map[string]bool, len(p.Repositories))
-		for i, r := range p.Repositories {
-			if paths[r.Path] {
-				return invalid("/payload/repositories/"+strconv.Itoa(i)+"/path", "repository path twice")
-			}
-			paths[r.Path] = true
 		}
 		for i, x := range p.DriveExclude {
 			for j, path := range x.Paths {
@@ -515,7 +385,6 @@ func uniqueDrives(ptr string, drives []DriveBinding) error {
 	return nil
 }
 
-// holdsString reports whether any string inside v contains part.
 func holdsString(v *value, part string) bool {
 	switch v.kind {
 	case kindString:
@@ -528,12 +397,11 @@ func holdsString(v *value, part string) bool {
 	return false
 }
 
-// EventsQuery is the query of GET /v1/client/events.
 type EventsQuery struct {
 	InstanceID           string
 	CredentialID         string
 	PreviousConnectionID Optional[string]
-	Resume               Optional[string] // "true" or "false"
+	Resume               Optional[string]
 }
 
 func eventsQuery(d *decoder, ptr string, v *value) EventsQuery {
@@ -562,12 +430,10 @@ func setOptional(values map[string][]string, name string, o Optional[string]) {
 	}
 }
 
-// DecodeEventsQuery decodes the query of GET /v1/client/events.
 func DecodeEventsQuery(query url.Values) (EventsQuery, error) {
 	return decodeParameters(query, eventsQuery)
 }
 
-// DriveCapability declares whether the machine mounts drives.
 type DriveCapability struct {
 	Mount bool
 }
@@ -585,12 +451,10 @@ func (c DriveCapability) encode(e *encoder) {
 	e.endObject()
 }
 
-// Capabilities is what a ready declares; Session preparation is always
-// supported.
 type Capabilities struct {
 	Drives        DriveCapability
 	ToolExecution Optional[ToolExecutionCapability]
-	LocalMcp      Optional[LocalMcpCapability] // needs ToolExecution with cancel
+	LocalMcp      Optional[LocalMcpCapability]
 }
 
 func capabilities(d *decoder, ptr string, v *value) Capabilities {
@@ -613,8 +477,6 @@ func capabilities(d *decoder, ptr string, v *value) Capabilities {
 	return c
 }
 
-// DecodeCapabilities reads back the capabilities of an accepted ready, as
-// Engine stores them.
 func DecodeCapabilities(data []byte) (Capabilities, error) {
 	return decodeChecked(data, capabilities, nil)
 }
@@ -628,12 +490,10 @@ func (c Capabilities) encode(e *encoder) {
 	e.endObject()
 }
 
-// LostChange lists the changes of one drive that a machine dropped when a
-// binding closed or its drive set changed.
 type LostChange struct {
 	RequestMessageID string
 	DriveID          string
-	Paths            []string // at most 100, in UTF-8 byte order
+	Paths            []string
 	PathsTotal       int64
 }
 
@@ -661,10 +521,6 @@ func (l LostChange) encode(e *encoder) {
 
 var lostChanges = arrayOf(lostChange, 1, -1)
 
-// checkLostChanges applies the relations of lost changes: path rules, paths
-// in UTF-8 byte order, paths_total not below the listed paths. A report lists
-// one entry per drive in drive_id order and stops listing paths after the
-// first entry it cut; a ready keeps each report's entries in that order.
 func checkLostChanges(ptr string, entries []LostChange, inReport bool) error {
 	for i, entry := range entries {
 		at := ptr + "/" + strconv.Itoa(i)
@@ -704,7 +560,6 @@ func checkLostChanges(ptr string, entries []LostChange, inReport bool) error {
 	return nil
 }
 
-// ReadyStartup is the CLI's startup timing a ready may carry.
 type ReadyStartup struct {
 	ConfigMS  int64
 	ConnectMS int64
@@ -732,13 +587,12 @@ func (s ReadyStartup) encode(e *encoder) {
 	e.endObject()
 }
 
-// Ready is the CLI's first report on a connection.
 type Ready struct {
 	ConnectionID string
 	MessageID    string
-	OS           string // linux or macos
-	Arch         string // x86_64 or aarch64
-	CLIVersion   string // semantic version
+	OS           string
+	Arch         string
+	CLIVersion   string
 	Capabilities Capabilities
 	LostChanges  Optional[[]LostChange]
 	Startup      Optional[ReadyStartup]
@@ -775,9 +629,6 @@ func (r Ready) encode(e *encoder) {
 	e.endObject()
 }
 
-// checkReady applies the relations of a ready: at most 64 KiB, the tool
-// capability's relations, tool execution only with tools or local MCP, and
-// the kept lost changes in order.
 func checkReady(r Ready, v *value) error {
 	if err := checkBodySize(v, DefaultMessageJSONBytes, "body over 64 KiB"); err != nil {
 		return err
@@ -796,7 +647,6 @@ func checkReady(r Ready, v *value) error {
 	return nil
 }
 
-// semanticVersion is the SemVer 2.0.0 grammar.
 func semanticVersion(s string) string {
 	core, build, hasBuild := strings.Cut(s, "+")
 	core, pre, hasPre := strings.Cut(core, "-")
@@ -832,7 +682,6 @@ func identifierRune(r rune) bool {
 	return '0' <= r && r <= '9' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || r == '-'
 }
 
-// Heartbeat reports a heartbeat instruction.
 type Heartbeat struct {
 	ConnectionID     string
 	MessageID        string
@@ -863,8 +712,6 @@ func (h Heartbeat) encode(e *encoder) {
 	e.endObject()
 }
 
-// GrantAcknowledgement is the ACK of a ready or heartbeat, with the lease it
-// grants.
 type GrantAcknowledgement struct {
 	ConnectionID string
 	MessageID    string
@@ -890,7 +737,6 @@ func (g GrantAcknowledgement) encode(e *encoder) {
 	e.endObject()
 }
 
-// PreparationError is why a binding could not be prepared.
 type PreparationError struct {
 	Code    string
 	Message string
@@ -901,7 +747,7 @@ func preparationError(d *decoder, ptr string, v *value) PreparationError {
 	p := PreparationError{
 		Code: required(o, "code", enum("cwd_not_found", "cwd_not_directory", "cwd_forbidden", "cwd_inaccessible",
 			"cwd_check_timeout", "invalid_input", "stale_connection", "binding_conflict", "cleanup_pending",
-			"resource_exhausted", "repository_path_exists", "repository_path_forbidden", "repository_preparation_failed")),
+			"resource_exhausted")),
 		Message: required(o, "message", anyString),
 	}
 	o.open()
@@ -915,37 +761,6 @@ func (p PreparationError) encode(e *encoder) {
 	e.endObject()
 }
 
-// RepositoryFailure is a repository a prepared binding could not provide.
-type RepositoryFailure struct {
-	URL     string
-	Path    string
-	Cause   string // clone, not_found, authentication, forbidden or checkout
-	Message string
-}
-
-func repositoryFailure(d *decoder, ptr string, v *value) RepositoryFailure {
-	o := d.object(ptr, v)
-	f := RepositoryFailure{
-		URL:     required(o, "url", stringWith(minLength(1))),
-		Path:    required(o, "path", absolute),
-		Cause:   required(o, "cause", enum("clone", "not_found", "authentication", "forbidden", "checkout")),
-		Message: required(o, "message", anyString),
-	}
-	o.open()
-	return f
-}
-
-func (f RepositoryFailure) encode(e *encoder) {
-	e.beginObject()
-	e.stringMember("url", f.URL)
-	e.stringMember("path", f.Path)
-	e.stringMember("cause", f.Cause)
-	e.stringMember("message", f.Message)
-	e.endObject()
-}
-
-// CleanupFailure is the first deletion error for one owned cleanup root.
-// The report carries a bounded diagnostic sample, not an exhaustive inventory.
 type CleanupFailure struct {
 	Path    string
 	Message string
@@ -965,21 +780,18 @@ func (f CleanupFailure) encode(e *encoder) {
 	e.endObject()
 }
 
-// SessionStatus answers a Session instruction: prepared or failed answers
-// session.prepare, closed answers session.close and applied session.drives.
 type SessionStatus struct {
 	ConnectionID       string
 	MessageID          string
 	RequestMessageID   string
 	SessionID          string
 	BindingID          string
-	Status             string                        // prepared, failed, closed or applied
-	Cwd                Optional[string]              // prepared
-	DriveMountFailures Optional[[]DriveMountFailure] // prepared, applied
-	RepositoryFailures Optional[[]RepositoryFailure] // prepared
-	Error              Optional[PreparationError]    // failed
-	CleanupFailures    Optional[[]CleanupFailure]    // closed
-	LostChanges        Optional[[]LostChange]        // closed, applied
+	Status             string
+	Cwd                Optional[string]
+	DriveMountFailures Optional[[]DriveMountFailure]
+	Error              Optional[PreparationError]
+	CleanupFailures    Optional[[]CleanupFailure]
+	LostChanges        Optional[[]LostChange]
 }
 
 func sessionStatus(d *decoder, ptr string, v *value) SessionStatus {
@@ -998,19 +810,18 @@ func sessionStatus(d *decoder, ptr string, v *value) SessionStatus {
 	case "prepared":
 		s.Cwd = Some(required(o, "cwd", absolute))
 		s.DriveMountFailures = optional(o, "drive_mount_failures", mountFailures)
-		s.RepositoryFailures = optional(o, "repository_failures", arrayOf(repositoryFailure, 1, -1))
 		o.absent("error", "lost_changes", "cleanup_failures")
 	case "failed":
 		s.Error = Some(required(o, "error", preparationError))
-		o.absent("cwd", "drive_mount_failures", "repository_failures", "lost_changes", "cleanup_failures")
+		o.absent("cwd", "drive_mount_failures", "lost_changes", "cleanup_failures")
 	case "closed":
 		s.CleanupFailures = optional(o, "cleanup_failures", arrayOf(cleanupFailure, 1, -1))
 		s.LostChanges = optional(o, "lost_changes", lostChanges)
-		o.absent("cwd", "error", "drive_mount_failures", "repository_failures")
+		o.absent("cwd", "error", "drive_mount_failures")
 	case "applied":
 		s.DriveMountFailures = optional(o, "drive_mount_failures", mountFailures)
 		s.LostChanges = optional(o, "lost_changes", lostChanges)
-		o.absent("cwd", "error", "repository_failures", "cleanup_failures")
+		o.absent("cwd", "error", "cleanup_failures")
 	}
 	o.open()
 	return s
@@ -1027,7 +838,6 @@ func (s SessionStatus) encode(e *encoder) {
 	e.stringMember("status", s.Status)
 	optionalMember(e, "cwd", s.Cwd, writeString)
 	optionalMember(e, "drive_mount_failures", s.DriveMountFailures, writeList)
-	optionalMember(e, "repository_failures", s.RepositoryFailures, writeList)
 	optionalMember(e, "error", s.Error, writeValue)
 	optionalMember(e, "lost_changes", s.LostChanges, writeList)
 	optionalMember(e, "cleanup_failures", s.CleanupFailures, writeList)
@@ -1044,13 +854,6 @@ func checkSessionStatus(s SessionStatus, v *value) error {
 			return invalid("/drive_mount_failures/"+strconv.Itoa(i)+"/drive_id", "drive listed twice in drive_mount_failures")
 		}
 		drives[f.DriveID] = true
-	}
-	paths := make(map[string]bool)
-	for i, f := range s.RepositoryFailures.Value {
-		if paths[f.Path] {
-			return invalid("/repository_failures/"+strconv.Itoa(i)+"/path", "repository listed twice in repository_failures")
-		}
-		paths[f.Path] = true
 	}
 	roots := make(map[string]bool)
 	for i, f := range s.CleanupFailures.Value {
@@ -1069,7 +872,6 @@ func checkSessionStatus(s SessionStatus, v *value) error {
 	return nil
 }
 
-// McpServerInfo is a local MCP server's initialize result.
 type McpServerInfo struct {
 	Name    string
 	Title   Nullable[string]
@@ -1100,8 +902,6 @@ func (i McpServerInfo) encode(e *encoder) {
 	e.endObject()
 }
 
-// McpTool is one tool of a local MCP server, with the six fields the CLI
-// keeps.
 type McpTool struct {
 	Name         string
 	Title        Optional[string]
@@ -1137,9 +937,8 @@ func (t McpTool) encode(e *encoder) {
 	e.endObject()
 }
 
-// McpListError is why a server's tool list is unavailable.
 type McpListError struct {
-	Code    string // mcp_start_failed, mcp_list_failed or mcp_server_exited
+	Code    string
 	Message string
 }
 
@@ -1160,8 +959,6 @@ func (l McpListError) encode(e *encoder) {
 	e.endObject()
 }
 
-// McpTools reports the tool list of one local MCP server. A list with an
-// error, or without server info, holds no tools.
 type McpTools struct {
 	ConnectionID string
 	MessageID    string
@@ -1245,7 +1042,6 @@ func checkMcpTools(t McpTools, v *value) error {
 	return nil
 }
 
-// CredentialRequest fetches the pending credential.
 type CredentialRequest struct {
 	ConnectionID string
 	MessageID    string
@@ -1273,8 +1069,6 @@ func (r CredentialRequest) encode(e *encoder) {
 	e.endObject()
 }
 
-// DisconnectRequest ends the live connection when the CLI's App Server
-// shuts down.
 type DisconnectRequest struct {
 	ConnectionID string
 	MessageID    string
@@ -1299,11 +1093,10 @@ func (r DisconnectRequest) encode(e *encoder) {
 	e.endObject()
 }
 
-// CredentialResponse carries the pending credential's connection key.
 type CredentialResponse struct {
 	CredentialID  string
 	ConnectionKey string
-	ExpiresAt     string // RFC 3339 UTC
+	ExpiresAt     string
 }
 
 func credentialResponse(d *decoder, ptr string, v *value) CredentialResponse {
@@ -1330,8 +1123,6 @@ func (r CredentialResponse) encode(e *encoder) {
 	e.endObject()
 }
 
-// utcTimestamp is the pattern of an RFC 3339 UTC time:
-// YYYY-MM-DDTHH:MM:SS, optional fractional seconds, then Z.
 func utcTimestamp(s string) string {
 	ok := len(s) >= 20 && s[len(s)-1] == 'Z'
 	for i := 0; ok && i < 19; i++ {
@@ -1355,8 +1146,6 @@ func utcTimestamp(s string) string {
 	return ""
 }
 
-// checkCalendarTime applies the calendar to a time that passed utcTimestamp;
-// a leap second is allowed.
 func checkCalendarTime(ptr, s string) error {
 	number := func(from, to int) int { n, _ := strconv.Atoi(s[from:to]); return n }
 	year, month, day := number(0, 4), number(5, 7), number(8, 10)
@@ -1376,74 +1165,13 @@ func checkCredentialResponse(r CredentialResponse, _ *value) error {
 	return checkCalendarTime("/expires_at", r.ExpiresAt)
 }
 
-// GitTicketRequest asks for a git ticket for a binding being prepared.
-type GitTicketRequest struct {
-	ConnectionID string
-	MessageID    string
-	BindingID    string
-}
-
-func gitTicketRequest(d *decoder, ptr string, v *value) GitTicketRequest {
-	o := d.object(ptr, v)
-	required(o, "protocol_version", constInteger(connectionProtocolVersionInt))
-	r := GitTicketRequest{
-		ConnectionID: required(o, "connection_id", identity),
-		MessageID:    required(o, "message_id", identity),
-		BindingID:    required(o, "binding_id", identity),
-	}
-	o.open()
-	return r
-}
-
-func (r GitTicketRequest) encode(e *encoder) {
-	e.beginObject()
-	e.integerMember("protocol_version", connectionProtocolVersionInt)
-	e.stringMember("connection_id", r.ConnectionID)
-	e.stringMember("message_id", r.MessageID)
-	e.stringMember("binding_id", r.BindingID)
-	e.endObject()
-}
-
-// GitTicketResponse carries a git ticket and the git proxy's origin.
-type GitTicketResponse struct {
-	GitProxyURL string // an https origin without path or trailing slash
-	Ticket      string
-}
-
-func httpsOrigin(s string) string {
-	host, ok := strings.CutPrefix(s, "https://")
-	if !ok || host == "" || strings.ContainsAny(host, "/?#@") || strings.IndexFunc(host, isECMASpace) >= 0 {
-		return "not an https origin"
-	}
-	return ""
-}
-
-func gitTicketResponse(d *decoder, ptr string, v *value) GitTicketResponse {
-	o := d.object(ptr, v)
-	r := GitTicketResponse{
-		GitProxyURL: required(o, "git_proxy_url", stringWith(httpsOrigin)),
-		Ticket:      required(o, "ticket", stringWith(minLength(1))),
-	}
-	o.open()
-	return r
-}
-
-func (r GitTicketResponse) encode(e *encoder) {
-	e.beginObject()
-	e.stringMember("git_proxy_url", r.GitProxyURL)
-	e.stringMember("ticket", r.Ticket)
-	e.endObject()
-}
-
-// ClientRoutePrefix holds the routes a CLI calls with its connection key.
 const ClientRoutePrefix = "/v1/client/"
 
-// ErrorBody is the body of every /v1/client/* error response.
 type ErrorBody struct {
 	Code          ErrorCode
 	Message       string
-	RetryAfterMS  Optional[int64]    // previous_connection_active only
-	MissingSHA256 Optional[[]string] // content_missing only
+	RetryAfterMS  Optional[int64]
+	MissingSHA256 Optional[[]string]
 }
 
 func errorBody(d *decoder, ptr string, v *value) ErrorBody {
@@ -1475,9 +1203,6 @@ func (b ErrorBody) encode(e *encoder) {
 	e.endObject()
 }
 
-// checkErrorBody applies the relations of an error body: its message never
-// holds a connection key, and its code is the one the client error table
-// sends with status.
 func checkErrorBody(status int) func(ErrorBody, *value) error {
 	return func(b ErrorBody, _ *value) error {
 		if strings.Contains(b.Message, connectionKeyPrefix) {
@@ -1490,7 +1215,6 @@ func checkErrorBody(status int) func(ErrorBody, *value) error {
 	}
 }
 
-// DecodeDownstream decodes an SSE envelope of any type.
 func DecodeDownstream(data []byte) (Downstream, error) {
 	return decodeChecked(data, connectionDownstream, checkDownstream)
 }
@@ -1503,7 +1227,6 @@ func DecodeHeartbeat(data []byte) (Heartbeat, error) {
 	return decodeChecked(data, heartbeat, bodySizeCheck[Heartbeat](DefaultMessageJSONBytes, "body over 64 KiB"))
 }
 
-// DecodeGrantAcknowledgement decodes the ACK of a ready or heartbeat.
 func DecodeGrantAcknowledgement(data []byte) (GrantAcknowledgement, error) {
 	return decodeChecked(data, grantAcknowledgement, messageSizeCheck[GrantAcknowledgement](DefaultMessageJSONBytes, "body over 64 KiB"))
 }
@@ -1512,7 +1235,6 @@ func DecodeSessionStatus(data []byte) (SessionStatus, error) {
 	return decodeChecked(data, sessionStatus, checkSessionStatus)
 }
 
-// DecodeMcpTools decodes a local MCP tool-list report.
 func DecodeMcpTools(data []byte) (McpTools, error) {
 	return decodeReport(data, mcpTools, checkMcpTools)
 }
@@ -1529,16 +1251,6 @@ func DecodeCredentialResponse(data []byte) (CredentialResponse, error) {
 	return decodeChecked(data, credentialResponse, checkCredentialResponse)
 }
 
-func DecodeGitTicketRequest(data []byte) (GitTicketRequest, error) {
-	return decodeChecked(data, gitTicketRequest, bodySizeCheck[GitTicketRequest](DefaultMessageJSONBytes, "body over 64 KiB"))
-}
-
-func DecodeGitTicketResponse(data []byte) (GitTicketResponse, error) {
-	return decodeChecked(data, gitTicketResponse, nil)
-}
-
-// DecodeErrorBody decodes the body of an error response with its HTTP
-// status, rejecting a code that the client error table does not send with it.
 func DecodeErrorBody(status int, data []byte) (ErrorBody, error) {
 	return decodeChecked(data, errorBody, checkErrorBody(status))
 }

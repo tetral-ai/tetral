@@ -1,41 +1,3 @@
-//! The Connection owner: one task that holds the connection to Engine
-//! through its lifecycle, from the first attempt to `stopped`.
-//!
-//! Requests and stream reads run in their own tasks, each tagged with a
-//! number unique in the process, and post their results to the owner's
-//! mailbox; the owner applies a result only while its tag is still current,
-//! so work of an ended attempt or connection never changes a later one. The
-//! owner sets no timer for a deadline: it reads the seam clock whenever it
-//! wakes, and while any deadline or wait is pending it wakes at least once
-//! per recheck interval, so a deadline that passed while the machine slept
-//! is acted on within that interval of waking. It acts on every passed time
-//! before it handles the message it woke for, so an answer taken after a
-//! deadline never undoes it; the test seam barrier `connection.message`
-//! stands between taking a message and that check.
-//!
-//! Each event after a stream's first valid `connected` is handled in a
-//! fixed order: its envelope and identities ([`crate::classify`]), the
-//! connection's replay ledger, its payload's schema, then routing. A failure
-//! is reported as a protocol error through the Report outbox
-//! ([`crate::protocol_error`]), except that a `session.prepare` refused at
-//! its admission gets a failed preparation report; none changes a task,
-//! binding or result.
-//!
-//! A credential renewal runs on the held connection: the fetch, the write
-//! of `credentials.json` and the resume with the new credential
-//! ([`crate::credential`]). From the first resume attempt with it until
-//! `connected` or the connection's end the owner starts no other request,
-//! and a `401 credential_revoked` answer to a request sent with a credential
-//! no longer in use is not applied: that request is sent again with the new
-//! one. It tells the Report outbox the switch's start and the new key.
-//!
-//! The owner also admits each `session.prepare` before it reaches a Session
-//! binding owner ([`crate::sessions`]) and holds the probe slots
-//! ([`crate::probe_slots`]). Its stop is answered once every probe that
-//! holds a slot has been reaped and every Session binding owner has
-//! reported its tasks' processes gone, so that the shutdown waits for them
-//! until its own deadline.
-
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -54,7 +16,7 @@ use protocol::id::{Id, SafeId};
 use protocol::local::{ConnectionState, ErrorObject, SessionEntry, SessionState};
 use protocol::ports::{
     ActivitySink, Close, Drives, McpPort, Prepare, ProbeSlot, ReportSink, SessionFactory,
-    Submission, TicketRequest, ToolCall,
+    Submission, ToolCall,
 };
 use protocol::time::Rfc3339Utc;
 use protocol::tool::ProtocolVersion;
@@ -68,7 +30,6 @@ use crate::backoff::{BASE_MAX, BASE_START, Backoff, random_jitter};
 use crate::classify::{self, Read, SessionMessage};
 use crate::credential::{self, CREDENTIAL_PATH, Renewal};
 use crate::drive_transfer::{DriveLink, HttpDriveTransfer};
-use crate::git_ticket::{self, GIT_TICKET_PATH, TicketFetch};
 use crate::heartbeat::Heartbeats;
 use crate::http::{Answer, REQUEST_TOTAL, Transport};
 use crate::ledger::{self, Entry, EntryState, Ledger, Need, Seen};
@@ -83,23 +44,16 @@ use crate::status::{ConnectionStatus, Reconnect, Reported};
 use crate::stream::{EVENT_MAX_BYTES, EventLimit, TOOL_EVENT_MAX_BYTES};
 use crate::task_pressure::TaskPressure;
 
-/// The time from `connected` within which the ready ACK must arrive.
 pub const REGISTRATION_DEADLINE: Duration = Duration::from_secs(45);
 
-/// The time after App Server start within which `409 connection_conflict`
-/// counts as a failed attempt, since the lease of an App Server that held
-/// this root before may still last; later it blocks.
 pub const CONFLICT_RETRY_WINDOW: Duration = Duration::from_secs(45);
 
-/// The shortest wait after `409 previous_connection_active`.
 pub const PREVIOUS_ACTIVE_MIN_WAIT: Duration = Duration::from_secs(1);
 
 const READY_PATH: &str = "/v1/client/ready";
 const HEARTBEAT_PATH: &str = "/v1/client/heartbeat";
 const DISCONNECT_PATH: &str = "/v1/client/disconnect";
 
-/// The durations and limits the owner runs by, each a constant but for
-/// tests.
 #[derive(Debug, Clone, Copy)]
 pub struct Times {
     pub attempt_total: Duration,
@@ -110,16 +64,12 @@ pub struct Times {
     pub backoff_start: Duration,
     pub backoff_max: Duration,
     pub staging_max: usize,
-    /// The event limit of a stream until the CLI starts submitting a ready
-    /// that advertises `tool_execution`.
     pub event_max_bytes: usize,
-    /// The event limit from that moment, for the rest of the connection.
     pub tool_event_max_bytes: usize,
     pub ledger: ledger::Limits,
     pub outbox: OutboxTimes,
     pub records_max: usize,
     pub probe_slots: SlotLimits,
-    /// The quiet interval of the task pressure point's episodes.
     pub task_pressure_quiet: Duration,
 }
 
@@ -145,7 +95,6 @@ impl Default for Times {
     }
 }
 
-/// The credential every request carries.
 #[derive(Debug, Clone)]
 pub struct Credential {
     pub credential_id: Id,
@@ -158,52 +107,31 @@ pub struct Config {
     pub server_url: String,
     pub instance_id: Id,
     pub credential: Credential,
-    /// The state root whose `credentials.json` a renewal replaces.
     pub state_root: StateRoot,
     pub ready: ReadyFields,
-    /// The App Server's start on the seam clock.
     pub started: Duration,
-    /// Creates the Session binding owner of each Session.
     pub sessions: Arc<dyn SessionFactory>,
-    /// Told of each tool and local MCP instruction read from the stream.
     pub activity: Arc<dyn ActivitySink>,
-    /// Told when a new connection is online and when a connection ends.
     pub mcp: Arc<dyn McpPort>,
     pub times: Times,
 }
 
-/// A Session instruction as the Connection owner routes it, its payload
-/// checked for a `session.close` and a `session.drives` at the ledger and
-/// for a `session.prepare` at its admission; the owners of the others
-/// decide their schema failures.
 #[derive(Debug, Clone)]
 pub struct Instruction {
     pub message: SessionMessage,
-    /// Whether the replay ledger recorded it. A new operation it had no room
-    /// for is refused with `resource_exhausted`, a `session.prepare` at its
-    /// admission; a `session.close` or `session.drives` is handled without
-    /// an entry.
     pub recorded: bool,
-    /// Whether the ledger took it as a new operation: a `session.prepare` of
-    /// a binding not yet routed on this connection, a `tool.execute` or an
-    /// `mcp.call`.
     pub new_operation: bool,
-    /// The instruction span its work runs in, carrying its identities and,
-    /// when its `traceparent` is usable, its `trace_id`.
     pub span: tracing::Span,
     pub trace: Option<TraceContext>,
-    /// When the stream delivered it, on the seam clock.
     pub received: Duration,
 }
 
 pub(crate) enum Message {
     Status(oneshot::Sender<ConnectionStatus>),
     Stop(oneshot::Sender<()>),
-    /// The disconnect that the stop sent has its answer, or failed.
     Disconnected,
     McpStarted,
     McpEnded,
-    /// The events request of stream `stream` got no stream.
     Refused {
         stream: u64,
         answer: Answer,
@@ -219,7 +147,6 @@ pub(crate) enum Message {
         request: u64,
         answer: Answer,
     },
-    /// The write of `credential` by the task tagged `tag` ended.
     Persisted {
         tag: u64,
         credential: Credential,
@@ -232,7 +159,6 @@ pub(crate) enum Message {
     DriveSyncList(oneshot::Sender<Vec<DriveSync>>),
 }
 
-/// A change of the drive syncs the Connection owner signals.
 pub(crate) enum DriveSyncs {
     Added(SafeId, DriveSync),
     Removed(SafeId),
@@ -240,7 +166,6 @@ pub(crate) enum DriveSyncs {
     Detached(Id, SafeId),
 }
 
-/// A handle on the Connection owner.
 #[derive(Debug, Clone)]
 pub struct Connection {
     mailbox: mpsc::UnboundedSender<Message>,
@@ -255,7 +180,6 @@ impl std::fmt::Debug for Message {
 }
 
 impl Connection {
-    /// MCP lifetime events forwarded by the App Server lifecycle, including staging.
     pub fn mcp_call_started(&self) {
         self.send(Message::McpStarted);
     }
@@ -264,8 +188,6 @@ impl Connection {
         self.send(Message::McpEnded);
     }
 
-    /// Starts the owner, whose first attempt starts at once unless the
-    /// credential's `expires_at` is not after the system's current time.
     pub fn spawn(config: Config) -> Connection {
         let (mailbox, inbox) = mpsc::unbounded_channel();
         let (events, reports) = mpsc::unbounded_channel();
@@ -311,13 +233,10 @@ impl Connection {
         }
     }
 
-    /// The drive transfer client of the connection's credential, for the
-    /// Drive sync owners and the Content cache.
     pub fn drive_transfer(&self) -> Arc<dyn DriveTransfer> {
         self.drive_transfer.clone()
     }
 
-    /// The last status published by the owner, without waiting for its mailbox.
     pub fn status_snapshot(&self) -> ConnectionStatus {
         self.status.borrow().clone()
     }
@@ -330,8 +249,6 @@ impl Connection {
             .expect("the Connection owner answers every message")
     }
 
-    /// Adds `session_id`'s Drive sync owner, which is told of every
-    /// `connected`.
     pub fn add_drive_sync(&self, session_id: SafeId, sync: DriveSync) {
         self.send(Message::DriveSyncs(DriveSyncs::Added(session_id, sync)));
     }
@@ -340,8 +257,6 @@ impl Connection {
         self.send(Message::DriveSyncs(DriveSyncs::Removed(session_id)));
     }
 
-    /// `session_id`'s drive sync has `drive_id` mounted: it gets the
-    /// drive's `drive.changed` notices until it is detached.
     pub fn drive_mounted(&self, drive_id: Id, session_id: SafeId) {
         self.send(Message::DriveSyncs(DriveSyncs::Mounted(
             drive_id, session_id,
@@ -354,16 +269,12 @@ impl Connection {
         )));
     }
 
-    /// Each Session's Drive sync owner.
     pub async fn drive_syncs(&self) -> Vec<DriveSync> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::DriveSyncList(reply));
         answer.await.unwrap_or_default()
     }
 
-    /// The entries of `GET /v1/sessions`: each Session binding owner's,
-    /// which this caller asks for, since the Connection owner never waits
-    /// for another owner, then each preparation still staged.
     pub async fn sessions(&self) -> Vec<SessionEntry> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Sessions(reply));
@@ -384,11 +295,6 @@ impl Connection {
         entries
     }
 
-    /// Stops handling downstream messages, ends a held connection with
-    /// `POST /v1/client/disconnect`, closes the stream, cancels every
-    /// request, waiting probe slot and preparation, and returns once every
-    /// probe that holds a slot has been reaped and the disconnect has its
-    /// answer or failed: `stopping`, then `stopped`, which lasts.
     pub async fn stop(&self) {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Stop(reply));
@@ -427,7 +333,6 @@ async fn own(
         }
         owner.check();
         status.send_replace(owner.status());
-        // Stop waiters may read the snapshot as soon as their reply wakes them.
         owner.answer_stop();
     }
 }
@@ -440,13 +345,8 @@ async fn sleep_or_wait(wake: Option<Duration>) {
 }
 
 enum Phase {
-    /// Shown as `disconnected`.
-    Waiting {
-        at: Duration,
-        kind: AttemptKind,
-    },
+    Waiting { at: Duration, kind: AttemptKind },
     Connecting(Attempt),
-    /// `registering`, `online` or `resuming`.
     Held(Box<Held>),
     Blocked,
     Stopped,
@@ -455,70 +355,42 @@ enum Phase {
 struct Attempt {
     stream: u64,
     kind: AttemptKind,
-    /// The credential it authenticates with, the one in use from its
-    /// `connected` on.
     credential: Credential,
     deadline: Duration,
     task: AbortHandle,
-    /// The event limit its stream reads with.
     limit: EventLimit,
 }
 
 struct Held {
     id: Id,
     stream: Stream,
-    /// The connection deadline, from the ACK that last set it.
     deadline: Option<Duration>,
-    /// Until the ready ACK.
     registration: Option<Registration>,
-    /// The number of the last upstream message, its `message_id` `c<n>`.
     messages: u64,
     heartbeats: Heartbeats,
-    /// The latest heartbeat, until it is acknowledged or given up.
     heartbeat: Option<Outgoing>,
     ledger: Ledger,
-    /// The `(session_id, binding_id)` of each `session.prepare` routed on
-    /// this connection; a later one of the same binding is no new operation.
     routed: HashSet<(String, String)>,
-    /// The event limit that a resume's stream starts with.
     event_max_bytes: usize,
     renewal: Option<Renewal>,
-    /// The credentials of `credential.renew` notices not yet handled, each
-    /// once: those received before `online` and during another renewal.
     notices: VecDeque<Id>,
-    /// Downstream renewal identities already handled on this logical
-    /// connection, including notices whose fetch was rejected.
     renewal_notices: HashSet<Id>,
-    /// The git-ticket fetches until their answers, by number.
-    tickets: HashMap<u64, TicketFetch>,
 }
 
 enum Stream {
-    Live {
-        stream: u64,
-        task: AbortHandle,
-    },
-    /// Lost: the next resume attempt waits for `at`.
-    Waiting {
-        at: Duration,
-    },
+    Live { stream: u64, task: AbortHandle },
+    Waiting { at: Duration },
     Resuming(Attempt),
 }
 
 struct Registration {
     deadline: Duration,
-    /// `None` when ready failed its own decoder.
     ready: Option<Outgoing>,
-    /// The `lost_changes` entries kept when ready was built, which its ACK
-    /// removes.
     lost_changes: Vec<LostChange>,
     staging: Staging<Instruction>,
 }
 
-/// An upstream message that is sent again, with its `message_id` and first
-/// send time, until it is answered.
 struct Outgoing {
-    /// The stream that delivered the event, preserved through retries.
     stream: u64,
     message_id: Id,
     body: Vec<u8>,
@@ -533,8 +405,6 @@ enum Operation {
     Ready,
     Heartbeat(HeartbeatRequest),
     Credential,
-    /// The git-ticket fetch of that number.
-    GitTicket(u64),
 }
 
 #[derive(Clone)]
@@ -548,7 +418,6 @@ struct HeartbeatRequest {
 struct Pending {
     connection: Id,
     operation: Operation,
-    /// The credential the request carries.
     credential_id: Id,
     task: AbortHandle,
 }
@@ -556,11 +425,7 @@ struct Pending {
 struct Owner {
     server_url: String,
     instance_id: Id,
-    /// The credential in use, from the `connected` of the attempt that
-    /// carried it.
     credential: Credential,
-    /// A renewed credential written while no connection took it, which the
-    /// next attempt carries, as a restart would.
     written: Option<Credential>,
     state_root: StateRoot,
     ready: ReadyFields,
@@ -568,33 +433,23 @@ struct Owner {
     times: Times,
     transport: Arc<Transport>,
     outbox: Outbox,
-    /// The drive transfer client's view of the held connection and its key.
     drive: DriveLink,
     mailbox: mpsc::UnboundedSender<Message>,
     phase: Phase,
-    /// The reconnect backoff; each upstream message has its own.
     backoff: Backoff,
     last_error: Option<ErrorObject>,
-    /// The last connection held, the predecessor of a new connection.
     last_held: Option<Id>,
     held_count: u64,
     last_tag: u64,
     requests: HashMap<u64, Pending>,
     reported: Reported,
     owners: Owners,
-    /// Each Session's Drive sync owner, and the drive syncs that have each
-    /// drive mounted.
     drive_syncs: HashMap<SafeId, DriveSync>,
     mounted_drives: HashMap<Id, BTreeSet<SafeId>>,
     slots: ProbeSlots,
-    /// The task pressure point `tetral_tasks`.
     task_pressure: TaskPressure,
-    /// The replies to stop, sent once no probe holds a slot and every
-    /// Session's tasks are confirmed gone.
     stop_replies: Vec<oneshot::Sender<()>>,
-    /// The Sessions whose tasks the stop still waits for.
     tasks_pending: BTreeSet<SafeId>,
-    /// The stop's disconnect, until its answer or failure.
     disconnecting: bool,
     lost_changes: KeptLostChanges,
     activity: Arc<dyn ActivitySink>,
@@ -763,7 +618,6 @@ impl Owner {
             return;
         }
         self.reported.change(ConnectionState::Stopping);
-        // Before the connection's end, so that tasks end with their grace.
         self.tasks_pending = self.owners.shutdown();
         let mut phase = std::mem::replace(&mut self.phase, Phase::Stopped);
         if let Phase::Held(held) = &mut phase {
@@ -779,11 +633,6 @@ impl Owner {
         self.reported.change(ConnectionState::Stopped);
     }
 
-    /// Sends `POST /v1/client/disconnect` once on the held connection, which
-    /// Engine ends at once, so that the next App Server connects without a
-    /// conflict. The live stream stays open until the request has its answer
-    /// or fails; a failed request is not sent again, and the connection then
-    /// ends at its lease's expiry.
     fn disconnect(&mut self, held: &mut Held) {
         let message_id = held.next_message_id();
         let request = DisconnectRequest {
@@ -824,9 +673,6 @@ impl Owner {
         }
     }
 
-    /// A Session binding owner's call. A slot is asked for only while a
-    /// connection is held; any other time the request is `Cancelled`, as
-    /// the connection's end and the stop cancel the waiting ones.
     fn port_message(&mut self, message: PortMessage) {
         match message {
             PortMessage::Slot(requester) => {
@@ -844,19 +690,6 @@ impl Owner {
                     self.owners.answer(&next, ProbeSlot::Granted);
                 }
             }
-            PortMessage::GitTicket {
-                session_id,
-                request,
-                connection_id,
-                binding_id,
-                traceparent,
-            } => self.fetch_git_ticket(
-                session_id,
-                request,
-                &connection_id,
-                &binding_id,
-                traceparent,
-            ),
             PortMessage::RecordGone(session_id) => self.owners.record_gone(&session_id),
             PortMessage::OwnerIdle(session_id, received) => {
                 self.owners.idle(&session_id, received);
@@ -882,7 +715,6 @@ impl Owner {
         }
     }
 
-    /// The staged preparations, each binding once, and the owners.
     fn sessions_view(&self) -> SessionsView {
         let mut staged: Vec<SessionEntry> = Vec::new();
         if let Phase::Held(held) = &self.phase
@@ -918,8 +750,6 @@ impl Owner {
         }
     }
 
-    /// The time until the owner must read the clock again, while anything
-    /// waits for a time.
     fn wake_in(&self) -> Option<Duration> {
         let phase = match &self.phase {
             Phase::Waiting { at, .. } => Some(*at),
@@ -932,8 +762,6 @@ impl Owner {
         Some(next.saturating_sub(state::seams::now()).min(recheck))
     }
 
-    /// Acts on every time that has come, then counts the check as the test
-    /// seam counter `connection.checked`.
     fn check(&mut self) {
         let now = state::seams::now();
         let phase = std::mem::replace(&mut self.phase, Phase::Stopped);
@@ -990,8 +818,6 @@ impl Owner {
         Phase::Held(held)
     }
 
-    /// Sends ready, the latest heartbeat and a renewal's fetch again once
-    /// their retry is due; during a switch it sends nothing.
     fn send_due(&mut self, held: &mut Held, now: Duration) {
         if let Some(Renewal::Fetching { body, retry_at, .. }) = held.renewal.as_mut()
             && retry_at.is_some_and(|at| now >= at)
@@ -1002,25 +828,6 @@ impl Owner {
         }
         if matches!(held.renewal, Some(Renewal::Switching { .. })) {
             return;
-        }
-        let due: Vec<u64> = held
-            .tickets
-            .iter_mut()
-            .filter(|(_, fetch)| fetch.retry_at.is_some_and(|at| now >= at))
-            .map(|(number, fetch)| {
-                fetch.retry_at = None;
-                *number
-            })
-            .collect();
-        for number in due {
-            let body = held.tickets[&number].body.clone();
-            self.post_traced(
-                &held.id,
-                GIT_TICKET_PATH,
-                Operation::GitTicket(number),
-                body,
-                held.tickets[&number].traceparent.clone(),
-            );
         }
         if let Some(ready) = held
             .registration
@@ -1052,9 +859,6 @@ impl Owner {
         self.last_tag
     }
 
-    /// Starts an attempt with `credential` whose stream reads events of up
-    /// to `max_event_bytes`, counted as the test seam counter
-    /// `connection.attempt`.
     fn attempt(
         &mut self,
         kind: AttemptKind,
@@ -1085,26 +889,13 @@ impl Owner {
     }
 
     fn post(&mut self, connection: &Id, path: &'static str, operation: Operation, body: Vec<u8>) {
-        self.post_traced(connection, path, operation, body, None);
-    }
-
-    fn post_traced(
-        &mut self,
-        connection: &Id,
-        path: &'static str,
-        operation: Operation,
-        body: Vec<u8>,
-        traceparent: Option<String>,
-    ) {
         let request = self.tag();
         let transport = self.transport.clone();
         let key = self.credential.key.clone();
         let mailbox = self.mailbox.clone();
         let deadline = state::seams::now() + self.times.request_total;
         let task = tokio::spawn(async move {
-            let answer = transport
-                .post_traced(path, &key, body, deadline, traceparent.as_deref())
-                .await;
+            let answer = transport.post(path, &key, body, deadline).await;
             let _ = mailbox.send(Message::Answered { request, answer });
         })
         .abort_handle();
@@ -1119,7 +910,6 @@ impl Owner {
         );
     }
 
-    /// The next attempt, a new connection, after the backoff's wait.
     fn waiting(&mut self, now: Duration) -> Phase {
         Phase::Waiting {
             at: now + self.backoff.next_wait(),
@@ -1129,8 +919,6 @@ impl Owner {
         }
     }
 
-    /// Ends the phase's attempt or connection; a new connection follows
-    /// under the backoff.
     fn end(&mut self, phase: Phase, now: Duration) -> Phase {
         self.release(phase);
         self.waiting(now)
@@ -1142,8 +930,6 @@ impl Owner {
         Phase::Blocked
     }
 
-    /// Closes the phase's stream. The requests of an ended connection run
-    /// to their answer, which no later connection takes.
     fn release(&mut self, phase: Phase) {
         match phase {
             Phase::Connecting(attempt) => attempt.task.abort(),
@@ -1191,8 +977,6 @@ impl Owner {
         }
     }
 
-    /// The phase's attempt ended without a valid `connected`: the next one
-    /// waits under the backoff.
     fn attempt_failed(&mut self, phase: Phase, now: Duration) -> Phase {
         match phase {
             Phase::Connecting(attempt) => {
@@ -1259,8 +1043,6 @@ impl Owner {
                         Phase::Held(held)
                     }
                     Some((Some((connection, false)), task, limit, credential)) => {
-                        // The old connection ends, but not this stream, which
-                        // carries the new one.
                         held.stream = Stream::Waiting { at: now };
                         self.release_held(*held);
                         self.adopt(credential, &connection);
@@ -1275,10 +1057,6 @@ impl Owner {
         }
     }
 
-    /// Starts connection `id` on stream `stream`, whose reader reads with
-    /// `limit`: the smaller event limit until the ready is submitted, the
-    /// larger one from then on when that ready advertises `tool_execution`,
-    /// so that no `tool.execute` is cut before the ready that allows it.
     fn new_connection(
         &mut self,
         id: Id,
@@ -1318,7 +1096,6 @@ impl Owner {
             renewal: None,
             notices: VecDeque::new(),
             renewal_notices: HashSet::new(),
-            tickets: HashMap::new(),
         });
         let message_id = held.next_message_id();
         let lost_changes = self.lost_changes.entries().to_vec();
@@ -1362,8 +1139,6 @@ impl Owner {
         )
     }
 
-    /// An event of the live stream `stream`, which began with a valid
-    /// `connected`.
     fn live_event(&mut self, held: Box<Held>, stream: u64, data: String, now: Duration) -> Phase {
         match classify::read(data) {
             Read::Unparseable { kind, message_id } => {
@@ -1430,7 +1205,6 @@ impl Owner {
         }
     }
 
-    /// A message for the Connection owner's own handlers.
     fn connection_message(
         &mut self,
         mut held: Box<Held>,
@@ -1469,7 +1243,6 @@ impl Owner {
                 Phase::Held(held)
             }
             DownstreamPayload::DriveChanged(notice) => {
-                // No ACK; a notice for a drive no drive sync has mounted goes.
                 for session in self
                     .mounted_drives
                     .get(&notice.drive_id)
@@ -1541,7 +1314,6 @@ impl Owner {
         }
     }
 
-    /// Every drive sync catches up after each `connected`, resumed or not.
     fn signal_connected(&self) {
         for sync in self.drive_syncs.values() {
             sync.connected();
@@ -1651,8 +1423,6 @@ impl Owner {
         }
     }
 
-    /// Applies an answer, counted as the test seam counter
-    /// `connection.answered` whether or not it is still current.
     fn answered(&mut self, phase: Phase, request: u64, answer: Answer, now: Duration) -> Phase {
         let Some(pending) = self.requests.remove(&request) else {
             return phase;
@@ -1675,16 +1445,8 @@ impl Owner {
                 self.fetch_rejected(&mut held, error.code.as_str());
                 Phase::Held(held)
             }
-            (Answer::Refused(error), Operation::GitTicket(number)) if !ends_connection(&error) => {
-                self.ticket_answered(&mut held, number, Answer::Refused(error), now);
-                Phase::Held(held)
-            }
             (Answer::Refused(error), _) => self.request_refused(held, &error, now),
             (answer, Operation::Credential) => self.credential_answered(held, answer, now),
-            (answer, Operation::GitTicket(number)) => {
-                self.ticket_answered(&mut held, number, answer, now);
-                Phase::Held(held)
-            }
             (answer, Operation::Ready) => self.ready_answered(held, &answer, now),
             (answer, Operation::Heartbeat(heartbeat)) => {
                 self.heartbeat_answered(held, &answer, heartbeat, now)
@@ -1692,7 +1454,6 @@ impl Owner {
         }
     }
 
-    /// An error answer to ready or a heartbeat, which is never sent again.
     fn request_refused(&mut self, held: Box<Held>, error: &ErrorBody, now: Duration) -> Phase {
         if matches!(error.code.status(), 401 | 403) {
             return self.blocked(Phase::Held(held), error_object(error));
@@ -1770,9 +1531,6 @@ impl Owner {
                 if held.registration.is_none() && held.heartbeats.acknowledge(seq) {
                     held.deadline = Some(deadline);
                     state::seams::count("connection.granted");
-                    // A lease ACK may arrive after its stream ended. It can
-                    // extend the lease, but only a heartbeat received on the
-                    // current live stream confirms this recovery.
                     if matches!(&held.stream, Stream::Live { stream: current, .. } if *current == stream)
                     {
                         self.backoff.reset();
@@ -1797,23 +1555,13 @@ impl Owner {
     }
 }
 
-/// What the replay ledger and the payload check make of a Session
-/// instruction.
 #[derive(Debug, PartialEq, Eq)]
 enum Admitted {
-    /// The same instruction again: nothing new starts.
     Duplicate,
     Refused(ProtocolErrorKind),
-    Route {
-        recorded: bool,
-        new_operation: bool,
-    },
+    Route { recorded: bool, new_operation: bool },
 }
 
-/// Looks the instruction up in `ledger` before anything else, checks the
-/// payload of a `session.close` or `session.drives`, and records it, as a
-/// new operation when it is a `tool.execute`, an `mcp.call` or a
-/// `session.prepare` whose binding is not in `routed`.
 fn admit(
     ledger: &mut Ledger,
     routed: &HashSet<(String, String)>,
@@ -1883,8 +1631,6 @@ fn instruction_span(
 }
 
 impl Owner {
-    /// Takes `credential` as the one in use, from the `connected` of the
-    /// attempt that carried it.
     fn adopt(&mut self, credential: Credential, connection: &Id) {
         if credential.credential_id != self.credential.credential_id {
             observe::info!(
@@ -1898,9 +1644,6 @@ impl Owner {
         self.written = None;
     }
 
-    /// A `credential.renew` for `credential_id`. One for the credential of
-    /// the running renewal, already waiting, or already handled under the
-    /// same downstream message identity changes nothing.
     fn renewal_notice(&mut self, held: &mut Held, notice: Id, credential_id: Id) {
         if !held.renewal_notices.insert(notice) {
             return;
@@ -1916,8 +1659,6 @@ impl Owner {
         self.next_renewal(held);
     }
 
-    /// Fetches the credential of the next notice, once the connection is
-    /// `online` and no renewal runs.
     fn next_renewal(&mut self, held: &mut Held) {
         if held.registration.is_some() || held.renewal.is_some() {
             return;
@@ -1943,8 +1684,6 @@ impl Owner {
         }
     }
 
-    /// A fetch's answer that is never sent again: the credential in use
-    /// stays.
     fn fetch_rejected(&mut self, held: &mut Held, code: &'static str) {
         if let Some(renewal) = held.renewal.take() {
             credential::rejected(renewal.credential_id(), code);
@@ -1952,8 +1691,6 @@ impl Owner {
         self.next_renewal(held);
     }
 
-    /// A `2xx` answer or no answer to the fetch: the credential is written,
-    /// or the fetch is sent again within the connection deadline.
     fn credential_answered(&mut self, mut held: Box<Held>, answer: Answer, now: Duration) -> Phase {
         let Some(Renewal::Fetching {
             credential_id,
@@ -1974,8 +1711,6 @@ impl Owner {
                     self.next_renewal(&mut held);
                 }
             },
-            // The connection's end ends the renewal, so a retry past the
-            // current deadline is kept: heartbeat ACKs move the deadline.
             _ => {
                 *retry_at = Some(now + backoff.next_wait());
                 state::seams::count("renewal.retry_scheduled");
@@ -1984,8 +1719,6 @@ impl Owner {
         Phase::Held(held)
     }
 
-    /// Writes `credential` in a task of its own; the test seam barrier
-    /// `renewal.persisted` follows a write that succeeded.
     fn persist(&mut self, held: &mut Held, credential: Credential) {
         let tag = self.tag();
         let root = self.state_root.clone();
@@ -2012,10 +1745,6 @@ impl Owner {
         held.renewal = Some(Renewal::Persisting { credential, tag });
     }
 
-    /// The end of a write. Once written, the stream closes and the resume
-    /// with the new credential starts at the owner's next check; a write of
-    /// a renewal no longer running leaves the credential for the next
-    /// attempt, which reads the same file a restart would.
     fn persisted(
         &mut self,
         phase: Phase,
@@ -2051,84 +1780,6 @@ impl Owner {
         Phase::Held(held)
     }
 
-    /// Fetches a git ticket for a binding of the held connection; a fetch
-    /// asked for during a credential switch goes once the switch ends, and
-    /// one for another connection gets no answer, since that connection's
-    /// end has ended its preparation.
-    fn fetch_git_ticket(
-        &mut self,
-        session_id: SafeId,
-        request: TicketRequest,
-        connection_id: &Id,
-        binding_id: &Id,
-        traceparent: Option<String>,
-    ) {
-        let backoff = self.message_backoff();
-        let Phase::Held(held) = &mut self.phase else {
-            return;
-        };
-        if held.id != *connection_id {
-            return;
-        }
-        let message_id = held.next_message_id();
-        let Some(body) = git_ticket::request(&held.id, &message_id, binding_id) else {
-            self.owners.git_ticket(
-                &session_id,
-                request,
-                Err("the git ticket request failed its own check".to_owned()),
-            );
-            return;
-        };
-        self.last_tag += 1;
-        let number = self.last_tag;
-        let switching = matches!(held.renewal, Some(Renewal::Switching { .. }));
-        held.tickets.insert(
-            number,
-            TicketFetch {
-                session_id,
-                request,
-                body: body.clone(),
-                traceparent: traceparent.clone(),
-                backoff,
-                retry_at: switching.then(state::seams::now),
-            },
-        );
-        if !switching {
-            let connection = held.id.clone();
-            self.post_traced(
-                &connection,
-                GIT_TICKET_PATH,
-                Operation::GitTicket(number),
-                body,
-                traceparent,
-            );
-        }
-    }
-
-    /// The answer to the git-ticket fetch `number`: the Session binding
-    /// owner gets the ticket or the failure's message. A fetch that got no
-    /// answer is sent again when its next attempt starts before the
-    /// connection deadline, and fails otherwise.
-    fn ticket_answered(&mut self, held: &mut Held, number: u64, answer: Answer, now: Duration) {
-        let Some(fetch) = held.tickets.get_mut(&number) else {
-            return;
-        };
-        if matches!(answer, Answer::Failed(_)) {
-            let at = now + fetch.backoff.next_wait();
-            if held.deadline.is_some_and(|deadline| at < deadline) {
-                fetch.retry_at = Some(at);
-                return;
-            }
-        }
-        let answer = git_ticket::answer(answer);
-        let fetch = held.tickets.remove(&number).expect("the fetch is pending");
-        self.owners
-            .git_ticket(&fetch.session_id, fetch.request, answer);
-    }
-
-    /// Closes the connection's stream; the outbox drops its reports, the
-    /// waiting probe-slot requests are cancelled and every Session binding
-    /// owner ends the connection's bindings.
     fn release_held(&mut self, held: Held) {
         if let Some(Renewal::Switching { credential }) = held.renewal {
             self.written = Some(credential);
@@ -2147,10 +1798,6 @@ impl Owner {
         self.outbox.connection_ended(held.id);
     }
 
-    /// Hands a Session instruction on once the ready ACK came, counted as
-    /// the test seam counter `route.session`: a `session.prepare`, a
-    /// `session.close`, a `session.drives`, a tool instruction or an
-    /// `mcp.call` to the Session binding owner of its `session_id`.
     fn route(&mut self, held: &mut Held, instruction: Instruction) {
         state::seams::count("route.session");
         let _entered = instruction.span.clone().entered();
@@ -2166,9 +1813,6 @@ impl Owner {
         }
     }
 
-    /// Hands a tool instruction to its Session's owner, which decodes and
-    /// admits it. One whose identities no report can carry back is a
-    /// protocol error.
     fn route_tool(&mut self, held: &Held, instruction: Instruction) {
         let Instruction {
             mut message,
@@ -2189,9 +1833,6 @@ impl Owner {
             self.protocol_error(&held.id, kind, Some(message_id), trace.as_ref());
             return;
         };
-        // The factory rejects a new `tool.execute` of a Session without an
-        // owner that the ledger could not record `resource_exhausted`, at
-        // its first step.
         if !recorded
             && message.envelope.kind == DownstreamType::ToolExecute
             && !self.owners.owns(&message.session_id)
@@ -2215,10 +1856,6 @@ impl Owner {
         });
     }
 
-    /// Admits a `session.prepare`: one whose payload fails its schema, one
-    /// for a Session without a record while `records_max` exist, and a new
-    /// operation that the replay ledger could not record fail here, with no
-    /// record and no Session binding owner created.
     fn route_prepare(&mut self, held: &mut Held, instruction: Instruction) {
         let message = &instruction.message;
         let payload = match protocol::decode::<Downstream>(message.data.as_bytes()) {
@@ -2257,8 +1894,6 @@ impl Owner {
         self.owners.prepare(session_id, prepare);
     }
 
-    /// A failed report for a `session.prepare` refused at admission. One
-    /// whose identities no report can carry back is a protocol error.
     fn prepare_failed(&self, held: &Held, instruction: &Instruction, code: PreparationErrorCode) {
         let message = &instruction.message;
         let request_message_id = message.envelope.message_id.clone();
@@ -2291,8 +1926,6 @@ impl Owner {
         self.outbox.submit(report);
     }
 
-    /// Hands a `session.close`, whose payload admission checked, to its
-    /// Session's owner.
     fn route_close(&mut self, held: &Held, instruction: &Instruction) {
         let message = &instruction.message;
         let Ok(Downstream {
@@ -2314,8 +1947,6 @@ impl Owner {
         self.owners.close(&close.session_id, close_message);
     }
 
-    /// Hands a `session.drives` to its Session's owner; one whose binding
-    /// no `session.prepare` of this connection named is a protocol error.
     fn route_drives(&mut self, held: &Held, instruction: &Instruction) {
         let message = &instruction.message;
         let Ok(Downstream {
@@ -2352,9 +1983,6 @@ impl Owner {
 }
 
 impl Held {
-    /// Sends `operation` again at the end of the switch, or at once when
-    /// none runs: a `401 credential_revoked` answered it under a credential
-    /// that is being or has been replaced.
     fn send_again(&mut self, operation: &Operation, now: Duration) {
         match operation {
             Operation::Ready => {
@@ -2380,11 +2008,6 @@ impl Held {
                     *retry_at = Some(now);
                 }
             }
-            Operation::GitTicket(number) => {
-                if let Some(fetch) = self.tickets.get_mut(number) {
-                    fetch.retry_at = Some(now);
-                }
-            }
         }
     }
 
@@ -2393,7 +2016,6 @@ impl Held {
         Id::new(format!("c{}", self.messages)).expect("c<n> is an Id")
     }
 
-    /// The earliest time something of the connection waits for.
     fn next_time(&self) -> Duration {
         let stream = match &self.stream {
             Stream::Live { .. } => None,
@@ -2401,8 +2023,6 @@ impl Held {
             Stream::Resuming(attempt) => Some(attempt.deadline),
         };
         let registration = self.registration.as_ref();
-        // Retries cannot run until the switch ends. Only the connection
-        // and stream deadlines can make progress while it is in flight.
         let switching = matches!(self.renewal, Some(Renewal::Switching { .. }));
         [
             self.deadline,
@@ -2419,11 +2039,6 @@ impl Held {
                 Some(Renewal::Fetching { retry_at, .. }) => *retry_at,
                 _ => None,
             },
-            self.tickets
-                .values()
-                .filter_map(|fetch| fetch.retry_at)
-                .min()
-                .filter(|_| !switching),
             stream,
         ]
         .into_iter()
@@ -2433,7 +2048,6 @@ impl Held {
     }
 }
 
-/// Whether a refusal ends the connection or blocks it ([`Owner::request_refused`]).
 fn ends_connection(error: &ErrorBody) -> bool {
     matches!(error.code.status(), 401 | 403)
         || matches!(
@@ -2496,7 +2110,6 @@ mod tests {
         }
     }
 
-    /// The owner a close creates in this fixture: it answers nothing.
     struct Silent;
 
     impl protocol::ports::SessionHandle for Silent {
@@ -2505,51 +2118,12 @@ mod tests {
         fn drives(&self, _: Drives) {}
         fn tool(&self, _: ToolCall) {}
         fn probe_slot(&self, _: protocol::ports::ProbeRequest, _: ProbeSlot) {}
-        fn git_ticket(&self, _: TicketRequest, _: protocol::ports::TicketAnswer) {}
         fn connection_ended(&self, _: Id) {}
         fn shutdown(&self) {}
         fn entries(&self, reply: protocol::ports::EntriesReply) {
             reply(Vec::new());
         }
         fn end(&self) {}
-    }
-
-    /// Session owners that keep each git ticket answer they are given, as
-    /// (request, whether it failed).
-    #[derive(Default)]
-    struct TicketAnswers(std::sync::Mutex<Vec<(u64, bool)>>);
-
-    impl protocol::ports::SessionHandle for TicketAnswers {
-        fn prepare(&self, _: Prepare) {}
-        fn close(&self, _: Close) {}
-        fn drives(&self, _: Drives) {}
-        fn tool(&self, _: ToolCall) {}
-        fn probe_slot(&self, _: protocol::ports::ProbeRequest, _: ProbeSlot) {}
-        fn git_ticket(&self, request: TicketRequest, answer: protocol::ports::TicketAnswer) {
-            self.0.lock().unwrap().push((request.0, answer.is_err()));
-        }
-        fn connection_ended(&self, _: Id) {}
-        fn shutdown(&self) {}
-        fn entries(&self, reply: protocol::ports::EntriesReply) {
-            reply(Vec::new());
-        }
-        fn end(&self) {}
-    }
-
-    struct TicketFactory(Arc<TicketAnswers>);
-
-    impl SessionFactory for TicketFactory {
-        fn create(
-            &self,
-            _: SafeId,
-            _: Arc<dyn protocol::ports::ConnectionPort>,
-            _: Arc<dyn ReportSink>,
-        ) -> Arc<dyn protocol::ports::SessionHandle> {
-            self.0.clone()
-        }
-        fn unbound_tool(&self, _: ToolCall, _: Arc<dyn ReportSink>) {
-            panic!("this connection fixture admits no tools")
-        }
     }
 
     fn owner_with_budget(
@@ -2643,7 +2217,6 @@ mod tests {
                 renewal: None,
                 notices: VecDeque::new(),
                 renewal_notices: HashSet::new(),
-                tickets: HashMap::new(),
             }),
             task,
         )
@@ -2741,23 +2314,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_switch_preserves_stream_deadlines_while_ticket_retries_wait() {
+    async fn a_switch_preserves_stream_deadlines_while_heartbeat_retries_wait() {
         let (owner, _) = owner_with_budget(crate::report_memory::Budget::new(512, 512));
         let (mut held, task) = held(1);
         held.renewal = Some(Renewal::Switching {
             credential: owner.credential.clone(),
         });
-        held.tickets.insert(
-            1,
-            TicketFetch {
-                session_id: SafeId::new("sess_a").unwrap(),
-                request: TicketRequest(1),
-                body: Vec::new(),
-                traceparent: None,
-                backoff: Backoff::new(BASE_START, BASE_MAX, || 0.0),
-                retry_at: Some(Duration::ZERO),
-            },
-        );
+        held.heartbeat = Some(Outgoing {
+            stream: 0,
+            message_id: Id::new("msg_hb").unwrap(),
+            body: Vec::new(),
+            first_send: Duration::ZERO,
+            seq: 1,
+            backoff: Backoff::new(BASE_START, BASE_MAX, || 0.0),
+            retry_at: Some(Duration::ZERO),
+        });
         assert_eq!(held.next_time(), Duration::from_secs(300));
         held.stream = Stream::Waiting {
             at: Duration::from_secs(10),
@@ -2802,8 +2373,6 @@ mod tests {
         );
         mailbox.send(Message::Stop(reply)).unwrap();
 
-        // Poll the real owner loop. The waiter observes the snapshot inside
-        // send's wake, before the owner can execute a later publication.
         let mut running = Box::pin(own(owner, inbox, reports, status));
         let mut context = std::task::Context::from_waker(std::task::Waker::noop());
         assert!(std::future::Future::poll(running.as_mut(), &mut context).is_pending());
@@ -2815,7 +2384,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_credential_fetch_is_retried_past_the_deadline_and_a_ticket_fetch_fails_there() {
+    async fn a_credential_fetch_is_retried_past_the_deadline() {
         let (mut owner, _) = owner_with_budget(crate::report_memory::Budget::new(512, 512));
         let (mut held, task) = held(1);
         held.deadline = Some(Duration::from_secs(10));
@@ -2827,57 +2396,13 @@ mod tests {
             retry_at: None,
         });
         let failed = || Answer::Failed(crate::http::Failure::Server);
-        let Phase::Held(mut held) = owner.credential_answered(held, failed(), Duration::ZERO)
-        else {
+        let Phase::Held(held) = owner.credential_answered(held, failed(), Duration::ZERO) else {
             panic!("held connection");
         };
-        // Heartbeat ACKs may still move the deadline past the retry.
         assert!(matches!(
             held.renewal,
             Some(Renewal::Fetching { retry_at: Some(at), .. }) if at == Duration::from_secs(30)
         ));
-        let fetch = |request, backoff| TicketFetch {
-            session_id: SafeId::new("sess_a").unwrap(),
-            request,
-            body: Vec::new(),
-            traceparent: None,
-            backoff,
-            retry_at: None,
-        };
-        held.tickets.insert(
-            1,
-            fetch(
-                TicketRequest(1),
-                Backoff::new(Duration::from_secs(1), BASE_MAX, || 0.0),
-            ),
-        );
-        held.tickets.insert(2, fetch(TicketRequest(2), backoff()));
-        let answers = Arc::new(TicketAnswers::default());
-        let (mailbox, _inbox) = mpsc::unbounded_channel();
-        owner.owners = Owners::new(
-            Arc::new(TicketFactory(answers.clone())),
-            Arc::new(Port { mailbox }),
-            Arc::new(owner.outbox.clone()),
-            128,
-        );
-        owner.owners.close(
-            &SafeId::new("sess_a").unwrap(),
-            Close {
-                traceparent: None,
-                connection_id: Id::new("conn_a").unwrap(),
-                message_id: Id::new("msg_a").unwrap(),
-                binding_id: Id::new("bind_a").unwrap(),
-            },
-        );
-        owner.ticket_answered(&mut held, 1, failed(), Duration::ZERO);
-        owner.ticket_answered(&mut held, 2, failed(), Duration::ZERO);
-        assert_eq!(held.tickets[&1].retry_at, Some(Duration::from_secs(1)));
-        assert!(!held.tickets.contains_key(&2));
-        assert_eq!(
-            *answers.0.lock().unwrap(),
-            [(2, true)],
-            "only the fetch past the deadline is answered, with its failure"
-        );
         task.abort();
     }
 
@@ -2885,7 +2410,6 @@ mod tests {
     async fn each_resumed_streams_own_heartbeat_resets_backoff_and_old_acks_do_not() {
         let (mut owner, _) = owner_with_budget(crate::report_memory::Budget::new(512, 512));
         for stream in 1..=3 {
-            // Earlier failures have accumulated a longer delay.
             for _ in 0..3 {
                 owner.backoff.next_wait();
             }
@@ -2936,7 +2460,6 @@ mod tests {
                 missing_sha256: None,
             })
         };
-        // (the credential the heartbeat carried, whether it is sent again)
         for (carried, again) in [("cred_old", true), ("cred_a", false)] {
             let (mut owner, _) = owner_with_budget(crate::report_memory::Budget::new(512, 512));
             let (mut held, task) = held(1);
@@ -2971,8 +2494,6 @@ mod tests {
         }
     }
 
-    /// A Session's drive sync under `root` that mounts nothing and whose
-    /// requests go nowhere.
     async fn drive_sync(root: &std::path::Path, session: &str) -> DriveSync {
         struct NoRegistry;
         impl drive::mount::Registry for NoRegistry {
@@ -3080,7 +2601,6 @@ mod tests {
         owner.drive_syncs_changed(DriveSyncs::Detached(id_of("drive_b"), session("sess_b")));
         phase = owner.event(phase, 1, changed("drive_b", 8), now);
 
-        // A resumed connected, then a new connection's.
         let credential = owner.credential.clone();
         let attempt = |stream, kind| Attempt {
             stream,
@@ -3164,8 +2684,6 @@ mod tests {
         });
         let (mut owner, mut events) = owner_at(crate::report_memory::Budget::new(4_096, 512), &url);
         let (held, stream_task) = held(1);
-        // A prepare with readable identities but a missing cwd reaches the
-        // ledger, then receives the normal invalid_input final report.
         let first = message(
             "session.prepare",
             "msg_first",
@@ -3305,7 +2823,6 @@ mod tests {
                 "cwd": "/tmp",
                 "drives": [],
                 "drive_exclude": [],
-                "repositories": [],
             }),
         )
     }
@@ -3431,7 +2948,6 @@ mod tests {
         assert_eq!(ledger.len(), 3);
     }
 
-    /// An owner of the state root at `root`, as an App Server start makes it.
     fn started_in(root: &std::path::Path) -> Owner {
         let root = StateRoot::new(root.as_os_str()).unwrap();
         let budget = crate::report_memory::Budget::new(512, 512);
@@ -3455,7 +2971,6 @@ mod tests {
         kept.try_recv().expect("kept is answered");
     }
 
-    /// The ready a new connection `id` sends, and the connection.
     fn ready_of(owner: &mut Owner, id: &str) -> (Value, Box<Held>) {
         let task = tokio::spawn(std::future::pending::<()>());
         let limit = EventLimit::new(EVENT_MAX_BYTES);
@@ -3494,7 +3009,6 @@ mod tests {
         serde_json::from_slice(&std::fs::read(root.join("lost-changes.json")).unwrap()).unwrap()
     }
 
-    /// The `event` of each record, with its `error.message`.
     #[derive(Clone, Default)]
     struct Events(Arc<std::sync::Mutex<Vec<(String, String)>>>);
 
@@ -3537,7 +3051,6 @@ mod tests {
             tracing::subscriber::set_default(tracing_subscriber::registry().with(self.clone()))
         }
 
-        /// The causes of the records of `event`.
         fn causes(&self, event: &str) -> Vec<String> {
             let records = self.0.lock().unwrap();
             let of_event = records.iter().filter(|(each, _)| each == event);
@@ -3553,7 +3066,6 @@ mod tests {
         let mut owner = started_in(root);
         keep(&mut owner, vec![lost("close_1", "drive_a")]);
         keep(&mut owner, vec![lost("drives_2", "drive_a")]);
-        // The close's report is final; the other report's connection ends.
         let held = ready_of(&mut owner, "conn_a").1;
         let final_acked = OutboxEvent::FinalAcked {
             connection: id_of("conn_a"),
@@ -3567,7 +3079,6 @@ mod tests {
         assert_eq!(ready["lost_changes"], json!([lost("drives_2", "drive_a")]));
         let (ready, held) = ready_of(&mut owner, "conn_c");
         assert_eq!(ready["lost_changes"], json!([lost("drives_2", "drive_a")]));
-        // An entry kept after that ready was built stays for the next one.
         keep(&mut owner, vec![lost("drives_3", "drive_b")]);
         ready_ack(&mut owner, held);
         assert_eq!(kept_file(root), json!([lost("drives_3", "drive_b")]));
@@ -3578,7 +3089,6 @@ mod tests {
         let (ready, _) = ready_of(&mut owner, "conn_e");
         assert!(ready.get("lost_changes").is_none(), "{ready}");
 
-        // The ACK of a ready removes the entries its fitting left out too.
         for index in 0..3 {
             let request = format!("close_{index}_{}", "x".repeat(30_000));
             keep(&mut owner, vec![lost(&request, "drive_a")]);
@@ -3589,7 +3099,6 @@ mod tests {
         ready_ack(&mut owner, held);
         assert_eq!(kept_file(root), json!([]));
 
-        // A folder that cannot be written: the entry is still listed.
         let events = Events::default();
         let _guard = events.start();
         let mut permissions = std::fs::metadata(root).unwrap().permissions();
@@ -3608,7 +3117,6 @@ mod tests {
         );
         assert_eq!(kept_file(root), json!([]));
 
-        // A file that holds no entry array starts an empty list.
         std::fs::write(root.join("lost-changes.json"), "{}").unwrap();
         let mut owner = started_in(root);
         assert_eq!(

@@ -16,7 +16,6 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/ \
       ./services/cleanup/cmd/tetral-cleanup \
       ./services/event-stream/cmd/event-stream \
       ./services/computer-hub/cmd/tetral-computer-hub \
-      ./services/git-proxy/cmd/git-proxy \
       ./services/queue/cmd/tetral-queue
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab

@@ -2,7 +2,6 @@ package session_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"sync"
@@ -16,7 +15,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// lookupStatementTracer records the text of every statement its pool sends.
 type lookupStatementTracer struct {
 	mu         sync.Mutex
 	statements []string
@@ -39,10 +37,6 @@ func (r *lookupStatementTracer) take() []string {
 	return statements
 }
 
-// The authorization lookups run as the API workload role. Each predicate has a
-// fixture that only it rejects, every nondeleted lifecycle state stays visible,
-// and another workspace's rows resolve only for their own workspace. Every
-// lookup is one SELECT in one read-only transaction.
 func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 	_, admin := newControlPlaneSessionStoreTestDB(t)
 	workload := storagetest.OpenWorkloadDB(t, admin, "api")
@@ -56,13 +50,9 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 	seedSessionStoreReferences(t, admin, ws, "agent_lookup", 1, "env_lookup")
 	seedSessionStoreReferences(t, admin, foreign, "agent_lookup_foreign", 1, "env_lookup_foreign")
 
-	// One Session per lifecycle state, each with its primary Thread and a
-	// Resource; the deleted Session keeps its Resource attached so only the
-	// parent lifecycle predicate hides it.
 	lifecycleStates := []string{"admitted", "active", "archiving", "archived", "deleted"}
 	for _, state := range lifecycleStates {
 		createStoreSessionWithPrimaryThread(t, fixtures, "sesn_lookup_"+state, "thr_lookup_"+state, "agent_lookup", "env_lookup", now)
-		seedLookupResource(t, admin, ws, "sesn_lookup_"+state, "sesrsc_lookup_"+state, "github_repository", nil)
 		var archivedAt *time.Time
 		if state == "archived" {
 			archivedAt = &now
@@ -79,21 +69,17 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 	seedSessionThread(t, admin, ws, parent, "thr_lookup_internal", "thr_lookup_active", "subagent", "internal", "idle", now, nil)
 	seedSessionThread(t, admin, ws, parent, "thr_lookup_reviewer", "thr_lookup_active", "approval_reviewer", "public", "idle", now, nil)
 
-	seedLookupResource(t, admin, ws, parent, "sesrsc_lookup_detached", "github_repository", &now)
-
 	createWorkspaceStoreSessionWithPrimaryThread(t, fixtures, foreign, "sesn_lookup_foreign", "thr_lookup_foreign", "agent_lookup_foreign", "env_lookup_foreign", now)
-	seedLookupResource(t, admin, foreign, "sesn_lookup_foreign", "sesrsc_lookup_foreign", "github_repository", nil)
 
 	const (
-		sessionMissing  = "session not found"
-		threadMissing   = "session thread not found"
-		resourceMissing = "session resource not found"
+		sessionMissing = "session not found"
+		threadMissing  = "session thread not found"
 	)
 	type lookupCase struct {
 		name    string
 		lookup  func() (string, error)
-		want    string // canonical ID when found
-		missing string // NotFound message when absent
+		want    string
+		missing string
 	}
 	lookupSession := func(ws workspace.ID, sessionID string) func() (string, error) {
 		return func() (string, error) { return store.LookupSession(ctx, ws, sessionID) }
@@ -101,23 +87,18 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 	lookupThread := func(ws workspace.ID, sessionID, threadID string) func() (string, error) {
 		return func() (string, error) { return store.LookupThread(ctx, ws, sessionID, threadID) }
 	}
-	lookupResource := func(ws workspace.ID, sessionID, resourceID string) func() (string, error) {
-		return func() (string, error) { return store.LookupResource(ctx, ws, sessionID, resourceID) }
-	}
 	var cases []lookupCase
 	for _, state := range lifecycleStates {
-		sessionID, threadID, resourceID := "sesn_lookup_"+state, "thr_lookup_"+state, "sesrsc_lookup_"+state
+		sessionID, threadID := "sesn_lookup_"+state, "thr_lookup_"+state
 		if state == "deleted" {
 			cases = append(cases,
 				lookupCase{"deleted session", lookupSession(ws, sessionID), "", sessionMissing},
-				lookupCase{"thread of deleted session", lookupThread(ws, sessionID, threadID), "", threadMissing},
-				lookupCase{"resource of deleted session", lookupResource(ws, sessionID, resourceID), "", resourceMissing})
+				lookupCase{"thread of deleted session", lookupThread(ws, sessionID, threadID), "", threadMissing})
 			continue
 		}
 		cases = append(cases,
 			lookupCase{state + " session", lookupSession(ws, sessionID), sessionID, ""},
-			lookupCase{"thread of " + state + " session", lookupThread(ws, sessionID, threadID), threadID, ""},
-			lookupCase{"resource of " + state + " session", lookupResource(ws, sessionID, resourceID), resourceID, ""})
+			lookupCase{"thread of " + state + " session", lookupThread(ws, sessionID, threadID), threadID, ""})
 	}
 	cases = append(cases,
 		lookupCase{"missing session", lookupSession(ws, "sesn_lookup_missing"), "", sessionMissing},
@@ -132,11 +113,6 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 		lookupCase{"missing thread", lookupThread(ws, parent, "thr_lookup_missing"), "", threadMissing},
 		lookupCase{"foreign thread from its workspace", lookupThread(foreign, "sesn_lookup_foreign", "thr_lookup_foreign"), "thr_lookup_foreign", ""},
 		lookupCase{"foreign thread from another workspace", lookupThread(ws, "sesn_lookup_foreign", "thr_lookup_foreign"), "", threadMissing},
-
-		lookupCase{"detached resource", lookupResource(ws, parent, "sesrsc_lookup_detached"), "", resourceMissing},
-		lookupCase{"resource under wrong parent", lookupResource(ws, otherParent, "sesrsc_lookup_active"), "", resourceMissing},
-		lookupCase{"foreign resource from its workspace", lookupResource(foreign, "sesn_lookup_foreign", "sesrsc_lookup_foreign"), "sesrsc_lookup_foreign", ""},
-		lookupCase{"foreign resource from another workspace", lookupResource(ws, "sesn_lookup_foreign", "sesrsc_lookup_foreign"), "", resourceMissing},
 	)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -158,8 +134,6 @@ func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 	}
 }
 
-// assertOneReadOnlyLookupSelect accepts transaction control and the workspace
-// setting around exactly one SELECT in a read-only transaction.
 func assertOneReadOnlyLookupSelect(t *testing.T, statements []string) {
 	t.Helper()
 	var begins, reads []string
@@ -176,17 +150,5 @@ func assertOneReadOnlyLookupSelect(t *testing.T, statements []string) {
 	}
 	if len(begins) != 1 || begins[0] != "begin read only" || len(reads) != 1 || !strings.HasPrefix(reads[0], "select") {
 		t.Fatalf("lookup statements = %q; want one SELECT in one read-only transaction", statements)
-	}
-}
-
-// seedLookupResource writes a Resource row.
-func seedLookupResource(t *testing.T, db *sql.DB, ws workspace.ID, sessionID string, resourceID string, resourceType string, detachedAt *time.Time) {
-	t.Helper()
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_resources (workspace_id, session_id, resource_id, type, created_at, updated_at, detached_at)
-		 VALUES ($1, $2, $3, $4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', $5)`,
-		string(ws), sessionID, resourceID, resourceType, nullableTestTime(detachedAt),
-	); err != nil {
-		t.Fatalf("seed resource %s: %v", resourceID, err)
 	}
 }

@@ -1,5 +1,3 @@
-// Layer 3: two computer-hub processes, one killed for real, Bridge and the
-// public API over a real PostgreSQL, through the test CLI.
 package integration
 
 import (
@@ -19,18 +17,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
-// withHubProcesses starts each hub server as the built command instead of
-// an in-process server. The command opens its database as production does,
-// so the test runs under isolatedTLSPostgreSQLRoot.
 func withHubProcesses(t *testing.T) machineToolsOption {
 	t.Helper()
 	binary := builtCommand(t, "./services/computer-hub/cmd/tetral-computer-hub")
 	return func(f *machineTools) { f.hubBinary = binary }
 }
 
-// hubCommandEnvironment is the environment of the computer-hub command as
-// pod on addresses, apart from its database. No test of these processes
-// transfers content.
 func hubCommandEnvironment(addresses []string, principalPublicKey, pod string) map[string]string {
 	env := map[string]string{
 		"TETRAL_COMPUTER_HUB_HTTP_ADDR":                 addresses[0],
@@ -40,15 +32,12 @@ func hubCommandEnvironment(addresses []string, principalPublicKey, pod string) m
 		"TETRAL_COMPUTER_HUB_PAGE_TOKEN_KEY":            hex.EncodeToString(make([]byte, 32)),
 		"TETRAL_COMPUTER_HUB_POD_NAME":                  pod,
 		"TETRAL_COMPUTER_HUB_SERVER_URL":                "https://api.tetral.test",
-		"TETRAL_COMPUTER_HUB_GIT_PROXY_URL":             "https://git.tetral.test",
 		"TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW":       "1s",
 	}
 	maps.Copy(env, commandBlobEnvironment())
 	return env
 }
 
-// startHubProcess starts the built command as pod and returns its URL once
-// it is ready.
 func (f *machineTools) startHubProcess(pod string) string {
 	f.t.Helper()
 	addresses, release := publicReserveAddresses(f.t.(*testing.T), 2)
@@ -68,20 +57,6 @@ func (f *machineTools) startHubProcess(pod string) string {
 	return url
 }
 
-// Two computer-hub processes serve one database. When the one holding a
-// machine's stream is killed, the machine's connection lives on: the instance
-// reads it online, a call admitted meanwhile is stored, and the resume on the
-// other process keeps the connection's ID and lease, moves it to that pod and
-// writes every unreported instruction once, in the order issued, the call
-// running across the kill first. Heartbeats and reports are accepted there,
-// both calls settle with their results, and a later commit's notice precedes
-// the next call. A machine whose stream is on the surviving process keeps it.
-// A computer removed on the killed process, its close unreported, is closed
-// by its instance's next connection once the lease passed: no error before
-// that connection's ready, the ready's lost-change entry writes one error and
-// a later ready none, and a late close with a new binding completes the
-// removal. Each process the test did not kill exits 0 within 20 seconds of
-// SIGTERM.
 func TestComputerHubProcessesKeepAConnectionThroughAKilledPod(t *testing.T) {
 	isolatedTLSPostgreSQLRoot(t, "computer_hub_process_assertion=resumed_after_kill", isolatedTLSRootBudget, func(t *testing.T) {
 		f := newMachineTools(t, withHubProcesses(t))

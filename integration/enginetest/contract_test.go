@@ -1,4 +1,3 @@
-// Layer 1: the protocol check against an in-process stand-in for Engine.
 package enginetest
 
 import (
@@ -16,8 +15,6 @@ import (
 	contractfiles "github.com/tetral-ai/tetral/protocol"
 )
 
-// fixture is one entry of a protocol fixture file, as internal/protocol
-// reads it.
 type fixture struct {
 	Name       string                         `json:"name"`
 	Schema     string                         `json:"schema"`
@@ -43,10 +40,6 @@ func readFixtures(t *testing.T, file string) []fixture {
 	return fixtures
 }
 
-// TestTheCheckAcceptsEveryValidFixtureAndRefusesEveryInvalidOne sends or
-// receives each fixture of protocol/ as the check does a message of a
-// request: after the request parts its pair names, under its status and
-// endpoint.
 func TestTheCheckAcceptsEveryValidFixtureAndRefusesEveryInvalidOne(t *testing.T) {
 	for _, file := range []string{connectionFile, toolFile, driveFile} {
 		t.Run(file, func(t *testing.T) {
@@ -77,8 +70,7 @@ func TestTheCheckAcceptsEveryValidFixtureAndRefusesEveryInvalidOne(t *testing.T)
 					if !f.Valid && err == nil {
 						t.Fatal("invalid fixture accepted")
 					}
-					// A fixture that names the schema keyword it breaks
-					// is refused by the schema itself.
+
 					for _, rule := range f.Expect {
 						if !strings.HasPrefix(rule, "semantic:") && !f.Valid && validate(d, f.Value) == nil && !decimalAsInteger[f.Name] {
 							t.Fatalf("the schema accepts a fixture that breaks %s", rule)
@@ -90,12 +82,8 @@ func TestTheCheckAcceptsEveryValidFixtureAndRefusesEveryInvalidOne(t *testing.T)
 	}
 }
 
-// decimalAsInteger names the fixtures whose number has a zero fraction,
-// which JSON Schema counts as an integer and the contract's decoders
-// refuse.
 var decimalAsInteger = map[string]bool{"list_changes_float_seq": true}
 
-// failures records what a CLI reports.
 type failures struct {
 	mu       sync.Mutex
 	messages []string
@@ -116,17 +104,14 @@ func event(messageID, kind, payload string) string {
 const (
 	connected = `data: {"protocol_version":1,"message_id":"msg_connected","connection_id":"conn_example","type":"connected","payload":{"resumed":false}}` + "\n\n"
 	resumed   = `data: {"protocol_version":1,"message_id":"msg_resumed","connection_id":"conn_example","type":"connected","payload":{"resumed":true}}` + "\n\n"
-	prepare   = `{"session_id":"sess_example","binding_id":"bind_example","cwd":"/workspace","drives":[{"drive_id":"drive_team_ai","access":"read_write"}],"drive_exclude":[],"repositories":[]}`
+	prepare   = `{"session_id":"sess_example","binding_id":"bind_example","cwd":"/workspace","drives":[{"drive_id":"drive_team_ai","access":"read_write"}],"drive_exclude":[]}`
 	changed   = `{"drive_id":"drive_team_ai","seq":5}`
 	closing   = `{"session_id":"sess_example","binding_id":"bind_example"}`
-	// filesPath and contentPath are drive transfer requests of the
-	// fixtures' connection and binding.
+
 	filesPath   = "/v1/client/drives/id_drive_id/files?protocol_version=1&connection_id=id_connection_id&binding_id=id_binding_id"
 	contentPath = "/v1/client/drives/id_drive_id/content/a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447?protocol_version=1&connection_id=id_connection_id&binding_id=id_binding_id"
 )
 
-// acknowledge answers a request with the ACK of its identity, with a
-// grant for a ready or heartbeat.
 func acknowledge(w http.ResponseWriter, r *http.Request) {
 	var identity struct {
 		ConnectionID string `json:"connection_id"`
@@ -148,9 +133,6 @@ func answers(status int, body string) http.HandlerFunc {
 	}
 }
 
-// TestACLIReportsEachMessageOutsideTheContract runs a CLI against a stub
-// that sends or accepts one message outside the contract, and checks that
-// the CLI reports that message to its test and nothing else.
 func TestACLIReportsEachMessageOutsideTheContract(t *testing.T) {
 	values := map[string]json.RawMessage{}
 	for _, file := range []string{connectionFile, toolFile, driveFile} {
@@ -210,8 +192,7 @@ func TestACLIReportsEachMessageOutsideTheContract(t *testing.T) {
 			}
 		}
 	}
-	// prepared plays a connection whose ready declared drive mounting and
-	// whose binding of drive_team_ai, a drive with a commit, is prepared.
+
 	prepared := func(cli *CLI) {
 		read(cli)
 		post("/v1/client/ready", valid("ready_tools_and_local_mcp"))(cli)
@@ -222,16 +203,14 @@ func TestACLIReportsEachMessageOutsideTheContract(t *testing.T) {
 
 	rows := []struct {
 		name string
-		// streams is what the stub writes on each event stream in turn;
-		// answer answers every other request.
+
 		streams []string
 		answer  http.HandlerFunc
 		run     func(*CLI)
-		// want is part of the one report the row expects, or empty for
-		// none.
+
 		want string
 	}{
-		// The stream rules.
+
 		{name: "the first event is not connected", streams: []string{event("msg_hb", "heartbeat", `{"heartbeat_seq":1}`)}, run: read,
 			want: "the first event is heartbeat, not connected"},
 		{name: "an event of two data lines", streams: []string{connected + "data: {}\ndata: {}\n\n"}, run: read,
@@ -258,7 +237,6 @@ func TestACLIReportsEachMessageOutsideTheContract(t *testing.T) {
 				read(cli)
 			}},
 
-		// One message outside each schema file.
 		{name: "connection schema: a ready ACK without its grant", answer: answers(http.StatusOK, `{"connection_id":"conn_example","message_id":"ready_1","accepted":true}`),
 			run: post("/v1/client/ready", valid("ready_no_tools")), want: "connection-v1.schema.json#/$defs/GrantAcknowledgement"},
 		{name: "tool execution schema: a report without its task", answer: answers(http.StatusBadRequest, `{"code":"invalid_message","message":"no task"}`),
@@ -266,7 +244,6 @@ func TestACLIReportsEachMessageOutsideTheContract(t *testing.T) {
 		{name: "drive transfer schema: a page whose has_more is a string", answer: answers(http.StatusOK, `{"files":[],"has_more":"no","start_seq":0}`),
 			run: request(http.MethodGet, filesPath, nil, nil), want: "drive-transfer-v1.schema.json#/$defs/ListFilesResponse"},
 
-		// A request with its answer.
 		{name: "a code under another status", answer: answers(http.StatusConflict, `{"code":"invalid_message","message":"no"}`),
 			run: post("/v1/client/ready", valid("ready_no_tools")), want: "answer 409 outside the contract"},
 		{name: "an ACK of another message", answer: answers(http.StatusOK, `{"connection_id":"conn_example","message_id":"ready_2","accepted":true,"valid_for_ms":45000}`),
@@ -286,7 +263,6 @@ func TestACLIReportsEachMessageOutsideTheContract(t *testing.T) {
 		{name: "a rate limit without its wait", answer: answers(http.StatusTooManyRequests, `{"code":"rate_limited","message":"wait"}`),
 			run: request(http.MethodPut, contentPath, upload, []byte("hello world\n")), want: "drive-transfer-v1.schema.json#/$defs/RateLimitedResponseHeaders"},
 
-		// The Invalid mark.
 		{name: "a request to no endpoint", answer: answers(http.StatusMethodNotAllowed, ``),
 			run: request(http.MethodGet, "/v1/client/ready", nil, nil), want: "no endpoint has this method and path"},
 		{name: "a marked request outside the contract", answer: answers(http.StatusBadRequest, `{"code":"invalid_message","message":"not JSON"}`),
@@ -300,7 +276,6 @@ func TestACLIReportsEachMessageOutsideTheContract(t *testing.T) {
 			run:  func(cli *CLI) { post("/v1/client/ready", []byte(`{`))(cli.Invalid()) },
 			want: "answer 400 outside the contract"},
 
-		// Within the contract.
 		{name: "a ready and its ACK", answer: acknowledge, run: post("/v1/client/ready", valid("ready_no_tools"))},
 		{name: "a temporary failure with any body", answer: answers(http.StatusServiceUnavailable, `upstream connect error`),
 			run: post("/v1/client/ready", valid("ready_no_tools"))},

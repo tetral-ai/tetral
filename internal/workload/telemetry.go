@@ -3,7 +3,6 @@ package workload
 import (
 	"context"
 	"log/slog"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -11,9 +10,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Telemetry is one process's recording owner: its service, logger, tracer and
-// the metric families the library records for every service. A process has
-// one, created with its ProcessLogger and installed with InstallDefaultLogger.
 type Telemetry struct {
 	service    string
 	logger     *slog.Logger
@@ -28,20 +24,16 @@ type Telemetry struct {
 	shutdown   func(context.Context)
 }
 
-// TelemetryOptions builds a Telemetry outside a ProcessLogger, for tests and
-// embedded components.
 type TelemetryOptions struct {
 	Service     string
 	Environment string
 	Version     string
 	Logger      *slog.Logger
-	// Exporter receives sampled spans; nil keeps spans and trace IDs local.
+
 	Exporter sdktrace.SpanExporter
-	// SyncExporter receives every ended sampled span before End returns,
-	// outside the bounded queue; tests read spans from it.
+
 	SyncExporter sdktrace.SpanExporter
-	// SampleRatio is the share of root traces sampled, from 0 to 1; an
-	// unsampled trace still gives records its trace ID.
+
 	SampleRatio float64
 	SlowQuery   time.Duration
 }
@@ -82,15 +74,11 @@ var installedTelemetry atomic.Pointer[Telemetry]
 
 var fallbackTelemetry = NewTelemetry(TelemetryOptions{Service: "unknown"})
 
-// InstallTelemetry makes t the process's recording owner and returns the
-// restoration of the previous one.
 func InstallTelemetry(t *Telemetry) func() {
 	previous := installedTelemetry.Swap(t)
 	return func() { installedTelemetry.Store(previous) }
 }
 
-// CurrentTelemetry returns the installed owner, or a quiet one that records
-// nowhere when none is installed.
 func CurrentTelemetry() *Telemetry {
 	if t := installedTelemetry.Load(); t != nil {
 		return t
@@ -100,21 +88,14 @@ func CurrentTelemetry() *Telemetry {
 
 func (t *Telemetry) Service() string { return t.service }
 
-// Registry is the process's own metric registry; families a service records
-// alone are registered on it too, so /metrics renders them once.
 func (t *Telemetry) Registry() *Registry { return t.metrics }
 
-// Tracer starts the spans of this process.
 func (t *Telemetry) Tracer() trace.Tracer { return t.tracing.tracer }
 
-// SlowQueryThreshold is the client database operation duration above which the
-// statement writes db.query.slow.
 func (t *Telemetry) SlowQueryThreshold() time.Duration { return t.slowQuery }
 
-// Logger writes the library's own records for this process.
 func (t *Telemetry) Logger() *slog.Logger { return t.logger }
 
-// Collector renders the library's families and the span drop counter.
 func (t *Telemetry) Collector() MetricsCollector {
 	return func(ctx context.Context) ([]Metric, error) {
 		metrics, _ := t.metrics.Collector()(ctx)
@@ -122,19 +103,12 @@ func (t *Telemetry) Collector() MetricsCollector {
 	}
 }
 
-// Shutdown exports the spans still queued within ctx's budget.
 func (t *Telemetry) Shutdown(ctx context.Context) {
 	if t != nil && t.shutdown != nil {
 		t.shutdown(ctx)
 	}
 }
 
-// ObserveStatement records one named database statement, or the wait to
-// acquire a lock, that started at started: one duration sample and, above
-// the slow-query threshold, one WARN db.query.slow that never carries the
-// statement's text or arguments.
-// Query elapsed time includes result consumption and caller read intervals;
-// it does not measure database-server execution time in isolation.
 func (t *Telemetry) ObserveStatement(ctx context.Context, operation string, started time.Time, err error) {
 	elapsed := time.Since(started)
 	outcome := "ok"
@@ -145,16 +119,4 @@ func (t *Telemetry) ObserveStatement(ctx context.Context, operation string, star
 	if elapsed > t.slowQuery {
 		t.logger.LogAttrs(ctx, slog.LevelWarn, "db.query.slow", slog.String("operation", operation), slog.Int64("duration_ms", elapsed.Milliseconds()))
 	}
-}
-
-// LibraryMetricsText renders the installed Telemetry's families, for services
-// whose metrics port does not use HealthRouter or RuntimeMetricsTextWith.
-func LibraryMetricsText() string {
-	samples, _ := CurrentTelemetry().Collector()(context.Background())
-	var builder strings.Builder
-	headers := map[string]bool{}
-	for _, sample := range groupMetricFamilies(samples) {
-		writeMetric(&builder, headers, sample)
-	}
-	return builder.String()
 }

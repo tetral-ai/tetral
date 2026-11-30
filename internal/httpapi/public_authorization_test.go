@@ -24,8 +24,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Inspect the actual router's leaf handlers, including conditional routes and
-// stubs. There is no duplicated expected business-route inventory here.
 func TestPublicOperationRouteCoverage(t *testing.T) {
 	routers := map[string]http.Handler{
 		"api stubs": httpapi.NewRouter(nil, ""),
@@ -70,7 +68,7 @@ func signedPublicCall(t *testing.T, router http.Handler, signer *auth.InternalPr
 		t.Fatal(err)
 	}
 	request.Header.Set("X-Tetral-Internal-Principal", token)
-	// Public header actor/scope claims cannot change a verified principal.
+
 	request.Header.Set("X-Tetral-Workspace-ID", "workspace_forged")
 	request.Header.Set("X-Tetral-API-Key-ID", "ak_forged")
 	response := httptest.NewRecorder()
@@ -129,8 +127,7 @@ func TestPublicAuthorizationPreservesIngressValidationBeforeLookup(t *testing.T)
 			})
 		}
 	}
-	// An implemented ingress without its Session owner cannot normalize missing
-	// facts to a workspace resource and invoke the mutator.
+
 	misconfigured := newRouter(t, nil, httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(service)), httpapi.WithInternalPrincipalVerifier(verifier))
 	response := signedPublicCall(t, misconfigured, signer, full, http.MethodPost, "/v1/sessions/sesn_fixture/events?beta=true", `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}]}]}`)
 	if response.Code != http.StatusInternalServerError || len(service.calls) != 0 {
@@ -211,8 +208,6 @@ func TestPublicOperationRejectsUnstorableRequestTarget(t *testing.T) {
 	}
 }
 
-// sessionGateOwner logs every Session owner call in order, so the registered
-// gate's lookup is distinguishable from the handler's later business call.
 type sessionGateOwner struct {
 	fakeSessionService
 	calls     []string
@@ -237,10 +232,6 @@ func (s *sessionGateOwner) LookupSession(_ context.Context, ws workspace.ID, ses
 
 func (s *sessionGateOwner) LookupThread(_ context.Context, ws workspace.ID, sessionID, threadID string) (string, error) {
 	return s.lookup("LookupThread", ws, sessionID, threadID)
-}
-
-func (s *sessionGateOwner) LookupResource(_ context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
-	return s.lookup("LookupResource", ws, sessionID, resourceID)
 }
 
 func (s *sessionGateOwner) LookupSessionDeletion(_ context.Context, ws workspace.ID, sessionID string) (string, error) {
@@ -292,32 +283,6 @@ func (s *sessionGateOwner) Delete(ctx context.Context, ws workspace.ID, sessionI
 	return s.fakeSessionService.Delete(ctx, ws, sessionID)
 }
 
-func (s *sessionGateOwner) AddResource(ctx context.Context, ws workspace.ID, sessionID string, request session.ResourceRequest) error {
-	s.record("AddResource", ws, sessionID)
-	return s.fakeSessionService.AddResource(ctx, ws, sessionID, request)
-}
-
-func (s *sessionGateOwner) ListResources(ctx context.Context, ws workspace.ID, sessionID string, options session.ResourceListOptions) (*session.ResourceListResult, error) {
-	s.record("ListResources", ws, sessionID)
-	return s.fakeSessionService.ListResources(ctx, ws, sessionID, options)
-}
-
-func (s *sessionGateOwner) GetResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (*session.ResourceResponse, error) {
-	s.record("GetResource", ws, sessionID, resourceID)
-	return s.fakeSessionService.GetResource(ctx, ws, sessionID, resourceID)
-}
-
-func (s *sessionGateOwner) UpdateResource(ctx context.Context, ws workspace.ID, sessionID, resourceID, token string) (*session.ResourceResponse, error) {
-	s.record("UpdateResource", ws, sessionID, resourceID)
-	return s.fakeSessionService.UpdateResource(ctx, ws, sessionID, resourceID, token)
-}
-
-func (s *sessionGateOwner) DeleteResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) error {
-	s.record("DeleteResource", ws, sessionID, resourceID)
-	return s.fakeSessionService.DeleteResource(ctx, ws, sessionID, resourceID)
-}
-
-// sessionGateEvents is the event admission and event-list owner on the same log.
 type sessionGateEvents struct{ owner *sessionGateOwner }
 
 func (e sessionGateEvents) AppendClientEvents(_ context.Context, ws workspace.ID, sessionID string, _ string, _ sessionevent.AppendRequest) (*sessionevent.AppendResult, error) {
@@ -335,11 +300,6 @@ func (e sessionGateEvents) ListThreadEvents(_ context.Context, ws workspace.ID, 
 	return eventstream.ListResult{}, nil
 }
 
-// Every registered Session-family route, through the production router and
-// gate: an existing-target mutation resolves its target with exactly one
-// identity-only lookup before its business call, never with the full public
-// Get/GetThread/GetResource; reads and creation use no lookup. A failed lookup
-// keeps its owner's error class and never reaches the business call.
 func TestPublicAuthorizationSessionRoutesResolveIdentityOnly(t *testing.T) {
 	owner := &sessionGateOwner{}
 	authenticator := httpapi.WithAuthenticator(auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
@@ -351,20 +311,18 @@ func TestPublicAuthorizationSessionRoutesResolveIdentityOnly(t *testing.T) {
 		httpapi.WithSessionEventListHandler(eventstream.NewListHandler(events)))
 	stubEvents := httpapi.NewRouter(httpapi.NewSessionHandler(owner), "", authenticator)
 	const (
-		sessionPath  = "/v1/sessions/sesn_gate"
-		threadPath   = sessionPath + "/threads/thread_gate"
-		resourcePath = sessionPath + "/resources/sesrsc_gate"
+		sessionPath = "/v1/sessions/sesn_gate"
+		threadPath  = sessionPath + "/threads/thread_gate"
 	)
 	call := func(name string, ids ...string) string {
 		return name + " " + string(workspace.DefaultID) + " " + strings.Join(ids, "/")
 	}
 	sessionOnly := []string{"sesn_gate"}
 	threadIDs := []string{"sesn_gate", "thread_gate"}
-	resourceIDs := []string{"sesn_gate", "sesrsc_gate"}
 	routes := []struct {
 		name, method, path, body string
 		router                   http.Handler
-		lookup                   string // empty when the route performs no lookup
+		lookup                   string
 		business                 string
 		status                   int
 	}{
@@ -381,11 +339,6 @@ func TestPublicAuthorizationSessionRoutesResolveIdentityOnly(t *testing.T) {
 		{"retrieve thread", http.MethodGet, threadPath, "", router, "", call("GetThread", threadIDs...), http.StatusOK},
 		{"list thread events", http.MethodGet, threadPath + "/events", "", router, "", call("ListThreadEvents", threadIDs...), http.StatusOK},
 		{"archive thread", http.MethodPost, threadPath + "/archive", "", router, call("LookupThread", threadIDs...), call("ArchiveThread", threadIDs...), http.StatusOK},
-		{"add resource", http.MethodPost, sessionPath + "/resources", `{"type":"github_repository"}`, router, call("LookupSession", sessionOnly...), call("AddResource", sessionOnly...), http.StatusBadRequest},
-		{"list resources", http.MethodGet, sessionPath + "/resources", "", router, "", call("ListResources", sessionOnly...), http.StatusOK},
-		{"retrieve resource", http.MethodGet, resourcePath, "", router, "", call("GetResource", resourceIDs...), http.StatusOK},
-		{"update resource", http.MethodPost, resourcePath, `{"authorization_token":"gate_token"}`, router, call("LookupResource", resourceIDs...), call("UpdateResource", resourceIDs...), http.StatusOK},
-		{"delete resource", http.MethodDelete, resourcePath, "", router, call("LookupResource", resourceIDs...), call("DeleteResource", resourceIDs...), http.StatusBadRequest},
 	}
 	serve := func(t *testing.T, route http.Handler, method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()

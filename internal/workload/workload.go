@@ -259,18 +259,6 @@ func NewGRPCMetrics(service string) *GRPCMetrics {
 	}
 }
 
-// Text renders the gRPC histogram and shutdown phases alone, for owners with
-// custom metrics ports.
-func (m *GRPCMetrics) Text() string {
-	samples, _ := m.Collector()(context.Background())
-	var builder strings.Builder
-	headers := map[string]bool{}
-	for _, sample := range groupMetricFamilies(samples) {
-		writeMetric(&builder, headers, sample)
-	}
-	return builder.String()
-}
-
 // SetMethods installs the registered descriptors' full method names before
 // the listener admits calls.
 func (m *GRPCMetrics) SetMethods(methods []string) {

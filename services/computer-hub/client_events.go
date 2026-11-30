@@ -16,18 +16,13 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
-// ClientRoutes is what the /v1/client/* routes need: the serving database
-// client, the minimum CLI version a ready must meet and the pod's streams.
 type ClientRoutes struct {
 	Database      *dbconnect.Client
 	MinCLIVersion string
 	Streams       *Streams
-	// GitProxyURL is the git_proxy_url of every git ticket.
-	GitProxyURL string
-	// Blobs holds the bytes of the images tool reports carry.
+
 	Blobs blob.BlobStore
-	// Drives serves the drive transfer routes; Uploads is the Workspace
-	// upload budget their content uploads take from.
+
 	Drives  *drive.Service
 	Uploads *drive.UploadBudget
 }
@@ -39,7 +34,6 @@ const (
 	routeClientProtocolError = "/v1/client/protocol-error"
 	routeClientCredential    = "/v1/client/credential" //nolint:gosec // G101: a route path, not credential material.
 	routeClientSessionStatus = "/v1/client/session-status"
-	routeClientGitTicket     = "/v1/client/git-ticket"
 	routeClientToolStatus    = "/v1/client/tool-status"
 	routeClientDriveSync     = "/v1/client/drive-sync"
 	routeClientMCPTools      = "/v1/client/mcp-tools"
@@ -62,7 +56,6 @@ func (h *clientHandler) register(r chi.Router) {
 		{http.MethodPost, routeClientProtocolError, h.protocolError},
 		{http.MethodPost, routeClientCredential, h.credential},
 		{http.MethodPost, routeClientSessionStatus, h.sessionStatus},
-		{http.MethodPost, routeClientGitTicket, h.gitTicket},
 		{http.MethodPost, routeClientToolStatus, h.toolStatus},
 		{http.MethodPost, routeClientDriveSync, h.driveSync},
 		{http.MethodPost, routeClientMCPTools, h.mcpTools},
@@ -73,7 +66,7 @@ func (h *clientHandler) register(r chi.Router) {
 		{http.MethodGet, routeDriveContent, h.downloadDriveContent},
 		{http.MethodPost, routeDriveCommits, h.commitDriveChanges},
 	}
-	// Another method on a route path answers the client 404 body.
+
 	for _, route := range routes {
 		r.Handle(route.pattern, http.HandlerFunc(writeClientNotFound))
 	}
@@ -82,31 +75,6 @@ func (h *clientHandler) register(r chi.Router) {
 	}
 }
 
-// events answers GET /v1/client/events. One transaction locks the
-// instance's connection that has not ended FOR UPDATE and applies the
-// predecessor rules:
-//   - none, or its lease passed: it ends that one (cause lease_expired) and
-//     creates a new connection held by this pod; connected carries resumed
-//     false;
-//   - it is live and previous_connection_id names it with resume=true: its
-//     lease moves to this pod's stream without renewal and the previous pod
-//     closes its stream; connected carries the same connection and resumed
-//     true, and the stream writes every unreported instruction again;
-//   - it is live and previous_connection_id names it with resume=false:
-//     409 previous_connection_active with retry_after_ms the remaining lease
-//     in milliseconds, rounded up;
-//   - it is live and no previous_connection_id, or another one, was given:
-//     409 connection_conflict.
-//
-// A refusal changes nothing. A request authenticated with a pending
-// credential, a renewal whose key was fetched, activates it in the
-// transaction that moves the lease or creates the connection: the credential
-// becomes active and the connection's, and the credential it replaces is
-// revoked unless it has expired (instance.ActivateCredential); a refused
-// request activates
-// nothing. A draining pod answers 503 before the transaction; a stream
-// registered after its commit while the pod began to drain writes connected
-// and then its stream-only disconnect, so the CLI resumes elsewhere.
 func (h *clientHandler) events(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), identityOf(r)
 	query, err := protocol.DecodeEventsQuery(r.URL.Query())
@@ -139,8 +107,7 @@ func (h *clientHandler) events(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		activating := granted.credential.State == instance.CredentialPending
-		// The credentials an activation replaces are locked before the
-		// connection, the order every request keeps.
+
 		if activating && granted.credential.Delivery == instance.DeliveryClaim {
 			if err := instance.LockOtherCredentials(ctx, tx, id.workspace, id.instanceID, granted.credential.ID); err != nil {
 				return err
@@ -212,8 +179,6 @@ func (h *clientHandler) events(w http.ResponseWriter, r *http.Request) {
 	h.Streams.serve(ctx, w, stream, started, resumed)
 }
 
-// retryAfterMS is the lease left at now in milliseconds, rounded up, so a
-// retry after it never finds the lease still live.
 func retryAfterMS(leaseExpiresAt, now time.Time) int64 {
 	return int64((leaseExpiresAt.Sub(now) + time.Millisecond - 1) / time.Millisecond)
 }

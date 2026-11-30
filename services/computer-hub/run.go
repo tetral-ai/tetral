@@ -15,8 +15,6 @@ import (
 type ListenFunc func(network, address string) (net.Listener, error)
 type RunHTTPFunc func(context.Context, workload.Config) error
 
-// Runtime holds the dependencies the command opens before Run: the verified
-// database client, the blob store and the process logger.
 type Runtime struct {
 	Database *dbconnect.Client
 	Blobs    blob.BlobStore
@@ -25,8 +23,6 @@ type Runtime struct {
 	RunHTTP  RunHTTPFunc
 }
 
-// Run serves the public listener and the metrics listener until ctx ends or
-// one of them fails, then drains the streams and both listeners.
 func Run(ctx context.Context, cfg Config, runtime Runtime) error {
 	if runtime.Database == nil {
 		return workload.NewConfigError("runtime database client is required")
@@ -47,7 +43,7 @@ func Run(ctx context.Context, cfg Config, runtime Runtime) error {
 	instances := InstanceRoutes{Database: runtime.Database, MaxCredentialLifetime: cfg.MaxCredentialLifetime, PageTokenKey: cfg.PageTokenKey, RecommendedCLIVersion: cfg.RecommendedCLIVersion,
 		ServerURL: cfg.ServerURL, Events: events, Requests: requests, Metrics: hub}
 	streams := NewStreams(runtime.Database, cfg.PodName, cfg.StreamMaxAge, nil, logger, hub)
-	// The hub stages nothing: every content upload declares its length.
+
 	drives, err := drive.NewService(runtime.Database, runtime.Blobs, "")
 	if err != nil {
 		return workload.NewConfigError("drive service setup failed")
@@ -56,7 +52,7 @@ func Run(ctx context.Context, cfg Config, runtime Runtime) error {
 	if err != nil {
 		return workload.NewConfigError("drive upload budget setup failed")
 	}
-	clients := ClientRoutes{Database: runtime.Database, MinCLIVersion: cfg.MinCLIVersion, Streams: streams, GitProxyURL: cfg.GitProxyURL, Blobs: runtime.Blobs,
+	clients := ClientRoutes{Database: runtime.Database, MinCLIVersion: cfg.MinCLIVersion, Streams: streams, Blobs: runtime.Blobs,
 		Drives: drives, Uploads: uploads}
 	public := BuildHTTPHandler(readiness, NewRouter(cfg.PrincipalVerifier, WithLogger(logger), WithRequestMetrics(httpMetrics), WithInstanceRoutes(instances), WithClientRoutes(clients)))
 	metrics := workload.HealthRouter(readiness,
@@ -77,9 +73,7 @@ func Run(ctx context.Context, cfg Config, runtime Runtime) error {
 	readiness.MarkReady()
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	// The streams outlive runCtx by the drain: once it ends the pod turns
-	// unready, writes each stream's stream-only disconnect over the drain
-	// window, and only then stops the notice listener.
+
 	streamsCtx, stopStreams := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopStreams()
 	eventsDone, requestsDone, streamsDone, drained := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -126,8 +120,6 @@ func Run(ctx context.Context, cfg Config, runtime Runtime) error {
 	return firstErr
 }
 
-// BuildHTTPHandler serves health and readiness on the public listener too and
-// keeps the metrics paths off it.
 func BuildHTTPHandler(readiness *workload.Readiness, router http.Handler) http.Handler {
 	health := workload.HealthRouter(readiness)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

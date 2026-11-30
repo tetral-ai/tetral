@@ -1,9 +1,3 @@
-//! The foundation units in one run of the actual `tetral` against the
-//! reference control server: `configure` from stdin, `server run`, Session
-//! preparations across a staged ready ACK, a resumed stream and a fresh
-//! connection, a report in flight when its connection ends, a close,
-//! `server stop`, a start at once after it, and SIGTERM while online.
-
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -20,7 +14,6 @@ use tetral_tests::socket_directory;
 
 const PROBE_SPAWN: &str = "probe.spawn";
 
-/// A `session.prepare` payload with no drives and no repositories.
 fn payload(session: &str, binding: &str, cwd: &Path) -> Value {
     json!({
         "session_id": session,
@@ -28,7 +21,6 @@ fn payload(session: &str, binding: &str, cwd: &Path) -> Value {
         "cwd": cwd,
         "drives": [],
         "drive_exclude": [],
-        "repositories": [],
     })
 }
 
@@ -64,8 +56,6 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     let preparation_b = prepare(&engine, &payload("sess_b", "bind_b", &project_b));
     assert_eq!(outcome(&engine, &preparation_a), prepared(&project_a));
     assert_eq!(outcome(&engine, &preparation_b), prepared(&project_b));
-    // What the App Server shows of its connection is what the server knows
-    // of it, and what it declared it can do.
     let status = machine.status();
     let event = &engine.requests("events")[0];
     assert_eq!(
@@ -115,8 +105,6 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     case.pass();
 
     let mut case = record.case("the resume withheld past the deadline, then a fresh connection");
-    // A preparation whose report the reference server holds before reading
-    // it, while the first connection ends.
     let held = || engine.state()["held"].as_array().map_or(0, Vec::len);
     let on_first = || {
         engine
@@ -141,10 +129,7 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     engine.advance(seconds(44.5));
     machine.advance(seconds(43.81));
     assert_eq!(machine.state(), "disconnected");
-    // The connection's end stops the report's attempt.
     tetral_tests::app_server::wait_until("the held report withdrawn", || held() == 0);
-    // The CLI retries on its own until Engine's lease of the ended
-    // connection lapses.
     for _ in 0..60 {
         if machine.state() == "online" {
             break;
@@ -170,7 +155,6 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     case.pass();
 
     let mut case = record.case("a report in flight when the first connection ended");
-    // Past the first retry wait of a report.
     machine.advance(seconds(1.5));
     assert!(reports_for(&engine, &in_flight).is_empty());
     assert_eq!(

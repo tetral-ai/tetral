@@ -1,18 +1,3 @@
-//! The entry points that `tetral` runs as inside a task's sandbox, selected
-//! by `argv[1]` [`ENTRY`] before any other argument is parsed. Each writes
-//! [`STARTED`] on the launch-status descriptor that the App Server passes it:
-//! `exec` right before it executes its command, and a failure to start as
-//! one JSON object `{kind, message, path}`, before it or, when the exec
-//! itself fails, after it; a file tool's entry (`edit`, `view-image`) at its
-//! own start, before it reads one request `{cwd, input}` from stdin and
-//! writes one result envelope to stdout. After [`STARTED`] each waits for
-//! one byte on its start pipe ([`START_DESCRIPTOR`]), which the App Server
-//! writes once the launch's record exists (a task's or a repository
-//! preparation `git`'s; the `test-seams` harness has none and writes it as
-//! soon as the spawn returns), and exits at the pipe's end without going on.
-//! The end of the launch-status descriptor tells nothing: the sandbox's own
-//! stages hold it open until the sandbox exits.
-
 pub mod edit;
 pub mod exec;
 pub mod view_image;
@@ -30,24 +15,15 @@ use serde::{Deserialize, Serialize};
 use crate::exec::tool_error;
 use crate::isolation::{PASSED_DESCRIPTOR, START_DESCRIPTOR};
 
-/// `argv[1]` of a task's launcher entry.
 pub const ENTRY: &str = "__tetral-task";
 
-/// What an entry writes on the launch-status descriptor when its command
-/// is ready to start.
 pub const STARTED: &[u8] = b"\n";
 
-/// The test seam barrier at which a file tool's entry waits after it has
-/// written [`STARTED`].
 const FILE_TOOL_STARTED: &str = "file_tool.started";
 
-/// The most bytes of a file tool's request: an `input` within its budget,
-/// with the metadata budget for the working directory and the framing.
 const REQUEST_MAX_BYTES: usize =
     protocol::tool::limits::TOOL_INPUT_JSON_BYTES + protocol::tool::limits::METADATA_JSON_BYTES;
 
-/// Runs the entry that `arguments`, the arguments after [`ENTRY`], name.
-/// `exec` returns only when its command could not start.
 pub fn run(arguments: &[OsString]) -> ExitCode {
     match arguments.split_first() {
         Some((kind, rest)) if kind == exec::KIND => exec::run(rest),
@@ -59,31 +35,20 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
     }
 }
 
-/// What a file tool's entry reads from stdin: the binding's canonical
-/// working directory and the call's `input`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FileRequest {
     pub cwd: PathBuf,
     pub input: serde_json::Value,
 }
 
-/// The arguments of `tetral`, after its own path, that run the entry of
-/// `kind`.
 pub fn file_tool_arguments(kind: &str) -> Vec<OsString> {
     vec![ENTRY.into(), kind.into()]
 }
 
-/// Reports that it is ready, waits for its start, reads the request, runs
-/// `tool` and writes its result envelope. A request that does not decode as
-/// the tool's input fails the entry, which its supervisor reports as
-/// `helper_failure`, as it does an entry that exits at its start pipe's end.
 fn run_file_tool(
     kind: HelperTool,
     tool: fn(&Path, serde_json::Value) -> Option<Result<ToolResult, ToolError>>,
 ) -> ExitCode {
-    // SAFETY: the launch places the launch-status pipe and the start pipe at
-    // these descriptors for this entry alone, and nothing else in the
-    // process holds them.
     let (status, start) = unsafe {
         (
             OwnedFd::from_raw_fd(PASSED_DESCRIPTOR),
@@ -134,8 +99,6 @@ fn run_file_tool(
     }
 }
 
-/// Reads the start pipe `start` until its byte, `true`, or its end, `false`,
-/// which the App Server gives an entry that must not go on.
 fn wait_for_start(start: &OwnedFd) -> rustix::io::Result<bool> {
     let mut byte = [0; 1];
     loop {
@@ -147,8 +110,6 @@ fn wait_for_start(start: &OwnedFd) -> rustix::io::Result<bool> {
     }
 }
 
-/// The result envelope of a file tool's failure: `status: error`, `result:
-/// {}`.
 pub fn failed(tool: HelperTool, error: ToolError) -> HelperEnvelope {
     HelperEnvelope {
         tool,
@@ -161,13 +122,11 @@ pub fn failed(tool: HelperTool, error: ToolError) -> HelperEnvelope {
     }
 }
 
-/// Why a working directory cannot be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DirectoryError {
     NotFound,
     NotDirectory,
     Inaccessible,
-    /// Any other error of the operating system.
     Other,
 }
 
@@ -180,9 +139,6 @@ impl DirectoryError {
         }
     }
 
-    /// The tool error that names `directory`; `Other` is `cwd_inaccessible`
-    /// for a file tool, while `exec_command` reports it as
-    /// `exec_spawn_failed` (`exec`).
     fn tool_error(self, directory: &Path) -> ToolError {
         let (kind, message) = match self {
             DirectoryError::NotFound => ("cwd_not_found", "cwd does not exist"),
@@ -195,7 +151,6 @@ impl DirectoryError {
     }
 }
 
-/// Checks that `directory` exists and is a directory.
 fn check_directory(directory: &Path) -> Result<(), DirectoryError> {
     let stat = rustix::fs::stat(directory).map_err(DirectoryError::of)?;
     if rustix::fs::FileType::from_raw_mode(stat.st_mode).is_dir() {
@@ -209,10 +164,6 @@ fn enter_directory(directory: &Path) -> Result<(), DirectoryError> {
     rustix::process::chdir(directory).map_err(DirectoryError::of)
 }
 
-/// The absolute path that a file tool's `path` names: an absolute one as
-/// given; a relative one joined to `cwd` once `cwd` has passed the checks
-/// that a command's directory passes, so that a missing working directory
-/// is the call's error and never a fallback.
 fn resolve(cwd: &Path, path: &str) -> Result<PathBuf, ToolError> {
     let path = Path::new(path);
     if path.is_absolute() {

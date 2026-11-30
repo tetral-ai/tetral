@@ -1,14 +1,3 @@
-//! macOS: the availability check of `sandbox-exec`, the profile that a
-//! launch hands to the Codex crates, and the rules appended to the Seatbelt
-//! profile that Codex's sandbox manager generates. A file rule does not stop
-//! a `connect` to a Unix socket, so the appended rules keep every command
-//! from connecting below the state root, the socket directory and the task
-//! directories, and from the App Server's NFS server, which serves every
-//! Session's drives to whoever connects; and under `direct` let a tool's
-//! commands bind and connect below their own temporary directory, which lies
-//! inside the task directories. They come last, so they decide over every
-//! grant before them.
-
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -19,19 +8,13 @@ use super::probe::Probed;
 use super::{Isolation, Refusal};
 use crate::policy::TaskPermissions;
 
-/// The `sandbox-exec` that Codex's launch runs.
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
-/// The profile of the check, which allows everything: only a `sandbox-exec`
-/// that cannot apply a profile fails it.
 const PERMISSIVE_PROFILE: &str = "(version 1)(allow default)";
 
-/// The test build's replacement for the `sandbox-exec` that the check runs.
 #[cfg(feature = "test-seams")]
 pub const TEST_SANDBOX_EXEC_VARIABLE: &str = "TETRAL_TEST_SANDBOX_EXEC";
 
-/// Runs `sandbox-exec` with the permissive profile on `/usr/bin/true`,
-/// which must exit 0 within the probe timeout.
 pub(super) async fn check(isolation: &Isolation) -> Result<(), Refusal> {
     let program = checked_program();
     let probed = isolation
@@ -64,8 +47,6 @@ fn judge(probed: Probed, timeout: std::time::Duration) -> Result<(), Refusal> {
     }
 }
 
-/// The system resource a start failed for want of, with its errno, which a
-/// later call may find free; `None` for any other failure.
 fn shortage(error: &io::Error) -> Option<&'static str> {
     match error.raw_os_error()? {
         libc::EMFILE => Some("too many open files (EMFILE)"),
@@ -84,11 +65,6 @@ fn checked_program() -> PathBuf {
     PathBuf::from(SANDBOX_EXEC)
 }
 
-/// `profile` without the writable entries that may skip a missing path and
-/// whose path cannot be inspected for another reason, such as one below a
-/// regular file or below a directory this user cannot search. Codex's
-/// Seatbelt profile tolerates only a missing path there and otherwise fails
-/// the whole launch; left out, such a path keeps Codex's own protection.
 pub(super) fn launch_profile(profile: &PermissionProfile) -> PermissionProfile {
     let PermissionProfile::Managed {
         file_system:
@@ -129,8 +105,6 @@ pub(super) fn launch_profile(profile: &PermissionProfile) -> PermissionProfile {
     }
 }
 
-/// Appends the connection rules of `permissions` to the profile of
-/// `command`, `sandbox-exec -p <profile> ...` as Codex's transform builds it.
 pub(super) fn append_socket_rules(
     command: &mut [String],
     permissions: &TaskPermissions,
@@ -157,10 +131,8 @@ pub(super) fn append_socket_rules(
             "\n(deny network-outbound (remote tcp \"localhost:{port}\"))"
         ));
     }
-    if permissions.profile().network_sandbox_policy().is_enabled()
-        && let Some(own) = &sockets.own
-    {
-        let own = quoted(own)?;
+    if permissions.profile().network_sandbox_policy().is_enabled() {
+        let own = quoted(&sockets.own)?;
         profile.push_str(&format!(
             "\n(allow network-outbound (remote unix-socket (subpath {own})))\n(allow network-bind (local unix-socket (subpath {own})))"
         ));
@@ -168,8 +140,6 @@ pub(super) fn append_socket_rules(
     Ok(())
 }
 
-/// `path` as a profile string, quoted and escaped as Codex quotes the paths
-/// of its own socket rules.
 fn quoted(path: &Path) -> io::Result<String> {
     let text = path
         .to_str()

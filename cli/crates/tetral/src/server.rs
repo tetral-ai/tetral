@@ -1,8 +1,3 @@
-//! `server run`, `server status` and `server stop`, after the checks of
-//! `commands`. `server run` holds the root until it exits and then writes the
-//! status as of its exit; `server status` and `server stop` reach the App
-//! Server only through the local API.
-
 use std::time::Duration;
 
 use appserver::lifecycle::{self, Times};
@@ -14,7 +9,6 @@ use state::paths::{self, StateRoot};
 use crate::commands::{check_failed, io_failed};
 use crate::output::{Code, CommandError};
 
-/// `idle_exit` is the `--idle-exit` duration, already checked.
 pub fn run(
     root: &StateRoot,
     observer: &observe::Observer,
@@ -32,8 +26,6 @@ pub fn run(
     let lock = startup::lock(root).map_err(start_failed)?;
     let ended = runtime.block_on(async {
         let started = startup::serve(root, lock).map_err(start_failed)?;
-        // Opened once the start can no longer fail, so that a refused start
-        // creates no log file under the root.
         if let Err(error) = observer.open_log_file(&root.join(paths::LOGS)) {
             observe::warn!(
                 "log.file_open_failed",
@@ -46,25 +38,11 @@ pub fn run(
             cli_version: env!("CARGO_PKG_VERSION").to_owned(),
         };
         let times = Times::default();
-        #[cfg(feature = "test-seams")]
-        let times = {
-            let mut times = times;
-            if let Ok(seconds) = std::env::var("TETRAL_TEST_GIT_LOW_SPEED_SECONDS") {
-                let seconds = seconds
-                    .parse::<std::num::NonZeroU64>()
-                    .expect("test Git low-speed window is a positive whole number of seconds");
-                times.session.git_low_speed_window = Duration::from_secs(seconds.get());
-            }
-            times
-        };
         lifecycle::run(started, fixed, times, idle_exit)
             .await
             .map_err(|error| CommandError::new(Code::IoFailed, error.to_string()))
     })?;
-    // Handlers still blocked past the shutdown's deadline are left behind.
     runtime.shutdown_background();
-    // The exit's wait for the log sinks ends by the shutdown's deadline too,
-    // so that the process exits within it.
     observer.end_flush_within(ended.left);
     Ok(serde_json::to_value(ended.status).expect("a status always serializes"))
 }

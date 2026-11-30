@@ -20,7 +20,7 @@ committed fact.
 | `postgresql_runner_discovery_schema.go` | Job Runner cross-Workspace binding-discovery policies and functions |
 | `postgresql_auth_schema.go` | Auth policy and token tables; lookup, lock and prune functions; key and grant triggers |
 | `postgresql_instance_schema.go` | instance, credential, idempotency, connection, replay, protocol-error, instruction and MCP tool list tables; the connection key lookup and instruction pressure functions |
-| `postgresql_computer_schema.go` | computer, request, binding, lost-change, git ticket and computer idempotency tables; the machine message and drive sync report tables; the request pressure function and the `request_pressure` and `git_ticket_lookup` policies |
+| `postgresql_computer_schema.go` | computer, request, binding, lost-change and computer idempotency tables; the machine message and drive sync report tables; the request pressure function and the `request_pressure` policy |
 | `postgresql_drive_schema.go` | drive, file, version, change, content, blob cleanup, usage, upload budget, Session drive binding and binding drive set tables |
 | `postgresql_cleanup_schema.go` | the Cleanup scheduling cursor and due index; the due-Session, drive page and due-blob Workspace discovery policies and functions |
 | `postgresql_retention_schema.go` | feed retention metadata, age and head indexes, owner-checked retention policies and functions |
@@ -151,7 +151,6 @@ may exist only for a row lock or a Session-delete cascade.
 | `runtime_process_liveness` | Bridge registration (a `NULL` row) and every successful report | Job Runner final loss classification, through its lock-only function |
 | `session_runtime_handoffs`, `session_runtime_handoff_threads` | Bridge handoff release | Bridge replay; Bridge and Job Runner recovery source checks |
 | `session_runtime_inbox` | api input admission; Bridge settlement and child control admission; Job Runner delivery and repair; task notifications | Bridge lifecycle and child control, Pod-loss custody, `internal/childcontrol`, api thread archive, Job Runner Session cleanup |
-| `session_resources`, `session_github_repository_resources` | api Session admission and token rotation | git-proxy allowlist, public Resources API |
 | `session_background_tasks` | computer-hub (a machine call's running and terminal reports); Bridge conversation commit | Runtime task notifications, Cleanup |
 | `session_runtime_tool_results` | Bridge accept and consume; computer-hub reports through `internal/runtimecontrol` | Runtime result wait, Bridge replay, MCP life cycle |
 | `session_transient_attachments` | Bridge stage, activate, consume and collection | Gateway `ResolveTransientAttachment`, Bridge LoadContext |
@@ -173,7 +172,6 @@ may exist only for a row lock or a Session-delete cascade.
 | `session_tool_dispatches` | Bridge (admission, controls, turn-end cancel) and computer-hub (fulfilment, reports) through `internal/runtimecontrol` | Bridge and computer-hub through `internal/runtimecontrol` |
 | `session_tool_reports` | computer-hub through `internal/runtimecontrol` (`StoreToolReportTx`); insert-only, under the CLI's `message_id` | computer-hub (a Session's first `sandbox_unavailable` rejection on a connection) |
 | `session_drive_sync_reports` | computer-hub through `internal/runtimecontrol` (`StoreDriveSyncReportTx`); insert-only, under the CLI's `message_id` | Job Runner delivery of `drive_sync` inputs |
-| `computer_git_tickets` | computer-hub through `internal/gitticket` (one live ticket per computer) | git-proxy per-request validation (the `git_ticket_lookup` policy) |
 | `computer_lost_changes` | computer-hub through `internal/computer` (`RecordLostChanges`); insert-only | computer-hub |
 | `session_drive_bindings` | api through `internal/session`; a deleted drive's row takes its deleted Sessions' bindings with it (`ON DELETE CASCADE`) | api Session reads and drive deletion; api, computer-hub and Bridge preparations |
 | `drive_binding_sets` | api, computer-hub and Bridge through `internal/drive` (`RecordBindingDrives`, `ApplyBindingDrivesReport`) | api, computer-hub and Bridge (a preparation's drives, drive transfer access) |
@@ -194,8 +192,8 @@ table and `database/roles.json` together.
 | `terminated` | terminal runtime closeout | written here by Bridge; wins over the projection |
 
 `lifecycle_state` (`admitted`, `active`, `archiving`, `archived`, `deleted`) is a
-separate admission, archive and tombstone axis. Only an `active` Session admits a
-resource update, starts archiving and is claimed by cleanup.
+separate admission, archive and tombstone axis. Only an `active` Session starts
+archiving and is claimed by cleanup.
 
 ### session_threads
 

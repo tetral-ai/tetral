@@ -12,7 +12,6 @@ func TestDriveExcludeLengthMatchesPreparationDecoder(t *testing.T) {
 	for _, length := range []int{1024, 1025} {
 		for _, directory := range []bool{false, true} {
 			t.Run(fmt.Sprintf("bytes=%d/directory=%t", length, directory), func(t *testing.T) {
-				// Every segment is valid independently of the complete-text limit.
 				path := strings.Repeat(strings.Repeat("a", 254)+"/", 4)
 				last := length - len(path)
 				if directory {
@@ -24,7 +23,7 @@ func TestDriveExcludeLengthMatchesPreparationDecoder(t *testing.T) {
 				}
 				exclude := []DriveExclude{{DriveID: "drive_test", Paths: []string{path}}}
 				_, admissionErr := checkDriveExclude(exclude)
-				payload := preparePayload("sesn_test", "bind_test", KindCloud, "/workspace", exclude, nil, nil)
+				payload := preparePayload("sesn_test", "bind_test", KindCloud, "/workspace", exclude, nil)
 				_, decoderErr := protocol.DecodeDownstream(protocol.Encode(protocol.Downstream{ConnectionID: "conn_test", MessageID: "msg_test", Payload: payload}))
 				valid := length == 1024
 				if (admissionErr == nil) != valid || (decoderErr == nil) != valid {

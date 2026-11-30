@@ -14,7 +14,7 @@ Server:
 ## Design rules
 
 - Admitted instruction trace context follows Session close requests and their
-  reports, and preparation Git-ticket fetches including retries. A repeated
+  reports. A repeated
   close uses its own instruction trace even when answering from a saved result.
   Missing or invalid trace context remains absent.
 
@@ -97,20 +97,13 @@ Server:
   starts a request, and a `401 credential_revoked` answer to a request sent
   with a credential being or already replaced is no refusal: the request
   is sent again with the new key under its `message_id` (`credential`,
-  `owner`, `outbox`). Pending report, heartbeat and Git-ticket retries do
+  `owner`, `outbox`). Pending report and heartbeat retries do
   not schedule timer wakes during switching. Connection and resume deadlines
   remain active; completing the switch restores retry work. A downstream
   renewal message ID is handled once per logical connection, including a
   rejected fetch; a new notice ID may fetch the same credential again.
   Adoption records `credential.renewed` once with instance, connection and
   credential identities; the record contains no key.
-- A git ticket is fetched for a Session binding owner as an ordinary request
-  of the held connection, sent again under its `message_id` after a network
-  failure, a timeout or a `5xx` while its next attempt starts before the
-  connection deadline, and held back during a credential switch; a refusal,
-  an answer that fails its schema or a last attempt without an answer is
-  the owner's failure, and no ticket answer is replayed (`git_ticket`,
-  `owner`).
 - A `session.prepare` is admitted before it reaches its Session binding
   owner: a payload that fails its schema gets `invalid_input`, and a Session
   without a record while `sessions::RECORDS_MAX` exist or a new operation
@@ -174,7 +167,7 @@ for an attempt, connecting, a held connection in `registering`, `online` or
 `resuming`, `blocked` and `stopped`), the reconnect backoff, the last
 connection held, which a new connection names as its predecessor, the staged
 instructions, the held connection's replay ledger and the bindings it routed
-a `session.prepare` for, its git-ticket fetches and its renewal with the
+a `session.prepare` for and its renewal with the
 `credential.renew` notices it has not yet handled, the credential in use and one written that no
 connection has taken yet, the handle of each Session binding owner and whether
 it holds a record, the probe slots, the task pressure point, and the status
@@ -231,7 +224,6 @@ mailbox submission; the body owner releases the budget on its last reference.
 | `src/owner.rs` | The Connection owner: its phases, timers, the answers to the events request, ready and heartbeats, `disconnect`, the order of an event's handling and the ledger's admission (`admit`), staging and routing, the admission of a `session.prepare` and its `failed` report, the registry of drive syncs and the forwarding of `drive.changed`, the record `protocol.foreign_connection`, and the test seam counters `connection.attempt`, `connection.checked`, `connection.granted`, `connection.answered`, `connection.final_acked` and `route.session` |
 | `src/credential.rs` | A renewal's steps (`Renewal`): the fetch's body, the check of its answer, the replacement of `credentials/credentials.json`, and the records `credential.renewal_rejected` and `credential.renewal_not_saved`; the barrier `renewal.persisted` after the write is the owner's (`owner`) |
 | `src/drive_transfer.rs` | The drive transfer client: requests, `total`, the no-progress deadline `STALL`, answer bounds, validation against the request, the class of each answer and its retry, content rebind results for capacity owners, list/commit rebind waits, a credential switch, and the record `drive_transfer.answer_rejected` |
-| `src/git_ticket.rs` | A git-ticket fetch (`TicketFetch`): its body and the sorting of its answer |
 | `src/sessions.rs` | The Session binding owners as the Connection owner reaches them (`Owners`), `RECORDS_MAX`, and its side of `protocol::ports::ConnectionPort` |
 | `src/probe_slots.rs` | The probe slots, their waiting requests, `PROBES_MAX` and `PROBE_WAIT`, and the pressure point `tetral_probes`: its series and its rejection episodes |
 | `src/task_pressure.rs` | The pressure point `tetral_tasks`: the started supervised tasks and unfinished admitted MCP calls, the staged `tool.execute` instructions and their waits, the `resource_exhausted` rejections, its series and its rejection episodes |

@@ -164,7 +164,6 @@ The CLI sends every request; Engine answers.
 | `POST /v1/client/drive-sync` | Drive rejections that no tool result reports ([drive sync report](#drive-sync-report)) | `tool-execution-v1.schema.json#/$defs/DriveSyncReport` | ACK |
 | `POST /v1/client/mcp-tools` | A local MCP server's tool list ([tool lists](#tool-lists)) | `connection-v1.schema.json#/$defs/McpTools` | ACK |
 | `POST /v1/client/credential` | After `credential.renew` ([credentials](#credentials)) | `connection-v1.schema.json#/$defs/CredentialRequest`: `credential_id` is the pending credential | `200` `connection-v1.schema.json#/$defs/CredentialResponse` with `Cache-Control: no-store` |
-| `POST /v1/client/git-ticket` | At a cloud computer's preparation with repositories ([git ticket](#git-ticket)) | `connection-v1.schema.json#/$defs/GitTicketRequest`: `binding_id` is the binding being prepared | `200` `connection-v1.schema.json#/$defs/GitTicketResponse` with `Cache-Control: no-store` |
 | `POST /v1/client/protocol-error` | A downstream message it cannot accept ([protocol errors](#protocol-errors)) | `tool-execution-v1.schema.json#/$defs/ProtocolErrorReport` | ACK |
 | `POST /v1/client/disconnect` | When its App Server shuts down ([connection end](#connection-end)) | `connection-v1.schema.json#/$defs/DisconnectRequest` | ACK; Engine has ended the connection |
 
@@ -182,8 +181,7 @@ The drive transfer endpoints are in [drive transfer](#drive-transfer).
   another identity acknowledges nothing.
 - **A `2xx` answer that fails its schema counts as no answer.** An ACK then
   acknowledges nothing and the CLI sends the same message again; a credential
-  response is handled like `404 not_found`; a git-ticket response like a failed
-  fetch.
+  response is handled like `404 not_found`.
 
 ### Downstream messages
 
@@ -503,8 +501,7 @@ is acknowledged ([registration failure](#registration-failure)).
 ### Replay and authorization
 
 - Within one connection, a retry of the same `message_id` with the same content
-  returns the original result, except on `POST /v1/client/git-ticket` and `POST
-  /v1/client/credential`. The same `message_id` with different content gets `409
+  returns the original result, except on `POST /v1/client/credential`. The same `message_id` with different content gets `409
   message_conflict` and repeats nothing.
 - Engine accepts a Session report only for an instruction and binding issued on
   that connection. A late preparation report never reactivates a closed or
@@ -563,11 +560,8 @@ connection attempt goes on until its deadline.
 ### Session preparation
 
 `session.prepare` (`connection-v1.schema.json#/$defs/SessionPreparePayload`,
-with `connection-v1.schema.json#/$defs/DriveBinding`,
-`connection-v1.schema.json#/$defs/DriveExclude`,
-`connection-v1.schema.json#/$defs/Repository`,
-`connection-v1.schema.json#/$defs/Checkout` and
-`connection-v1.schema.json#/$defs/GitIdentity`) asks the CLI to prepare one
+with `connection-v1.schema.json#/$defs/DriveBinding` and
+`connection-v1.schema.json#/$defs/DriveExclude`) asks the CLI to prepare one
 binding. Engine keeps it within the 64 KiB event limit: it refuses a Session
 creation, a computer addition or a drive binding change after which a computer's
 `session.prepare` would exceed 64 KiB.
@@ -578,43 +572,6 @@ creation, a computer addition or a drive binding change after which a computer's
 | `create_cwd` | `true` for a cloud computer; absent or `false` for a user computer |
 | `drives` | Drive bindings `{drive_id, access}`, `access` `read_only` or `read_write`: the drive set of the computer's latest binding on this instance whose `prepared` report Engine stored, when one exists, and otherwise the Session's drive bindings; empty when the set holds none. A `drive_id` appears once. When they differ from the Session's drive bindings, Engine sends `session.drives` once it stores the `prepared` report ([drive binding changes](#drive-binding-changes)) |
 | `drive_exclude` | All of this computer's excluded drive paths ([excluded paths](#excluded-paths)), entries for drives not in `drives` included; an entry takes effect while its drive is bound |
-| `repositories` | A cloud computer's repositories; always empty for a user computer. `path` is the resolved absolute clone path, unique per computer; `checkout` is `null`, `{type: "branch", name}` or `{type: "commit", sha}` with `sha` 40 lowercase hexadecimal characters; `git_identity` is the commit identity, the platform identity when the developer gave none. It never carries the repository's authorization token |
-
-`session.prepare` never carries a ticket or a token.
-
-#### Git ticket
-
-A cloud computer reaches its repositories through Engine's git-proxy, which
-holds the repository token; the machine holds only a ticket.
-
-- At each preparation of a cloud computer whose `repositories` is not empty, the
-  CLI fetches a git ticket with `POST /v1/client/git-ticket` on its live
-  connection, with the `binding_id` of that `session.prepare`, before it clones
-  (`connection-v1.schema.json#/$defs/GitTicketRequest`, answered by
-  `connection-v1.schema.json#/$defs/GitTicketResponse`).
-- Engine creates the ticket at that fetch, already accepted by git-proxy, stores
-  only its hash and returns `{git_proxy_url, ticket}` with `Cache-Control:
-  no-store`.
-- A ticket belongs to one cloud computer, not to the Session. Each fetch issues
-  a new ticket and revokes that computer's previous one. A retry with the same
-  `message_id` is a new fetch: the replay rule's original result does not apply
-  to this route.
-- A `binding_id` that names no `session.prepare` issued on this connection for a
-  cloud computer with repositories gets `409 unknown_instruction`.
-- A fetch that fails after the connection's retry rules ([error
-  responses](#error-responses)) fails every repository of that computer: the
-  preparation goes on without them and lists each in `repository_failures` with
-  cause `clone` and the fetch error as `message`.
-- `git_proxy_url` is an `https` origin (scheme, host and optional port) with no
-  path and no trailing `/`. The CLI reaches the repository
-  `https://github.com/<owner>/<repo>` at
-  `<git_proxy_url>/github.com/<owner>/<repo>` and sends the ticket in every
-  request as the header `X-Tetral-Git-Ticket: <ticket>`, never in the URL.
-  git-proxy accepts a ticket only in that header.
-- The CLI writes the ticket into the Git configuration of each repository it
-  clones or reuses, never into the global Git configuration.
-- On a user computer, Git uses the user's own stored credentials and identity:
-  the CLI fetches no ticket, uses no git-proxy and changes no Git configuration.
 
 #### Preparation steps
 
@@ -628,30 +585,16 @@ The CLI prepares in this order:
    `..`, and any other schema failure of the payload.
 2. It rejects a `cwd` that lies lexically inside the state root
    (`cwd_forbidden`), without filesystem access to the target.
-3. A supervised validation probe resolves cwd and repository targets through
-   their existing ancestors, rejects paths inside the state root, and checks
-   repository target ownership. It does not create or enter cwd. An existing
-   repository target not listed for this Session fails with
-   `repository_path_exists`; a forbidden target fails with
-   `repository_path_forbidden`.
-4. It mounts the configured drives, then fetches the [git ticket](#git-ticket)
-   and prepares repositories in order. A completed owned clone is reused;
-   otherwise Git clones into a reserved sibling staging directory and performs
-   the requested checkout there. A checkout covering cwd must succeed before
-   publication. The final path is recorded before the staging rename; an absent
-   target after an interruption is cloned again after exact staging cleanup.
-   A dependent checkout failure is never reused as a default-branch clone.
-   An independent checkout failure in a current preparation preserves its
-   existing reuse behavior and is listed in `repository_failures`. If cwd is
-   at or below a failed repository, preparation fails with
-   `repository_preparation_failed`, including ticket, clone and checkout failures.
-   After resources arrive, a final supervised probe checks cwd's existence,
+3. When `drives` is not empty, a supervised validation probe resolves cwd
+   through its existing ancestors and rejects a path inside the state root. It
+   does not create or enter cwd.
+4. It mounts the configured drives. Then a final supervised probe checks cwd's existence,
    directory type and access, rejects a resolved path inside the state root,
    and enters it. With `create_cwd: true`, it creates missing directories;
    otherwise a missing directory fails. It never falls back to another cwd.
    Both probes have the same five-second limit and slot accounting; a late
-   result is discarded. Preparations with no resources combine the adjacent
-   validation and final-cwd checks in one probe.
+   result is discarded. A preparation with no drives combines the validation
+   and final-cwd checks in one probe.
 5. It commits the result only if the connection, the binding and the preparation
    operation are all still current, keeps the canonical `cwd` as the binding's
    default directory, and reports.
@@ -667,7 +610,7 @@ closing, closed or `unavailable` (its connection ended).
 | The same preparation again (same binding and payload) | Joins the running preparation or returns its saved result, the canonical `cwd` included; a changed symbolic link is not resolved again |
 | The same binding with a different payload | `binding_conflict` |
 | Another binding for a Session whose binding on this connection is not `failed` | `binding_conflict`; an explicit close comes first |
-| A new binding for a Session whose binding on this connection is `failed` | Replaces the failed binding; the Session's local data and clones stay |
+| A new binding for a Session whose binding on this connection is `failed` | Replaces the failed binding; the Session's local data stays |
 | Two Sessions with one working directory | Both prepare, with distinct bindings; ordinary files are shared |
 | A Session whose earlier execution on this instance is still being cleaned up | `cleanup_pending` |
 | 128 Session records already retained | `resource_exhausted`; closes and retries of existing operations still work |
@@ -692,9 +635,6 @@ Callers branch on the code, never on the message.
 | `binding_conflict` | The same binding with a different payload, or another binding for a Session whose binding on this connection is not `failed` |
 | `cleanup_pending` | An earlier execution of this Session on this instance is still being cleaned up |
 | `resource_exhausted` | 128 Session records are retained, a probe slot did not free within 5 seconds, or the replay ledger cannot record the operation |
-| `repository_path_exists` | An entry this Session did not clone exists at a repository `path` |
-| `repository_path_forbidden` | A repository `path` lies inside the state root |
-| `repository_preparation_failed` | A repository covering cwd failed during ticket fetch, clone or checkout |
 
 - `prepared` records a completed handshake, not continuous directory health. The
   CLI never watches the directory and never closes the binding, invalidates it
@@ -706,9 +646,8 @@ Callers branch on the code, never on the message.
 
 `POST /v1/client/session-status`
 (`connection-v1.schema.json#/$defs/SessionStatus`, with
-`connection-v1.schema.json#/$defs/PreparationError`,
-`connection-v1.schema.json#/$defs/DriveMountFailures` and
-`connection-v1.schema.json#/$defs/RepositoryFailures`):
+`connection-v1.schema.json#/$defs/PreparationError` and
+`connection-v1.schema.json#/$defs/DriveMountFailures`):
 
 | Field | Rule |
 |---|---|
@@ -718,20 +657,6 @@ Callers branch on the code, never on the message.
 | `cwd` | With `prepared`: the canonical absolute working directory |
 | `error` | With `failed`: `{code, message}` with a preparation error code |
 | `drive_mount_failures` | With `prepared`, when not empty: each bound drive whose mount failed as a new failure, with the operating system's error ([mount failures](#mount-failures)); a `drive_id` appears once |
-| `repository_failures` | With `prepared` on a cloud computer, when not empty: each repository that did not clone or check out; a `path` appears once. `message` is Git's message, or the error of a failed git-ticket fetch |
-
-| Repository failure `cause` | Meaning | Engine records |
-|---|---|---|
-| `clone` | The clone failed, a failed git-ticket fetch included | `repository_clone_error` |
-| `not_found` | The repository does not exist | `repository_not_found_error` |
-| `authentication` | Authentication failed | `repository_authentication_error` |
-| `forbidden` | Access was refused | `repository_forbidden_error` |
-| `checkout` | The checkout failed | `repository_checkout_error` |
-
-A repository that does not clone or check out is listed in a successful
-preparation only when cwd does not depend on it. When cwd is at or below the
-failed repository, preparation fails with `repository_preparation_failed`;
-the message names its cause and a sanitized, UTF-8-bounded repository path.
 
 What Engine does with the report:
 
@@ -740,9 +665,8 @@ What Engine does with the report:
   later preparations. A `failed` report marks the computer `failed` with the
   error.
 - In the transaction that stores the report, it records for the developer one
-  `computer_preparation_error` for a `failed` report, one `drive_mount_error`
-  per entry of `drive_mount_failures`, and one repository error per entry of
-  `repository_failures`.
+  `computer_preparation_error` for a `failed` report and one
+  `drive_mount_error` per entry of `drive_mount_failures`.
 - After a failed preparation, the computer's next machine-bound call makes
   Engine invalidate the failed binding and send a new `session.prepare` with a
   new `binding_id`, which replaces it, without a `session.close`. The call waits
@@ -762,7 +686,7 @@ for that Session, or another Session on this instance.
   cancels pending starts and the preparation, and ends the binding's tasks,
   background ones included. Once those tasks have exited, it runs the [final
   upload](#final-upload) of every drive of the Session, then unmounts the drives
-  and deletes the Session's directory and its repository clones.
+  and deletes the Session's directory.
 - **Late close.** A `session.close` whose `binding_id` names no
   `session.prepare` the CLI received on this connection is a late close, for a
   computer whose closure Engine could not confirm ([connection
@@ -778,7 +702,7 @@ for that Session, or another Session on this instance.
   `lost_changes`. If owned file removal fails, `cleanup_failures` contains
   `{path, message}` entries: one first error per failed cleanup root, with a
   sanitized message of at most 1,024 UTF-8 bytes. Roots include the Session
-  directory, recorded repositories and external task temporary directories.
+  directory and external task temporary directories.
   This is a bounded sample, not an exhaustive inventory. The CLI logs each
   root's error, reserves space for the first root, fits `lost_changes` against
   that complete envelope, then appends further roots in path order while the
@@ -1003,7 +927,7 @@ hashes), and `429 rate_limited` comes with the `Retry-After` header.
 | `409 stale_binding` | A drive transfer request whose `binding_id` is not a prepared or closing binding of the connection | Retries the request with the binding of the next preparation |
 | `409 content_missing` | A commit names content the drive does not hold; nothing is applied | Uploads that content again and, when any change remains, sends the commit again without the writes that name those hashes ([commit](#commit)) |
 | `409 message_conflict` | `message_id` was used on this connection with different content | Does not resend the rejected request. Durable drive-sync notices remain queued and are rebuilt into a new report after one second while the computer remains in use ([drive sync report](#drive-sync-report)) |
-| `409 unknown_instruction` | A report answers an instruction, binding or task that was not issued on this connection; a git-ticket fetch for a `binding_id` that names no such preparation; a drive sync report's `task_id` follows [drive sync report](#drive-sync-report) | Does not resend the rejected request. Durable drive-sync notices remain queued and are rebuilt into a new report after one second while the computer remains in use ([drive sync report](#drive-sync-report)) |
+| `409 unknown_instruction` | A report answers an instruction, binding or task that was not issued on this connection; a drive sync report's `task_id` follows [drive sync report](#drive-sync-report) | Does not resend the rejected request. Durable drive-sync notices remain queued and are rebuilt into a new report after one second while the computer remains in use ([drive sync report](#drive-sync-report)) |
 | `410 drive_cursor_expired` | A change listing whose cursor is below the drive's newest removed change record | Lists the drive again as at a first mount, keeping its pending changes and content cache ([catch-up rules](#catch-up-rules)) |
 | `413 request_too_large` | The body exceeds its limit or its complete limit of [message sizes](#message-sizes-and-encoding), or a commit exceeds its limits; a member over its own limit inside a body within its limit is `400 invalid_message`. Engine sends no ACK | Does not resend the rejected request. Durable drive-sync notices remain queued and are rebuilt into a new report after one second while the computer remains in use ([drive sync report](#drive-sync-report)) |
 | `413 file_too_large` | A content upload whose `Content-Length` exceeds 500,000,000 | Turns it into a `limit` rejection of that file, with the message as `rule` |
@@ -2536,8 +2460,8 @@ Messages: the drive fields of
 endpoints. Fixtures: `connection-v1.fixtures.json`,
 `tool-execution-v1.fixtures.json` and `drive-transfer-v1.fixtures.json`.
 
-The files a Session shares across its machines, except Git repositories, live in
-cloud drives that its machines mount. The agent reads and writes them as
+The files a Session shares across its machines live in cloud drives that its
+machines mount. The agent reads and writes them as
 ordinary files on whichever machine it uses; the CLI serves each drive on the
 machine and keeps it consistent with Engine; Engine decides every conflict and
 the CLI follows its answers. A drive's Memory and Skills are ordinary files in

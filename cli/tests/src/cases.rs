@@ -1,20 +1,7 @@
-//! The behaviour cases of `protocol/behaviour-v1.cases.json`
-//! (`protocol/README.md`, "Behaviour cases"): the file's cases of one
-//! direction, and the matching of a message that the reference control
-//! server sent or accepted against what a case writes.
-//!
-//! [`Bound`] implements what the file's CLI-direction cases use: references
-//! inside strings, `$capture`, `$value` and `$absent`. Any other member that
-//! starts with `$` fails the match, so that a case with a matcher this
-//! harness lacks fails its run instead of passing unchecked. A reference is
-//! bound by a state or by a message the server wrote, never by one the CLI
-//! sent: there an unbound reference fails.
-
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-/// The cases of `direction` (`engine` or `cli`), in file order.
 pub fn of_direction(direction: &str) -> Vec<Value> {
     let path = crate::repository_root().join("protocol/behaviour-v1.cases.json");
     let file: Value = serde_json::from_slice(
@@ -31,8 +18,6 @@ pub fn of_direction(direction: &str) -> Vec<Value> {
         .collect()
 }
 
-/// What one run of a case has bound: each symbol's identity, each captured
-/// value and the connection of the latest `connected`.
 #[derive(Default)]
 pub struct Bound {
     pub connection: Option<String>,
@@ -40,7 +25,6 @@ pub struct Bound {
     values: BTreeMap<String, Value>,
 }
 
-/// The kinds of symbol a case names.
 const KINDS: [&str; 5] = ["instance", "credential", "session", "binding", "drive"];
 
 enum Lookup {
@@ -49,24 +33,16 @@ enum Lookup {
 }
 
 impl Bound {
-    /// Gives the symbol of `kind` its identity, as the state that creates
-    /// the thing does.
     pub fn bind(&mut self, kind: &str, symbol: &str, identity: &str) {
         assert!(KINDS.contains(&kind), "no kind of symbol {kind}");
         self.symbols
             .insert(format!("{kind}:{symbol}"), identity.to_owned());
     }
 
-    /// Holds `got`, a message the server wrote, to `want` as the case file
-    /// writes it, and binds what `want` names: a `$capture`, and a string
-    /// that is one reference not bound before. The error names the place of
-    /// the first difference.
     pub fn matches(&mut self, at: &str, want: &Value, got: &Value) -> Result<(), String> {
         self.check(at, want, got, true)
     }
 
-    /// Holds `got`, a message the CLI sent, to `want`: as [`Bound::matches`],
-    /// but a reference not bound before fails.
     pub fn holds(&mut self, at: &str, want: &Value, got: &Value) -> Result<(), String> {
         self.check(at, want, got, false)
     }
@@ -155,7 +131,6 @@ impl Bound {
         }
     }
 
-    /// `text` with each `${...}` replaced.
     fn expand(&self, text: &str) -> Result<String, Lookup> {
         let mut expanded = String::new();
         let mut rest = text;
@@ -197,7 +172,6 @@ impl Bound {
     }
 }
 
-/// Whether `text` is one reference and nothing else.
 fn whole_reference(text: &str) -> bool {
     text.starts_with("${") && text.find('}') == Some(text.len() - 1)
 }
@@ -221,7 +195,7 @@ mod tests {
             "connection_id": "${connection}",
             "payload": {
                 "session_id": "${session:S}", "binding_id": "${binding:B}",
-                "count": {"$capture": "count"}, "ticket": {"$absent": true},
+                "count": {"$capture": "count"}, "extra": {"$absent": true},
             },
         });
         bound.matches("event", &want, &event).unwrap();
@@ -249,7 +223,6 @@ mod tests {
                 &json!({"count": 3}),
             )
             .unwrap();
-        // Whether the CLI sent the message: there no reference is bound.
         let (written, sent) = (false, true);
         let rows = [
             (

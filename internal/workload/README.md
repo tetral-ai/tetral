@@ -3,10 +3,9 @@
 This package owns common Go listener lifecycle, readiness, metrics, safe startup
 failure records, process diagnostics and the recording library every Engine
 service writes its records, metrics and spans through. Service configuration remains in the
-owning service. `ResourceConfigFromEnv` reads deployment environment/version with
-Go defaults `local`/`unknown`; `ResourceConfigFromEnvWithTrimPolicy` explicitly preserves Git Proxy's
-existing trimming of all metadata values; ordinary callers preserve nonblank
-spaces and default only exact empty values.
+owning service. `ResourceConfigFromEnv` reads deployment environment/version
+once at boot, never reloaded, with Go defaults `local`/`unknown`; it keeps
+spaces and defaults only exact empty values.
 
 ## Listener and request lifetime
 
@@ -60,7 +59,7 @@ listed ranges fail startup without echoing their supplied value.
 | `TETRAL_LOG_SUMMARY_INTERVAL_MS` | `30000` | `100`–`3600000` milliseconds |
 | `TETRAL_LOG_BURST` | `1` | `1`–`1000` initial records per repeated event/reason window |
 | `TETRAL_TRACE_SAMPLE_RATIO` | `1.0` | a decimal from `0` to `1`: the share of root traces sampled |
-| `TETRAL_DB_SLOW_QUERY_MS` | `250` | positive integer milliseconds, at most `9223372036854` (the `time.Duration` representation limit); a longer statement writes `db.query.slow` |
+| `TETRAL_DB_SLOW_QUERY_MS` | `250` | positive integer milliseconds, at most `9223372036854` (the `time.Duration` representation limit); a longer statement writes `db.query.slow`, which never carries the statement's text or arguments; the value is a reporting threshold, not a query deadline |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | an OTLP/gRPC collector URL; empty exports no span |
 
 Severity describes operational significance; a semantic failure retains
@@ -88,6 +87,10 @@ admits the scalar field vocabulary in
 group prefixes when it flattens keeps the vocabulary of its scalar leaf. It bounds strings to 1024 UTF-8 bytes
 and inspects at most 64 caller fields per record, removes controls, redacts credentials,
 content fields and full URLs, and drops records exceeding the byte ceiling.
+The sensitive key and value patterns are the same as in
+`internal/ts-observability/src/fields.ts`; a change to one copy is made to the
+other in the same change. The diagnostic configuration is validated once at
+startup, and changing it requires a restart.
 Resource values are sanitized once and bounded to 253 UTF-8 bytes for diagnostics;
 this does not change their owning configuration validation. Existing safe builders
 remain responsible for turning arbitrary errors and content into fixed public
@@ -185,8 +188,8 @@ from the event's declaration of the code, never from the caller.
   which leaves out of the error's text the path of every file system error it
   wraps and each path it is given, as a library may quote one in its own
   words; `errors.Is` and `errors.As` still see the error.
-- **No cause.** The output of a command, a tool, an MCP server, a model or a
-  remote Git server, and the message of a CLI report, are never
+- **No cause.** The output of a command, a tool, an MCP server or a model,
+  and the message of a CLI report, are never
   a cause: they are what the work of a Session or a peer product returned. A
   failure whose only text is of that kind is written with `NoCause` and its
   record names the tool, the size or the exit code instead. A panic's message
@@ -198,8 +201,7 @@ from the event's declaration of the code, never from the caller.
 - **Declaration.** Each code of an event declares exactly one of
   `"cause": true` and `"no_cause": "<source>"`, the source being
   `command_output`, `tool_output`, `mcp_server_response`, `model_response`,
-  `remote_git_output`, `cli_report` or
-  `panic_message`. A table whose code declares neither, both or another
+  `cli_report` or `panic_message`. A table whose code declares neither, both or another
   source is refused when it is registered.
 - **Shaping.** The entry keeps of each URL in a cause its scheme, host and
   path, and drops its userinfo and query; turns each control character into a
@@ -315,9 +317,12 @@ observes `cold_start_phase_seconds{service,kind,phase}` and
 `cold_start_seconds{service,kind,scope}`, whose `engine` scope leaves out the
 phases `ColdStart.External` marks. `BeginServiceColdStart` records each
 service process's `service_pod` start of kind `new`, from process start
-through `config`, `dependencies` and `ready`; the first `Readiness` to pass, or
-`MarkProcessReady` for a service with its own readiness, completes it, and
-`LogStartupFailure` fails it with the startup error code.
+through `config`, `dependencies` and `ready`; the first `Readiness` to pass
+completes it, and `LogStartupFailure` fails it with the startup error code.
+`BeginReportedColdStart` starts a cold start whose first phases ran in another
+process, such as a CLI's startup phases reported in its ready: only the local
+phases record `cold_start.phase_started` and `cold_start.phase_completed`,
+while the summary and the histograms cover every phase.
 
 `RecordStoredPhase` emits a live transition after its database transaction
 commits; `RecordStoredColdStart` emits the final summary and successful

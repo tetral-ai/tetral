@@ -2,7 +2,7 @@ package workload
 
 import "testing"
 
-func TestResourceMetadataDefaultsAndBlankPolicies(t *testing.T) {
+func TestResourceMetadataDefaultsOnlyExactEmptyValues(t *testing.T) {
 	cfg := ResourceConfigFromEnv(func(string) string { return "" })
 	if cfg.DeploymentEnvironment != "local" || cfg.ServiceVersion != "unknown" {
 		t.Fatalf("defaults: %+v", cfg)
@@ -13,20 +13,14 @@ func TestResourceMetadataDefaultsAndBlankPolicies(t *testing.T) {
 		t.Fatalf("overrides: %+v", cfg)
 	}
 	exact := ResourceConfigFromEnv(func(string) string { return " " })
-	trimmed := ResourceConfigFromEnvWithTrimPolicy(func(string) string { return " " }, true)
-	if exact.DeploymentEnvironment != " " || exact.ServiceVersion != " " || trimmed.DeploymentEnvironment != "local" || trimmed.ServiceVersion != "unknown" {
-		t.Fatal("established blank policies changed")
+	if exact.DeploymentEnvironment != " " || exact.ServiceVersion != " " {
+		t.Fatalf("blank values: %+v", exact)
 	}
-}
-
-func TestResourceMetadataTrimPolicyPreservesDistinctNonblankValues(t *testing.T) {
-	values := map[string]string{EnvDeploymentEnvironment: " production ", EnvServiceVersion: " release-1 "}
-	exact := ResourceConfigFromEnv(func(key string) string { return values[key] })
-	trimmed := ResourceConfigFromEnvWithTrimPolicy(func(key string) string { return values[key] }, true)
-	if exact.DeploymentEnvironment != " production " || exact.ServiceVersion != " release-1 " || trimmed.DeploymentEnvironment != "production" || trimmed.ServiceVersion != "release-1" {
-		t.Fatalf("nonblank metadata policies: exact=%+v trimmed=%+v", exact, trimmed)
+	padded := map[string]string{EnvDeploymentEnvironment: " production ", EnvServiceVersion: " release-1 "}
+	if exact := ResourceConfigFromEnv(func(key string) string { return padded[key] }); exact.DeploymentEnvironment != " production " || exact.ServiceVersion != " release-1 " {
+		t.Fatalf("nonblank values: %+v", exact)
 	}
-	if defaults := ResourceConfigFromEnvWithTrimPolicy(nil, true); defaults.DeploymentEnvironment != "local" || defaults.ServiceVersion != "unknown" {
+	if defaults := ResourceConfigFromEnv(nil); defaults.DeploymentEnvironment != "local" || defaults.ServiceVersion != "unknown" {
 		t.Fatalf("nil-env defaults: %+v", defaults)
 	}
 }

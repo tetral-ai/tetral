@@ -23,7 +23,6 @@ import (
 	authservice "github.com/tetral-ai/tetral/services/auth"
 	bridge "github.com/tetral-ai/tetral/services/bridge"
 	cleanup "github.com/tetral-ai/tetral/services/cleanup"
-	gitproxy "github.com/tetral-ai/tetral/services/git-proxy"
 	runner "github.com/tetral-ai/tetral/services/job-runner"
 	queueservice "github.com/tetral-ai/tetral/services/queue"
 )
@@ -425,7 +424,7 @@ func TestConfigurationInventoryHasCurrentOwnerSources(t *testing.T) {
 			}
 		}
 	}
-	expected := strings.Fields("go-database-pool bun-database-pool resource-metadata diagnostics auth-listeners-and-exchange internal-authentication runtime-process-custody job-runner bridge queue cleanup computer-hub blob-transport provider-gateway mcp-connector runtime-pod runtime-bridge-rpc-deadlines event-stream git-proxy api-and-bootstrap kubernetes-visibility runtime-installed-configuration domain-protocol-storage deployment-policy build-release-verification documentation-workflow preview-broker transport-security")
+	expected := strings.Fields("go-database-pool bun-database-pool resource-metadata diagnostics auth-listeners-and-exchange internal-authentication runtime-process-custody job-runner bridge queue cleanup computer-hub blob-transport provider-gateway mcp-connector runtime-pod runtime-bridge-rpc-deadlines event-stream api-and-bootstrap kubernetes-visibility runtime-installed-configuration domain-protocol-storage deployment-policy build-release-verification documentation-workflow preview-broker transport-security")
 	if catalog.SchemaVersion != 1 || len(seen) != len(expected) {
 		t.Fatal("configuration semantic coverage differs")
 	}
@@ -584,13 +583,6 @@ func checkGoOwningParsers(t *testing.T, envs map[string]projectionEnv) {
 	}
 	if au.InternalPrincipalTTL != 60*time.Second || au.JWKSCacheTTL != 600*time.Second || au.ExchangeLimits.BodyBytes != 32768 {
 		t.Fatal("Auth fixed policy projection differs")
-	}
-	g, err := gitproxy.ConfigFromEnv(envs["git-proxy"])
-	if err != nil {
-		t.Fatalf("Git parser: %v", err)
-	}
-	if g.DrainGrace != 1800*time.Second {
-		t.Fatal("Git drain/rotation mirror differs")
 	}
 }
 

@@ -1034,7 +1034,7 @@ func TestThePodLossRepairHandsBackAnArchivedSessionsAcceptedInputAsTheActiveRepa
 				t.Fatalf("the machine message before the loss = %+v; want accepted under the binding", got)
 			}
 			if archived {
-				sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(f.api)), nil, session.NewPostgreSQLSessionStore(f.api), nil)
+				sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(f.api)), nil, session.NewPostgreSQLSessionStore(f.api))
 				if _, err := sessions.Archive(f.ctx, workspace.DefaultID, f.sessionID); err != nil {
 					t.Fatalf("the archive: %v", err)
 				}

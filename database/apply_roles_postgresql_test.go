@@ -252,8 +252,6 @@ func assertExactWorkloadPrivileges(t *testing.T, admin *sql.DB, contract databas
 	}
 }
 
-// Inspect every live public relation, including tables absent from a workload's
-// declaration. Iterating only declared tables cannot detect accidental grants.
 func workloadPrivilegeMismatches(t *testing.T, admin *sql.DB, contract database.RoleContract, declarations database.RoleDeclarations) []string {
 	t.Helper()
 	var mismatches []string
@@ -509,10 +507,6 @@ func assertWorkloadDenied(t *testing.T, databaseName string, credential database
 	}
 }
 
-// assertWorkloadPrivilegeDenied requires the privilege check itself to reject
-// the statement. PostgreSQL checks table and sequence privileges before
-// constraints and RLS, and answers a row that RLS refuses with the same
-// SQLSTATE, so the message tells a missing grant from a re-added one.
 func assertWorkloadPrivilegeDenied(t *testing.T, databaseName string, credential database.RoleCredential, statement string) {
 	t.Helper()
 	connection := openManagedRole(t, databaseName, credential)
@@ -524,9 +518,6 @@ func assertWorkloadPrivilegeDenied(t *testing.T, databaseName string, credential
 	}
 }
 
-// Runtime placement and Session cleanup belong to Job Runner. Bridge keeps the
-// binding UPDATE/DELETE needed by release and termination, but cannot allocate
-// a binding generation, create a binding, or delete Session cleanup custody.
 func assertBridgeLacksRunnerPlacementAndCleanupWrites(t *testing.T, databaseName string, bridge database.RoleCredential) {
 	t.Helper()
 	statements := []string{
@@ -543,8 +534,6 @@ func assertBridgeLacksRunnerPlacementAndCleanupWrites(t *testing.T, databaseName
 	}
 }
 
-// The event stream reads the ledger. Writing events, waking a Runtime,
-// queueing a job, reading API keys and changing the schema belong to others.
 func assertEventStreamOnlyReadsEvents(t *testing.T, databaseName string, eventStream database.RoleCredential) {
 	t.Helper()
 	for _, statement := range []string{
@@ -560,8 +549,6 @@ func assertEventStreamOnlyReadsEvents(t *testing.T, databaseName string, eventSt
 	}
 }
 
-// MCP Connector resolves only its own Vault credentials. Provider session
-// bindings and platform provider keys belong to Provider Gateway.
 func assertMCPConnectorLacksProviderCredentialReads(t *testing.T, databaseName string, mcpConnector database.RoleCredential) {
 	t.Helper()
 	for _, statement := range []string{
@@ -695,7 +682,7 @@ func assertProcessRegistryPrivileges(t *testing.T, databaseName string, admin *s
 	if err != nil || !promotedNow {
 		t.Fatalf("Bridge role promotion=%t: %v", promotedNow, err)
 	}
-	// The unchanged report updates only liveness under the Bridge role.
+
 	reported, promotedNow, err := runtimecontrol.ReportProcess(context.Background(), dbconnect.NewClientForTesting(bridge), identity, process.RegistrationReceipt, runtimecontrol.ProcessAccepting)
 	if err != nil || promotedNow || !reported.Current || reported.ReportedAt.Before(promoted.ReportedAt) {
 		t.Fatalf("Bridge role unchanged report=%+v promoted=%t: %v", reported, promotedNow, err)
@@ -706,7 +693,7 @@ func assertProcessRegistryPrivileges(t *testing.T, databaseName string, admin *s
 			t.Error(err)
 		}
 	}()
-	// Runner reads lifecycle and liveness only through the two lock-only functions.
+
 	lockBoth := func(operation string, shadow bool) {
 		t.Helper()
 		if err := dbconnect.NewClientForTesting(runner).WithTx(context.Background(), operation, nil, func(tx *dbconnect.Tx) error {
@@ -740,18 +727,17 @@ func assertProcessRegistryPrivileges(t *testing.T, databaseName string, admin *s
 			assertWorkloadDenied(t, databaseName, declarations.Roles["job_runner"], statement)
 		}
 	}
-	for _, workload := range []string{"api", "auth", "queue", "provider_gateway", "mcp_connector", "git_proxy", "cleanup", "event_stream", "computer_hub"} {
+	for _, workload := range []string{"api", "auth", "queue", "provider_gateway", "mcp_connector", "cleanup", "event_stream", "computer_hub"} {
 		assertWorkloadDenied(t, databaseName, declarations.Roles[workload], `SELECT 1 FROM public.tetral_lock_runtime_process('tetral-agent-runtime','role-boundary-pod','role-boundary-process')`)
 	}
-	for _, workload := range []string{"api", "auth", "queue", "provider_gateway", "mcp_connector", "git_proxy", "cleanup", "event_stream", "computer_hub", "bridge"} {
+	for _, workload := range []string{"api", "auth", "queue", "provider_gateway", "mcp_connector", "cleanup", "event_stream", "computer_hub", "bridge"} {
 		assertWorkloadDenied(t, databaseName, declarations.Roles[workload], `SELECT 1 FROM public.tetral_lock_runtime_process_liveness('tetral-agent-runtime','role-boundary-pod','role-boundary-process')`)
 	}
 	assertWorkloadDenied(t, databaseName, declarations.Roles["job_runner"], `CREATE OR REPLACE FUNCTION public.tetral_lock_runtime_process(text,text,text) RETURNS SETOF public.runtime_processes LANGUAGE sql AS 'SELECT * FROM public.runtime_processes'`)
 	for _, workload := range []string{"job_runner", "bridge"} {
 		assertWorkloadDenied(t, databaseName, declarations.Roles[workload], `CREATE OR REPLACE FUNCTION public.tetral_lock_runtime_process_liveness(text,text,text) RETURNS SETOF public.runtime_process_liveness LANGUAGE sql AS 'SELECT * FROM public.runtime_process_liveness'`)
 	}
-	// Only the installer-owned role identifier is concatenated, using pgx's
-	// PostgreSQL identifier quoting; all SQL below is fixed test DDL.
+
 	//nolint:gosec // G202: the identifier is quoted, not an executable SQL fragment.
 	if _, err := admin.Exec(`CREATE SCHEMA process_shadow;
  CREATE VIEW process_shadow.runtime_processes AS SELECT namespace,pod_uid,runtime_process_id,registration_order,registration_receipt,'draining'::text phase,is_current,registered_at,retired_at FROM public.runtime_processes;
@@ -839,9 +825,6 @@ func assertAuthLookupBoundary(t *testing.T, databaseName string, admin *sql.DB, 
 	}
 }
 
-// The pressure function counts the instructions of every Workspace for
-// Computer Hub alone; the flag set by the serving role itself admits nothing
-// outside its Workspace.
 func assertInstructionPressureBoundary(t *testing.T, databaseName string, admin *sql.DB, declarations database.RoleDeclarations) {
 	t.Helper()
 	ctx := context.Background()

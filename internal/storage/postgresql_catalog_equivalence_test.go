@@ -29,9 +29,6 @@ const (
 	stageABaselineTree   = "767408b04eab8e7a11f09814ad2a164a0de2dd47"
 )
 
-// Fresh initialization and repeat preparation preserve canonical catalog and data.
-// A database produced by actual predecessor source must be rejected without
-// changing its catalog, tenant records or original migration stamp.
 func TestPostgreSQLFreshCatalogAndPredecessorPreservation(t *testing.T) {
 	controlDSN := os.Getenv(storagetest.EnvTestDatabaseURL)
 	if controlDSN == "" {
@@ -143,7 +140,7 @@ func TestPostgreSQLFreshCatalogAndPredecessorPreservation(t *testing.T) {
 		t.Fatalf("predecessor rejection changed catalog: %s", firstSnapshotDifference(beforeCatalog, afterCatalog))
 	}
 	if beforeData != catalogTenantData(t, baselineDB) {
-		t.Fatal("predecessor rejection changed workspace, Session, repository or token data")
+		t.Fatal("predecessor rejection changed workspace or Session data")
 	}
 	var unchanged bool
 	if err := baselineDB.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(version=1 AND checksum=$1 AND applied_at=$2) FROM tetral_schema_migrations`, oldChecksum, oldAppliedAt).Scan(&unchanged); err != nil || !unchanged {
@@ -167,9 +164,7 @@ func TestPostgreSQLFreshCatalogAndPredecessorPreservation(t *testing.T) {
 
 func seedCatalogTenantData(t *testing.T, db *sql.DB, current bool) {
 	t.Helper()
-	// Two tenants with real foreign keys, metadata, checkout and token bytes.
-	// Only fixture values are synthetic; neither constraints nor RLS are removed.
-	// current seeds the current schema, whose repositories belong to a computer.
+
 	statements := []string{
 		`INSERT INTO workspaces (id, name, created_at) VALUES ($1, $1, NOW())`,
 		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ($1, $1 || '-env', 'environment', '{}', NOW(), NOW())`,
@@ -179,14 +174,10 @@ func seedCatalogTenantData(t *testing.T, db *sql.DB, current bool) {
 	if current {
 		statements = append(statements,
 			`INSERT INTO sessions (workspace_id, id, type, status, metadata_json, agent_id, agent_version_id, agent_version, created_at, updated_at) VALUES ($1, $1 || '-session', 'agent', 'idle', '{"keep":"original"}', $1 || '-agent', $1 || '-version', 1, NOW(), NOW())`,
-			`INSERT INTO session_resources (workspace_id, session_id, resource_id, type, created_at, updated_at) VALUES ($1, $1 || '-session', 'repository', 'github_repository', NOW(), NOW())`,
-			`INSERT INTO computers (workspace_id, session_id, id, kind, environment_id, working_directory, networking, drive_exclude, association_state, execution_state) VALUES ($1, $1 || '-session', $1 || '-computer', 'cloud', $1 || '-env', '/workspace', '{"type":"unrestricted"}', '[]', 'attached', 'waiting')`,
-			`INSERT INTO session_github_repository_resources (workspace_id, session_id, resource_id, url, mount_path, checkout_type, checkout_ref, authorization_token_encrypted, computer_id, path) VALUES ($1, $1 || '-session', 'repository', 'https://github.com/example/repository.git', '/workspace/repository', 'branch', 'main', decode('010203', 'hex'), $1 || '-computer', '/workspace/repository')`)
+			`INSERT INTO computers (workspace_id, session_id, id, kind, environment_id, working_directory, networking, drive_exclude, association_state, execution_state) VALUES ($1, $1 || '-session', $1 || '-computer', 'cloud', $1 || '-env', '/workspace', '{"type":"unrestricted"}', '[]', 'attached', 'waiting')`)
 	} else {
 		statements = append(statements,
-			`INSERT INTO sessions (workspace_id, id, type, status, metadata_json, agent_id, agent_version_id, agent_version, environment_id, created_at, updated_at) VALUES ($1, $1 || '-session', 'agent', 'idle', '{"keep":"original"}', $1 || '-agent', $1 || '-version', 1, $1 || '-env', NOW(), NOW())`,
-			`INSERT INTO session_resources (workspace_id, session_id, resource_id, type, created_at, updated_at) VALUES ($1, $1 || '-session', 'repository', 'github_repository', NOW(), NOW())`,
-			`INSERT INTO session_github_repository_resources (workspace_id, session_id, resource_id, url, mount_path, checkout_type, checkout_ref, authorization_token_encrypted) VALUES ($1, $1 || '-session', 'repository', 'https://github.com/example/repository.git', '/workspace/repository', 'branch', 'main', decode('010203', 'hex'))`)
+			`INSERT INTO sessions (workspace_id, id, type, status, metadata_json, agent_id, agent_version_id, agent_version, environment_id, created_at, updated_at) VALUES ($1, $1 || '-session', 'agent', 'idle', '{"keep":"original"}', $1 || '-agent', $1 || '-version', 1, $1 || '-env', NOW(), NOW())`)
 	}
 	for _, workspace := range []string{"tenant-a", "tenant-b"} {
 		for _, statement := range statements {
@@ -200,9 +191,9 @@ func seedCatalogTenantData(t *testing.T, db *sql.DB, current bool) {
 func catalogTenantData(t *testing.T, db *sql.DB) string {
 	t.Helper()
 	var snapshot strings.Builder
-	for _, table := range []string{"workspaces", "environments", "agents", "agent_versions", "sessions", "session_resources", "session_github_repository_resources"} {
+	for _, table := range []string{"workspaces", "environments", "agents", "agent_versions", "sessions"} {
 		var rows string
-		// Compare all original columns, including IDs, timestamps and token bytes.
+
 		//nolint:gosec // Fixed fixture table names, quoted as PostgreSQL identifiers.
 		query := fmt.Sprintf(`SELECT COALESCE(jsonb_agg(value ORDER BY value::text), '[]')::text FROM (SELECT to_jsonb(r) AS value FROM %s r) original_rows`, pgx.Identifier{table}.Sanitize())
 		if err := db.QueryRowContext(context.Background(), query).Scan(&rows); err != nil {
@@ -240,8 +231,6 @@ func assertGitObject(ctx context.Context, t *testing.T, object, want string) {
 	}
 }
 
-// writeHistoricalInitializerTest adds a test to the extracted historical tree
-// that initializes its own schema; it imports only that tree's storage package.
 func writeHistoricalInitializerTest(t *testing.T, root string) {
 	t.Helper()
 	const source = `package storage_test
@@ -269,8 +258,7 @@ func freshCatalogDatabase(ctx context.Context, t *testing.T, controlDSN string) 
 		_ = control.Close()
 		t.Fatal(err)
 	}
-	// ConnConfig.ConnString returns its original input; changing Database on
-	// the parsed config does not change the DSN passed to the baseline process.
+
 	dsn := controlDSN + " dbname=" + name
 	if strings.HasPrefix(controlDSN, "postgres://") || strings.HasPrefix(controlDSN, "postgresql://") {
 		databaseURL, err := url.Parse(controlDSN)

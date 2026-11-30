@@ -31,23 +31,18 @@ import (
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
 )
 
-// developer sends a developer API request as the fixture's API key, through
-// the Session routes, the Session event list and the drive routes on the api
-// workload role.
 func (f *machineTools) developer(method, path, body string) (int, []byte) {
 	f.t.Helper()
 	f.buildAPI()
 	return f.developerSend(f.ctx, method, path, body, "")
 }
 
-// developerOutside is developer for a request made invalid on purpose.
 func (f *machineTools) developerOutside(method, path, body string) (int, []byte) {
 	f.t.Helper()
 	f.buildAPI()
 	return f.developerSend(enginetest.InvalidContext(f.ctx), method, path, body, "")
 }
 
-// buildAPI builds the router developer requests go through, once.
 func (f *machineTools) buildAPI() {
 	f.t.Helper()
 	if f.api == nil {
@@ -64,7 +59,7 @@ func (f *machineTools) buildAPI() {
 			budget = budget.WithClock(f.budgetClock)
 		}
 		store := session.NewPostgreSQLSessionStore(client)
-		sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, store, nil)
+		sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, store)
 		events := eventstream.NewListHandler(eventstream.NewPostgreSQLReader(client))
 		f.api = enginetest.NewDeveloper(f.t).Handler(httpapi.NewRouter(httpapi.NewSessionHandler(sessions), "", httpapi.WithAuthenticator(auth.AuthenticatorFunc(
 			func(context.Context, string) (auth.Principal, error) { return f.principal, nil })), httpapi.WithSessionEventListHandler(events),
@@ -72,8 +67,6 @@ func (f *machineTools) buildAPI() {
 	}
 }
 
-// developerSend sends a developer request through the router buildAPI built,
-// with idempotencyKey unless it is empty, from any goroutine.
 func (f *machineTools) developerSend(ctx context.Context, method, path, body, idempotencyKey string) (int, []byte) {
 	separator := "?"
 	if strings.Contains(path, "?") {
@@ -90,8 +83,6 @@ func (f *machineTools) developerSend(ctx context.Context, method, path, body, id
 	return recorder.Code, recorder.Body.Bytes()
 }
 
-// sessionErrors returns the error of every session.error event of
-// sessionID, in event order.
 func (f *machineTools) sessionErrors(sessionID string) []map[string]any {
 	f.t.Helper()
 	rows, err := f.admin.QueryContext(f.ctx, `SELECT payload_json::jsonb->'error' FROM session_events
@@ -120,13 +111,11 @@ func (f *machineTools) computerRow(computerID string) map[string]any {
 	return f.row(`SELECT association_state, execution_state, connection_id, binding_id FROM computers WHERE id=$1`, computerID)
 }
 
-// idle ends s's turn, so the developer may change its computers.
 func (s *toolSession) idle() {
 	s.f.t.Helper()
 	s.f.exec(`UPDATE session_runtime_status SET status='idle' WHERE workspace_id=$1 AND session_id=$2`, string(s.f.ws), s.id)
 }
 
-// remove sends DELETE of the computer and returns its status and object.
 func (s *toolSession) remove(computerID string) (int, map[string]any) {
 	s.f.t.Helper()
 	status, body := s.f.developer(http.MethodDelete, "/v1/sessions/"+s.id+"/computers/"+computerID, "")
@@ -137,8 +126,6 @@ func (s *toolSession) remove(computerID string) (int, map[string]any) {
 	return status, object
 }
 
-// requireRemoved checks that DELETE of the computer answers status and, for
-// 202, the detached computer in execution state.
 func (s *toolSession) requireRemoved(computerID string, status int, state string) {
 	s.f.t.Helper()
 	got, object := s.remove(computerID)
@@ -150,8 +137,6 @@ func (s *toolSession) requireRemoved(computerID string, status int, state string
 	}
 }
 
-// requireAdd adds a user computer on instanceID to the Session and checks
-// the answer's status and, for a refusal, its error type.
 func (s *toolSession) requireAdd(instanceID, key string, status int, errorType string) {
 	s.f.t.Helper()
 	got, body := s.f.developerSend(s.f.ctx, http.MethodPost, "/v1/sessions/"+s.id+"/computers",
@@ -166,8 +151,6 @@ func (s *toolSession) requireAdd(instanceID, key string, status int, errorType s
 	}
 }
 
-// requireRefused checks that DELETE of the computer answers 409
-// invalid_request_error and leaves it attached.
 func (s *toolSession) requireRefused(computerID string) {
 	s.f.t.Helper()
 	status, body := s.f.developer(http.MethodDelete, "/v1/sessions/"+s.id+"/computers/"+computerID, "")
@@ -179,7 +162,6 @@ func (s *toolSession) requireRefused(computerID string) {
 	}
 }
 
-// sessionObject reads s's Session object.
 func (s *toolSession) sessionObject() (string, []string) {
 	s.f.t.Helper()
 	status, body := s.f.developer(http.MethodGet, "/v1/sessions/"+s.id, "")
@@ -204,8 +186,6 @@ func decodeSessionComputers(t testing.TB, status int, body []byte) (string, []st
 	return *object.EnvironmentID, ids
 }
 
-// closeInstruction reads the next event, which must be a session.close of
-// sessionID.
 func (st *cliStream) closeInstruction(sessionID string) (enginetest.Event, protocol.SessionClosePayload) {
 	st.f.t.Helper()
 	event := st.next()
@@ -216,8 +196,6 @@ func (st *cliStream) closeInstruction(sessionID string) (enginetest.Event, proto
 	return event, payload
 }
 
-// closed posts the closed report of close as messageID with lost and
-// returns it.
 func (st *cliStream) closed(close enginetest.Event, messageID string, lost []protocol.LostChange) protocol.SessionStatus {
 	st.f.t.Helper()
 	payload := close.Envelope.Payload.(protocol.SessionClosePayload)
@@ -231,7 +209,6 @@ func (st *cliStream) closed(close enginetest.Event, messageID string, lost []pro
 	return report
 }
 
-// post sends report, which must be acknowledged.
 func (st *cliStream) post(report protocol.SessionStatus) {
 	st.f.t.Helper()
 	response, err := st.cli.Post(st.f.ctx, "/v1/client/session-status", protocol.Encode(report))
@@ -243,21 +220,17 @@ func (st *cliStream) post(report protocol.SessionStatus) {
 	}
 }
 
-// expire lets the stream's lease pass and closes the stream, so that the
-// instance's next stream ends the connection.
 func (st *cliStream) expire() {
 	st.f.t.Helper()
 	st.f.exec(`UPDATE instance_connections SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`, st.connectionID)
 	st.close()
 }
 
-// reopen opens the stream's instance's stream again as a new connection.
 func (st *cliStream) reopen() *cliStream {
 	st.f.t.Helper()
 	return st.f.openStream(st.cli, st.cli.EventsQuery("", nil))
 }
 
-// ready sends the stream's ready with lost, which must be granted.
 func (st *cliStream) ready(lost []protocol.LostChange) {
 	st.f.t.Helper()
 	ready := protocol.Ready{ConnectionID: st.connectionID, MessageID: "ready_" + st.connectionID, OS: "linux", Arch: "x86_64",
@@ -274,16 +247,6 @@ func (st *cliStream) ready(lost []protocol.LostChange) {
 	}
 }
 
-// Removal answers 202 while the closure is closing or unknown and 204 once
-// it is closed or when nothing was ever issued for the computer, and issues
-// the session.close in its own transaction; the last
-// cloud computer and a running Session refuse it, and a repeated DELETE
-// issues no second session.close. A computer whose preparation has no report
-// yet closes as a prepared one does. While a removed computer is closing or
-// unknown its instance cannot be added to the Session again; once it is
-// closed it can. A computer removed after its connection ended is closed by
-// the instance's next connection. A closed report that could not delete a
-// root gives the developer one terminal computer_cleanup_error listing it.
 func TestRemovingAComputerAnswersFromItsClosure(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -310,9 +273,7 @@ func TestRemovingAComputerAnswersFromItsClosure(t *testing.T) {
 	if row := f.computerRow(prepared); payload.BindingID != row["binding_id"] {
 		t.Fatalf("session.close names %s; want the computer's binding %v", payload.BindingID, row["binding_id"])
 	}
-	// The binding records the close's message id and is not written again
-	// before the closed report; the removed machine message is never written
-	// again. The instruction's and the computer's rows change later.
+
 	if together := f.row(`SELECT (SELECT xmin::text FROM computer_bindings WHERE close_message_id=$1) = (SELECT xmin::text FROM session_machine_messages WHERE computer_id=$2 AND change='removed') AS together`,
 		close.Envelope.MessageID, prepared)["together"]; together != true {
 		t.Fatal("the session.close was not issued in the transaction that removed the computer")
@@ -364,9 +325,6 @@ func TestRemovingAComputerAnswersFromItsClosure(t *testing.T) {
 	s.requireRemoved(offline, http.StatusNoContent, "")
 }
 
-// A close whose connection ends before its report makes the computer
-// unknown; the instance's next accepted ready issues one late close with a
-// new binding, and its closed report makes the computer closed.
 func TestALostCloseIsCompletedByTheNextConnection(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -399,13 +357,6 @@ func TestALostCloseIsCompletedByTheNextConnection(t *testing.T) {
 	s.requireRemoved(computerID, http.StatusNoContent, "")
 }
 
-// Each lost_changes entry writes at most one drive_changes_lost_error per
-// close and drive, from a closed report or a later ready. In a report, an
-// entry naming another instance's close or another close than the report's
-// writes nothing and is logged with its reason; a close lost with its
-// connection has its entries written from the instance's next ready, not
-// before it and not again from a later one. An entry that lists no path
-// writes its error as one that lists some.
 func TestLostChangesWriteOneErrorEach(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -438,8 +389,7 @@ func TestLostChangesWriteOneErrorEach(t *testing.T) {
 		{RequestMessageID: close.Envelope.MessageID, DriveID: "drv_a", Paths: paths, PathsTotal: 101},
 		{RequestMessageID: close.Envelope.MessageID, DriveID: "drv_e", Paths: []string{}, PathsTotal: 100},
 	}
-	// Entries go in drive order, and none lists a path after one that lists
-	// none.
+
 	entries := []protocol.LostChange{written[0],
 		{RequestMessageID: strangerClose.Envelope.MessageID, DriveID: "drv_c", Paths: []string{"other.md"}, PathsTotal: 1},
 		{RequestMessageID: neighbourClose.Envelope.MessageID, DriveID: "drv_d", Paths: []string{"shared.md"}, PathsTotal: 1},
@@ -518,8 +468,6 @@ func TestLostChangesWriteOneErrorEach(t *testing.T) {
 	}
 }
 
-// A ready's entry naming another instance's close writes nothing, the ready
-// is accepted, and the entry is logged with no Session or binding.
 func TestAReadyLogsEntriesOfOtherInstances(t *testing.T) {
 	f := newMachineTools(t)
 	stranger := f.session()
@@ -542,11 +490,6 @@ func TestAReadyLogsEntriesOfOtherInstances(t *testing.T) {
 	}
 }
 
-// A cloud computer removed while its new request is pending leaves the
-// request to its own transitions: a claim of it gives an instance that is
-// unused once its ready is accepted, with no preparation, and an unclaimed
-// one expires after the pending expiry; no request is recorded for a
-// detached computer.
 func TestARemovedCloudComputerKeepsItsRequest(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -610,10 +553,6 @@ func TestARemovedCloudComputerKeepsItsRequest(t *testing.T) {
 	}
 }
 
-// Archiving an idle Session detaches its computers: a command that was
-// running reports terminal after the close and ends with its result, waking
-// nothing. Another Session on the same instance keeps its binding, and its
-// command settles from its own report.
 func TestArchivingClosesTheSessionsComputersOnly(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -687,11 +626,6 @@ func TestArchivingClosesTheSessionsComputersOnly(t *testing.T) {
 	}
 }
 
-// Two Sessions hold user computers on the same two instances, each with its
-// own working directory. A call reaches its computer's instance under the
-// binding prepared with that computer's directory. Removing one computer
-// closes its binding alone: the three others stay ready on their bindings
-// and their calls still reach them.
 func TestRemovingOneComputerLeavesTheOthersOnTheirBindings(t *testing.T) {
 	f := newMachineTools(t)
 	streams := []*cliStream{f.connect(f.userInstance("laptop"), everyTool), f.connect(f.userInstance("desktop"), everyTool)}
@@ -748,7 +682,6 @@ func TestRemovingOneComputerLeavesTheOthersOnTheirBindings(t *testing.T) {
 	}
 }
 
-// next returns the stream's next event: its name and its object's id.
 func (e *controllerEvents) next() (name, id string) {
 	e.f.t.Helper()
 	select {
@@ -763,7 +696,6 @@ func (e *controllerEvents) next() (name, id string) {
 	return "", ""
 }
 
-// quiet fails on an event within wait, or on the stream's end.
 func (e *controllerEvents) quiet(wait time.Duration) {
 	e.f.t.Helper()
 	select {
@@ -776,10 +708,6 @@ func (e *controllerEvents) quiet(wait time.Duration) {
 	}
 }
 
-// Archiving a Session retires the instances of its cloud computers. An
-// instance whose connection ended is unused when the archive answers; an
-// instance whose computer is closing stays in use until its closed report.
-// The Workspace's instance stream carries one unused event for each.
 func TestArchivingRetiresTheSessionsCloudInstances(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -818,10 +746,6 @@ func TestArchivingRetiresTheSessionsCloudInstances(t *testing.T) {
 	events.quiet(time.Second)
 }
 
-// The Session object lists its attached computers: after its first cloud
-// computer is removed, environment_id is the next one's and the removed
-// computer stays readable by its route while closing; after archive the
-// Session lists no computer and environment_id is "".
 func TestTheSessionObjectFollowsItsComputers(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -853,8 +777,6 @@ func TestTheSessionObjectFollowsItsComputers(t *testing.T) {
 	}
 }
 
-// Deleting a Session closes each attached computer once, and each closed
-// report makes its computer closed.
 func TestDeletingASessionClosesEachComputer(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -880,9 +802,6 @@ func TestDeletingASessionClosesEachComputer(t *testing.T) {
 	}
 }
 
-// Admissions racing a removal of their computer: every tool.execute issued
-// for it precedes its session.close on the connection, and every admission
-// after the removal finds the computer detached.
 func TestNoCallStartsOnARemovedComputer(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -896,8 +815,7 @@ func TestNoCallStartsOnARemovedComputer(t *testing.T) {
 		return f.runtime.AdmitToolCall(f.ctx, &bridgev1.AdmitToolCallRequest{Scope: s.scope, ToolUseEventId: use, ComputerId: computerID,
 			Tool: protocol.ToolExecCommand, InputJson: `{"cmd":"true"}`, SandboxPolicyJson: disabledNetworkPolicy})
 	}
-	// Admission reads no Session status; the Session reads idle so that the
-	// developer may remove the computer while its calls are admitted.
+
 	s.idle()
 	var wg sync.WaitGroup
 	results := make([]error, racing)

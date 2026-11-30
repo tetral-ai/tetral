@@ -20,7 +20,6 @@ fn every_no_cause_source_parses_and_another_is_refused() {
         ("tool_output", NoCauseSource::ToolOutput),
         ("mcp_server_response", NoCauseSource::McpServerResponse),
         ("model_response", NoCauseSource::ModelResponse),
-        ("remote_git_output", NoCauseSource::RemoteGitOutput),
         ("cli_report", NoCauseSource::CliReport),
         ("panic_message", NoCauseSource::PanicMessage),
     ];

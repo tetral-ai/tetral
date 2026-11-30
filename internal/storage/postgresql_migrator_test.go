@@ -472,64 +472,6 @@ func TestMigrateSchemaConcurrentReplicasSerialize(t *testing.T) {
 	}
 }
 
-func TestMigrateSchemaRequiresGitHubResourceCredential(t *testing.T) {
-	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
-	ctx := context.Background()
-	if err := storage.MigrateSchema(ctx, db); err != nil {
-		t.Fatalf("MigrateSchema: %v", err)
-	}
-	seedStorageSchemaSession(t, db, "wksp_github_credential", "sesn_github_credential")
-
-	var nullable string
-	if err := db.QueryRowContext(ctx, `SELECT is_nullable
-		FROM information_schema.columns
-		WHERE table_schema = current_schema()
-		  AND table_name = 'session_github_repository_resources'
-		  AND column_name = 'authorization_token_encrypted'`).Scan(&nullable); err != nil {
-		t.Fatalf("read token column nullability: %v", err)
-	}
-	if nullable != "NO" {
-		t.Fatalf("authorization_token_encrypted nullable = %q; want NO", nullable)
-	}
-
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_resources (
-			workspace_id, session_id, resource_id, type, created_at, updated_at
-		) VALUES (
-			'wksp_github_credential', 'sesn_github_credential', 'sesrsc_token', 'github_repository',
-			'2026-07-17T00:00:00Z', '2026-07-17T00:00:00Z'
-		)`); err != nil {
-		t.Fatalf("insert token resource: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_github_repository_resources (
-			workspace_id, session_id, resource_id, url, mount_path, checkout_type, checkout_ref,
-			authorization_token_encrypted, computer_id, path
-		) VALUES (
-			'wksp_github_credential', 'sesn_github_credential', 'sesrsc_token',
-			'https://github.com/tetral-ai/tetral', '/workspace/tetral', NULL, NULL,
-			decode('0102', 'hex'), 'comp_sesn_github_credential', '/workspace/tetral'
-		)`); err != nil {
-		t.Fatalf("insert github resource with token: %v", err)
-	}
-
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_resources (
-			workspace_id, session_id, resource_id, type, created_at, updated_at
-		) VALUES (
-			'wksp_github_credential', 'sesn_github_credential', 'sesrsc_nulltoken', 'github_repository',
-			'2026-07-17T00:01:00Z', '2026-07-17T00:01:00Z'
-		)`); err != nil {
-		t.Fatalf("insert null-token resource: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_github_repository_resources (
-			workspace_id, session_id, resource_id, url, mount_path, checkout_type, checkout_ref,
-			authorization_token_encrypted, computer_id, path
-		) VALUES (
-			'wksp_github_credential', 'sesn_github_credential', 'sesrsc_nulltoken',
-			'https://github.com/tetral-ai/nulltoken', '/workspace/nulltoken', NULL, NULL, NULL, 'comp_sesn_github_credential', '/workspace/nulltoken'
-		)`); err == nil {
-		t.Fatal("GitHub resource accepted a NULL authorization token")
-	}
-}
-
 func assertSchemaErrorKind(t *testing.T, err error, want storage.SchemaErrorKind) {
 	t.Helper()
 	if err == nil {

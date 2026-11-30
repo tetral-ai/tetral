@@ -1,10 +1,3 @@
-//! The HTTP transport to Engine: clients that follow no redirect, the
-//! credential's key as the bearer of every request, and every answer sorted
-//! into what the Connection owner acts on. No request is ever recorded with
-//! its headers or body. Reports go through their own client (`Uploads`),
-//! whose TCP connections let an upload count as progress only the bytes that
-//! the other end has acknowledged.
-
 use std::convert::Infallible;
 use std::error::Error as StdError;
 use std::future::Future;
@@ -40,32 +33,22 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tower_service::Service;
 
-/// The total time of one attempt of an ordinary request.
 pub const REQUEST_TOTAL: Duration = Duration::from_secs(10);
 
-/// An answer to one request.
 #[derive(Debug)]
 pub enum Answer {
-    /// A `2xx` answer and its body.
     Success(Vec<u8>),
-    /// An error answer and the error body it carries.
     Refused(ErrorBody),
-    /// No answer to act on, which is retried.
     Failed(Failure),
 }
 
-/// Why a request got no answer to act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     Network,
     Timeout,
-    /// A `3xx` answer, which is never followed.
     Redirect,
-    /// A `5xx` answer, whose body is not defined.
     Server,
-    /// A body over its limit, or an error answer whose body does not decode.
     Unreadable,
-    /// A download's local write failed.
     Sink(std::io::ErrorKind),
 }
 
@@ -74,26 +57,17 @@ pub struct Transport {
     uploads: Uploads,
     drive: Uploads<DriveBody>,
     server_url: String,
-    /// What each report attempt has seen of its socket, for the tests that
-    /// move the clock only once an attempt has seen what the kernel did.
     #[cfg(test)]
     attempts: Mutex<Vec<AttemptSeen>>,
-    /// Controlled socket observations for deadline tests. Real socket and TLS
-    /// tests exercise the production progress source separately.
     #[cfg(test)]
     pub(crate) progress_sample: Option<ProgressSample>,
-    /// Hold the next report's body until a test has observed its connection.
     #[cfg(test)]
     report_body_gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
 }
 
-/// A test's socket observation at a clock time: the bytes acknowledged, the
-/// bytes the socket still holds, and whether the whole body was written.
 #[cfg(test)]
 pub(crate) type ProgressSample = Arc<dyn Fn(Duration) -> (u64, u64, bool) + Send + Sync>;
 
-/// The acknowledged bytes a report attempt last read, and whether it saw its
-/// body sent.
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct AttemptSeen {
@@ -102,8 +76,6 @@ pub(crate) struct AttemptSeen {
 }
 
 impl Transport {
-    /// The transport to `server_url`, whose rule allows plain HTTP only to a
-    /// loopback address.
     pub fn new(server_url: &str) -> Transport {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -123,7 +95,6 @@ impl Transport {
         }
     }
 
-    /// The attempts of reports this transport has made, in their order.
     #[cfg(test)]
     pub(crate) fn attempts(&self) -> Vec<AttemptSeen> {
         self.attempts.lock().unwrap().clone()
@@ -141,8 +112,6 @@ impl Transport {
             .expect("the server URL rule gives a URL that takes a path")
     }
 
-    /// `POST <path>` with a JSON body, its answer within `deadline` on the
-    /// CLI's clock.
     pub async fn post(
         &self,
         path: &str,
@@ -150,27 +119,12 @@ impl Transport {
         body: Vec<u8>,
         deadline: Duration,
     ) -> Answer {
-        self.post_traced(path, key, body, deadline, None).await
-    }
-
-    /// An ordinary JSON request retaining its admitted instruction trace.
-    pub async fn post_traced(
-        &self,
-        path: &str,
-        key: &BootstrapKey,
-        body: Vec<u8>,
-        deadline: Duration,
-        traceparent: Option<&str>,
-    ) -> Answer {
-        let mut request = self
+        let request = self
             .client
             .post(self.url(path))
             .header(AUTHORIZATION, format!("Bearer {}", key.expose()))
             .header(CONTENT_TYPE, "application/json")
             .body(body);
-        if let Some(traceparent) = traceparent {
-            request = request.header("traceparent", traceparent);
-        }
         let answer = async {
             match request.send().await {
                 Ok(response) => read_answer(response.into()).await,
@@ -183,15 +137,6 @@ impl Transport {
         }
     }
 
-    /// `POST <path>` of an immutable report with its exact `Content-Length` and
-    /// the `traceparent` of its instruction. The attempt fails at `deadline`
-    /// on `clock`, and earlier once `stall` passes without progress: until
-    /// its connection is up, between rises of the bytes that the other end
-    /// has acknowledged, and from the body's being sent to the answer. The
-    /// socket is read at each recheck of the clock, at least once a second;
-    /// each reading is reported to the test seam counter
-    /// `outbox.upload_checked`, so that a test can tell that the attempt has
-    /// read its socket at a time it moved the clock to.
     pub async fn post_report(
         &self,
         path: &str,
@@ -284,12 +229,6 @@ impl Transport {
         }
     }
 
-    /// One attempt of a drive transfer request, whose answer `read` takes
-    /// and whose body it reads, counting each byte in the counter it gets.
-    /// The attempt fails once `stall` passes on `clock` with no rise of the
-    /// bytes written to its socket or read of its answer, counted from its
-    /// start, so that connecting, TLS and waiting for the headers end then
-    /// too, and at `deadline` when it has one.
     pub(crate) async fn drive<T, F>(
         &self,
         mut request: Request<DriveBody>,
@@ -335,8 +274,6 @@ impl Transport {
         }
     }
 
-    /// The bytes an attempt has written to its socket and read of its
-    /// answer.
     fn drive_progress(&self, socket: Option<&Socket>, received: &AtomicU64, now: Duration) -> u64 {
         #[cfg(test)]
         if let Some(sample) = &self.progress_sample {
@@ -347,8 +284,6 @@ impl Transport {
             + received.load(Ordering::Acquire)
     }
 
-    /// `GET /v1/client/events` with `query`: the response once its status is
-    /// `200`, or the answer otherwise. Its time is bounded by the caller.
     pub async fn events(
         &self,
         query: &[(&str, &str)],
@@ -371,11 +306,7 @@ impl Transport {
     }
 }
 
-/// What an attempt has seen of its connection's socket.
 struct Progress {
-    /// The clock's time of the attempt's last progress: its start, the first
-    /// read of its socket, each rise of the acknowledged bytes and the body's
-    /// being sent.
     last: Duration,
     acknowledged: Option<u64>,
     sent: bool,
@@ -390,13 +321,7 @@ impl Progress {
         }
     }
 
-    /// Reads `socket` at `now`. The body is sent once a flush that ended
-    /// after it was `taken` has written its last byte to the socket and the
-    /// socket holds nothing unacknowledged; that is reported to the test
-    /// seam counter `outbox.sent`.
     fn read(&mut self, socket: &Socket, taken: &OnceLock<u64>, now: Duration) {
-        // The flushes are read before what the socket holds, so that the
-        // body's last byte is in the socket when the socket is read.
         let written = taken
             .get()
             .is_some_and(|flushes| socket.flushes() > *flushes);
@@ -419,12 +344,7 @@ impl Progress {
     }
 }
 
-/// What a report upload reads of its connection's TCP socket: the bytes
-/// written to it, the flushes that ended, and, while the stream is open, how
-/// many of those bytes the socket still holds unacknowledged.
 struct Socket {
-    /// The socket's descriptor until its stream is dropped, so that a read
-    /// never reaches a descriptor number that was used again.
     descriptor: Mutex<Option<RawFd>>,
     written: AtomicU64,
     flushes: AtomicU64,
@@ -435,28 +355,20 @@ impl Socket {
         self.flushes.load(Ordering::Acquire)
     }
 
-    /// The bytes acknowledged and those still held, or `None` once the
-    /// stream is gone or the socket cannot tell.
     fn state(&self) -> Option<(u64, u64)> {
         let descriptor = self
             .descriptor
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        // Read before what the socket holds, so that bytes written in between
-        // never count as acknowledged.
         let written = self.written.load(Ordering::Acquire);
         let held = unacknowledged((*descriptor)?).ok()?;
         Some((written.saturating_sub(held), held))
     }
 }
 
-/// The bytes that the TCP socket `descriptor` holds and its peer has not
-/// acknowledged: `SIOCOUTQ`, which Linux defines as `TIOCOUTQ`.
 #[cfg(target_os = "linux")]
 fn unacknowledged(descriptor: RawFd) -> std::io::Result<u64> {
     let mut held: libc::c_int = 0;
-    // SAFETY: the caller holds the descriptor open, and the request writes
-    // one `c_int` through the pointer.
     let result = unsafe { libc::ioctl(descriptor, libc::TIOCOUTQ, &raw mut held) };
     if result == -1 {
         return Err(std::io::Error::last_os_error());
@@ -464,15 +376,11 @@ fn unacknowledged(descriptor: RawFd) -> std::io::Result<u64> {
     Ok(u64::try_from(held).unwrap_or(0))
 }
 
-/// The bytes that the TCP socket `descriptor` holds and its peer has not
-/// acknowledged: `SO_NWRITE`.
 #[cfg(target_os = "macos")]
 fn unacknowledged(descriptor: RawFd) -> std::io::Result<u64> {
     let mut held: libc::c_int = 0;
     let mut length = libc::socklen_t::try_from(std::mem::size_of::<libc::c_int>())
         .expect("a c_int's size fits a socklen_t");
-    // SAFETY: the caller holds the descriptor open, and the option writes at
-    // most `length` bytes through the pointer.
     let result = unsafe {
         libc::getsockopt(
             descriptor,
@@ -488,8 +396,6 @@ fn unacknowledged(descriptor: RawFd) -> std::io::Result<u64> {
     Ok(u64::try_from(held).unwrap_or(0))
 }
 
-/// The socket of the connection that `connection` captured, once its request
-/// has one.
 fn socket_of(connection: &CaptureConnection) -> Option<Arc<Socket>> {
     let connected = connection.connection_metadata();
     let mut extras = http::Extensions::new();
@@ -497,13 +403,6 @@ fn socket_of(connection: &CaptureConnection) -> Option<Arc<Socket>> {
     extras.get::<Arc<Socket>>().cloned()
 }
 
-/// The client of report uploads. reqwest's client gives a request no way to
-/// its connection's socket, so uploads go through hyper's client with a
-/// connector of their own, whose TCP connections are [`Counted`] and each
-/// tell their [`Socket`] to the request that uses them. It takes the proxy of
-/// `proxies`: plain HTTP is sent to it in absolute form, HTTPS through its
-/// `CONNECT` tunnel. `Matcher::from_system` is the matcher that reqwest's
-/// client takes for the CLI's other requests.
 struct Uploads<B = ReportBody> {
     client: Client<UploadConnector, B>,
     proxies: Arc<Matcher>,
@@ -536,8 +435,6 @@ where
     }
 
     async fn send(&self, mut request: Request<B>) -> Result<http::Response<Incoming>, BoxError> {
-        // A tunnel carries the proxy's credentials in its `CONNECT`; a
-        // forwarded request carries them itself.
         if request.uri().scheme() == Some(&Scheme::HTTP)
             && let Some(auth) = self
                 .proxies
@@ -550,9 +447,6 @@ where
     }
 }
 
-/// The TLS configuration that reqwest's client builds for the CLI's other
-/// requests: the platform's certificate verifier, TLS 1.2 and 1.3, and
-/// HTTP/1.1.
 fn tls_config() -> rustls::ClientConfig {
     let provider = rustls::crypto::CryptoProvider::get_default()
         .cloned()
@@ -571,7 +465,6 @@ fn tls_config() -> rustls::ClientConfig {
 
 type BoxError = Box<dyn StdError + Send + Sync>;
 
-/// [`HttpConnector`], each of whose connections is [`Counted`].
 #[derive(Clone)]
 struct CountingConnector(HttpConnector);
 
@@ -590,8 +483,6 @@ impl Service<Uri> for CountingConnector {
     }
 }
 
-/// The TCP connection of a report upload, to its destination or to its
-/// proxy, which counts what is written to its socket for [`Socket`].
 struct Counted {
     io: TokioIo<TcpStream>,
     socket: Arc<Socket>,
@@ -729,9 +620,6 @@ trait UploadIo: hyper::rt::Read + hyper::rt::Write + Connection + Unpin + Send {
 
 impl<T: hyper::rt::Read + hyper::rt::Write + Connection + Unpin + Send> UploadIo for T {}
 
-/// A report upload's connection: to its destination, through a proxy's
-/// tunnel or, `forwarded`, to a proxy that takes the request in absolute
-/// form.
 struct UploadStream {
     io: Box<dyn UploadIo>,
     forwarded: bool,
@@ -796,22 +684,16 @@ impl hyper::rt::Write for UploadStream {
     }
 }
 
-/// One attempt of an immutable report.
 #[derive(Debug)]
 pub struct ReportRequest {
     pub bytes: Bytes,
     pub traceparent: Option<String>,
-    /// The end of the attempt on the outbox's clock.
     pub deadline: Duration,
     pub stall: Duration,
 }
 
-/// A report's body, handed to its connection whole. Taking it notes in
-/// `taken` how many flushes its connection's socket has ended, since a later
-/// flush writes the body's last byte to the socket.
 struct ReportBody {
     bytes: Option<Bytes>,
-    /// The request's connection, set once the request is built.
     connection: Option<CaptureConnection>,
     taken: Arc<OnceLock<u64>>,
     #[cfg(test)]
@@ -850,8 +732,6 @@ impl http_body::Body for ReportBody {
     }
 }
 
-/// A drive transfer request's body: none, bytes, or a file of a given size
-/// read in chunks, which fails when the file holds another count.
 pub(crate) enum DriveBody {
     Empty,
     Bytes(Option<Bytes>),
@@ -863,7 +743,6 @@ pub(crate) enum DriveBody {
     },
 }
 
-/// The bytes a file body reads at a time.
 const FILE_CHUNK_BYTES: usize = 65_536;
 
 impl DriveBody {
@@ -893,7 +772,6 @@ impl http_body::Body for DriveBody {
             DriveBody::File {
                 file, left, buffer, ..
             } => {
-                // One byte more than is left, so that a longer file is seen.
                 let want = usize::try_from(*left)
                     .unwrap_or(usize::MAX)
                     .saturating_add(1)
@@ -951,7 +829,6 @@ async fn read_answer<B: http_body::Body + Unpin>(response: http::Response<B>) ->
     }
 }
 
-/// The body, refused before it is read past `limit` bytes.
 pub(crate) async fn read_bounded<B: http_body::Body + Unpin>(
     mut body: B,
     limit: usize,
@@ -1022,7 +899,6 @@ mod tests {
             let address = listener.local_addr().unwrap();
             let server = tokio::spawn(async move {
                 let (stream, _) = listener.accept().await.unwrap();
-                // Keep the real request open without producing an HTTP answer.
                 std::future::pending::<()>().await;
                 drop(stream);
             });
@@ -1182,9 +1058,6 @@ mod tests {
                 proxies,
                 client,
             ));
-            // Pausing the server's reads cannot prevent TCP acknowledgement:
-            // kernel and proxy buffers may accept the entire request. Withhold
-            // the body itself so the first real socket sample is unfinished.
             *transport.report_body_gate.lock().unwrap() = Some(may_send);
             let start = std::time::Instant::now();
             let clock = Clock::new(move || start.elapsed(), Duration::from_millis(1));
@@ -1242,8 +1115,6 @@ mod tests {
         }
     }
 
-    /// The head of the first request that `listener` takes, answered with
-    /// `502`.
     async fn first_head(listener: TcpListener) -> String {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut received = Vec::new();
@@ -1299,8 +1170,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_socket_holds_what_was_written_to_it_unacknowledged_until_its_peer_takes_it() {
-        // A receive buffer far smaller than what is written, so that the peer
-        // acknowledges only part of it until it reads.
         let listening = tokio::net::TcpSocket::new_v4().unwrap();
         listening.set_recv_buffer_size(4_096).unwrap();
         listening.bind("127.0.0.1:0".parse().unwrap()).unwrap();

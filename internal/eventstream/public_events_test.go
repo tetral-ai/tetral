@@ -16,9 +16,6 @@ import (
 )
 
 func storedPublicEvents() (events map[string]string, sessionErrors map[string]string) {
-	repository := func(errorType string) string {
-		return `{"type":"` + errorType + `","repository_url":"https://github.com/acme/app","message":"preparation failed","retry_status":{"type":"retrying"}}`
-	}
 	model := func(errorType string) string {
 		return `{"type":"` + errorType + `","message":"the model request failed","retry_status":{"type":"terminal"}}`
 	}
@@ -56,11 +53,6 @@ func storedPublicEvents() (events map[string]string, sessionErrors map[string]st
 			"model_request_failed_error":      model("model_request_failed_error"),
 			"mcp_connection_failed_error":     `{"type":"mcp_connection_failed_error","mcp_server_name":"github","message":"MCP connection failed.","retry_status":{"type":"exhausted"}}`,
 			"mcp_authentication_failed_error": `{"type":"mcp_authentication_failed_error","mcp_server_name":"github","message":"MCP authentication failed after refresh.","retry_status":{"type":"terminal"}}`,
-			"repository_authentication_error": repository("repository_authentication_error"),
-			"repository_forbidden_error":      repository("repository_forbidden_error"),
-			"repository_not_found_error":      repository("repository_not_found_error"),
-			"repository_checkout_error":       repository("repository_checkout_error"),
-			"repository_clone_error":          repository("repository_clone_error"),
 			"computer_preparation_error":      `{"type":"computer_preparation_error","message":"The working directory /Users/me/code/shop does not exist.","computer_id":"comp_example","code":"cwd_not_found","retry_status":{"type":"retrying"}}`,
 			"computer_sandbox_error":          `{"type":"computer_sandbox_error","message":"The machine cannot enforce the sandbox.","computer_id":"comp_example","retry_status":{"type":"retrying"}}`,
 			"computer_cleanup_error":          `{"type":"computer_cleanup_error","computer_id":"comp_example","message":"Operator cleanup required.","cleanup_failures":[{"path":"/owned/repository","message":"Permission denied"}],"retry_status":{"type":"terminal"}}`,

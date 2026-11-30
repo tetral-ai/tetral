@@ -33,31 +33,19 @@ type computerObject struct {
 	WorkingDirectory  string          `json:"working_directory"`
 	CWD               *string         `json:"cwd"`
 	Networking        json.RawMessage `json:"networking"`
-	Repositories      []struct {
-		ID          string          `json:"id"`
-		MountPath   *string         `json:"mount_path"`
-		Path        string          `json:"path"`
-		GitIdentity json.RawMessage `json:"git_identity"`
-	} `json:"repositories"`
-	AssociationState string          `json:"association_state"`
-	ExecutionState   string          `json:"execution_state"`
-	ConnectionID     *string         `json:"connection_id"`
-	BindingID        *string         `json:"binding_id"`
-	Error            json.RawMessage `json:"error"`
+	AssociationState  string          `json:"association_state"`
+	ExecutionState    string          `json:"execution_state"`
+	ConnectionID      *string         `json:"connection_id"`
+	BindingID         *string         `json:"binding_id"`
+	Error             json.RawMessage `json:"error"`
 }
 
 type computerSession struct {
 	ID            string           `json:"id"`
 	EnvironmentID string           `json:"environment_id"`
 	Computers     []computerObject `json:"computers"`
-	Resources     []struct {
-		ID   string `json:"id"`
-		Type string `json:"type"`
-	} `json:"resources"`
 }
 
-// requestWithKey sends one Session route request with an Idempotency-Key;
-// an empty key sends none.
 func (e *sessionIntegrationEnv) requestWithKey(method, path, key, body string) *httptest.ResponseRecorder {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -82,8 +70,6 @@ func (e *sessionIntegrationEnv) computerRows(t *testing.T) int {
 	return countSessionIntegrationRows(t, e.admin, `SELECT count(*) FROM computers WHERE workspace_id = $1`, workspace.DefaultID)
 }
 
-// seedComputerInstances writes two active user instances, a cloud instance,
-// a deregistered user instance and an archived Environment.
 func seedComputerInstances(t *testing.T, env *sessionIntegrationEnv) {
 	t.Helper()
 	env.exec(t, `INSERT INTO instances (workspace_id,id,kind,name,registration_state) VALUES ('default','inst_mac','user','mac','active'),
@@ -106,27 +92,16 @@ func errorBody(t *testing.T, recorder *httptest.ResponseRecorder) (string, strin
 	return errorType, message, hasCode
 }
 
-// Each entry check of the computer routes answers its status and error.type
-// with no code field and adds no computer; a replay answers the same computer,
-// a changed replay conflicts.
 func TestSessionComputerAddRules(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	seedComputerInstances(t, env)
 	created := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
 	route := "/v1/sessions/" + created.ID + "/computers"
-	repo := func(url, mountPath string) string {
-		item := `{"url":"` + url + `","authorization_token":"github_token_rules"`
-		if mountPath != "" {
-			item += `,"mount_path":"` + mountPath + `"`
-		}
-		return item + `}`
-	}
 	if status := env.requestWithKey(http.MethodPost, route, "attach-mac", `{"instance_id":"inst_mac","working_directory":"/Users/me/shop"}`).Code; status != http.StatusCreated {
 		t.Fatalf("first user computer = %d; want 201", status)
 	}
 	before := env.computerRows(t)
-	// These rows are requests the file accepts, which Engine refuses for what
-	// they name; the others are outside the file on purpose.
+
 	withinTheFile := map[string]bool{"r3": true, "r4": true, "r5": true, "r6": true, "r7": true, "r8": true}
 	for _, row := range []struct {
 		name, key, body string
@@ -147,11 +122,6 @@ func TestSessionComputerAddRules(t *testing.T) {
 		{"user computer without working_directory", "r11", `{"instance_id":"inst_mini"}`, 400, "invalid_request_error", "working_directory"},
 		{"networking on a cloud computer", "r12", `{"environment_id":"env_http_session","networking":{"type":"blocked"}}`, 400, "invalid_request_error", "networking"},
 		{"other networking on a user computer", "r13", `{"instance_id":"inst_mini","working_directory":"/w","networking":{"type":"cidr_allow_list"}}`, 400, "invalid_request_error", "networking"},
-		{"repositories on a user computer", "r14", `{"instance_id":"inst_mini","working_directory":"/w","repositories":[` + repo("https://github.com/acme/app", "") + `]}`, 400, "invalid_request_error", "repositories"},
-		{"two repositories with one path", "r15", `{"environment_id":"env_http_session","repositories":[` + repo("https://github.com/acme/app", "/src") + `,` + repo("https://github.com/acme/lib", "/src") + `]}`, 400, "invalid_request_error", "/src"},
-		{"same path with trailing slash", "r20", `{"environment_id":"env_http_session","repositories":[` + repo("https://github.com/acme/app", "/src/app") + `,` + repo("https://github.com/acme/lib", "/src/app/") + `]}`, 400, "invalid_request_error", "/src/app/"},
-		{"same path with trailing slashes", "r21", `{"environment_id":"env_http_session","repositories":[` + repo("https://github.com/acme/app", "/src/app/") + `,` + repo("https://github.com/acme/lib", "/src/app///") + `]}`, 400, "invalid_request_error", "/src/app///"},
-		{"one repository twice at two paths", "r19", `{"environment_id":"env_http_session","repositories":[` + repo("https://github.com/acme/app", "/src/a") + `,` + repo("https://github.com/Acme/App.git", "/src/b") + `]}`, 400, "invalid_request_error", "duplicate GitHub repository URL"},
 		{"drive_exclude without drive_id", "r16", `{"environment_id":"env_http_session","drive_exclude":[{"drive_id":"","paths":["a"]}]}`, 400, "invalid_request_error", "drive_id"},
 		{"drive_exclude path outside the rules", "r17", `{"environment_id":"env_http_session","drive_exclude":[{"drive_id":"drive_a","paths":["../up"]}]}`, 400, "invalid_request_error", `"../up"`},
 		{"missing Idempotency-Key", "", `{"environment_id":"env_http_session"}`, 400, "invalid_request_error", "Idempotency-Key"},
@@ -171,23 +141,14 @@ func TestSessionComputerAddRules(t *testing.T) {
 		t.Fatalf("computer rows = %d after refused entries; want %d", after, before)
 	}
 
-	// An entry that excludes a drive the Session does not bind is accepted,
-	// and its repositories keep the order and the spelling submitted, here
-	// the inner one first under a path that is not in its shortest form.
-	const body = `{"environment_id":"env_http_session","repositories":[{"url":"https://github.com/acme/lib","authorization_token":"github_token_inner","mount_path":"/workspace/app//vendor/./lib"},
-		{"url":"https://github.com/acme/app","authorization_token":"github_token_cm19"}],"drive_exclude":[{"drive_id":"drive_unbound","paths":["datasets/"]}]}`
+	const body = `{"environment_id":"env_http_session","drive_exclude":[{"drive_id":"drive_unbound","paths":["datasets/"]}]}`
 	first := env.requestWithKey(http.MethodPost, route, "add-cloud", body)
 	assertHTTPStatus(t, first, http.StatusCreated)
-	if strings.Contains(first.Body.String(), "github_token_cm19") || strings.Contains(first.Body.String(), "github_token_inner") {
-		t.Fatalf("computer object carries the repository token: %s", first.Body.String())
-	}
 	var added computerObject
 	decodeSessionIntegrationJSON(t, first, &added)
 	if added.AssociationState != "attached" || added.ExecutionState != "waiting" || added.CWD != nil || added.ConnectionID != nil || added.BindingID != nil ||
-		string(added.Error) != "null" || added.WorkingDirectory != "/workspace" || len(added.Repositories) != 2 ||
-		added.Repositories[0].Path != "/workspace/app//vendor/./lib" || added.Repositories[0].MountPath == nil ||
-		added.Repositories[1].Path != "/workspace/app" || added.Repositories[1].MountPath != nil {
-		t.Fatalf("new computer = %s; want attached, waiting, /workspace, the repositories at /workspace/app//vendor/./lib and /workspace/app in that order and null cwd, connection, binding and error", first.Body.String())
+		string(added.Error) != "null" || added.WorkingDirectory != "/workspace" {
+		t.Fatalf("new computer = %s; want attached, waiting, /workspace and null cwd, connection, binding and error", first.Body.String())
 	}
 	replay := env.requestWithKey(http.MethodPost, route, "add-cloud", body)
 	var replayed computerObject
@@ -205,12 +166,6 @@ func TestSessionComputerAddRules(t *testing.T) {
 	}
 	assertHTTPStatus(t, env.request(http.MethodGet, route+"/comp_missing", ""), http.StatusNotFound)
 
-	// Another computer of the Session may hold the same repository.
-	assertHTTPStatus(t, env.requestWithKey(http.MethodPost, route, "add-cloud-same-repository",
-		`{"environment_id":"env_http_session","repositories":[{"url":"https://github.com/Acme/App.git","authorization_token":"github_token_same"}]}`), http.StatusCreated)
-
-	// One user instance attaches to three Sessions, and its
-	// computer_count counts them.
 	for i := 0; i < 2; i++ {
 		other := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
 		recorder := env.requestWithKey(http.MethodPost, "/v1/sessions/"+other.ID+"/computers", "attach-mac", `{"instance_id":"inst_mac","working_directory":"/Users/me/shop"}`)
@@ -243,11 +198,6 @@ func instanceComputerCount(t *testing.T, env *sessionIntegrationEnv, instanceID 
 	return count
 }
 
-// An addition while the Session runs is refused and writes no machine
-// message; one to an idle Session leaves it idle and writes one added message
-// about its computer, queued with one job. Neither a message still queued nor
-// one accepted with no Runtime makes the next addition or the archive of the
-// main thread look busy.
 func TestSessionComputerAddNeedsAnIdleSession(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	created := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
@@ -303,7 +253,6 @@ func TestSessionComputerAddNeedsAnIdleSession(t *testing.T) {
 	}
 	assertHTTPStatus(t, env.requestWithKey(http.MethodPost, route, "with-a-queued-message", `{"environment_id":"env_http_session"}`), http.StatusCreated)
 
-	// What Job Runner leaves of an added message of a Session no Runtime holds.
 	env.exec(t, `UPDATE queue_jobs SET status='acknowledged' WHERE kind='runtime_input' AND status='pending'`)
 	env.exec(t, `UPDATE session_runtime_inbox SET status='accepted' WHERE session_id=$1 AND input_kind='machine_message'`, created.ID)
 	assertHTTPStatus(t, env.requestWithKey(http.MethodPost, route, "with-accepted-messages", `{"environment_id":"env_http_session"}`), http.StatusCreated)
@@ -314,16 +263,11 @@ func TestSessionComputerAddNeedsAnIdleSession(t *testing.T) {
 	assertHTTPStatus(t, env.request(http.MethodPost, "/v1/sessions/"+created.ID+"/threads/"+mainThreadID+"/archive?beta=true", ""), http.StatusOK)
 }
 
-// Session creation's computer forms, and the Session object's computers and
-// environment_id on creation, its replay, retrieve, list and after an
-// addition. Creation writes no machine message, since the first load shows
-// its computers; the addition writes one.
 func TestSessionCreationComputers(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	seedComputerInstances(t, env)
 	for _, row := range []struct{ name, body, message string }{
 		{"no cloud computer", `{"agent":"agent_http_session","vault_ids":[],"computers":[{"instance_id":"inst_mac","working_directory":"/w"}]}`, "cloud computer"},
-		{"resources with computers", `{"agent":"agent_http_session","vault_ids":[],"computers":[{"environment_id":"env_http_session"}],"resources":[{"type":"github_repository","url":"https://github.com/acme/app","authorization_token":"t"}]}`, "resources"},
 		{"computers with environment_id", `{"agent":"agent_http_session","vault_ids":[],"environment_id":"env_http_session","computers":[{"environment_id":"env_http_session"}]}`, "environment_id"},
 	} {
 		recorder := env.outside().request(http.MethodPost, "/v1/sessions", row.body)
@@ -340,17 +284,12 @@ func TestSessionCreationComputers(t *testing.T) {
 		t.Fatalf("refused creations left %d Sessions", rows)
 	}
 
-	// The one-computer form: its repository resource lands at
-	// /workspace/<name>, and the computer keeps the Environment's networking
-	// after the Environment changes.
 	env.exec(t, `UPDATE environments SET config_json='{"networking":{"type":"blocked"}}' WHERE id='env_http_session'`)
-	one := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[],
-		"resources":[{"type":"github_repository","url":"https://github.com/acme/app.git","authorization_token":"github_token_one"}]}`)
+	one := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
 	var oneSession computerSession
 	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+one.ID, ""), &oneSession)
-	if len(oneSession.Computers) != 1 || oneSession.Computers[0].WorkingDirectory != "/workspace" || len(oneSession.Computers[0].Repositories) != 1 ||
-		oneSession.Computers[0].Repositories[0].Path != "/workspace/app" || oneSession.EnvironmentID != "env_http_session" {
-		t.Fatalf("one-computer Session = %+v; want one cloud computer at /workspace with the repository at /workspace/app", oneSession)
+	if len(oneSession.Computers) != 1 || oneSession.Computers[0].WorkingDirectory != "/workspace" || oneSession.EnvironmentID != "env_http_session" {
+		t.Fatalf("one-computer Session = %+v; want one cloud computer at /workspace", oneSession)
 	}
 	env.exec(t, `UPDATE environments SET config_json='{"networking":{"type":"unrestricted"}}' WHERE id='env_http_session'`)
 	var later computerObject
@@ -413,41 +352,6 @@ func computerIDs(computers []computerObject) []string {
 	return ids
 }
 
-// A computer's repositories are fixed once it is added: adding a repository
-// resource and deleting one are refused and change nothing, while token
-// rotation works.
-func TestSessionComputerRepositoriesAreFixed(t *testing.T) {
-	env := newSessionIntegrationEnv(t)
-	created := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"computers":[{"environment_id":"env_http_session",
-		"repositories":[{"url":"https://github.com/acme/app","authorization_token":"github_token_fixed","mount_path":"/src/app"}]}]}`)
-	var before computerSession
-	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+created.ID, ""), &before)
-	if len(before.Computers) != 1 || len(before.Computers[0].Repositories) != 1 || string(before.Computers[0].Repositories[0].GitIdentity) != "null" {
-		t.Fatalf("created Session = %+v; want one computer with one repository whose git_identity, not given, is null", before)
-	}
-	repositoryID := before.Computers[0].Repositories[0].ID
-	resources := "/v1/sessions/" + created.ID + "/resources"
-	for name, recorder := range map[string]*httptest.ResponseRecorder{
-		"add":    env.outside().request(http.MethodPost, resources, `{"type":"github_repository","url":"https://github.com/acme/lib","authorization_token":"t"}`),
-		"delete": env.request(http.MethodDelete, resources+"/"+repositoryID, ""),
-	} {
-		if errorType, _, _ := errorBody(t, recorder); recorder.Code != http.StatusBadRequest || errorType != "invalid_request_error" {
-			t.Errorf("repository %s = %d %s; want 400 invalid_request_error", name, recorder.Code, recorder.Body.String())
-		}
-	}
-	assertHTTPStatus(t, env.request(http.MethodPost, resources+"/"+repositoryID, `{"authorization_token":"github_token_rotated"}`), http.StatusOK)
-	var after computerSession
-	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+created.ID, ""), &after)
-	repositories := after.Computers[0].Repositories
-	if len(repositories) != 1 || repositories[0].ID != repositoryID || repositories[0].Path != "/src/app" || repositories[0].MountPath == nil || *repositories[0].MountPath != "/src/app" {
-		t.Fatalf("repositories after the refused changes = %+v; want only %s at /src/app", repositories, repositoryID)
-	}
-}
-
-// A Session created with a user computer whose instance's connection is
-// already online stores exactly one session.prepare in the creation
-// transaction, for the computer's new preparing binding, carrying the drive
-// exclusions the computer was created with.
 func TestSessionCreationPreparesAnOnlineUserComputer(t *testing.T) {
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
@@ -547,8 +451,7 @@ func TestSessionCreationPreparesAnOnlineUserComputer(t *testing.T) {
 	if records := phaseStarts(); len(records) != 1 || records[0]["event"] != "cold_start.phase_started" || records[0]["cold_start.phase"] != "prepare" || records[0]["binding.id"] != envelope.Payload.BindingID {
 		t.Fatalf("committed creation phase = %v", records)
 	}
-	// The binding is created inside the transaction, but its failed transaction
-	// must publish neither a database instruction nor a phase-start record.
+
 	other := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
 	store := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(runtimeDB))
 	refused := errors.New("abort after preparation")
@@ -603,9 +506,6 @@ func TestSessionCreationPreparesAnOnlineUserComputer(t *testing.T) {
 
 }
 
-// A computer whose session.prepare would exceed 65,536 bytes is
-// refused at Session creation and at its addition, writing nothing; one of
-// exactly 65,536 bytes is added.
 func TestComputerPrepareSizeLimit(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	paths := make([]string, 66)
@@ -632,20 +532,18 @@ func TestComputerPrepareSizeLimit(t *testing.T) {
 	}
 
 	exclude := []computer.DriveExclude{{DriveID: "drive_big"}}
-	for i := 0; computer.PrepareEnvelopeSize(created.ID, computer.KindCloud, "/workspace", exclude, nil, nil) < computer.PrepareEnvelopeLimit-1100; i++ {
+	for i := 0; computer.PrepareEnvelopeSize(created.ID, computer.KindCloud, "/workspace", exclude, nil) < computer.PrepareEnvelopeLimit-1100; i++ {
 		exclude[0].Paths = append(exclude[0].Paths, drivePathOf(i, 1000))
 	}
-	missing := computer.PrepareEnvelopeLimit - computer.PrepareEnvelopeSize(created.ID, computer.KindCloud, "/workspace", exclude, nil, nil)
+	missing := computer.PrepareEnvelopeLimit - computer.PrepareEnvelopeSize(created.ID, computer.KindCloud, "/workspace", exclude, nil)
 	exclude[0].Paths = append(exclude[0].Paths, drivePathOf(len(exclude[0].Paths), (missing-3)/2), drivePathOf(len(exclude[0].Paths)+1, missing-3-(missing-3)/2-3))
-	if size := computer.PrepareEnvelopeSize(created.ID, computer.KindCloud, "/workspace", exclude, nil, nil); size != computer.PrepareEnvelopeLimit {
+	if size := computer.PrepareEnvelopeSize(created.ID, computer.KindCloud, "/workspace", exclude, nil); size != computer.PrepareEnvelopeLimit {
 		t.Fatalf("built size = %d; want exactly the limit", size)
 	}
 	exact := `{"environment_id":"env_http_session","drive_exclude":` + string(mustMarshal(t, exclude)) + `}`
 	assertHTTPStatus(t, env.requestWithKey(http.MethodPost, route, "exact", exact), http.StatusCreated)
 }
 
-// drivePathOf is the i-th distinct drive path of n bytes, in segments of at
-// most 250 bytes.
 func drivePathOf(i, n int) string {
 	path := []byte(fmt.Sprintf("p%05d", i) + strings.Repeat("a", n-6))
 	for at := 250; at < n-1; at += 251 {

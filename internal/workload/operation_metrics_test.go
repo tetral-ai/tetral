@@ -20,14 +20,13 @@ func TestOperationDurationExpositionAndClosedMethods(t *testing.T) {
 	grpcMetrics.ObserveGRPCRequest("request_identity_two", "Canceled", time.Second)
 	httpMetrics.ObserveHTTPRoute("", "PROPFIND", 403, 0, false)
 	httpMetrics.ObserveHTTPRoute("GET /v1/client/events", "GET", 200, 40*time.Second, true)
-	// A service-owned registry collected after a non-histogram collector, as
-	// Job Runner's placement registry follows its diagnostics collector.
-	ownedMetrics := NewOperationMetrics("git-proxy", "refs-upload")
-	ownedMetrics.Observe("refs-upload", "success", 20*time.Millisecond)
+
+	ownedMetrics := NewOperationMetrics("cleanup", "claim_due")
+	ownedMetrics.Observe("claim_due", "success", 20*time.Millisecond)
 	ownedMetrics.ObserveShutdown(nil, "shutdown_grpc_drain", "success", 40*time.Second)
-	// shutdown_grpc_drain declares timeout; refs-upload declares no code.
+
 	ownedMetrics.ObserveShutdown(nil, "shutdown_grpc_drain", "timeout", 40*time.Second)
-	ownedMetrics.Observe("refs-upload", "timeout", 20*time.Millisecond)
+	ownedMetrics.Observe("claim_due", "timeout", 20*time.Millisecond)
 	httpMetrics.Operations.ObserveShutdown(nil, "shutdown_http_drain", "ok", time.Second)
 	response := httptest.NewRecorder()
 	HealthRouter(NewReadiness(),
@@ -47,10 +46,10 @@ func TestOperationDurationExpositionAndClosedMethods(t *testing.T) {
 		`grpc_server_request_duration_seconds_bucket{code="Canceled",le="10",method="unknown_method",service="queue"} 1`,
 		`http_server_request_duration_seconds_count{method="_OTHER",route="unmatched",service="queue",status_class="4xx"} 1`,
 		`http_server_stream_duration_seconds_bucket{le="60",method="GET",route="GET /v1/client/events",service="queue",status_class="2xx"} 1`,
-		`tetral_operation_duration_seconds_count{operation="refs-upload",outcome="ok",service="git-proxy"} 1`,
-		`tetral_long_operation_duration_seconds_bucket{le="60",operation="shutdown_grpc_drain",outcome="ok",service="git-proxy"} 1`,
-		`tetral_long_operation_duration_seconds_count{operation="shutdown_grpc_drain",outcome="timeout",service="git-proxy"} 1`,
-		`tetral_operation_duration_seconds_count{operation="refs-upload",outcome="error",service="git-proxy"} 1`,
+		`tetral_operation_duration_seconds_count{operation="claim_due",outcome="ok",service="cleanup"} 1`,
+		`tetral_long_operation_duration_seconds_bucket{le="60",operation="shutdown_grpc_drain",outcome="ok",service="cleanup"} 1`,
+		`tetral_long_operation_duration_seconds_count{operation="shutdown_grpc_drain",outcome="timeout",service="cleanup"} 1`,
+		`tetral_operation_duration_seconds_count{operation="claim_due",outcome="error",service="cleanup"} 1`,
 		`queue_ready_jobs 3`,
 	} {
 		if !strings.Contains(body, expected) {
@@ -62,8 +61,7 @@ func TestOperationDurationExpositionAndClosedMethods(t *testing.T) {
 		if strings.Count(body, "# TYPE "+family+" histogram") != 1 {
 			t.Fatalf("%s has duplicate family headers", family)
 		}
-		// The exposition format requires one contiguous group after the
-		// header, even when several registries contribute to the family.
+
 		typeLine := slices.Index(lines, "# TYPE "+family+" histogram")
 		offset := 0
 		for index, line := range lines {

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-var noCauseSourcesOfEveryLibrary = []string{"command_output", "tool_output", "mcp_server_response", "model_response", "remote_git_output", "cli_report", "panic_message"}
+var noCauseSourcesOfEveryLibrary = []string{"command_output", "tool_output", "mcp_server_response", "model_response", "cli_report", "panic_message"}
 
 func tableWithNoCause(source string) []byte {
 	return fmt.Appendf(nil, `{"service": "declaration-test",

@@ -1,12 +1,3 @@
-//! The release archive of the machine's target as `cli/scripts/package.sh`
-//! writes it: its entries, its third-party notices, its digest, its static
-//! Linux executables, and its `tetral` serving against the reference control
-//! server. The test is ignored by default. Run it in
-//! `cli/` with `TETRAL_TEST_ARCHIVE` naming the archive and
-//! `TETRAL_TEST_ARCHIVE_SHA256` the digest the script printed:
-//! `cargo test --test release_archive -- --ignored`. The archive's `tetral`
-//! is a release build, so it uses the machine's own socket directory.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -23,7 +14,6 @@ fn variable(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} names the archive under test"))
 }
 
-/// Each entry's path and permission bits, sorted by path.
 fn entries(archive: &[u8]) -> Vec<(String, u32)> {
     let mut reader = tar::Archive::new(flate2::read::GzDecoder::new(archive));
     let mut listed: Vec<(String, u32)> = reader
@@ -41,8 +31,6 @@ fn entries(archive: &[u8]) -> Vec<(String, u32)> {
     listed
 }
 
-/// Whether the system's digest check, as a launcher runs it on
-/// `SHA256SUMS`, accepts the file `name` in `directory` against `digest`.
 fn digest_check(directory: &Path, name: &str, digest: &str) -> bool {
     fs::write(directory.join("SHA256SUMS"), format!("{digest}  {name}\n")).unwrap();
     let mut check = if cfg!(target_os = "macos") {
@@ -63,8 +51,6 @@ fn digest_check(directory: &Path, name: &str, digest: &str) -> bool {
         .success()
 }
 
-/// A licence expression with its spacing collapsed and the `/` of older
-/// manifests read as `OR`, as cargo-about writes it.
 fn expression(licence: &str) -> String {
     licence
         .replace('/', " OR ")
@@ -73,8 +59,6 @@ fn expression(licence: &str) -> String {
         .join(" ")
 }
 
-/// `<name> <version>: <licence>` of each package that `cargo tree` lists as
-/// built into `tetral` for `target`, other than the workspace's own.
 fn third_party_packages(target: &str) -> BTreeSet<String> {
     let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml");
     let cargo = |arguments: &[&str]| {
@@ -120,7 +104,6 @@ fn third_party_packages(target: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Machine-enforced source pins remain owned by the packaging script.
 fn package_pin(name: &str) -> &'static str {
     include_str!("../../scripts/package.sh")
         .lines()
@@ -128,7 +111,6 @@ fn package_pin(name: &str) -> &'static str {
         .unwrap_or_else(|| panic!("package.sh has no {name}"))
 }
 
-/// Only framing newlines and CRLF differ across licence renderings.
 fn normalized_body(text: &str) -> String {
     text.replace("\r\n", "\n").trim_matches('\n').to_owned()
 }
@@ -140,8 +122,6 @@ fn body_digest(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Supplemental source bodies retain their exact upstream bytes, including
-/// copyright spacing. Explanatory labels live outside the delimiters.
 fn supplemental_body(notices: &str, name: &str, expected: &[u8]) {
     let begin = format!("----- BEGIN {name} -----\n");
     let end = format!("----- END {name} -----\n");
@@ -155,8 +135,6 @@ fn supplemental_body(notices: &str, name: &str, expected: &[u8]) {
     assert_eq!(body.as_bytes(), expected, "{name} must be verbatim");
 }
 
-/// Validate the extracted product, with licence discovery independent of
-/// about.hbs. This checks known notice obligations, not legal completeness.
 fn validate_notices(path: &Path, target: &str, built: &BTreeSet<String>) -> usize {
     let notices = fs::read_to_string(path).unwrap();
     let listed_packages: BTreeSet<String> = notices
@@ -284,8 +262,6 @@ fn validate_notices(path: &Path, target: &str, built: &BTreeSet<String>) -> usiz
     licenses.len()
 }
 
-/// The `tetral` of the archive with only `TETRAL_HOME` and an empty `PATH`,
-/// so that no `bwrap` is found on `PATH`.
 fn tetral(program: &Path, root: &Path, arguments: &[&str]) -> Command {
     let mut command = Command::new(program);
     command
@@ -296,7 +272,6 @@ fn tetral(program: &Path, root: &Path, arguments: &[&str]) -> Command {
     command
 }
 
-/// The report of `endpoint` that answers the control message `message_id`.
 #[cfg(target_os = "linux")]
 fn reported(
     engine: &tetral_tests::reference::ReferenceServer,
@@ -321,7 +296,6 @@ fn reported(
     report
 }
 
-/// The executables of `parent`'s descendants.
 #[cfg(target_os = "linux")]
 fn descendant_images(parent: u32) -> Vec<PathBuf> {
     let mut pending = vec![parent];
@@ -347,18 +321,13 @@ fn descendant_images(parent: u32) -> Vec<PathBuf> {
     images
 }
 
-/// `PT_INTERP`, the program header that names a dynamic loader.
 #[cfg(target_os = "linux")]
 const PT_INTERP: u32 = 3;
-/// `PT_DYNAMIC`, the program header of the dynamic section.
 #[cfg(target_os = "linux")]
 const PT_DYNAMIC: u32 = 2;
-/// `DT_NEEDED`, the dynamic entry that names a shared library.
 #[cfg(target_os = "linux")]
 const DT_NEEDED: u64 = 1;
 
-/// Whether the little-endian ELF64 file `binary` has a `PT_INTERP` program
-/// header, and how many `DT_NEEDED` entries its dynamic section holds.
 #[cfg(target_os = "linux")]
 fn loader_and_libraries(binary: &[u8]) -> (bool, usize) {
     assert_eq!(
@@ -391,9 +360,6 @@ fn loader_and_libraries(binary: &[u8]) -> (bool, usize) {
     (loader, libraries)
 }
 
-/// On Linux, a prepared Session and an `exec_command` that waits for a file
-/// of the test's: while it waits, the `bwrap` among the server's descendants
-/// is the archive's, and once the file exists the command completes.
 #[cfg(target_os = "linux")]
 fn command_under_the_archives_bwrap(
     engine: &tetral_tests::reference::ReferenceServer,
@@ -405,7 +371,7 @@ fn command_under_the_archives_bwrap(
         "prepare",
         json!({"instance_id": INSTANCE, "payload": {
             "session_id": "sess_release", "binding_id": "bind_release", "cwd": project,
-            "drives": [], "drive_exclude": [], "repositories": [],
+            "drives": [], "drive_exclude": [],
         }}),
     );
     let prepared = reported(engine, "session-status", &prepare["message_id"]);
@@ -445,8 +411,6 @@ fn command_under_the_archives_bwrap(
     format!("; the exec_command ran under {bwraps:?} and printed served")
 }
 
-/// On Linux, with one byte of the archive's `bwrap` changed, an
-/// `exec_command` of the prepared Session is rejected `sandbox_unavailable`.
 #[cfg(target_os = "linux")]
 fn command_with_a_changed_bwrap(
     engine: &tetral_tests::reference::ReferenceServer,
@@ -575,8 +539,6 @@ fn the_archive_holds_its_files_matches_its_digest_and_serves() {
         state::paths::socket_path(&state::paths::StateRoot::new(root.as_os_str()).unwrap())
             .unwrap()
             .expect("the configured root exists");
-    // Killed and reaped when dropped, so that a failure before the shutdown
-    // leaves no App Server running.
     let mut server = Tetral::at(&program, ["server", "run", "--app", APP])
         .home(&root)
         .env("PATH", "")

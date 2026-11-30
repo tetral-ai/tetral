@@ -13,19 +13,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// sessionStatus answers POST /v1/client/session-status on the live
-// connection. A replay returns the stored ACK and writes nothing. A report
-// must be prepared/failed for session.prepare, closed for session.close, or
-// applied for session.drives, and name, by request_message_id, an
-// instruction issued on this connection for its session_id and binding_id;
-// otherwise 409 unknown_instruction. One transaction stores the report and
-// its ACK in the replay ledger, marks the instruction reported, records the
-// connection's first Session report and applies the report to its binding
-// (computer.StoreReport, computer.StoreClosed or computer.StoreApplied). The
-// Session's runtime mutation lock is taken first, the order of every writer
-// of a Session event, so a binding change of the Session and a prepared
-// report run one after the other. A report that changed its binding ends the
-// computer's session_computer cold start after the commit.
 func (h *clientHandler) sessionStatus(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), identityOf(r)
 	body, err := readClientBody(r)
@@ -52,14 +39,12 @@ func (h *clientHandler) sessionStatus(w http.ResponseWriter, r *http.Request) {
 		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(id.workspace), report.SessionID); err != nil {
 			return err
 		}
-		// A closed report can turn the instance unused (StoreClosed), so
-		// it locks the instance row for update before the connection row.
+
 		granted, err := authorize(ctx, tx, id, false, report.Status == "closed", "")
 		if err != nil {
 			return err
 		}
-		// FOR UPDATE: a copy of the report in flight waits here and then
-		// finds the first one's replay record.
+
 		connection, err := instance.LockLiveConnection(ctx, tx, id.workspace, id.instanceID, report.ConnectionID, granted.now, true)
 		if err != nil {
 			return err
@@ -137,17 +122,13 @@ func (h *clientHandler) sessionStatus(w http.ResponseWriter, r *http.Request) {
 	writeClientAnswer(w, answer)
 }
 
-// reportOf is the preparation report a prepared or failed report carries.
 func reportOf(status protocol.SessionStatus) computer.Report {
 	if status.Status == "failed" {
 		return computer.Report{Error: status.Error.Value}
 	}
-	return computer.Report{Prepared: true, CWD: status.Cwd.Value, DriveMountFailures: status.DriveMountFailures.Value, RepositoryFailures: status.RepositoryFailures.Value}
+	return computer.Report{Prepared: true, CWD: status.Cwd.Value, DriveMountFailures: status.DriveMountFailures.Value}
 }
 
-// logSkippedLostChanges records, after the commit of the report or ready
-// messageID, one client.lost_changes_ignored per lost_changes entry the rule
-// skipped. A ready has no Session or binding.
 func (h *clientHandler) logSkippedLostChanges(ctx context.Context, connectionID, messageID, sessionID, bindingID string, skipped []computer.SkippedLostChange) {
 	for _, entry := range skipped {
 		h.logger.WarnContext(ctx, "client.lost_changes_ignored", "connection.id", connectionID,

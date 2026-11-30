@@ -29,8 +29,7 @@ this package owns computer association and execution state.
   the session_computer cold start is their difference.
 - Table computer_idempotency_records: one row per (principal credential,
   route, Idempotency-Key) of Session creation or a computer addition,
-  holding the fingerprint, with repository tokens hashed, and the Session
-  and computer the request produced.
+  holding the fingerprint and the Session and computer the request produced.
 - Table session_machine_messages: one row per machine message, written by
   WriteMachineMessageTx in the transaction that changes the computer, with
   the change (added, removed, replaced) and the computer's Runtime row at
@@ -49,10 +48,7 @@ this package owns computer association and execution state.
   drive_changes_lost_error. Rows are never updated.
 - The rule of an instance's unused (RefreshUnused), which
   internal/instance.SetUnused stores.
-- The repositories of a cloud computer are Session resources
-  (internal/session) whose rows name the computer and the resolved path;
-  this package reads them for the computer object. Likewise it reads the
-  Session's drive bindings (session_drive_bindings) for its
+- This package reads the Session's drive bindings (session_drive_bindings) for its
   preparations, and records each binding's drive sends through
   internal/drive.
 
@@ -94,10 +90,6 @@ mutation advisory lock). ToolReportErrors are the session.error events of
 a stored tool report, which computer-hub writes in the report's
 transaction. CheckPrepareSize refuses a computer whose
 session.prepare would exceed PrepareEnvelopeLimit, one SSE event.
-
-Preparation orders repository ancestors before descendants, preserving
-creation order among eligible entries. Stored/API order is unchanged. This
-order does not permit overwriting an occupied inner checkout destination.
 
 ## Drives (`drives.go`)
 
@@ -175,9 +167,8 @@ one whose closure is closing or unknown.
 - api, through internal/session: WriteMachineMessageTx for a computer
   addition.
 - api, through AddComputers: IssuePreparation for each new computer;
-  only a user computer, which has no repositories, can be online then.
-  internal/session calls CheckPrepareSize once a computer's repositories
-  are resolved.
+  only a user computer can be online then. internal/session calls
+  CheckPrepareSize for each checked entry.
 - api, through internal/session: CheckDrivesFit and SendDrives for
   the Session drive binding routes.
 - computer-hub: RecordLostChanges, IssuePreparationsOn and
@@ -185,7 +176,7 @@ one whose closure is closing or unknown.
   StoreReport and PreparationColdStart for POST
   /v1/client/session-status; LockClose and StoreClosed for its closed
   reports, LockDrivesReport and StoreApplied for its applied reports;
-  LockGitTicketBinding for POST /v1/client/git-ticket; TransferBinding
+  TransferBinding
   for the drive transfer routes; ConnectionDrives and DriveListeners for
   its drive.changed notices; IssuedBindingComputer for POST
   /v1/client/drive-sync.
@@ -204,9 +195,8 @@ one whose closure is closing or unknown.
   Expire, each after hubflow.LockRequest, for the claim timeout and
   pending expiry of the computer phase.
 - hubflow, before it takes its rows and again under them:
-  ConnectionSessions, InstanceSessions, LostChangeSessions and
-  BindingSession, the Sessions a connection's end, a deregistration, a
-  ready or a git ticket fetch changes.
+  ConnectionSessions, InstanceSessions and LostChangeSessions, the
+  Sessions a connection's end, a deregistration or a ready changes.
 
 ## Unused rule and cold start (`cold_start.go`)
 

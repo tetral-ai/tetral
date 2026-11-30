@@ -1,17 +1,3 @@
-//! Preparation step 4's drive mounts: the Session's drive sync, opened from
-//! `sessions/<session_id>/sync-state.db` at its first preparation that binds
-//! drives, mounts each bound drive and reports the new failures in
-//! `drive_mount_failures`. A sync state that cannot be opened fails every
-//! bound drive with its error, reported once per drive and text in this
-//! App Server process, and is opened again at the next preparation.
-//!
-//! A `session.drives` of a binding waits in its staging queue until the
-//! preparation's ACK, is handled at once for a `prepared` binding and is
-//! ignored for a `closing` or `failed` one. Its handling on the drive sync
-//! ([`drive::binding_change`]) holds every later `tool.execute` of the
-//! binding until its `applied` report is handed to the outbox; the
-//! connection's end during its final upload stops it without a report.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -35,7 +21,6 @@ use tokio::sync::{oneshot, watch};
 use crate::owner::{SessionMessage, SessionOwner, TaskStarter};
 use crate::record::Binding;
 
-/// What the drive syncs of an App Server's Sessions are built with.
 pub struct DriveContext {
     pub transfer: Arc<dyn DriveTransfer>,
     pub cache: ContentCache,
@@ -52,12 +37,8 @@ impl std::fmt::Debug for DriveContext {
     }
 }
 
-/// The drive context, once the Connection owner that provides its transfer
-/// client has started.
 pub type DriveContexts = watch::Receiver<Option<Arc<DriveContext>>>;
 
-/// A drive context that never comes, for test owners. Its sender is never
-/// dropped: a closed channel reads as the App Server stopping.
 #[cfg(test)]
 pub(crate) fn no_drives() -> DriveContexts {
     let (sender, contexts) = watch::channel(None);
@@ -65,22 +46,18 @@ pub(crate) fn no_drives() -> DriveContexts {
     contexts
 }
 
-/// The Session's drive sync.
 #[derive(Default)]
 pub(crate) enum DriveSyncSlot {
     #[default]
     Closed,
-    /// Being opened; the operations whose mounts wait for it.
     Opening(Vec<u64>),
     Open(DriveSync),
 }
 
-/// Each bound drive of `binding` as the mount check takes it.
 pub(crate) fn bound(binding: &Binding) -> Vec<Bound> {
     bound_of(&binding.drives, &binding.drive_exclude)
 }
 
-/// Each drive of `drives`, with its paths in `drive_exclude`.
 fn bound_of(drives: &[BoundDrive], drive_exclude: &[DriveExclude]) -> Vec<Bound> {
     drives
         .iter()
@@ -109,14 +86,12 @@ pub(crate) fn failures(failures: Vec<Failure>) -> Vec<DriveMountFailure> {
 }
 
 impl<S: TaskStarter> SessionOwner<S> {
-    /// The mounts after validation; repository preparation and the final
-    /// cwd probe follow them.
     pub(crate) fn mount_drives(&mut self, operation: u64) {
         let Some(binding) = self.current_binding().filter(|b| b.operation == operation) else {
             return;
         };
         if binding.drives.is_empty() {
-            return self.clone_repositories(operation);
+            return self.request_probe(operation);
         }
         match &mut self.drive_sync {
             DriveSyncSlot::Open(sync) => {
@@ -131,7 +106,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// A `session.drives` of the binding it names on its connection.
     pub(crate) fn drives(&mut self, drives: Drives) {
         let Some(preparation) = &self.preparation else {
             return;
@@ -163,8 +137,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// Handles `drives` for the current binding, on the drive sync, opened
-    /// first when the Session has none and binds a drive now.
     pub(crate) fn apply_drives(&mut self, drives: Drives) {
         let Some(connection) = self
             .preparation
@@ -228,9 +200,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         });
     }
 
-    /// A `session.drives` was handled: the binding takes its drive set, its
-    /// `applied` report goes to the outbox, and the instructions staged
-    /// behind it follow. One the connection's end stopped changes nothing.
     pub(crate) fn drives_applied(&mut self, drives: Drives, applied: Option<Applied>) {
         let Some(record) = self.record.as_mut() else {
             return;
@@ -278,7 +247,6 @@ impl<S: TaskStarter> SessionOwner<S> {
                     break context;
                 }
                 if contexts.changed().await.is_err() {
-                    // The owner, and a close, wait for this answer.
                     let ended = Err("sync state: the App Server is stopping".to_owned());
                     let _ = mailbox.send(SessionMessage::DriveSyncOpened(ended));
                     return;
@@ -318,8 +286,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         });
     }
 
-    /// The drive sync opened, or could not be: each waiting operation that
-    /// is still current mounts its drives, or fails them all.
     pub(crate) fn drive_sync_opened(&mut self, opened: Result<DriveSync, String>) {
         let waiting = match std::mem::take(&mut self.drive_sync) {
             DriveSyncSlot::Opening(waiting) => waiting,
@@ -411,8 +377,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         });
     }
 
-    /// The mounts of `operation` ended with the new `failures`, which its
-    /// report lists; the clones follow while it is still current.
     pub(crate) fn mounts_done(&mut self, operation: u64, failures: Vec<Failure>) {
         self.mounting.remove(&operation);
         if !self.is_preparing(operation) {
@@ -422,11 +386,9 @@ impl<S: TaskStarter> SessionOwner<S> {
             return;
         };
         binding.drive_mount_failures = failures;
-        self.clone_repositories(operation);
+        self.request_probe(operation);
     }
 
-    /// The report of a prepared binding is built: the drive sync keeps the
-    /// texts of the failures it lists.
     pub(crate) fn mount_failures_reported(&self, failures: &[Failure]) {
         if let DriveSyncSlot::Open(sync) = &self.drive_sync
             && !failures.is_empty()
@@ -435,8 +397,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// The binding of the current connection is `prepared`: the drive
-    /// sync's requests carry it.
     pub(crate) fn drive_binding_current(&self) {
         let (DriveSyncSlot::Open(sync), Some(binding)) = (
             &self.drive_sync,
@@ -459,8 +419,6 @@ impl<S: TaskStarter> SessionOwner<S> {
     }
 }
 
-/// The failures among `failures` whose text differs from the one last
-/// reported for their drive in this process.
 fn new_open_failures(
     reported: &mut HashMap<String, String>,
     failures: Vec<Failure>,
@@ -474,16 +432,12 @@ fn new_open_failures(
         .collect()
 }
 
-/// A `session.drives` whose handling waits for the drive sync to open.
 pub(crate) struct PendingChange {
     drives: Drives,
     change: BindingChange,
-    /// Ends when the connection ends.
     stopped: oneshot::Receiver<()>,
 }
 
-/// The `applied` report of `drives`, its `lost_changes` fitted with its
-/// other fields.
 fn applied_report(session_id: Id, drives: &Drives, applied: &Applied) -> Submission {
     let request_message_id = drives.message_id.clone();
     let binding_id = drives.binding_id.clone();

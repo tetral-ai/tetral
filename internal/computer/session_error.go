@@ -20,14 +20,6 @@ type SessionError struct {
 	Fields   map[string]any
 }
 
-var repositoryErrorTypes = map[string]string{
-	"clone":          "repository_clone_error",
-	"not_found":      "repository_not_found_error",
-	"authentication": "repository_authentication_error",
-	"forbidden":      "repository_forbidden_error",
-	"checkout":       "repository_checkout_error",
-}
-
 func preparationError(computerID string, failure protocol.PreparationError) SessionError {
 	return SessionError{Type: "computer_preparation_error", Message: failure.Message, Fields: map[string]any{"computer_id": computerID, "code": failure.Code}}
 }
@@ -36,14 +28,6 @@ func DriveMountErrors(computerID string, failures []protocol.DriveMountFailure) 
 	errs := make([]SessionError, 0, len(failures))
 	for _, failure := range failures {
 		errs = append(errs, SessionError{Type: "drive_mount_error", Message: failure.Error, Fields: map[string]any{"drive_id": failure.DriveID, "computer_id": computerID}})
-	}
-	return errs
-}
-
-func repositoryErrors(failures []protocol.RepositoryFailure) []SessionError {
-	errs := make([]SessionError, 0, len(failures))
-	for _, failure := range failures {
-		errs = append(errs, SessionError{Type: repositoryErrorTypes[failure.Cause], Message: failure.Message, Fields: map[string]any{"repository_url": failure.URL}})
 	}
 	return errs
 }

@@ -1,8 +1,5 @@
 {
-  "operations": {
-    "session_resources.create": "The route accepts no resource type: a github_repository is fixed once its computer is added, and every other type is unknown, so every request is refused.",
-    "session_resources.delete": "A Session's only resources are github_repository resources, and a computer's repositories are fixed once it is added, so no deletion succeeds."
-  },
+  "operations": {},
   "errors": {},
   "events": {}
 }

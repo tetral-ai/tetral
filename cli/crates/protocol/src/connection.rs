@@ -1,8 +1,3 @@
-//! The connection messages: the event-stream query, the downstream envelope
-//! and its payloads, ready, heartbeats, Session reports, the local MCP
-//! tool-list report and the credential and Git ticket bodies
-//! (`connection-v1.schema.json`).
-
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -10,8 +5,8 @@ use serde_json::Value;
 
 use crate::errors::ErrorCode;
 use crate::field::{
-    self, Absent, AbsolutePath, Bounded, CommitSha, ConstText, Fixed, List, NonEmptyString,
-    Nullable, PositiveInt, Text, TextRule, True, Unique, is_unique,
+    self, Absent, AbsolutePath, Bounded, ConstText, Fixed, List, NonEmptyString, Nullable,
+    PositiveInt, Text, TextRule, True, Unique, is_unique,
 };
 use crate::id::{Id, SafeId};
 use crate::path::{DrivePath, ExcludePath};
@@ -22,28 +17,18 @@ use crate::tool::{
 };
 use crate::{DecodeError, Message, Received, rule};
 
-/// Every connection message not given a larger limit: a request or response
-/// body, an ACK, a ready and a downstream event other than a tool
-/// instruction.
 pub const MESSAGE_MAX_BYTES: usize = 65_536;
 
-/// A local MCP tool-list report.
 pub const TOOL_LIST_MAX_BYTES: usize = 4_194_304;
 
-/// The `lost_changes` paths one entry lists.
 pub const LOST_CHANGE_PATHS_MAX: usize = 100;
 
-/// The tools one tool-list report lists.
 pub const TOOLS_MAX: usize = 2_048;
 
-/// The longest connection validity one ACK grants.
 pub const GRANT_MAX_MS: i64 = 45_000;
 
-/// The longest startup phase a ready reports.
 pub const STARTUP_PHASE_MAX_MS: i64 = 2_147_483_647;
 
-/// The prefix of every connection key, which no message but a credential
-/// response may carry.
 pub const CONNECTION_KEY_PREFIX: &str = "tetral_ck_";
 
 pub enum QueryVersion {}
@@ -52,7 +37,6 @@ impl ConstText for QueryVersion {
     const TEXT: &'static str = "1";
 }
 
-/// `protocol_version` in a query string.
 pub type QueryProtocolVersion = Fixed<QueryVersion>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -63,7 +47,6 @@ pub enum Resume {
     False,
 }
 
-/// The query of `GET /v1/client/events`, as its members' strings.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct EventsQuery {
     pub protocol_version: QueryProtocolVersion,
@@ -117,38 +100,6 @@ pub struct DriveExclude {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Checkout {
-    Branch {
-        name: NonEmptyString,
-        #[serde(default, skip_serializing)]
-        sha: Absent,
-    },
-    Commit {
-        sha: CommitSha,
-        #[serde(default, skip_serializing)]
-        name: Absent,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct GitIdentity {
-    pub name: String,
-    pub email: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct Repository {
-    pub url: NonEmptyString,
-    /// `None` clones the repository's default branch.
-    pub checkout: Nullable<Checkout>,
-    pub path: AbsolutePath,
-    pub git_identity: GitIdentity,
-    #[serde(default, skip_serializing)]
-    pub authorization_token: Absent,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct SessionPreparePayload {
     pub session_id: SafeId,
     pub binding_id: Id,
@@ -161,9 +112,6 @@ pub struct SessionPreparePayload {
     pub create_cwd: Option<bool>,
     pub drives: Vec<DriveBinding>,
     pub drive_exclude: Vec<DriveExclude>,
-    pub repositories: Vec<Repository>,
-    #[serde(default, skip_serializing)]
-    pub ticket: Absent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -189,15 +137,16 @@ pub struct CredentialRenewPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "scope", rename_all = "snake_case")]
 pub enum DisconnectPayload {
-    /// Only the event stream ends; the connection may resume.
     Stream {
         #[serde(default, skip_serializing)]
         retryable: Absent,
         #[serde(default, skip_serializing)]
         code: Absent,
     },
-    /// The connection ends.
-    Connection { retryable: bool, code: ErrorCode },
+    Connection {
+        retryable: bool,
+        code: ErrorCode,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -251,8 +200,6 @@ pub enum DownstreamType {
 }
 
 impl DownstreamType {
-    /// `session.prepare`, `session.close`, `session.drives` and the tool and
-    /// local MCP instructions.
     pub fn is_session_instruction(self) -> bool {
         matches!(
             self,
@@ -262,7 +209,6 @@ impl DownstreamType {
         ) || self.is_tool_instruction()
     }
 
-    /// `tool.execute`, `tool.stdin`, `tool.cancel` and `mcp.call`.
     pub fn is_tool_instruction(self) -> bool {
         matches!(
             self,
@@ -339,19 +285,15 @@ impl DownstreamPayload {
     }
 }
 
-/// One event of the stream: Engine's envelope around a typed payload.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "Envelope", into = "Envelope")]
 pub struct Downstream {
     pub connection_id: Id,
     pub message_id: Id,
     pub payload: DownstreamPayload,
-    /// The W3C `traceparent` of the work the instruction belongs to, as sent.
     pub traceparent: Option<String>,
 }
 
-/// A downstream event's envelope with its payload as an object, read before
-/// the payload's own schema.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Envelope {
     pub protocol_version: ProtocolVersion,
@@ -416,25 +358,10 @@ impl Message for Downstream {
             "event over 65,536 bytes",
         )?;
         match &self.payload {
-            DownstreamPayload::SessionPrepare(prepare) => {
-                rule(
-                    prepare.create_cwd == Some(true) || prepare.repositories.is_empty(),
-                    "repositories without create_cwd",
-                )?;
-                rule(
-                    is_unique(prepare.drives.iter().map(|drive| drive.drive_id.as_str())),
-                    "drive_id twice in drives",
-                )?;
-                rule(
-                    is_unique(
-                        prepare
-                            .repositories
-                            .iter()
-                            .map(|repository| repository.path.as_str()),
-                    ),
-                    "repository path twice",
-                )
-            }
+            DownstreamPayload::SessionPrepare(prepare) => rule(
+                is_unique(prepare.drives.iter().map(|drive| drive.drive_id.as_str())),
+                "drive_id twice in drives",
+            ),
             DownstreamPayload::SessionDrives(drives) => rule(
                 is_unique(drives.drives.iter().map(|drive| drive.drive_id.as_str())),
                 "drive_id twice in drives",
@@ -448,7 +375,6 @@ impl Message for Downstream {
     }
 }
 
-/// A downstream event of tool execution: a tool instruction.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "Downstream", into = "Downstream")]
 pub struct ToolDownstream(pub Downstream);
@@ -479,8 +405,6 @@ impl Message for ToolDownstream {
     }
 }
 
-/// Whether any string in `value`, a member name or a string value, holds a
-/// connection key.
 fn holds_key(value: &Value) -> bool {
     match value {
         Value::String(text) => text.contains(CONNECTION_KEY_PREFIX),
@@ -525,13 +449,9 @@ pub struct LostChange {
 
 pub type LostChanges = List<LostChange, 1>;
 
-/// Where a `lost_changes` list appears, which decides its order rules.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LostChangesIn {
-    /// A ready repeats the kept entries of earlier reports in kept order.
     Ready,
-    /// A Session report lists one entry per drive in `drive_id` order, its
-    /// paths fitted entry after entry until one entry is cut.
     Report,
 }
 
@@ -612,8 +532,6 @@ pub enum Arch {
     Aarch64,
 }
 
-/// A semantic version, `MAJOR.MINOR.PATCH` with an optional pre-release and
-/// build part.
 pub type SemVer = Text<SemVerRule>;
 
 pub enum SemVerRule {}
@@ -709,8 +627,6 @@ impl Message for Heartbeat {
     const MAX_BYTES: usize = MESSAGE_MAX_BYTES;
 }
 
-/// The ACK of a ready or heartbeat: the lease Engine grants, from the
-/// message's first send time.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct GrantAcknowledgement {
     pub connection_id: Id,
@@ -736,14 +652,9 @@ pub enum PreparationErrorCode {
     BindingConflict,
     CleanupPending,
     ResourceExhausted,
-    RepositoryPathExists,
-    RepositoryPathForbidden,
-    RepositoryPreparationFailed,
 }
 
 impl PreparationErrorCode {
-    /// The fixed text of an error of this code, which names its class of
-    /// failure.
     pub fn text(self) -> &'static str {
         match self {
             PreparationErrorCode::CwdNotFound => "the working directory does not exist",
@@ -770,15 +681,6 @@ impl PreparationErrorCode {
             PreparationErrorCode::ResourceExhausted => {
                 "a limit of the CLI is reached: Session records, directory probes or the replay ledger"
             }
-            PreparationErrorCode::RepositoryPathExists => {
-                "an entry that this Session did not clone exists at a repository path"
-            }
-            PreparationErrorCode::RepositoryPreparationFailed => {
-                "a repository required by the working directory could not be prepared"
-            }
-            PreparationErrorCode::RepositoryPathForbidden => {
-                "a repository path lies inside the CLI's state root"
-            }
         }
     }
 }
@@ -790,8 +692,6 @@ pub struct PreparationError {
 }
 
 impl PreparationError {
-    /// An error of `code` with its fixed text, followed by the operating
-    /// system's error when one caused it.
     pub fn new(code: PreparationErrorCode, cause: Option<&str>) -> PreparationError {
         let message = match cause {
             Some(cause) => format!("{}: {cause}", code.text()),
@@ -801,29 +701,8 @@ impl PreparationError {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RepositoryFailureCause {
-    Clone,
-    NotFound,
-    Authentication,
-    Forbidden,
-    Checkout,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct RepositoryFailure {
-    pub url: NonEmptyString,
-    pub path: AbsolutePath,
-    pub cause: RepositoryFailureCause,
-    pub message: String,
-}
-
 pub type DriveMountFailures = List<DriveMountFailure, 1>;
-pub type RepositoryFailures = List<RepositoryFailure, 1>;
 
-/// The first deletion error for one owned cleanup root. A closed report
-/// carries a bounded sample; residual paths require operator cleanup.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CleanupFailure {
     pub path: AbsolutePath,
@@ -832,13 +711,11 @@ pub struct CleanupFailure {
 
 pub type CleanupFailures = List<CleanupFailure, 1>;
 
-/// What a Session report says, each with the members its status allows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionOutcome {
     Prepared {
         cwd: AbsolutePath,
         drive_mount_failures: Option<DriveMountFailures>,
-        repository_failures: Option<RepositoryFailures>,
     },
     Failed {
         error: PreparationError,
@@ -899,12 +776,6 @@ struct RawSessionStatus {
         deserialize_with = "field::present",
         skip_serializing_if = "Option::is_none"
     )]
-    repository_failures: Option<RepositoryFailures>,
-    #[serde(
-        default,
-        deserialize_with = "field::present",
-        skip_serializing_if = "Option::is_none"
-    )]
     error: Option<PreparationError>,
     #[serde(
         default,
@@ -943,13 +814,11 @@ impl TryFrom<RawSessionStatus> for SessionStatus {
                 SessionOutcome::Prepared {
                     cwd,
                     drive_mount_failures: raw.drive_mount_failures,
-                    repository_failures: raw.repository_failures,
                 }
             }
             StatusKind::Failed => {
                 only(raw.cwd.is_none(), "cwd")?;
                 only(raw.drive_mount_failures.is_none(), "drive_mount_failures")?;
-                only(raw.repository_failures.is_none(), "repository_failures")?;
                 only(raw.lost_changes.is_none(), "lost_changes")?;
                 SessionOutcome::Failed {
                     error: raw.error.ok_or("a failed report without error")?,
@@ -959,7 +828,6 @@ impl TryFrom<RawSessionStatus> for SessionStatus {
                 only(raw.cwd.is_none(), "cwd")?;
                 only(raw.error.is_none(), "error")?;
                 only(raw.drive_mount_failures.is_none(), "drive_mount_failures")?;
-                only(raw.repository_failures.is_none(), "repository_failures")?;
                 SessionOutcome::Closed {
                     lost_changes: raw.lost_changes,
                     cleanup_failures: raw.cleanup_failures,
@@ -968,7 +836,6 @@ impl TryFrom<RawSessionStatus> for SessionStatus {
             StatusKind::Applied => {
                 only(raw.cwd.is_none(), "cwd")?;
                 only(raw.error.is_none(), "error")?;
-                only(raw.repository_failures.is_none(), "repository_failures")?;
                 SessionOutcome::Applied {
                     drive_mount_failures: raw.drive_mount_failures,
                     lost_changes: raw.lost_changes,
@@ -998,7 +865,6 @@ impl From<SessionStatus> for RawSessionStatus {
             status: StatusKind::Prepared,
             cwd: None,
             drive_mount_failures: None,
-            repository_failures: None,
             error: None,
             lost_changes: None,
             cleanup_failures: None,
@@ -1007,11 +873,9 @@ impl From<SessionStatus> for RawSessionStatus {
             SessionOutcome::Prepared {
                 cwd,
                 drive_mount_failures,
-                repository_failures,
             } => {
                 raw.cwd = Some(cwd);
                 raw.drive_mount_failures = drive_mount_failures;
-                raw.repository_failures = repository_failures;
             }
             SessionOutcome::Failed { error } => {
                 raw.status = StatusKind::Failed;
@@ -1042,34 +906,23 @@ impl Message for SessionStatus {
     const MAX_BYTES: usize = MESSAGE_MAX_BYTES;
 
     fn check(&self, _received: &Received<'_>) -> Result<(), DecodeError> {
-        let (mounts, repositories, lost_changes) = match &self.outcome {
+        let (mounts, lost_changes) = match &self.outcome {
             SessionOutcome::Prepared {
                 drive_mount_failures,
-                repository_failures,
                 ..
-            } => (
-                drive_mount_failures.as_ref(),
-                repository_failures.as_ref(),
-                None,
-            ),
-            SessionOutcome::Failed { .. } => (None, None, None),
-            SessionOutcome::Closed { lost_changes, .. } => (None, None, lost_changes.as_ref()),
+            } => (drive_mount_failures.as_ref(), None),
+            SessionOutcome::Failed { .. } => (None, None),
+            SessionOutcome::Closed { lost_changes, .. } => (None, lost_changes.as_ref()),
             SessionOutcome::Applied {
                 drive_mount_failures,
                 lost_changes,
-            } => (drive_mount_failures.as_ref(), None, lost_changes.as_ref()),
+            } => (drive_mount_failures.as_ref(), lost_changes.as_ref()),
         };
         rule(
             mounts.is_none_or(|failures| {
                 is_unique(failures.iter().map(|failure| failure.drive_id.as_str()))
             }),
             "drive listed twice in drive_mount_failures",
-        )?;
-        rule(
-            repositories.is_none_or(|failures| {
-                is_unique(failures.iter().map(|failure| failure.path.as_str()))
-            }),
-            "repository listed twice in repository_failures",
         )?;
         if let Some(lost_changes) = lost_changes {
             check_lost_changes(lost_changes, LostChangesIn::Report)?;
@@ -1146,7 +999,6 @@ pub struct McpListError {
     pub message: String,
 }
 
-/// The tool list of one local MCP server, numbered per server by `seq`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct McpTools {
     pub protocol_version: ProtocolVersion,
@@ -1191,7 +1043,6 @@ impl Message for CredentialRequest {
     const MAX_BYTES: usize = MESSAGE_MAX_BYTES;
 }
 
-/// Ends the live connection when the App Server shuts down.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct DisconnectRequest {
     pub protocol_version: ProtocolVersion,
@@ -1203,8 +1054,6 @@ impl Message for DisconnectRequest {
     const MAX_BYTES: usize = MESSAGE_MAX_BYTES;
 }
 
-/// A connection key: `tetral_ck_` and the key's text. It never appears in
-/// `Debug` or `Display` output.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ConnectionKey(Text<KeyRule>);
 
@@ -1219,8 +1068,6 @@ impl TextRule for KeyRule {
 }
 
 impl ConnectionKey {
-    /// The key's plaintext, for the `Authorization` header and the credential
-    /// file only.
     pub fn expose(&self) -> &str {
         self.0.as_str()
     }
@@ -1249,46 +1096,6 @@ impl Message for CredentialResponse {
     const MAX_BYTES: usize = MESSAGE_MAX_BYTES;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct GitTicketRequest {
-    pub protocol_version: ProtocolVersion,
-    pub connection_id: Id,
-    pub message_id: Id,
-    pub binding_id: Id,
-}
-
-impl Message for GitTicketRequest {
-    const MAX_BYTES: usize = MESSAGE_MAX_BYTES;
-}
-
-/// An `https` origin with no path, query, fragment or user information.
-pub type GitProxyUrl = Text<HttpsOrigin>;
-
-pub enum HttpsOrigin {}
-
-impl TextRule for HttpsOrigin {
-    const NAME: &'static str = "https origin";
-    fn accepts(text: &str) -> bool {
-        text.strip_prefix("https://").is_some_and(|host| {
-            !host.is_empty()
-                && !host.chars().any(|character| {
-                    matches!(character, '/' | '?' | '#' | '@') || character.is_whitespace()
-                })
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct GitTicketResponse {
-    pub git_proxy_url: GitProxyUrl,
-    pub ticket: NonEmptyString,
-}
-
-impl Message for GitTicketResponse {
-    const MAX_BYTES: usize = MESSAGE_MAX_BYTES;
-}
-
-/// The ACK of every report but ready and heartbeat.
 pub type Acknowledgement = tool::Acknowledgement;
 pub type ToolStatus = tool::ToolStatus;
 pub type DriveSyncReport = tool::DriveSyncReport;

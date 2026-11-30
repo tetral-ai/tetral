@@ -155,21 +155,6 @@ func serviceCommands(t *testing.T) []serviceCommand {
 		return response.StatusCode
 	}
 	return []serviceCommand{
-		{name: "git-proxy", pkg: "./services/git-proxy/cmd/git-proxy", workload: "git_proxy", ready: 1,
-			env: func(_ *testing.T, addresses []string) map[string]string {
-				return map[string]string{
-					"TETRAL_GIT_PROXY_HTTP_ADDR":       addresses[0],
-					"TETRAL_GIT_PROXY_METRICS_ADDR":    addresses[1],
-					"TETRAL_GIT_PROXY_PUBLIC_BASE_URL": "https://git.tetral.test",
-					"TETRAL_HTTP_TRANSPORT":            "plaintext",
-					"ENGINE_VAULT_KEY":                 commandVaultKey,
-				}
-			},
-			exits: []commandExit{
-				{name: "vault key of the wrong length, before the database opens",
-					set:  map[string]string{"ENGINE_VAULT_KEY": "short-secret-sentinel", "TETRAL_DATABASE_URL": refusedDatabaseURL},
-					want: configuration, messageHas: []string{"ENGINE_VAULT_KEY must be 64 hex characters"}, absent: []string{"short-secret-sentinel"}},
-			}},
 		{name: "queue", pkg: "./services/queue/cmd/tetral-queue", workload: "queue", ready: 0,
 			env: func(_ *testing.T, addresses []string) map[string]string {
 				return map[string]string{"TETRAL_QUEUE_HTTP_ADDR": addresses[0], "TETRAL_QUEUE_GRPC_ADDR": addresses[1]}

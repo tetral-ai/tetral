@@ -1,4 +1,4 @@
-.PHONY: build test-runner test test-affected test-full lint vulncheck integration-test run run-api run-bridge-api run-job-runner run-git-proxy run-cleanup run-event-stream run-computer-hub
+.PHONY: build test-runner test test-affected test-full lint vulncheck integration-test run run-api run-bridge-api run-job-runner run-cleanup run-event-stream run-computer-hub
 
 build:
 	go build ./...
@@ -36,9 +36,6 @@ run-bridge-api:
 
 run-job-runner:
 	go run ./services/job-runner/cmd/job-runner
-
-run-git-proxy:
-	go run ./services/git-proxy/cmd/git-proxy
 
 run-cleanup:
 	go run ./services/cleanup/cmd/tetral-cleanup

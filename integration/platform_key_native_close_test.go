@@ -20,13 +20,10 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/integration/transporttest"
+	"github.com/tetral-ai/tetral/internal/encryption"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
-	"github.com/tetral-ai/tetral/internal/vault"
 )
 
-// The real CLI must finish its serial write and native close even when unused
-// connection handshakes cannot finish. The relay forwards the first peer to real
-// TLS PostgreSQL and holds any spare SSLRequest without interpreting TLS or SQL.
 const platformKeyCloseChild = "TETRAL_PLATFORM_KEY_CLOSE_CHILD"
 
 func TestPostgreSQLPlatformKeyCLINativeClose(t *testing.T) {
@@ -43,8 +40,7 @@ func TestPostgreSQLPlatformKeyCLINativeClose(t *testing.T) {
 		runPlatformKeyNativeClose(t)
 		return
 	}
-	// The storage helper owns one registry/template per Go process. Select the
-	// isolated TLS database before any helper runs in a fresh immutable binary.
+
 	postgres := transporttest.NewPostgreSQL(t)
 	executable, err := os.Executable()
 	if err != nil {
@@ -93,8 +89,7 @@ func runPlatformKeyNativeClose(t *testing.T) {
 	command.Dir = "../services/gateway"
 	command.Env = append(os.Environ(), "TETRAL_DATABASE_URL="+childURL.String(), "ENGINE_VAULT_KEY="+publicEdgeVaultKey)
 	command.Stdin = strings.NewReader("content-fixture-provider-key")
-	// Native error output can contain credentials. Stdio stays discarded; only
-	// the existing closed phase/time rail is inherited where ExtraFiles works.
+
 	var phaseFile *os.File
 	if runtime.GOOS != "windows" {
 		phaseFile, err = os.CreateTemp(t.TempDir(), "platform-key-close-")
@@ -114,7 +109,7 @@ func runPlatformKeyNativeClose(t *testing.T) {
 		t.Fatal("platform key mutation clock unavailable")
 	}
 	started := time.Now()
-	runErr := command.Run() // Run joins the real child, including deadline cancellation.
+	runErr := command.Run()
 	var phases []platformKeyPhase
 	phaseValid := false
 	if phaseFile != nil {
@@ -125,7 +120,7 @@ func runPlatformKeyNativeClose(t *testing.T) {
 		phases, phaseValid = decodePlatformKeyPhases(data)
 		phaseValid = phaseValid && err == nil
 		if phaseValid {
-			// Re-encode closed records; preserve the close prefix on failures too.
+
 			encoded, _ := json.Marshal(phases)
 			t.Logf("platform_key_native_close phases=%s", encoded)
 		}
@@ -145,7 +140,7 @@ func runPlatformKeyNativeClose(t *testing.T) {
 	if err := observer.QueryRowContext(ctx, `SELECT encrypted_key FROM platform_provider_keys WHERE key_id='pfk_content_e2e' AND provider_id='anthropic' AND status='active' AND cache_scope='content-e2e' AND updated_at >= $1`, mutationStart).Scan(&encrypted); err != nil {
 		t.Fatal("actual platform key durable row absent")
 	}
-	cipher, err := vault.NewEncryptor(publicEdgeVaultKey)
+	cipher, err := encryption.NewAES256GCMEncryptor(publicEdgeVaultKey)
 	if err != nil {
 		t.Fatal("platform key credential oracle unavailable")
 	}
@@ -153,7 +148,7 @@ func runPlatformKeyNativeClose(t *testing.T) {
 	if err != nil || !bytes.Equal(plaintext, []byte("content-fixture-provider-key")) {
 		t.Fatal("actual platform key committed credential differs")
 	}
-	// Check real PostgreSQL connections before relay cleanup can hide a leak.
+
 	probe, stopProbe := context.WithTimeout(ctx, 3*time.Second)
 	defer stopProbe()
 	for {
@@ -251,14 +246,11 @@ func newPlatformKeyHandshakeRelay(backend string) (*platformKeyHandshakeRelay, e
 	return relay, nil
 }
 
-// Relay close calls are idempotent wakeups; joined copies and peer absence
-// establish cleanup even when a socket was already closed by its other owner.
 func (r *platformKeyHandshakeRelay) forward(peer net.Conn, ordinal int) {
 	defer r.workers.Done()
 	defer func() { _ = peer.Close(); r.mu.Lock(); delete(r.sockets, peer); r.active--; r.mu.Unlock() }()
 	if ordinal > 1 {
-		// The fixed PostgreSQL SSLRequest precedes the encrypted handshake.
-		// Holding it keeps spare connections pending through the real CLI close.
+
 		var request [8]byte
 		err := peer.SetReadDeadline(time.Now().Add(3 * time.Second))
 		if err == nil {
@@ -328,8 +320,7 @@ func decodePlatformKeyPhases(data []byte) ([]platformKeyPhase, bool) {
 	decoder.DisallowUnknownFields()
 	var phases []platformKeyPhase
 	last := 0.0
-	// Successful insert has eight phases. A body failure may replace the
-	// remaining body prefix, but native close rejection stays an incomplete tail.
+
 	expected := []string{"cli_enter", "stdin_begin", "stdin_complete", "query_begin", "query_complete", "close_begin", "close_complete", "exit_begin"}
 	next := 0
 	for {

@@ -16,15 +16,13 @@ import (
 )
 
 type Service struct {
-	agents    AgentReader
-	vaults    VaultReferenceValidator
-	store     Store
-	encryptor Encryptor
-	clock     func() time.Time
+	agents AgentReader
+	vaults VaultReferenceValidator
+	store  Store
+	clock  func() time.Time
 
-	sessionIDStrategy  func() string
-	threadIDStrategy   func() string
-	resourceIDStrategy func() string
+	sessionIDStrategy func() string
+	threadIDStrategy  func() string
 }
 
 type Option func(*Service)
@@ -33,16 +31,14 @@ func WithClock(clock func() time.Time) Option {
 	return func(s *Service) { s.clock = clock }
 }
 
-func NewService(agents AgentReader, vaults VaultReferenceValidator, store Store, encryptor Encryptor, options ...Option) *Service {
+func NewService(agents AgentReader, vaults VaultReferenceValidator, store Store, options ...Option) *Service {
 	service := &Service{
-		agents:             agents,
-		vaults:             vaults,
-		store:              store,
-		encryptor:          encryptor,
-		clock:              func() time.Time { return storage.Now() },
-		sessionIDStrategy:  func() string { return id.New("sesn_") },
-		threadIDStrategy:   func() string { return id.New("thread_") },
-		resourceIDStrategy: func() string { return id.New("sesrsc_") },
+		agents:            agents,
+		vaults:            vaults,
+		store:             store,
+		clock:             func() time.Time { return storage.Now() },
+		sessionIDStrategy: func() string { return id.New("sesn_") },
+		threadIDStrategy:  func() string { return id.New("thread_") },
 	}
 	for _, option := range options {
 		option(service)
@@ -57,7 +53,7 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 	if request.Agent.ID == "" {
 		return nil, &ValidationError{Message: "agent is required"}
 	}
-	computers, resources, err := createComputers(request)
+	computers, err := createComputers(request)
 	if err != nil {
 		return nil, err
 	}
@@ -106,9 +102,6 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 	if err != nil {
 		return nil, err
 	}
-	if len(resources) > 0 {
-		return nil, &ValidationError{Message: "invalid session resource type"}
-	}
 	now := s.clock().UTC()
 	sessionID := s.sessionIDStrategy()
 	threadID := s.threadIDStrategy()
@@ -141,7 +134,7 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 		if request.Idempotency != nil && !request.Idempotency.Canonical {
 			return &ValidationError{Message: "request body must be one JSON object without repeated keys"}
 		}
-		checked, err := s.checkComputersTx(ctx, tx, sessionID, computers, request.Drives)
+		checked, err := checkComputersTx(ctx, tx, sessionID, computers, request.Drives)
 		if err != nil {
 			return err
 		}
@@ -166,7 +159,7 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 		if err := tx.CreateDriveBindings(ctx, sessionID, request.Drives); err != nil {
 			return err
 		}
-		if _, err := storeComputersTx(ctx, tx, ws, sessionID, checked, now); err != nil {
+		if _, err := tx.AddComputers(ctx, sessionID, checked); err != nil {
 			return err
 		}
 		if request.Idempotency == nil {
@@ -547,52 +540,6 @@ func (s *Service) Delete(ctx context.Context, ws workspace.ID, sessionID string)
 	return &DeleteResponse{ID: sessionID, Type: "session_deleted"}, nil
 }
 
-func (s *Service) AddResource(ctx context.Context, ws workspace.ID, sessionID string, request ResourceRequest) error {
-	if request.Type == string(ResourceTypeGitHubRepository) {
-		return &ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
-	}
-	return &ValidationError{Message: "invalid session resource type"}
-}
-
-func (s *Service) ListResources(ctx context.Context, ws workspace.ID, sessionID string, options ResourceListOptions) (*ResourceListResult, error) {
-	result, err := s.store.ListResources(ctx, ws, sessionID, options)
-	if err != nil {
-		return nil, err
-	}
-	responses := make([]*ResourceResponse, 0, len(result.Data))
-	for _, resource := range result.Data {
-		responses = append(responses, resourceResponse(resource))
-	}
-	return &ResourceListResult{Data: responses, NextPage: result.NextPage}, nil
-}
-
-func (s *Service) GetResource(ctx context.Context, ws workspace.ID, sessionID string, resourceID string) (*ResourceResponse, error) {
-	var resource *Resource
-	if err := s.store.WithWorkspaceTx(ctx, ws, func(tx Transaction) error {
-		if _, err := tx.GetSession(ctx, sessionID); err != nil {
-			return err
-		}
-		var err error
-		resource, err = tx.GetResource(ctx, sessionID, resourceID)
-		return err
-	}); err != nil {
-		return nil, err
-	}
-	return resourceResponse(resource), nil
-}
-
-func (s *Service) DeleteResource(ctx context.Context, ws workspace.ID, sessionID string, resourceID string) error {
-	return s.store.WithRuntimeMutationTx(ctx, ws, sessionID, func(tx Transaction) error {
-		if _, err := s.lockMutableSession(ctx, tx, sessionID); err != nil {
-			return err
-		}
-		if _, err := tx.GetResource(ctx, sessionID, resourceID); err != nil {
-			return err
-		}
-		return &ValidationError{Message: "a computer's repositories are fixed once it is added; only the authorization_token can be updated"}
-	})
-}
-
 func (s *Service) lockMutableSession(ctx context.Context, tx Transaction, sessionID string) (*Session, error) {
 	if err := tx.RequireSessionUsableForMutation(ctx, sessionID); err != nil {
 		return nil, err
@@ -630,51 +577,6 @@ func (s *Service) resolveAgentForCreate(ctx context.Context, ws workspace.ID, re
 	return resolved, nil
 }
 
-func (s *Service) UpdateResource(ctx context.Context, ws workspace.ID, sessionID string, resourceID string, token string) (*ResourceResponse, error) {
-	if token == "" {
-		return nil, &ValidationError{Message: "authorization_token is required"}
-	}
-	var resource *Resource
-	err := s.store.WithRuntimeMutationTx(ctx, ws, sessionID, func(tx Transaction) error {
-		storedSession, err := tx.LockSession(ctx, sessionID)
-		if err != nil {
-			return err
-		}
-		if storedSession.LifecycleState == LifecycleStateDeleted {
-			return &NotFoundError{Message: "session not found"}
-		}
-		if storedSession.ArchivedAt != nil || storedSession.LifecycleState == LifecycleStateArchiving || storedSession.LifecycleState == LifecycleStateArchived {
-			return &ConflictError{Message: "session is archived", InvalidRequest: true}
-		}
-		if storedSession.LifecycleState != LifecycleStateActive {
-			return &ConflictError{Message: "session lifecycle transition is in progress", InvalidRequest: true}
-		}
-		if storedSession.Status == StatusTerminated {
-			return &ConflictError{Message: "session is terminated", InvalidRequest: true}
-		}
-		if _, err := tx.GetResource(ctx, sessionID, resourceID); err != nil {
-			return err
-		}
-		if s.encryptor == nil {
-			return fmt.Errorf("session resource encryptor is required")
-		}
-		encrypted, err := s.encryptor.Encrypt([]byte(token))
-		if err != nil {
-			return err
-		}
-		now := s.clock().UTC()
-		resource, err = tx.UpdateGitHubRepositoryToken(ctx, sessionID, resourceID, encrypted, now)
-		if err != nil {
-			return err
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return resourceResponse(resource), nil
-}
-
 func (s *Service) assemble(ctx context.Context, ws workspace.ID, stored *Session) (*Response, error) {
 	resolvedAgent, err := s.agents.GetVersion(ctx, ws, stored.AgentID, stored.AgentVersion)
 	if err != nil {
@@ -691,10 +593,6 @@ func (s *Service) assemble(ctx context.Context, ws workspace.ID, stored *Session
 	if err != nil {
 		return nil, err
 	}
-	resources := make([]*ResourceResponse, 0, len(stored.Resources))
-	for _, resource := range stored.Resources {
-		resources = append(resources, resourceResponse(resource))
-	}
 	return &Response{
 		ID:                 stored.ID,
 		Type:               stored.Type,
@@ -708,7 +606,6 @@ func (s *Service) assemble(ctx context.Context, ws workspace.ID, stored *Session
 		VaultIDs:           cloneVaultIDs(stored.VaultIDs),
 		Providers:          providers,
 		Metadata:           cloneMetadata(stored.Metadata),
-		Resources:          resources,
 		OutcomeEvaluations: agent.RawArray{},
 		Usage:              stored.Usage,
 		Stats:              sessionStats(stored, s.clock().UTC()),
@@ -870,29 +767,6 @@ func cloneVaultIDs(vaultIDs []string) []string {
 	return cloned
 }
 
-func resourceResponse(resource *Resource) *ResourceResponse {
-	response := &ResourceResponse{
-		ID:        resource.ID,
-		Type:      string(resource.Type),
-		CreatedAt: resource.CreatedAt,
-		UpdatedAt: resource.UpdatedAt,
-	}
-	switch resource.Type {
-	case ResourceTypeGitHubRepository:
-		response.URL = resource.GitHubRepository.URL
-		response.MountPath = resource.GitHubRepository.MountPath
-		if resource.GitHubRepository.CheckoutType != "" {
-			response.CheckoutType = resource.GitHubRepository.CheckoutType
-			response.CheckoutRef = resource.GitHubRepository.CheckoutRef
-		}
-		if resource.GitHubRepository.GitIdentity != nil {
-			identity := *resource.GitHubRepository.GitIdentity
-			response.GitIdentity = &identity
-		}
-	}
-	return response
-}
-
 func cloneMetadata(metadata map[string]string) map[string]string {
 	out := map[string]string{}
 	for key, value := range metadata {
@@ -907,10 +781,6 @@ func (s *Service) LookupSession(ctx context.Context, ws workspace.ID, sessionID 
 
 func (s *Service) LookupThread(ctx context.Context, ws workspace.ID, sessionID, threadID string) (string, error) {
 	return s.store.LookupThread(ctx, ws, sessionID, threadID)
-}
-
-func (s *Service) LookupResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
-	return s.store.LookupResource(ctx, ws, sessionID, resourceID)
 }
 
 func (s *Service) LookupSessionDeletion(ctx context.Context, ws workspace.ID, sessionID string) (string, error) {

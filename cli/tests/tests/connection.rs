@@ -1,15 +1,3 @@
-//! The Connection owner of `tetral server run` against the reference control
-//! server, as separate processes over real HTTP and SSE, each on its own
-//! controlled clock: credential and version refusals, a credential expired
-//! before start, the attempt timeout and the reconnect backoff, Session
-//! instructions staged until the ready ACK and their limit, a stream lost
-//! before that ACK, grants measured from first sends, conflicts and the
-//! predecessor rules, a clock that jumps past the deadline, answers of an
-//! ended connection, the event size limit and the protocol version, the
-//! startup phases in ready, a redirect that is never followed, and the
-//! disconnect at shutdown. The seam counters these tests read are those
-//! `tetral_tests::machine` names.
-
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -28,8 +16,6 @@ use tetral_tests::run::Tetral;
 use tetral_tests::seams::Seams;
 use tetral_tests::socket_directory;
 
-/// The test seam barrier between the Connection owner taking a message and
-/// acting on the times that have passed.
 const CONNECTION_MESSAGE: &str = "connection.message";
 
 fn prepare(index: usize) -> Value {
@@ -39,7 +25,6 @@ fn prepare(index: usize) -> Value {
         "cwd": "/tmp",
         "drives": [],
         "drive_exclude": [],
-        "repositories": [],
     })
 }
 
@@ -137,8 +122,6 @@ fn an_online_connection_refused_for_its_credential_or_instance_blocks_and_no_att
             "payload": { "scope": "connection", "retryable": false, "code": code },
         })
     };
-    // Each row: what the server does, and the answer its next heartbeat
-    // gets where that is how the App Server learns of it.
     for (name, control, input, heartbeat, code) in [
         (
             "the credential of an online App Server revoked at the server",
@@ -354,7 +337,6 @@ fn failed_attempts_end_at_ten_seconds_and_wait_by_the_backoff() {
         let attempt = index as u64 + 1;
         machine.seams.wait_for_count("connection.attempt", attempt);
         wait_for_requests(&engine, "events", index + 1);
-        // A comment written meanwhile resets nothing.
         engine.advance(seconds(1.0));
         machine.advance(seconds(9.999));
         assert_eq!(machine.state(), "connecting", "attempt {attempt}, {mode}");
@@ -451,8 +433,6 @@ fn session_instructions_wait_for_the_ready_ack() {
     wait_for_received(&engine, "heartbeat", 1);
     case.observe("while staging, a stream-only disconnect resumed the connection at once and the resumed stream's heartbeat was answered");
 
-    // The second and third prepare one binding with two payloads, so the
-    // order they are routed in decides which one conflicts.
     let mut repeated = prepare(1);
     repeated["cwd"] = json!("/");
     let issued: Vec<Value> = [prepare(0), prepare(1), repeated]
@@ -576,7 +556,6 @@ fn sixty_four_staged_instructions_are_kept_and_one_more_abandons_the_connection(
         if !abandoned {
             engine.advance(seconds(15.0));
             wait_for_received(&engine, "heartbeat", 1);
-            // Inside the ready request's 10 seconds.
             machine.advance(seconds(8.0));
             assert_eq!(machine.state(), "registering");
             answer_fault(&engine, json!({ "action": "release" }));
@@ -586,7 +565,6 @@ fn sixty_four_staged_instructions_are_kept_and_one_more_abandons_the_connection(
             machine.settle();
             assert_eq!(machine.routed(), 64);
             assert_eq!(engine.requests("ready").len(), 1);
-            // A server sends what is over the limit once ready is acknowledged.
             for index in 64..70 {
                 engine.control(
                     "prepare",
@@ -740,8 +718,6 @@ fn a_replayed_ack_grants_from_the_first_send() {
     let heartbeats = engine.requests("heartbeat");
     assert_eq!(heartbeats.len(), 2);
     assert_eq!(heartbeats[0]["message_id"], heartbeats[1]["message_id"]);
-    // First sent 20 seconds after the ready, the heartbeat holds the
-    // connection to 65 seconds after it; from the retry it would be 66.2.
     machine.advance(seconds(43.799));
     assert_eq!(machine.state(), "online");
     machine.advance(seconds(0.001));
@@ -779,8 +755,6 @@ fn a_replayed_ack_grants_from_the_first_send() {
         "the delayed ACK of the first heartbeat arrived after the second's and renewed nothing",
     );
 
-    // The heartbeats were first sent 10 and 15 seconds after the ready; had
-    // the first one's ACK renewed, the connection would end at 55.
     machine.advance(seconds(42.0));
     assert_eq!(machine.state(), "online");
     machine.advance(seconds(3.0));
@@ -810,8 +784,6 @@ fn a_conflict_blocks_only_from_forty_five_seconds_after_start() {
         wait_until("the first attempt's conflict", || {
             machine.attempts() == 1 && machine.state() == "disconnected"
         });
-        // The retry is due within 1.2 seconds, so it starts, and its answer
-        // comes, at the time the clock is moved to.
         machine.advance(CLI_START + seconds(after_start) - machine.seams.now());
         wait_until("the second attempt's conflict", || {
             machine.attempts() == 2 && machine.state() != "connecting"
@@ -992,8 +964,6 @@ fn a_deadline_passed_in_one_step_ends_the_connection_and_a_live_lease_delays_the
     machine.wait_for("online");
     let stepped = Instant::now();
     machine.seams.advance(seconds(46.0));
-    // Observe a passive record: a status request would wake the owner and
-    // hide a missing periodic deadline recheck.
     wait_until("the connection's passive end record", || {
         std::fs::read_to_string(machine.root.join("logs/tetral.log"))
             .unwrap_or_default()
@@ -1120,13 +1090,11 @@ fn the_event_limit_and_the_protocol_version_are_checked_before_an_event_is_handl
     extended["payload"]["future"] = json!(true);
     send(&engine, extended);
     engine.outside_contract(|| send(&engine, session_close("msg_version_two", 2)));
-    // The heartbeat after them shows both were handled.
     engine.advance(seconds(15.0));
     wait_for_received(&engine, "heartbeat", 1);
     assert_eq!(machine.routed(), 1);
     case.observe("the instruction with unknown members was routed and the one with protocol_version 2 was not");
 
-    // `connected` is the event that every connection reads before its ready.
     case.pass();
 
     let mut case = record.case("a connected event of 65,537 data bytes, then one of 65,536");
@@ -1150,8 +1118,6 @@ fn the_event_limit_and_the_protocol_version_are_checked_before_an_event_is_handl
     wait_for_requests(&engine, "events", 1);
     machine.wait_for("disconnected");
     assert_eq!(engine.requests("ready").len(), 0);
-    // The server's connection of that stream holds the instance until its
-    // lease ends, since the CLI never learned it.
     engine.advance(seconds(45.0));
     machine.seams.advance(seconds(1.201));
     machine.seams.wait_for_count("connection.attempt", 2);
@@ -1269,8 +1235,6 @@ fn a_heartbeat_ack_taken_only_after_the_connection_deadline_renews_nothing() {
     case.pass();
 }
 
-/// The startup records of the App Server's log file, as
-/// `(event, phase)` pairs in order.
 fn startup_records(root: &Path) -> Vec<(String, String)> {
     let log = std::fs::read_to_string(root.join("logs/tetral.log")).unwrap();
     log.lines()
@@ -1386,8 +1350,6 @@ fn ready_carries_the_startup_phases_until_one_is_accepted() {
         &bootstrap(&engine.url, INSTANCE, CREDENTIAL, KEY),
     );
     machine.seams.wait_for_count("connection.attempt", 1);
-    // The CLI's clock moves first, so that the connected event it waits for
-    // arrives 2 seconds after its process started.
     machine.advance(seconds(2.0));
     engine.advance(seconds(2.0));
     machine.wait_for("online");
@@ -1426,7 +1388,6 @@ fn ready_carries_the_startup_phases_until_one_is_accepted() {
     case.pass();
 }
 
-/// A server that answers every request with a redirect to `target`.
 fn redirecting_server(target: &str) -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -1453,7 +1414,6 @@ fn redirecting_server(target: &str) -> (String, Arc<AtomicUsize>) {
     (format!("http://{address}"), answered)
 }
 
-/// A server that only counts the connections it accepts.
 fn counting_server() -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();

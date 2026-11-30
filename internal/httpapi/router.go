@@ -12,12 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// NewRouter builds a chi router with all middleware and routes
-// registered. Production public services pass
-// WithInternalPrincipalVerifier so /v1 routes admit only the Auth-signed,
-// request-bound principal. Without it, /v1 routes use the raw x-api-key
-// test harness installed by WithAuthenticator. The apiKey parameter is
-// unused.
 func NewRouter(sessionHandler *SessionHandler, apiKey string, options ...RouterOption) http.Handler {
 	router := chi.NewRouter()
 
@@ -36,8 +30,6 @@ func NewRouter(sessionHandler *SessionHandler, apiKey string, options ...RouterO
 	return router
 }
 
-// NewRouterWithPanicHandler builds a router with an extra test-only panic route
-// so that recovery middleware can be tested without exposing it in production.
 func NewRouterWithPanicHandler(sessionHandler *SessionHandler, apiKey string, options ...RouterOption) http.Handler {
 	router := chi.NewRouter()
 
@@ -60,7 +52,6 @@ func NewRouterWithPanicHandler(sessionHandler *SessionHandler, apiKey string, op
 	return router
 }
 
-// RouterOption configures optional handlers for NewRouter.
 type RouterOption func(*routerOptions)
 
 type routerOptions struct {
@@ -81,17 +72,14 @@ type SessionEventListHandler interface {
 	ServeThreadEvents(http.ResponseWriter, *http.Request)
 }
 
-// WithAgentHandler adds real agent handlers to the router.
 func WithAgentHandler(h *AgentHandler) RouterOption {
 	return func(o *routerOptions) { o.agentHandler = h }
 }
 
-// WithEnvironmentHandler adds real environment handlers to the router.
 func WithEnvironmentHandler(h *EnvironmentHandler) RouterOption {
 	return func(o *routerOptions) { o.environmentHandler = h }
 }
 
-// WithVaultHandler adds real vault and credential handlers to the router.
 func WithVaultHandler(h *VaultHandler) RouterOption {
 	return func(o *routerOptions) { o.vaultHandler = h }
 }
@@ -100,9 +88,6 @@ func WithDriveHandler(h *DriveHandler) RouterOption {
 	return func(o *routerOptions) { o.driveHandler = h }
 }
 
-// WithSessionEventHandler installs the public session-event ingress
-// endpoint. Without this option /v1/sessions/{session_id}/events
-// returns the not_implemented stub.
 func WithSessionEventHandler(h *SessionEventHandler) RouterOption {
 	return func(o *routerOptions) { o.sessionEventHandler = h }
 }
@@ -111,20 +96,14 @@ func WithSessionEventListHandler(h SessionEventListHandler) RouterOption {
 	return func(o *routerOptions) { o.sessionEventList = h }
 }
 
-// WithAuthenticator installs the auth.Authenticator for the raw x-api-key
-// test harness. It applies only when no internal principal verifier is
-// installed; production public services use WithInternalPrincipalVerifier.
 func WithAuthenticator(a auth.Authenticator) RouterOption {
 	return func(o *routerOptions) { o.authenticator = a }
 }
 
-// WithInternalPrincipalVerifier installs the auth signed-principal
-// verifier used by public target services behind the Edge/Auth boundary.
 func WithInternalPrincipalVerifier(v *auth.InternalPrincipalVerifier) RouterOption {
 	return func(o *routerOptions) { o.internalVerifier = v }
 }
 
-// WithLogger installs the boundary logger used by middleware.
 func WithLogger(logger *slog.Logger) RouterOption {
 	return func(o *routerOptions) { o.logger = logger }
 }
@@ -139,9 +118,6 @@ func applyRouterOptionDefaults(opts *routerOptions) {
 	}
 }
 
-// resolveAuthenticator picks the raw-key harness authenticator supplied via
-// WithAuthenticator if present. Without one, harness /v1 routes fail closed
-// during authentication rather than manufacturing workspace.DefaultID.
 func resolveAuthenticator(_ string, opts *routerOptions) auth.Authenticator {
 	if opts.authenticator != nil {
 		return opts.authenticator
@@ -160,7 +136,7 @@ func registerRoutes(router chi.Router, sessionHandler *SessionHandler, authentic
 		} else {
 			r.Use(authMiddleware(authenticator, opts.logger))
 		}
-		// Sessions — real handlers
+
 		registerPublicRoute(r, http.MethodPost, "/sessions", sessionHandler.createSession, sessionHandler, opts, false)
 		registerPublicRoute(r, http.MethodGet, "/sessions", sessionHandler.listSessions, sessionHandler, opts, false)
 		registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}", sessionHandler.getSession, sessionHandler, opts, false)
@@ -180,28 +156,17 @@ func registerRoutes(router chi.Router, sessionHandler *SessionHandler, authentic
 			registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/threads/{thread_id}/events", opts.sessionEventList.ServeThreadEvents, sessionHandler, opts, false)
 		}
 
-		// Models.
 		registerPublicRoute(r, http.MethodGet, "/models", listModels, sessionHandler, opts, false)
 		registerPublicRoute(r, http.MethodGet, "/models/*", retrieveModel, sessionHandler, opts, false)
 
-		// Computers
 		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/computers", sessionHandler.addComputer, sessionHandler, opts, false)
 		registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/computers/{computer_id}", sessionHandler.getComputer, sessionHandler, opts, false)
 		registerPublicRoute(r, http.MethodDelete, "/sessions/{session_id}/computers/{computer_id}", sessionHandler.removeComputer, sessionHandler, opts, false)
 
-		// Drive bindings
 		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/drives", sessionHandler.addDrive, sessionHandler, opts, false)
 		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/drives/{drive_id}", sessionHandler.updateDrive, sessionHandler, opts, false)
 		registerPublicRoute(r, http.MethodDelete, "/sessions/{session_id}/drives/{drive_id}", sessionHandler.removeDrive, sessionHandler, opts, false)
 
-		// Resources
-		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/resources", sessionHandler.addResource, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/resources", sessionHandler.listResources, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/resources/{resource_id}", sessionHandler.getResource, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/resources/{resource_id}", sessionHandler.updateResource, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodDelete, "/sessions/{session_id}/resources/{resource_id}", sessionHandler.deleteResource, sessionHandler, opts, false)
-
-		// Agents
 		if opts.agentHandler != nil {
 			registerPublicRoute(r, http.MethodPost, "/agents", opts.agentHandler.createAgent, sessionHandler, opts, false)
 			registerPublicRoute(r, http.MethodGet, "/agents", opts.agentHandler.listAgents, sessionHandler, opts, false)
@@ -218,7 +183,6 @@ func registerRoutes(router chi.Router, sessionHandler *SessionHandler, authentic
 			registerPublicRoute(r, http.MethodGet, "/agents/{agent_id}/versions", stubHandler, sessionHandler, opts, true)
 		}
 
-		// Environments
 		if opts.environmentHandler != nil {
 			registerPublicRoute(r, http.MethodPost, "/environments", opts.environmentHandler.createEnvironment, sessionHandler, opts, false)
 			registerPublicRoute(r, http.MethodGet, "/environments", opts.environmentHandler.listEnvironments, sessionHandler, opts, false)
@@ -235,7 +199,6 @@ func registerRoutes(router chi.Router, sessionHandler *SessionHandler, authentic
 			registerPublicRoute(r, http.MethodPost, "/environments/{environment_id}/archive", stubHandler, sessionHandler, opts, true)
 		}
 
-		// Vaults
 		if opts.vaultHandler != nil {
 			registerPublicRoute(r, http.MethodPost, "/vaults", opts.vaultHandler.createVault, sessionHandler, opts, false)
 			registerPublicRoute(r, http.MethodGet, "/vaults", opts.vaultHandler.listVaults, sessionHandler, opts, false)
@@ -255,7 +218,6 @@ func registerRoutes(router chi.Router, sessionHandler *SessionHandler, authentic
 			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/archive", stubHandler, sessionHandler, opts, true)
 		}
 
-		// Credentials
 		if opts.vaultHandler != nil {
 			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials", opts.vaultHandler.createCredential, sessionHandler, opts, false)
 			registerPublicRoute(r, http.MethodGet, "/vaults/{vault_id}/credentials", opts.vaultHandler.listCredentials, sessionHandler, opts, false)
@@ -286,8 +248,6 @@ func registerRoutes(router chi.Router, sessionHandler *SessionHandler, authentic
 	})
 }
 
-// driveLongRoutes stream content or change hints, so their duration is
-// observed with the long-operation buckets.
 var driveLongRoutes = []string{
 	"GET /v1/drives/{drive_id}/changes/stream",
 	"POST /v1/drives/{drive_id}/files",
@@ -296,8 +256,6 @@ var driveLongRoutes = []string{
 	"POST /v1/drives/{drive_id}/skills",
 }
 
-// registerDriveRoutes registers the developer drive API. The static usage
-// route comes before the drive ID route.
 func registerDriveRoutes(r chi.Router, h *DriveHandler, sessionHandler *SessionHandler, opts *routerOptions) {
 	registerPublicRoute(r, http.MethodPost, "/drives", h.createDrive, sessionHandler, opts, false)
 	registerPublicRoute(r, http.MethodGet, "/drives", h.listDrives, sessionHandler, opts, false)
@@ -322,10 +280,6 @@ func registerDriveRoutes(r chi.Router, h *DriveHandler, sessionHandler *SessionH
 	registerPublicRoute(r, http.MethodDelete, "/drives/{drive_id}/skills/{name}", h.deleteSkill, sessionHandler, opts, false)
 }
 
-// unsupportedV1SurfaceHandler answers a /v1 path no route of this router
-// takes. The edge sends every /v1 path no other service owns here, so a path
-// another service declares, such as the token exchange for another method,
-// is answered here too.
 func unsupportedV1SurfaceHandler(w http.ResponseWriter, r *http.Request) {
 	if isUnsupportedSDKSurfacePath(strings.TrimPrefix(r.URL.Path, "/v1")) {
 		writeError(w, r, &ValidationError{Message: "unsupported SDK surface for this stage"})

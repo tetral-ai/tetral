@@ -56,7 +56,7 @@ func newSessionStatusFixture(t *testing.T, sessionID, mainID string) *sessionSta
 	f.store.Clock = func() time.Time { return f.now }
 	f.store.SessionIdleCleanup = 1000 * time.Millisecond
 	service := session.NewService(nil, nil,
-		session.NewPostgreSQLSessionStore(client, session.WithPageTokenSecret([]byte("session-status-secret-123456789"))), nil)
+		session.NewPostgreSQLSessionStore(client, session.WithPageTokenSecret([]byte("session-status-secret-123456789"))))
 	authenticator := auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
 		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_session_status"), nil //nolint:gosec // G101: synthetic test API key id
 	})

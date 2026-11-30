@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/encryption"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -196,12 +197,12 @@ func TestPostgreSQLVaultValidationRefreshFailureAndInactiveRowsWriteNothing(t *t
 	}
 }
 
-func newSingleFlightVaultEnvironment(t *testing.T) (*sql.DB, *sql.DB, *Encryptor) {
+func newSingleFlightVaultEnvironment(t *testing.T) (*sql.DB, *sql.DB, *encryption.AES256GCMEncryptor) {
 	t.Helper()
 	runtimeDB, adminDB := storagetest.NewPostgreSQLDBWithAdmin(t)
-	encryptor, err := NewEncryptor(singleFlightTestEncryptionKey)
+	encryptor, err := encryption.NewAES256GCMEncryptor(singleFlightTestEncryptionKey)
 	if err != nil {
-		t.Fatalf("NewEncryptor: %v", err)
+		t.Fatalf("NewAES256GCMEncryptor: %v", err)
 	}
 	return runtimeDB, adminDB, encryptor
 }

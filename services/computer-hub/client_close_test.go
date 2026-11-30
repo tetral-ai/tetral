@@ -54,8 +54,7 @@ func TestClosedReportStoresTerminalDiagnosticsOnce(t *testing.T) {
 				}
 			}
 			if failure {
-				// The report sent is exactly 65,536 bytes; one byte more is
-				// refused and changes nothing.
+
 				sized := func(size int) protocol.SessionStatus {
 					padded := report
 					failures := append([]protocol.CleanupFailure{}, report.CleanupFailures.Value...)
@@ -91,8 +90,7 @@ func TestClosedReportStoresTerminalDiagnosticsOnce(t *testing.T) {
 			if replay.Status != http.StatusOK || string(replay.Body) != string(first.Body) {
 				t.Fatal("replay did not return saved ACK")
 			}
-			// A different upstream envelope for the same close, of the same
-			// size, is also event-idempotent.
+
 			report.MessageID = "second"
 			again, err := cli.Post(f.ctx, "/v1/client/session-status", protocol.Encode(report))
 			if err != nil {
@@ -126,21 +124,5 @@ func TestClosedReportStoresTerminalDiagnosticsOnce(t *testing.T) {
 				t.Fatalf("cleanup diagnostics: %.200v", paths)
 			}
 		})
-	}
-}
-
-func TestRequiredRepositoryPreparationFailureIsNotReady(t *testing.T) {
-	f := newHubFixture(t, 720*time.Hour)
-	cli := f.cloudComputer("sesn_required_repository", true)
-	stream := f.open(cli)
-	f.acceptReady(cli, stream, "ready_repository")
-	prepare, payload := prepareOn(t, stream)
-	acknowledged(t, f.report(cli, prepare, "failed_repository", failed("repository_preparation_failed")), "failed_repository")
-	if f.bindingState(payload.BindingID) != computer.BindingFailed {
-		t.Fatal("required repository failure became ready")
-	}
-	events := f.sessionErrors(payload.SessionID)
-	if len(events) != 1 || events[0]["type"] != "computer_preparation_error" || events[0]["code"] != "repository_preparation_failed" {
-		t.Fatalf("preparation events: %v", events)
 	}
 }

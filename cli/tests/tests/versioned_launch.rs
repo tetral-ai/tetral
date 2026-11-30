@@ -1,7 +1,3 @@
-//! An installer changes its `current` symlink while an App Server keeps the
-//! executable and bundled helper paths of its retained version directory.
-//! Both installations stay present and unchanged until their servers exit.
-
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeSet;
@@ -27,8 +23,6 @@ use tetral_tests::tasks::policy;
 fn install(directory: &Path) {
     fs::create_dir(directory).unwrap();
     let executable = directory.join("tetral");
-    // The two fixtures use the same build. Their actual executed paths,
-    // observed below, distinguish installations without changing live files.
     if fs::hard_link(binaries::tetral(), &executable).is_err() {
         fs::copy(binaries::tetral(), &executable).unwrap();
     }
@@ -43,8 +37,6 @@ fn start(current: &Path, root: &Path, seams: &Seams) -> AppServer {
     let server = AppServer::start(
         Tetral::at(&current.join("tetral"), ["server", "run", "--app", APP])
             .home(root)
-            // No system bwrap is offered: the real launch must find the
-            // bundled helper beside its own resolved executable.
             .env("PATH", "")
             .seams(seams),
         root,
@@ -55,8 +47,6 @@ fn start(current: &Path, root: &Path, seams: &Seams) -> AppServer {
     server
 }
 
-/// All children, including ones spawned by a worker thread, while the task
-/// entry is held at an existing barrier. No process is signalled or changed.
 fn descendant_images(parent: u32) -> BTreeSet<PathBuf> {
     let mut pending = vec![parent];
     let mut visited = BTreeSet::new();
@@ -115,7 +105,7 @@ fn exercise(
         "prepare",
         json!({"instance_id": INSTANCE, "payload": {
             "session_id": "sess_version", "binding_id": binding, "cwd": project,
-            "drives": [], "drive_exclude": [], "repositories": [],
+            "drives": [], "drive_exclude": [],
         }}),
     );
     let prepared = reported(
@@ -159,9 +149,6 @@ fn exercise(
         );
         seams.wait_until_waiting(barrier, 1);
         let images = descendant_images(server.pid());
-        // Both the actual restricted entry and bubblewrap must come from
-        // this server's installation. Merely producing a successful result
-        // would not distinguish two installations of the same test build.
         assert_eq!(
             images,
             BTreeSet::from([version.join("tetral"), version.join("bwrap")]),
@@ -230,8 +217,6 @@ fn a_running_server_keeps_its_version_when_current_changes() {
     assert_eq!(current.canonicalize().unwrap(), b);
     exercise(&old, &seams, &engine, &a, &project, "bind_a");
     stop(old);
-    // The previous logical connection's lease must end before the next
-    // server registers. No executable or helper is replaced or removed.
     engine.advance(Duration::from_secs(46));
     let new = start(&current, &root, &seams);
     exercise(&new, &seams, &engine, &b, &project, "bind_b");

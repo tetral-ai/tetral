@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"path"
 	"strings"
 	"time"
 
@@ -18,7 +17,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Binding kinds and states.
 const (
 	BindingPrepare   = "prepare"
 	BindingLateClose = "late_close"
@@ -31,22 +29,10 @@ const (
 	BindingClosed    = "closed"
 )
 
-// PrepareEnvelopeLimit is the largest session.prepare envelope Engine
-// issues, in bytes: one SSE event's 64 KiB.
 const PrepareEnvelopeLimit = 65536
 
-// prepareTooLargeMessage answers a computer whose session.prepare would
-// exceed PrepareEnvelopeLimit.
 const prepareTooLargeMessage = "computer session.prepare would exceed the 65536-byte limit"
 
-// platformIdentityName and the email session+<session_id>@agents.tetral.ai
-// are the commit identity of a repository the developer gave none.
-const (
-	platformIdentityName        = "Tetral Agent"
-	platformIdentityEmailDomain = "@agents.tetral.ai"
-)
-
-// Binding is one computer_bindings row.
 type Binding struct {
 	SessionID        string
 	ComputerID       string
@@ -64,13 +50,6 @@ type Binding struct {
 
 const bindingColumns = `session_id,computer_id,binding_id,instance_id,connection_id,kind,state,prepare_message_id,cwd,error_code,created_at,reported_at`
 
-// IssuePreparation issues one session.prepare for computerID of sessionID,
-// through the connection's instruction store, when the computer is attached,
-// its current instance has an online connection and the computer has no
-// preparing, prepared or failed binding on that connection. The new binding
-// is preparing, and so is the computer, with that connection and binding. It
-// locks the connection before the computer, the order of the ready route,
-// and returns the new binding, or nil when nothing was issued.
 func IssuePreparation(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID string) (*Binding, error) {
 	var currentInstanceID sql.NullString
 	err := tx.QueryRow(ctx, `SELECT current_instance_id FROM computers WHERE workspace_id=$1 AND session_id=$2 AND id=$3 AND association_state='attached'`,
@@ -103,9 +82,6 @@ func IssuePreparation(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, se
 	return issue(ctx, tx, ws, connection, objects[0])
 }
 
-// IssuePreparationsOn issues, through IssuePreparation, a session.prepare
-// for every attached computer whose current instance is instanceID, in the
-// order the computers were added, returning only newly issued bindings.
 func IssuePreparationsOn(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string) ([]Binding, error) {
 	rows, err := tx.Query(ctx, `SELECT session_id,id FROM computers WHERE workspace_id=$1 AND current_instance_id=$2 AND association_state='attached'
 		ORDER BY storage_sequence`, string(ws), instanceID)
@@ -139,23 +115,11 @@ func IssuePreparationsOn(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID,
 	return issued, nil
 }
 
-// PrepareAgain replaces the failed binding of computerID on its current
-// instance's online connection: the binding becomes invalid and a new
-// session.prepare with a new binding_id is issued. No session.close is
-// issued. It reports whether it issued.
 func PrepareAgain(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID string) (bool, error) {
 	binding, err := prepareAgain(ctx, tx, ws, sessionID, computerID)
 	return binding != nil, err
 }
 
-// InvalidateConnection is the bindings part of a connection's end: every
-// binding of connectionID in state preparing, prepared, failed or closing
-// becomes invalid; every attached computer whose binding it was becomes
-// waiting, and every detached one unknown, with no connection and binding.
-// A close lost this way is never taken as closed: the instance's next ready
-// issues its late close (IssueLateCloses). It locks those computers first,
-// in id order (FOR NO KEY UPDATE, as every computer writer), then their
-// bindings. The caller refreshes the instance's unused.
 func InvalidateConnection(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connectionID string) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM computers c
 		WHERE c.workspace_id=$1 AND c.id IN (SELECT computer_id FROM computer_bindings
@@ -174,8 +138,6 @@ func InvalidateConnection(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID
 	return err
 }
 
-// prepareAgain is PrepareAgain returning the new binding, or nil when it
-// issued nothing.
 func prepareAgain(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID string) (*Binding, error) {
 	if _, err := tx.Exec(ctx, `UPDATE computer_bindings b SET state='invalid'
 		FROM computers c WHERE b.workspace_id=$1 AND b.computer_id=$2 AND b.state='failed'
@@ -186,21 +148,13 @@ func prepareAgain(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessio
 	return IssuePreparation(ctx, tx, ws, sessionID, computerID)
 }
 
-// issue writes the session.prepare of object on connection, with the drives
-// of preparationDrives, its binding, the binding's first drive send and the
-// computer's preparing state.
 func issue(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connection instance.Connection, object Object) (*Binding, error) {
-	objects := []Object{object}
-	if err := attachRepositories(ctx, tx, ws, objects); err != nil {
-		return nil, err
-	}
-	object = objects[0]
 	drives, err := preparationDrives(ctx, tx, ws, object.sessionID, object.ID, connection.InstanceID)
 	if err != nil {
 		return nil, err
 	}
 	bindingID := id.New("bind_")
-	payload := preparePayload(object.sessionID, bindingID, object.Kind, preparationCWD(object), object.DriveExclude, object.Repositories, drives)
+	payload := preparePayload(object.sessionID, bindingID, object.Kind, preparationCWD(object), object.DriveExclude, drives)
 	messageID, err := instance.IssueInstruction(ctx, tx, ws, connection, payload, "")
 	if err != nil {
 		return nil, err
@@ -222,8 +176,6 @@ func issue(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connection in
 		ConnectionID: connection.ID, Kind: BindingPrepare, State: BindingPreparing, PrepareMessageID: &messageID, CreatedAt: created}, nil
 }
 
-// preparationCWD is the cwd a preparation names: the computer's confirmed
-// cwd, otherwise its working directory.
 func preparationCWD(object Object) string {
 	if object.CWD != nil {
 		return *object.CWD
@@ -231,12 +183,9 @@ func preparationCWD(object Object) string {
 	return object.WorkingDirectory
 }
 
-// preparePayload is the session.prepare payload of a computer of kind with
-// cwd, its drive exclusions and repositories and the drive bindings drives.
-// A cloud computer creates its cwd; a user computer has no repositories.
-func preparePayload(sessionID, bindingID, kind, cwd string, exclude []DriveExclude, repositories []Repository, drives []protocol.DriveBinding) protocol.SessionPreparePayload {
+func preparePayload(sessionID, bindingID, kind, cwd string, exclude []DriveExclude, drives []protocol.DriveBinding) protocol.SessionPreparePayload {
 	payload := protocol.SessionPreparePayload{SessionID: sessionID, BindingID: bindingID, Cwd: cwd,
-		Drives: append([]protocol.DriveBinding{}, drives...), DriveExclude: []protocol.DriveExclude{}, Repositories: []protocol.Repository{}}
+		Drives: append([]protocol.DriveBinding{}, drives...), DriveExclude: []protocol.DriveExclude{}}
 	for _, entry := range exclude {
 		payload.DriveExclude = append(payload.DriveExclude, protocol.DriveExclude(entry))
 	}
@@ -244,93 +193,27 @@ func preparePayload(sessionID, bindingID, kind, cwd string, exclude []DriveExclu
 		return payload
 	}
 	payload.CreateCwd = protocol.Some(true)
-	for _, repository := range preparationRepositoryOrder(repositories) {
-		prepared := protocol.Repository{URL: repository.URL, Path: repository.Path, Checkout: protocol.Null[protocol.Checkout](),
-			GitIdentity: protocol.GitIdentity{Name: platformIdentityName, Email: "session+" + sessionID + platformIdentityEmailDomain}}
-		if repository.Checkout != nil {
-			checkout := protocol.Checkout{Type: repository.Checkout.Type}
-			if repository.Checkout.Type == "branch" {
-				checkout.Name = protocol.Some(repository.Checkout.Name)
-			} else {
-				checkout.SHA = protocol.Some(repository.Checkout.SHA)
-			}
-			prepared.Checkout = protocol.Nullable[protocol.Checkout]{Value: checkout, Present: true}
-		}
-		if repository.GitIdentity != nil {
-			prepared.GitIdentity = protocol.GitIdentity{Name: repository.GitIdentity.Name, Email: repository.GitIdentity.Email}
-		}
-		payload.Repositories = append(payload.Repositories, prepared)
-	}
 	return payload
 }
 
-// preparationRepositoryOrder puts ancestor destinations before descendants.
-// Among available entries, creation order wins. Only the payload is reordered;
-// stored paths and the public computer object's order remain unchanged. Lexical
-// comparison matches the CLI failed-ancestor guard; it does not resolve symlinks.
-func preparationRepositoryOrder(repositories []Repository) []Repository {
-	ancestor := func(a, b string) bool {
-		a, b = path.Clean(a), path.Clean(b)
-		return a != b && strings.HasPrefix(b, strings.TrimRight(a, "/")+"/")
-	}
-	dependencies := make([]int, len(repositories))
-	for i, repository := range repositories {
-		for _, other := range repositories {
-			if ancestor(other.Path, repository.Path) {
-				dependencies[i]++
-			}
-		}
-	}
-	ordered := make([]Repository, 0, len(repositories))
-	for range repositories {
-		for i, count := range dependencies {
-			if count != 0 {
-				continue
-			}
-			dependencies[i] = -1
-			ordered = append(ordered, repositories[i])
-			for j, other := range repositories {
-				if ancestor(repositories[i].Path, other.Path) {
-					dependencies[j]--
-				}
-			}
-			break
-		}
-	}
-	return ordered
-}
-
-// PrepareEnvelopeSize is the size in bytes of the compact session.prepare
-// envelope issuing would write for a computer of kind in sessionID with
-// working directory workingDirectory, its drive exclusions and repositories,
-// and the Session's drive bindings drives, with every generated identifier at
-// the length Engine generates it and a traceparent.
-func PrepareEnvelopeSize(sessionID, kind, workingDirectory string, exclude []DriveExclude, repositories []Repository, drives []protocol.DriveBinding) int {
-	payload := preparePayload(sessionID, "bind_"+strings.Repeat("0", 16), kind, workingDirectory, exclude, repositories, drives)
+func PrepareEnvelopeSize(sessionID, kind, workingDirectory string, exclude []DriveExclude, drives []protocol.DriveBinding) int {
+	payload := preparePayload(sessionID, "bind_"+strings.Repeat("0", 16), kind, workingDirectory, exclude, drives)
 	envelope := protocol.Downstream{ConnectionID: "conn_" + strings.Repeat("0", 32), MessageID: "msg_" + strings.Repeat("0", 16),
 		Traceparent: protocol.Some("00-" + strings.Repeat("0", 32) + "-" + strings.Repeat("0", 16) + "-00"), Payload: payload}
 	return len(protocol.Encode(envelope))
 }
 
-// CheckPrepareSize refuses, as invalid, a checked computer of sessionID
-// whose session.prepare, with its resolved repositories and the Session's
-// drive bindings drives, would exceed PrepareEnvelopeLimit.
-func CheckPrepareSize(sessionID string, checked Checked, repositories []Repository, drives []protocol.DriveBinding) error {
-	if PrepareEnvelopeSize(sessionID, checked.Kind, checked.WorkingDirectory, checked.DriveExclude, repositories, drives) > PrepareEnvelopeLimit {
+func CheckPrepareSize(sessionID string, checked Checked, drives []protocol.DriveBinding) error {
+	if PrepareEnvelopeSize(sessionID, checked.Kind, checked.WorkingDirectory, checked.DriveExclude, drives) > PrepareEnvelopeLimit {
 		return &InvalidError{Message: prepareTooLargeMessage}
 	}
 	return nil
 }
 
-// UnknownPreparationError answers a report or git ticket fetch whose
-// request names no preparation or close instruction it may answer.
 type UnknownPreparationError struct{ Message string }
 
 func (e *UnknownPreparationError) Error() string { return e.Message }
 
-// LockPreparation reads, FOR UPDATE, the binding bindingID of sessionID whose
-// session.prepare prepareMessageID was issued on connectionID, the binding a
-// preparation report answers; any other answers UnknownPreparationError.
 func LockPreparation(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connectionID, sessionID, bindingID, prepareMessageID string) (Binding, error) {
 	binding, err := scanBinding(tx.QueryRow(ctx, `SELECT `+bindingColumns+` FROM computer_bindings
 		WHERE workspace_id=$1 AND binding_id=$2 AND kind='prepare' AND connection_id=$3 AND session_id=$4 AND prepare_message_id=$5 FOR UPDATE`,
@@ -341,25 +224,13 @@ func LockPreparation(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, con
 	return binding, err
 }
 
-// Report is a stored preparation report: prepared with CWD, the drive mount
-// failures and the repository failures, or failed with Error.
 type Report struct {
 	Prepared           bool
 	CWD                string
 	DriveMountFailures []protocol.DriveMountFailure
-	RepositoryFailures []protocol.RepositoryFailure
 	Error              protocol.PreparationError
 }
 
-// StoreReport applies a preparation report to binding, locked by
-// LockPreparation on connection, at the database clock now. A preparing
-// binding becomes prepared, and its computer ready with the report's cwd, or
-// failed with the report's error; the same transaction writes the report's
-// Session errors and moves the tool calls waiting for the preparation: a
-// prepared report releases them (runtimecontrol.ReleasePreparedTx), a failed
-// one ends them with its error (runtimecontrol.EndPreparationWaitersTx). A
-// binding in any other state changes nothing, so a late report never brings
-// a binding back. It reports whether the binding changed.
 func StoreReport(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connection instance.Connection, binding Binding, report Report, now time.Time) (bool, error) {
 	if binding.State != BindingPreparing {
 		return false, nil
@@ -403,29 +274,14 @@ func StoreReport(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connect
 	if err := runtimecontrol.ReleasePreparedTx(ctx, tx, ws, binding.SessionID, binding.ComputerID, binding.BindingID, connection); err != nil {
 		return false, err
 	}
-	errs := DriveMountErrors(binding.ComputerID, report.DriveMountFailures)
-	if kind == KindCloud {
-		errs = append(errs, repositoryErrors(report.RepositoryFailures)...)
-	}
-	return true, WriteSessionErrors(ctx, tx, ws, binding.SessionID, now, errs)
+	return true, WriteSessionErrors(ctx, tx, ws, binding.SessionID, now, DriveMountErrors(binding.ComputerID, report.DriveMountFailures))
 }
 
-// ColdStart is a computer's cold start for its Session, ended by the stored
-// report of a preparation: its start kind and its phases, from stored
-// database clock times.
 type ColdStart struct {
 	StartKind string
 	Phases    []workload.StoredPhase
 }
 
-// PreparationColdStart reads the cold start that binding's report, stored at
-// reportedAt, ends. It is new for the computer's first preparation and
-// reloaded for any later one. When this is the computer's first preparation on
-// the binding's connection and that connection is the first of its instance
-// whose ready was accepted after the first claim of a fulfilled request of the
-// computer, its phases begin with request and instance; for a wake request
-// fulfilled before any claim, with request alone, up to that ready. They
-// always end with prepare.
 func PreparationColdStart(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, binding Binding, reportedAt time.Time) (ColdStart, error) {
 	var earlier, earlierOnConnection int
 	if err := tx.QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE connection_id=$3) FROM computer_bindings
@@ -460,21 +316,6 @@ func PreparationColdStart(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID
 	}
 	coldStart.Phases = append(coldStart.Phases, workload.StoredPhase{Name: "prepare", Start: binding.CreatedAt, End: reportedAt})
 	return coldStart, nil
-}
-
-// LockGitTicketBinding reads, FOR SHARE, the binding bindingID with a
-// session.prepare issued on connectionID for a computer that has
-// repositories, which only a cloud computer can have: the binding a git
-// ticket fetch names; any other answers UnknownPreparationError.
-func LockGitTicketBinding(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connectionID, bindingID string) (Binding, error) {
-	binding, err := scanBinding(tx.QueryRow(ctx, `SELECT `+bindingColumns+` FROM computer_bindings b
-		WHERE workspace_id=$1 AND binding_id=$2 AND kind='prepare' AND connection_id=$3
-		AND EXISTS (SELECT 1 FROM session_github_repository_resources r WHERE r.workspace_id=b.workspace_id AND r.session_id=b.session_id AND r.computer_id=b.computer_id)
-		FOR SHARE`, string(ws), bindingID, connectionID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Binding{}, &UnknownPreparationError{Message: "binding_id names no preparation of a cloud computer with repositories on this connection"}
-	}
-	return binding, err
 }
 
 func scanBinding(row rowScanner) (Binding, error) {

@@ -56,11 +56,9 @@ func newSessionIntegrationEnvOn(t *testing.T, runtimeDB, adminDB *sql.DB) *sessi
 		runtimeClient,
 		session.WithPageTokenSecret([]byte("session-integration-secret-12345")),
 	)
-	service := session.NewService(
-		sessionIntegrationAgents{},
+	service := session.NewService(sessionIntegrationAgents{},
 		sessionIntegrationVaults{},
 		sessionStore,
-		sessionIntegrationEncryptor{},
 		session.WithClock(func() time.Time { return testEnv.clock }),
 	)
 	authenticator := auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
@@ -71,24 +69,17 @@ func newSessionIntegrationEnvOn(t *testing.T, runtimeDB, adminDB *sql.DB) *sessi
 	return testEnv
 }
 
-func TestSessionIntegrationCreateListResourcePathUsesServiceStoreAndFiles(t *testing.T) {
+func TestSessionIntegrationCreateAndListUseServiceAndStore(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 
-	const authorizationToken = "github_token_create_a"
 	createRecorder := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
 			"agent":{"type":"agent","id":"agent_http_session","version":2},
 			"environment_id":"env_http_session",
 			"title":"integration session",
 			"metadata":{"team":"runtime"},
-			"vault_ids":["vlt_b","vlt_a"],
-			"resources":[
-				{"type":"github_repository","url":"https://github.com/tetral-ai/tetral.git","authorization_token":"`+authorizationToken+`","checkout":{"type":"branch","name":"main"}}
-			]
+			"vault_ids":["vlt_b","vlt_a"]
 		}`)
 	assertHTTPStatus(t, createRecorder, http.StatusOK)
-	if strings.Contains(createRecorder.Body.String(), authorizationToken) {
-		t.Fatalf("session create response leaked submitted authorization token: %s", createRecorder.Body.String())
-	}
 	var created sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, createRecorder, &created)
 
@@ -97,9 +88,6 @@ func TestSessionIntegrationCreateListResourcePathUsesServiceStoreAndFiles(t *tes
 	}
 	if strings.Join(created.VaultIDs, ",") != "vlt_b,vlt_a" {
 		t.Fatalf("vault_ids = %#v; want caller order", created.VaultIDs)
-	}
-	if len(created.Resources) != 1 {
-		t.Fatalf("resources = %#v; want github_repository", created.Resources)
 	}
 
 	listRecorder := env.request(http.MethodGet, "/v1/sessions?beta=true&agent_id=agent_http_session&agent_version=2&order=asc", "")
@@ -111,19 +99,15 @@ func TestSessionIntegrationCreateListResourcePathUsesServiceStoreAndFiles(t *tes
 	}
 }
 
-func TestSessionIntegrationReadUpdateArchiveDeleteAndResourcePolicies(t *testing.T) {
+func TestSessionIntegrationReadUpdateArchiveDelete(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	created := env.createSession(t, `{
 		"agent":{"type":"agent","id":"agent_http_session","version":2},
 		"environment_id":"env_http_session",
 		"title":"before update",
 		"metadata":{"team":"control-plane","drop":"old"},
-		"vault_ids":[],
-		"resources":[
-			{"type":"github_repository","url":"https://github.com/tetral-ai/tetral.git","authorization_token":"github_token_create_b","checkout":{"type":"branch","name":"main"}}
-		]
+		"vault_ids":[]
 	}`)
-	githubResource := findSessionIntegrationResource(t, created.Resources, string(session.ResourceTypeGitHubRepository))
 
 	getRecorder := env.request(http.MethodGet, "/v1/sessions/"+created.ID+"?beta=true", "")
 	assertHTTPStatus(t, getRecorder, http.StatusOK)
@@ -142,35 +126,6 @@ func TestSessionIntegrationReadUpdateArchiveDeleteAndResourcePolicies(t *testing
 	}
 	if _, ok := updated.Metadata["drop"]; ok {
 		t.Fatalf("updated metadata retained deleted key: %#v", updated.Metadata)
-	}
-
-	for _, resource := range []sessionIntegrationResourceResponse{githubResource} {
-		recorder := env.outside().request(http.MethodPost, "/v1/sessions/"+created.ID+"/resources/"+resource.ID, `{"field":"removed_route_value"}`)
-		if recorder.Code != http.StatusBadRequest {
-			t.Fatalf("update %s resource status = %d; want 400 body=%s", resource.Type, recorder.Code, recorder.Body.String())
-		}
-		assertErrorType(t, recorder, "invalid_request_error")
-		if strings.Contains(recorder.Body.String(), "removed_route_value") {
-			t.Fatalf("removed resource update echoed request body value: %s", recorder.Body.String())
-		}
-	}
-
-	rotateRecorder := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"/resources/"+githubResource.ID+"?beta=true", `{"authorization_token":"github_token_rotated"}`)
-	assertHTTPStatus(t, rotateRecorder, http.StatusOK)
-	if strings.Contains(rotateRecorder.Body.String(), "github_token_rotated") {
-		t.Fatalf("GitHub resource update echoed write-only token: %s", rotateRecorder.Body.String())
-	}
-	var encryptedToken []byte
-	if err := env.admin.QueryRowContext(context.Background(),
-		`SELECT authorization_token_encrypted
-		   FROM session_github_repository_resources
-		  WHERE workspace_id = $1 AND session_id = $2 AND resource_id = $3`,
-		string(workspace.DefaultID), created.ID, githubResource.ID,
-	).Scan(&encryptedToken); err != nil {
-		t.Fatalf("read rotated GitHub resource token: %v", err)
-	}
-	if string(encryptedToken) != "encrypted:github_token_rotated" {
-		t.Fatalf("encrypted token = %q; want rotated encrypted value", encryptedToken)
 	}
 
 	archiveRecorder := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"/archive?beta=true", "")
@@ -274,79 +229,6 @@ func TestSessionIntegrationRejectsNullUpdateWithoutChangingUpdatedAt(t *testing.
 	}
 }
 
-func TestSessionIntegrationResourceListRequiresExistingParent(t *testing.T) {
-	env := newSessionIntegrationEnv(t)
-
-	recorder := env.request(http.MethodGet, "/v1/sessions/sesn_missing/resources", "")
-
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("status = %d; want 404 for missing parent session body=%s", recorder.Code, recorder.Body.String())
-	}
-	assertErrorType(t, recorder, "not_found_error")
-}
-
-func TestSessionIntegrationArchivedSessionRejectsResourceMutations(t *testing.T) {
-	env := newSessionIntegrationEnv(t)
-	created := env.createSession(t, `{
-		"agent":{"type":"agent","id":"agent_http_session","version":2},
-		"environment_id":"env_http_session",
-		"vault_ids":[],
-		"resources":[
-			{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","authorization_token":"github_token_archived","checkout":{"type":"branch","name":"main"}}
-		]
-	}`)
-	assertHTTPStatus(t, env.request(http.MethodPost, "/v1/sessions/"+created.ID+"/archive?beta=true", ""), http.StatusOK)
-
-	var githubResourceID string
-	for _, resource := range created.Resources {
-		switch resource.Type {
-		case string(session.ResourceTypeGitHubRepository):
-			githubResourceID = resource.ID
-		}
-	}
-	mutations := []struct {
-		name          string
-		method        string
-		path          string
-		body          string
-		wantStatus    int
-		wantErrorType string
-	}{
-		{
-			name:          "rotate github resource token",
-			method:        http.MethodPost,
-			path:          "/v1/sessions/" + created.ID + "/resources/" + githubResourceID + "?beta=true",
-			body:          `{"authorization_token":"github_token_after_archive"}`,
-			wantStatus:    http.StatusConflict,
-			wantErrorType: "invalid_request_error",
-		},
-		{
-			name:          "add resource",
-			method:        http.MethodPost,
-			path:          "/v1/sessions/" + created.ID + "/resources?beta=true",
-			body:          `{"type":"github_repository"}`,
-			wantStatus:    http.StatusBadRequest,
-			wantErrorType: "invalid_request_error",
-		},
-		{
-			name:          "delete github resource",
-			method:        http.MethodDelete,
-			path:          "/v1/sessions/" + created.ID + "/resources/" + githubResourceID + "?beta=true",
-			wantStatus:    http.StatusConflict,
-			wantErrorType: "invalid_request_error",
-		},
-	}
-	for _, mutation := range mutations {
-		t.Run(mutation.name, func(t *testing.T) {
-			recorder := env.request(mutation.method, mutation.path, mutation.body)
-			if recorder.Code != mutation.wantStatus {
-				t.Fatalf("status = %d; want %d for archived session mutation body=%s", recorder.Code, mutation.wantStatus, recorder.Body.String())
-			}
-			assertErrorType(t, recorder, mutation.wantErrorType)
-		})
-	}
-}
-
 func TestSessionIntegrationListDefaultsToNewestFirst(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	env.clock = time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
@@ -375,33 +257,6 @@ func TestSessionIntegrationRejectsExplicitAgentVersionZero(t *testing.T) {
 		t.Fatalf("status = %d; want 400 for explicit version zero body=%s", recorder.Code, recorder.Body.String())
 	}
 	assertErrorType(t, recorder, "invalid_request_error")
-}
-
-func TestSessionIntegrationAcceptsDocumentedCommitCheckoutSHA(t *testing.T) {
-	env := newSessionIntegrationEnv(t)
-	sha := "0123456789abcdef0123456789abcdef01234567"
-
-	recorder := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
-		"agent":{"type":"agent","id":"agent_http_session","version":2},
-		"environment_id":"env_http_session",
-		"vault_ids":[],
-		"resources":[
-			{"type":"github_repository","url":"https://github.com/tetral-ai/tetral","authorization_token":"github_token_commit","checkout":{"type":"commit","sha":"`+sha+`"}}
-		]
-	}`)
-
-	assertHTTPStatus(t, recorder, http.StatusOK)
-	var created sessionIntegrationSessionResponse
-	decodeSessionIntegrationJSON(t, recorder, &created)
-	if len(created.Resources) != 1 {
-		t.Fatalf("resources = %#v; want one github_repository", created.Resources)
-	}
-	if created.Resources[0].Checkout["type"] != "commit" || created.Resources[0].Checkout["sha"] != sha || len(created.Resources[0].Checkout) != 2 {
-		t.Fatalf("checkout = %#v; want nested commit/%s", created.Resources[0].Checkout, sha)
-	}
-	if created.Resources[0].CheckoutType != "" || created.Resources[0].CheckoutRef != "" {
-		t.Fatalf("response leaked legacy flat checkout: %s/%s", created.Resources[0].CheckoutType, created.Resources[0].CheckoutRef)
-	}
 }
 
 func (e *sessionIntegrationEnv) createSession(t *testing.T, body string) sessionIntegrationSessionResponse {
@@ -448,31 +303,20 @@ func decodeSessionIntegrationJSON(t *testing.T, recorder *httptest.ResponseRecor
 }
 
 type sessionIntegrationSessionResponse struct {
-	ID            string                               `json:"id"`
-	Status        string                               `json:"status"`
-	Title         *string                              `json:"title"`
-	ArchivedAt    *string                              `json:"archived_at"`
-	Agent         sessionIntegrationAgentResponse      `json:"agent"`
-	EnvironmentID string                               `json:"environment_id"`
-	VaultIDs      []string                             `json:"vault_ids"`
-	Providers     session.ProviderSelectors            `json:"providers"`
-	Metadata      map[string]string                    `json:"metadata"`
-	Resources     []sessionIntegrationResourceResponse `json:"resources"`
+	ID            string                          `json:"id"`
+	Status        string                          `json:"status"`
+	Title         *string                         `json:"title"`
+	ArchivedAt    *string                         `json:"archived_at"`
+	Agent         sessionIntegrationAgentResponse `json:"agent"`
+	EnvironmentID string                          `json:"environment_id"`
+	VaultIDs      []string                        `json:"vault_ids"`
+	Providers     session.ProviderSelectors       `json:"providers"`
+	Metadata      map[string]string               `json:"metadata"`
 }
 
 type sessionIntegrationAgentResponse struct {
 	ID      string `json:"id"`
 	Version int    `json:"version"`
-}
-
-type sessionIntegrationResourceResponse struct {
-	ID           string            `json:"id"`
-	Type         string            `json:"type"`
-	URL          string            `json:"url"`
-	MountPath    string            `json:"mount_path"`
-	CheckoutType string            `json:"checkout_type"`
-	CheckoutRef  string            `json:"checkout_ref"`
-	Checkout     map[string]string `json:"checkout"`
 }
 
 type sessionIntegrationListResponse struct {
@@ -486,20 +330,7 @@ type sessionIntegrationDeleteResponse struct {
 }
 
 type sessionIntegrationRowCounts struct {
-	Sessions                  int
-	Resources                 int
-	GitHubRepositoryResources int
-}
-
-func findSessionIntegrationResource(t *testing.T, resources []sessionIntegrationResourceResponse, resourceType string) sessionIntegrationResourceResponse {
-	t.Helper()
-	for _, resource := range resources {
-		if resource.Type == resourceType {
-			return resource
-		}
-	}
-	t.Fatalf("resource type %s not found in %#v", resourceType, resources)
-	return sessionIntegrationResourceResponse{}
+	Sessions int
 }
 
 func loadSessionIntegrationUpdatedAt(t *testing.T, db *sql.DB, workspaceID workspace.ID, sessionID string) time.Time {
@@ -574,9 +405,7 @@ func loadHTTPSessionLifecycle(t *testing.T, db *sql.DB, workspaceID workspace.ID
 func loadSessionIntegrationOwnedRowCounts(t *testing.T, db *sql.DB, workspaceID workspace.ID) sessionIntegrationRowCounts {
 	t.Helper()
 	return sessionIntegrationRowCounts{
-		Sessions:                  countSessionIntegrationRows(t, db, `SELECT count(*) FROM sessions WHERE workspace_id = $1`, workspaceID),
-		Resources:                 countSessionIntegrationRows(t, db, `SELECT count(*) FROM session_resources WHERE workspace_id = $1`, workspaceID),
-		GitHubRepositoryResources: countSessionIntegrationRows(t, db, `SELECT count(*) FROM session_github_repository_resources WHERE workspace_id = $1`, workspaceID),
+		Sessions: countSessionIntegrationRows(t, db, `SELECT count(*) FROM sessions WHERE workspace_id = $1`, workspaceID),
 	}
 }
 
@@ -682,8 +511,7 @@ func (sessionIntegrationEncryptor) Encrypt(value []byte) ([]byte, error) {
 
 func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
-	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"environment_id":"env_http_session","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral.git","authorization_token":"github_token_pending","checkout":{"type":"branch","name":"main"}}]}`)
-	resource := findSessionIntegrationResource(t, created.Resources, string(session.ResourceTypeGitHubRepository))
+	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"environment_id":"env_http_session","vault_ids":[]}`)
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -701,9 +529,8 @@ func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 	restricted := identityAdmissionFixture(auth.IdentityHuman)
 	restricted.Authority.Operations = []auth.Operation{auth.OperationModelsList}
 	sessionPath := "/v1/sessions/" + created.ID + "?beta=true"
-	resourcePath := "/v1/sessions/" + created.ID + "/resources/" + resource.ID + "?beta=true"
 	eventsBefore := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_events WHERE workspace_id=$1`, workspace.DefaultID)
-	for _, path := range []string{sessionPath, resourcePath, "/v1/sessions/sesn_absent?beta=true", "/v1/sessions/sesn_absent/resources/sesrsc_absent?beta=true"} {
+	for _, path := range []string{sessionPath, "/v1/sessions/sesn_absent?beta=true"} {
 		response := signedPublicCall(t, router, signer, restricted, http.MethodDelete, path, "")
 		assertHTTPStatus(t, response, http.StatusForbidden)
 	}
@@ -717,10 +544,6 @@ func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 	if lifecycle != "active" {
 		t.Fatalf("denied delete lifecycle=%s", lifecycle)
 	}
-	response := signedPublicCall(t, router, signer, full, http.MethodDelete, resourcePath, "")
-	assertHTTPStatus(t, response, http.StatusBadRequest)
-	assertErrorType(t, response, "invalid_request_error")
-	assertHTTPStatus(t, signedPublicCall(t, router, signer, full, http.MethodGet, resourcePath, ""), http.StatusOK)
 	assertHTTPStatus(t, signedPublicCall(t, router, signer, full, http.MethodDelete, sessionPath, ""), http.StatusOK)
 	eventsAfterDelete := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_events WHERE workspace_id=$1`, workspace.DefaultID)
 	jobsAfterDelete := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id=$1`, workspace.DefaultID)
@@ -808,7 +631,6 @@ func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T
 	for _, request := range []struct{ path, body string }{
 		{"/v1/sessions/" + sibling.ID + "?beta=true", `{"title":"after delete"}`},
 		{"/v1/sessions/" + sibling.ID + "/archive?beta=true", ""},
-		{"/v1/sessions/" + sibling.ID + "/resources?beta=true", `{"type":"github_repository"}`},
 		{threadArchive(sibling.ID, mainThreads[sibling.ID]), ""},
 	} {
 		assertHTTPStatus(t, env.request(http.MethodPost, request.path, request.body), http.StatusNotFound)

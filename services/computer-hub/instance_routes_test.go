@@ -33,55 +33,44 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// hubFixture serves the instance and client routes over a test database as
-// the computer_hub role, with an API key principal of one Workspace, on the
-// pod hubTestPod, whose stream heartbeats run on clock.
 type hubFixture struct {
 	t     *testing.T
 	ctx   context.Context
 	admin *sql.DB
 	ws    workspace.ID
 	url   string
-	// http sends every request of a public route, held to Engine's OpenAPI
-	// file.
+
 	http      *http.Client
 	signer    *auth.InternalPrincipalSigner
 	principal auth.Principal
 	logs      *lockedBuffer
 	events    *InstanceEvents
-	// streams, clock and url are pod A's, the first hub server; addPod adds
-	// others on the same database.
+
 	streams *Streams
 	clock   *manualClock
 	pods    map[string]*hubPod
-	// client is the computer_hub database client every pod serves over, a
-	// pool of hubDB; owner writes as the table owner what no hub role may.
+
 	client   *dbconnect.Client
 	hubDB    *sql.DB
 	owner    *dbconnect.Client
 	logger   *slog.Logger
 	verifier *auth.InternalPrincipalVerifier
 	settings hubOptions
-	// pause, when set, holds the first statement whose SQL contains its
-	// match until the test releases it.
+
 	pause atomic.Pointer[statementPause]
-	// fail, when set, fails the first statement it selects.
+
 	fail atomic.Pointer[statementFault]
-	// recordStatements counts the statements that name the idempotency
-	// records table.
+
 	recordStatements atomic.Int64
-	// countPause, when set, holds every credential limit count that long
-	// after it returns, so concurrent issuances overlap between their count
-	// and their insert.
+
 	countPause atomic.Int64
-	// errorBodies holds every non-2xx body the test received.
+
 	errorBodies []string
 	mu          sync.Mutex
 }
 
 const hubTestPod = "computer-hub-test-0"
 
-// hubOptions are the fixture's settings beyond the credential lifetime.
 type hubOptions struct {
 	minCLIVersion, recommendedCLIVersion string
 	maxLifetime, streamMaxAge            time.Duration
@@ -97,7 +86,6 @@ func withStreamMaxAge(maxAge time.Duration) hubOption {
 	return func(o *hubOptions) { o.streamMaxAge = maxAge }
 }
 
-// hubPod is one computer-hub server of the fixture.
 type hubPod struct {
 	name     string
 	url      string
@@ -107,8 +95,6 @@ type hubPod struct {
 	metrics  *hubMetrics
 }
 
-// statementPause holds one statement until release closes; reached closes
-// when the statement arrives.
 type statementPause struct {
 	match   string
 	reached chan struct{}
@@ -116,15 +102,12 @@ type statementPause struct {
 	once    sync.Once
 }
 
-// pauseOn holds the next statement whose SQL contains match.
 func (f *hubFixture) pauseOn(match string) *statementPause {
 	pause := &statementPause{match: match, reached: make(chan struct{}), release: make(chan struct{})}
 	f.pause.Store(pause)
 	return pause
 }
 
-// statementFault selects the statements whose SQL contains match, or, with
-// whole, ends with it.
 type statementFault struct {
 	match string
 	whole bool
@@ -137,19 +120,12 @@ func (s statementFault) selects(sql string) bool {
 	return strings.Contains(sql, s.match)
 }
 
-// failOn fails the next statement whose SQL contains match, as a lost
-// database connection would.
 func (f *hubFixture) failOn(match string) { f.fail.Store(&statementFault{match: match}) }
 
-// failOnRead is failOn for a statement that ends with match: a read without
-// a lock clause, which only a request runs. Every pass of an open stream runs
-// the same read FOR SHARE and would take the fault from the request.
 func (f *hubFixture) failOnRead(match string) {
 	f.fail.Store(&statementFault{match: match, whole: true})
 }
 
-// awaitLockWait waits until a statement on the test database waits for a
-// lock.
 func (f *hubFixture) awaitLockWait() {
 	f.t.Helper()
 	waitUntil(f.t, func() bool {
@@ -193,8 +169,6 @@ func newHubFixture(t *testing.T, maxLifetime time.Duration, opts ...hubOption) *
 	return f
 }
 
-// addPod starts another computer-hub server named name on the fixture's
-// database, with its own streams, stream clock and listener.
 func (f *hubFixture) addPod(name string) *hubPod {
 	f.t.Helper()
 	pod := &hubPod{name: name, clock: newManualClock(), metrics: newHubMetrics()}
@@ -211,7 +185,7 @@ func (f *hubFixture) addPod(name string) *hubPod {
 		Events:                f.events,
 		Requests:              pod.requests,
 		Metrics:               pod.metrics,
-	}), WithClientRoutes(ClientRoutes{Database: f.client, MinCLIVersion: f.settings.minCLIVersion, Streams: pod.streams, GitProxyURL: testGitProxyURL}))
+	}), WithClientRoutes(ClientRoutes{Database: f.client, MinCLIVersion: f.settings.minCLIVersion, Streams: pod.streams}))
 	server := httptest.NewServer(BuildHTTPHandler(workload.NewReadiness(), router))
 	f.t.Cleanup(server.Close)
 	pod.url = server.URL
@@ -272,15 +246,11 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// do sends one request with a freshly minted principal. key, when not nil,
-// is the Idempotency-Key header's values.
 func (f *hubFixture) do(method, target string, key []string, body string) (int, []byte) {
 	f.t.Helper()
 	return f.send(false, method, target, key, body)
 }
 
-// doInvalid is do for a request that is outside the OpenAPI file on
-// purpose.
 func (f *hubFixture) doInvalid(method, target string, key []string, body string) (int, []byte) {
 	f.t.Helper()
 	return f.send(true, method, target, key, body)
@@ -358,7 +328,6 @@ func (f *hubFixture) count(query string, args ...any) int {
 	return n
 }
 
-// rowCounts counts the rows of the three instance tables.
 func (f *hubFixture) rowCounts() [3]int {
 	return [3]int{
 		f.count(`SELECT count(*) FROM instances`),
@@ -389,10 +358,6 @@ func requireAPIError(t *testing.T, status int, body []byte, wantStatus int, want
 	}
 }
 
-// TestInstanceCreationReplaysWithoutASecondInstance proves that a retried
-// creation and a retried response-delivery issuance return the committed
-// identities without a key, and that a changed request with a used key is a
-// conflict.
 func TestInstanceCreationReplaysWithoutASecondInstance(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	status, first := f.createInstance("create-1", `{"name":"laptop","credential":{}}`)
@@ -400,7 +365,7 @@ func TestInstanceCreationReplaysWithoutASecondInstance(t *testing.T) {
 		t.Fatalf("create = %d %+v", status, first)
 	}
 	instanceID, credentialID := first.Instance["id"].(string), first.Credential["id"].(string)
-	// The first response is lost; the retry has the same key and body.
+
 	status, replay := f.createInstance("create-1", `{ "credential": {}, "name": "laptop" }`)
 	if status != http.StatusCreated || replay.Instance["id"] != instanceID || replay.Credential["id"] != credentialID || replay.Credential["connection_key"] != nil {
 		t.Fatalf("replay = %d %+v; want the same IDs and connection_key null", status, replay)
@@ -426,9 +391,6 @@ func TestInstanceCreationReplaysWithoutASecondInstance(t *testing.T) {
 	}
 }
 
-// TestInstanceCreationBoundsNamesAndIdempotencyKeys proves the name and
-// Idempotency-Key bounds, and that a refused key is refused before any
-// idempotency record is read.
 func TestInstanceCreationBoundsNamesAndIdempotencyKeys(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	for _, tc := range []struct {
@@ -468,9 +430,6 @@ func TestInstanceCreationBoundsNamesAndIdempotencyKeys(t *testing.T) {
 	}
 }
 
-// TestIssuanceChecksTheInstanceAndTheKeyBeforeTheBody sends credential
-// issuances whose bodies exceed 1 MiB: an unknown instance answers 404 and a
-// repeated Idempotency-Key 400 naming it, each before the body is read.
 func TestIssuanceChecksTheInstanceAndTheKeyBeforeTheBody(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	_, created := f.createInstance("checks-create", `{"name":"laptop","credential":{}}`)
@@ -481,8 +440,6 @@ func TestIssuanceChecksTheInstanceAndTheKeyBeforeTheBody(t *testing.T) {
 	requireAPIError(t, status, body, http.StatusBadRequest, "invalid_request_error", "Idempotency-Key")
 }
 
-// TestAuditRecordsCarryTheWorkspaceAndTheRequestID creates an instance and
-// finds its issue audit record by the request-id the answer carried.
 func TestAuditRecordsCarryTheWorkspaceAndTheRequestID(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	token, err := f.signer.Mint(f.principal, http.MethodPost, "/v1/instances", "req_audit", time.Minute)
@@ -515,10 +472,6 @@ func TestAuditRecordsCarryTheWorkspaceAndTheRequestID(t *testing.T) {
 	t.Fatal("no audit record")
 }
 
-// TestCredentialLimitHoldsUnderConcurrentIssuance races ten response-delivery
-// issuances on an instance that holds one active credential. Each limit count
-// pauses after it returns, so without the instance lock every issuance would
-// count before any of them inserts.
 func TestCredentialLimitHoldsUnderConcurrentIssuance(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	_, created := f.createInstance("limit-create", `{"name":"laptop","credential":{}}`)
@@ -551,9 +504,6 @@ func TestCredentialLimitHoldsUnderConcurrentIssuance(t *testing.T) {
 	}
 }
 
-// TestNoConnectionKeyOutsideItsIssuanceResponse collects every key the hub
-// issued and searches every other response, the idempotency rows, and the
-// hub's log and audit output for it.
 func TestNoConnectionKeyOutsideItsIssuanceResponse(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	var keys []string
@@ -606,7 +556,7 @@ func TestNoConnectionKeyOutsideItsIssuanceResponse(t *testing.T) {
 	for _, key := range keys {
 		secret := strings.TrimPrefix(key, instance.KeyPrefix)
 		for _, text := range searched {
-			// row_to_json renders a bytea column as hexadecimal.
+
 			if strings.Contains(text, secret) || strings.Contains(text, hex.EncodeToString([]byte(secret))) {
 				t.Fatalf("a key appears outside its issuance response: %.200s", text)
 			}
@@ -614,9 +564,6 @@ func TestNoConnectionKeyOutsideItsIssuanceResponse(t *testing.T) {
 	}
 }
 
-// TestInstanceAndCredentialReadsShowStatesWithoutSecrets reads an active
-// instance, a deregistered tombstone, and active, revoked and expired
-// credentials.
 func TestInstanceAndCredentialReadsShowStatesWithoutSecrets(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	_, live := f.createInstance("read-live", `{"name":"laptop","credential":{}}`)
@@ -675,8 +622,6 @@ func sortedKeys(object map[string]any) []string {
 	return keys
 }
 
-// TestRevocationAndDeregistrationRepeatWithoutChange proves that repeated
-// revocations and deregistrations answer 204 and move no timestamp.
 func TestRevocationAndDeregistrationRepeatWithoutChange(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	_, created := f.createInstance("revoke-create", `{"name":"laptop","credential":{}}`)
@@ -738,8 +683,6 @@ func TestRevocationAndDeregistrationRepeatWithoutChange(t *testing.T) {
 	}
 }
 
-// TestCredentialExpiryIsBoundedAndResolvedOnce runs with a one-hour maximum
-// lifetime.
 func TestCredentialExpiryIsBoundedAndResolvedOnce(t *testing.T) {
 	f := newHubFixture(t, time.Hour)
 	within := time.Now().UTC().Add(59 * time.Minute).Truncate(time.Second)
@@ -770,7 +713,6 @@ func TestCredentialExpiryIsBoundedAndResolvedOnce(t *testing.T) {
 	}
 }
 
-// TestInstanceListPagesInCreationOrder lists 101 instances.
 func TestInstanceListPagesInCreationOrder(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	var created []string
@@ -834,8 +776,6 @@ func TestInstanceListPagesInCreationOrder(t *testing.T) {
 	requireAPIError(t, status, body, http.StatusBadRequest, "invalid_request_error", "page")
 }
 
-// A store fault on a management route answers 503 naming the store, and the
-// request's failure record carries the statement's error.
 func TestManagementStoreFaultRecordsItsCause(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	f.failOn("FROM instances")

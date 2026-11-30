@@ -20,13 +20,12 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// DiagnosticConfig is validated once at startup; changing it requires restart.
 type DiagnosticConfig struct {
 	Level           slog.Level
 	MaxRecordBytes  int
 	SummaryInterval time.Duration
 	Burst           int
-	// TraceEndpoint is the OTLP/gRPC collector; empty exports no span.
+
 	TraceEndpoint    string
 	TraceSampleRatio float64
 	SlowQuery        time.Duration
@@ -82,8 +81,7 @@ func DiagnosticConfigFromEnv(getenv func(string) string) (DiagnosticConfig, erro
 	}
 	if raw := getenv("TETRAL_DB_SLOW_QUERY_MS"); raw != "" {
 		n, err := strconv.ParseInt(raw, 10, 64)
-		// This threshold is not a query deadline. Its only upper bound is
-		// representability when converting integer milliseconds to duration.
+
 		if err != nil || strconv.FormatInt(n, 10) != raw || n < 1 || n > math.MaxInt64/int64(time.Millisecond) {
 			return cfg, NewConfigError("TETRAL_DB_SLOW_QUERY_MS must be a positive integer representable as a millisecond duration")
 		}
@@ -101,7 +99,6 @@ func DiagnosticConfigFromEnv(getenv func(string) string) (DiagnosticConfig, erro
 
 var traceSampleRatioPattern = regexp.MustCompile(`^(0|1)(\.[0-9]+)?$`)
 
-// recordTimeLayout writes UTC with exactly six fractional digits.
 const recordTimeLayout = "2006-01-02T15:04:05.000000Z"
 
 const diagnosticQueueCapacity = 64
@@ -116,7 +113,6 @@ var diagnosticInstanceID = func() string {
 	return hex.EncodeToString(b[:])
 }()
 
-// DiagnosticStats accounts for best-effort losses without recursively logging them.
 type DiagnosticStats struct {
 	Emitted, Dropped, SinkFailures, Suppressed, Filtered uint64
 	LimiterEntries, Queued                               int
@@ -139,13 +135,9 @@ type diagnosticState struct {
 }
 type diagnosticWriter interface{ Write([]byte) (int, error) }
 
-// ProcessLogger owns exactly one worker and one fixed queue. The producer never
-// waits for stderr. Close is budget-limited; an arbitrary io.Writer cannot be
-// canceled. If a write never returns, only that single worker remains blocked;
-// it cannot retain further per-record workers or unbounded queued data.
 type ProcessLogger struct {
 	Logger *slog.Logger
-	// Telemetry is the process's recording owner, installed with Logger.
+
 	Telemetry *Telemetry
 	state     *diagnosticState
 	queue     chan []byte
@@ -163,8 +155,7 @@ func NewProcessLogger(writer io.Writer, service, environment, version string, cf
 	owner.Logger = newDiagnosticLogger(owner, service, environment, version, owner.state)
 	options := TelemetryOptions{Service: service, Environment: environment, Version: version, Logger: owner.Logger, SampleRatio: cfg.TraceSampleRatio, SlowQuery: cfg.SlowQuery}
 	if cfg.TraceEndpoint != "" {
-		// The exporter fails only on options the configuration parse already
-		// refused, so a failure here keeps spans local instead of failing start.
+
 		if exporter, err := newOTLPExporter(cfg.TraceEndpoint); err == nil {
 			options.Exporter = exporter
 		}
@@ -208,7 +199,6 @@ func (p *ProcessLogger) Write(line []byte) (int, error) {
 	return len(line), nil
 }
 
-// CloseWithBudget is suitable for deferred command cleanup, after business resources close.
 func (p *ProcessLogger) CloseWithBudget() {
 	ctx, cancel := context.WithTimeout(context.Background(), diagnosticCloseTimeout)
 	defer cancel()
@@ -220,8 +210,7 @@ func (p *ProcessLogger) Close(ctx context.Context) {
 		ctx, cancel = context.WithTimeout(context.Background(), diagnosticCloseTimeout)
 		defer cancel()
 	}
-	// Records are written first, so that a collector that never answers
-	// costs only spans: their export gets what is left of ctx.
+
 	p.state.flush(p)
 	p.mu.Lock()
 	if !p.closed {
@@ -397,14 +386,10 @@ type diagnosticHandler struct {
 	group  string
 }
 
-// Enabled lets every record of a test binary reach Handle, which checks it
-// for a failure written outside the entry before the level drops it.
 func (h *diagnosticHandler) Enabled(_ context.Context, level slog.Level) bool {
 	return failOnUndeclared || h.passes(level)
 }
 
-// passes reports whether the level set writes a record of level, and counts
-// the record as filtered when it does not.
 func (h *diagnosticHandler) passes(level slog.Level) bool {
 	h.state.mu.Lock()
 	threshold := h.state.cfg.Level
@@ -496,9 +481,6 @@ func (h *diagnosticHandler) Handle(ctx context.Context, r slog.Record) (err erro
 	return nil
 }
 
-// recordFields collects a record's fields under the field rules: the
-// context's correlation fields, the handler's attributes, the record's own,
-// the active span and the process's base fields.
 func (h *diagnosticHandler) recordFields(ctx context.Context, r slog.Record) map[string]any {
 	fields := map[string]any{}
 	visited := 0
@@ -548,9 +530,6 @@ func (h *diagnosticHandler) recordFields(ctx context.Context, r slog.Record) map
 	return fields
 }
 
-// writeInvalidEvent writes diagnostic.invalid_event in place of a record the
-// rules refuse: it keeps the record's correlation fields, names the refused
-// event and the reason, and drops every error field.
 func (h *diagnosticHandler) writeInvalidEvent(r slog.Record, fields map[string]any, event, reason string) {
 	for key := range fields {
 		if strings.HasPrefix(key, "error.") {
@@ -567,8 +546,6 @@ func (h *diagnosticHandler) writeInvalidEvent(r slog.Record, fields map[string]a
 	h.finishRecord(r, fields, "diagnostic.invalid_event")
 }
 
-// finishRecord names the record's event, which is event when given and the
-// record's message otherwise, adds the fields the writer owns and emits it.
 func (h *diagnosticHandler) finishRecord(r slog.Record, fields map[string]any, event string) {
 	service, _ := h.base["service.name"].(string)
 	if event == "" {
@@ -602,10 +579,6 @@ func (h *diagnosticHandler) finishRecord(r slog.Record, fields map[string]any, e
 	h.state.emit(h.writer, r.Level, fields)
 }
 
-// diagnosticSensitiveKey and diagnosticSensitiveValue match what
-// sensitiveKeyPattern and sensitiveValuePattern match in
-// internal/ts-observability/src/fields.ts, the TypeScript copy; a change to
-// one copy is made to the other in the same change.
 var diagnosticSensitiveKey = regexp.MustCompile(`(?i)(^|[._-])(authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|secret|password|engine[_-]?vault[_-]?key|body|content|prompt|reasoning|arguments|payload|stack|headers|sql|exception|tool_result|provider_response)([._-]|$)|^(authorizationToken|apiKey|accessToken|refreshToken|sessionToken|clientSecret|secretAccessKey|engineVaultKey)$`)
 var diagnosticSensitiveValue = regexp.MustCompile(`(?i)Bearer\s+\S+|(?:^|[^A-Za-z0-9])(?:sk|ant|ghp|github)[-_][A-Za-z0-9._-]{8,}|(?:access_token|refresh_token|client_secret|token)=|https?://`)
 
@@ -674,9 +647,6 @@ func (w promptDiagnosticWriter) Write(line []byte) (int, error) {
 	return len(line), nil
 }
 
-// DiagnosticMetrics finds the owned shared handler; unrelated injected loggers expose no series.
-// The queue gauge reports the ProcessLogger queue when that owner is the handler's
-// writer, and zero for prompt synchronous writers, which hold no queued records.
 func DiagnosticMetrics(logger *slog.Logger) MetricsCollector {
 	return func(context.Context) ([]Metric, error) {
 		if logger == nil {
@@ -695,20 +665,8 @@ func DiagnosticMetrics(logger *slog.Logger) MetricsCollector {
 	}
 }
 
-// DiagnosticMetricsText is suitable for existing service-local metrics renderers.
-func DiagnosticMetricsText(logger *slog.Logger) string {
-	metrics, _ := DiagnosticMetrics(logger)(context.Background())
-	var b strings.Builder
-	headers := map[string]bool{}
-	for _, metric := range metrics {
-		writeMetric(&b, headers, metric)
-	}
-	return b.String()
-}
-
 var diagnosticEventPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,127}$`)
 
-// Event names are stable owner-controlled identifiers, never arbitrary messages or payloads.
 func safeDiagnosticEvent(event string) string {
 	if !diagnosticEventPattern.MatchString(event) || diagnosticSensitiveValue.MatchString(event) {
 		return "diagnostic.invalid_event"
@@ -716,9 +674,6 @@ func safeDiagnosticEvent(event string) string {
 	return event
 }
 
-// InstallDefaultLogger gives legacy package-level diagnostics the process's owned sink.
-// Process composition installs it before constructing dependencies and restores after cleanup.
-// A logger that a ProcessLogger owns also installs that owner's Telemetry.
 func InstallDefaultLogger(logger *slog.Logger) func() {
 	previous := slog.Default()
 	slog.SetDefault(logger)
@@ -754,8 +709,6 @@ func safeDiagnosticResource(value string) string {
 	return boundedDiagnosticString(value)
 }
 
-// ComponentLogger uses the installed process sink. Embedded components without
-// a process owner opt out; callers may inject an explicit prompt test writer.
 func ComponentLogger(service string) *slog.Logger {
 	logger := slog.Default()
 	if _, owned := logger.Handler().(*diagnosticHandler); owned {

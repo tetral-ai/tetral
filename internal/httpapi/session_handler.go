@@ -25,7 +25,6 @@ const sessionBodyByteCap = 1 << 20
 type sessionService interface {
 	LookupSession(context.Context, workspace.ID, string) (string, error)
 	LookupThread(context.Context, workspace.ID, string, string) (string, error)
-	LookupResource(context.Context, workspace.ID, string, string) (string, error)
 	LookupSessionDeletion(context.Context, workspace.ID, string) (string, error)
 	Create(rctx context.Context, ws workspace.ID, request session.CreateRequest) (*session.Response, error)
 	Get(rctx context.Context, ws workspace.ID, sessionID string) (*session.Response, error)
@@ -36,12 +35,7 @@ type sessionService interface {
 	Update(rctx context.Context, ws workspace.ID, sessionID string, request session.UpdateRequest) (*session.Response, error)
 	Archive(rctx context.Context, ws workspace.ID, sessionID string) (*session.Response, error)
 	Delete(rctx context.Context, ws workspace.ID, sessionID string) (*session.DeleteResponse, error)
-	AddResource(rctx context.Context, ws workspace.ID, sessionID string, request session.ResourceRequest) error
-	ListResources(rctx context.Context, ws workspace.ID, sessionID string, options session.ResourceListOptions) (*session.ResourceListResult, error)
-	GetResource(rctx context.Context, ws workspace.ID, sessionID string, resourceID string) (*session.ResourceResponse, error)
-	UpdateResource(rctx context.Context, ws workspace.ID, sessionID string, resourceID string, token string) (*session.ResourceResponse, error)
-	DeleteResource(rctx context.Context, ws workspace.ID, sessionID string, resourceID string) error
-	AddComputer(rctx context.Context, ws workspace.ID, sessionID string, request session.ComputerRequest, idempotency session.Idempotency) (*computer.Object, error)
+	AddComputer(rctx context.Context, ws workspace.ID, sessionID string, entry computer.Entry, idempotency session.Idempotency) (*computer.Object, error)
 	GetComputer(rctx context.Context, ws workspace.ID, sessionID string, computerID string) (*computer.Object, error)
 	RemoveComputer(rctx context.Context, ws workspace.ID, sessionID string, computerID string) (*computer.Object, error)
 	AddDrive(rctx context.Context, ws workspace.ID, sessionID string, binding session.DriveBinding) (*session.DriveBinding, error)
@@ -64,7 +58,6 @@ type createSessionHTTPRequest struct {
 	Drives        json.RawMessage         `json:"drives"`
 	Title         *string                 `json:"title"`
 	Metadata      json.RawMessage         `json:"metadata"`
-	Resources     []resourceHTTPRequest   `json:"resources"`
 	VaultIDs      json.RawMessage         `json:"vault_ids"`
 	Providers     json.RawMessage         `json:"providers"`
 }
@@ -73,177 +66,6 @@ type agentReferenceHTTPRequest struct {
 	Type    json.RawMessage `json:"type"`
 	ID      json.RawMessage `json:"id"`
 	Version json.RawMessage `json:"version,omitempty"`
-}
-
-type resourceHTTPRequest struct {
-	Type               strictSessionJSONString `json:"type"`
-	MountPath          *string                 `json:"mount_path"`
-	URL                strictSessionJSONString `json:"url"`
-	AuthorizationToken strictSessionJSONString `json:"authorization_token"`
-	Checkout           *session.GitHubCheckout `json:"checkout"`
-	GitIdentity        *session.GitIdentity    `json:"git_identity"`
-}
-
-func (r *resourceHTTPRequest) UnmarshalJSON(raw []byte) error {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	var fields map[string]json.RawMessage
-	if err := decoder.Decode(&fields); err != nil {
-		return err
-	}
-	var extra json.RawMessage
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return errors.New("invalid resource object")
-	}
-	if fields == nil {
-		return errors.New("resource must be an object")
-	}
-	for field := range fields {
-		if !knownSessionResourceHTTPField(field) {
-			return errors.New("unknown resource field")
-		}
-	}
-	if err := unmarshalSessionResourceStringField(fields, "type", &r.Type); err != nil {
-		return err
-	}
-	if err := unmarshalSessionResourceStringField(fields, "url", &r.URL); err != nil {
-		return err
-	}
-	if err := unmarshalSessionResourceStringField(fields, "authorization_token", &r.AuthorizationToken); err != nil {
-		return err
-	}
-	if rawMountPath, ok := fields["mount_path"]; ok {
-		if !bytes.Equal(bytes.TrimSpace(rawMountPath), []byte("null")) {
-			var mountPath string
-			if err := json.Unmarshal(rawMountPath, &mountPath); err != nil {
-				return err
-			}
-			r.MountPath = &mountPath
-		}
-	}
-	if rawCheckout, ok := fields["checkout"]; ok {
-		checkout, err := decodeSessionGitHubCheckout(rawCheckout)
-		if err != nil {
-			return err
-		}
-		r.Checkout = checkout
-	}
-	if rawGitIdentity, ok := fields["git_identity"]; ok {
-		identity, err := decodeSessionGitIdentity(rawGitIdentity)
-		if err != nil {
-			return err
-		}
-		r.GitIdentity = identity
-	}
-	return nil
-}
-
-func knownSessionResourceHTTPField(field string) bool {
-	switch field {
-	case "type", "mount_path", "url", "authorization_token", "checkout", "git_identity":
-		return true
-	default:
-		return false
-	}
-}
-
-func unmarshalSessionResourceStringField(fields map[string]json.RawMessage, field string, target *strictSessionJSONString) error {
-	raw, ok := fields[field]
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(raw, target)
-}
-
-func decodeSessionGitHubCheckout(raw json.RawMessage) (*session.GitHubCheckout, error) {
-	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return nil, errors.New("checkout must be an object")
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return nil, errors.New("checkout must be an object")
-	}
-	for field := range fields {
-		if field != "type" && field != "name" && field != "sha" {
-			return nil, errors.New("unknown checkout field")
-		}
-	}
-	rawType, ok := fields["type"]
-	if !ok || bytes.Equal(bytes.TrimSpace(rawType), []byte("null")) {
-		return nil, errors.New("checkout.type is required")
-	}
-	var checkoutType string
-	if err := json.Unmarshal(rawType, &checkoutType); err != nil {
-		return nil, errors.New("checkout.type must be a string")
-	}
-	decodeRequired := func(field string) (string, error) {
-		valueRaw, present := fields[field]
-		if !present || bytes.Equal(bytes.TrimSpace(valueRaw), []byte("null")) {
-			return "", errors.New("checkout." + field + " is required")
-		}
-		var value string
-		if err := json.Unmarshal(valueRaw, &value); err != nil || value == "" {
-			return "", errors.New("checkout." + field + " must be a non-empty string")
-		}
-		return value, nil
-	}
-	switch checkoutType {
-	case "branch":
-		if _, ok := fields["sha"]; ok {
-			return nil, errors.New("checkout.sha is not allowed for branch")
-		}
-		name, err := decodeRequired("name")
-		if err != nil {
-			return nil, err
-		}
-		return &session.GitHubCheckout{Type: checkoutType, Name: name}, nil
-	case "commit":
-		if _, ok := fields["name"]; ok {
-			return nil, errors.New("checkout.name is not allowed for commit")
-		}
-		sha, err := decodeRequired("sha")
-		if err != nil {
-			return nil, err
-		}
-		return &session.GitHubCheckout{Type: checkoutType, SHA: sha}, nil
-	default:
-		return nil, errors.New("checkout.type is unsupported")
-	}
-}
-
-func decodeSessionGitIdentity(raw json.RawMessage) (*session.GitIdentity, error) {
-	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return nil, errors.New("git_identity must be an object")
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return nil, errors.New("git_identity must be an object")
-	}
-	for field := range fields {
-		if field != "name" && field != "email" {
-			return nil, errors.New("unknown git_identity field")
-		}
-	}
-	decodeRequired := func(field string) (string, error) {
-		valueRaw, present := fields[field]
-		if !present || bytes.Equal(bytes.TrimSpace(valueRaw), []byte("null")) {
-			return "", errors.New("git_identity." + field + " is required")
-		}
-		var value string
-		if err := json.Unmarshal(valueRaw, &value); err != nil || value == "" {
-			return "", errors.New("git_identity." + field + " must be a non-empty string")
-		}
-		return value, nil
-	}
-	name, err := decodeRequired("name")
-	if err != nil {
-		return nil, err
-	}
-	email, err := decodeRequired("email")
-	if err != nil {
-		return nil, err
-	}
-	return &session.GitIdentity{Name: name, Email: email}, nil
 }
 
 type strictSessionJSONString string
@@ -275,7 +97,7 @@ func (h *SessionHandler) createSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	var computers []session.ComputerRequest
+	var computers []computer.Entry
 	computersPresent := present(httpRequest.Computers)
 	if computersPresent {
 		if computers, err = parseComputerEntries(httpRequest.Computers); err != nil {
@@ -309,10 +131,6 @@ func (h *SessionHandler) createSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	resources := make([]session.ResourceRequest, 0, len(httpRequest.Resources))
-	for _, resource := range httpRequest.Resources {
-		resources = append(resources, resource.toServiceRequest())
-	}
 	providers, _, err := parseSessionProviderSelectors(httpRequest.Providers)
 	if err != nil {
 		writeError(w, r, err)
@@ -336,7 +154,6 @@ func (h *SessionHandler) createSession(w http.ResponseWriter, r *http.Request) {
 		Drives:           drives,
 		Title:            httpRequest.Title,
 		Metadata:         metadata,
-		Resources:        resources,
 		VaultIDs:         vaultIDs,
 		Providers:        providers,
 		Idempotency:      idempotency,
@@ -615,148 +432,6 @@ func (h *SessionHandler) deleteSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, r, http.StatusOK, response)
-}
-
-func (h *SessionHandler) addResource(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	var httpRequest resourceHTTPRequest
-	if err := decodeStrictSessionBody(w, r, &httpRequest); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	ws, err := requestWorkspace(r.Context())
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	writeError(w, r, h.service.AddResource(r.Context(), ws, chi.URLParam(r, "session_id"), httpRequest.toServiceRequest()))
-}
-
-func (h *SessionHandler) updateResource(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	var raw map[string]json.RawMessage
-	if err := decodeStrictSessionBody(w, r, &raw); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if len(raw) != 1 {
-		writeError(w, r, &ValidationError{Message: "only authorization_token can be updated"})
-		return
-	}
-	value, ok := raw["authorization_token"]
-	if !ok {
-		writeError(w, r, &ValidationError{Message: "only authorization_token can be updated"})
-		return
-	}
-	var token string
-	if err := json.Unmarshal(value, &token); err != nil || token == "" {
-		writeError(w, r, &ValidationError{Message: "authorization_token is required"})
-		return
-	}
-	ws, err := requestWorkspace(r.Context())
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	response, err := h.service.UpdateResource(r.Context(), ws, chi.URLParam(r, "session_id"), chi.URLParam(r, "resource_id"), token)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	WriteJSON(w, r, http.StatusOK, response)
-}
-
-func (h *SessionHandler) listResources(w http.ResponseWriter, r *http.Request) {
-	options, err := parseSessionResourceListOptions(r)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	ws, err := requestWorkspace(r.Context())
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	response, err := h.service.ListResources(r.Context(), ws, chi.URLParam(r, "session_id"), options)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !authorizeReadResource(w, r, ws, "session", chi.URLParam(r, "session_id")) {
-		return
-	}
-	WriteJSON(w, r, http.StatusOK, response)
-}
-
-func (h *SessionHandler) getResource(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	ws, err := requestWorkspace(r.Context())
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	response, err := h.service.GetResource(r.Context(), ws, chi.URLParam(r, "session_id"), chi.URLParam(r, "resource_id"))
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !authorizeReadResource(w, r, ws, "session_resource", response.ID) {
-		return
-	}
-	WriteJSON(w, r, http.StatusOK, response)
-}
-
-func (h *SessionHandler) deleteResource(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if err := requireEmptySessionBody(w, r); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	ws, err := requestWorkspace(r.Context())
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	writeError(w, r, h.service.DeleteResource(r.Context(), ws, chi.URLParam(r, "session_id"), chi.URLParam(r, "resource_id")))
-}
-
-func (r resourceHTTPRequest) toServiceRequest() session.ResourceRequest {
-	return session.ResourceRequest{
-		Type:               string(r.Type),
-		MountPath:          r.MountPath,
-		GitHubURL:          string(r.URL),
-		AuthorizationToken: string(r.AuthorizationToken),
-		Checkout:           cloneSessionGitHubCheckout(r.Checkout),
-		GitIdentity:        cloneSessionGitIdentity(r.GitIdentity),
-	}
-}
-
-func cloneSessionGitIdentity(identity *session.GitIdentity) *session.GitIdentity {
-	if identity == nil {
-		return nil
-	}
-	copyValue := *identity
-	return &copyValue
-}
-
-func cloneSessionGitHubCheckout(checkout *session.GitHubCheckout) *session.GitHubCheckout {
-	if checkout == nil {
-		return nil
-	}
-	copyValue := *checkout
-	return &copyValue
 }
 
 func parseCreateSessionMetadata(raw json.RawMessage) (map[string]string, error) {
@@ -1046,25 +721,6 @@ func parseSessionListOptions(r *http.Request) (session.ListOptions, error) {
 			}
 			*target = &parsed
 		}
-	}
-	return options, nil
-}
-
-func parseSessionResourceListOptions(r *http.Request) (session.ResourceListOptions, error) {
-	values, err := parseStrictSessionQuery(r, []string{"limit", "page", "beta"})
-	if err != nil {
-		return session.ResourceListOptions{}, err
-	}
-	if err := requireSessionBetaQuery(values); err != nil {
-		return session.ResourceListOptions{}, err
-	}
-	limit, err := parseSessionLimit(values)
-	if err != nil {
-		return session.ResourceListOptions{}, err
-	}
-	options := session.ResourceListOptions{Limit: limit}
-	if rawValues, ok := values["page"]; ok {
-		options.Page = rawValues[0]
 	}
 	return options, nil
 }

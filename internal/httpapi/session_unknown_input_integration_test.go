@@ -19,7 +19,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-func TestSessionIntegrationRefusesUnknownResourceTypesAndNonTextBlocksWithoutRowChanges(t *testing.T) {
+func TestSessionIntegrationRefusesNonTextBlocksWithoutRowChanges(t *testing.T) {
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}
@@ -33,15 +33,13 @@ func TestSessionIntegrationRefusesUnknownResourceTypesAndNonTextBlocksWithoutRow
 		httpapi.WithAuthenticator(authenticator),
 		httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(events)))
 
-	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"environment_id":"env_http_session","vault_ids":[],"resources":[{"type":"github_repository","url":"https://github.com/tetral-ai/tetral.git","authorization_token":"github_token_unknown_input","checkout":{"type":"branch","name":"main"}}]}`)
+	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"environment_id":"env_http_session","vault_ids":[]}`)
 	if created.Status != string(session.StatusIdle) {
 		t.Fatalf("created session status = %s; want idle", created.Status)
 	}
 	counts := loadSessionIntegrationOwnedRowCounts(t, adminDB, workspace.DefaultID)
 	rows := loadSessionRowsSnapshot(t, adminDB, created.ID)
 
-	const unknownType = "invalid session resource type"
-	const fixedRepositories = "a computer's repositories are fixed once it is added; only the authorization_token can be updated"
 	const unknownBlock = "content block type must be text, image or document"
 	requests := []struct {
 		name     string
@@ -50,15 +48,6 @@ func TestSessionIntegrationRefusesUnknownResourceTypesAndNonTextBlocksWithoutRow
 		body     string
 		wantText string
 	}{
-		{name: "session creation with an unknown resource type", outside: true, path: "/v1/sessions?beta=true",
-			body:     `{"agent":{"type":"agent","id":"agent_http_session","version":2},"environment_id":"env_http_session","vault_ids":[],"resources":[{"type":"no_such_type"}]}`,
-			wantText: unknownType},
-		{name: "resource addition with an unknown resource type", path: "/v1/sessions/" + created.ID + "/resources?beta=true",
-			body:     `{"type":"no_such_type"}`,
-			wantText: unknownType},
-		{name: "resource addition with a github_repository", outside: true, path: "/v1/sessions/" + created.ID + "/resources?beta=true",
-			body:     `{"type":"github_repository","url":"https://github.com/tetral-ai/tetral.git","authorization_token":"github_token_unknown_input_added","checkout":{"type":"branch","name":"main"}}`,
-			wantText: fixedRepositories},
 		{name: "user message with an audio block", outside: true, path: "/v1/sessions/" + created.ID + "/events?beta=true",
 			body:     `{"events":[{"type":"user.message","content":[{"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":"UklGRg=="}}]}]}`,
 			wantText: unknownBlock},

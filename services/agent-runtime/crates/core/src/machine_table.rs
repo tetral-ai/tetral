@@ -9,7 +9,6 @@ pub struct MachineRow {
     pub kind: MachineKind,
     pub working_directory: String,
     pub networking: Value,
-    pub repositories: Vec<Repository>,
     pub drive_exclude: Vec<DriveExclude>,
 }
 
@@ -17,12 +16,6 @@ pub struct MachineRow {
 pub enum MachineKind {
     Cloud,
     User,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Repository {
-    pub url: String,
-    pub path: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,14 +35,7 @@ struct WireRow {
     kind: String,
     working_directory: String,
     networking: Value,
-    repositories: Vec<WireRepository>,
     drive_exclude: Vec<WireDriveExclude>,
-}
-
-#[derive(Deserialize)]
-struct WireRepository {
-    url: String,
-    path: String,
 }
 
 #[derive(Deserialize)]
@@ -135,14 +121,6 @@ fn machine_row(row: WireRow) -> Result<MachineRow, MachineTableParseFailure> {
         kind,
         working_directory: row.working_directory,
         networking: row.networking,
-        repositories: row
-            .repositories
-            .into_iter()
-            .map(|repository| Repository {
-                url: repository.url,
-                path: repository.path,
-            })
-            .collect(),
         drive_exclude: row
             .drive_exclude
             .into_iter()

@@ -17,7 +17,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// ServiceName names the service in records, metrics and its declarations.
 const ServiceName = "computer-hub"
 
 const (
@@ -36,7 +35,6 @@ const (
 	EnvStreamDrainWindow          = "TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW"
 	EnvDriveUploadBudget          = "TETRAL_COMPUTER_HUB_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE"
 	EnvServerURL                  = "TETRAL_COMPUTER_HUB_SERVER_URL"
-	EnvGitProxyURL                = "TETRAL_COMPUTER_HUB_GIT_PROXY_URL"
 
 	DefaultHTTPAddress           = ":8080"
 	DefaultMetricsAddress        = ":8081"
@@ -45,15 +43,10 @@ const (
 	DefaultStreamMaxAge          = 30 * time.Minute
 	DefaultStreamDrainWindow     = 10 * time.Second
 
-	// MaxStreamDrainWindow keeps the stream drain, the listeners' drain and
-	// the process exit margin inside the 30-second termination grace period.
 	MaxStreamDrainWindow = 15 * time.Second
 
-	// maxPodNameLength is the longest Kubernetes object name.
 	maxPodNameLength = 253
 
-	// ShutdownTimeout bounds the drain of each listener after shutdown
-	// begins.
 	ShutdownTimeout = 10 * time.Second
 )
 
@@ -61,8 +54,6 @@ type Env interface {
 	Getenv(string) string
 }
 
-// Config is the validated process configuration. The blob store settings are
-// internal/blob's TETRAL_BLOB_* variables, read by blob.LoadConfig.
 type Config struct {
 	HTTPTransport         transportsecurity.HTTPConfig
 	HTTPAddress           string
@@ -73,34 +64,23 @@ type Config struct {
 	DeploymentEnvironment string
 	ServiceVersion        string
 	PrincipalVerifier     *auth.InternalPrincipalVerifier
-	// MaxCredentialLifetime bounds how far ahead an issued credential's
-	// expires_at may lie, and is the lifetime of one issued without it.
+
 	MaxCredentialLifetime time.Duration
-	// PageTokenKey signs the list page tokens; every hub pod holds the same
-	// 32 bytes.
+
 	PageTokenKey []byte
-	// MinCLIVersion refuses a ready from an older CLI; RecommendedCLIVersion,
-	// never lower, marks older CLIs cli_update_available. Both are semantic
-	// versions without a "v" prefix.
+
 	MinCLIVersion         string
 	RecommendedCLIVersion string
-	// PodName names this pod: the hub_pod of the connections whose streams
-	// it holds, and the name its connection notice channel is derived from.
+
 	PodName string
-	// StreamMaxAge, plus a random extra of up to a tenth of it drawn per
-	// stream, is how long a stream lasts before a stream-only disconnect.
+
 	StreamMaxAge time.Duration
-	// StreamDrainWindow is the time over which a stopping pod spreads the
-	// stream-only disconnects of its streams.
+
 	StreamDrainWindow time.Duration
-	// DriveUploadBudgetBytesPerMinute is the per-minute amount of each
-	// Workspace's upload budget, which the api shares.
+
 	DriveUploadBudgetBytesPerMinute int64
-	// ServerURL is the Engine base URL a claim's bootstrap gives the CLI.
+
 	ServerURL string
-	// GitProxyURL is git-proxy's public origin, the git_proxy_url of every
-	// git ticket.
-	GitProxyURL string
 }
 
 func ConfigFromEnv(env Env) (Config, error) {
@@ -172,10 +152,6 @@ func ConfigFromEnv(env Env) (Config, error) {
 	if parsed, err := url.Parse(cfg.ServerURL); err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
 		return Config{}, workload.NewConfigError(EnvServerURL + " must be the absolute http or https Engine base URL")
 	}
-	cfg.GitProxyURL = strings.TrimSpace(env.Getenv(EnvGitProxyURL))
-	if !httpsOrigin(cfg.GitProxyURL) {
-		return Config{}, workload.NewConfigError(EnvGitProxyURL + " must be git-proxy's https origin: scheme, host and optional port, with no path and no trailing /")
-	}
 	cfg.DriveUploadBudgetBytesPerMinute = drive.DefaultUploadBudgetBytesPerMinute
 	if raw := strings.TrimSpace(env.Getenv(EnvDriveUploadBudget)); raw != "" {
 		cfg.DriveUploadBudgetBytesPerMinute, err = strconv.ParseInt(raw, 10, 64)
@@ -186,8 +162,6 @@ func ConfigFromEnv(env Env) (Config, error) {
 	return cfg, nil
 }
 
-// durationOrDefault parses a positive Go duration, or returns fallback for
-// an empty value.
 func durationOrDefault(raw string, fallback time.Duration) (time.Duration, error) {
 	if raw = strings.TrimSpace(raw); raw == "" {
 		return fallback, nil
@@ -199,9 +173,6 @@ func durationOrDefault(raw string, fallback time.Duration) (time.Duration, error
 	return value, err
 }
 
-// semanticVersion reports whether version is a full semantic version
-// (major.minor.patch with optional pre-release and build) without a "v"
-// prefix; golang.org/x/mod/semver alone also admits "1" and "1.2".
 func semanticVersion(version string) bool {
 	core, _, _ := strings.Cut(version, "+")
 	core, _, _ = strings.Cut(core, "-")
@@ -213,12 +184,4 @@ func valueOrDefault(value, fallback string) string {
 		return fallback
 	}
 	return value
-}
-
-// httpsOrigin reports whether raw is an https origin: scheme, host and
-// optional port, with no path, query, fragment, user or trailing /.
-func httpsOrigin(raw string) bool {
-	parsed, err := url.Parse(raw)
-	return err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.Hostname() != "" && parsed.User == nil &&
-		parsed.Path == "" && parsed.RawQuery == "" && parsed.Fragment == "" && !parsed.ForceQuery && parsed.Opaque == "" && raw == "https://"+parsed.Host
 }

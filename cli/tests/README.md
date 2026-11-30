@@ -34,10 +34,6 @@ the isolated harness tests without starting the CLI.
   removing them preserves reuse of direct builds while Cargo supplies each
   package's own metadata. Toolchain selection and user build settings remain
   inherited.
-- Repository preparation process cases run on Linux. Both Linux and macOS
-  support preparation isolation; these cases cover ordinary configured Git,
-  protected resources, mount availability and the complete child lifetime.
-  The Linux runs do not certify automatic repository preparation on macOS.
 - A test starts `tetral` as a child process whose environment holds only what
   the test sets (`run::Tetral`), its state on a temporary directory, and wires
   it to the test's `Seams` socket when the test drives its clock or barriers.
@@ -113,10 +109,9 @@ the isolated harness tests without starting the CLI.
   started through `run::Tetral`, its start, and its exit as the test saw it
   or, at the failure, whether it still ran; each control the test sent the
   reference control server; each request on Engine's side at its arrival and
-  how it ended, as far as that server could know; each request the Git
-  server answered; each step of a seam clock, each barrier a process waited
-  at and each count it reported; and each panic with its thread. The
-  reference control server's and the Git server's own stderr go to the
+  how it ended, as far as that server could know; each step of a seam clock,
+  each barrier a process waited at and each count it reported; and each panic
+  with its thread. The reference control server's own stderr goes to the
   console instead. `<record>.reference-<n>.json` holds that server's traffic
   and state at the failure. The harness writes them from a panic hook, so a
   test needs no code of its own for them, and prints where they are and the
@@ -132,12 +127,6 @@ the isolated harness tests without starting the CLI.
   `bwrap`'s digest, and of the reference control server.
 - `src/reference.rs`: `ReferenceServer`, the server as a process, its startup
   input, its controls and its request log.
-- `src/git_server.rs`: `GitServer`, a loopback Git smart-HTTP server over
-  HTTPS with a test certificate that stands in for git-proxy: it serves only
-  `/github.com/<owner>/<repo>`, accepts only the current tickets the
-  reference control server issued (`ReferenceServer::current_tickets`),
-  records each request, answers a clone with a fault and holds a pack
-  response until released.
 - `src/sessions.rs`: issuing `session.prepare`, the reports that answer it,
   the App Server's Sessions and a new connection between preparations.
 - `src/run.rs`: `Tetral`, a command line of the `tetral` under test or of a
@@ -213,7 +202,11 @@ the isolated harness tests without starting the CLI.
 - `src/cases.rs`: the cases of one direction of
   `protocol/behaviour-v1.cases.json`, and `Bound`, the matching of a message
   against what a case writes, with the references and matchers that the
-  CLI-direction cases use. A message the CLI sent binds no reference.
+  CLI-direction cases use: references inside strings, `$capture`, `$value`
+  and `$absent`. Any other member that starts with `$` fails the match, so a
+  case with a matcher this harness lacks fails instead of passing unchecked.
+  A reference is bound by a state or by a message the server wrote; one the
+  CLI sent binds no reference, and an unbound reference there fails.
 - `src/isolation.rs`: the isolation suites' shared world of canonical
   directories, run through the isolation harness (`World`) or as tool calls
   of an App Server against its own paths (`Served`), and the probe tables and
@@ -231,8 +224,6 @@ the isolated harness tests without starting the CLI.
   exit, with an effect file, and with media of given sizes; run as
   `<driver> --version`, the line it prints and its exit status, or no exit
   until its parent process ends.
-- `src/bin/failing-launcher.rs`: a `bwrap` that launches nothing, writing the
-  file `stderr` beside it to stderr and exiting 1.
 - `tests/configure.rs`: `tetral configure` and `tetral --version`: the refused
   arguments, bootstraps, apps and control paths with the root unchanged, the
   size limit and private modes of a new root, each failure code, configure
@@ -292,27 +283,6 @@ the isolated harness tests without starting the CLI.
   shutdown, the listing of a staged and of a failed preparation, reports
   refused as answering no issued instruction, a new binding refused by a
   full replay ledger, and a preparation that names an earlier connection.
-- `tests/repositories.rs`: a cloud computer's repositories against the
-  reference control server and `GitServer` with real `git`: repository paths
-  in the state root, a refused or empty ticket, a clone of a default branch,
-  a branch and a commit, a missing branch, an existing folder, a reuse with
-  the new ticket, unchanged global Git configuration, the cause of each
-  failed clone and its message's limit, a repository inside one whose clone
-  failed (no Git work, and both cloned at the next preparation), a close
-  that cannot delete a repository (listed in the closed report, which comes
-  again unchanged after a lost answer), a preparation without repositories
-  that runs no `git`, on a user computer and with a working directory to make,
-  and a clone that finishes after its connection ended without starting the
-  next repository. It also covers cwd inside a new checkout, failed-checkout
-  retry, owned staging recovery, refreshed proxy and identity configuration,
-  preparation activity through idle exit, the real Git low-speed timeout,
-  tool-written hooks/filters/helpers under isolation, live Drive permissions,
-  the record of a launcher that exits before Git runs, and complete Git
-  descendant cleanup on stop and parent death.
-  The low-speed process case sets `TETRAL_TEST_GIT_LOW_SPEED_SECONDS` on the
-  `test-seams` executable to construct Session timing with a shorter window;
-  it still exercises real paced/stalled Git HTTP responses. Production does
-  not read this variable; the release-seam test checks its absence.
 - `tests/idle_exit.rs`: duration units, duplicate activity, cancellation and
   the single idle-exit record. Real pending Drive uploads, the shared deadline
   before Session collection and activity withdrawal are composed with the

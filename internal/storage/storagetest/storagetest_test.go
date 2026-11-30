@@ -692,8 +692,6 @@ func publicFoundationTables(t *testing.T, db *sql.DB) []string {
 		       'agents',
 		       'credentials',
 		       'environments',
-		       'session_github_repository_resources',
-		       'session_resources',
 		       'sessions',
 		       'vaults'
 		   )
