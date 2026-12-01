@@ -1009,7 +1009,7 @@ func validateRequestEndErrorKind(request *bridgev1.WriteRequestEndRequest) error
 		return nil
 	}
 	switch errorKind {
-	case "provider_error", "context_overflow", "gateway_stream_error", "gateway_protocol_error", "runtime_interrupted", "runtime_persistence_error", "runtime_semantic_error", "runtime_pod_lost":
+	case "provider_error", "context_overflow", "gateway_stream_error", "gateway_protocol_error", "runtime_interrupted", "runtime_persistence_error", "runtime_semantic_error", "runtime_lost":
 		return nil
 	case "":
 		return status.Error(codes.InvalidArgument, "error_kind is required for request errors")

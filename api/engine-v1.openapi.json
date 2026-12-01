@@ -5005,7 +5005,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Server-sent events, best effort, no replay or resume; the stream ends when the subscriber falls 64 events behind, the hub's listener reconnects or the pod stops.",
+            "description": "Server-sent events, best effort, no replay or resume; the stream ends when the subscriber falls 64 events behind, the hub's listener reconnects or the hub stops.",
             "headers": {
               "request-id": {
                 "$ref": "#/components/headers/request-id"
@@ -5878,7 +5878,7 @@
         "summary": "Stream the Workspace's instance events while connected.",
         "responses": {
           "200": {
-            "description": "Server-sent events, best effort, no replay or resume; the stream ends when the subscriber falls 64 events behind, the hub's listener reconnects or the pod stops.",
+            "description": "Server-sent events, best effort, no replay or resume; the stream ends when the subscriber falls 64 events behind, the hub's listener reconnects or the hub stops.",
             "headers": {
               "request-id": {
                 "$ref": "#/components/headers/request-id"

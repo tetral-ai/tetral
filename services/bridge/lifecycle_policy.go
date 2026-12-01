@@ -12,9 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// Bridge owns server phase limits. Runtime owns each enclosing RPC attempt;
-// an earlier caller deadline always bounds these phases and does not undo an
-// already committed admission or durable external operation.
 type BridgeLifecyclePolicy struct {
 	DrainTimeout, CancelJoinTimeout, AdmissionTimeout, ReleaseTimeout time.Duration
 }
@@ -45,9 +42,6 @@ func BridgeLifecyclePolicyFromEnv(getenv func(string) string) (BridgeLifecyclePo
 	return p, nil
 }
 
-// Validate applies the same phase constraints to environment-derived and in-process
-// policies: every phase is positive, admission and release attempts fit inside the
-// drain, and drain plus cancellation join fit the 50-second application allocation.
 func (p BridgeLifecyclePolicy) Validate() error {
 	for _, phase := range []time.Duration{p.DrainTimeout, p.CancelJoinTimeout, p.AdmissionTimeout, p.ReleaseTimeout} {
 		if phase <= 0 {
@@ -58,13 +52,11 @@ func (p BridgeLifecyclePolicy) Validate() error {
 		return workload.NewConfigError("Bridge admission and release attempts must fit within drain timeout")
 	}
 	if p.DrainTimeout > 50*time.Second || p.CancelJoinTimeout > 50*time.Second-p.DrainTimeout {
-		return workload.NewConfigError("drain and cancellation join exceed the Pod application shutdown allocation")
+		return workload.NewConfigError("drain and cancellation join exceed the 50-second application shutdown allocation")
 	}
 	return nil
 }
 
-// lifecyclePolicy returns the store's validated phase policy. An invalid policy fails
-// the RPC closed instead of substituting defaults for a partially configured store.
 func (s *PostgreSQLBridgeAPIStore) lifecyclePolicy() (BridgeLifecyclePolicy, error) {
 	if err := s.LifecyclePolicy.Validate(); err != nil {
 		return BridgeLifecyclePolicy{}, status.Error(codes.FailedPrecondition, "bridge lifecycle policy is unavailable")

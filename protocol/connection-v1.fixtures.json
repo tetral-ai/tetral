@@ -118,7 +118,7 @@
       "type": "connected",
       "payload": {
         "resumed": false,
-        "hub": "pod-3"
+        "hub": "computer-hub-3"
       },
       "trace": "t1"
     }

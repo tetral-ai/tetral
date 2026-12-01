@@ -918,7 +918,7 @@ func declarationApplicationObservationTx(
 	scope *bridgev1.RuntimeScope,
 ) (declarationApplicationObservation, error) {
 	var observation declarationApplicationObservation
-	var podUID, processID string
+	var runtimeID, processID string
 	err := tx.QueryRow(ctx,
 		`SELECT binding_id, binding_generation, runtime_id, runtime_process_id
 		   FROM session_runtime_bindings
@@ -926,7 +926,7 @@ func declarationApplicationObservationTx(
 		    AND session_id = $2`,
 		scope.GetWorkspaceId(),
 		scope.GetSessionId(),
-	).Scan(&observation.BindingID, &observation.BindingGeneration, &podUID, &processID)
+	).Scan(&observation.BindingID, &observation.BindingGeneration, &runtimeID, &processID)
 	if dbconnect.IsNoRows(err) {
 		return observation, nil
 	}
@@ -935,7 +935,7 @@ func declarationApplicationObservationTx(
 	}
 	if observation.BindingID == scope.GetBinding().GetBindingId() &&
 		observation.BindingGeneration == scope.GetBinding().GetBindingGeneration() &&
-		podUID == scope.GetBinding().GetTargetRuntimeId() && processID == scope.GetBinding().GetRuntimeProcessId() {
+		runtimeID == scope.GetBinding().GetTargetRuntimeId() && processID == scope.GetBinding().GetRuntimeProcessId() {
 		observation.Current = true
 	}
 	return observation, nil

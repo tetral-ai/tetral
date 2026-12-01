@@ -284,17 +284,17 @@ func (s *PostgreSQLBridgeAPIStore) AdmitApprovalReviewInput(ctx context.Context,
 			committed = true
 			return nil
 		}
-		var sessionID, reviewerThreadID, inputKind, inboxStatus, bindingID, podUID string
+		var sessionID, reviewerThreadID, inputKind, inboxStatus, bindingID, runtimeID string
 		var bindingGeneration int64
 		if err := tx.QueryRow(ctx, `SELECT session_id,session_thread_id,input_kind,status,binding_id,binding_generation,target_runtime_id
 			FROM session_runtime_inbox WHERE workspace_id=$1 AND runtime_input_id=$2 FOR UPDATE`,
 			request.GetScope().GetWorkspaceId(), runtimeInputID,
-		).Scan(&sessionID, &reviewerThreadID, &inputKind, &inboxStatus, &bindingID, &bindingGeneration, &podUID); err != nil {
+		).Scan(&sessionID, &reviewerThreadID, &inputKind, &inboxStatus, &bindingID, &bindingGeneration, &runtimeID); err != nil {
 			return err
 		}
 		if sessionID != request.GetScope().GetSessionId() || reviewerThreadID != request.GetReviewerThreadId() || inputKind != "approval_review" ||
 			(inboxStatus != "accepted" && inboxStatus != "committed" && inboxStatus != "cancelled") || bindingID != request.GetScope().GetBinding().GetBindingId() ||
-			bindingGeneration != request.GetScope().GetBinding().GetBindingGeneration() || podUID != request.GetScope().GetBinding().GetTargetRuntimeId() {
+			bindingGeneration != request.GetScope().GetBinding().GetBindingGeneration() || runtimeID != request.GetScope().GetBinding().GetTargetRuntimeId() {
 			return status.Error(codes.AlreadyExists, "approval review admission idempotency conflict")
 		}
 		return nil

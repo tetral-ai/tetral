@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crate::metrics::Histogram;
 use crate::telemetry::Telemetry;
 
-const SERVICE_POD: &str = "service_pod";
+const SERVICE: &str = "service";
 const NEW: &str = "new";
 const OK: &str = "ok";
 const PHASES: [ColdStartPhase; 3] = [
@@ -60,7 +60,7 @@ fn milliseconds(duration: Duration) -> u64 {
 
 fn record_phase_started(phase: ColdStartPhase) {
     tracing::info!(
-        cold_start.kind = SERVICE_POD,
+        cold_start.kind = SERVICE,
         cold_start.phase = phase.name(),
         "cold_start.phase_started"
     );
@@ -70,19 +70,19 @@ fn record_phase_completed(phase: ColdStartPhase, elapsed: Duration) {
     let ms = milliseconds(elapsed);
     match phase {
         ColdStartPhase::Config => tracing::info!(
-            cold_start.kind = SERVICE_POD,
+            cold_start.kind = SERVICE,
             cold_start.phase = phase.name(),
             config_ms = ms,
             "cold_start.phase_completed"
         ),
         ColdStartPhase::Dependencies => tracing::info!(
-            cold_start.kind = SERVICE_POD,
+            cold_start.kind = SERVICE,
             cold_start.phase = phase.name(),
             dependencies_ms = ms,
             "cold_start.phase_completed"
         ),
         ColdStartPhase::Ready => tracing::info!(
-            cold_start.kind = SERVICE_POD,
+            cold_start.kind = SERVICE,
             cold_start.phase = phase.name(),
             ready_ms = ms,
             "cold_start.phase_completed"
@@ -156,7 +156,7 @@ impl ServiceColdStart {
         self.finished = true;
         let [config, dependencies, ready] = self.durations;
         tracing::info!(
-            cold_start.kind = SERVICE_POD,
+            cold_start.kind = SERVICE,
             cold_start.start_kind = NEW,
             outcome = outcome,
             config_ms = milliseconds(config),
@@ -170,13 +170,13 @@ impl ServiceColdStart {
         for (phase, duration) in PHASES.iter().zip(self.durations) {
             self.phase_seconds.observe(
                 duration.as_secs_f64(),
-                &[&self.service, SERVICE_POD, phase.name()],
+                &[&self.service, SERVICE, phase.name()],
             );
         }
         let total: Duration = self.durations.iter().sum();
         self.total_seconds
-            .observe(total.as_secs_f64(), &[&self.service, SERVICE_POD, "total"]);
+            .observe(total.as_secs_f64(), &[&self.service, SERVICE, "total"]);
         self.total_seconds
-            .observe(total.as_secs_f64(), &[&self.service, SERVICE_POD, "engine"]);
+            .observe(total.as_secs_f64(), &[&self.service, SERVICE, "engine"]);
     }
 }

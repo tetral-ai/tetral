@@ -87,7 +87,7 @@ func (h *clientHandler) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.Streams.accepting() {
-		httpapi.WriteError(w, r, &httpapi.UnavailableError{Message: "the pod is shutting down"})
+		httpapi.WriteError(w, r, &httpapi.UnavailableError{Message: "the event stream is shutting down"})
 		return
 	}
 	var (
@@ -172,7 +172,7 @@ func (h *clientHandler) events(w http.ResponseWriter, r *http.Request) {
 	h.auditActivation(ctx, id, activated, replaced)
 	stream := h.Streams.hold(id.workspace, started.ID, started.StreamCount)
 	if stream == nil {
-		httpapi.WriteError(w, r, &httpapi.UnavailableError{Message: "the pod is shutting down"})
+		httpapi.WriteError(w, r, &httpapi.UnavailableError{Message: "the event stream is shutting down"})
 		return
 	}
 	defer h.Streams.release(stream)

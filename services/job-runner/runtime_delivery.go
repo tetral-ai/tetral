@@ -1642,7 +1642,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeRecoveryDelivery(
 			finalized = RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate, QueueLeaseSettled: true}
 			return nil
 		}
-		var bindingID, podUID, processID sql.NullString
+		var bindingID, runtimeID, processID sql.NullString
 		var bindingGeneration sql.NullInt64
 		err = tx.QueryRow(ctx,
 			`SELECT binding_id, binding_generation, runtime_id, runtime_process_id
@@ -1650,14 +1650,14 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeRecoveryDelivery(
 			  WHERE workspace_id=$1 AND session_id=$2
 			  FOR UPDATE`,
 			job.WorkspaceID, job.SessionID,
-		).Scan(&bindingID, &bindingGeneration, &podUID, &processID)
+		).Scan(&bindingID, &bindingGeneration, &runtimeID, &processID)
 		if err != nil && !dbconnect.IsNoRows(err) {
 			return err
 		}
 		scope := &bridgev1.RuntimeScope{
 			WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
 			Binding: &bridgev1.RuntimeBindingRef{
-				BindingId: bindingID.String, BindingGeneration: bindingGeneration.Int64, RuntimeProcessId: processID.String, TargetRuntimeId: podUID.String,
+				BindingId: bindingID.String, BindingGeneration: bindingGeneration.Int64, RuntimeProcessId: processID.String, TargetRuntimeId: runtimeID.String,
 			},
 		}
 		threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, scope)
@@ -1736,7 +1736,7 @@ func finalizeInterruptDeliveryTerminalTx(
 	now time.Time,
 ) (RuntimeDeliveryResult, error) {
 	var inboxStatus string
-	var inboxBindingID, inboxPodUID sql.NullString
+	var inboxBindingID, inboxRuntimeID sql.NullString
 	var inboxBindingGeneration sql.NullInt64
 	if err := tx.QueryRow(ctx,
 		`SELECT status, binding_id, binding_generation, target_runtime_id
@@ -1744,14 +1744,14 @@ func finalizeInterruptDeliveryTerminalTx(
 		  WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3
 		  FOR UPDATE`,
 		job.WorkspaceID, job.SessionID, job.RuntimeInputID,
-	).Scan(&inboxStatus, &inboxBindingID, &inboxBindingGeneration, &inboxPodUID); err != nil {
+	).Scan(&inboxStatus, &inboxBindingID, &inboxBindingGeneration, &inboxRuntimeID); err != nil {
 		if dbconnect.IsNoRows(err) {
 			return RuntimeDeliveryResult{}, runtimecontrol.InvalidRuntimeFinalizationIdentity("interrupt Inbox custody is missing")
 		}
 		return RuntimeDeliveryResult{}, err
 	}
 	if inboxStatus == "queued" {
-		if inboxBindingID.Valid || inboxBindingGeneration.Valid || inboxPodUID.Valid {
+		if inboxBindingID.Valid || inboxBindingGeneration.Valid || inboxRuntimeID.Valid {
 			return RuntimeDeliveryResult{}, runtimecontrol.InvalidRuntimeFinalizationIdentity("queued interrupt Inbox has attempted binding custody")
 		}
 	} else if inboxStatus == "committed" {
@@ -1766,7 +1766,7 @@ func finalizeInterruptDeliveryTerminalTx(
 		return RuntimeDeliveryResult{}, runtimecontrol.InvalidRuntimeFinalizationIdentity("interrupt Inbox custody is not terminalizable")
 	}
 
-	var bindingID, podUID, processID sql.NullString
+	var bindingID, runtimeID, processID sql.NullString
 	var bindingGeneration sql.NullInt64
 	err := tx.QueryRow(ctx,
 		`SELECT binding_id, binding_generation, runtime_id, runtime_process_id
@@ -1774,21 +1774,21 @@ func finalizeInterruptDeliveryTerminalTx(
 		  WHERE workspace_id=$1 AND session_id=$2
 		  FOR UPDATE`,
 		job.WorkspaceID, job.SessionID,
-	).Scan(&bindingID, &bindingGeneration, &podUID, &processID)
+	).Scan(&bindingID, &bindingGeneration, &runtimeID, &processID)
 	if err != nil && !dbconnect.IsNoRows(err) {
 		return RuntimeDeliveryResult{}, err
 	}
 	if err == nil && inboxStatus != "queued" &&
 		(!inboxBindingID.Valid || inboxBindingID.String != bindingID.String ||
 			!inboxBindingGeneration.Valid || inboxBindingGeneration.Int64 != bindingGeneration.Int64 ||
-			!inboxPodUID.Valid || inboxPodUID.String != podUID.String) {
+			!inboxRuntimeID.Valid || inboxRuntimeID.String != runtimeID.String) {
 		return RuntimeDeliveryResult{}, runtimecontrol.InvalidRuntimeFinalizationIdentity("interrupt Inbox binding conflicts with the Session fence")
 	}
 
 	scope := &bridgev1.RuntimeScope{
 		WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
 		Binding: &bridgev1.RuntimeBindingRef{
-			BindingId: bindingID.String, BindingGeneration: bindingGeneration.Int64, RuntimeProcessId: processID.String, TargetRuntimeId: podUID.String,
+			BindingId: bindingID.String, BindingGeneration: bindingGeneration.Int64, RuntimeProcessId: processID.String, TargetRuntimeId: runtimeID.String,
 		},
 	}
 	threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, scope)
@@ -2118,13 +2118,13 @@ func validateRuntimeFinalizationBindingTx(
 	result RuntimeDeliveryResult,
 ) error {
 	var status string
-	var bindingID, targetPodUID sql.NullString
+	var bindingID, targetRuntimeID sql.NullString
 	var bindingGeneration sql.NullInt64
 	if err := tx.QueryRow(ctx, `SELECT status, binding_id, binding_generation, target_runtime_id
 		FROM session_runtime_inbox
 		WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3
 		FOR UPDATE`, job.WorkspaceID, job.SessionID, job.RuntimeInputID).Scan(
-		&status, &bindingID, &bindingGeneration, &targetPodUID,
+		&status, &bindingID, &bindingGeneration, &targetRuntimeID,
 	); err != nil {
 		if dbconnect.IsNoRows(err) {
 			return runtimecontrol.InvalidRuntimeFinalizationIdentity("runtime Inbox custody is missing")
@@ -2135,26 +2135,26 @@ func validateRuntimeFinalizationBindingTx(
 	attemptedEmpty := result.AttemptedBindingID == "" && result.AttemptedBindingGeneration == 0 && result.AttemptedTargetRuntimeID == "" && result.AttemptedRuntimeProcessID == ""
 	switch status {
 	case "queued":
-		if !attemptedEmpty || bindingID.Valid || bindingGeneration.Valid || targetPodUID.Valid {
+		if !attemptedEmpty || bindingID.Valid || bindingGeneration.Valid || targetRuntimeID.Valid {
 			return runtimecontrol.InvalidRuntimeFinalizationIdentity("queued runtime Inbox conflicts with attempted binding")
 		}
 	case "delivering", "accepted":
 		if runtimeJobAgentMailFinalizationOnly(job) && attemptedEmpty {
 			if !bindingID.Valid || bindingID.String == "" || !bindingGeneration.Valid || bindingGeneration.Int64 <= 0 ||
-				!targetPodUID.Valid || targetPodUID.String == "" {
+				!targetRuntimeID.Valid || targetRuntimeID.String == "" {
 				return runtimecontrol.InvalidRuntimeFinalizationIdentity("finalization-only runtime Inbox binding is incomplete")
 			}
 			break
 		}
 		if !attemptedComplete || !bindingID.Valid || bindingID.String != result.AttemptedBindingID ||
 			!bindingGeneration.Valid || bindingGeneration.Int64 != result.AttemptedBindingGeneration ||
-			!targetPodUID.Valid || targetPodUID.String != result.AttemptedTargetRuntimeID {
+			!targetRuntimeID.Valid || targetRuntimeID.String != result.AttemptedTargetRuntimeID {
 			return runtimecontrol.InvalidRuntimeFinalizationIdentity("runtime Inbox binding conflicts with delivery attempt")
 		}
 	case "committed":
 		if !attemptedEmpty && (!attemptedComplete || !bindingID.Valid || bindingID.String != result.AttemptedBindingID ||
 			!bindingGeneration.Valid || bindingGeneration.Int64 != result.AttemptedBindingGeneration ||
-			!targetPodUID.Valid || targetPodUID.String != result.AttemptedTargetRuntimeID) {
+			!targetRuntimeID.Valid || targetRuntimeID.String != result.AttemptedTargetRuntimeID) {
 			return runtimecontrol.InvalidRuntimeFinalizationIdentity("committed runtime Inbox binding conflicts with delivery attempt")
 		}
 	}
@@ -2622,14 +2622,14 @@ func runtimeCommandPlanForPayload(job RuntimeJob, sessionThreadID, runtimeInputI
 	thread := func() (string, string, string, int64, string) {
 		return job.WorkspaceID, job.SessionID, sessionThreadID, binding.BindingGeneration, binding.RuntimeID
 	}
-	workspaceID, sessionID, threadID, generation, podUID := thread()
+	workspaceID, sessionID, threadID, generation, runtimeID := thread()
 	switch job.Kind {
 	case queue.KindRuntimeConfigUpdate:
 		configGeneration, err := runtimeGenerationFromInputID(runtimeInputID)
 		if err != nil {
 			return RuntimeCommandPlan{}, err
 		}
-		request := &agentruntimev1.ApplyRuntimeConfigRequest{WorkspaceId: workspaceID, SessionId: sessionID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: podUID}
+		request := &agentruntimev1.ApplyRuntimeConfigRequest{WorkspaceId: workspaceID, SessionId: sessionID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: runtimeID}
 		request.Config = &agentruntimev1.ApplyRuntimeConfigRequest_SessionConfig{SessionConfig: &agentruntimev1.RuntimeSessionConfig{Generation: configGeneration, ContentJson: contentJSON}}
 		plan.RuntimeConfig = request
 		return plan, nil
@@ -2639,7 +2639,7 @@ func runtimeCommandPlanForPayload(job RuntimeJob, sessionThreadID, runtimeInputI
 	}
 	switch job.InputKind {
 	case "messages", "rejection":
-		request := &agentruntimev1.AcceptInputRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: podUID, RuntimeInputId: runtimeInputID, InputOrder: job.SequenceTo}
+		request := &agentruntimev1.AcceptInputRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: runtimeID, RuntimeInputId: runtimeInputID, InputOrder: job.SequenceTo}
 		if job.InputKind == "messages" {
 			request.Content = &agentruntimev1.AcceptInputRequest_MessagesJson{MessagesJson: contentJSON}
 		} else {
@@ -2663,7 +2663,7 @@ func runtimeCommandPlanForPayload(job RuntimeJob, sessionThreadID, runtimeInputI
 		}
 		plan.Interrupt = &agentruntimev1.InterruptRequest{
 			WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID,
-			BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: podUID,
+			BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: runtimeID,
 			RuntimeInputId: runtimeInputID, Origin: origin,
 			InterruptLeaseRef: &agentruntimev1.InterruptLeaseRef{
 				JobId: job.JobID, LeaseToken: job.LeaseToken,
@@ -2683,7 +2683,7 @@ func runtimeCommandPlanForPayload(job RuntimeJob, sessionThreadID, runtimeInputI
 		if content.Decision == "deny" {
 			decision = agentruntimev1.ToolConfirmationDecision_TOOL_CONFIRMATION_DECISION_DENY
 		}
-		request := &agentruntimev1.ResolveToolConfirmationRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: podUID, RuntimeInputId: runtimeInputID, ToolUseEventId: content.ToolUseEventID, Decision: decision}
+		request := &agentruntimev1.ResolveToolConfirmationRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: runtimeID, RuntimeInputId: runtimeInputID, ToolUseEventId: content.ToolUseEventID, Decision: decision}
 		if content.DenyMessage != nil {
 			request.DenyMessage = content.DenyMessage
 		}

@@ -7,21 +7,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// The retry/backoff policy knobs in this block -- EnvRetryBaseMS, EnvRetryCapMS,
-// and EnvRetryMaxAttempts -- are each read by ConfigFromEnv as a positive integer,
-// using the paired default* constant as the blank fallback; zero and negative values
-// are startup errors, and EnvRetryCapMS is additionally rejected when it resolves
-// below EnvRetryBaseMS. They populate the RetryBaseDelay/RetryMaxDelay/RetryMaxAttempts
-// Config fields that cmd/tetral-queue feeds into queue.RetryPolicy: base and cap bound
-// the capped-exponential-backoff floor and ceiling used per attempt, and max-attempts
-// is the service-default attempt budget. A queue_jobs row stored with max_attempts = 0
-// means "unset" and is resolved to this max-attempts default downstream at both the
-// lease projection and the dead-letter comparison; a positive per-job value overrides
-// it there instead.
-// UPDATE-WITH: cmd/tetral-queue/main.go (RetryPolicy wiring);
-// internal/queue/job_runner_lease.go (leaseJobRunnerCandidate max_attempts
-// projection); internal/queue/postgresql_store.go (Retry dead-letter comparison,
-// queueRetryDelay).
 const (
 	EnvHTTPAddress                     = "TETRAL_QUEUE_HTTP_ADDR"
 	EnvGRPCAddress                     = "TETRAL_QUEUE_GRPC_ADDR"
@@ -118,11 +103,9 @@ func ConfigFromEnv(env Env) (Config, error) {
 	if profile != "" && profile != "standard-routed" && profile != "hardened" {
 		return Config{}, workload.NewConfigError("TETRAL_TRANSPORT_PROFILE must be standard-routed or hardened")
 	}
-	// Both profiles keep five seconds of the 30-second Pod grace for signal delivery and proxy
-	// shutdown, so the process deadline (drain plus join) always runs before the kubelet kills it.
 	const applicationMS = 25000
 	if joinMS <= 0 || joinMS > applicationMS-drainMS {
-		return Config{}, workload.NewConfigError("queue drain and cancellation join must fit the 25-second application allocation inside the 30-second Pod grace")
+		return Config{}, workload.NewConfigError("queue drain and cancellation join must fit the 25-second application shutdown allocation")
 	}
 	return Config{
 		HTTPAddress:            httpAddress,

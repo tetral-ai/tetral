@@ -2,14 +2,6 @@ import type { TetralLogRecord } from "./index.js";
 import type { Telemetry, TelemetryOptions } from "./telemetry.js";
 import { createTelemetry, currentTelemetry } from "./telemetry.js";
 
-/**
- * One start of a kind of component (a service pod, a Session computer, a thread)
- * whose phases follow one another. Each phase records
- * `cold_start.phase_started` and `cold_start.phase_completed`; the start
- * records one `cold_start.completed` and, when it succeeds, observes
- * `cold_start_phase_seconds` and `cold_start_seconds`, whose `engine` scope
- * leaves out the phases marked external.
- */
 export class ColdStart {
   readonly #telemetry: Telemetry;
   readonly #kind: string;
@@ -31,18 +23,15 @@ export class ColdStart {
     this.#recordPhaseStarted();
   }
 
-  /** Marks phases spent outside Engine, which the engine scope leaves out. */
   external(...phases: string[]): this {
     for (const phase of phases) this.#external.add(phase);
     return this;
   }
 
-  /** The phase in progress, or undefined once the cold start ended. */
   phase(): string | undefined {
     return this.#finished ? undefined : this.#phases[this.#current];
   }
 
-  /** Completes the current phase and starts the next one; after the last phase it completes the cold start. */
   advance(): void {
     if (this.#finished) return;
     this.#completePhase();
@@ -50,7 +39,6 @@ export class ColdStart {
     else this.#recordPhaseStarted();
   }
 
-  /** Completes the current phase and every later one at this instant and records the cold start as ok. */
   complete(): void {
     if (this.#finished) return;
     while (this.#current < this.#phases.length) {
@@ -60,7 +48,6 @@ export class ColdStart {
     this.#complete("ok");
   }
 
-  /** Records the cold start as ended by code; it observes no histogram. */
   fail(code: string): void {
     if (this.#finished) return;
     this.#durations[Math.min(this.#current, this.#phases.length - 1)] = this.#telemetry.monotonicClock() - this.#phaseStarted;
@@ -100,49 +87,32 @@ export class ColdStart {
   }
 }
 
-/** Starts a cold start of kind now, in its first phase. */
 export function beginColdStart(kind: string, startKind: "new" | "reloaded" | "taken_over", phases: readonly string[], telemetry: Telemetry = currentTelemetry()): ColdStart {
   return new ColdStart(telemetry, telemetry.monotonicClock(), kind, startKind, phases);
 }
 
 let processColdStart: ColdStart | undefined;
 
-/**
- * Starts this process's `service_pod` cold start, dated from process start
- * (zero on the monotonic clock), in its `config` phase. The service ends
- * `config` once its configuration is loaded and `dependencies` once every
- * dependency it opens at start is connected; its readiness first passing
- * completes it.
- */
 export function beginServiceColdStart(telemetry: Telemetry = currentTelemetry()): ColdStart {
-  processColdStart = new ColdStart(telemetry, 0, "service_pod", "new", ["config", "dependencies", "ready"]);
+  processColdStart = new ColdStart(telemetry, 0, "service", "new", ["config", "dependencies", "ready"]);
   return processColdStart;
 }
 
-/** Ends the process's service_pod phase when it is the phase in progress, so a repeated call changes nothing. */
 export function endServiceColdStartPhase(phase: "config" | "dependencies"): void {
   if (processColdStart?.phase() === phase) processColdStart.advance();
 }
 
-/** Ends the process's service_pod cold start with a startup failure's error code; after readiness it changes nothing. */
 export function failServiceColdStart(code: string): void {
   const coldStart = processColdStart;
   processColdStart = undefined;
   coldStart?.fail(code);
 }
 
-/**
- * Records the service_pod cold start of a process whose configuration failed
- * to load: the `config` phase from process start to now, ended by
- * `config_error`. The process's telemetry is built from that configuration, so
- * these records go through logger on a telemetry made for them.
- */
 export function failServiceColdStartAtConfig<TRecord extends TetralLogRecord>(serviceName: string, logger: TelemetryOptions<TRecord>["logger"]): void {
   beginServiceColdStart(createTelemetry({ serviceName, logger }));
   failServiceColdStart("config_error");
 }
 
-/** Completes the process's service_pod cold start; the first readiness to pass calls it. */
 export function completeServiceColdStart(): void {
   const coldStart = processColdStart;
   processColdStart = undefined;

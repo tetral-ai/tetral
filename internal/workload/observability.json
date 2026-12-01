@@ -612,7 +612,7 @@
       "labels": {
         "kind": [
           "cli",
-          "service_pod",
+          "service",
           "session_computer"
         ],
         "phase": [
@@ -635,7 +635,7 @@
       "labels": {
         "kind": [
           "cli",
-          "service_pod",
+          "service",
           "session_computer"
         ],
         "scope": [

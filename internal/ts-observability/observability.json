@@ -363,7 +363,7 @@
       "buckets": "long",
       "labels": {
         "kind": [
-          "service_pod"
+          "service"
         ],
         "phase": [
           "config",
@@ -379,7 +379,7 @@
       "buckets": "long",
       "labels": {
         "kind": [
-          "service_pod"
+          "service"
         ],
         "scope": [
           "engine",

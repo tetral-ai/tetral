@@ -25,7 +25,7 @@ type ColdStart struct {
 }
 
 func BeginServiceColdStart(ctx context.Context) *ColdStart {
-	c := beginColdStartAt(ctx, CurrentTelemetry(), processStarted, "service_pod", "new", []string{"config", "dependencies", "ready"})
+	c := beginColdStartAt(ctx, CurrentTelemetry(), processStarted, "service", "new", []string{"config", "dependencies", "ready"})
 	processColdStart.Store(c)
 	return c
 }

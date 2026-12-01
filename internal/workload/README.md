@@ -330,7 +330,7 @@ records `cold_start.phase_started` and `cold_start.phase_completed` with its
 observes `cold_start_phase_seconds{service,kind,phase}` and
 `cold_start_seconds{service,kind,scope}`, whose `engine` scope leaves out the
 phases `ColdStart.External` marks. `BeginServiceColdStart` records each
-service process's `service_pod` start of kind `new`, from process start
+service process's `service` start of kind `new`, from process start
 through `config`, `dependencies` and `ready`; the first `Readiness` to pass
 completes it, and `LogStartupFailure` fails it with the startup error code.
 `BeginReportedColdStart` starts a cold start whose first phases ran in another
