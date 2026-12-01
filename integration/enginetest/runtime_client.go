@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"time"
 
 	"github.com/tetral-ai/tetral/integration/transporttest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
@@ -22,6 +23,7 @@ type Runtime struct {
 
 	delivery *jobrunner.PostgreSQLRuntimeDeliveryStore
 	receipt  string
+	stop     func()
 }
 
 func NewRuntime(bridge bridgev1.AgentRuntimeBridgeServiceClient, runner *dbconnect.Client, runtimeID string, processID string) (*Runtime, error) {
@@ -29,10 +31,20 @@ func NewRuntime(bridge bridgev1.AgentRuntimeBridgeServiceClient, runner *dbconne
 		delivery: jobrunner.NewPostgreSQLRuntimeDeliveryStore(runner, jobrunner.ProcessTargetResolver{})}, nil
 }
 
-func (r *Runtime) Close() {}
+func (r *Runtime) Close() {
+	if r.stop != nil {
+		r.stop()
+		r.stop = nil
+	}
+}
 
-func (r *Runtime) ServeCommandsOn(port int) {
+func (r *Runtime) ServeCommandsOn(ctx context.Context, port int) error {
 	r.Address = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	if r.receipt == "" {
+		return nil
+	}
+	_, err := r.delivery.Client.Exec(ctx, "enginetest.runtime_address", `UPDATE runtime_processes SET address=$3 WHERE runtime_id=$1 AND runtime_process_id=$2`, r.ID, r.ProcessID, r.Address)
+	return err
 }
 
 func (r *Runtime) Deliverer(sender jobrunner.RuntimeCommandSender) jobrunner.RuntimeDirectDeliverer {
@@ -52,7 +64,40 @@ func (r *Runtime) Register(ctx context.Context) error {
 	if !reported.GetCurrent() {
 		return fmt.Errorf("runtime process %s is not current after its accepting report", r.ProcessID)
 	}
+	r.Close()
+	r.stop = ReportWhileInTime(r.delivery.Client, r.ID, r.ProcessID)
 	return nil
+}
+
+func (r *Runtime) Restart(ctx context.Context, processID string) error {
+	r.Close()
+	r.ProcessID, r.receipt = processID, ""
+	return r.Register(ctx)
+}
+
+func ReportWhileInTime(client *dbconnect.Client, runtimeID, processID string) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	interval := runtimecontrol.DefaultProcessPolicy().ReportInterval
+	freshness := runtimecontrol.DefaultAuthority().Freshness
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(interval):
+			}
+			_, _ = client.Exec(ctx, "enginetest.runtime_report", `UPDATE runtime_process_liveness live SET reported_at=clock_timestamp()
+			  WHERE live.runtime_id=$1 AND live.runtime_process_id=$2 AND live.reported_at + make_interval(secs => $3) >= clock_timestamp()
+			    AND EXISTS (SELECT 1 FROM runtime_processes p WHERE p.runtime_id=live.runtime_id AND p.runtime_process_id=live.runtime_process_id AND p.is_current AND p.retired_at IS NULL)`,
+				runtimeID, processID, freshness.Seconds())
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 type DeliveredCommand interface {

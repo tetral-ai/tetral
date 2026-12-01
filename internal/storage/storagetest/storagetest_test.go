@@ -135,46 +135,41 @@ func TestNewPostgreSQLDBInstallsDefaultWorkspaceOnlyAsTestFixture(t *testing.T) 
 	}
 }
 
-func TestTemplateCloneMatchesHelperBootstrapContract(t *testing.T) {
+func TestTemplateCloneIsOwnedByItsOrdinaryAccount(t *testing.T) {
 	runtimeDB, adminDB := NewPostgreSQLDBWithAdmin(t)
-	var databaseName, runtimeRole, adminRole string
+	var databaseName, runtimeRole string
 	if err := runtimeDB.QueryRow(`SELECT current_database(), current_user`).Scan(&databaseName, &runtimeRole); err != nil {
 		t.Fatal(err)
 	}
-	if err := adminDB.QueryRow(`SELECT current_user`).Scan(&adminRole); err != nil {
-		t.Fatal(err)
-	}
-	var publicConnect, runtimeConnect, superuser, bypassRLS, schemaUsage, schemaCreate bool
+	var publicConnect, runtimeConnect, superuser, bypassRLS, schemaOwned bool
 	if err := adminDB.QueryRow(`SELECT
 		has_database_privilege('public', current_database(), 'CONNECT'),
 		has_database_privilege($1, current_database(), 'CONNECT'),
 		(SELECT rolsuper FROM pg_roles WHERE rolname=$1),
 		(SELECT rolbypassrls FROM pg_roles WHERE rolname=$1),
-		has_schema_privilege($1, 'public', 'USAGE'),
-		has_schema_privilege($1, 'public', 'CREATE')`, runtimeRole).Scan(
-		&publicConnect, &runtimeConnect, &superuser, &bypassRLS, &schemaUsage, &schemaCreate,
+		(SELECT pg_get_userbyid(nspowner) = $1 FROM pg_namespace WHERE nspname = 'public')`, runtimeRole).Scan(
+		&publicConnect, &runtimeConnect, &superuser, &bypassRLS, &schemaOwned,
 	); err != nil {
 		t.Fatal(err)
 	}
-	if publicConnect || !runtimeConnect || superuser || bypassRLS || !schemaUsage || schemaCreate {
-		t.Fatalf("clone boundary database=%s public_connect=%v runtime_connect=%v superuser=%v bypass_rls=%v schema_usage=%v schema_create=%v",
-			databaseName, publicConnect, runtimeConnect, superuser, bypassRLS, schemaUsage, schemaCreate)
+	if publicConnect || !runtimeConnect || superuser || bypassRLS || !schemaOwned {
+		t.Fatalf("clone account database=%s public_connect=%v account_connect=%v superuser=%v bypass_rls=%v owns_schema=%v",
+			databaseName, publicConnect, runtimeConnect, superuser, bypassRLS, schemaOwned)
 	}
-	var unownedTables, missingTablePrivileges, missingSequencePrivileges int
-	if err := adminDB.QueryRow(`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-		WHERE n.nspname='public' AND c.relkind IN ('r','p') AND pg_get_userbyid(c.relowner)<>$1`, adminRole).Scan(&unownedTables); err != nil {
+	var otherRelations, otherRoutines, otherTypes, tables int
+	if err := adminDB.QueryRow(`SELECT
+		(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+			WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S') AND pg_get_userbyid(c.relowner)<>$1),
+		(SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+			WHERE n.nspname='public' AND pg_get_userbyid(p.proowner)<>$1),
+		(SELECT count(*) FROM pg_type y JOIN pg_namespace n ON n.oid=y.typnamespace
+			WHERE n.nspname='public' AND y.typtype IN ('e','d') AND pg_get_userbyid(y.typowner)<>$1),
+		(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+			WHERE n.nspname='public' AND c.relkind IN ('r','p'))`, runtimeRole).Scan(&otherRelations, &otherRoutines, &otherTypes, &tables); err != nil {
 		t.Fatal(err)
 	}
-	if err := adminDB.QueryRow(`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-		WHERE n.nspname='public' AND c.relkind IN ('r','p') AND NOT has_table_privilege($1, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')`, runtimeRole).Scan(&missingTablePrivileges); err != nil {
-		t.Fatal(err)
-	}
-	if err := adminDB.QueryRow(`SELECT count(*) FROM information_schema.sequences
-		WHERE sequence_schema='public' AND NOT has_sequence_privilege($1, format('%I.%I', sequence_schema, sequence_name), 'USAGE')`, runtimeRole).Scan(&missingSequencePrivileges); err != nil {
-		t.Fatal(err)
-	}
-	if unownedTables != 0 || missingTablePrivileges != 0 || missingSequencePrivileges != 0 {
-		t.Fatalf("helper bootstrap drift: unowned_tables=%d missing_table_privileges=%d missing_sequence_privileges=%d", unownedTables, missingTablePrivileges, missingSequencePrivileges)
+	if tables == 0 || otherRelations != 0 || otherRoutines != 0 || otherTypes != 0 {
+		t.Fatalf("objects another account owns: relations=%d routines=%d types=%d (of %d tables)", otherRelations, otherRoutines, otherTypes, tables)
 	}
 	var workspaceName string
 	if err := runtimeDB.QueryRow(`SELECT name FROM workspaces WHERE id=$1`, string(workspace.DefaultID)).Scan(&workspaceName); err != nil {

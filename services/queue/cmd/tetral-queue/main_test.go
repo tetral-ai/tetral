@@ -8,6 +8,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 )
@@ -35,9 +36,14 @@ func TestPostgreSQLQueueCommandJoinsMaintenanceBeforeClosingPool(t *testing.T) {
 	defer stop()
 	ctx, cancel := context.WithCancel(watchdog)
 	defer cancel()
+	public, _, err := roletoken.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, queueEnvMap{tetralqueue.EnvHTTPAddress: "127.0.0.1:0", tetralqueue.EnvGRPCAddress: "127.0.0.1:0", tetralqueue.EnvDrainTimeoutMS: "200"})
+		done <- run(ctx, queueEnvMap{tetralqueue.EnvHTTPAddress: "127.0.0.1:0", tetralqueue.EnvGRPCAddress: "127.0.0.1:0", tetralqueue.EnvDrainTimeoutMS: "200",
+			roletoken.EnvPublicKey: roletoken.EncodePublicKey(public)})
 	}()
 	select {
 	case <-entered:

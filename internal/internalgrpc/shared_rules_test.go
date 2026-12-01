@@ -27,10 +27,6 @@ type sharedRule struct {
 	Want         map[string]any
 }
 
-// TestRulesSharedWithTypeScript runs the gRPC rows of the table the
-// TypeScript library is tested with too. A row's want is what the contract
-// gives, not what the other library does. The other rows run in
-// internal/workload, which owns them.
 func TestRulesSharedWithTypeScript(t *testing.T) {
 	probes := map[string]func(*testing.T, sharedRule) map[string]any{
 		"repeated_traceparent": probeRepeatedTraceparent,
@@ -74,8 +70,6 @@ func TestRulesSharedWithTypeScript(t *testing.T) {
 	}
 }
 
-// servedCall makes one call that handler answers and returns the records,
-// the server span and the metrics the boundary left.
 func servedCall(t *testing.T, traceparents []string, handler func(context.Context) error) ([]map[string]any, tracetest.SpanStub, *workload.GRPCMetrics) {
 	t.Helper()
 	spans := tracetest.NewInMemoryExporter()
@@ -84,10 +78,10 @@ func servedCall(t *testing.T, traceparents []string, handler func(context.Contex
 	metrics := workload.NewGRPCMetrics("queue")
 	client, cleanup := newInternalGRPCClient(t, Config{
 		ServiceName:   "test-service",
-		Authenticator: &allowingAuthenticator{},
-		Logger:        newTestLogger(t, &buffer),
-		Metrics:       metrics,
-		Register:      func(server *grpc.Server) { registerTestService(server, handler) },
+		Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+		Logger:   newTestLogger(t, &buffer),
+		Metrics:  metrics,
+		Register: func(server *grpc.Server) { registerTestService(server, handler) },
 	})
 	pairs := []string{"authorization", "Bearer token"}
 	for _, traceparent := range traceparents {
@@ -116,7 +110,7 @@ func probeRepeatedTraceparent(t *testing.T, row sharedRule) map[string]any {
 
 func probeUnknownGRPCStatus(t *testing.T, row sharedRule) map[string]any {
 	records, span, metrics := servedCall(t, nil, func(context.Context) error {
-		return status.Error(codes.Code(row.Status), "handler failed") //nolint:gosec // G115: the row's status is a small number.
+		return status.Error(codes.Code(row.Status), "handler failed") //nolint:gosec
 	})
 	if len(records) != 1 {
 		t.Fatalf("internal.grpc.request records = %v; want one", records)

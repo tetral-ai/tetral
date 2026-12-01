@@ -1096,9 +1096,12 @@ Structured results include the exact tested revision, selection, dependency
 identity, command outcome, each step's start, end and duration, first failure,
 and the CI execution envelope with the runner's CPU model and image and the Go
 build cache restore. The isolated TLS, OIDC, public streaming process and
-platform key integration roots run their body in a child of the test binary
-and log the child's combined output with every line prefixed by the seconds
-since the child started.
+platform key integration roots run their body in a child of the test binary,
+which selects a private TLS PostgreSQL before the storage registry initializes
+so that real services verify its CA and host name, and log the child's combined
+output with every line prefixed by the seconds since the child started. The
+child's own `-test.timeout` ends 30 seconds before the parent kills it, so a
+stuck child prints Go's timeout report with its goroutine stacks.
 Do not treat a rerun as erasing an earlier failure. Preserve the first result,
 classify apparatus failures separately from product failures, and diagnose
 with the printed `Reproduce:` command, which repeats the whole profile, with

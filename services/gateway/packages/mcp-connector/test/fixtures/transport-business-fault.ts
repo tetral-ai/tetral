@@ -40,8 +40,6 @@ const exists = async (path: string) => {
 const wait = async (name: string) => {
   while (!(await exists(`${input.directory}/${name}`))) await Bun.sleep(10);
 };
-const metadata = new Metadata();
-metadata.set("authorization", "Bearer mcp");
 const receivers = input.bridges.map(
   (address) =>
     new AgentRuntimeBridgeServiceClient(address, credentials.createInsecure()),
@@ -71,7 +69,7 @@ const bridgeClient = {
 };
 const store = new BridgeAPIMcpToolResultIdempotencyStore({
   address: input.bridges[0]!,
-  roleToken: "role-token",
+  roleToken: "mcp",
   client: bridgeClient,
   claimTimeoutMs: 2000,
   commitTimeoutMs: 500,

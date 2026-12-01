@@ -1,5 +1,6 @@
 import { fixtureServerResolver } from "./registered-server.js";
 import { createHmac } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { Metadata } from "@grpc/grpc-js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { createRuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
@@ -139,7 +140,7 @@ const bindingKey = "mcp-production-composition-binding-key";
 const client = new TakeoverMcpClient();
 const idempotencyStore = new BridgeAPIMcpToolResultIdempotencyStore({
 	address: bridgeAddress,
-	roleToken: "role-token",
+	roleToken: (await readFile(gatewayTokenPath!, "utf8")).trim(),
 	sleep: async () => undefined,
 });
 const firstService = serviceForClaim("claim_mcp_production_old");

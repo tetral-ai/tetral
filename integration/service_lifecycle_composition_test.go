@@ -78,10 +78,10 @@ func (r *separatedOwnedRun) join(t *testing.T) {
 	}
 }
 
-func TestPostgreSQLSeparatedOwnersResourceLifecycle(t *testing.T) {
+func TestPostgreSQLSeparatePoolsResourceLifecycle(t *testing.T) {
 	for _, cancelOwner := range []string{"runner", "bridge"} {
 		t.Run("cancel_"+cancelOwner, func(t *testing.T) {
-			f := newSeparatedOwners(t, "lifecycle_"+cancelOwner, false)
+			f := newSeparatePools(t, "lifecycle_"+cancelOwner, false)
 			scope := f.declare(t)
 			job, lease := f.input(t)
 			base := separatedSender()
@@ -178,7 +178,7 @@ func TestPostgreSQLSeparatedOwnersResourceLifecycle(t *testing.T) {
 	}
 	for _, sink := range []string{"healthy", "disabled", "throwing", "backpressured"} {
 		t.Run("diagnostics_"+sink, func(t *testing.T) {
-			f := newSeparatedOwners(t, "diagnostics_"+sink, true)
+			f := newSeparatePools(t, "diagnostics_"+sink, true)
 			cfg := workload.DefaultDiagnosticConfig()
 			cfg.Burst = 1000
 			if sink == "disabled" {

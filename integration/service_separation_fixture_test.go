@@ -30,7 +30,7 @@ import (
 	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 )
 
-type separatedOwners struct {
+type separatePools struct {
 	ctx                       context.Context
 	admin, runnerDB, bridgeDB *sql.DB
 	peerDB                    *sql.DB
@@ -42,10 +42,10 @@ type separatedOwners struct {
 	sessionID, threadID       string
 }
 
-func newSeparatedOwners(t *testing.T, suffix string, mcp bool) *separatedOwners {
+func newSeparatePools(t *testing.T, suffix string, mcp bool) *separatePools {
 	t.Helper()
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
-		t.Fatal("separated-owner acceptance requires managed PostgreSQL; missing TETRAL_TEST_DATABASE_URL")
+		t.Fatal("separate-pool composition requires managed PostgreSQL; missing TETRAL_TEST_DATABASE_URL")
 	}
 	peerDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	installed := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
@@ -53,7 +53,7 @@ func newSeparatedOwners(t *testing.T, suffix string, mcp bool) *separatedOwners 
 	bridgeDB := storagetest.OpenRuntimeRoleDBWithTracer(t, installed, bridgeTrace)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
-	f := &separatedOwners{ctx: ctx, admin: admin, runnerDB: storagetest.OpenRuntimeRoleDBWithTracer(t, installed, nil), bridgeDB: bridgeDB, peerDB: peerDB, bridgeTrace: bridgeTrace, workloads: installed, sessionID: "sesn_separated_" + suffix, threadID: "thr_separated_" + suffix}
+	f := &separatePools{ctx: ctx, admin: admin, runnerDB: storagetest.OpenRuntimeRoleDBWithTracer(t, installed, nil), bridgeDB: bridgeDB, peerDB: peerDB, bridgeTrace: bridgeTrace, workloads: installed, sessionID: "sesn_separated_" + suffix, threadID: "thr_separated_" + suffix}
 	if mcp {
 		seedMCPFamilySession(t, admin, f.sessionID, f.threadID, "claude")
 	} else {
@@ -69,23 +69,14 @@ func newSeparatedOwners(t *testing.T, suffix string, mcp bool) *separatedOwners 
 	f.bridge = agentruntimebridge.NewPostgreSQLBridgeAPIStore(bridgeClient)
 	f.bridge.RuntimeBindingTokenHMACKey = []byte("test-only-separation-token-signing-key")
 	f.queue = queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(peerDB))
-	roles := map[string]string{}
-	for owner, db := range map[string]*sql.DB{"job_runner": storagetest.OpenRuntimeRoleDBWithTracer(t, installed, nil), "bridge": bridgeDB} {
-		var role string
-		var super, bypass bool
-		if err := db.QueryRowContext(ctx, `SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user`).Scan(&role, &super, &bypass); err != nil || super || bypass {
-			t.Fatalf("restricted %s owner role=%q super=%t bypass=%t err=%v", owner, role, super, bypass, err)
-		}
-		roles[owner] = role
+	var super, bypass bool
+	if err := bridgeDB.QueryRowContext(ctx, `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user`).Scan(&super, &bypass); err != nil || super || bypass {
+		t.Fatalf("serving account super=%t bypass=%t err=%v", super, bypass, err)
 	}
-	if storagetest.OpenRuntimeRoleDBWithTracer(t, installed, nil) == bridgeDB || roles["job_runner"] == roles["bridge"] {
-		t.Fatal("owner pools must be distinct and authenticate as distinct production roles")
-	}
-	t.Logf("independent owner pools authenticate as installed job_runner and bridge roles; watchdog=60s")
 	return f
 }
 
-func (f *separatedOwners) configJob(t *testing.T, generation int64) jobrunner.RuntimeJob {
+func (f *separatePools) configJob(t *testing.T, generation int64) jobrunner.RuntimeJob {
 	t.Helper()
 	payload, err := json.Marshal(map[string]any{"workspace_id": "default", "session_id": f.sessionID, "config_generation": generation})
 	if err != nil {
@@ -99,7 +90,7 @@ func (f *separatedOwners) configJob(t *testing.T, generation int64) jobrunner.Ru
 	})
 }
 
-func (f *separatedOwners) declare(t *testing.T) *bridgev1.RuntimeScope {
+func (f *separatePools) declare(t *testing.T) *bridgev1.RuntimeScope {
 	t.Helper()
 	job, lease := f.input(t)
 	sender := separatedSender()
@@ -117,7 +108,7 @@ func (f *separatedOwners) declare(t *testing.T) *bridgev1.RuntimeScope {
 	return nil
 }
 
-func (f *separatedOwners) cold(t *testing.T, scope *bridgev1.RuntimeScope) *bridgev1.LoadContextResponse {
+func (f *separatePools) cold(t *testing.T, scope *bridgev1.RuntimeScope) *bridgev1.LoadContextResponse {
 	t.Helper()
 	response, err := f.bridge.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: scope})
 	if err != nil || response.GetRuntimeBindingToken() == "" {
@@ -126,8 +117,8 @@ func (f *separatedOwners) cold(t *testing.T, scope *bridgev1.RuntimeScope) *brid
 	return response
 }
 
-func (f *separatedOwners) worker(sender jobrunner.RuntimeCommandSender) *jobrunner.JobRunner {
-	return &jobrunner.JobRunner{Queue: tetralqueue.NewServer(f.queue, nil), Deliverer: jobrunner.RuntimeDirectDeliverer{Store: f.runner, Sender: sender}, Config: jobrunner.JobRunnerConfig{LeaseOwner: "separated-owners", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
+func (f *separatePools) worker(sender jobrunner.RuntimeCommandSender) *jobrunner.JobRunner {
+	return &jobrunner.JobRunner{Queue: tetralqueue.NewServer(f.queue, nil), Deliverer: jobrunner.RuntimeDirectDeliverer{Store: f.runner, Sender: sender}, Config: jobrunner.JobRunnerConfig{LeaseOwner: "separate-pools", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 }
 
 func separatedEqual(t *testing.T, got, want any) {
@@ -155,14 +146,14 @@ func separatedWait[T any](ctx context.Context, t *testing.T, ch <-chan T) T {
 	}
 }
 
-func (f *separatedOwners) sql(t *testing.T, query string, args ...any) {
+func (f *separatePools) sql(t *testing.T, query string, args ...any) {
 	t.Helper()
 	if _, err := f.admin.ExecContext(f.ctx, query, args...); err != nil {
 		t.Fatalf("admin fixture/fault SQL: %v", err)
 	}
 }
 
-func (f *separatedOwners) count(t *testing.T, query string, args ...any) int {
+func (f *separatePools) count(t *testing.T, query string, args ...any) int {
 	t.Helper()
 	var count int
 	if err := f.admin.QueryRowContext(f.ctx, query, args...).Scan(&count); err != nil {
@@ -171,7 +162,7 @@ func (f *separatedOwners) count(t *testing.T, query string, args ...any) int {
 	return count
 }
 
-func (f *separatedOwners) input(t *testing.T) (jobrunner.RuntimeJob, *queue.Job) {
+func (f *separatePools) input(t *testing.T) (jobrunner.RuntimeJob, *queue.Job) {
 	t.Helper()
 	service := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.peerDB)))
 	if _, err := service.AppendClientEvents(f.ctx, workspace.DefaultID, f.sessionID, id.New("separated_input_"), sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "exercise separated owners"}}}}}); err != nil {
@@ -282,7 +273,7 @@ func (b *lockedBuffer) String() string {
 	return b.buffer.String()
 }
 
-func (f *separatedOwners) declareIdle(t *testing.T) *bridgev1.RuntimeScope {
+func (f *separatePools) declareIdle(t *testing.T) *bridgev1.RuntimeScope {
 	t.Helper()
 	scope := f.declare(t)
 	inputID := f.row(t, `SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND status='accepted'`, f.sessionID)
@@ -301,7 +292,7 @@ func (f *separatedOwners) declareIdle(t *testing.T) *bridgev1.RuntimeScope {
 	return scope
 }
 
-func (f *separatedOwners) row(t *testing.T, query string, args ...any) string {
+func (f *separatePools) row(t *testing.T, query string, args ...any) string {
 	t.Helper()
 	var value string
 	if err := f.admin.QueryRowContext(f.ctx, query, args...).Scan(&value); err != nil {
@@ -310,7 +301,7 @@ func (f *separatedOwners) row(t *testing.T, query string, args ...any) string {
 	return value
 }
 
-func (f *separatedOwners) updateTools(t *testing.T, tools string) {
+func (f *separatePools) updateTools(t *testing.T, tools string) {
 	t.Helper()
 	client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 	service := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))

@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/tetral-ai/tetral/integration/enginetest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
@@ -561,7 +562,13 @@ func seedFixtureRuntimeProcess(t *testing.T, client *dbconnect.Client, runtimeID
 	if _, _, err := runtimecontrol.ReportProcess(context.Background(), client, identity, registered.RegistrationReceipt, runtimecontrol.ProcessAccepting, runtimecontrol.DefaultAuthority()); err != nil {
 		t.Fatalf("promote fixture Runtime process: %v", err)
 	}
+	reportWhileInTime(t, client, identity)
 	return identity.ID
+}
+
+func reportWhileInTime(t *testing.T, client *dbconnect.Client, identity runtimecontrol.ProcessIdentity) {
+	t.Helper()
+	t.Cleanup(enginetest.ReportWhileInTime(client, identity.RuntimeID, identity.ID))
 }
 
 func leasedRuntimeInputJob(t *testing.T, db *sql.DB, job jobrunner.RuntimeJob) jobrunner.RuntimeJob {

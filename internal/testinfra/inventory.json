@@ -107,11 +107,6 @@
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/internal/auth",
-      "name": "TestAuthPolicyServingConnectionCannotAdminister",
-      "dependencies": ["postgresql"]
-    },
-    {
       "package": "github.com/tetral-ai/tetral/internal/httpapi",
       "name": "TestPublicAuthorizationSessionDeletionPreservesLifecycle",
       "dependencies": ["postgresql"]
@@ -279,7 +274,7 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestTransportProbePodServerAnswersJobRunnersClientAndTakesTheLargestRequest",
+      "name": "TestTransportProbeRuntimeServerAnswersJobRunnersClientAndTakesTheLargestRequest",
       "dependencies": ["transport-probe"]
     },
     {
@@ -314,27 +309,27 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLSeparatedOwnersRuntimeConfiguration",
+      "name": "TestPostgreSQLSeparatePoolsRuntimeConfiguration",
       "dependencies": ["postgresql"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLSeparatedOwnersTransactionRollback",
+      "name": "TestPostgreSQLSeparatePoolsTransactionRollback",
       "dependencies": ["postgresql"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLSeparatedOwnersSettlementRecovery",
+      "name": "TestPostgreSQLSeparatePoolsSettlementRecovery",
       "dependencies": ["postgresql"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLSeparatedOwnersCustodyReplay",
+      "name": "TestPostgreSQLSeparatePoolsCustodyReplay",
       "dependencies": ["postgresql"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLSeparatedOwnersResourceLifecycle",
+      "name": "TestPostgreSQLSeparatePoolsResourceLifecycle",
       "dependencies": ["postgresql"]
     }
   ],

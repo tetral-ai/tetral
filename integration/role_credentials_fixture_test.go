@@ -1,6 +1,8 @@
 package integration
 
 import (
+	"crypto/ed25519"
+	"sync"
 	"testing"
 
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
@@ -27,4 +29,22 @@ func signedJobRunnerCredentials(t testing.TB) internalgrpcauth.RoleCredentials {
 		t.Fatal(err)
 	}
 	return jobRunnerCredentials(t, token)
+}
+
+var integrationRoleKey = sync.OnceValues(func() (ed25519.PublicKey, ed25519.PrivateKey) {
+	public, private, err := roletoken.GenerateKey()
+	if err != nil {
+		panic(err)
+	}
+	return public, private
+})
+
+func integrationRolePublicKey() string {
+	public, _ := integrationRoleKey()
+	return roletoken.EncodePublicKey(public)
+}
+
+func integrationRoleToken(role roletoken.Role) (string, error) {
+	_, private := integrationRoleKey()
+	return roletoken.Sign(private, role)
 }

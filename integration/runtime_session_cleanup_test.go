@@ -390,10 +390,10 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionTreeFenceClassifiesQuiescen
 	})
 }
 
-func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionFinalizesWhenRuntimePodProvenGone(t *testing.T) {
+func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionFinalizesOnceItsRuntimeIsRetired(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_cleanup_gone", "thr_bridge_cleanup_gone")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_cleanup_gone", "bind_bridge_cleanup_gone", 7, "pod_uid_cleanup_gone")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_cleanup_gone", "bind_bridge_cleanup_gone", 7, "runtime_cleanup_gone")
 	seedBridgeAPIPendingApproval(t, admin, "default", "sesn_bridge_cleanup_gone", "thr_bridge_cleanup_gone", "sevt_cleanup_gone_wait", 1)
 
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
@@ -401,7 +401,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionFinalizesWhenRuntimePodProv
 	if _, err := bridgeStore.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(
 		t,
 		admin,
-		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_gone", "thr_bridge_cleanup_gone", "bind_bridge_cleanup_gone", 7, "pod_uid_cleanup_gone"),
+		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_gone", "thr_bridge_cleanup_gone", "bind_bridge_cleanup_gone", 7, "runtime_cleanup_gone"),
 		"evt_bridge_cleanup_gone_running",
 		`{"type":"end_turn"}`,
 	)); err != nil {
@@ -419,6 +419,9 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionFinalizesWhenRuntimePodProv
 	sender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), jobrunner.ProcessTargetResolver{})
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
+	if _, err := admin.ExecContext(context.Background(), `UPDATE runtime_process_liveness SET reported_at = reported_at - interval '1 hour' WHERE runtime_id = 'runtime_cleanup_gone'`); err != nil {
+		t.Fatalf("pass the Runtime's report limit: %v", err)
+	}
 	job := jobrunner.RuntimeJob{ //nolint:gosec
 		JobID:          "qjob_cleanup_bridge_gone",
 		LeaseToken:     "lease_cleanup_bridge_gone",
@@ -430,15 +433,20 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionFinalizesWhenRuntimePodProv
 		PayloadJSON:    `{"workspace_id":"default","session_id":"sesn_bridge_cleanup_gone","cleanup_job_id":"cleanup_bridge_gone_1"}`,
 	}
 	job = leaseCleanupRuntimeJobForTest(t, runtime, job)
-	result, err := (jobrunner.RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
+	deliverer := jobrunner.RuntimeDirectDeliverer{Store: store, Sender: sender}
+	result, err := deliverer.DeliverRuntimeJob(context.Background(), job)
+	if err != nil || result.Status != jobrunner.RuntimeDeliveryRejected || !result.Retryable || result.ErrorKind != "runtime_binding_retired" {
+		t.Fatalf("cleanup for a Runtime past its limit = %#v, %v; want refused for retry with its binding retired", result, err)
+	}
+	result, err = deliverer.DeliverRuntimeJob(context.Background(), job)
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob cleanup gone: %v", err)
 	}
-	if result.Status != jobrunner.RuntimeDeliveryAccepted {
-		t.Fatalf("cleanup gone result = %#v; want accepted", result)
+	if result.Status != jobrunner.RuntimeDeliveryDuplicate {
+		t.Fatalf("cleanup after the retirement = %#v; want a duplicate, its work done by the retirement", result)
 	}
 	if len(sender.requests) != 0 {
-		t.Fatalf("runtime cleanup commands sent = %d; want 0 when pod is proven gone", len(sender.requests))
+		t.Fatalf("runtime cleanup commands sent = %d; want 0 when its Runtime is retired", len(sender.requests))
 	}
 	var bindingRows int
 	if err := admin.QueryRowContext(context.Background(),

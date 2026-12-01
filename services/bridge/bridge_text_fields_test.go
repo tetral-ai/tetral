@@ -260,6 +260,7 @@ var bridgeTextFields = map[string]string{
 	"AwaitToolCallRequest.tool_use_event_id":                       "identifier",
 	"ToolCallSettled.settlement_json":                              "removed:RS-20",
 	"RegisterRuntimeProcessRequest.runtime_process_id":             "identifier",
+	"RegisterRuntimeProcessRequest.address":                        "identifier",
 	"RegisterRuntimeProcessResponse.runtime_process_id":            "identifier",
 	"RegisterRuntimeProcessResponse.registration_receipt":          "identifier",
 	"ReportRuntimeProcessRequest.runtime_process_id":               "identifier",

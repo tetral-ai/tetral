@@ -9,15 +9,16 @@ as the CLI does through the edge, unless its `Authorize` hook sets the
 request's credentials instead, such as a signed internal principal in tests
 that reach `computer-hub` without the edge.
 
-`Runtime` (`runtime_client.go`) stands in for one Runtime pod. It calls
-Bridge through the client its test gives it, whose connection sends the
-bearer token that the test's identity stand-in maps to the service account
-`tetral-agent-runtime/agent-runtime`: it registers its process
-(`RegisterRuntimeProcess`, then an accepting `ReportRuntimeProcess`), loads the
-binding that the delivery of an input placed (`Bind`, given the command Job
-Runner sent to this client's pod) with `LoadContext`. Job Runner's delivery
-store behind it sees this client as its only Runtime pod and reads its
-placement load from an endpoint the client serves. Before each
+`Runtime` (`runtime_client.go`) stands in for one Runtime process. It calls
+Bridge through the client its test gives it, whose connection authenticates
+it as the Runtime with the client's Runtime ID: it registers its process
+(`RegisterRuntimeProcess`, then an accepting `ReportRuntimeProcess`) and then
+reports for as long as its report is in time, as a live Runtime does, until
+`Close`. `Restart` registers a new process under the same Runtime ID, as a
+restarted Runtime does. It loads the binding that the delivery of an input
+placed (`Bind`, given the command Job Runner sent to this client's process)
+with `LoadContext`. Job Runner's delivery store behind it sees this client as
+its only Runtime. Before each
 machine-bound call it writes the model request start and the tool-use event
 with the permission its test names (`allow` when it names none) and route
 capability `machine_tool` (`machine_control` for `write_stdin`), as the Runtime
@@ -29,10 +30,13 @@ and a prepared command above the size that Job Runner's sender sends
 (`sessionrpc.MaxRuntimeCommandGRPCMessageBytes`), since no Runtime accepts what
 the sender refuses. `Deliverer` is Job Runner's direct deliverer over the
 same delivery store, with the sender its test gives it, for a test that runs
-Job Runner over the Queue as the delivery owner. It runs no SQL of its own; the
-delivery store runs Job Runner's. `ServeCommandsOn` sets the port at which the
-delivery store reaches the pod, for a test whose pod serves on a port of its
-own, such as the transport probe's.
+Job Runner over the Queue as the delivery owner. Apart from its reports and
+the address it records, it runs no SQL of its own; the delivery store runs
+Job Runner's. `ServeCommandsOn` sets, and records for a registered process,
+the address at which the delivery store reaches the Runtime, for a test whose
+Runtime serves on a port of its own, such as the transport probe's.
+`ReportWhileInTime` gives the same reports to a process a test registered
+itself.
 
 `Developer` (`developer.go`) is a client of the public API in a developer's
 or a Controller's place, held to Engine's OpenAPI file (`api/`); see "The

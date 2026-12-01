@@ -147,7 +147,7 @@ func TestPostgreSQLOIDCExchange(t *testing.T) {
 		for _, tc := range []struct {
 			selector  string
 			workspace workspace.ID
-		}{{"default", "workspace_exchange_b"}, {"workspace_exchange_b", "workspace_exchange_b"}, {"default-not-an-alias", ""}} {
+		}{{"default", "default"}, {"workspace_exchange_b", "workspace_exchange_b"}, {"default-not-an-alias", ""}} {
 			want := 200
 			if tc.workspace == "" {
 				want = 401

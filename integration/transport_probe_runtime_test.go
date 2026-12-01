@@ -185,6 +185,7 @@ func TestJobRunnersDeliveryOfAConfigAboveTheCommandLimitInstallsOnTheResidentSes
 				t.Fatalf("the probe served no Runtime: %v", served)
 			}
 			ready := probe.do(map[string]any{"id": "ready", "step": "ready", "session": s.id, "workspace": string(f.ws),
+				"binding_id": s.scope.Binding.BindingId, "binding_generation": s.scope.Binding.BindingGeneration,
 				"config_json": installed.GetRuntimeConfigJson(), "machine_table_json": installed.GetMachineTableJson()})
 			if ready["resident"] != true {
 				t.Fatalf("the cold load of %d bytes on the Runtime = %v; want the Session resident", len(installed.GetRuntimeConfigJson()), ready)
@@ -193,7 +194,9 @@ func TestJobRunnersDeliveryOfAConfigAboveTheCommandLimitInstallsOnTheResidentSes
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.runtime.ServeCommandsOn(number)
+			if err := f.runtime.ServeCommandsOn(f.ctx, number); err != nil {
+				t.Fatal(err)
+			}
 			team := f.createDrive()
 			status, body := f.developer(http.MethodPost, "/v1/sessions/"+s.id+"/drives", driveBody(team, "read_only"))
 			requireBindingBody(t, status, body, http.StatusCreated, team, "read_only")

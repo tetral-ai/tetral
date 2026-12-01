@@ -36,7 +36,7 @@ func TestRuntimePodLossUsesDurablePrivateRequestKind(t *testing.T) {
 	}
 	sessionfixture.SeedRunningRequestForTest(t, admin, "default", sessionID, threadID, modelRequestID, "compaction_summary", "evt_compaction_pod_loss_start", 1)
 	binding := runtimecontrol.Binding{
-		BindingID: "bind_compaction_pod_loss", BindingGeneration: 1, RuntimeID: "pod_compaction_pod_loss",
+		BindingID: "bind_compaction_pod_loss", BindingGeneration: 1, RuntimeID: "pod_compaction_pod_loss", RuntimeProcessID: "process_pod_compaction_pod_loss",
 	}
 	if _, err := runRuntimePodLostRepairTransaction(
 		context.Background(), runtime, sessionID, binding, time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC),

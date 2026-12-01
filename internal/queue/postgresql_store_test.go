@@ -1795,11 +1795,11 @@ func TestPostgreSQLStoreRetryDeadLetterAndReclaimExpiredLeases(t *testing.T) {
 	}
 }
 
-func TestPostgreSQLStoreDeferRejectsOtherJobKinds(t *testing.T) {
-	t.Run("other job kinds are rejected without changing the lease", func(t *testing.T) {
+func TestPostgreSQLStoreDeferReturnsARuntimeInputToPendingWithoutAnAttemptAndRejectsOtherJobKinds(t *testing.T) {
+	t.Run("a runtime input is deferred without using an attempt", func(t *testing.T) {
 		store, admin := newPostgreSQLQueueStore(t)
 		ctx := context.Background()
-		ws := workspace.ID("ws_queue_defer_kind")
+		ws := workspace.ID("ws_queue_defer_input")
 		now := time.Date(2026, 7, 18, 13, 30, 0, 0, time.UTC)
 		job := mustEnqueue(t, store, EnqueueRequest{
 			ID:           "qjob_defer_runtime",
@@ -1811,15 +1811,40 @@ func TestPostgreSQLStoreDeferRejectsOtherJobKinds(t *testing.T) {
 			Now:          now,
 		})
 		leased := mustLeaseOne(t, store, 1)
-		ok, err := store.Defer(ctx, DeferRequest{
-			WorkspaceID: ws, JobID: job.ID, LeaseToken: leased.LeaseToken, Now: now.Add(time.Second),
+		ok, err := store.Defer(ctx, DeferRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: leased.LeaseToken, Now: now.Add(time.Second)})
+		if !ok || err != nil {
+			t.Fatalf("Defer runtime_input = (%v,%v); want deferred", ok, err)
+		}
+		var attempts int
+		if err := admin.QueryRow(`SELECT attempt_count FROM queue_jobs WHERE workspace_id=$1 AND id=$2`, string(ws), job.ID).Scan(&attempts); err != nil {
+			t.Fatal(err)
+		}
+		if got := queueJobStatus(t, admin, ws, job.ID); got != StatusPending || attempts != 0 {
+			t.Fatalf("runtime_input after Defer = %s with %d attempts; want pending with none used", got, attempts)
+		}
+	})
+	t.Run("other job kinds are rejected without changing the lease", func(t *testing.T) {
+		store, admin := newPostgreSQLQueueStore(t)
+		ctx := context.Background()
+		ws := workspace.ID("ws_queue_defer_kind")
+		now := time.Date(2026, 7, 18, 13, 30, 0, 0, time.UTC)
+		job := mustEnqueue(t, store, EnqueueRequest{
+			ID:           "qjob_defer_cleanup",
+			WorkspaceID:  ws,
+			Kind:         KindCleanupSession,
+			PartitionKey: FormatSessionPartitionKey(ws, "sesn_defer_kind"),
+			DedupeKey:    FormatCleanupSessionDedupeKey(ws, "sesn_defer_kind", "batch"),
+			PayloadJSON:  queuePayload(t, map[string]any{"workspace_id": string(ws), "session_id": "sesn_defer_kind", "cleanup_job_id": "batch"}),
+			Now:          now,
 		})
+		leased := mustLeaseOne(t, store, 1)
+		ok, err := store.Defer(ctx, DeferRequest{WorkspaceID: ws, JobID: job.ID, LeaseToken: leased.LeaseToken, Now: now.Add(time.Second)})
 		var validation *ValidationError
 		if ok || !errors.As(err, &validation) {
-			t.Fatalf("Defer runtime_input = (%v,%T %v); want false ValidationError", ok, err, err)
+			t.Fatalf("Defer cleanup_session = (%v,%T %v); want false ValidationError", ok, err, err)
 		}
 		if got := queueJobStatus(t, admin, ws, job.ID); got != StatusLeased {
-			t.Fatalf("runtime_input status after rejected Defer = %s; want leased", got)
+			t.Fatalf("cleanup_session status after rejected Defer = %s; want leased", got)
 		}
 	})
 }

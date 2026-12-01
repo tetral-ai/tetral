@@ -9,9 +9,9 @@ import (
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
-func TestPostgreSQLSeparatedOwnersTransactionRollback(t *testing.T) {
+func TestPostgreSQLSeparatePoolsTransactionRollback(t *testing.T) {
 	t.Run("cleanup_queue_and_marker", func(t *testing.T) {
-		f := newSeparatedOwners(t, "rollback_cleanup", false)
+		f := newSeparatePools(t, "rollback_cleanup", false)
 		scope := f.declareIdle(t)
 		f.sql(t, `UPDATE session_runtime_status SET status='idle',binding_id=$2,binding_generation=$3,cleanup_after=clock_timestamp()-interval '1 hour',cleanup_job_id='cleanup_separated',cleanup_enqueued_at=clock_timestamp() WHERE workspace_id='default' AND session_id=$1`, f.sessionID, scope.Binding.BindingId, scope.Binding.BindingGeneration)
 		job := jobrunner.RuntimeJob{Kind: queue.KindCleanupSession, WorkspaceID: "default", SessionID: f.sessionID, CleanupJobID: "cleanup_separated", RuntimeInputID: "cleanup_session:cleanup_separated", PayloadJSON: `{"workspace_id":"default","session_id":"` + f.sessionID + `","cleanup_job_id":"cleanup_separated"}`}
@@ -54,7 +54,7 @@ func TestPostgreSQLSeparatedOwnersTransactionRollback(t *testing.T) {
 	})
 }
 
-func separatedCleanupSnapshot(t *testing.T, f *separatedOwners, job jobrunner.RuntimeJob) []any {
+func separatedCleanupSnapshot(t *testing.T, f *separatePools, job jobrunner.RuntimeJob) []any {
 	t.Helper()
 	var state, token, marker string
 	var attempts int

@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
@@ -52,7 +50,7 @@ func receiptTenantSnapshot(t *testing.T, db *sql.DB) map[string]string {
 	return result
 }
 
-func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
+func TestPostgreSQLARetiredRuntimesExecutorReplaysAreStaleAndChangeNoRow(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	scope, _ := seedAwaitExecutionNotificationFixture(t, store, admin, "retiredreceipts")
@@ -84,49 +82,43 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 	}
 
 	replacement := processRegistryRPC(t, dbconnect.NewClientForTesting(runtime), podUID)
-	registered, err := replacement.RegisterRuntimeProcess(context.Background(), &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "replacement_retired_receipts"})
+	registered, err := replacement.RegisterRuntimeProcess(context.Background(), &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "replacement_retired_receipts", Address: "127.0.0.1:19090", Capacity: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := replacement.ReportRuntimeProcess(context.Background(), &bridgev1.ReportRuntimeProcessRequest{RuntimeProcessId: registered.RuntimeProcessId, RegistrationReceipt: registered.RegistrationReceipt, Phase: bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING}); err != nil {
 		t.Fatal(err)
 	}
+	var bound int
+	if err := admin.QueryRow(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND runtime_process_id<>$1`, registered.RuntimeProcessId).Scan(&bound); err != nil || bound != 0 {
+		t.Fatalf("the retired process keeps %d bindings, %v; want all handed back at the promotion", bound, err)
+	}
 	before := receiptTenantSnapshot(t, admin)
+	changedMCP := proto.Clone(mcpCommit).(*bridgev1.CommitMcpToolResultRequest)
+	changedMCP.ResultJson = `{"response":{"status":1,"result_text":"changed","attachments":[]},"content_items":1,"refresh_triggered":false}`
 	for batch := 0; batch < 3; batch++ {
 		mcpReplay, err := mcp.CommitMcpToolResult(context.Background(), mcpCommit)
-		if err != nil || mcpReplay.GetDuplicate() == nil {
-			t.Fatalf("retired MCP commit=%v/%v", mcpReplay, err)
+		if err != nil || mcpReplay.GetStale() == nil {
+			t.Fatalf("the committed MCP result replayed after retirement=%v/%v; want stale", mcpReplay, err)
 		}
 		mcpStored, err := mcp.ClaimMcpToolResult(context.Background(), claimRequest)
-		if err != nil || mcpStored.GetAlreadyCompleted().GetResultJson() != mcpBytes {
-			t.Fatalf("retired MCP stored=%v/%v", mcpStored, err)
+		if err != nil || mcpStored.GetStale() == nil {
+			t.Fatalf("the completed MCP claim replayed after retirement=%v/%v; want stale, the result undisclosed", mcpStored, err)
 		}
 		mcpRenew, err := mcp.ClaimMcpToolResult(context.Background(), inflightClaim)
 		if err != nil || mcpRenew.GetStale() == nil {
-			t.Fatalf("retired MCP renewed claim=%v/%v", mcpRenew, err)
+			t.Fatalf("the in-flight MCP claim renewed after retirement=%v/%v; want stale", mcpRenew, err)
 		}
-	}
-	changedMCP := proto.Clone(mcpCommit).(*bridgev1.CommitMcpToolResultRequest)
-	changedMCP.ResultJson = `{"response":{"status":1,"result_text":"changed","attachments":[]},"content_items":1,"refresh_triggered":false}`
-	if _, err := mcp.CommitMcpToolResult(context.Background(), changedMCP); status.Code(err) != codes.AlreadyExists {
-		t.Fatalf("changed MCP payload=%v", err)
+		changed, err := mcp.CommitMcpToolResult(context.Background(), changedMCP)
+		if err != nil || changed.GetStale() == nil {
+			t.Fatalf("a changed MCP payload after retirement=%v/%v; want stale", changed, err)
+		}
 	}
 	if after := receiptTenantSnapshot(t, admin); !reflect.DeepEqual(before, after) {
 		for table, rows := range before {
 			if after[table] != rows {
-				t.Errorf("receipt mutated %s", table)
+				t.Errorf("a replay after retirement changed %s", table)
 			}
 		}
-	}
-	if _, err := admin.Exec(`DELETE FROM session_runtime_bindings WHERE workspace_id='default'`); err != nil {
-		t.Fatal(err)
-	}
-	afterRelease := receiptTenantSnapshot(t, admin)
-	mcpAfterUnbind, err := mcp.CommitMcpToolResult(context.Background(), mcpCommit)
-	if err != nil || mcpAfterUnbind.GetStale() == nil {
-		t.Fatalf("MCP receipt disclosed afterunbind=%v/%v", mcpAfterUnbind, err)
-	}
-	if after := receiptTenantSnapshot(t, admin); !reflect.DeepEqual(afterRelease, after) {
-		t.Fatal("denied receipt mutated tenant data")
 	}
 }

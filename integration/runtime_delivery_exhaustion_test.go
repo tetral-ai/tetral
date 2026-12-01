@@ -138,10 +138,6 @@ func TestPostgreSQLCompletionMailProducerAndJobRunnerTerminalizeQueuedInbox(t *t
 		t.Fatalf("produce completion mail custody: %v", err)
 	}
 	sessionID := completionTestSessionID(suffix)
-	if _, err := admin.ExecContext(context.Background(), `DELETE FROM session_runtime_bindings
-		WHERE workspace_id='default' AND session_id=$1`, sessionID); err != nil {
-		t.Fatalf("remove Runtime target before first delivery: %v", err)
-	}
 	if _, err := admin.ExecContext(context.Background(), `UPDATE queue_jobs
 		SET max_attempts=1, available_at=clock_timestamp()-interval '1 second'
 		WHERE workspace_id='default' AND kind='runtime_input'
@@ -155,7 +151,7 @@ func TestPostgreSQLCompletionMailProducerAndJobRunnerTerminalizeQueuedInbox(t *t
 		t.Fatalf("read completion-mail source before exhaustion: %v", err)
 	}
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
-	sender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	sender := &recordingRuntimeCommandSender{result: retryableExhaustionResult()}
 	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	runner := &jobrunner.JobRunner{
 		Queue:     tetralqueue.NewServer(queueStore, nil),
@@ -184,7 +180,7 @@ func TestPostgreSQLCompletionMailProducerAndJobRunnerTerminalizeQueuedInbox(t *t
 	}
 	if inboxStatus != "dead_lettered" || queueStatus != queue.StatusDeadLettered || errorKind != "runtime_delivery_exhausted" ||
 		sentProcessed.Valid != sentProcessedBefore.Valid || (sentProcessed.Valid && !sentProcessed.Time.Equal(sentProcessedBefore.Time)) ||
-		sessionErrors != 1 || liveInbox != 0 || len(sender.requests) != 0 {
+		sessionErrors != 1 || liveInbox != 0 || len(sender.requests) != 1 {
 		t.Fatalf("completion-mail settlement = Inbox %s Queue %s/%s sent processed %v errors %d live %d Runtime calls %d",
 			inboxStatus, queueStatus, errorKind, sentProcessed.Valid, sessionErrors, liveInbox, len(sender.requests))
 	}
@@ -211,12 +207,12 @@ func retryableExhaustionResult() jobrunner.RuntimeDeliveryResult {
 	return jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryRejected, Retryable: true, ErrorKind: "runtime_busy", ErrorMessage: "runtime busy"}
 }
 
-func retryableExhaustionResultForBinding(bindingID string, bindingGeneration int64, podUID string) jobrunner.RuntimeDeliveryResult {
+func retryableExhaustionResultForBinding(bindingID string, bindingGeneration int64, runtimeID string) jobrunner.RuntimeDeliveryResult {
 	result := retryableExhaustionResult()
 	result.AttemptedBindingID = bindingID
 	result.AttemptedBindingGeneration = bindingGeneration
-	result.AttemptedTargetRuntimeID = podUID
-	result.AttemptedRuntimeProcessID = "process_" + podUID
+	result.AttemptedTargetRuntimeID = runtimeID
+	result.AttemptedRuntimeProcessID = "process_" + runtimeID
 	return result
 }
 

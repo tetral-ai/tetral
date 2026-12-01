@@ -33,7 +33,7 @@ import (
 )
 
 const (
-	servingProcessLockSQL = "FROM public.tetral_lock_runtime_process($1,$2,$3)"
+	servingProcessLockSQL = "FROM runtime_processes WHERE runtime_id=$1 AND runtime_process_id=$2 FOR SHARE"
 	servingBindingLockSQL = "FROM session_runtime_bindings WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4 FOR UPDATE"
 )
 
@@ -83,7 +83,7 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 				promoter := processRegistryRPCWithStore(t, newAwaitNotificationTracedStore(t, runtime, promotionTrace), scope.Binding.TargetRuntimeId, nil)
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
-				next, err := promoter.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "replacement-serving"})
+				next, err := promoter.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "replacement-serving", Address: "127.0.0.1:19090", Capacity: 4})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -138,10 +138,10 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 				}
 				if promotionFirst {
 					go func() { written <- mutate() }()
-					waitProcessSQLLock(ctx, t, admin, "tetral_lock_runtime_process")
+					waitProcessSQLLock(ctx, t, admin, "")
 				} else {
 					go func() { promoted <- promote() }()
-					waitProcessSQLLock(ctx, t, admin, "ORDER BY registration_order FOR UPDATE")
+					waitProcessSQLLock(ctx, t, admin, "pg_advisory_xact_lock($1, $2)")
 				}
 				if after := receiptTenantSnapshot(t, admin); !reflect.DeepEqual(before, after) {
 					t.Fatal("uncommitted serving effect visible before barrier release")
@@ -152,19 +152,22 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 				}
 				writeResult := <-written
 				writeErr := writeResult.err
-				if locks, bindings := writerTrace.countSQL(servingProcessLockSQL), writerTrace.countSQL(servingBindingLockSQL); locks != 1 || bindings != 1 {
-					t.Fatalf("%s took %d process and %d binding locks; want one each", operation, locks, bindings)
+				wantLocks := 1
+				if promotionFirst {
+					wantLocks = 0
+				}
+				if locks, bindings := writerTrace.countSQL(servingProcessLockSQL), writerTrace.countSQL(servingBindingLockSQL); locks != wantLocks || bindings != 1 {
+					t.Fatalf("%s took %d process and %d binding locks; want %d and 1", operation, locks, bindings, wantLocks)
 				}
 				after := receiptTenantSnapshot(t, admin)
 				if promotionFirst {
 					if !writeResult.stale && status.Code(writeErr) != codes.FailedPrecondition {
 						t.Fatalf("old actual %s mutation not fenced:%v", operation, writeErr)
 					}
-					if !reflect.DeepEqual(before, after) {
-						for table, rows := range before {
-							if after[table] != rows {
-								t.Errorf("retired actual mutation changed%s", table)
-							}
+					handBack := map[string]bool{"session_runtime_bindings": true, "session_runtime_inbox": true, "queue_jobs": true, "queue_partition_counters": true}
+					for table, rows := range before {
+						if after[table] != rows && !handBack[table] {
+							t.Errorf("the retired %s mutation changed %s beyond the promotion's hand-back", operation, table)
 						}
 					}
 				} else {
@@ -178,8 +181,8 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 						t.Fatal("committed mutation omitted durable receipt")
 					}
 					assertServingMutationEffects(t, admin, scope, operation, modelRequest, tool, sequence, eventsBefore, receiptsBefore)
-					if replay := mutate(); replay.err != nil || replay.stale {
-						t.Fatalf("exact retired ordinary receipt=%+v", replay)
+					if replay := mutate(); !replay.stale && status.Code(replay.err) != codes.FailedPrecondition {
+						t.Fatalf("the exact write replayed after the promotion handed its Session back=%+v; want it refused", replay)
 					}
 					if replay := receiptTenantSnapshot(t, admin); !reflect.DeepEqual(after, replay) {
 						t.Fatal("exact retired receipt replay mutated tenant rows")
@@ -189,7 +192,7 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 				if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE runtime_id=$1 AND is_current`, scope.Binding.TargetRuntimeId).Scan(&current); err != nil || current != next.RuntimeProcessId {
 					t.Fatalf("current process=%s/%v", current, err)
 				}
-				if _, err := admin.Exec(`UPDATE session_runtime_bindings SET runtime_process_id=$1,binding_id='replacement-binding',binding_generation=2 WHERE workspace_id='default' AND session_id=$2`, next.RuntimeProcessId, scope.SessionId); err != nil {
+				if _, err := admin.Exec(`INSERT INTO session_runtime_bindings(workspace_id,session_id,binding_id,binding_generation,runtime_id,runtime_process_id,bound_at,updated_at) VALUES('default',$2,'replacement-binding',2,$3,$1,now(),now())`, next.RuntimeProcessId, scope.SessionId, scope.Binding.TargetRuntimeId); err != nil {
 					t.Fatal(err)
 				}
 				cutSnapshot := receiptTenantSnapshot(t, admin)
@@ -230,7 +233,7 @@ func TestPostgreSQLRuntimeUnseenRegistrationCrossesPromotion(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = conn.Close() }()
-		if _, err := bridgev1.NewAgentRuntimeBridgeServiceClient(conn).RegisterRuntimeProcess(context.Background(), &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "unseen-delayed-boot"}); err != nil {
+		if _, err := bridgev1.NewAgentRuntimeBridgeServiceClient(conn).RegisterRuntimeProcess(context.Background(), &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "unseen-delayed-boot", Address: "127.0.0.1:19090", Capacity: 4}); err != nil {
 			t.Fatal(err)
 		}
 		t.Fatal("killed process unexpectedly received registration receipt")
@@ -255,7 +258,7 @@ func TestPostgreSQLRuntimeUnseenRegistrationCrossesPromotion(t *testing.T) {
 			winner := processRegistryRPC(t, dbconnect.NewClientForTesting(runtime), scope.Binding.TargetRuntimeId)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			next, err := winner.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "live-register-winner"})
+			next, err := winner.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "live-register-winner", Address: "127.0.0.1:19090", Capacity: 4})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -294,10 +297,12 @@ func TestPostgreSQLRuntimeUnseenRegistrationCrossesPromotion(t *testing.T) {
 				if _, err := winner.ReportRuntimeProcess(ctx, &bridgev1.ReportRuntimeProcessRequest{RuntimeProcessId: next.RuntimeProcessId, RegistrationReceipt: next.RegistrationReceipt, Phase: bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING}); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := admin.Exec(`UPDATE session_runtime_bindings SET runtime_process_id=$1 WHERE workspace_id='default' AND session_id=$2`, next.RuntimeProcessId, scope.SessionId); err != nil {
+				if _, err := admin.Exec(`INSERT INTO session_runtime_bindings(workspace_id,session_id,binding_id,binding_generation,runtime_id,runtime_process_id,bound_at,updated_at) VALUES('default',$2,'replacement-binding',2,$3,$1,now(),now())`, next.RuntimeProcessId, scope.SessionId, scope.Binding.TargetRuntimeId); err != nil {
 					t.Fatal(err)
 				}
 				scope.Binding.RuntimeProcessId = next.RuntimeProcessId
+				scope.Binding.BindingId = "replacement-binding"
+				scope.Binding.BindingGeneration = 2
 				if response, err := winner.WriteEvent(ctx, &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "original-binding-before-late", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`}); err != nil || response.GetCommitted() == nil {
 					t.Fatalf("P2 original binding failed before late allocation:%v/%v", response, err)
 				}
@@ -658,21 +663,28 @@ func TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce(t *testing.
 	if _, _, err := runtimecontrol.ReportProcess(ctx, dbconnect.NewClientForTesting(admin), identity, replacement.RegistrationReceipt, runtimecontrol.ProcessAccepting, runtimecontrol.DefaultAuthority()); err != nil {
 		t.Fatal(err)
 	}
-	verified("retired child creation replay", once, func() error {
+	unbound := []scopeLocks{{process: 0, binding: 1}}
+	verified("retired child creation replay", unbound, func() error {
 		response, err := store.CreateSubagentThread(ctx, create)
+		if status.Code(err) == codes.FailedPrecondition {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		return outcome(response.GetDuplicate().GetChildThreadId() == childID, response)
+		return outcome(false, response)
 	})
-	verified("retired MCP commit replay", once, func() error {
+	verified("retired MCP commit replay", unbound, func() error {
 		response, err := store.CommitMcpToolResult(ctx, commit)
+		if status.Code(err) == codes.FailedPrecondition {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		return outcome(response.GetDuplicate() != nil, response)
+		return outcome(response.GetStale() != nil, response)
 	})
-	verified("retired new event", once, func() error {
+	verified("retired new event", unbound, func() error {
 		response, err := store.WriteEvent(ctx, &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "single-lock-after-promotion", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`})
 		if err != nil {
 			if status.Code(err) == codes.FailedPrecondition {

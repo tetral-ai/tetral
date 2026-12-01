@@ -1622,7 +1622,7 @@ func TestPodLossHandsBackAcceptedMessages(t *testing.T) {
 	}
 }
 
-func TestPodLossDuringDeliveryHandsBackTheDeliveringMessage(t *testing.T) {
+func TestASilentRuntimesRetirementDuringDeliveryHandsBackTheDeliveringMessage(t *testing.T) {
 	for _, tc := range []struct {
 		name, session, change, want string
 	}{
@@ -1644,7 +1644,14 @@ func TestPodLossDuringDeliveryHandsBackTheDeliveringMessage(t *testing.T) {
 			f.loseRuntime()
 			f.exec(`UPDATE queue_jobs SET available_at=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND kind='runtime_input' AND status='pending'`)
 			if processed := f.deliverAll(); processed != 1 {
-				t.Fatalf("processed %d jobs after the pod loss; want one", processed)
+				t.Fatalf("processed %d jobs after the Runtime fell silent; want one", processed)
+			}
+			if got := f.messages(); got[0].Status != "queued" || got[0].Bound || got[0].ActiveJobs != 1 {
+				t.Fatalf("message after the delivery that retired its Runtime = %+v; want handed back owed, unbound, with its job", got[0])
+			}
+			f.exec(`UPDATE queue_jobs SET available_at=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND kind='runtime_input' AND status='pending'`)
+			if processed := f.deliverAll(); processed != 1 {
+				t.Fatalf("processed %d jobs after the hand-back; want one", processed)
 			}
 			if got := f.messages(); got[0].Status != tc.want || got[0].Bound || got[0].ActiveJobs != 0 {
 				t.Fatalf("message after the pod loss = %+v; want %s, with no binding and no job", got[0], tc.want)

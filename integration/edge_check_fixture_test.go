@@ -16,17 +16,24 @@ import (
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	tetralauth "github.com/tetral-ai/tetral/services/auth"
 )
 
 func directEdgeCheck(ctx context.Context, address, method, target, requestID string, headers http.Header) (*authv3.CheckResponse, error) {
+	token, err := integrationRoleToken(roletoken.RoleEntry)
+	if err != nil {
+		return nil, err
+	}
 	connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = connection.Close() }()
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "bearer "+token)
 	raw := &corev3.HeaderMap{}
 	for name, values := range headers {
 		for _, value := range values {

@@ -57,7 +57,7 @@ func newStateFixture(t *testing.T) *stateFixture {
 	t.Cleanup(cancel)
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer sandbox-production-runtime-token")
 	processID := "process_" + podUID
-	registered, err := client.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID})
+	registered, err := client.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID, Address: "127.0.0.1:19090", Capacity: 4})
 	if err != nil {
 		t.Fatalf("the Runtime process registers: %v", err)
 	}

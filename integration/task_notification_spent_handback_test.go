@@ -63,8 +63,8 @@ func notificationDeliveries(sender *recordingRuntimeCommandSender) int {
 
 func TestATaskNotificationThatARunTookAndWhoseDeliveriesRanOutIsHandedBackWithItsRunAndCommittedOnceUnderTheNextBinding(t *testing.T) {
 	for _, c := range []struct{ handoff, order string }{
-		{"the pod is lost", "the commit comes before the new job runs"},
-		{"the pod is lost", "the new job delivers before the commit"},
+		{"the Runtime is lost", "the commit comes before the new job runs"},
+		{"the Runtime is lost", "the new job delivers before the commit"},
 		{"the Runtime releases the binding", "the commit comes before the new job runs"},
 		{"the Runtime releases the binding", "the new job delivers before the commit"},
 	} {
@@ -88,11 +88,14 @@ func TestATaskNotificationThatARunTookAndWhoseDeliveriesRanOutIsHandedBackWithIt
 			holder := b.f.runtime
 			var repeatHandoff func()
 			switch handoff {
-			case "the pod is lost":
+			case "the Runtime is lost":
 				store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, b.f.workloads, nil)))
 				repair := loseRuntime(b.f.ctx, store, lost.GetTargetRuntimeId())
 				if repair.Err() != nil || repair.Repaired != 1 {
 					t.Fatalf("the Runtime's retirement = %+v; want one Session handed back", repair)
+				}
+				if err := b.f.runtime.Restart(b.f.ctx, b.f.runtime.ProcessID+"_restarted"); err != nil {
+					t.Fatal(err)
 				}
 				repeatHandoff = func() {
 					if again := observeRuntimes(b.f.ctx, store); again != 0 {
@@ -154,8 +157,8 @@ func TestATaskNotificationThatARunTookAndWhoseDeliveriesRanOutIsHandedBackWithIt
 				t.Fatalf("the notification after the repeated handoff = %+v with %d pending recovery jobs; want %+v with one", got, b.recoveryJobs(queue.StatusPending), handedBack)
 			}
 
-			runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
-			binder := runtimePod
+			runtimeSender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+			binder := runtimeSender
 			if !deliverFirst {
 				binder = &recordingRuntimeCommandSender{err: status.Error(codes.Unavailable, "the acceptance answer is lost")}
 			}
@@ -164,7 +167,7 @@ func TestATaskNotificationThatARunTookAndWhoseDeliveriesRanOutIsHandedBackWithIt
 				t.Fatalf("the next binding = %v; want one other than %s", scope.GetBinding(), lost.GetBindingId())
 			}
 			if deliverFirst {
-				if delivered := notificationDeliveries(runtimePod); delivered != 1 {
+				if delivered := notificationDeliveries(runtimeSender); delivered != 1 {
 					t.Fatalf("the new job delivered the notification %d times; want once", delivered)
 				}
 				accepted := notificationState{status: "accepted", runID: run, jobs: []string{queue.StatusDeadLettered, queue.StatusAcknowledged}, entries: "0:", events: "0:"}
@@ -201,12 +204,12 @@ func TestATaskNotificationThatARunTookAndWhoseDeliveriesRanOutIsHandedBackWithIt
 			if replayed, err := holder.Bridge.CommitTaskNotificationResult(b.f.ctx, commit); err != nil || !reflect.DeepEqual(replayed.GetCommitted().GetAssignedContextSequences(), committed.GetCommitted().GetAssignedContextSequences()) {
 				t.Fatalf("the replayed commit = %v, %v; want the first commit's sequences %v", replayed, err, committed.GetCommitted().GetAssignedContextSequences())
 			}
-			deliveries := notificationDeliveries(runtimePod)
-			b.settleNewJob(t, runtimePod)
-			if _, err := acquireAndJoinJobRunnerJobs(b.f.ctx, b.runner(runtimePod), 1); err != nil {
+			deliveries := notificationDeliveries(runtimeSender)
+			b.settleNewJob(t, runtimeSender)
+			if _, err := acquireAndJoinJobRunnerJobs(b.f.ctx, b.runner(runtimeSender), 1); err != nil {
 				t.Fatalf("Job Runner after the commit: %v", err)
 			}
-			if delivered := notificationDeliveries(runtimePod); delivered != deliveries {
+			if delivered := notificationDeliveries(runtimeSender); delivered != deliveries {
 				t.Fatalf("Job Runner delivered the committed notification %d more times", delivered-deliveries)
 			}
 			if after := b.notificationState(t); !reflect.DeepEqual(after, want) {

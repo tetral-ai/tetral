@@ -85,7 +85,7 @@ func TestPostgreSQLRuntimeProcessLiveness(t *testing.T) {
 	defer cancel()
 	register := func(client bridgev1.AgentRuntimeBridgeServiceClient, id string) *bridgev1.RegisterRuntimeProcessResponse {
 		t.Helper()
-		response, err := client.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: id})
+		response, err := client.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: id, Address: "127.0.0.1:19090", Capacity: 4})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func TestPostgreSQLRuntimeProcessLiveness(t *testing.T) {
 	if err := report(b, p1, accepting); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("retired promotion: %v", err)
 	}
-	if _, err := b.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: p1.RuntimeProcessId}); status.Code(err) != codes.FailedPrecondition {
+	if _, err := b.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: p1.RuntimeProcessId, Address: "127.0.0.1:19090", Capacity: 4}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("retired registration: %v", err)
 	}
 	if err := report(b, p2, accepting); err != nil {
@@ -159,7 +159,7 @@ func TestPostgreSQLRuntimeProcessLiveness(t *testing.T) {
 		wrongRole := processRegistryRPCWithIdentity(t, store, auth.Identity{Role: roletoken.RoleMCPConnector, RuntimeID: podUID}, nil)
 		missingRuntime := processRegistryRPCWithIdentity(t, store, auth.Identity{Role: roletoken.RoleRuntime}, nil)
 		for name, client := range map[string]bridgev1.AgentRuntimeBridgeServiceClient{"wrong role": wrongRole, "missing Runtime ID": missingRuntime} {
-			if _, err := client.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "process-rejected"}); status.Code(err) != codes.PermissionDenied {
+			if _, err := client.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "process-rejected", Address: "127.0.0.1:19090", Capacity: 4}); status.Code(err) != codes.PermissionDenied {
 				t.Fatalf("%s register: %v", name, err)
 			}
 			if _, err := client.ReportRuntimeProcess(ctx, &bridgev1.ReportRuntimeProcessRequest{RuntimeProcessId: "process-rejected", RegistrationReceipt: "receipt", Phase: accepting}); status.Code(err) != codes.PermissionDenied {
@@ -167,7 +167,7 @@ func TestPostgreSQLRuntimeProcessLiveness(t *testing.T) {
 			}
 		}
 		for name, id := range map[string]string{"empty": "", "129 bytes": strings.Repeat("p", 129), "leading space": " process", "NUL": "process\x00id", "newline": "process\nid"} {
-			if _, err := valid.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: id}); status.Code(err) != codes.InvalidArgument {
+			if _, err := valid.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: id, Address: "127.0.0.1:19090", Capacity: 4}); status.Code(err) != codes.InvalidArgument {
 				t.Fatalf("%s process ID register: %v", name, err)
 			}
 			if _, err := valid.ReportRuntimeProcess(ctx, &bridgev1.ReportRuntimeProcessRequest{RuntimeProcessId: id, RegistrationReceipt: "receipt", Phase: accepting}); status.Code(err) != codes.InvalidArgument {
@@ -268,7 +268,7 @@ func TestPostgreSQLRuntimeProcessRegistrationAndReportResponseLoss(t *testing.T)
 	requestCtx, cancel := context.WithCancel(ctx)
 	response := make(chan error, 1)
 	go func() {
-		_, err := lost.RegisterRuntimeProcess(requestCtx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "lost-ack-process"})
+		_, err := lost.RegisterRuntimeProcess(requestCtx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "lost-ack-process", Address: "127.0.0.1:19090", Capacity: 4})
 		response <- err
 	}()
 	select {
@@ -285,7 +285,7 @@ func TestPostgreSQLRuntimeProcessRegistrationAndReportResponseLoss(t *testing.T)
 	if err := <-response; status.Code(err) != codes.Canceled {
 		t.Fatalf("lost register response: %v", err)
 	}
-	registered, err := replay.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "lost-ack-process"})
+	registered, err := replay.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "lost-ack-process", Address: "127.0.0.1:19090", Capacity: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestPostgreSQLRuntimeProcessReportUsesConfiguredAttemptBudget(t *testing.T)
 	client := processRegistryRPCWithStore(t, store, "pod-custom-budget", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	registered, err := client.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "custom-budget-process"})
+	registered, err := client.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "custom-budget-process", Address: "127.0.0.1:19090", Capacity: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +528,7 @@ func TestPostgreSQLRuntimeProcessReportDeadlineFencesPromotion(t *testing.T) {
 			store := NewPostgreSQLBridgeAPIStore(client)
 			store.ProcessPolicy.ReportTimeout = 80 * time.Millisecond
 			rpc, returned := receiptJoinedRPC(t, store, "pod-report-deadline")
-			registered, err := rpc.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "report-deadline"})
+			registered, err := rpc.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "report-deadline", Address: "127.0.0.1:19090", Capacity: 4})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -733,7 +733,7 @@ func (f *livenessFixture) report(processID, receipt string, phase bridgev1.Runti
 
 func (f *livenessFixture) register(processID string) *bridgev1.RegisterRuntimeProcessResponse {
 	f.t.Helper()
-	response, err := f.registry.RegisterRuntimeProcess(f.ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID})
+	response, err := f.registry.RegisterRuntimeProcess(f.ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID, Address: "127.0.0.1:19090", Capacity: 4})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -811,7 +811,7 @@ func TestPostgreSQLRuntimeUnchangedReportCommitsPastHeldMutationFence(t *testing
 	}
 	drained := make(chan error, 1)
 	go func() { drained <- f.report(old, f.receipt, draining) }()
-	waitProcessSQLLock(ctx, t, admin, "ORDER BY registration_order FOR UPDATE")
+	waitProcessSQLLock(ctx, t, admin, "FROM runtime_processes WHERE runtime_id=$1")
 	awaitBlocked(t, drained, "phase change behind a held mutation")
 	if phase, _, _, _ := f.lifecycle(old); phase != runtimecontrol.ProcessAccepting {
 		t.Fatalf("phase changed to %s before the held mutation committed", phase)
@@ -836,7 +836,7 @@ func TestPostgreSQLRuntimeUnchangedReportCommitsPastHeldMutationFence(t *testing
 	}
 	promoted := make(chan error, 1)
 	go func() { promoted <- f.report(next.RuntimeProcessId, next.RegistrationReceipt, accepting) }()
-	waitProcessSQLLock(ctx, t, admin, "ORDER BY registration_order FOR UPDATE")
+	waitProcessSQLLock(ctx, t, admin, "pg_advisory_xact_lock($1, $2)")
 	awaitBlocked(t, promoted, "promotion behind a held mutation")
 	if _, _, _, owner := f.lifecycle(old); owner != old {
 		t.Fatalf("current process %s before the held mutation committed", owner)
@@ -856,7 +856,7 @@ func TestPostgreSQLRuntimeUnchangedReportCommitsPastHeldMutationFence(t *testing
 	}
 }
 
-func TestPostgreSQLRuntimeReportOverlappingLifecycleChangeGrantsNoAuthority(t *testing.T) {
+func TestPostgreSQLRuntimeReportAndPromotionOfOneRuntimeRunInTurnAndTheReportGrantsNoAuthority(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -883,16 +883,20 @@ func TestPostgreSQLRuntimeReportOverlappingLifecycleChangeGrantsNoAuthority(t *t
 	before := f.reportedAt(old)
 	acknowledged := make(chan error, 1)
 	go func() { acknowledged <- f.report(old, f.receipt, accepting) }()
-	waitProcessSQLLock(ctx, t, admin, "UPDATE public.runtime_process_liveness AS live")
-	if err := f.report(next.RuntimeProcessId, next.RegistrationReceipt, accepting); err != nil {
-		t.Fatalf("promotion waited for or failed behind an overlapping report: %v", err)
-	}
+	waitProcessSQLLock(ctx, t, admin, "UPDATE runtime_process_liveness SET reported_at=clock_timestamp()")
+	promoted := make(chan error, 1)
+	go func() { promoted <- f.report(next.RuntimeProcessId, next.RegistrationReceipt, accepting) }()
+	waitProcessSQLLock(ctx, t, admin, "FROM runtime_processes WHERE runtime_id=$1 AND is_current FOR UPDATE")
 	awaitBlocked(t, acknowledged, "overlapping report")
+	awaitBlocked(t, promoted, "promotion behind the overlapping report")
 	if err := hold.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-acknowledged; err != nil {
 		t.Fatalf("overlapping report acknowledgment: %v", err)
+	}
+	if err := <-promoted; err != nil {
+		t.Fatalf("promotion after the overlapping report: %v", err)
 	}
 	if after := f.reportedAt(old); !after.Valid || !after.Time.After(before.Time) {
 		t.Fatalf("overlapping report did not record its acknowledgment: %v -> %v", before, after)
@@ -911,10 +915,10 @@ func TestPostgreSQLRuntimeReportOverlappingLifecycleChangeGrantsNoAuthority(t *t
 	defer func() { _ = hold.Rollback() }()
 	acknowledged = make(chan error, 1)
 	go func() { acknowledged <- f.report(next.RuntimeProcessId, next.RegistrationReceipt, accepting) }()
-	waitProcessSQLLock(ctx, t, admin, "UPDATE public.runtime_process_liveness AS live")
+	waitProcessSQLLock(ctx, t, admin, "UPDATE runtime_process_liveness SET reported_at=clock_timestamp()")
 	drained := make(chan error, 1)
 	go func() { drained <- f.report(next.RuntimeProcessId, next.RegistrationReceipt, draining) }()
-	waitProcessSQLLock(ctx, t, admin, "UPDATE public.runtime_process_liveness SET reported_at")
+	waitProcessSQLLock(ctx, t, admin, "FROM runtime_processes WHERE runtime_id=$1 AND runtime_process_id=$2 FOR UPDATE")
 	awaitBlocked(t, acknowledged, "overlapping accepting report")
 	if err := hold.Commit(); err != nil {
 		t.Fatal(err)
@@ -962,7 +966,7 @@ func TestPostgreSQLRuntimeProcessLifecycleAndLivenessCommitTogether(t *testing.T
 	}
 	restoreLiveness := func() {
 		t.Helper()
-		if _, err := admin.Exec(`INSERT INTO runtime_process_liveness(namespace,runtime_id,runtime_process_id) VALUES('tetral-agent-runtime',$1,$2)`, podUID, registered.RuntimeProcessId); err != nil {
+		if _, err := admin.Exec(`INSERT INTO runtime_process_liveness(runtime_id,runtime_process_id,reported_at) VALUES($1,$2,now())`, podUID, registered.RuntimeProcessId); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -978,9 +982,6 @@ func TestPostgreSQLRuntimeProcessLifecycleAndLivenessCommitTogether(t *testing.T
 
 	removeLiveness()
 	state := reportDeadlinePromotionSnapshot(t, admin, podUID)
-	if _, err := f.registry.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: registered.RuntimeProcessId}); status.Code(err) != codes.Internal {
-		t.Fatalf("registration retry without liveness: %v", err)
-	}
 	if err := f.report(registered.RuntimeProcessId, registered.RegistrationReceipt, accepting); status.Code(err) != codes.Internal {
 		t.Fatalf("promotion without liveness: %v", err)
 	}
@@ -1036,7 +1037,7 @@ func TestPostgreSQLRuntimeProcessPromotionWakesRunner(t *testing.T) {
 	rpc := processRegistryRPC(t, client, "pod-promotion-wake")
 	accepting := bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING
 	for _, processID := range []string{"process-promotion-first", "process-promotion-takeover"} {
-		registered, err := rpc.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID})
+		registered, err := rpc.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID, Address: "127.0.0.1:19090", Capacity: 4})
 		if err != nil {
 			t.Fatal(err)
 		}

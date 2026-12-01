@@ -184,9 +184,9 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 		if err != nil {
 			if !runtimecontrol.IsScopeSupersededError(err) || !slices.ContainsFunc(status.Convert(err).Details(), func(detail any) bool {
 				info, ok := detail.(*errdetails.ErrorInfo)
-				return ok && info.Reason == "RUNTIME_PROCESS_STALE"
+				return ok && (info.Reason == "RUNTIME_PROCESS_STALE" || info.Reason == "RUNTIME_BINDING_STALE")
 			}) {
-				t.Errorf("%s answers %v; want a stale process", method.MethodName, err)
+				t.Errorf("%s answers %v; want a stale process or a binding handed back", method.MethodName, err)
 			}
 			continue
 		}

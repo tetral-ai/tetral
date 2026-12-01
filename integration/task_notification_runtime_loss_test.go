@@ -17,12 +17,15 @@ import (
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
-func (b childTask) loseThePodAndRebind(t *testing.T) (*bridgev1.RuntimeScope, notificationState) {
+func (b childTask) loseTheRuntimeAndRebind(t *testing.T) (*bridgev1.RuntimeScope, notificationState) {
 	t.Helper()
 	lost := b.c.scope.GetBinding()
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, b.f.workloads, nil)))
 	if err := loseRuntime(b.f.ctx, store, lost.GetTargetRuntimeId()).Err(); err != nil {
-		t.Fatalf("the pod-loss repair: %v", err)
+		t.Fatalf("the Runtime's retirement: %v", err)
+	}
+	if err := b.f.runtime.Restart(b.f.ctx, b.f.runtime.ProcessID+"_restarted"); err != nil {
+		t.Fatal(err)
 	}
 	if bindings := b.f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, b.s.id); bindings != 0 {
 		t.Fatalf("the repair left %d bindings", bindings)
@@ -38,7 +41,7 @@ func (b childTask) loseThePodAndRebind(t *testing.T) (*bridgev1.RuntimeScope, no
 	return scope, repaired
 }
 
-func TestAfterAPodLossTheReplacementBindingCommitsTheTaskNotificationTheLostRunTookOnceAndRefusesOneNoRunTook(t *testing.T) {
+func TestAfterARuntimeLossTheReplacementBindingCommitsTheTaskNotificationTheLostRunTookOnceAndRefusesOneNoRunTook(t *testing.T) {
 	for _, taken := range []string{"no run took the notification", "the lost run took the notification", "an interrupt committed the notification before the loss"} {
 		t.Run(taken, func(t *testing.T) {
 			b := childWithBackgroundTask(t)
@@ -59,7 +62,7 @@ func TestAfterAPodLossTheReplacementBindingCommitsTheTaskNotificationTheLostRunT
 			if taken == "no run took the notification" {
 				b.f.queueMessage(b.s.id, "queued-before-the-loss-"+b.s.id)
 			}
-			scope, recovered := b.loseThePodAndRebind(t)
+			scope, recovered := b.loseTheRuntimeAndRebind(t)
 			rebound := b.notificationState(t)
 			operations := func() int {
 				return b.f.count(`SELECT count(*) FROM session_bridge_operations WHERE session_id=$1 AND operation=$2`, b.s.id, runtimecontrol.OperationCommitTaskNotificationResult)

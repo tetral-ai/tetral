@@ -28,7 +28,7 @@ import (
 	queuev1 "github.com/tetral-ai/tetral/services/queue/gen/tetral/queue/v1"
 )
 
-func separatedDeclareTool(t *testing.T, f *separatedOwners, scope *bridgev1.RuntimeScope, requestID, call, permission string) string {
+func separatedDeclareTool(t *testing.T, f *separatePools, scope *bridgev1.RuntimeScope, requestID, call, permission string) string {
 	t.Helper()
 	response, err := f.bridge.WriteEvent(f.ctx, &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "rwrite_" + call, ModelRequestId: requestID, ToolDeclaration: sessionfixture.BridgeToolDeclarationForTest(call, "Read", `{"file_path":"README.md"}`, permission, "machine_tool")})
 	if err != nil || response.GetCommitted() == nil {
@@ -37,12 +37,12 @@ func separatedDeclareTool(t *testing.T, f *separatedOwners, scope *bridgev1.Runt
 	return response.GetCommitted().GetEventId()
 }
 
-func separatedActiveFence(t *testing.T, f *separatedOwners, scope *bridgev1.RuntimeScope) {
+func separatedActiveFence(t *testing.T, f *separatePools, scope *bridgev1.RuntimeScope) {
 	t.Helper()
 	f.sql(t, `INSERT INTO session_runtime_status(workspace_id,session_id,status,binding_id,binding_generation,created_at,updated_at) VALUES('default',$1,'running',$2,$3,clock_timestamp(),clock_timestamp()) ON CONFLICT(workspace_id,session_id) DO UPDATE SET status='running',binding_id=$2,binding_generation=$3`, f.sessionID, scope.Binding.BindingId, scope.Binding.BindingGeneration)
 }
 
-func separatedBlockedPIDs(t *testing.T, f *separatedOwners, blocker, want int) []int {
+func separatedBlockedPIDs(t *testing.T, f *separatePools, blocker, want int) []int {
 	t.Helper()
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
@@ -81,10 +81,10 @@ func separatedBlockedPIDs(t *testing.T, f *separatedOwners, blocker, want int) [
 	}
 }
 
-func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
+func TestPostgreSQLSeparatePoolsSettlementRecovery(t *testing.T) {
 	for _, thread := range []string{"main", "child"} {
 		t.Run(thread+"_settlement_first", func(t *testing.T) {
-			f := newSeparatedOwners(t, "settle_"+thread+"_settlement", false)
+			f := newSeparatePools(t, "settle_"+thread+"_settlement", false)
 			scope := f.declare(t)
 			if thread == "child" {
 				sessionfixture.SeedBridgeAPIChildThread(t, f.admin, "default", f.sessionID, f.threadID, "thr_racing_child")
@@ -106,10 +106,6 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 			seedBridgeAPIRequestStart(t, f.bridge, sibling, "rwrite_sibling_start", "mreq_sibling", runtimecontrol.RequestKindAgentProviderRequest, 0)
 			acceptedID := separatedDeclareTool(t, f, sibling, "mreq_sibling", "call_accepted", "allow")
 			approvalID := separatedDeclareTool(t, f, sibling, "mreq_sibling", "call_approval", "ask")
-			confirmationStarted, allowConfirmation := make(chan struct{}), make(chan struct{})
-			var confirmationOnce sync.Once
-			releaseConfirmation := func() { confirmationOnce.Do(func() { close(allowConfirmation) }) }
-			t.Cleanup(releaseConfirmation)
 			type outcome struct {
 				owner      string
 				settlement *bridgev1.SettleToolResultResponse
@@ -127,12 +123,6 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 				results <- outcome{owner: "recovery", repaired: count, err: err}
 				return nil
 			}
-			separatedStartRun(f.ctx, t, recover)
-			select {
-			case <-confirmationStarted:
-			case <-f.ctx.Done():
-				t.Fatal(f.ctx.Err())
-			}
 			lock, err := f.admin.BeginTx(f.ctx, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -147,7 +137,7 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 			}
 			separatedStartRun(f.ctx, t, settle)
 			firstPIDs := separatedBlockedPIDs(t, f, blocker, 1)
-			releaseConfirmation()
+			separatedStartRun(f.ctx, t, recover)
 			pids := separatedBlockedPIDs(t, f, blocker, 2)
 			if len(firstPIDs) != 1 || len(pids) != 2 {
 				t.Fatalf("unambiguous two-owner arbitration=%v/%v", firstPIDs, pids)
@@ -235,9 +225,9 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 	}
 }
 
-func TestPostgreSQLSeparatedOwnersCustodyReplay(t *testing.T) {
+func TestPostgreSQLSeparatePoolsCustodyReplay(t *testing.T) {
 	t.Run("bridge_commit_response_loss", func(t *testing.T) {
-		f := newSeparatedOwners(t, "custody_rpc", false)
+		f := newSeparatePools(t, "custody_rpc", false)
 		scope := f.declare(t)
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -302,7 +292,7 @@ func TestPostgreSQLSeparatedOwnersCustodyReplay(t *testing.T) {
 		t.Logf("actual Bridge RPC response dropped after commit; identical receipt=%s; divergent replay=AlreadyExists; durable events=1", committedEvent)
 	})
 	t.Run("input_finalization_ack_loss_and_reclaimed_lease", func(t *testing.T) {
-		f := newSeparatedOwners(t, "custody_input", false)
+		f := newSeparatePools(t, "custody_input", false)
 		job, lease := f.input(t)
 		sender := separatedSender()
 		runner := f.worker(sender)
@@ -362,7 +352,7 @@ func TestPostgreSQLSeparatedOwnersCustodyReplay(t *testing.T) {
 		for _, child := range []bool{false, true} {
 			for _, interruptFirst := range []bool{false, true} {
 				t.Run(fmt.Sprintf("child_%t_interrupt_first_%t", child, interruptFirst), func(t *testing.T) {
-					f := newSeparatedOwners(t, fmt.Sprintf("custody_interrupt_%t_%t", child, interruptFirst), false)
+					f := newSeparatePools(t, fmt.Sprintf("custody_interrupt_%t_%t", child, interruptFirst), false)
 					scope := f.declare(t)
 					if child {
 						sessionfixture.SeedBridgeAPIChildThread(t, f.admin, "default", f.sessionID, f.threadID, "thr_interrupt_child")
@@ -423,7 +413,7 @@ func (q *separatedLostAckQueue) Ack(ctx context.Context, request *queuev1.AckReq
 	return response, nil
 }
 
-func separatedInputFacts(t *testing.T, f *separatedOwners, job jobrunner.RuntimeJob) []any {
+func separatedInputFacts(t *testing.T, f *separatePools, job jobrunner.RuntimeJob) []any {
 	t.Helper()
 	var state, events string
 	var from, to int64
@@ -433,7 +423,7 @@ func separatedInputFacts(t *testing.T, f *separatedOwners, job jobrunner.Runtime
 	return []any{job.RuntimeInputID, state, events, from, to}
 }
 
-func separatedRouteFacts(t *testing.T, f *separatedOwners, scope *bridgev1.RuntimeScope, toolID, phase string) {
+func separatedRouteFacts(t *testing.T, f *separatePools, scope *bridgev1.RuntimeScope, toolID, phase string) {
 	t.Helper()
 	var route, decision string
 	var executions, results, ends, bindings int

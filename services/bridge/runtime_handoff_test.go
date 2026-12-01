@@ -352,7 +352,7 @@ func databaseRows(t *testing.T, admin *sql.DB) map[string]string {
 	return rows
 }
 
-func TestPostgreSQLRuntimeNewerProcessTakesThePodAtItsFirstAcceptingReport(t *testing.T) {
+func TestPostgreSQLRuntimeNewerProcessTakesTheRuntimeAndItsSessionsAtItsFirstAcceptingReport(t *testing.T) {
 	_, admin, rpc, _ := handoffFixture(t)
 	ctx := context.Background()
 	older := sessionfixture.BridgeAPIScope("sesn_handoff", "thr_handoff", "bind_handoff", 1, "pod_handoff")
@@ -375,7 +375,7 @@ func TestPostgreSQLRuntimeNewerProcessTakesThePodAtItsFirstAcceptingReport(t *te
 		t.Fatalf("the older process's first write was answered %v, %v; want committed", first, err)
 	}
 
-	newer, err := rpc.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "process_pod_handoff_newer"})
+	newer, err := rpc.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "process_pod_handoff_newer", Address: "127.0.0.1:19090", Capacity: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,6 +400,10 @@ func TestPostgreSQLRuntimeNewerProcessTakesThePodAtItsFirstAcceptingReport(t *te
 		t.Fatalf("after the takeover the older process's report was answered %s; want %s", got, want)
 	}
 
+	var bound int
+	if err := admin.QueryRow(`SELECT count(*) FROM session_runtime_bindings WHERE session_id='sesn_handoff'`).Scan(&bound); err != nil || bound != 0 {
+		t.Fatalf("after the takeover the older process's Session holds %d bindings, %v; want it handed back in the promotion", bound, err)
+	}
 	before := databaseRows(t, admin)
 	underNewer := proto.Clone(older).(*bridgev1.RuntimeScope)
 	underNewer.Binding.RuntimeProcessId = newer.RuntimeProcessId
@@ -407,6 +411,7 @@ func TestPostgreSQLRuntimeNewerProcessTakesThePodAtItsFirstAcceptingReport(t *te
 	for name, request := range map[string]*bridgev1.WriteEventRequest{
 		"the older process's new write":          write("write-after-takeover", older),
 		"the same write under the newer process": write("write-after-takeover", underNewer),
+		"the older process's answered write":     answered,
 	} {
 		if got, err := rpc.WriteEvent(ctx, request); err != nil || !proto.Equal(got, stale) {
 			t.Fatalf("after the takeover %s was answered %v, %v; want stale", name, got, err)
@@ -418,19 +423,5 @@ func TestPostgreSQLRuntimeNewerProcessTakesThePodAtItsFirstAcceptingReport(t *te
 				t.Errorf("a stale write changed the rows of %s", table)
 			}
 		}
-		t.FailNow()
-	}
-
-	replay, err := rpc.WriteEvent(ctx, answered)
-	want := &bridgev1.WriteEventResponse{Outcome: &bridgev1.WriteEventResponse_Duplicate{Duplicate: &bridgev1.WriteEventDuplicate{EventId: first.GetCommitted().GetEventId(), AssignedMessageSequence: first.GetCommitted().AssignedMessageSequence}}}
-	if err != nil || !proto.Equal(replay, want) {
-		t.Fatalf("the answered write sent again was answered %v, %v; want %v", replay, err, want)
-	}
-
-	if _, err := admin.Exec(`UPDATE session_runtime_bindings SET binding_id='bind_newer',binding_generation=2,runtime_process_id=$1 WHERE session_id='sesn_handoff'`, newer.RuntimeProcessId); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := rpc.WriteEvent(ctx, answered); err != nil || !proto.Equal(got, stale) {
-		t.Fatalf("once the binding names the newer process, the answered write sent again was answered %v, %v; want stale", got, err)
 	}
 }

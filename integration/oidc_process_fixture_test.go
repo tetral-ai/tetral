@@ -24,6 +24,7 @@ import (
 
 	"github.com/tetral-ai/tetral/integration/transporttest"
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
@@ -191,6 +192,7 @@ func startOIDCAuthProcessFromBinary(ctx context.Context, t *testing.T, binary st
 	addresses, release := publicReserveAddresses(t, 3)
 	process := &oidcAuthProcess{joined: make(chan error, 1), URL: "http://" + addresses[0], MetricsURL: "http://" + addresses[1], GRPCAddress: addresses[2]}
 	values := map[string]string{
+		roletoken.EnvPublicKey:                           integrationRolePublicKey(),
 		"TETRAL_AUTH_GRPC_ADDR":                          process.GRPCAddress,
 		"TETRAL_AUTH_GRPC_TRANSPORT":                     "plaintext",
 		"TETRAL_AUTH_HTTP_ADDR":                          strings.TrimPrefix(process.URL, "http://"),

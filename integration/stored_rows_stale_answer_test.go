@@ -14,7 +14,7 @@ func (s *rowsSession) restartTheRuntimeProcess() {
 	s.t.Helper()
 	ctx := s.runtimeContext(s.podUID)
 	processID := "process_" + s.podUID + "_restarted"
-	registered, err := s.bridge.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID})
+	registered, err := s.bridge.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID, Address: "127.0.0.1:19090", Capacity: 4})
 	if err != nil {
 		s.t.Fatalf("the restarted Runtime process registers: %v", err)
 	}

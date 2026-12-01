@@ -213,19 +213,19 @@ func TestPostgreSQLRuntimePodLossSweepIncludesAcceptedInputBeforeRunningStatus(t
 	}
 }
 
-func TestPostgreSQLRuntimePodLossSweepRequiresMatchingRuntimeStatusBinding(t *testing.T) {
+func TestPostgreSQLRetirementUnbindsASessionWhoseStatusRowNamesAnotherBindingGeneration(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	candidate := seedRuntimePodLossSweepSession(t, admin, 22, "running")
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_status SET binding_generation=binding_generation+1 WHERE workspace_id='default' AND session_id=$1`, candidate.sessionID); err != nil {
 		t.Fatalf("make runtime status binding stale: %v", err)
 	}
 	store := runtimeRetirementStore(t, runtime, nil)
-	if repaired, err := retireBoundRuntimes(context.Background(), store); err != nil || repaired != 0 {
-		t.Fatalf("mismatched-status sweep = %d/%v; want 0/nil", repaired, err)
+	if repaired, err := retireBoundRuntimes(context.Background(), store); err != nil || repaired != 1 {
+		t.Fatalf("retirement over a mismatched status row = %d/%v; want 1/nil", repaired, err)
 	}
 	var bindingRows int
-	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, candidate.sessionID).Scan(&bindingRows); err != nil || bindingRows != 1 {
-		t.Fatalf("mismatched-status binding rows = %d/%v; want 1/nil", bindingRows, err)
+	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, candidate.sessionID).Scan(&bindingRows); err != nil || bindingRows != 0 {
+		t.Fatalf("binding rows to the retired incarnation = %d/%v; want 0/nil", bindingRows, err)
 	}
 }
 

@@ -462,8 +462,10 @@ impl Probe {
                     .ready(
                         key,
                         BindingFence {
-                            binding: BindingId(format!("bind_{session}")),
-                            generation: BindingGeneration(1),
+                            binding: BindingId(text(&step, "binding_id")),
+                            generation: BindingGeneration(
+                                step["binding_generation"].as_i64().unwrap_or_default(),
+                            ),
                         },
                         bridge::LoadContextRequest::default(),
                         &signal,

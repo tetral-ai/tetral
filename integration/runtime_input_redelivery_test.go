@@ -22,9 +22,9 @@ import (
 	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 )
 
-func TestDeliveringInputsReachReplacementRuntimeAfterPodLoss(t *testing.T) {
+func TestDeliveringInputsReachReplacementRuntimeAfterRuntimeLoss(t *testing.T) {
 	for _, kind := range []string{"messages", "task_notification"} {
-		t.Run(kind+" after pod loss", func(t *testing.T) {
+		t.Run(kind+" after runtime loss", func(t *testing.T) {
 			f := newInputRedeliveryFixture(t, "sesn_redelivery_"+kind)
 			binding := f.bind("bind_original")
 			runtimeInputID := "rin_message"
@@ -57,7 +57,7 @@ func TestDeliveringInputsReachReplacementRuntimeAfterPodLoss(t *testing.T) {
 			if _, err := f.queue.Enqueue(f.ctx, enqueue); err != nil {
 				t.Fatal(err)
 			}
-			f.sender.err = status.Error(codes.Unavailable, "runtime pod unreachable")
+			f.sender.err = status.Error(codes.Unavailable, "runtime unreachable")
 			if got := f.deliverAll(); got != 1 {
 				t.Fatalf("initial delivery attempts = %d; want 1", got)
 			}
@@ -69,22 +69,25 @@ func TestDeliveringInputsReachReplacementRuntimeAfterPodLoss(t *testing.T) {
 				t.Fatalf("input after transport failure = %s; want delivering", inboxStatus)
 			}
 			f.sender.err = nil
-			f.runtimeID = "pod_replacement"
+			if run := loseRuntime(f.ctx, f.store, f.runtimeID); run.Err() != nil || run.Repaired != 1 {
+				t.Fatalf("the original Runtime's retirement repaired %d Sessions: %v; want 1", run.Repaired, run.Err())
+			}
+			f.runtimeID = "runtime_replacement"
 			seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(f.admin), f.runtimeID)
 			f.exec(`UPDATE queue_jobs SET available_at=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND dedupe_key=$1 AND status='pending'`, enqueue.DedupeKey)
 			f.deliverAll()
 
-			var targetPodUID, jobStatus string
+			var targetRuntimeID, jobStatus string
 			var jobCount int
 			if err := f.admin.QueryRowContext(f.ctx, `SELECT i.status, COALESCE(i.target_runtime_id,''), j.status,
 				(SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND dedupe_key=$2)
 				FROM session_runtime_inbox i JOIN queue_jobs j ON j.workspace_id=i.workspace_id AND j.dedupe_key=$2
 				WHERE i.workspace_id='default' AND i.runtime_input_id=$1`, runtimeInputID, enqueue.DedupeKey).
-				Scan(&inboxStatus, &targetPodUID, &jobStatus, &jobCount); err != nil {
+				Scan(&inboxStatus, &targetRuntimeID, &jobStatus, &jobCount); err != nil {
 				t.Fatal(err)
 			}
-			if inboxStatus != "accepted" || targetPodUID != f.runtimeID || jobStatus != queue.StatusAcknowledged || jobCount != 1 {
-				t.Fatalf("replacement delivery = inbox %s, pod %s, job %s, jobs %d; want accepted on replacement, original job acknowledged", inboxStatus, targetPodUID, jobStatus, jobCount)
+			if inboxStatus != "accepted" || targetRuntimeID != f.runtimeID || jobStatus != queue.StatusAcknowledged || jobCount != 1 {
+				t.Fatalf("replacement delivery = inbox %s, runtime %s, job %s, jobs %d; want accepted on replacement, original job acknowledged", inboxStatus, targetRuntimeID, jobStatus, jobCount)
 			}
 			calls := 0
 			for _, request := range f.sender.requests {
@@ -141,7 +144,7 @@ func newInputRedeliveryFixture(t *testing.T, sessionID string) *inputRedeliveryF
 	t.Cleanup(cancel)
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	f := &inputRedeliveryFixture{t: t, ctx: ctx, admin: admin, sessionID: sessionID, mainID: "sthr_" + sessionID,
-		runtimeID: "pod_original"}
+		runtimeID: "runtime_original"}
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, f.mainID)
 	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), f.runtimeID)
 	f.workloads = storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)

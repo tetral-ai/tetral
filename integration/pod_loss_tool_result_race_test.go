@@ -3,7 +3,6 @@ package integration
 import (
 	"context"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
@@ -11,10 +10,10 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
+func TestPostgreSQLSeparatePoolsRuntimeLossToolResultRace(t *testing.T) {
 	for _, first := range []string{"settlement", "recovery"} {
 		t.Run(first+"_first", func(t *testing.T) {
-			f := newSeparatedOwners(t, "pod_loss_result_"+first, false)
+			f := newSeparatePools(t, "pod_loss_result_"+first, false)
 			scope := f.declare(t)
 			separatedActiveFence(t, f, scope)
 			seedBridgeAPIOpenDurableTurn(t, f.admin, scope, "evt_race_run_"+first)
@@ -28,10 +27,6 @@ func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 				t.Fatalf("declare send_message = %v/%v", declared, err)
 			}
 			toolID := declared.GetCommitted().GetEventId()
-			confirmationStarted, allowConfirmation := make(chan struct{}), make(chan struct{})
-			var confirmationOnce sync.Once
-			releaseConfirmation := func() { confirmationOnce.Do(func() { close(allowConfirmation) }) }
-			t.Cleanup(releaseConfirmation)
 			type outcome struct {
 				owner      string
 				settlement *bridgev1.SettleToolResultResponse
@@ -49,12 +44,6 @@ func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 				results <- outcome{owner: "recovery", repaired: count, err: err}
 				return nil
 			}
-			separatedStartRun(f.ctx, t, recover)
-			select {
-			case <-confirmationStarted:
-			case <-f.ctx.Done():
-				t.Fatal(f.ctx.Err())
-			}
 			lock, err := f.admin.BeginTx(f.ctx, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -67,17 +56,13 @@ func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 			if _, err := lock.ExecContext(f.ctx, `SELECT id FROM sessions WHERE workspace_id='default' AND id=$1 FOR UPDATE`, f.sessionID); err != nil {
 				t.Fatal(err)
 			}
-			if first == "settlement" {
-				separatedStartRun(f.ctx, t, settle)
-			} else {
-				releaseConfirmation()
+			firstRun, secondRun := settle, recover
+			if first == "recovery" {
+				firstRun, secondRun = recover, settle
 			}
+			separatedStartRun(f.ctx, t, firstRun)
 			firstPIDs := separatedBlockedPIDs(t, f, blocker, 1)
-			if first == "settlement" {
-				releaseConfirmation()
-			} else {
-				separatedStartRun(f.ctx, t, settle)
-			}
+			separatedStartRun(f.ctx, t, secondRun)
 			if pids := separatedBlockedPIDs(t, f, blocker, 2); len(firstPIDs) != 1 || len(pids) != 2 {
 				t.Fatalf("two-owner Session queue = %v/%v", firstPIDs, pids)
 			}

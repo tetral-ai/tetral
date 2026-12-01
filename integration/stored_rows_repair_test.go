@@ -19,7 +19,7 @@ type mapEnv map[string]string
 
 func (e mapEnv) Getenv(name string) string { return e[name] }
 
-func (s *rowsSession) runnerWithRescheduleBudget(budget string) *jobrunner.PostgreSQLRuntimeDeliveryStore {
+func (s *rowsSession) runnerWithRescheduleBudget(budget string) (*jobrunner.PostgreSQLRuntimeDeliveryStore, runtimecontrol.Authority) {
 	s.t.Helper()
 	cfg, err := jobrunner.JobRunnerConfigFromEnv(mapEnv{
 		runtimecontrol.EnvProviderRescheduleBudget: budget,
@@ -31,7 +31,7 @@ func (s *rowsSession) runnerWithRescheduleBudget(budget string) *jobrunner.Postg
 	}
 	seedFixtureRuntimeProcess(s.t, dbconnect.NewClientForTesting(s.admin), "pod_next")
 	store := jobrunner.NewJobRunnerRuntimeDeliveryStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(s.t, s.workloads, nil)), nil, cfg)
-	return store
+	return store, cfg.Authority()
 }
 
 func (s *rowsSession) recoveryJobs(threadID string) []string {
@@ -81,12 +81,13 @@ func TestThePodLossRepairRecoversEachThreadWithOwedWork(t *testing.T) {
 	for _, spent := range []bool{false, true} {
 		t.Run(fmt.Sprintf("budget spent=%t", spent), func(t *testing.T) {
 			s := newRowsSession(t)
-			fixture, runner := s.runner, s.runnerWithRescheduleBudget("1")
+			runner, authority := s.runnerWithRescheduleBudget("1")
+			fixture, fixtureCtx := s.runner, s.ctx
 			repair := func() {
 				t.Helper()
-				s.runner = runner
+				s.runner, s.ctx = runner, runtimecontrol.ContextWithAuthority(fixtureCtx, authority)
 				s.repairThePod()
-				s.runner = fixture
+				s.runner, s.ctx = fixture, fixtureCtx
 			}
 			s.openRun(s.mainID, "hello")
 			requesting, idle, interrupted := s.child(), s.child(), s.child()

@@ -124,7 +124,7 @@ func TestAuthApplicationCloseStopsUsageBeforePool(t *testing.T) {
 		t.Fatalf("repeated Close: %v", err)
 	}
 	var used sql.NullTime
-	if err := admin.QueryRowContext(ctx, `SELECT last_used_at FROM api_keys WHERE key_kind='bootstrap'`).Scan(&used); err != nil || used.Valid {
+	if err := admin.QueryRowContext(ctx, `SELECT last_used_at FROM api_keys WHERE workspace_id='ws_auth_test'`).Scan(&used); err != nil || used.Valid {
 		t.Fatal("cancelled or pending usage was written during shutdown")
 	}
 }

@@ -904,28 +904,23 @@ func cloneDatabaseGrantStatements(databaseName, roleName, comment string) []stri
 }
 
 func cloneSchemaGrantStatements(roleName string) []string {
+	role := quoteLiteral(roleName)
 	return []string{
 		"REVOKE ALL ON SCHEMA public FROM PUBLIC",
-		"GRANT USAGE ON SCHEMA public TO " + roleName,
-		"GRANT ALL ON ALL TABLES IN SCHEMA public TO " + roleName,
-		"GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO " + roleName,
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_lock_runtime_process(text,text,text)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_lock_runtime_process(text,text,text) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_lock_runtime_process_liveness(text,text,text)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_lock_runtime_process_liveness(text,text,text) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_job_runner_binding_upper()') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_job_runner_binding_upper() TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_job_runner_binding_page(text,text,text,text,integer)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_job_runner_binding_page(text,text,text,text,integer) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_auth_lookup_key(bytea)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_auth_lookup_key(bytea) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_auth_lookup_token(bytea)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_auth_lookup_token(bytea) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_auth_lookup_grants(text,text)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_auth_lookup_grants(text,text) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_auth_lock_authority(text,text,text,text)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_auth_lock_authority(text,text,text,text) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_auth_prune_tokens(integer)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_auth_prune_tokens(integer) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_cleanup_due_sessions(timestamptz,timestamptz,text,integer)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_cleanup_due_sessions(timestamptz,timestamptz,text,integer) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_cleanup_drive_page(text,text,integer)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_cleanup_drive_page(text,text,integer) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_cleanup_due_blob_workspaces(text,integer)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_cleanup_due_blob_workspaces(text,integer) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_cleanup_expired_connections(timestamptz,integer)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_cleanup_expired_connections(timestamptz,integer) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_cleanup_due_requests(timestamptz,timestamptz,integer)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_cleanup_due_requests(timestamptz,timestamptz,integer) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_prune_event_idempotency(timestamptz,timestamptz,text,text,bytea,integer)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_prune_event_idempotency(timestamptz,timestamptz,text,text,bytea,integer) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_prune_event_changes(timestamptz,timestamptz,text,text,bigint,integer)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_prune_event_changes(timestamptz,timestamptz,text,text,bigint,integer) TO "+roleName) + "; END IF; END $fixture_grant$",
-		"DO $fixture_grant$ BEGIN IF to_regprocedure('public.tetral_prune_job_runner_jobs(text,timestamptz,integer)') IS NOT NULL THEN EXECUTE " + quoteLiteral("GRANT EXECUTE ON FUNCTION public.tetral_prune_job_runner_jobs(text,timestamptz,integer) TO "+roleName) + "; END IF; END $fixture_grant$",
+		"ALTER SCHEMA public OWNER TO " + roleName,
+		"DO $fixture_owner$ DECLARE r record; BEGIN " +
+			"FOR r IN SELECT c.oid::regclass AS name, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+			"WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','f') LOOP " +
+			"EXECUTE format('ALTER %s %s OWNER TO %I', CASE r.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, r.name, " + role + "); END LOOP; " +
+			"FOR r IN SELECT c.oid::regclass AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+			"WHERE n.nspname = 'public' AND c.relkind = 'S' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('a','i')) LOOP " +
+			"EXECUTE format('ALTER SEQUENCE %s OWNER TO %I', r.name, " + role + "); END LOOP; " +
+			"FOR r IN SELECT p.oid::regprocedure AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' LOOP " +
+			"EXECUTE format('ALTER ROUTINE %s OWNER TO %I', r.name, " + role + "); END LOOP; " +
+			"FOR r IN SELECT t.oid::regtype AS name FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace " +
+			"WHERE n.nspname = 'public' AND t.typtype IN ('e','d') LOOP " +
+			"EXECUTE format('ALTER TYPE %s OWNER TO %I', r.name, " + role + "); END LOOP; " +
+			"END $fixture_owner$",
 	}
 }
 

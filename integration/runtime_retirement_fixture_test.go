@@ -16,7 +16,7 @@ type retirementRun struct {
 func (r retirementRun) Err() error { return r.err }
 
 func loseRuntime(ctx context.Context, store *jobrunner.PostgreSQLRuntimeDeliveryStore, runtimeID string) retirementRun {
-	silent := runtimecontrol.DefaultAuthority()
+	silent := runtimecontrol.AuthorityFrom(ctx)
 	silent.Freshness = time.Nanosecond
 	current, err := runtimecontrol.OverdueProcesses(ctx, store.Client, silent)
 	if err != nil {

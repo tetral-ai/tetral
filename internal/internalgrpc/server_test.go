@@ -51,8 +51,8 @@ func TestInternalGRPCRegistersCallbackAndHealthService(t *testing.T) {
 	var called bool
 	server, err := NewServer(Config{
 		ServiceName:   "test-service",
-		Authenticator: &allowingAuthenticator{},
-		Listener:      listener,
+		Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+		Listener: listener,
 		Register: func(server *grpc.Server) {
 			called = true
 			registerTestService(server, func(context.Context) error { return nil })
@@ -73,8 +73,8 @@ func TestOnlyRunBindsAListener(t *testing.T) {
 	binds := 0
 	cfg := Config{
 		ServiceName:   "test-service",
-		Authenticator: &allowingAuthenticator{},
-		Register:      func(*grpc.Server) {},
+		Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+		Register: func(*grpc.Server) {},
 		Listen: func(network, address string) (net.Listener, error) {
 			binds++
 			return net.Listen(network, "127.0.0.1:0")
@@ -102,9 +102,9 @@ func TestInternalGRPCRecordsHandlerFailuresOnlyAtDebug(t *testing.T) {
 		var buffer bytes.Buffer
 		client, cleanup := newInternalGRPCClient(t, Config{
 			ServiceName:   "test-service",
-			Authenticator: &allowingAuthenticator{},
-			Logger:        newTestLogger(t, &buffer),
-			Metrics:       workload.NewGRPCMetrics("queue"),
+			Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+			Logger:  newTestLogger(t, &buffer),
+			Metrics: workload.NewGRPCMetrics("queue"),
 			Register: func(server *grpc.Server) {
 				registerTestService(server, func(context.Context) error { return status.Error(code, "handler failed") })
 			},
@@ -130,9 +130,9 @@ func TestInternalGRPCAuthenticatesBeforeDispatchAndLogsSafely(t *testing.T) {
 	dispatches := 0
 	client, cleanup := newInternalGRPCClient(t, Config{
 		ServiceName:   "test-service",
-		Authenticator: &allowingAuthenticator{},
-		Logger:        newTestLogger(t, &buffer),
-		Metrics:       metrics,
+		Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+		Logger:  newTestLogger(t, &buffer),
+		Metrics: metrics,
 		Register: func(server *grpc.Server) {
 			registerTestService(server, func(ctx context.Context) error {
 				dispatches++
@@ -173,7 +173,7 @@ func TestInternalGRPCAuthenticatesBeforeDispatchAndLogsSafely(t *testing.T) {
 		`"component":"internal-grpc"`,
 		`"grpc.method":"` + testMethod + `"`,
 		`"grpc.code":"Unimplemented"`,
-		`"caller.service_account":"runtime"`,
+		`"caller.role":"runtime"`,
 		`"retryable":false`,
 		`"terminal":true`,
 		`"error.class":"grpc_error"`,
@@ -195,8 +195,8 @@ func TestInternalGRPCOKBoundaryLogOmitsFailureClassification(t *testing.T) {
 	var buffer bytes.Buffer
 	client, cleanup := newInternalGRPCClient(t, Config{
 		ServiceName:   "test-service",
-		Authenticator: &allowingAuthenticator{},
-		Logger:        newTestLogger(t, &buffer),
+		Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+		Logger: newTestLogger(t, &buffer),
 		Register: func(server *grpc.Server) {
 			registerTestService(server, func(context.Context) error { return nil })
 		},
@@ -215,7 +215,7 @@ func TestInternalGRPCOKBoundaryLogOmitsFailureClassification(t *testing.T) {
 		`"component":"internal-grpc"`,
 		`"grpc.method":"` + testMethod + `"`,
 		`"grpc.code":"OK"`,
-		`"caller.service_account":"runtime"`,
+		`"caller.role":"runtime"`,
 		`"duration.ms":`,
 	} {
 		if !strings.Contains(logOutput, want) {
@@ -273,7 +273,7 @@ func TestInternalGRPCAuthorizesMethodBeforeDispatchAndLogsSafely(t *testing.T) {
 		`"component":"internal-grpc"`,
 		`"grpc.method":"` + testMethod + `"`,
 		`"grpc.code":"PermissionDenied"`,
-		`"caller.service_account":"runtime"`,
+		`"caller.role":"runtime"`,
 		`"retryable":false`,
 		`"terminal":true`,
 		`"error.class":"grpc_error"`,
@@ -291,7 +291,7 @@ func TestInternalGRPCAuthorizesMethodBeforeDispatchAndLogsSafely(t *testing.T) {
 func TestInternalGRPCAuthenticatesStreamingHealthWatch(t *testing.T) {
 	client, cleanup := newInternalGRPCClient(t, Config{
 		ServiceName:   "test-service",
-		Authenticator: &allowingAuthenticator{},
+		Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
 		Register: func(server *grpc.Server) {
 			registerTestService(server, func(context.Context) error { return nil })
 		},
@@ -325,8 +325,8 @@ func TestInternalGRPCRecoveryCoversAuthenticatorPanics(t *testing.T) {
 	var buffer bytes.Buffer
 	client, cleanup := newInternalGRPCClient(t, Config{
 		ServiceName:   "test-service",
-		Authenticator: panicAuthenticator{},
-		Logger:        newTestLogger(t, &buffer),
+		Authenticator: panicAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+		Logger: newTestLogger(t, &buffer),
 		Register: func(server *grpc.Server) {
 			registerTestService(server, func(context.Context) error { return nil })
 		},
@@ -373,8 +373,8 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 	go func() {
 		runDone <- Run(runCtx, Config{
 			ServiceName:   "test-service",
-			Authenticator: &allowingAuthenticator{},
-			Listener:      listener,
+			Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+			Listener: listener,
 			Register: func(server *grpc.Server) {
 				registerTestService(server, func(ctx context.Context) error {
 					startedOnce.Do(func() { close(handlerStarted) })
@@ -547,7 +547,7 @@ var _ io.Writer = (*bytes.Buffer)(nil)
 
 func TestHealthyAuthenticatedRPCsAreQuietAtDefaultLevel(t *testing.T) {
 	var buffer bytes.Buffer
-	client, cleanup := newInternalGRPCClient(t, Config{ServiceName: "test-service", Authenticator: &allowingAuthenticator{}, Logger: workload.NewLogger(&buffer, "test-service", "test", "unit"), Register: func(server *grpc.Server) { registerTestService(server, func(context.Context) error { return nil }) }})
+	client, cleanup := newInternalGRPCClient(t, Config{ServiceName: "test-service", Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod, Logger: workload.NewLogger(&buffer, "test-service", "test", "unit"), Register: func(server *grpc.Server) { registerTestService(server, func(context.Context) error { return nil }) }})
 	defer cleanup()
 	ctx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", "Bearer ok-token"))
 	for n := 0; n < 1000; n++ {
@@ -584,7 +584,7 @@ func TestInternalGRPCForcedStopJoinsAfterCancellationBudget(t *testing.T) {
 			}
 			go func() {
 				runErr = Run(ctx, Config{
-					ServiceName: "test-forced-join", Authenticator: &allowingAuthenticator{}, Listener: listener,
+					ServiceName: "test-forced-join", Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod, Listener: listener,
 					ShutdownTimeout: 5 * time.Millisecond, CancelJoinTimeout: joinBudget,
 					Logger: workload.NewLogger(observation, "test-forced-join", "test", "unit"),
 					Register: func(server *grpc.Server) {
@@ -661,3 +661,5 @@ func (w *joinBudgetLogWriter) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+func allowEveryMethod(auth.Identity, string) error { return nil }

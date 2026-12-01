@@ -14,7 +14,7 @@ import (
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
-func TestPostgreSQLSeparatedOwnersRuntimeConfiguration(t *testing.T) {
+func TestPostgreSQLSeparatePoolsRuntimeConfiguration(t *testing.T) {
 	raw, err := os.ReadFile("testdata/service-configuration.json")
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +25,7 @@ func TestPostgreSQLSeparatedOwnersRuntimeConfiguration(t *testing.T) {
 	}
 	for _, name := range []string{"configured", "empty"} {
 		t.Run(name, func(t *testing.T) {
-			f := newSeparatedOwners(t, "config_"+name, false)
+			f := newSeparatePools(t, "config_"+name, false)
 			agent := `{"name":"original","model":"anthropic/claude-opus-5-5","system":null,"tools":[{"type":"tetral_agent_toolset"},{"type":"mcp_toolset","mcp_server_name":"obsolete"}],"mcp_servers":[{"type":"url","name":"obsolete","url":"https://obsolete.example/mcp"}]}`
 			installed := `{"tools":[{"type":"tetral_agent_toolset"}],"mcp_servers":[]}`
 			if name == "configured" {
@@ -71,7 +71,7 @@ func configRejected(reason agentruntimev1.ApplyRuntimeConfigFailure, retryable b
 	return &agentruntimev1.ApplyRuntimeConfigResponse{Outcome: &agentruntimev1.ApplyRuntimeConfigResponse_Rejected{Rejected: &agentruntimev1.ApplyRuntimeConfigRejected{Reason: reason, Retryable: retryable}}}
 }
 
-func TestPostgreSQLSeparatedOwnersRuntimeConfigAnswers(t *testing.T) {
+func TestPostgreSQLSeparatePoolsRuntimeConfigAnswers(t *testing.T) {
 	busy := configRejected(agentruntimev1.ApplyRuntimeConfigFailure_APPLY_RUNTIME_CONFIG_FAILURE_CONTROL_BUSY, true)
 	applied := &agentruntimev1.ApplyRuntimeConfigResponse{Outcome: &agentruntimev1.ApplyRuntimeConfigResponse_Applied{Applied: &agentruntimev1.ApplyRuntimeConfigApplied{}}}
 	for _, tc := range []struct {
@@ -88,7 +88,7 @@ func TestPostgreSQLSeparatedOwnersRuntimeConfigAnswers(t *testing.T) {
 		{name: "rejected_not_retryable", answers: []*agentruntimev1.ApplyRuntimeConfigResponse{configRejected(agentruntimev1.ApplyRuntimeConfigFailure_APPLY_RUNTIME_CONFIG_FAILURE_CONFIG_INVALID, false)}, sends: 1, status: queue.StatusDeadLettered, attempts: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newSeparatedOwners(t, "config_answer_"+tc.name, false)
+			f := newSeparatePools(t, "config_answer_"+tc.name, false)
 			f.declareIdle(t)
 			f.updateTools(t, `[{"type":"tetral_agent_toolset","default_config":{"enabled":false}}]`)
 			job := func() (string, int) {

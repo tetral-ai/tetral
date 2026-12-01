@@ -777,7 +777,7 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsReviewerAndRejectionDrafts(
 		if _, err := store.CommitInputs(wrongCaller, request); status.Code(err) != codes.PermissionDenied {
 			t.Fatalf("reviewer input wrong-caller err = %v; want PermissionDenied", err)
 		}
-		if got := workloadtest.Find(workloadtest.Records(t, rejectionLogs.Bytes()), "runtime_declaration_rejected"); len(got) != 1 || got[0]["error.message"] != "rpc error: code = PermissionDenied desc = runtime caller pod UID does not match binding" {
+		if got := workloadtest.Find(workloadtest.Records(t, rejectionLogs.Bytes()), "runtime_declaration_rejected"); len(got) != 1 || got[0]["error.message"] != "rpc error: code = PermissionDenied desc = runtime caller does not match binding" {
 			t.Fatalf("runtime_declaration_rejected = %v; want the refusal as its cause", got)
 		}
 		logText := rejectionLogs.String()

@@ -24,11 +24,10 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// Exercise descriptor installation, interceptor completion and the real Run join.
 func TestInternalGRPCOperationDurationsFollowRegisteredRequestsAndShutdown(t *testing.T) {
 	metrics := workload.NewGRPCMetrics("queue")
 	client, cleanup := newInternalGRPCClient(t, Config{
-		ServiceName: "queue", Authenticator: &allowingAuthenticator{}, Metrics: metrics,
+		ServiceName: "queue", Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod, Metrics: metrics,
 		Register: func(server *grpc.Server) { registerTestService(server, func(context.Context) error { return nil }) },
 	})
 	t.Cleanup(func() { cleanup() })
@@ -39,8 +38,7 @@ func TestInternalGRPCOperationDurationsFollowRegisteredRequestsAndShutdown(t *te
 	if err := client.Invoke(ctx, testMethod, &emptypb.Empty{}, &emptypb.Empty{}); err != nil {
 		t.Fatalf("success: %v", err)
 	}
-	// Joining Run makes the interceptor population stable, without sleeping or
-	// treating local handler completion as a validated Agent turn.
+
 	cleanup()
 	cleanup = func() {}
 	response := httptest.NewRecorder()
@@ -92,8 +90,6 @@ func (w *blockedShutdownWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// The final sample belongs to the draining process, even after its metrics HTTP
-// listener has gone. Hostile diagnostic writers cannot acquire join ownership.
 func TestInternalGRPCShutdownRecordsAfterMetricsListenerClosesAndSinkFailures(t *testing.T) {
 	for _, kind := range []string{"central_record", "throwing_sink", "blocked_sink"} {
 		t.Run(kind, func(t *testing.T) {
@@ -122,7 +118,7 @@ func TestInternalGRPCShutdownRecordsAfterMetricsListenerClosesAndSinkFailures(t 
 			t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 			joined := make(chan error, 1)
 			go func() {
-				joined <- Run(ctx, Config{ServiceName: "queue", Listener: listener, Authenticator: &allowingAuthenticator{}, Logger: owner.Logger, Metrics: metrics, ShutdownTimeout: 2 * time.Second, Register: func(server *grpc.Server) {
+				joined <- Run(ctx, Config{ServiceName: "queue", Listener: listener, Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod, Logger: owner.Logger, Metrics: metrics, ShutdownTimeout: 2 * time.Second, Register: func(server *grpc.Server) {
 					registerTestService(server, func(context.Context) error { close(entered); <-release; return nil })
 				}})
 			}()
@@ -161,8 +157,7 @@ func TestInternalGRPCShutdownRecordsAfterMetricsListenerClosesAndSinkFailures(t 
 				t.Fatal("metrics listener remained available")
 			}
 			cancel()
-			// The real NOT_SERVING transition proves Run has entered its graceful
-			// phase while this admitted worker is still held, without a sleep.
+
 			if response, err := watch.Recv(); err != nil || response.GetStatus() != healthv1.HealthCheckResponse_NOT_SERVING {
 				t.Fatalf("held owner did not observe graceful shutdown:%v/%v", response, err)
 			}

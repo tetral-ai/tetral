@@ -97,8 +97,8 @@ type serviceCommand struct {
 	env                         func(t *testing.T, addresses []string) map[string]string
 	ready                       int
 	exits                       []commandExit
-	serving                     func(t *testing.T, db *commandDatabase, addresses []string) (ended func())
-	neverServes                 bool
+	beforeServing               func(t *testing.T, db *commandDatabase)
+	serving                     func(t *testing.T, db *commandDatabase, addresses []string, written func() string) (ended func())
 }
 
 func takenCommandAddress(t *testing.T) string {
@@ -204,7 +204,7 @@ func serviceCommands(t *testing.T) []serviceCommand {
 				{name: "no internal principal key", set: map[string]string{"TETRAL_AUTH_INTERNAL_PRINCIPAL_PRIVATE_KEY_B64": ""},
 					want: map[string]string{"error.class": "config_error"}, messageHas: []string{"TETRAL_AUTH_INTERNAL_PRINCIPAL_PRIVATE_KEY_B64 is required"}},
 			},
-			serving: func(t *testing.T, _ *commandDatabase, addresses []string) func() {
+			serving: func(t *testing.T, _ *commandDatabase, addresses []string, _ func() string) func() {
 				if public, metrics := get("http://"+addresses[0]+"/metrics", nil), get("http://"+addresses[1]+"/metrics", nil); public != http.StatusNotFound || metrics != http.StatusOK {
 					t.Errorf("/metrics = %d on the public listener and %d on the metrics listener, want 404 and 200", public, metrics)
 				}
@@ -228,7 +228,7 @@ func serviceCommands(t *testing.T) []serviceCommand {
 				{name: "object store without its region", set: map[string]string{"TETRAL_BLOB_REGION": ""},
 					want: map[string]string{"error.class": "config_error", "readiness.state": "not ready"}, messageHas: []string{"TETRAL_BLOB_REGION is required"}, absent: []string{"unused-secret"}},
 			},
-			serving: func(t *testing.T, _ *commandDatabase, addresses []string) func() {
+			serving: func(t *testing.T, _ *commandDatabase, addresses []string, _ func() string) func() {
 				const path = "/v1/sessions/sesn_missing/events"
 				token, err := signer.Mint(auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "key_command_process"), http.MethodGet, path, "req_command_process", time.Minute)
 				if err != nil {
@@ -253,7 +253,7 @@ func serviceCommands(t *testing.T) []serviceCommand {
 				maps.Copy(env, commandBlobEnvironment())
 				return env
 			},
-			serving: func(t *testing.T, db *commandDatabase, _ []string) func() {
+			serving: func(t *testing.T, db *commandDatabase, _ []string, _ func() string) func() {
 				listeners := func() int {
 					t.Helper()
 					var count int
@@ -274,26 +274,39 @@ func serviceCommands(t *testing.T) []serviceCommand {
 					}
 				}
 			}},
-		{name: "cleanup", pkg: "./services/cleanup/cmd/tetral-cleanup", workload: "cleanup", neverServes: true,
-			env: func(*testing.T, []string) map[string]string { return commandBlobEnvironment() },
+		{name: "cleanup", pkg: "./services/cleanup/cmd/tetral-cleanup", workload: "cleanup", ready: 0,
+			env: func(_ *testing.T, addresses []string) map[string]string {
+				env := commandBlobEnvironment()
+				env["TETRAL_CLEANUP_HTTP_ADDR"] = addresses[0]
+				return env
+			},
 			exits: []commandExit{
 				{name: "claim limit of zero", set: map[string]string{"TETRAL_CLEANUP_CLAIM_LIMIT": "0"},
 					want: map[string]string{"error.class": "config_error"}, messageHas: []string{"TETRAL_CLEANUP_CLAIM_LIMIT must be a positive integer"}},
-				{name: "argument that is no mode, before the database opens", arguments: []string{"sessions"}, set: map[string]string{"TETRAL_DATABASE_URL": refusedDatabaseURL},
-					want: map[string]string{"error.class": "config_error"}, messageHas: []string{"tetral-cleanup takes no argument, or the argument drives"}},
-				{name: "pass with nothing due", succeeds: true, record: "cleanup.claim_due.completed", want: map[string]string{"outcome": "completed"}},
-				{name: "drive run in which one drive fails", arguments: []string{"drives"}, record: "drive.cleanup_failed", want: map[string]string{"drive.id": "drive_exit_failing"},
-					prepare: func(t *testing.T, db *commandDatabase) {
-						for _, statement := range []string{
-							`INSERT INTO drives(workspace_id,drive_id) VALUES ('default','drive_exit_failing')`,
-							`CREATE FUNCTION fail_drive_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'injected drive cleanup failure'; END$$`,
-							`CREATE TRIGGER fail_drive_cleanup BEFORE UPDATE ON drives FOR EACH ROW WHEN (OLD.drive_id = 'drive_exit_failing') EXECUTE FUNCTION fail_drive_cleanup()`,
-						} {
-							if _, err := db.admin.Exec(statement); err != nil {
-								t.Fatalf("%s: %v", statement, err)
-							}
-						}
-					}},
+				{name: "an argument, before the database opens", arguments: []string{"drives"}, set: map[string]string{"TETRAL_DATABASE_URL": refusedDatabaseURL},
+					want: map[string]string{"error.class": "config_error"}, messageHas: []string{"tetral-cleanup takes no argument"}},
+			},
+			beforeServing: func(t *testing.T, db *commandDatabase) {
+				for _, statement := range []string{
+					`INSERT INTO drives(workspace_id,drive_id) VALUES ('default','drive_exit_failing')`,
+					`CREATE FUNCTION fail_drive_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'injected drive cleanup failure'; END$$`,
+					`CREATE TRIGGER fail_drive_cleanup BEFORE UPDATE ON drives FOR EACH ROW WHEN (OLD.drive_id = 'drive_exit_failing') EXECUTE FUNCTION fail_drive_cleanup()`,
+				} {
+					if _, err := db.admin.Exec(statement); err != nil {
+						t.Fatalf("%s: %v", statement, err)
+					}
+				}
+			},
+			serving: func(t *testing.T, _ *commandDatabase, _ []string, written func() string) func() {
+				for deadline := time.Now().Add(10 * time.Second); outputRecords(written(), "drive.cleanup_failed") == 0 || outputRecords(written(), "cleanup.claim_due.completed") == 0; time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("the first passes wrote no drive.cleanup_failed or cleanup.claim_due.completed record: %s", written())
+					}
+				}
+				if failed := outputRecord(t, written(), "drive.cleanup_failed"); failed["drive.id"] != "drive_exit_failing" {
+					t.Errorf("drive.cleanup_failed = %v; want the failing drive", failed)
+				}
+				return func() {}
 			}},
 		{name: "job-runner", pkg: "./services/job-runner/cmd/job-runner", workload: "job_runner",
 			env: func(_ *testing.T, addresses []string) map[string]string {
@@ -477,15 +490,15 @@ func TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM(t *testing.T) {
 					t.Errorf("the database never prepared has %d tables after the refused start", tables)
 				}
 				release()
-				if command.neverServes {
-					return
+				if command.beforeServing != nil {
+					command.beforeServing(t, current)
 				}
 				process := startCommand(t, command.name, binary, good, entry...)
 				process.ready(t, "http://"+addresses[command.ready]+command.readyPath)
 				process.runs(t, time.Second)
 				ended := func() {}
 				if command.serving != nil {
-					ended = command.serving(t, current, addresses)
+					ended = command.serving(t, current, addresses, process.written)
 				}
 				process.terminate(t, 20*time.Second)
 				ended()
