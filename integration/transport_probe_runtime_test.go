@@ -28,12 +28,13 @@ import (
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
-func TestTransportProbePodServerAnswersJobRunnersClientAndTakesTheLargestRequest(t *testing.T) {
+func TestTransportProbeRuntimeServerAnswersJobRunnersClientAndTakesTheLargestRequest(t *testing.T) {
 	probe := startTransportProbe(t)
-	served := probe.do(map[string]any{"id": "pod", "step": "serve_pod"})
+	served := probe.do(map[string]any{"id": "runtime", "step": "serve_runtime"})
 	address, _ := served["address"].(string)
-	if address == "" {
-		t.Fatalf("the probe served no pod: %v", served)
+	token, _ := served["job_runner_token"].(string)
+	if address == "" || token == "" {
+		t.Fatalf("the probe served no Runtime: %v", served)
 	}
 	options := append(internalgrpc.RuntimeCommandRPCDialOptions(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	connection, err := grpc.NewClient(address, options...)
@@ -42,7 +43,7 @@ func TestTransportProbePodServerAnswersJobRunnersClientAndTakesTheLargestRequest
 	}
 	t.Cleanup(func() { _ = connection.Close() })
 	client := agentruntimev1.NewAgentRuntimeServiceClient(connection)
-	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer job-runner-token"), time.Minute)
+	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+token), time.Minute)
 	defer cancel()
 	if _, err := client.AcceptInput(ctx, &agentruntimev1.AcceptInputRequest{WorkspaceId: "workspace-1"}); err != nil {
 		t.Fatalf("a call from Job Runner's client ended %v; want an answer", err)
@@ -60,7 +61,7 @@ func TestTransportProbePodServerAnswersJobRunnersClientAndTakesTheLargestRequest
 	larger.Content = &agentruntimev1.AcceptInputRequest_MessagesJson{MessagesJson: larger.GetMessagesJson() + "p"}
 	_, err = client.AcceptInput(ctx, larger, grpc.MaxCallSendMsgSize(2*sessionrpc.MaxRuntimeCommandGRPCMessageBytes))
 	if _, refused := status.FromError(err); err == nil || !refused || status.Code(err) != codes.OutOfRange {
-		t.Fatalf("a request one byte larger, %d bytes, ended %v; want the pod's refusal before decode", proto.Size(larger), err)
+		t.Fatalf("a request one byte larger, %d bytes, ended %v; want the Runtime's refusal before decode", proto.Size(larger), err)
 	}
 
 	largestConfig := sizedTo(sessionrpc.MaxBridgeAPIGRPCMessageBytes, func(pad string) proto.Message {
@@ -77,16 +78,17 @@ func TestTransportProbePodServerAnswersJobRunnersClientAndTakesTheLargestRequest
 	largerConfig.GetSessionConfig().ContentJson += "p"
 	_, err = client.ApplyRuntimeConfig(ctx, largerConfig, configCall)
 	if _, refused := status.FromError(err); err == nil || !refused || status.Code(err) != codes.OutOfRange {
-		t.Fatalf("a config request one byte larger, %d bytes, ended %v; want the pod's refusal before decode", proto.Size(largerConfig), err)
+		t.Fatalf("a config request one byte larger, %d bytes, ended %v; want the Runtime's refusal before decode", proto.Size(largerConfig), err)
 	}
 }
 
 func TestJobRunnersClientEndsTheHandlersWaitByCancelAndByDeadlineAndMeetsAPanicAsInternal(t *testing.T) {
 	probe := startTransportProbe(t)
-	served := probe.do(map[string]any{"id": "pod", "step": "serve_pod"})
+	served := probe.do(map[string]any{"id": "runtime", "step": "serve_runtime"})
 	address, _ := served["address"].(string)
-	if address == "" {
-		t.Fatalf("the probe served no pod: %v", served)
+	token, _ := served["job_runner_token"].(string)
+	if address == "" || token == "" {
+		t.Fatalf("the probe served no Runtime: %v", served)
 	}
 	options := append(internalgrpc.RuntimeCommandRPCDialOptions(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	connection, err := grpc.NewClient(address, options...)
@@ -95,7 +97,7 @@ func TestJobRunnersClientEndsTheHandlersWaitByCancelAndByDeadlineAndMeetsAPanicA
 	}
 	t.Cleanup(func() { _ = connection.Close() })
 	client := agentruntimev1.NewAgentRuntimeServiceClient(connection)
-	authorized := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer job-runner-token")
+	authorized := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+token)
 
 	waited := func(input string, ctx context.Context, cancel context.CancelFunc) (codes.Code, any) {
 		t.Helper()
@@ -125,7 +127,7 @@ func TestJobRunnersClientEndsTheHandlersWaitByCancelAndByDeadlineAndMeetsAPanicA
 	_, after := client.RecoverThread(ctx, &agentruntimev1.RecoverThreadRequest{SourceEventId: "evt_after"})
 
 	got := fmt.Sprint(cancelCode, cancelEnd, lateCode, lateEnd, status.Code(panicked), status.Convert(panicked).Message(), after)
-	want := fmt.Sprint(codes.Canceled, "stopped", codes.DeadlineExceeded, "stopped", codes.Internal, "runtime pod command failed", nil)
+	want := fmt.Sprint(codes.Canceled, "stopped", codes.DeadlineExceeded, "stopped", codes.Internal, "runtime command failed", nil)
 	if got != want {
 		t.Fatalf("cancel, deadline and panic ended %s; want %s", got, want)
 	}
@@ -176,16 +178,16 @@ func TestJobRunnersDeliveryOfAConfigAboveTheCommandLimitInstallsOnTheResidentSes
 			if err != nil {
 				t.Fatal(err)
 			}
-			served := probe.do(map[string]any{"id": "pod", "step": "serve_runtime_commands", "runtime_id": f.runtime.ID, "process_id": f.runtime.ProcessID})
+			served := probe.do(map[string]any{"id": "runtime", "step": "serve_runtime_commands", "runtime_id": f.runtime.ID, "process_id": f.runtime.ProcessID})
 			address, _ := served["address"].(string)
 			_, port, err := net.SplitHostPort(address)
 			if err != nil {
-				t.Fatalf("the probe served no pod: %v", served)
+				t.Fatalf("the probe served no Runtime: %v", served)
 			}
 			ready := probe.do(map[string]any{"id": "ready", "step": "ready", "session": s.id, "workspace": string(f.ws),
 				"config_json": installed.GetRuntimeConfigJson(), "machine_table_json": installed.GetMachineTableJson()})
 			if ready["resident"] != true {
-				t.Fatalf("the cold load of %d bytes on the pod = %v; want the Session resident", len(installed.GetRuntimeConfigJson()), ready)
+				t.Fatalf("the cold load of %d bytes on the Runtime = %v; want the Session resident", len(installed.GetRuntimeConfigJson()), ready)
 			}
 			number, err := strconv.Atoi(port)
 			if err != nil {

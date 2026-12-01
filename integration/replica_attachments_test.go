@@ -107,8 +107,8 @@ func serveReplicaAttachmentBridge(t *testing.T, store bridge.BridgeAPIStore, rep
 	}
 	server := grpc.NewServer(grpc.MaxRecvMsgSize(11*1024*1024), grpc.MaxSendMsgSize(11*1024*1024), grpc.UnaryInterceptor(func(ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		md, _ := metadata.FromIncomingContext(ctx)
-		if values := md.Get("authorization"); len(values) != 1 || values[0] != "Bearer replica-provider" {
-			return nil, status.Error(codes.Unauthenticated, "fixture TokenReview denied")
+		if values := md.Get("authorization"); len(values) != 1 || values[0] != "bearer replica-provider" {
+			return nil, status.Error(codes.Unauthenticated, "the fixture Bridge refuses another token")
 		}
 		identity := auth.Identity{Role: roletoken.RoleProviderGateway}
 		if err := bridge.BridgeAPIMethodAuthorizer(identity, info.FullMethod); err != nil {

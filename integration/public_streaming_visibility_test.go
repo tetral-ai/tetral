@@ -19,6 +19,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -275,7 +276,15 @@ func publicProjectionGatewayVisibility(t *testing.T) {
 	if err := command.Run(); err != nil {
 		t.Fatal("actual platform key CLI failed")
 	}
-	f.gateway = startContentGatewayChildContext(f.ctx, t, map[string]any{"scenario": "public-text", "followupScenario": "public-text", "bindingKey": "projection-test-binding-hmac-key-32", "runtimePodUid": f.scope.Binding.TargetRuntimeId, "databaseUrl": storagetest.RuntimeDatabaseURL(t, storagetest.OpenRuntimeRoleDBWithTracer(t, f.pools, nil)), "previewNats": publicPublisherConfig(f.broker), "holdPreviewFragments": true, "holdFinish": true, "holdEveryRequest": true})
+	rolePublic, rolePrivate, err := roletoken.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeToken, err := roletoken.Sign(rolePrivate, roletoken.RoleRuntime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.gateway = startContentGatewayChildContext(f.ctx, t, map[string]any{"scenario": "public-text", "followupScenario": "public-text", "bindingKey": "projection-test-binding-hmac-key-32", "runtimeId": f.scope.Binding.TargetRuntimeId, "rolePublicKey": roletoken.EncodePublicKey(rolePublic), "databaseUrl": storagetest.RuntimeDatabaseURL(t, storagetest.OpenRuntimeRoleDBWithTracer(t, f.pools, nil)), "previewNats": publicPublisherConfig(f.broker), "holdPreviewFragments": true, "holdFinish": true, "holdEveryRequest": true})
 	connection, err := grpc.NewClient(f.gateway.address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
@@ -326,7 +335,7 @@ func publicProjectionGatewayVisibility(t *testing.T) {
 			input.OutputSchemaJson = &schema
 		}
 		before := publicProjectionGatewayMetric(t, f.gateway, "attempted_total")
-		streamCtx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(f.ctx, "authorization", "Bearer fixture-runtime-token"), 30*time.Second)
+		streamCtx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(f.ctx, "authorization", "Bearer "+runtimeToken, "tetral-runtime-id", f.scope.Binding.TargetRuntimeId), 30*time.Second)
 		t.Cleanup(cancel)
 		stream, err := client.StreamProviderRequest(streamCtx, input)
 		if err != nil {

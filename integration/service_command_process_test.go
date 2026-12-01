@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol/resultnotify"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -242,20 +244,11 @@ func serviceCommands(t *testing.T) []serviceCommand {
 				return hubCommandEnvironment(addresses, signer.PublicKeyBase64(), "computer-hub-0")
 			}},
 		{name: "bridge-api", component: "bridge", pkg: "./services/bridge/cmd/bridge-api", workload: "bridge", ready: 0,
-			env: func(t *testing.T, addresses []string) map[string]string {
-				token := filepath.Join(t.TempDir(), "token")
-				if err := os.WriteFile(token, []byte("unused"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+			env: func(_ *testing.T, addresses []string) map[string]string {
 				env := map[string]string{
-					"TETRAL_BRIDGE_API_HTTP_ADDR":                 addresses[0],
-					"TETRAL_BRIDGE_API_GRPC_ADDR":                 addresses[1],
-					"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY":       strings.Repeat("x", 32),
-					"TETRAL_INTERNAL_GRPC_AUDIENCE":               "tetral-internal-grpc",
-					"TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS":    "tetral-agent-runtime/agent-runtime",
-					"KUBERNETES_API_SERVER_URL":                   "https://127.0.0.1:9",
-					"KUBERNETES_API_CA_CERT_PATH":                 filepath.Join(os.Getenv(envIsolatedTLSPGCerts), "ca.pem"),
-					"KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH": token,
+					"TETRAL_BRIDGE_API_HTTP_ADDR":           addresses[0],
+					"TETRAL_BRIDGE_API_GRPC_ADDR":           addresses[1],
+					"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY": strings.Repeat("x", 32),
 				}
 				maps.Copy(env, commandBlobEnvironment())
 				return env
@@ -322,45 +315,46 @@ func serviceCommands(t *testing.T) []serviceCommand {
 			component: "gateway", refusal: "startup_failed", refusalClass: "startup_error", ready: 0, readyPath: "/readyz",
 			unreachable: map[string]string{"startup.cause_category": "dependency_readiness"},
 			env: func(t *testing.T, addresses []string) map[string]string {
-				env := gatewayCommandEnvironment(t)
+				env := gatewayCommandEnvironment()
 				env["TETRAL_PROVIDER_GATEWAY_HTTP_ADDR"], env["TETRAL_PROVIDER_GATEWAY_GRPC_ADDR"] = addresses[0], addresses[1]
-				env["TETRAL_PROVIDER_GATEWAY_BRIDGE_TOKEN_PATH"] = env["KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH"]
 				return env
 			}},
 		{name: "mcp-connector", bun: "services/gateway/packages/mcp-connector/src/command.ts", workload: "mcp_connector",
 			component: "workload", refusal: "workload.command_failed", refusalClass: "process_error", ready: 0, readyPath: "/readyz",
 			unreachable: map[string]string{"phase": "dependency"},
 			env: func(t *testing.T, addresses []string) map[string]string {
-				env := gatewayCommandEnvironment(t)
+				env := gatewayCommandEnvironment()
 				env["TETRAL_MCP_CONNECTOR_HTTP_ADDR"], env["TETRAL_MCP_CONNECTOR_GRPC_ADDR"] = addresses[0], addresses[1]
-				env["TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH"] = env["KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH"]
 				return env
 			}},
 	}
 }
 
-func gatewayCommandEnvironment(t *testing.T) map[string]string {
+func gatewayCommandEnvironment() map[string]string {
+	return map[string]string{
+		"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY": strings.Repeat("k", 32),
+		"TETRAL_BRIDGE_API_GRPC_ADDR":           "127.0.0.1:9",
+		"ENGINE_VAULT_KEY":                      commandVaultKey,
+	}
+}
+
+func signedRole(t *testing.T, key ed25519.PrivateKey, role roletoken.Role) string {
 	t.Helper()
-	token := filepath.Join(t.TempDir(), "token")
-	if err := os.WriteFile(token, []byte("reviewer-token"), 0o600); err != nil {
+	token, err := roletoken.Sign(key, role)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return map[string]string{
-		"TETRAL_INTERNAL_GRPC_AUDIENCE":               "tetral-internal-grpc",
-		"TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS":    "tetral/runtime",
-		"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY":       strings.Repeat("k", 32),
-		"TETRAL_BRIDGE_API_GRPC_ADDR":                 "127.0.0.1:9",
-		"ENGINE_VAULT_KEY":                            commandVaultKey,
-		"KUBERNETES_API_SERVER_URL":                   "https://127.0.0.1:9",
-		"KUBERNETES_API_CA_CERT_PATH":                 filepath.Join(os.Getenv(envIsolatedTLSPGCerts), "ca.pem"),
-		"KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH": token,
-	}
+	return token
 }
 
 const refusedDatabaseURL = "postgres://runtime:url-secret@127.0.0.1:9/tetral?sslpassword=url-secret"
 
 func TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM(t *testing.T) {
 	isolatedTLSPostgreSQLRoot(t, "service_command_assertion=refused_and_ended", isolatedTLSRootBudget, func(t *testing.T) {
+		rolePublic, rolePrivate, err := roletoken.GenerateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
 		current, behind, unprepared := newCommandDatabase(t), newCommandDatabase(t), storagetest.NewEmptyPostgreSQLAdminDB(t)
 		if _, err := behind.admin.Exec(`DELETE FROM tetral_schema_migrations WHERE version = (SELECT max(version) FROM tetral_schema_migrations)`); err != nil {
 			t.Fatal(err)
@@ -403,6 +397,8 @@ func TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM(t *testing.T) {
 				}
 				addresses, release := publicReserveAddresses(t, 3)
 				good := command.env(t, addresses)
+				good[roletoken.EnvPublicKey] = roletoken.EncodePublicKey(rolePublic)
+				good[roletoken.EnvToken] = signedRole(t, rolePrivate, roletoken.Role(strings.ReplaceAll(command.workload, "_", "-")))
 				maps.Copy(good, current.env(t, command.databaseVariable, command.workload))
 				good["TETRAL_DEPLOYMENT_ENVIRONMENT"], good["TETRAL_SERVICE_VERSION"] = "test", "process-test"
 				class := map[string]string{"error.class": command.refusalClass}

@@ -89,21 +89,21 @@ fn run(script: Script) -> (Vec<Value>, Vec<(String, String, f64)>) {
 }
 
 fn started(phase: &str) -> Value {
-    json!({"event": "cold_start.phase_started", "operation": "cold_start", "cold_start.kind": "service_pod", "cold_start.phase": phase})
+    json!({"event": "cold_start.phase_started", "operation": "cold_start", "cold_start.kind": "service", "cold_start.phase": phase})
 }
 
 fn completed_phase(phase: &str) -> Value {
-    json!({"event": "cold_start.phase_completed", "operation": "cold_start", "cold_start.kind": "service_pod", "cold_start.phase": phase,
+    json!({"event": "cold_start.phase_completed", "operation": "cold_start", "cold_start.kind": "service", "cold_start.phase": phase,
         format!("{phase}_ms"): true})
 }
 
 fn completed(outcome: &str) -> Value {
-    json!({"event": "cold_start.completed", "operation": "cold_start", "cold_start.kind": "service_pod", "cold_start.start_kind": "new",
+    json!({"event": "cold_start.completed", "operation": "cold_start", "cold_start.kind": "service", "cold_start.start_kind": "new",
         "outcome": outcome, "config_ms": true, "dependencies_ms": true, "ready_ms": true})
 }
 
 #[test]
-fn a_ready_service_pod_records_each_phase_once_and_one_total_and_one_engine_sample() {
+fn a_ready_service_records_each_phase_once_and_one_total_and_one_engine_sample() {
     let sample = |family: &str, label: &str| (family.to_owned(), label.to_owned(), 1.0);
     assert_eq!(
         run(Script::Ready),
